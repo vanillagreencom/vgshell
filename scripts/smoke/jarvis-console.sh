@@ -71,20 +71,25 @@ jarvis_asks_control() { # FIXTURE_VERB [ARGS...]
   "$node_bin" "$jarvis_asks_home/.agents/skills/jarvis/scripts/jarvis-session" "$1" "$jarvis_asks_home" "${@:2}"
 }
 
+# The owner's tasks as the service publishes them. `counts` is [open,
+# snoozed], `row` a task's state, or absent, `open`, `answered` and
+# `snoozed` a section's ids, `trouble` what limits the list, or none, and
+# any other name a field of the list itself.
 jarvis_asks_read() { # FIELD [ROW_ID]
   ipc smoke jarvisProcess | py_reply '
 import json,sys
-v=json.load(sys.stdin).get("status", {}).get("ownerAsks")
+status=json.load(sys.stdin).get("status", {})
+v,counts=status.get("ownerAsks"),status.get("ownerAskCounts")
 field=sys.argv[1]
-if not isinstance(v,dict): print("missing")
+if field=="counts": print("missing" if counts is None else json.dumps([counts.get("open"),counts.get("snoozed")]))
+elif not isinstance(v,dict): print("missing")
 elif field=="kind": print(v.get("kind", "missing"))
-elif v.get("kind")!="ready": print(v.get("kind", "missing"))
-elif field=="counts": print(json.dumps([v.get("activeCount"),v.get("snoozedCount")]))
+elif "sections" not in v: print(v.get("kind", "missing"))
 elif field=="row":
-    row=next((r for r in v.get("active",[])+v.get("snoozed",[]) if r.get("id")==sys.argv[2]),None)
+    row=next((r for s in v["sections"].values() for r in s["rows"] if r.get("id")==sys.argv[2]),None)
     print("absent" if row is None else row.get("state", "missing"))
-elif field=="active": print(json.dumps([r.get("id") for r in v.get("active",[])]))
-elif field=="snoozed": print(json.dumps([r.get("id") for r in v.get("snoozed",[])]))
+elif field in v["sections"]: print(json.dumps([r.get("id") for r in v["sections"][field]["rows"]]))
+elif field=="trouble": print("none" if v.get("trouble") is None else v["trouble"].get("kind", "missing"))
 else: print(json.dumps(v.get(field)))
 ' "$@"
 }
@@ -97,48 +102,71 @@ jarvis_asks_ready() {
   [[ -f $jarvis_asks_home/.owner-asks-fixture.json ]] || return 1
 }
 jarvis_asks_refresh() { ipc vgs.jarvis invoke owner-asks-refresh ''; }
-# The console's Tabs, `1` on a console with tabs and `0` on one whose
-# History and Needs you open as panels from its header. A screenshot
-# baseline's before run drives the base revision's tabbed console with
-# this scene file.
-jarvis_console_tabbed() {
-  ipc smoke itemValues window vgs.jarvis Tabs unreadCounts | py_reply 'import json,sys; print(len(json.load(sys.stdin)))'
-}
-# Show Chat, or open the Needs you or History panel from its header icon
-# and wait for it to come to rest; on a tabbed console, click the tab.
-jarvis_console_view() { # chat|needs|history
-  local tabs panel label
+# The page the console shows: chat, tasks, reply, snooze, history or
+# conversation.
+jarvis_console_page() { ipc smoke readInstance window vgs.jarvis page | py_reply 'import json,sys; print(json.load(sys.stdin))'; }
+# Show Chat, Owner Tasks or History: a page by its header icon, and Chat by
+# the back button, one page at a time.
+jarvis_console_view() { # chat|tasks|history
+  local label page _
   case $1 in
-    chat) label=Chat ;;
-    needs) label="Needs you" ;;
+    chat) label=Back ;;
+    tasks) label="Owner Tasks" ;;
     history) label=History ;;
     *) echo "jarvis_console_view: view=$1 unknown" >&2; return 1 ;;
   esac
-  tabs="$(jarvis_console_tabbed)" || return 1
-  if [[ $tabs == 1 ]]; then
-    click_item window:Jarvis window vgs.jarvis QQuickTabButton "$label"
-    return
-  fi
-  [[ $tabs == 0 ]] || { echo "jarvis_console_view: tabs=$tabs" >&2; return 1; }
-  panel="$(ipc smoke readInstance window vgs.jarvis panel | py_reply 'import json,sys; print(json.load(sys.stdin) or "chat")')" || return 1
-  [[ $panel != "$1" ]] || return 0
-  # The open panel's scrim covers the header, so it closes first.
-  if [[ $panel != chat ]]; then
-    click_item window:Jarvis window vgs.jarvis IconButton Close || return 1
-    expect_poll "the $panel panel closes" '""' ipc smoke readInstance window vgs.jarvis panel
-  fi
-  [[ $1 != chat ]] || return 0
-  click_item window:Jarvis window vgs.jarvis IconButton "$label" || return 1
-  expect_poll "the $label panel comes to rest" 1 ipc smoke readMatchingDescendant window vgs.jarvis SidePanel objectName "${1}Panel" progress
+  for _ in 1 2 3; do
+    page="$(jarvis_console_page)" || return 1
+    [[ $page != "$1" ]] || return 0
+    click_item window:Jarvis window vgs.jarvis IconButton "$label" || return 1
+    [[ $1 == chat ]] || { expect_poll "the $label page opens" "$1" jarvis_console_page; return; }
+    expect_poll "back leaves the $page page" left jarvis_console_left "$page"
+  done
+  [[ $(jarvis_console_page) == chat ]]
+}
+jarvis_console_left() { # PAGE
+  local page
+  page="$(jarvis_console_page)" || return 1
+  if [[ $page == "$1" ]]; then echo "$page"; else echo left; fi
+}
+# A section of Owner Tasks, by its segment's own words.
+jarvis_tasks_section() { # Open|Answered|Snoozed
+  local words
+  words="$(ipc smoke itemValues window vgs.jarvis QQuickButton text,visible | py_reply '
+import json,sys
+print(next((r["text"] for r in json.load(sys.stdin) if r.get("visible") and str(r.get("text")).split(" ")[0]==sys.argv[1]), "absent"))' "$1")" || return 1
+  click_item window:Jarvis window vgs.jarvis QQuickButton "$words" || return 1
+  expect_poll "Owner Tasks shows its $1 section" "$1" jarvis_tasks_shown
+}
+jarvis_tasks_shown() {
+  ipc smoke itemValues window vgs.jarvis SegmentedControl visible,currentIndex | py_reply '
+import json,sys
+print(next((["Open","Answered","Snoozed"][int(r["currentIndex"])] for r in json.load(sys.stdin) if r.get("visible")), "absent"))'
+}
+# The fixture's coding machine task says more than its title, so its text
+# draws More after a no-break space and a row is found by both.
+jarvis_asks_fleet=$'Restart px13 after its update\u00a0More'
+# Wait until the read after the last action ended: until then the rows carry
+# the reading before it, and the console offers no action.
+jarvis_asks_settled() {
+  local i
+  smoke_poll_tries 100 1
+  for i in $(seq 1 "$smoke_poll_n"); do
+    [[ $(jarvis_asks_read settling) == true ]] || return 0
+    sleep 0.1
+  done
+  echo "jarvis_asks_settled: the list is still settling" >&2
+  return 1
 }
 # An ask's actions are IconButtons the probe finds by their label.
 jarvis_asks_action() { # QUESTION ACTION
+  jarvis_asks_settled || return 1
   ipc smoke revealScopedText window vgs.jarvis MessageRow "$1" IconButton "$2" >/dev/null || return 1
   click_scoped_in window:Jarvis window vgs.jarvis MessageRow "$1" IconButton "$2"
 }
-# The partial read's one notice: `true` while exactly one shows.
+# The notice of a list that could not be read whole: `true` while it shows.
 jarvis_asks_unread_notice() {
-  ipc smoke itemValues window vgs.jarvis Callout objectName,visible | py_reply 'import json,sys; print(str(sum(1 for r in json.load(sys.stdin) if r.get("objectName")=="askUnreadNotice" and r.get("visible"))==1).lower())'
+  ipc smoke itemValues window vgs.jarvis Callout objectName,visible | py_reply 'import json,sys; print(str(sum(1 for r in json.load(sys.stdin) if r.get("objectName")=="taskTrouble" and r.get("visible"))==1).lower())'
 }
 # `none` while no text the console's pane draws holds an unread source
 # summary of the partial fixture, else `shown`.
@@ -176,33 +204,23 @@ else:
     print(rows[0].get("item.text"))
 '
 }
-# The console's own count of the asks still on the person, as its header
-# badge draws it, or `absent` while it shows none; on a tabbed console, the
-# Needs you tab's count.
+# The open tasks as the header's Owner Tasks icon counts them, or `absent`.
 jarvis_asks_needs_count() {
-  local tabs
-  tabs="$(jarvis_console_tabbed)" || return 1
-  if [[ $tabs == 1 ]]; then
-    ipc smoke itemValues window vgs.jarvis Tabs unreadCounts | py_reply 'import json,sys; print(json.load(sys.stdin)[0]["unreadCounts"].get("Needs you", "absent"))'
-    return
-  fi
-  ipc smoke itemValues window vgs.jarvis Badge objectName,visible,text | py_reply '
+  ipc smoke itemValues window vgs.jarvis IconButton label,count | py_reply '
 import json,sys
-rows=[r for r in json.load(sys.stdin) if r.get("objectName")=="needsCount"]
-print("badges="+str(len(rows)) if len(rows)!=1 else rows[0]["text"] if rows[0].get("visible") else "absent")'
+rows=[r for r in json.load(sys.stdin) if r.get("label")=="Owner Tasks"]
+print("icons="+str(len(rows)) if len(rows)!=1 else rows[0]["count"] or "absent")'
 }
 # The action ids the shown History task row for GOAL offers, its own Open
-# and Stop, read from the row itself: no selection stands between them. A
-# History panel row holds its task as `row`; a tabbed console's row is
-# titled with the goal.
+# and Stop, read from the row itself: no selection stands between them.
 jarvis_console_task_actions() { # GOAL
-  ipc smoke itemValues window vgs.jarvis MessageRow visible,title,row.goal,actions | py_reply '
+  ipc smoke itemValues window vgs.jarvis MessageRow visible,row.goal,actions | py_reply '
 import json,sys
-rows=[r for r in json.load(sys.stdin) if r.get("visible") and sys.argv[1] in (r.get("title"), r.get("row.goal"))]
+rows=[r for r in json.load(sys.stdin) if r.get("visible") and r.get("row.goal")==sys.argv[1]]
 print(json.dumps([a["id"] for a in rows[0]["actions"]]) if len(rows)==1 else "rows="+str(len(rows)))' "$1"
 }
 
-jarvis_history_filter() { # All|Conversations|Coding tasks|Problems|Answered
+jarvis_history_filter() { # All|Conversations|Coding tasks|Problems
   local current
   current="$(ipc smoke readShownDescendant window vgs.jarvis ResultsFilter currentText | py_reply 'import json,sys; print(json.load(sys.stdin))')" || return 1
   click_in window:Jarvis window vgs.jarvis ResultsFilter "$current" || return 1
@@ -238,8 +256,6 @@ jarvis_console_list_click() { # TEXT
 }
 
 jarvis_asks_picker_open() { ipc smoke readShownDescendant window vgs.jarvis DateField pickerOpen; }
-jarvis_asks_editor() { ipc smoke readInstance window vgs.jarvis editingAction; }
-jarvis_asks_editing() { ipc smoke readInstance window vgs.jarvis editingAsk | py_reply 'import json,sys; print("closed" if json.load(sys.stdin) is None else "open")'; }
 jarvis_asks_button_focus() { # LABEL
   ipc smoke itemValues window vgs.jarvis Button text,activeFocus | py_reply 'import json,sys; print(str(any(r.get("text")==sys.argv[1] and r.get("activeFocus") for r in json.load(sys.stdin))).lower())' "$1"
 }
@@ -247,78 +263,86 @@ jarvis_asks_button_reason() { # LABEL
   ipc smoke itemValues window vgs.jarvis Button text,disabledReason | py_reply 'import json,sys; rows=[r for r in json.load(sys.stdin) if r.get("text")==sys.argv[1]]; print(json.dumps(rows[0].get("disabledReason")) if len(rows)==1 else "buttons="+str(len(rows)))' "$1"
 }
 
-# Cover real dialogs as well as the independent package-boundary checks.
-# The Later path chooses with the existing calendar and time controls; it
+# Cover the real pages as well as the independent package-boundary checks.
+# The Snooze path chooses with the existing calendar and time controls; it
 # never types a command or requires the date library's storage format.
 jarvis_asks_ui_path() {
-  jarvis_console_view needs || fail "opening Needs you failed"
-  expect_poll "Needs you shares the canonical bar count" 3 jarvis_asks_badge
-  # The contract check's accepted Reply to the briefing ask stays in the
-  # service's answered record, which outlives a page and the console
-  # window, so the header leaves that ask out of the bar's count.
-  expect_poll "the header count leaves out the ask already replied to" 2 jarvis_asks_needs_count
-  jarvis_asks_action "Choose the voice for tomorrow's briefing" Reply || fail "opening the original ask's Reply failed"
+  jarvis_console_view tasks || fail "opening Owner Tasks failed"
+  expect_poll "the bar counts the open tasks" 3 jarvis_asks_badge
+  expect_poll "the header counts the same" 3 jarvis_asks_needs_count
+  jarvis_asks_action "Choose the voice for tomorrow's briefing" Reply || fail "opening the task's Reply failed"
+  expect_poll "Reply opens its page" reply jarvis_console_page
   expect_poll "Reply gives its editor keyboard focus" true ipc smoke activeFocusWithin window vgs.jarvis TextArea
   expect "an empty reply explains why Send reply is unavailable" '"Write your reply first."' jarvis_asks_button_reason "Send reply"
   type_keys -k Tab || fail "tabbing from the empty reply failed"
   expect_poll "the disabled Send reply remains reachable" true jarvis_asks_button_focus "Send reply"
-  type_keys -k Tab || fail "tabbing to Reply Cancel failed"
-  expect_poll "Reply Cancel is reachable" true jarvis_asks_button_focus Cancel
-  type_keys -k Tab || fail "cycling Reply back to its editor failed"
-  expect_poll "Reply cycles back to its editor" true ipc smoke activeFocusWithin window vgs.jarvis TextArea
-  type_keys "Answer from Needs you" || fail "typing the original-thread reply failed"
+  type_keys -M shift -k Tab -m shift || fail "returning to the reply failed"
+  expect_poll "Backtab returns to the editor" true ipc smoke activeFocusWithin window vgs.jarvis TextArea
+  type_keys "Answer from Owner Tasks" || fail "typing the original-thread reply failed"
   expect_poll "a typed reply enables Send reply" '""' jarvis_asks_button_reason "Send reply"
+  type_keys -k Escape || fail "leaving the reply failed"
+  expect_poll "Escape returns to Owner Tasks" tasks jarvis_console_page
+  jarvis_asks_action "Choose the voice for tomorrow's briefing" Reply || fail "opening the task's Reply again failed"
+  expect_poll "the reply that was not sent waits on its task" '"Answer from Owner Tasks"' ipc smoke readShownDescendant window vgs.jarvis TextArea text
   type_keys -k Tab -k Return || fail "sending the original-thread reply by keyboard failed"
-  expect_poll "Reply closes only after its canonical answer" closed jarvis_asks_editing
+  expect_poll "the page closes only after the package's receipt" tasks jarvis_console_page
   expect_poll "Reply reaches the package once" 1 jarvis_asks_calls reply count
-  expect "Reply preserves its original-thread text through stdin" '"Answer from Needs you"' jarvis_asks_call_text reply
-  jarvis_asks_action "Restart px13 after its update" "Mark done" || fail "claiming Mark done for the task failed"
-  expect_poll "Done shows canonical checking" checking jarvis_asks_read row fleet-update
-  expect_poll "the checking task leaves the bar count" 2 jarvis_asks_badge
-  jarvis_asks_action "Review the console design" Snooze || fail "opening the tracker ask's Snooze failed"
-  expect_poll "Later opens its date editor" '"later"' jarvis_asks_editor
-  expect_poll "Later focuses its date field" true ipc smoke activeFocusWithin window vgs.jarvis DateField
-  type_keys -k Down || fail "opening Later's calendar by keyboard failed"
-  expect_poll "Later's calendar opens" true jarvis_asks_picker_open
+  expect "Reply preserves its original-thread text through stdin" '"Answer from Owner Tasks"' jarvis_asks_call_text reply
+  expect_poll "the replied task leaves the count" 2 jarvis_asks_badge
+  jarvis_asks_action "$jarvis_asks_fleet" "Mark done" || fail "claiming Mark done for the task failed"
+  expect_poll "the done task leaves the count" 1 jarvis_asks_badge
+  jarvis_asks_action "Review the console design" Snooze || fail "opening the task's Snooze failed"
+  expect_poll "Snooze opens its page" snooze jarvis_console_page
+  expect_poll "Snooze focuses its date field" true ipc smoke activeFocusWithin window vgs.jarvis DateField
+  type_keys -k Down || fail "opening the calendar by keyboard failed"
+  expect_poll "the calendar opens" true jarvis_asks_picker_open
   type_keys -k Right -k Return || fail "choosing a future calendar day failed"
   expect_poll "choosing a day closes the calendar" false jarvis_asks_picker_open
   expect_poll "the calendar returns focus to the date field" true ipc smoke activeFocusWithin window vgs.jarvis DateField
-  type_keys -k Tab -k Down || fail "choosing Later's return time failed"
-  expect_poll "Later chooses a readable return time" '"Noon"' ipc smoke readShownDescendant window vgs.jarvis ResultsFilter currentText
+  # The date field's own calendar button stands between the two.
+  type_keys -k Tab -k Tab -k Down || fail "choosing the return time failed"
+  expect_poll "Snooze chooses a readable return time" '"Noon"' ipc smoke readShownDescendant window vgs.jarvis ResultsFilter currentText
   type_keys -k Tab || fail "reaching Snooze from the return time failed"
-  expect_poll "Later's Snooze button is reachable" true jarvis_asks_button_focus Snooze
+  expect_poll "the Snooze button is reachable" true jarvis_asks_button_focus Snooze
   type_keys -k Return || fail "snoozing by keyboard failed"
-  expect_poll "Snooze closes only after its canonical answer" closed jarvis_asks_editing
-  expect_poll "Later publishes its snoozed row" snoozed jarvis_asks_read row tracker-design
-  expect_poll "Later updates the canonical counts" '[2, 1]' jarvis_asks_read counts
-  # The bar counts the replied ask, which the snapshot does not mark, and
-  # leaves out the checking task and the snoozed ask.
-  expect_poll "the bar badge excludes the snoozed and the checking asks" 1 jarvis_asks_badge
-  # The replied ask and the checking task wait on their askers, so no
-  # active ask is still on the person.
-  expect_poll "the header count counts no ask that waits on its asker" absent jarvis_asks_needs_count
-  click_item window:Jarvis window vgs.jarvis Checkbox "Show snoozed" || fail "showing the canonical snoozed asks failed"
-  expect_poll "the snoozed asks show" true ipc smoke readInstance window vgs.jarvis snoozedExpanded
-  expect_poll "the visible snoozed row uses the canonical state" shown jarvis_asks_row_shows "Review the console design" Badge Snoozed
+  expect_poll "the page closes only after the package's receipt for the snooze" tasks jarvis_console_page
+  expect_poll "the counts follow the snooze" '[0, 1]' jarvis_asks_read counts
+  expect_poll "the bar shows no count" absent jarvis_asks_badge
+  expect_poll "the header shows none" absent jarvis_asks_needs_count
+  jarvis_tasks_section Snoozed || fail "showing the snoozed tasks failed"
+  expect_poll "Snoozed holds the snoozed task" '["tracker-design"]' jarvis_asks_read snoozed
+  jarvis_tasks_section Answered || fail "showing the answered tasks failed"
+  expect_poll "Answered holds both answers first, the newest over the other" '["fleet-update", "jarvis-briefing", "closed-slack", "closed-console"]' jarvis_asks_read answered
+  expect_poll "a task its asker has not closed says so" shown jarvis_asks_row_shows "Choose the voice for tomorrow's briefing" Label "Waiting for Jarvis"
+  jarvis_tasks_section Open || fail "returning to the open tasks failed"
   jarvis_asks_control --seed 3
   expect "the UI path restores its three asks" ok jarvis_asks_refresh
   expect_poll "the refresh publishes the restored counts" '[3, 0]' jarvis_asks_read counts
+  # The source summaries of the fixture's partial answer, as it sends them.
+  local control='"ssh:admin@vg-control · mailbox-read · timeout"' build='"ssh:admin@vg-build · mailbox-read · refused"' unread
+  unread="unread=[$control,$control,$control,$control,$control,$control,$build,$build,\"3 more unread sources\"]"
+  jarvis_asks_provokes "$unread"
   jarvis_asks_control --mode partial
   expect "a partial read starts with a refresh" ok jarvis_asks_refresh
-  expect_poll "the partial read carries its unread sources" 9 jarvis_asks_unread_count
-  expect_poll "one notice says the list may be incomplete" true jarvis_asks_unread_notice
-  expect "no unread source shows outside Details" none jarvis_asks_raw_sources
+  expect_poll "the partial read says the list is not whole" unread jarvis_asks_read trouble
+  expect_poll "one notice says so" true jarvis_asks_unread_notice
+  expect "no unread source shows" none jarvis_asks_raw_sources
   local lists
   lists="$(jarvis_asks_calls list count)" || fail "reading the package's list calls failed"
-  click_scoped_in window:Jarvis window vgs.jarvis Callout "Questions from vg-control and vg-build could not be loaded, so this list may be incomplete." RowAction Retry \
+  click_scoped_in window:Jarvis window vgs.jarvis Callout "Tasks from vg-control and vg-build are missing from this list." RowAction Retry \
     || fail "pressing the partial notice's Retry failed"
-  expect_poll "Retry reads the asks again" more jarvis_asks_list_calls_after "${lists:-0}"
+  expect_poll "Retry reads the tasks again" more jarvis_asks_list_calls_after "${lists:-0}"
+  expect_poll "a Retry that failed says so" true jarvis_asks_tried_again
   jarvis_asks_control --mode ready
   expect "the UI path clears its partial read" ok jarvis_asks_refresh
   expect_poll "a whole read drops the notice" false jarvis_asks_unread_notice
-  jarvis_console_view chat || fail "returning to Chat after asks failed"
+  jarvis_asks_planted="$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:], ensure_ascii=False))' cause=unreadable recovered "$unread" recovered)" || return 1
+  expect_poll "the log adds the unread sources and their end alone" "$jarvis_asks_planted" jarvis_asks_logged
+  jarvis_console_view chat || fail "returning to Chat after Owner Tasks failed"
 }
-jarvis_asks_unread_count() { jarvis_asks_read unread | py_reply 'import json,sys; v=json.load(sys.stdin); print(len(v) if isinstance(v,list) else "none")'; }
+jarvis_asks_tried_again() {
+  ipc smoke itemValues window vgs.jarvis Callout objectName,visible,text | py_reply 'import json,sys; print(str(any(r.get("objectName")=="taskTrouble" and r.get("visible") and "still do not answer. Tried at " in r.get("text", "") for r in json.load(sys.stdin))).lower())'
+}
 jarvis_asks_calls() { # VERB FIELD
   python3 - "$jarvis_asks_home/.owner-asks-fixture-calls.jsonl" "$1" "$2" <<'PYASKCALLS'
 import json,sys
@@ -334,14 +358,31 @@ else:
 PYASKCALLS
 }
 
+# The daemon logs why a read of the task list failed, and its end. A step
+# that plants a failure declares the exact lines it provokes, then holds
+# that the log has those lines alone, in their order. The row's log check
+# excuses a declared line however often it comes, so the row holds the same
+# list again once Jarvis is off.
+jarvis_asks_provokes() { # WORDS...
+  local words pattern
+  for words in "$@"; do
+    pattern="$(python3 -c 'import re,sys; print(re.escape(sys.argv[1]))' "$words")" || return 1
+    expected_errors+=("WARN qml: jarvis: stderr=jarvis: warn owner-asks=list $pattern time=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z\$")
+  done
+}
+jarvis_asks_logged() {
+  py_reply 'import json,re,sys; print(json.dumps(re.findall(r"owner-asks=list (.*) time=\S+Z$", sys.stdin.read(), re.M), ensure_ascii=False))' <"$instance_log"
+}
+
 # Exercise the actual daemon/package boundary. These requests deliberately
 # use the public IPC, not a fixture-only method on the production view.
 jarvis_asks_request() { # ACTION ID TEXT [UNTIL]
   local request
+  jarvis_asks_settled || return 1
   request="$(ipc smoke jarvisProcess | py_reply '
 import json,sys,uuid
 v=json.load(sys.stdin)["status"]["ownerAsks"]
-row=next(r for r in v["active"]+v["snoozed"] if r["id"]==sys.argv[2])
+row=next(r for s in v["sections"].values() for r in s["rows"] if r["id"]==sys.argv[2])
 print(json.dumps({"action":sys.argv[1],"id":row["id"],"requestId":"smoke-"+str(uuid.uuid4()),
     "expectedRevision":row["revision"],"text":sys.argv[3],"until":sys.argv[4] if len(sys.argv)>4 else None}))
 ' "$@")" || return 1
@@ -366,32 +407,20 @@ print(answer)
 ' "$jarvis_asks_home/.owner-asks-smoke-request.json"
 }
 
-jarvis_asks_page() { # VIEW next|first
-  local request
-  request="$(ipc smoke jarvisProcess | py_reply '
-import json,sys
-v=json.load(sys.stdin)["status"]["ownerAsks"]
-view=sys.argv[1]
-print(json.dumps({"view":view,"cursor":v[view+"NextCursor"] if sys.argv[2]=="next" else None,"expectedRevision":v["revision"]}))
-' "$@")" || return 1
-  ipc vgs.jarvis invoke owner-asks-page "$request"
-}
-
 jarvis_asks_tomorrow() {
   python3 -c 'from datetime import datetime,timedelta,timezone; print((datetime.now(timezone.utc)+timedelta(days=1)).isoformat(timespec="seconds").replace("+00:00","Z"))'
 }
 
-jarvis_asks_states() {
+jarvis_asks_states() { # COUNTS_AFTER_DONE COUNTS_AFTER_LATER
   expect "Done sends evidence through the package boundary" ok jarvis_asks_request done fleet-update "px13 is back after its restart."
   expect_poll "the package accepts Done for this exact request" accepted jarvis_asks_answer
   expect_poll "Done stays checking until the package verifies it" checking jarvis_asks_read row fleet-update
-  expect_poll "checking retains all three active asks" '[3, 0]' jarvis_asks_read counts
+  expect_poll "a task that waits on its asker leaves the count" "$1" jarvis_asks_read counts
   local until
   until="$(jarvis_asks_tomorrow)" || return 1
   expect "Later sends the chosen date through the package boundary" ok jarvis_asks_request later tracker-design "" "$until"
   expect_poll "the package accepts Later for this exact request" accepted jarvis_asks_answer
-  expect_poll "Later moves the ask into the canonical snoozed page" snoozed jarvis_asks_read row tracker-design
-  expect_poll "the canonical count excludes the snoozed ask" '[2, 1]' jarvis_asks_read counts
+  expect_poll "the counts follow the snoozed task" "$2" jarvis_asks_read counts
 }
 
 jarvis_asks_contract_check() {
@@ -401,30 +430,27 @@ jarvis_asks_contract_check() {
   expect_poll "the package accepts Reply for this exact request" accepted jarvis_asks_answer
   jarvis_asks_ready
   expect "the package receives reply text through JSON stdin" $'"Use the existing voice.\\nKeep this reply in the briefing thread."' jarvis_asks_call_text reply
-  jarvis_asks_states
+  expect_poll "an accepted reply leaves the open count" '[2, 0]' jarvis_asks_read counts
+  jarvis_asks_states '[1, 0]' '[0, 1]'
   jarvis_asks_control --verify fleet-update
   expect "a package verification refresh is requested" ok jarvis_asks_refresh
   expect_poll "the package alone closes the verified ask" absent jarvis_asks_read row fleet-update
-  expect_poll "verification changes the canonical active count" '[1, 1]' jarvis_asks_read counts
 
   jarvis_asks_control --seed 7
-  expect "paging starts with a canonical refresh" ok jarvis_asks_refresh
-  expect_poll "a backlog larger than one page stays available" '[7, 0]' jarvis_asks_read counts
-  expect_poll "the first bounded page contains three asks" '["jarvis-briefing", "tracker-design", "fleet-update"]' jarvis_asks_read active
-  expect "the next bounded page is requested" ok jarvis_asks_page active next
-  expect_poll "the next page replaces the visible rows" '["ask-3", "ask-4", "ask-5"]' jarvis_asks_read active
-  expect "paging preserves the full canonical count" '[7, 0]' jarvis_asks_read counts
-  expect "the first bounded page is requested again" ok jarvis_asks_page active first
-  expect_poll "returning to first restores its rows" '["jarvis-briefing", "tracker-design", "fleet-update"]' jarvis_asks_read active
+  expect "a backlog starts with a refresh" ok jarvis_asks_refresh
+  expect_poll "a backlog of three package pages is counted whole" '[7, 0]' jarvis_asks_read counts
+  expect_poll "its pages make one list" '["jarvis-briefing", "tracker-design", "fleet-update", "ask-3", "ask-4", "ask-5", "ask-6"]' jarvis_asks_read open
 
   # This malformed source control is distinct from an empty successful list.
-  # It returns exit 0 and therefore plants no process-error excuse.
+  jarvis_asks_provokes cause=unreadable recovered
   jarvis_asks_control --mode malformed
   expect "a malformed package response is refreshed" ok jarvis_asks_refresh
-  expect_poll "an unreadable source is unavailable rather than zero asks" unavailable jarvis_asks_read kind
+  expect_poll "an unreadable source says so" failed jarvis_asks_read trouble
+  expect "and leaves the last list and its count" '[7, 0]' jarvis_asks_read counts
   jarvis_asks_control --seed 3
   expect "the capture fixture restores its original three asks" ok jarvis_asks_refresh
   jarvis_asks_ready
+  expect_poll "the log names the unreadable answer and its end alone" '["cause=unreadable", "recovered"]' jarvis_asks_logged
 }
 
 jarvis_asks_call_text() { # VERB

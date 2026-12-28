@@ -35,7 +35,8 @@ import qs.Ui
 // An entry that `opensSubmenu` draws a chevron at its end in place of the
 // check mark, in `menu.item.chevron`. Its trigger, and that of any entry that `keepsOpen`, such as
 // one that goes back a level, leaves the menu open, so the menu's owner
-// can change the entries it shows.
+// can change the entries it shows. One that `opensDialog` closes the menu
+// and leaves the keyboard to the dialog its trigger opens.
 // keyboard-path: Menu owns keys and triggers its highlighted item
 // focus-indicator: Menu's ListCursor plate shows the highlighted item
 T.MenuItem {
@@ -43,9 +44,7 @@ T.MenuItem {
 
     property string iconName: ""
     property string shortcut: ""
-    property string info: ""
-    property Item helpReturnFocus: null
-    property bool helpByKey: false
+    property bool opensDialog: false
     // Keep unavailable entries reachable; the menu shows the cause in the
     // row because its scope holds focus and suppresses action tooltips.
     property string disabledReason: ""
@@ -57,7 +56,6 @@ T.MenuItem {
     readonly property bool lit: cursor !== null ? cursor.shown && cursor.placed === root : highlighted
 
     signal pointed()
-    onTriggered: if (help.item !== null && !lockState.locked) help.item.openInfo(root.helpByKey)
 
     width: parent ? parent.width : implicitWidth
     implicitWidth: implicitContentWidth + leftPadding + rightPadding
@@ -126,31 +124,12 @@ T.MenuItem {
             id: title
             role: "menuItem"
             spaceWrappedText: root.text
-            visible: root.info === ""
             color: root.lit ? Theme.listItem.selectedForeground : Theme.menu.item.foreground
             x: parent.lead
             width: Math.max(0, parent.width - parent.lead - parent.tail)
             wrapMode: Text.Wrap
             y: root.wraps ? 0 : topForCapCenter(parent.height)
             TextMetrics { id: oneLine; font: title.font; text: root.text }
-        }
-        Loader {
-            id: help
-            active: root.info !== ""
-            x: title.x
-            y: title.y
-            width: title.width
-            sourceComponent: InfoButton {
-                id: helpLabel
-                title: root.text
-                info: root.info
-                role: "menuItem"
-                color: root.lit ? Theme.listItem.selectedForeground : Theme.menu.item.foreground
-                wrapMode: Text.Wrap
-                returnFocus: root.helpReturnFocus === null ? helpLabel : root.helpReturnFocus
-                activeFocusOnTab: false
-                onActivated: root.triggered()
-            }
         }
         Label {
             id: hint

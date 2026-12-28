@@ -11,10 +11,12 @@ Item {
     // Probe.popupLoad injects the test-only reader, never a shipped API.
     property var reader
     property bool menuMode: false
+    // The menu help's control: a dialog that knows no opener.
+    property bool openerMissing: false
     readonly property string helpTitle: "Surface help"
     readonly property string helpCopy: "A useful condition for this control.\nSee [its settings](page:acme.surfaces/Settings)."
     readonly property var activeHelp: {
-        const labels = reader.semanticLabelItems(menuMode ? menuEntry : help, true)
+        const labels = reader.semanticLabelItems(menuMode ? menuHelp : help, true)
             .filter(item => reader.displayedText(item) === helpTitle);
         return labels.length === 1 ? labels[0] : null;
     }
@@ -70,9 +72,17 @@ Item {
             MenuItem {
                 id: menuEntry
                 text: root.helpTitle
-                info: root.helpCopy
-                helpReturnFocus: more
+                opensDialog: true
+                onTriggered: menuHelp.openInfo(menu.keyChose)
             }
+        }
+        // The dialog the plain entry opens; it draws nothing here.
+        InfoButton {
+            id: menuHelp
+            visible: false
+            returnFocus: root.openerMissing ? null : more
+            title: root.helpTitle
+            info: root.helpCopy
         }
     }
 }

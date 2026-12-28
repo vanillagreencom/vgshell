@@ -182,6 +182,13 @@ Item {
     onSelectedHomeChanged: {
         const operation = ownerAskOperation();
         if (operation !== null && operation.home !== selectedHome) setOwnerAskOperation(null);
+        // The list outlives a daemon, never its home. The daemon reads again
+        // for each new text of the setting, also one that names the same
+        // folder (OwnerAsks.setHome).
+        if (shell !== null && lifetime.kind !== "new") {
+            ownerTasks = StatusPublication.tasksEmpty();
+            showOwnerTasks();
+        }
         resolveHomePath();
         // A daemon that reports no role leaves the new home's role to its
         // owner's one-shot read (readRoleAlone).
@@ -442,7 +449,9 @@ Item {
             shell.ipc.handle("memory-confirm", text => memoryIntent("memory-confirm", text));
             shell.ipc.handle("memory-discard", text => memoryIntent("memory-discard", text));
             shell.ipc.handle("owner-asks-refresh", () => ownerAsksIntent("owner-asks-refresh", ""));
-            shell.ipc.handle("owner-asks-page", text => ownerAsksIntent("owner-asks-page", text));
+            shell.ipc.handle("owner-asks-section", section => showTaskSection(section));
+            shell.ipc.handle("owner-ask-text", text => ownerTaskText(text));
+            shell.ipc.handle("owner-ask-open", text => openOwnerTask(text));
             shell.ipc.handle("owner-ask-action", text => ownerAsksIntent("owner-ask-action", text));
             // The console's Stop button and `vgshell ipc call vgs.jarvis
             // stop-task <id>` stop one coding task. The Stop key does not.
@@ -645,8 +654,6 @@ Item {
         conversationLog = Conversation.start();
         const emptyConversation = StatusPublication.write(shell.status, "conversation", conversationLog);
         if (!shell.status.isOk(emptyConversation)) throw new Error("jarvis: " + emptyConversation);
-        const asks = StatusPublication.write(shell.status, "ownerAsks", { kind: "reading" });
-        if (!shell.status.isOk(asks)) throw new Error("jarvis: " + asks);
         // The new daemon reads the main again; until then no line shows.
         if (!publishMainReach(shell.settings.home, null)) return;
         if (!publishInput({ tone: "warning", text: "Input tools unavailable", action: true })) return;
@@ -894,6 +901,13 @@ Item {
     readonly property string consoleIntent: shell === null || lifetime.kind !== "ready" || cause !== "" || !child.running ? ""
         : accountReader.consoleShown ? "console-shown" : "console-hidden"
     onConsoleIntentChanged: if (consoleIntent !== "") sendIntent(consoleIntent)
+    // The section of Owner Tasks on show, which the daemon reads beside the
+    // open ones. It takes Open again by itself as the console closes, so a
+    // console that shows needs the section once more, and so does a new
+    // daemon.
+    property string taskSection: "open"
+    readonly property string sectionIntent: consoleIntent === "console-shown" ? taskSection : ""
+    onSectionIntentChanged: if (sectionIntent !== "") send({ type: "intent", intent: "owner-asks-section", section: sectionIntent })
 
     function memoryIntent(name, text) {
         if (shell === null || lifetime.kind !== "ready" || cause !== "" || !child.running)
@@ -1248,13 +1262,10 @@ Item {
             return "refused: jarvis=not-ready";
         if (name === "owner-ask-action" && locked) return "refused: owner-ask=locked";
         let request = null;
-        if (name !== "owner-asks-refresh") {
+        if (name === "owner-ask-action") {
             try { request = JSON.parse(text); } catch (error) { return "refused: owner-ask=json"; }
         }
-        const fields = name === "owner-ask-action" ? { type: "intent", intent: name, request: request }
-            : name === "owner-asks-page" ? { type: "intent", intent: name, view: request === null ? null : request.view,
-                cursor: request === null ? null : request.cursor, expectedRevision: request === null ? null : request.expectedRevision }
-            : { type: "intent", intent: name };
+        const fields = name === "owner-ask-action" ? { type: "intent", intent: name, request: request } : { type: "intent", intent: name };
         try {
             Protocol.accept(JSON.stringify(Object.assign({ v: 1, gen: 0, revision: shell.manifest.__revision }, fields)), "shell");
         } catch (error) { return "refused: " + error.message; }
@@ -1280,11 +1291,64 @@ Item {
         return "ok";
     }
 
+    // The owner's tasks with their whole text (StatusPublication.tasksEmpty),
+    // in memory alone. The status carries one short row per task.
+    property var ownerTasks: StatusPublication.tasksEmpty()
+
+    // Publish the counts and the short rows. False once the status takes no
+    // more writes from this instance.
+    function showOwnerTasks() {
+        const shown = StatusPublication.taskStatus(ownerTasks, taskSection);
+        const counted = StatusPublication.write(shell.status, "ownerAskCounts", shown.counts);
+        // Only a status with no room for 40 bytes refuses the counts, and
+        // the badge then keeps the ones it has.
+        if (counted === "refused: status=ownerAskCounts reason=size") console.warn("jarvis: " + counted);
+        else if (!shell.status.isOk(counted)) throw new Error("jarvis: " + counted);
+        const reply = StatusPublication.write(shell.status, "ownerAsks", shown.list);
+        if (!shell.status.isOk(reply)) throw new Error("jarvis: " + reply);
+        return reply === "ok";
+    }
+
+    // SECTION is on show: its short rows take the room before another's, and
+    // the daemon reads its view.
+    function showTaskSection(section) {
+        if (Protocol.OWNER_TASK_SECTIONS.indexOf(section) === -1) return "refused: owner-asks=section";
+        if (section === taskSection) return "ok";
+        taskSection = section;
+        showOwnerTasks();
+        return "ok";
+    }
+
+    // The held task TEXT names by { id, revision }, or a refusal. Plugin IPC
+    // is open to the user's other programs, so a locked session reads no
+    // task and opens no link of one.
+    function ownerTaskOf(text) {
+        if (locked) return { reply: "refused: owner-ask=locked", row: null };
+        let wanted;
+        try { wanted = JSON.parse(text); } catch (error) { return { reply: "refused: owner-ask=json", row: null }; }
+        const row = wanted === null || typeof wanted !== "object" ? null : StatusPublication.taskAt(ownerTasks, wanted.id, wanted.revision);
+        return row === null ? { reply: "refused: owner-ask=changed", row: null } : { reply: "ok", row: row, place: wanted.place };
+    }
+    function ownerTaskText(text) {
+        const found = ownerTaskOf(text);
+        return found.row === null ? found.reply : JSON.stringify({ text: StatusPublication.taskText(found.row) });
+    }
+    // Open the place at index `place` of the task's links.
+    function openOwnerTask(text) {
+        const found = ownerTaskOf(text);
+        if (found.row === null) return found.reply;
+        const link = found.row.links[found.place];
+        return link === undefined ? "refused: owner-ask=place" : shell.run.detached(DesktopLaunch.open(link.url));
+    }
+
     function publishOwnerAsks(message) {
+        if (message.type === "owner-asks-page") {
+            ownerTasks = StatusPublication.tasksPage(ownerTasks, message);
+            return true;
+        }
         if (message.type === "owner-asks") {
-            const reply = StatusPublication.write(shell.status, "ownerAsks", message.snapshot);
-            if (!shell.status.isOk(reply)) throw new Error("jarvis: " + reply);
-            return reply === "ok";
+            ownerTasks = StatusPublication.tasksHeard(ownerTasks, message.snapshot);
+            return showOwnerTasks();
         }
         const operation = ownerAskOperation();
         if (operation === null || operation.home !== shell.settings.home
@@ -1295,7 +1359,14 @@ Item {
             return true;
         }
         const answered = setOwnerAskOperation(Object.assign({}, operation, { kind: "answered", result: message.result }));
-        if (answered === "ok") recordOwnerAskReply(operation, message.result);
+        if (message.result.kind === "accepted" && shell.status.isOk(answered))
+            ownerTasks = StatusPublication.tasksActed(ownerTasks, operation.request, new Date().toISOString());
+        // The daemon reads the list again after each answer of the package.
+        // An action that never reached it is followed by no read.
+        if (message.result.kind !== "not-sent") {
+            ownerTasks = Object.assign({}, ownerTasks, { settling: true });
+            if (!showOwnerTasks()) return false;
+        }
         if (answered !== "refused: status=ownerAskAnswer reason=size") return answered === "ok";
         // A larger receipt can lose its room after reservation. Keep the exact
         // retry, or the smaller known-not-sent terminal, rather than lose the action.
@@ -1304,45 +1375,6 @@ Item {
             { kind: message.result.kind === "not-sent" ? "not-sent" : "unknown" }));
         if (!shell.status.isOk(retained)) throw new Error("jarvis: " + retained);
         return retained === "ok";
-    }
-
-    // The console's answered questions (History.answered): each Reply the
-    // package accepted, newest first, under the home it was sent from. The
-    // package lists no answered view, so this shell-memory value is the only
-    // record. Every plugin status key shares the core's one UTF-8 quota
-    // (PluginLogic.statusWrite), so RECORD_BYTES caps the record's share as
-    // that writer counts it: the oldest rows go first, and a row that alone
-    // passes it is not recorded.
-    function recordOwnerAskReply(operation, result) {
-        const ROWS = 20, QUESTION_CHARS = 200, REPLY_CHARS = 500, RECORD_BYTES = 8192;
-        if (result.kind !== "accepted" || operation.request.action !== "reply") return;
-        const held = shell.status.values.ownerAsksAnswered;
-        const rows = held === undefined || held === null || held.home !== operation.home ? [] : held.rows;
-        // A Retry replays the package's stored receipt for the same request.
-        if (rows.some(row => row.requestId === result.requestId)) return;
-        // The daemon writes the receipt before it reads the list again and
-        // starts no other read while the action runs, so the page is still
-        // the one the reply was sent from.
-        const page = shell.status.values.ownerAsks;
-        const ask = page === undefined || page === null || page.kind !== "ready" ? undefined
-            : page.active.concat(page.snoozed).find(row => row.id === operation.request.id);
-        if (ask === undefined) {
-            console.warn("jarvis: owner-asks answered=unrecorded cause=row-unread");
-            return;
-        }
-        const cut = (text, chars) => Array.from(text).slice(0, chars).join("");
-        const row = { requestId: result.requestId, id: ask.id, what: cut(ask.what.trim().split("\n")[0], QUESTION_CHARS),
-            askedBy: ask.askedBy.name, askedAt: ask.askedAt, repliedAt: Date.now(), text: cut(operation.request.text, REPLY_CHARS) };
-        const record = { home: operation.home, rows: [row].concat(rows).slice(0, ROWS) };
-        while (record.rows.length > 0 && Protocol.bytes(JSON.stringify(record)) > RECORD_BYTES) record.rows.pop();
-        // status.set, not StatusPublication.write: that writer releases the
-        // ask page to make room, and this optional record must never take
-        // the Needs you page's place.
-        const reply = record.rows.length === 0 ? "refused: status=ownerAsksAnswered reason=size"
-            : shell.status.set("ownerAsksAnswered", record);
-        if (shell.status.isOk(reply)) return;
-        if (reply === "refused: status=ownerAsksAnswered reason=size") console.warn("jarvis: owner-asks answered=refused");
-        else throw new Error("jarvis: " + reply);
     }
 
     function stopTask(task) {
@@ -1874,7 +1906,7 @@ Item {
                     }
                     continue;
                 }
-                if (message.type === "owner-asks" || message.type === "owner-ask-answer") {
+                if (["owner-asks", "owner-asks-page", "owner-ask-answer"].indexOf(message.type) !== -1) {
                     if (!publishOwnerAsks(message)) return;
                     continue;
                 }
@@ -1961,10 +1993,10 @@ Item {
         const stale = StatusPublication.write(shell.status, "detail", null);
         if (!shell.status.isOk(stale)) throw new Error("jarvis: " + stale);
         if (stale !== "ok") return;
-        // The ended child's package reading is no longer current either.
-        // Recovery belongs to this Service, independently of this optional page.
-        if (!publishOwnerAsks({ type: "owner-asks", snapshot: { kind: "unavailable",
-                cause: "Jarvis stopped. Start Jarvis to read your asks again." } })) return;
+        // No one reads the owner's tasks now; the last list stays under a
+        // notice that says so.
+        if (!publishOwnerAsks({ type: "owner-asks", snapshot: { kind: "unavailable", reason: "stopped",
+                at: new Date().toISOString(), asked: false } })) return;
         if (permanent || retries === 5) {
             lifetime = { kind: "problem" };
             publishDaemon(Gate.startStatus(cause, false));

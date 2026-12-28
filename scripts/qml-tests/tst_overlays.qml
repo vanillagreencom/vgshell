@@ -83,8 +83,9 @@ Item {
             MenuItem { id: settingsEntry; text: "Settings"; iconName: "settings" }
         }
         Menu { id: helpMenu
-            MenuItem { id: helpEntry; text: "Message limits"; info: "A useful limit for this view."; helpReturnFocus: host }
+            MenuItem { id: helpEntry; text: "Message limits"; opensDialog: true; onTriggered: menuHelp.openInfo(helpMenu.keyChose) }
         }
+        InfoButton { id: menuHelp; visible: false; title: "Message limits"; info: "A useful limit for this view."; returnFocus: host }
         Menu { id: oneWord
             MenuItem { text: "Off" }
         }
@@ -241,25 +242,38 @@ Item {
             host.x = 0;
         }
 
-        function test_menu_help_uses_the_dotted_label_and_returns_to_its_opener_data() {
+        // An entry that opens a dialog closes the menu and leaves the keys
+        // to the dialog, which gives them back to the menu's opener.
+        function test_a_menu_entry_opens_its_dialog_and_returns_to_its_opener_data() {
             return [{ tag: "keyboard", pointer: false }, { tag: "pointer", pointer: true }];
         }
-        function test_menu_help_uses_the_dotted_label_and_returns_to_its_opener(data) {
+        function test_a_menu_entry_opens_its_dialog_and_returns_to_its_opener(data) {
             helpMenu.open("key");
             tryCompare(helpMenu, "opened", true);
-            const label = semanticLabelItems(helpEntry)[0];
-            verify(label !== undefined);
-            if (data.pointer) mouseClick(label);
+            if (data.pointer) mouseClick(helpEntry);
             else keyClick(Qt.Key_Enter);
-            tryCompare(label, "infoOpen", true);
+            tryCompare(menuHelp, "infoOpen", true);
             tryCompare(helpMenu, "opened", false);
-            const modal = helpDialog(label);
+            const modal = helpDialog(menuHelp);
             compare(modal.screenOwner, host);
-            label.closeInfo();
+            menuHelp.closeInfo();
             tryCompare(host, "activeFocus", true);
             // The opener is a plain Item, which draws no ring itself: read
             // the shared rule for the focus it was handed back (D154).
             compare(KeyNavLogic.ringShown(Qt.TabFocusReason), !data.pointer, "the focus handed back shows the ring only after a key pick");
+        }
+
+        // A dotted underline marks a setting that has help, never a menu's
+        // entry. Every menu of VGS takes its entries from MenuItem, so no
+        // form of one may draw a text with it.
+        function test_no_menu_entry_draws_a_dotted_underline() {
+            const forms = [menu, barMenu, nested, helpMenu, oneWord, homed].reduce((all, owner) => all.concat(owner.items()), []);
+            verify(forms.some(entry => entry.opensDialog) && forms.some(entry => entry.opensSubmenu) && forms.some(entry => entry.checked) && forms.some(entry => entry.shortcut !== ""));
+            const drawn = node => [node].concat(...node.children.map(drawn));
+            for (const entry of forms) {
+                compare(drawn(entry).filter(item => item.dottedUnderline === true || item instanceof LinkText).length, 0, entry.text);
+                compare(entry.info, undefined, entry.text + " has no help of its own");
+            }
         }
 
         function test_menu_moves_and_triggers_by_key() {

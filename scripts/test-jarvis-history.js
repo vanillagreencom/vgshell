@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The Jarvis console's History list: History.entries filters, searches and
-// orders conversations, coding tasks, problems and answered questions, and
-// History.groups puts them under Today, This week and Earlier.
+// orders conversations, coding tasks and problems, and History.groups puts
+// them under Today, This week and Earlier.
 // Exit 77: the Europe/Berlin zone the group bounds are read in is missing.
 "use strict";
 // The bounds fall on local midnight, so the zone is pinned before any Date
@@ -34,27 +34,20 @@ const world = {
     ],
     tasks: [{ id: "t-week", goal: "Fix the console", agent: "runtime", state: "done", failure: null,
         createdAt: at("2026-03-28T10:00:00Z"), endedAt: null }],
-    problems: [failure],
-    answered: [{ requestId: "r-1", id: "tracker-design", what: "Which colour for the header?", askedBy: "VGS overseer",
-        askedAt: "2026-03-30T08:00:00Z", repliedAt: at("2026-03-30T09:00:00Z"), text: "Use the accent." }]
+    problems: [failure]
 };
-const empty = { sessions: [], tasks: [], problems: [], answered: [] };
+const empty = { sessions: [], tasks: [], problems: [] };
 const problemKey = "problem:" + at("2026-03-27T21:59:59.000Z") + ":Deleting a file was refused.";
 
 // [kind, query, sources, keys newest first]
 const filters = [
-    ["all", "", world, ["conversation:s-today", "answered:r-1", "task:t-week", problemKey, "conversation:s-old"]],
+    ["all", "", world, ["conversation:s-today", "task:t-week", problemKey, "conversation:s-old"]],
     ["conversation", "", world, ["conversation:s-today", "conversation:s-old"]],
     ["task", "", world, ["task:t-week"]],
     ["problem", "", world, [problemKey]],
-    ["answered", "", world, ["answered:r-1"]],
-    ["answered", "colour", world, ["answered:r-1"]],
-    ["answered", "overseer", world, ["answered:r-1"]],
-    ["answered", "accent", world, ["answered:r-1"]],
-    ["all", "accent", world, ["answered:r-1"]],
     ["all", "route", world, ["conversation:s-today"]],
     ["all", "nothing has these words", world, []],
-    ...["all", "conversation", "task", "problem", "answered"].map(kind => [kind, "", empty, []])
+    ...["all", "conversation", "task", "problem"].map(kind => [kind, "", empty, []])
 ];
 for (const [kind, query, sources, keys] of filters) {
     const rows = plain(History.entries(sources, query, kind));
@@ -64,7 +57,7 @@ for (const [kind, query, sources, keys] of filters) {
     assert.ok(rows.every((row, index) => index === 0 || rows[index - 1].at >= row.at), label + ": newest first");
 }
 const shown = plain(History.entries(world, "", "all"));
-assert.deepEqual(shown.map(row => row.at), [at("2026-03-31T07:00:00Z"), at("2026-03-30T09:00:00Z"),
+assert.deepEqual(shown.map(row => row.at), [at("2026-03-31T07:00:00Z"),
     at("2026-03-28T10:00:00Z"), at("2026-03-27T21:59:59.000Z"), at("2026-03-01T10:00:00Z")], "each kind's time");
 assert.equal(shown.find(row => row.kind === "problem").row.at, at(failure.time), "a problem carries its record's time");
 assert.throws(() => History.entries(world, "", "tasks"), /^Error: jarvis history: kind="tasks" unexpected$/);
@@ -103,11 +96,5 @@ for (const [now, times, expected] of groups) {
     const rows = times.map(time => ({ key: time, at: at(time) }));
     assert.deepEqual(plain(History.groups(rows, at(now))).map(group => [group.name, group.rows.map(row => row.key)]), expected, now);
 }
-
-// [record, home, rows]: the record shows only under the home it was written for.
-const record = { home: "/home/a", rows: world.answered };
-for (const [held, home, rows] of [
-    [record, "/home/a", world.answered], [record, "/home/b", []], [undefined, "/home/a", []], [null, "/home/a", []]
-]) assert.deepEqual(plain(History.answered(held, home)), plain(rows), JSON.stringify([held, home]));
 
 console.log("test-jarvis-history: ok");

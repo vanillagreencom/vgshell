@@ -80,10 +80,13 @@ var MEMORY_TEXT_MAX = 16 * 1024;
 var MEMORY_LABELS = ["speech", "desktop", "home", "clipboard", "file", "screen", "web", "command", "agent"];
 // Desktop entries stop here, so a list reply stays far below MAX_LINE_BYTES.
 var ENTRIES_BYTES = 192 * 1024;
-// The package publishes a page, not a complete backlog. Counts remain
-// canonical while the console replaces its bounded visible page.
+// The Jarvis package's bounds on one page of owner asks (its
+// references/owner-asks.md). The daemon walks every page of a view.
 var OWNER_ASK_ROWS = 32;
 var OWNER_ASK_BYTES = 16 * 1024;
+var OWNER_ASK_VIEWS = ["active", "snoozed", "answered"];
+// The console's sections of Owner Tasks.
+var OWNER_TASK_SECTIONS = ["open", "answered", "snoozed"];
 
 function instant(value) {
     // Qt's ISO parser reads the fraction as an integer. Keep only the
@@ -92,44 +95,70 @@ function instant(value) {
         && Number.isFinite(Date.parse(value.replace(/(\.\d{3})\d+/, "$1")));
 }
 
-function ownerAskRows(rows, view, wire) {
-    if (!Array.isArray(rows) || rows.length > OWNER_ASK_ROWS) fail("owner-ask-rows");
-    var ids = Object.create(null);
-    var accepted = [];
-    for (var input of rows) {
-        if (!object(input)) fail("shape-owner-ask-row");
-        var fields = ["id", "revision", "kind", "what", "askedBy", "askedAt", "link", "threadRef", "state", "snoozedUntil", "actions"];
-        if (input.statusText !== undefined) fields.push("statusText");
-        // A task can be marked done; a decision, or a row without a type, cannot.
-        if (input.askType !== undefined) fields.push("askType");
-        // Package rows can gain metadata. Keep it out of the daemon's wire snapshot.
-        var row = input;
-        if (!wire) {
-            row = {};
-            for (var field of fields)
-                if (Object.prototype.hasOwnProperty.call(input, field)) row[field] = input[field];
-        }
-        keys(row, fields, "owner-ask-row");
-        // The package supplies the complete request. The page byte limit
-        // bounds it, and LF is allowed so the action dialog retains its lines.
-        if (!printable(row.id, 1, 128) || Object.prototype.hasOwnProperty.call(ids, row.id)
-                || !printable(row.revision, 1, 128) || typeof row.what !== "string" || row.what.length === 0
-                || /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/.test(row.what)
-                || ["jarvis-ask", "tracker-item", "fleet-approval"].indexOf(row.kind) === -1
-                || !instant(row.askedAt) || !printable(row.threadRef, 1, 200)
-                || ["open", "checking", "snoozed"].indexOf(row.state) === -1
-                || (view === "snoozed") !== (row.state === "snoozed")
-                || (row.state === "snoozed" ? !instant(row.snoozedUntil) : row.snoozedUntil !== null)
-                || row.statusText !== undefined && !printable(row.statusText, 0, 200)
-                || row.askType !== undefined && ["task", "decision"].indexOf(row.askType) === -1) fail("owner-ask-row");
-        ids[row.id] = true;
-        keys(row.askedBy, ["id", "name"], "owner-ask-sender");
-        if (!printable(row.askedBy.id, 1, 128) || !printable(row.askedBy.name, 1, 100)) fail("owner-ask-sender");
-        // An ask that was never posted on a tracker has no link.
+// Text another program wrote, with LF as its only control character.
+function lines(value) {
+    return typeof value === "string" && !/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/.test(value);
+}
+
+// One package row as VGS holds it: every optional field with its default,
+// and the metadata VGS does not read left out. An older package names one
+// `link` and no `links`; its kind is then unknown.
+function ownerTask(row, view) {
+    if (!object(row)) fail("shape-owner-ask-row");
+    keys(row.askedBy, ["id", "name"], "owner-ask-sender");
+    var links = row.links;
+    if (links === undefined) {
+        links = [];
         if (row.link !== null) {
             keys(row.link, ["label", "url"], "owner-ask-link");
-            if (!printable(row.link.label, 1, 100) || !printable(row.link.url, 1, 2048)
-                    || !/^https?:\/\/[^\s]+$/.test(row.link.url)) fail("owner-ask-link");
+            links = [{ kind: "other", label: row.link.label, url: row.link.url }];
+        }
+    }
+    var answer = null;
+    if (row.answer !== undefined) {
+        if (!object(row.answer) || typeof row.answer.text !== "string") fail("owner-ask-reply");
+        // The owner types his answer in any app, so a tab or a carriage
+        // return in it is text, never a reason to refuse the list.
+        answer = { text: row.answer.text.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, " "), at: row.answer.at, channel: row.answer.channel === undefined ? "" : row.answer.channel };
+    }
+    return {
+        id: row.id, revision: row.revision, kind: row.kind, askType: row.askType === undefined ? "decision" : row.askType,
+        title: row.title === undefined ? "" : row.title, what: row.what, summary: row.summary === undefined ? "" : row.summary,
+        asker: row.askedBy.name, askedAt: row.askedAt, state: row.state,
+        until: view === "answered" ? null : row.snoozedUntil, statusText: row.statusText === undefined ? "" : row.statusText,
+        links: links, answer: answer, actions: view === "answered" ? null : row.actions
+    };
+}
+
+// The rows of one page of VIEW, as ownerTask writes them. The daemon judges
+// what it read and the service what it was sent.
+function ownerTasks(rows, view) {
+    if (!Array.isArray(rows) || rows.length > OWNER_ASK_ROWS) fail("owner-ask-rows");
+    var ids = Object.create(null);
+    for (var row of rows) {
+        keys(row, ["id", "revision", "kind", "askType", "title", "what", "summary", "asker", "askedAt", "state", "until",
+            "statusText", "links", "answer", "actions"], "owner-ask-row");
+        if (!printable(row.id, 1, 128) || ids[row.id] === true || !printable(row.revision, 1, 128)
+                || ["jarvis-ask", "tracker-item", "fleet-approval"].indexOf(row.kind) === -1
+                || ["task", "decision"].indexOf(row.askType) === -1
+                || !printable(row.title, 0, 300) || !lines(row.what) || row.what === "" || !lines(row.summary)
+                || !instant(row.askedAt)
+                || (view === "answered" ? ["answered"] : view === "snoozed" ? ["snoozed"] : ["open", "checking"]).indexOf(row.state) === -1
+                || (view === "snoozed" ? !instant(row.until) : row.until !== null)
+                || !printable(row.statusText, 0, 400)) fail("owner-ask-row");
+        ids[row.id] = true;
+        if (!printable(row.asker, 1, 100)) fail("owner-ask-sender");
+        if (!Array.isArray(row.links) || row.links.length > 8) fail("owner-ask-link");
+        for (var link of row.links) {
+            keys(link, ["kind", "label", "url"], "owner-ask-link");
+            if (["slack", "linear", "other"].indexOf(link.kind) === -1 || !printable(link.label, 1, 100)
+                    || !printable(link.url, 1, 2048) || !/^https?:\/\/[^\s]+$/.test(link.url)) fail("owner-ask-link");
+        }
+        if (row.answer === null ? view === "answered" : !lines(row.answer.text) || !instant(row.answer.at)
+                || !printable(row.answer.channel, view === "answered" ? 1 : 0, 40)) fail("owner-ask-reply");
+        if (view === "answered") {
+            if (row.actions !== null) fail("owner-ask-actions");
+            continue;
         }
         keys(row.actions, ["reply", "done", "later"], "owner-ask-actions");
         for (var action of ["reply", "done", "later"]) {
@@ -138,40 +167,35 @@ function ownerAskRows(rows, view, wire) {
             if (typeof offer.allowed !== "boolean" || !printable(offer.reason, offer.allowed ? 0 : 1, 200)
                     || offer.allowed && offer.reason !== "") fail("owner-ask-offer");
         }
-        accepted.push(row);
     }
-    return accepted;
+    return rows;
 }
 
-function ownerAsksKeys(value, wanted, name) {
-    var hasUnread = object(value) && Object.prototype.hasOwnProperty.call(value, "unread");
-    if (hasUnread) wanted.push("unread");
-    keys(value, wanted, name);
-    if (!hasUnread) return;
-
-    // KEN-6325 sends up to eight source summaries and one overflow summary.
-    if (!Array.isArray(value.unread) || value.unread.length === 0 || value.unread.length > 9) fail(name);
-    for (var source of value.unread) {
+// KEN-6325 sends up to eight source summaries and one overflow summary.
+function ownerAsksUnread(unread) {
+    if (!Array.isArray(unread) || unread.length === 0 || unread.length > 9) fail("owner-asks-unread");
+    for (var source of unread) {
         if (typeof source !== "string" || source.length === 0 || Array.from(source).length > 160
-                || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(source)) fail(name);
+                || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(source)) fail("owner-asks-unread");
     }
 }
 
-// Both the package reader and the two wire endpoints use these judges.
-function ownerAsksPage(page, view, cursor, wire) {
-    ownerAsksKeys(page, ["v", "homeId", "revision", "observedAt", "activeCount", "snoozedCount", "rows", "nextCursor", "complete"], "owner-asks-page");
+// One page the package answered for VIEW at CURSOR, its rows as ownerTask
+// writes them.
+function ownerAsksPage(page, view, cursor) {
+    var fields = ["v", "homeId", "revision", "observedAt", "activeCount", "snoozedCount", "rows", "nextCursor", "complete"];
+    var partial = object(page) && page.unread !== undefined;
+    keys(page, partial ? fields.concat(["unread"]) : fields, "owner-asks-page");
+    if (partial) ownerAsksUnread(page.unread);
     if (page.v !== 1 || !printable(page.homeId, 1, 128) || !printable(page.revision, 1, 128)
             || !instant(page.observedAt) || !Number.isSafeInteger(page.activeCount) || page.activeCount < 0
             || !Number.isSafeInteger(page.snoozedCount) || page.snoozedCount < 0
             || !(page.nextCursor === null || printable(page.nextCursor, 1, 200))
             || typeof page.complete !== "boolean" || page.complete !== (page.nextCursor === null)
             || page.nextCursor !== null && page.nextCursor === cursor
+            || !Array.isArray(page.rows) || !page.complete && page.rows.length === 0
             || bytes(JSON.stringify(page)) > OWNER_ASK_BYTES) fail("owner-asks-page");
-    var rows = ownerAskRows(page.rows, view, wire);
-    var count = view === "active" ? page.activeCount : page.snoozedCount;
-    if (page.rows.length > count || !page.complete && page.rows.length === 0
-            || cursor === null && page.complete && count !== page.rows.length) fail("owner-asks-count");
-    return wire ? page : Object.assign({}, page, { rows: rows });
+    return Object.assign({}, page, { rows: ownerTasks(page.rows.map(function (row) { return ownerTask(row, view); }), view) });
 }
 
 function ownerAskAction(value) {
@@ -197,24 +221,33 @@ function ownerAskAnswer(value, action, internal) {
     return value;
 }
 
+// What one read of the owner asks came to. The rows go ahead of it, in
+// owner-asks-page messages, and `ready` puts the pages of its `views` in
+// place, all of one `revision`. `asked` is a read the owner asked for, `at`
+// when it ended, and `older` a package that has no answered view. `kept` is
+// a list that changed under each walk of `views`: every list stays as it
+// was. `cleared` ends the lists of the home before.
 function ownerAsksSnapshot(value) {
     if (!object(value)) fail("owner-asks-snapshot");
-    if (value.kind === "reading" || value.kind === "unsupported") keys(value, ["kind"], "owner-asks-" + value.kind);
+    var walked = function (views) {
+        return Array.isArray(views) && views[0] === "active"
+            && views.every(function (view, index) { return OWNER_ASK_VIEWS.indexOf(view) !== -1 && views.indexOf(view) === index; });
+    };
+    if (["cleared", "reading", "unsupported"].indexOf(value.kind) !== -1) keys(value, ["kind"], "owner-asks-" + value.kind);
     else if (value.kind === "unavailable") {
-        keys(value, ["kind", "cause"], "owner-asks-unavailable");
-        if (!printable(value.cause, 1, 200)) fail("owner-asks-unavailable");
+        keys(value, ["kind", "reason", "at", "asked"], "owner-asks-unavailable");
+        if (["home", "failed"].indexOf(value.reason) === -1 || !instant(value.at) || typeof value.asked !== "boolean") fail("owner-asks-unavailable");
+    } else if (value.kind === "kept") {
+        keys(value, ["kind", "at", "asked", "views"], "owner-asks-kept");
+        if (!instant(value.at) || typeof value.asked !== "boolean" || !walked(value.views)) fail("owner-asks-kept");
     } else if (value.kind === "ready") {
-        ownerAsksKeys(value, ["kind", "homeId", "revision", "observedAt", "activeCount", "snoozedCount", "active", "snoozed",
-            "activeCursor", "activeNextCursor", "snoozedCursor", "snoozedNextCursor"], "owner-asks-ready");
-        for (var view of ["active", "snoozed"]) {
-            if (!(value[view + "Cursor"] === null || printable(value[view + "Cursor"], 1, 200))) fail("owner-asks-cursor");
-            ownerAsksPage({ v: 1, homeId: value.homeId, revision: value.revision, observedAt: value.observedAt,
-                activeCount: value.activeCount, snoozedCount: value.snoozedCount, rows: value[view],
-                nextCursor: value[view + "NextCursor"], complete: value[view + "NextCursor"] === null }, view, value[view + "Cursor"], true);
-        }
-        if (bytes(JSON.stringify(value)) > 2 * OWNER_ASK_BYTES
-                || value.active.some(function (active) { return value.snoozed.some(function (snoozed) { return active.id === snoozed.id; }); }))
-            fail("owner-asks-snapshot");
+        var fields = ["kind", "at", "asked", "revision", "snoozedCount", "views", "older"];
+        keys(value, value.unread === undefined ? fields : fields.concat(["unread"]), "owner-asks-ready");
+        if (value.unread !== undefined) ownerAsksUnread(value.unread);
+        if (!instant(value.at) || typeof value.asked !== "boolean" || typeof value.older !== "boolean"
+                || !printable(value.revision, 1, 128)
+                || !Number.isSafeInteger(value.snoozedCount) || value.snoozedCount < 0 || !walked(value.views))
+            fail("owner-asks-ready");
     } else fail("owner-asks-kind");
     return value;
 }
@@ -749,11 +782,9 @@ function accept(line, direction) {
         } else if (message.intent === "owner-ask-action") {
             keys(message, fields.concat(["request"]), "owner-ask-intent");
             ownerAskAction(message.request);
-        } else if (message.intent === "owner-asks-page") {
-            keys(message, fields.concat(["view", "cursor", "expectedRevision"]), "owner-asks-page-intent");
-            if (["active", "snoozed"].indexOf(message.view) === -1
-                    || !(message.cursor === null || printable(message.cursor, 1, 200))
-                    || !printable(message.expectedRevision, 1, 128)) fail("owner-asks-page-intent");
+        } else if (message.intent === "owner-asks-section") {
+            keys(message, fields.concat(["section"]), "owner-asks-section");
+            if (OWNER_TASK_SECTIONS.indexOf(message.section) === -1) fail("owner-asks-section");
         } else if (message.intent === "say") {
             keys(message, fields.concat(["text"]), "say");
             // Typed messages can contain line feeds. Keep every other wire
@@ -818,6 +849,13 @@ function accept(line, direction) {
         if (direction !== "daemon") fail("direction-owner-asks");
         keys(message, ["v", "type", "gen", "revision", "snapshot"], "owner-asks");
         ownerAsksSnapshot(message.snapshot);
+        break;
+    // One page of a walk of VIEW, `first` when the walk starts there.
+    case "owner-asks-page":
+        if (direction !== "daemon") fail("direction-owner-asks-page");
+        keys(message, ["v", "type", "gen", "revision", "view", "first", "rows"], "owner-asks-page");
+        if (OWNER_ASK_VIEWS.indexOf(message.view) === -1 || typeof message.first !== "boolean") fail("owner-asks-page");
+        ownerTasks(message.rows, message.view);
         break;
     case "owner-ask-answer":
         if (direction !== "daemon") fail("direction-owner-ask-answer");

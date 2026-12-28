@@ -13,10 +13,10 @@ import qs.Ui
 // An entry with `iconName` draws as a small ghost IconButton instead, after
 // the text buttons, `label` its accessible name and `tooltip`, when set,
 // its tooltip and description; a line of icons alone stands
-// `stack.inline` apart, as a header's icon buttons do. `sourceLabel`
-// draws the source as the external-link IconButton at the right end of
-// the buttons' line, centred on it, `sourceLabel` its name and tooltip;
-// a row sets it or `linkText`, never both.
+// `stack.inline` apart, as a header's icon buttons do. `places`, a list
+// of { iconName, label }, draws one small IconButton for each place the
+// message stands in, at the right end of the sender's line, `label` its
+// name and tooltip; a press emits `placeActivated` with its index.
 // The avatar draws only while `initials` or `avatarIcon` names one; without
 // it the name reads as a muted hint over the title, as a card's source
 // line does. `turn` draws a conversation turn instead, with no avatar, name
@@ -50,7 +50,7 @@ Item {
     property int titleLines: 0
     property string bodyText: ""
     property string linkText: ""
-    property string sourceLabel: ""
+    property var places: []
     property string stateText: ""
     property string stateTone: "neutral"
     property string above: ""
@@ -79,6 +79,7 @@ Item {
     readonly property real contentX: own ? width - ownWidth + paddingX : paddingX + (hasAvatar ? avatarSize + Theme.stack.group : 0)
 
     signal sourceActivated()
+    signal placeActivated(int index)
     signal actionTriggered(string id)
 
     readonly property var textKeys: actions.filter(action => !action.iconName).map(action => String(action.id))
@@ -161,10 +162,10 @@ Item {
         Item {
             visible: root.turn === ""
             width: parent.width
-            height: Math.max(root.hasAvatar ? root.avatarSize : 0, names.implicitHeight, state.visible ? state.height : 0)
+            height: Math.max(root.hasAvatar ? root.avatarSize : 0, names.implicitHeight, state.visible ? state.height : 0, placeRow.height)
             Flow {
                 id: names
-                width: Math.max(0, parent.width - (state.visible ? state.width + Theme.stack.inline : 0))
+                width: Math.max(0, parent.width - (state.visible ? state.width + Theme.stack.inline : 0) - (placeRow.width > 0 ? placeRow.width + Theme.stack.inline : 0))
                 spacing: Theme.stack.inline
                 anchors.verticalCenter: parent.verticalCenter
                 Label {
@@ -197,8 +198,28 @@ Item {
                 text: root.stateText
                 tone: root.stateTone
                 width: Math.min(implicitWidth, parent.width)
+                anchors.right: placeRow.width > 0 ? placeRow.left : parent.right
+                anchors.rightMargin: placeRow.width > 0 ? Theme.stack.inline : 0
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            Row {
+                id: placeRow
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
+                spacing: Theme.stack.inline
+                Repeater {
+                    // The count, so a list read again keeps its icons and
+                    // the focus on them.
+                    model: root.places.length
+                    IconButton {
+                        required property int index
+                        readonly property var place: root.places[index] ?? ({ iconName: "link", label: "Open link" })
+                        size: "sm"
+                        iconName: place.iconName
+                        label: place.label
+                        onClicked: root.placeActivated(index)
+                    }
+                }
             }
         }
         Label {
@@ -242,21 +263,20 @@ Item {
             id: answers
             readonly property bool hasButtons: root.actions.length > 0
             readonly property bool hasLink: root.linkText !== ""
-            readonly property bool hasSource: root.sourceLabel !== ""
             // The buttons' one-line width and the link's unwrapped width
             // read no width of this item, so the choice holds no loop.
             readonly property bool linkBeside: hasButtons && hasLink
                 && buttons.lineWidth + Theme.stack.page + sourceLink.implicitWidth <= width
-            readonly property real rowTop: hasButtons || hasSource ? Theme.stack.inline : 0
-            readonly property real rowHeight: Math.max(buttons.implicitHeight, linkBeside ? sourceLink.height : 0, sourceIcon.height)
-            visible: hasButtons || hasLink || hasSource
+            readonly property real rowTop: hasButtons ? Theme.stack.inline : 0
+            readonly property real rowHeight: Math.max(buttons.implicitHeight, linkBeside ? sourceLink.height : 0)
+            visible: hasButtons || hasLink
             width: parent.width
             implicitHeight: hasLink && !linkBeside ? sourceLink.y + sourceLink.height : rowTop + rowHeight
             RowActions {
                 id: buttons
                 visible: answers.hasButtons
                 y: answers.rowTop + (answers.rowHeight - implicitHeight) / 2
-                width: answers.linkBeside ? lineWidth : parent.width - (answers.hasSource ? sourceIcon.width + Theme.stack.inline : 0)
+                width: answers.linkBeside ? lineWidth : parent.width
                 gap: root.textKeys.length === 0 ? Theme.stack.inline : Theme.stack.page
                 Repeater {
                     id: actionItems
@@ -287,19 +307,6 @@ Item {
                         disabledReason: actionData.disabledReason === undefined ? "" : actionData.disabledReason
                         onClicked: root.actionTriggered(actionData.id)
                     }
-                }
-            }
-            // Built only with a label, which an IconButton requires.
-            Loader {
-                id: sourceIcon
-                active: answers.hasSource
-                x: parent.width - width
-                y: answers.rowTop + (answers.rowHeight - height) / 2
-                sourceComponent: IconButton {
-                    size: "sm"
-                    iconName: "external-link"
-                    label: root.sourceLabel
-                    onClicked: root.sourceActivated()
                 }
             }
             // After the buttons, so Tab reaches it in the order it reads.

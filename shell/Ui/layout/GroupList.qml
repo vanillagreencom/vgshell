@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Templates as T
+import Quickshell
 import qs.Commons
 import qs.Ui
 
@@ -22,13 +23,20 @@ import qs.Ui
 // divided alike whatever holds it. `inkAbove` and `inkBelow` are where
 // the first shown group's drawn content starts and the last one's ends, so
 // an outer list and a section after the list measure from that ink.
+// `boxed` draws the groups as the rows of one outlined box, each padded by
+// itself: a row starts where the one above it ends, the hairline runs on
+// that edge from side to side, and the box is what a neighbour measures
+// from. The box has no fill, so a fill inside a row stands out in it.
 Item {
     id: root
 
     default property alias groups: column.data
 
-    readonly property real inkAbove: column.shown.length === 0 ? 0 : Theme.inkAbove(column.shown[0])
-    readonly property real inkBelow: height - column.height + (column.shown.length === 0 ? 0 : Theme.inkBelow(column.shown[column.shown.length - 1]))
+    property bool boxed: false
+    readonly property real frame: boxed ? Theme.card.borderWidth : 0
+
+    readonly property real inkAbove: boxed ? 0 : column.shown.length === 0 ? 0 : Theme.inkAbove(column.shown[0])
+    readonly property real inkBelow: boxed ? 0 : height - column.height + (column.shown.length === 0 ? 0 : Theme.inkBelow(column.shown[column.shown.length - 1]))
     // How far a heading over a group list of its own starts its ink below
     // where its rows start theirs, in whole pixels; 0 for any other group.
     function headingLift(group) {
@@ -38,6 +46,7 @@ Item {
     }
     // The y of each hairline, one per gap between two shown groups.
     readonly property var hairlines: column.shown.slice(1).map((child, i) => {
+        if (boxed) return column.y + column.tops[i + 1] - Theme.divider.thickness;
         const above = column.tops[i] + column.shown[i].height - Theme.inkBelow(column.shown[i]);
         return Math.round((above + column.tops[i + 1] + Theme.inkAbove(child) - Theme.divider.thickness) / 2);
     })
@@ -49,8 +58,17 @@ Item {
     // the other while those bindings still run.
     // https://doc.qt.io/qt-6/qml-qtquick-controls-control.html#availableWidth-prop
     width: parent instanceof T.Control ? parent.availableWidth : parent ? parent.width : implicitWidth
-    implicitWidth: column.implicitWidth
-    implicitHeight: column.implicitHeight
+    implicitWidth: column.implicitWidth + 2 * frame
+    implicitHeight: column.implicitHeight + 2 * frame
+
+    Rectangle {
+        visible: root.boxed
+        anchors.fill: parent
+        color: "transparent"
+        radius: Theme.card.radius
+        border.color: Theme.card.border
+        border.width: root.frame
+    }
 
     // The groups in order, as a Column lays out its children: only those
     // shown and sized, each gap set by the group under it.
@@ -62,7 +80,7 @@ Item {
             const out = [];
             let y = 0;
             shown.forEach((child, i) => {
-                if (i > 0) y += Theme.groupList.gap - root.headingLift(child);
+                if (i > 0) y += root.boxed ? Theme.divider.thickness : Theme.groupList.gap - root.headingLift(child);
                 out.push(y);
                 y += child.height;
             });
@@ -71,7 +89,9 @@ Item {
 
         function place() { shown.forEach((child, i) => { child.y = tops[i]; }); }
 
-        width: root.width
+        x: root.frame
+        y: root.frame
+        width: root.width - 2 * root.frame
         implicitWidth: Math.max(0, ...shown.map(child => child.width))
         implicitHeight: shown.length === 0 ? 0 : tops[tops.length - 1] + shown[shown.length - 1].height
         onTopsChanged: place()
@@ -79,11 +99,15 @@ Item {
     }
 
     Repeater {
-        model: root.hairlines
+        // One hairline per place, kept as the list grows and as a group's
+        // height moves it: a Repeater over the array, or over its length,
+        // builds every hairline again at each change.
+        model: ScriptModel { values: root.hairlines.map((y, place) => place) }
         Divider {
-            required property real modelData
-            y: modelData
-            width: root.width
+            required property int index
+            x: root.frame
+            y: root.hairlines[index] ?? 0
+            width: root.width - 2 * root.frame
             color: Theme.groupList.divider
         }
     }

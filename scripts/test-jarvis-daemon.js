@@ -31,6 +31,9 @@ function releaseHeld(clock, state, send) {
 }
 // These fixtures exercise the daemon-owned diagnostic writer. Error assertions
 // keep its exact payload and separate explicit informational events from failures.
+// jarvisHome's package has no session program, so the owner's tasks cannot
+// be read in such a home: the daemon says so once for each home.
+const TASKS_UNREAD = "jarvis: warn owner-asks=list cause=home-blocked=package";
 function diagnosticPayload(stderr) {
     const warnings = stderr.split("\n").filter(Boolean).map(line => {
         const match = /^(.*) time=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)$/.exec(line);
@@ -567,7 +570,7 @@ async function inside() {
         assert.deepEqual(offered(), [[]], "unchanged offers are not sent again");
         // The partial home and the step back to the chosen folder log a
         // refusal each.
-        assert.equal(diagnosticPayload(err), "jarvis: warn home=missing\njarvis: warn home=not-set-up\njarvis: warn home=not-set-up\njarvis: warn home=not-set-up\njarvis: warn home=link\njarvis: warn home=link\njarvis: warn home=path\n");
+        assert.equal(diagnosticPayload(err), "jarvis: warn home=missing\njarvis: warn home=not-set-up\njarvis: warn home=not-set-up\njarvis: warn home=not-set-up\n" + TASKS_UNREAD + "\njarvis: warn home=link\njarvis: warn home=link\njarvis: warn home=path\n");
         assert.equal(fs.existsSync("/etc/vgs-jarvis-home"), false);
         // A ready home's package drift is read once, and with no kendex on
         // the world's PATH it reads as missing, never current (Drift.js); a
@@ -734,7 +737,7 @@ async function inside() {
             child.stdin.end();
             assert.deepEqual(await closed, [0, null], err);
         } finally { if (child.exitCode === null) child.kill("SIGKILL"); }
-        assert.equal(diagnosticPayload(err), "jarvis: warn home=link\n");
+        assert.equal(diagnosticPayload(err), TASKS_UNREAD + "\njarvis: warn home=link\n");
         cases++;
     }
     await homesRecord(daemon);
@@ -829,7 +832,7 @@ async function inside() {
                 && frame.homes.some(row => row.label === longLabel && row.value === longValue)));
             assert.deepEqual(JSON.parse(fs.readFileSync(path.join(longState, "homes.json"), "utf8")), { homes: [long] });
             assert.equal(longRun.child.exitCode, null, "the long home keeps the daemon running");
-            await longRun.close("");
+            await longRun.close(TASKS_UNREAD + "\n");
         } finally { if (longRun.child.exitCode === null) longRun.child.kill("SIGKILL"); }
 
         const outsideState = path.join(hello.directories.state, "homes-outside");
@@ -864,7 +867,7 @@ async function inside() {
             await writeRun.wait(messages => messages.some(frame => frame.type === "homes"
                 && frame.homes.some(row => row.value === longValue)));
             assert.equal(writeRun.child.exitCode, null, "a homes write failure keeps the daemon running");
-            await writeRun.close("jarvis: warn homes=write-failed\n");
+            await writeRun.close(TASKS_UNREAD + "\njarvis: warn homes=write-failed\n");
         } finally {
             if (writeRun.child.exitCode === null) writeRun.child.kill("SIGKILL");
         }
@@ -1980,7 +1983,7 @@ async function inside() {
         assert.equal(statuses.length, judged + 1, "the request judges the home once");
         assert.equal(statuses.at(-1).causes[0], "home=not-set-up", "the home waits for Setup");
         assert.equal(fs.existsSync(path.join(renderHome, ".agents")), false, "VGS restores no package file");
-    }, true, 0, "jarvis: warn home=not-set-up", null, hello.settings.sounds, {}, true);
+    }, true, 0, TASKS_UNREAD + "\njarvis: warn home=not-set-up", null, hello.settings.sounds, {}, true);
     for (const [name, needle, replacement] of [["render-removed", null, null],
         ["render-removed-unjudged", 'if (error.message !== "jarvis: home=absent") throw error; }\n        rejudge();\n',
             'if (error.message !== "jarvis: home=absent") throw error; }\n']]) {

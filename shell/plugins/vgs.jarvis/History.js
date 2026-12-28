@@ -154,13 +154,7 @@ function problems(rows, query) {
     }).filter(function (row) { return matches(query, [row.title, row.body]); });
 }
 
-// The service's answered-question record (Service.qml recordOwnerAskReply)
-// belongs to the home it was written under; another home shows none.
-function answered(record, home) {
-    return record === undefined || record === null || record.home !== home ? [] : record.rows;
-}
-
-var KINDS = ["all", "conversation", "task", "problem", "answered"];
+var KINDS = ["all", "conversation", "task", "problem"];
 
 // One History list, newest first. Each entry's key stays the same across
 // republishes of its source, so a keyed model keeps the row's delegate; the
@@ -176,8 +170,6 @@ function entries(sources, query, kind) {
     add("conversation", search(sources.sessions, query), function (row) { return row.id; }, function (row) { return row.started; });
     add("task", tasks(sources.tasks, query), function (row) { return row.id; }, function (row) { return row.createdAt; });
     add("problem", problems(sources.problems, query), function (row) { return row.at + ":" + row.title; }, function (row) { return row.at; });
-    add("answered", sources.answered.filter(function (row) { return matches(query, [row.what, row.askedBy, row.text]); }),
-        function (row) { return row.requestId; }, function (row) { return row.repliedAt; });
     return rows.sort(function (a, b) { return b.at - a.at || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0); });
 }
 

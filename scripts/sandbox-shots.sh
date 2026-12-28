@@ -287,7 +287,7 @@ shots_baseline_expect() { # SHARED_EXPECT LABEL WANT CMD...
         *:invoke)
           shots_baseline_assertions=false ;;
       esac ;;
-    jarvis_asks_request|jarvis_asks_refresh|jarvis_asks_page|power_display_wake_set|power_display_wake_end)
+    jarvis_asks_request|jarvis_asks_refresh|power_display_wake_set|power_display_wake_end)
       shots_baseline_assertions=false ;;
     held_status_set)
       shots_baseline_assertions=false ;;

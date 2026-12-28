@@ -441,15 +441,12 @@ function reportLook(state, value) { return look(state, undefined, value.hint ===
 
 // One status reading for the bar. Key hints and the console's model and
 // voice information belong to their own views.
-// The active asks still on the person, as the bar's count and the
-// console's Needs you both say it: the published snapshot's count across
-// every page less its loaded active rows in state checking, which wait on
-// their asker; 0 unless the snapshot is ready. A checking row on another
-// page stays counted.
-function asksNeedingYou(ownerAsks) {
-    if (ownerAsks === null || ownerAsks === undefined || ownerAsks.kind !== "ready") return 0;
-    var checking = ownerAsks.active.filter(function (row) { return row.state === "checking"; }).length;
-    return Math.max(0, ownerAsks.activeCount - checking);
+// How many tasks wait on the owner, as the bar's badge and the console's
+// Owner Tasks both say it. The service counts them apart from the list, so
+// a list with no room for its rows leaves the count whole.
+function openTasks(values) {
+    var counts = values.ownerAskCounts;
+    return counts === undefined || counts === null ? 0 : counts.open;
 }
 
 function view(values, voice) {

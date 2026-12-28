@@ -23,6 +23,10 @@ import qs.Ui
 // the size's own, `button.size.<size>.icon`, centred on whole pixels. The
 // corner is Button's `radius`; a filled round button, such as Send inside
 // a message box, sets `button.roundRadius`.
+// `count`, a whole number as text, draws Badge's corner count over the
+// glyph's top-right corner, as BarItem and Disclosure do; it takes no room,
+// and the accessible name says it after the label. `countRing` is the
+// ground the count's ring draws in, a page's own by default.
 // `glyphStart` and `glyphEnd` are the distances from the box's edges to
 // the glyph's painted ink: a header that puts a glyph, not a box, on its
 // content edge shifts the button by them (docs/architecture/design-system.md § Layout).
@@ -35,6 +39,8 @@ Button {
     property string tooltipSide: "below"
     // A state tone names a Theme.color token, including in a plugin-owned look.
     property string tone: ""
+    property string count: ""
+    property color countRing: Theme.surface.level.base.background
     property color restColor: Theme.color.textMuted
     property color activeColor: tokens.foreground
     property color onColor: Theme.button.checked.foreground
@@ -49,7 +55,7 @@ Button {
     topPadding: leftPadding
     bottomPadding: leftPadding
     implicitWidth: controlHeight
-    Accessible.name: label
+    Accessible.name: count === "" ? label : label + ", " + count
 
     background: Rectangle {
         implicitHeight: root.controlHeight
@@ -70,6 +76,20 @@ Button {
         color: root.tone !== "" ? Theme.color[root.tone] : root.checked ? root.onColor
             : root.variant === "ghost" && root.enabled && !(root.hovered || root.visualFocus || root.down) ? root.restColor : root.activeColor
         Behavior on color { ColorAnimation { duration: Theme.motion.duration.fast; easing.type: Theme.motion.easing.standard } }
+    }
+
+    Loader {
+        objectName: "icon-button-count"
+        active: root.count !== ""
+        x: root.leftPadding + glyph.width - width / 2
+        y: root.topPadding - height / 2
+        sourceComponent: Badge {
+            variant: "unread"
+            size: "corner"
+            text: root.count
+            border.color: root.countRing
+            Accessible.ignored: true
+        }
     }
 
     Tooltip {

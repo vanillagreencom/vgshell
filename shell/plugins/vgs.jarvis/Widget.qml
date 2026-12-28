@@ -24,10 +24,9 @@ BarWidget {
     readonly property var view: shell === null ? View.view({}, null)
         : View.view(shell.status.values, Providers.cloudVoice(shell.settings.voiceProvider))
 
-    readonly property var ownerAsks: shell === null || shell.status.values.ownerAsks === undefined ? null : shell.status.values.ownerAsks
-    // The asks still on the person, the number the console's Needs you says.
-    readonly property int asksCount: View.asksNeedingYou(ownerAsks)
-    readonly property bool hasAsks: asksCount > 0
+    // The tasks that wait on the owner, the number the console's Owner Tasks says.
+    readonly property int openTasks: shell === null ? 0 : View.openTasks(shell.status.values)
+    readonly property string openTasksText: openTasks === 0 ? "" : openTasks + (openTasks === 1 ? " Owner Task" : " Owner Tasks")
     implicitWidth: item.implicitWidth
     implicitHeight: barSize
     readonly property var detail: shell === null || shell.status.values.detail === undefined ? null : shell.status.values.detail
@@ -75,13 +74,13 @@ BarWidget {
     BarItem {
         id: item
         anchors.centerIn: parent
-        label: root.view.tooltip + (root.hasAsks ? ", " + root.asksCount + " asks need you" : "")
+        label: root.view.tooltip + (root.openTasksText === "" ? "" : ", " + root.openTasksText)
         iconName: root.view.icon
         tone: root.toneColor(root.view.tone)
         stateDot: root.view.stateDot
-        count: root.hasAsks ? String(root.asksCount) : ""
+        count: root.openTasks > 0 ? String(root.openTasks) : ""
         tooltip: reply.drawing ? "" : root.view.tooltip
-        tooltipDetails: reply.drawing ? [] : root.view.tooltipDetails
+        tooltipDetails: reply.drawing ? [] : root.view.tooltipDetails.concat(root.openTasksText === "" ? [] : [root.openTasksText])
         onTooltipPageActivated: (page, tab) => root.frame.openPage(page, tab)
         onClicked: root.openConsole()
     }

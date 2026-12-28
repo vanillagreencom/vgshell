@@ -60,7 +60,7 @@ Item {
 
     Widget { id: widget }
     // Both real views consume the same status publication. The hidden
-    // console is read for its Needs you tab's actual unreadCounts binding.
+    // console is read for its Owner Tasks icon's own count.
     Console { id: jarvisConsole; visible: false; shell: widget.shell }
 
     UnitCase {
@@ -177,36 +177,29 @@ Item {
             }
         }
 
-        function test_count_equals_console_needs_you_data() {
+        // The service counts the open tasks apart from the list, so the bar
+        // and the console say one number whatever the list holds.
+        function test_count_equals_console_owner_tasks_data() {
             return [
-                { tag: "unpublished", asks: undefined, count: "", drawn: "" },
-                { tag: "status-full", asks: null, count: "", drawn: "" },
-                { tag: "reading", asks: { kind: "reading" }, count: "", drawn: "" },
-                { tag: "unavailable", asks: { kind: "unavailable", cause: "Fixture unavailable" }, count: "", drawn: "" },
-                { tag: "zero", total: 0, count: "", drawn: "" },
-                { tag: "three", total: 3, count: "3", drawn: "3" },
-                { tag: "above-corner-limit", total: 13, count: "13", drawn: "9+" }
+                { tag: "unpublished", counts: undefined, count: "", drawn: "", words: "" },
+                { tag: "zero", counts: { open: 0, snoozed: 2 }, count: "", drawn: "", words: "" },
+                { tag: "one", counts: { open: 1, snoozed: 0 }, count: "1", drawn: "1", words: "1 Owner Task" },
+                { tag: "three", counts: { open: 3, snoozed: 0 }, count: "3", drawn: "3", words: "3 Owner Tasks" },
+                { tag: "above-corner-limit", counts: { open: 13, snoozed: 0 }, count: "13", drawn: "9+", words: "13 Owner Tasks" }
             ];
         }
-        function test_count_equals_console_needs_you(data) {
+        function test_count_equals_console_owner_tasks(data) {
             const values = root.ready({ capture: { kind: "open", gen: 1, op: 2, mode: "conversation" } });
-            // JarvisProtocol.ownerAsksPage accepts an empty final page with
-            // a non-null cursor. Its total is not that page's row count.
-            if (data.total !== undefined) values.ownerAsks = {
-                kind: "ready", homeId: "fixture-home", revision: "fixture-revision",
-                observedAt: "2026-11-06T15:00:00.000Z", activeCount: data.total, snoozedCount: 0,
-                active: [], snoozed: [], activeCursor: data.total > 0 ? "fixture-last-page" : null,
-                activeNextCursor: null, snoozedCursor: null, snoozedNextCursor: null
-            };
-            else if (data.asks !== undefined) values.ownerAsks = data.asks;
+            // The list gave its room to another reading.
+            values.ownerAsks = null;
+            if (data.counts !== undefined) values.ownerAskCounts = data.counts;
             widget.shell = root.shellWith(values);
-            const consoleCount = find(jarvisConsole, n => n.objectName === "needsCount");
-            verify(consoleCount !== null, "read the real Console's Needs you count");
-            compare(button().count, data.count, data.tag);
-            compare(button().count, jarvisConsole.needsYouCount > 0 ? consoleCount.text : "", "same publication as Console");
+            const tasks = find(jarvisConsole, n => n.objectName === "tasksAction");
+            verify(tasks !== null, "read the real Console's Owner Tasks icon");
+            compare([button().count, tasks.count], [data.count, data.count], data.tag);
             compare(button().implicitWidth, button().implicitHeight, "count takes no row width");
             compare(tooltip().text, "Jarvis: Listening");
-            compare(tooltip().details.length, 0, "the count adds no tooltip line");
+            compare(Array.from(tooltip().details), data.words === "" ? [] : [data.words], "the tooltip names the count");
             const count = find(button(), n => n.objectName === "bar-item-count");
             verify(count !== null, "the shared BarItem owns the count");
             tryCompare(count, "active", data.count !== "");
@@ -223,31 +216,6 @@ Item {
             if (data.count !== "") verify(dot.x + dot.width <= count.x, "dot and count do not overlap");
         }
 
-        // The bar counts what the console's Needs you counts: the active asks
-        // less the loaded ones in state checking, which wait on their asker.
-        // Its tooltip and its hidden-at-0 badge follow that one number.
-        function test_count_leaves_out_asks_that_wait_on_their_asker_data() {
-            return [
-                { tag: "one-checking", total: 3, states: ["open", "checking", "open"], count: "2" },
-                { tag: "all-checking", total: 2, states: ["checking", "checking"], count: "" },
-                { tag: "checking-and-next-page", total: 5, states: ["open", "checking", "open"], count: "4" }
-            ];
-        }
-        function test_count_leaves_out_asks_that_wait_on_their_asker(data) {
-            const values = root.ready({});
-            const row = (state, index) => ({ id: "ask-" + index, revision: "one", kind: "jarvis-ask", askType: "task", what: "Ask " + index,
-                askedBy: { id: "vgs-overseer", name: "VGS overseer" }, askedAt: "2026-11-06T15:00:00.000Z", link: null, state: state,
-                snoozedUntil: null, actions: { reply: { allowed: true, reason: "" }, done: { allowed: true, reason: "" }, later: { allowed: true, reason: "" } } });
-            values.ownerAsks = { kind: "ready", homeId: "fixture-home", revision: "fixture-revision", observedAt: "2026-11-06T15:00:00.000Z",
-                activeCount: data.total, snoozedCount: 0, active: data.states.map(row), snoozed: [], activeCursor: null,
-                activeNextCursor: data.total > data.states.length ? "fixture-next-page" : null, snoozedCursor: null, snoozedNextCursor: null };
-            widget.shell = root.shellWith(values);
-            compare(button().count, data.count);
-            compare(button().label.indexOf("asks need you") !== -1, data.count !== "", "the tooltip names asks only while the badge shows");
-            if (data.count !== "") verify(button().label.indexOf(data.count + " asks need you") !== -1, "the tooltip says the badge's number");
-            const consoleCount = find(jarvisConsole, n => n.objectName === "needsCount");
-            compare(button().count, jarvisConsole.needsYouCount > 0 ? consoleCount.text : "", "the console's Needs you says the same number");
-        }
 
         function test_a_click_calls_console_toggle_once() {
             verify(typeof root.handlers["compose-draft"] === "function", "the real Console registers its draft receiver");

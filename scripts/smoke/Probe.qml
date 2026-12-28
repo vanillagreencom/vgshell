@@ -1955,13 +1955,6 @@ Scope {
 
     // Text-only help takes the pointer on its words, not the empty part
     // of a form's label column. Use its first rendered span as a click box.
-    function pointerTarget(item) {
-        if (item instanceof Ui.MenuItem && item.info !== "") {
-            const labels = root.semanticLabelItems(item).filter(label => root.displayedText(label) === item.text);
-            return labels.length === 1 ? labels[0] : null;
-        }
-        return item;
-    }
     function pointerBox(item, global) {
         const spans = root.isSemanticLabel(item) ? item.underlined : [];
         const span = spans.length > 0 ? spans[0] : null;
@@ -4095,11 +4088,11 @@ Scope {
         // reports the pointer over it: "true", "false", or "absent"; a
         // LinkText also answers whether the pointer is on its link words.
         function popupItemGeometry(hostKey: string, id: string, scopeType: string, scopeText: string, type: string, text: string): string {
-            const target = root.pointerTarget(root.popupItem(hostKey, id, scopeType, scopeText, type, text));
+            const target = root.popupItem(hostKey, id, scopeType, scopeText, type, text);
             return target === null ? "absent" : root.json(root.pointerBox(target, true));
         }
         function popupItemHovered(hostKey: string, id: string, scopeType: string, scopeText: string, type: string, text: string): string {
-            const target = root.pointerTarget(root.popupItem(hostKey, id, scopeType, scopeText, type, text));
+            const target = root.popupItem(hostKey, id, scopeType, scopeText, type, text);
             return target === null ? "absent" : String(root.pointerHovered(target));
         }
         // Read the actual popup item, rather than a registered disposable

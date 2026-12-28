@@ -262,8 +262,9 @@ function continuationChecks(logic, check, sourceChanges = {}) {
                 helloDeadline: stoppedTimer, stopDeadline: stoppedTimer, startWait: stoppedTimer,
                 cancelDictation: () => {}, publishPreview: () => {}, shellStatus: () => {},
                 publishDaemon: () => {}, publishSetup: () => {}, console: { warn: () => {} },
+                ownerTasks: SERVICE_IMPORTS.StatusPublication.tasksEmpty(), taskSection: "open",
                 retry: { start: () => retried++ } }, sources.Service,
-            ["ended", "ownerAskOperation", "setOwnerAskOperation", "unconfirmOwnerAsk", "publishOwnerAsks"]);
+            ["ended", "ownerAskOperation", "setOwnerAskOperation", "unconfirmOwnerAsk", "publishOwnerAsks", "showOwnerTasks"]);
             root.ended({ code: 1, status: 0 });
             check("continuation: " + state + " child exit schedules no retired retry", retried, live ? 1 : 0);
 

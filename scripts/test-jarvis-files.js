@@ -1013,8 +1013,11 @@ world(async () => {
             assert.equal(code, 0, stderr);
             const keyed = stderr.replace(/ time=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)(?=\n)/g,
                 (_, time) => { assert.equal(new Date(time).toISOString(), time); return ""; });
-            assert.equal(keyed, refused === null ? "" : "jarvis: warn " + refused + "\n");
-            if (refused !== null) assert.notEqual(keyed, stderr, "daemon refusals carry wall time");
+            // The package in this home has no session program, so the
+            // owner's tasks cannot be read there.
+            const warned = refused ?? (homeSetting === "~/daemon-home" ? "owner-asks=list cause=home-blocked=package" : null);
+            assert.equal(keyed, warned === null ? "" : "jarvis: warn " + warned + "\n");
+            if (warned !== null) assert.notEqual(keyed, stderr, "daemon warnings carry wall time");
         } finally {
             clearTimeout(timeout);
             if (child.exitCode === null) { child.kill("SIGKILL"); await closed; }

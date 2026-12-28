@@ -727,7 +727,6 @@ MUTATIONS = {
     "focus-keyboard-open": (
         Binding("shell/Ui/layout/Pane.qml", "Item", "headerBodyGap", "gap", "root"),
         Initializer("shell/Ui/overlay/ModalDialog.qml", "Item", "syncPresentation", "release", "null"),
-        Binding("shell/Ui/overlay/MenuItem.qml", "InfoButton", "returnFocus", "null", "helpLabel"),
         FunctionBody(
             "shell/Ui/foundation/KeyNavLogic.js", None, "focusInitial",
             'target.forceActiveFocus(Qt.OtherFocusReason);\n'
@@ -2350,6 +2349,7 @@ def prepare_ai_usage_origin(provider, sandbox, port):
 
 JARVIS_PLUGIN = "shell/plugins/vgs.jarvis/"
 JARVIS_CONSOLE = JARVIS_PLUGIN + "Console.qml"
+JARVIS_HISTORY = JARVIS_PLUGIN + "ConsoleHistory.qml"
 JARVIS_SERVICE = JARVIS_PLUGIN + "Service.qml"
 JARVIS_BUBBLE = JARVIS_PLUGIN + "Bubble.qml"
 BUBBLE_WORDS = 'state === null || hidden || !voiceMuted || root.hold !== null ? ""\n        : '
@@ -2448,13 +2448,13 @@ JARVIS_ROW_CONTROLS = {
     "jarvis-console-no-summon": Initializer(JARVIS_SERVICE, "Item", "summonConsole", "reply", '"ok"'),
     "jarvis-console-no-send": CallStatement(JARVIS_SERVICE, "Item", "say", "send", object_id="root"),
     "jarvis-console-focus": Binding(JARVIS_CONSOLE, "FocusScope", "composerFocus", "historyButton", "root"),
-    "jarvis-console-history": Binding(JARVIS_CONSOLE, "SidePanel", "open", "false", "historyPanel"),
+    "jarvis-console-history": Binding(JARVIS_CONSOLE, "FocusScope", "historyShown", "false", "root"),
     "jarvis-console-stop": CallArgument(
-        JARVIS_CONSOLE, "FocusScope", "taskAction", "shell.ipc.call", "values.taskList[0].id", "root",
+        JARVIS_HISTORY, "Column", "taskAction", "shell.ipc.call", "values.taskList[0].id", "root",
         in_function=True, argument_index=1,
     ),
     "jarvis-console-audit": Binding(JARVIS_CONSOLE, "FocusScope", "auditRows", "[]", "root"),
-    "jarvis-console-groups": ObjectType(JARVIS_CONSOLE, "GroupList", "Column", "groupRows"),
+    "jarvis-console-groups": ObjectType(JARVIS_HISTORY, "GroupList", "Column", "groupRows"),
     "jarvis-keys-no-home": CallStatement(
         JARVIS_SERVICE, "Item", "onShellChanged", "shell.shortcut.register", object_id="root",
         nested=True, in_binding=True, first_argument="home",

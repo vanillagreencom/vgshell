@@ -1727,7 +1727,7 @@ surf_help_hold_control() { (failures=0 behaviour_failures=0; surf_help_modal_che
 expect "control: losing the flyout caller fails the same modal assertion" 1 surf_help_hold_control
 sed 's/^/  CONTROL  /' "$sandbox/help-caller-hold-control.log"
 expect "the missing-hold control forgets its destroyed copy" ok ipc smoke popupDrop surface-help
-expect "the missing-opener control builds the real help fixture" ok ipc smoke popupLoad surface-help "$surf/Help.qml" window acme.surfaces '{"reader":"@reader","menuMode":true}'
+expect "the missing-opener control builds the real help fixture" ok ipc smoke popupLoad surface-help "$surf/Help.qml" window acme.surfaces '{"reader":"@reader","menuMode":true,"openerMissing":true}'
 surf_help_menu_activate pointer
 # A modal needs its opener's output before it maps; a missing opener
 # must fail the same mapped/focus assertion after successful activation.

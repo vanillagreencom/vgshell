@@ -398,6 +398,29 @@ Item {
             compare(hairlinesOf(list).length, 3);
         }
 
+        // A boxed list outlines its rows in one box: a row starts where the
+        // one above it ends, with the hairline on that edge from side to
+        // side, and a hidden row takes neither.
+        function test_a_boxed_list_divides_its_rows_on_their_edges() {
+            const made = Qt.createQmlObject('import QtQuick\nimport qs.Ui\nGroupList { width: 200; boxed: true\n'
+                + 'Item { width: parent.width; height: 40 }\nItem { visible: false; width: parent.width; height: 10 }\nItem { width: parent.width; height: 30 } }', root);
+            const line = Theme.divider.thickness, edge = Theme.card.borderWidth, rows = made.groups.filter(child => child.visible && child.height > 0);
+            tryCompare(made, "implicitHeight", 2 * edge + 40 + line + 30);
+            compare(rows.map(row => [row.mapToItem(made, 0, 0).x, row.mapToItem(made, 0, 0).y, row.width]), [[edge, edge, 200 - 2 * edge], [edge, edge + 40 + line, 200 - 2 * edge]]);
+            compare(made.hairlines, [edge + 40]);
+            const drawn = hairlinesOf(made)[0];
+            compare([drawn.x, drawn.y, drawn.width], [edge, edge + 40, 200 - 2 * edge]);
+            compare([made.inkAbove, made.inkBelow], [0, 0], "a neighbour measures from the box");
+            // A long list grows a row at a time, and each row's height
+            // settles in steps: neither builds the hairlines drawn again.
+            rows[0].height = 60;
+            tryCompare(drawn, "y", edge + 60);
+            Qt.createQmlObject('import QtQuick\nItem { width: parent.width; height: 20 }', rows[0].parent);
+            tryVerify(() => hairlinesOf(made).length === 2);
+            compare(hairlinesOf(made)[0], drawn, "the first hairline is kept");
+            made.destroy();
+        }
+
         function test_a_nested_list_divides_its_own_groups() {
             checkDivided(outer);
             checkDivided(inner);

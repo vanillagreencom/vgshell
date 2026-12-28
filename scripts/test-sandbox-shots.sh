@@ -2663,7 +2663,7 @@ ipc() {
     { printf 'ipc-failed\n'; printf 'fixture-ipc-failed\n' >&2; return 23; }
   if [[ $2 == scrollAreas ]]; then printf '[{"bar":[1,1,1,1]}]\n'; return 0; fi
   if [[ $kind == wrapped-jarvis-* && $2 == jarvisProcess ]]; then
-    printf '{"status":{"ownerAsks":{"revision":"fixture","active":[{"id":"tracker-design","revision":"fixture"},{"id":"fleet-update","revision":"fixture"},{"id":"jarvis-briefing","revision":"fixture"}],"snoozed":[],"activeNextCursor":"fixture"}}}\n'
+    printf '{"status":{"ownerAsks":{"sections":{"open":{"rows":[{"id":"tracker-design","revision":"fixture"},{"id":"fleet-update","revision":"fixture"},{"id":"jarvis-briefing","revision":"fixture"}]}}}}}\n'
     return 0
   fi
   if [[ $kind == displays ]]; then printf '[]\n'; else reading; fi
@@ -2743,7 +2743,7 @@ def prepare(text, name):
     blocks.append(next(line for line in text.splitlines() if line.startswith("displays_second_output()")))
     blocks.append(next(line for line in text.splitlines() if line.startswith("settings_scroll()")))
     blocks.append(next(line for line in text.splitlines() if line.startswith("tooltip_link_call()")))
-    blocks.extend(function(owner, jarvis) for owner in ("jarvis_asks_request", "jarvis_asks_page"))
+    blocks.extend(function(owner, jarvis) for owner in ("jarvis_asks_read", "jarvis_asks_settled", "jarvis_asks_request"))
     blocks.append(next(line for line in jarvis.splitlines() if line.startswith("jarvis_asks_refresh()")))
     blocks.extend(function(owner, power) for owner in
                   ("power_display_wake_set", "power_display_wake_transport", "power_display_wake_end"))
@@ -2764,7 +2764,6 @@ def prepare(text, name):
         ("jarvis-later", "jarvis_asks_request later", jarvis),
         ("jarvis-reply", "jarvis_asks_request reply", jarvis),
         ("jarvis-refresh", "jarvis_asks_refresh", jarvis),
-        ("jarvis-page", "jarvis_asks_page", jarvis),
         ("wake-set", "power_display_wake_set", text),
         ("wake-end", "power_display_wake_end", text),
     ):
@@ -2903,7 +2902,6 @@ def suite(text, name):
                       ("wrapped-jarvis-later", "refused: owner-ask=unconfirmed"),
                       ("wrapped-jarvis-reply", "refused: owner-ask=pending"),
                       ("wrapped-jarvis-refresh", "refused: jarvis=not-ready"),
-                      ("wrapped-jarvis-page", "refused: jarvis=not-ready"),
                       ("wrapped-wake-set", "refused"),
                       ("wrapped-wake-end", "refused")):
         target = root / (name + "-" + kind + "-" + str(run.serial) + ".jsonl")
@@ -3021,8 +3019,8 @@ controls = (
      'roots = [(world, "<world>")]', "owned-path-matches"),
     ("reader-status", 'box="$(ipc smoke itemGeometry "$settings_kind" vgs.settings Label \'No plugin matches "zzqxv"\')" || return',
      'box="$(ipc smoke itemGeometry "$settings_kind" vgs.settings Label \'No plugin matches "zzqxv"\')" || :', "dependency-failure"),
-    ("wrapped-operation", '    jarvis_asks_request|jarvis_asks_refresh|jarvis_asks_page|power_display_wake_set|power_display_wake_end)',
-     '    jarvis_asks_refresh|jarvis_asks_page|power_display_wake_set|power_display_wake_end)', "wrapped-operation"),
+    ("wrapped-operation", '    jarvis_asks_request|jarvis_asks_refresh|power_display_wake_set|power_display_wake_end)',
+     '    jarvis_asks_refresh|power_display_wake_set|power_display_wake_end)', "wrapped-operation"),
     ("restart-prerequisite", '  shots_baseline_safety expect_poll "the restart capture\'s source watcher is armed"',
      '  expect_poll "the restart capture\'s source watcher is armed"', "restart-prerequisite"),
 )

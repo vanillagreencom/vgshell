@@ -14,8 +14,8 @@ import qs.Unit
 // link ends the buttons' line while it fits there `stack.page` clear of
 // them, goes under them when it does not, and answers its own keys. An
 // action with `iconName` draws as an IconButton, muted at rest and lit for
-// the pointer and the keyboard focus, and `sourceLabel` puts the source
-// icon at the end of the action line.
+// the pointer and the keyboard focus, and `places` puts one icon per place
+// at the end of the sender's line.
 // Expected values are worked by hand from the defaults in Tokens.js: a
 // 24 px avatar and a 12 px group gap.
 Item {
@@ -57,11 +57,11 @@ Item {
         width: 600
         sender: "Jarvis"
         title: "Choose the cover"
-        sourceLabel: "Open Slack thread"
+        places: [{ iconName: "vgs-slack", label: "Open in Slack" }, { iconName: "vgs-linear", label: "Open in Linear" }]
         actions: [{ id: "reply", iconName: "reply", label: "Reply", tooltip: "Send your answer." },
             { id: "later", iconName: "clock", label: "Snooze", tooltip: "Hide this question." }]
     }
-    SignalSpy { id: iconSourceSpy; target: iconed; signalName: "sourceActivated" }
+    SignalSpy { id: placeSpy; target: iconed; signalName: "placeActivated" }
 
     UnitCase {
         name: "message_row"
@@ -74,7 +74,7 @@ Item {
             row.bodyText = "A short answer.";
             asked.width = 600;
             sourceSpy.clear();
-            iconSourceSpy.clear();
+            placeSpy.clear();
             // Resetting a long body leaves the content Column's layout pending.
             // https://doc.qt.io/qt-6/qml-qttest-testcase.html#waitForPolish-method
             verify(waitForPolish(scene.Window.window));
@@ -155,8 +155,8 @@ Item {
             tryCompare(plate, "opacity", 0);
         }
 
-        function sourceIcon(item) {
-            return allChildren(item).find(child => child instanceof IconButton && child.iconName === "external-link");
+        function placeIcons(item) {
+            return allChildren(item).filter(child => child instanceof IconButton && child.actionData === undefined);
         }
 
         function test_icon_actions_draw_icon_buttons_named_by_their_labels() {
@@ -170,7 +170,8 @@ Item {
             const text = asked.actionAt(0);
             verify(!(text instanceof IconButton) && text.text === "Reply", "an entry without iconName keeps its text button");
             asked.linkControl.forceActiveFocus(Qt.TabFocusReason);
-            for (const control of icons.concat([sourceIcon(iconed)])) {
+            // The places stand on the first line, over the actions.
+            for (const control of placeIcons(iconed).concat(icons)) {
                 keyClick(Qt.Key_Tab);
                 verify(control.activeFocus, "Tab reaches " + control.label + " in order");
             }
@@ -195,19 +196,19 @@ Item {
             rest();
         }
 
-        function test_the_source_icon_ends_the_action_line() {
-            const source = sourceIcon(iconed);
-            verify(source !== undefined, "sourceLabel draws the source icon");
-            compare(source.label, "Open Slack thread");
-            compare(sourceIcon(asked), undefined, "a text link draws no source icon");
-            const first = iconed.actionAt(0);
-            const at = source.mapToItem(iconed, 0, 0);
-            const firstAt = first.mapToItem(iconed, 0, 0);
-            compare(at.x + source.width, iconed.width - iconed.paddingX, "the icon ends at the text's end edge");
-            fuzzyCompare(at.y + source.height / 2, firstAt.y + first.height / 2, 1, "the icon centres on the actions' line");
-            source.forceActiveFocus(Qt.TabFocusReason);
-            keyClick(Qt.Key_Return);
-            compare(iconSourceSpy.count, 1, "Return on the icon opens the source");
+        function test_each_place_has_an_icon_at_the_end_of_the_first_line() {
+            const icons = placeIcons(iconed);
+            compare(icons.map(icon => [icon.iconName, icon.label, icon.tooltip]), [["vgs-slack", "Open in Slack", "Open in Slack"], ["vgs-linear", "Open in Linear", "Open in Linear"]]);
+            compare(placeIcons(asked).length, 0, "a row with no places draws no icon");
+            const last = icons[1].mapToItem(iconed, 0, 0);
+            compare(last.x + icons[1].width, iconed.width - iconed.paddingX, "the last icon ends at the text's end edge");
+            compare(last.x - icons[0].mapToItem(iconed, icons[0].width, 0).x, Theme.stack.inline);
+            verify(last.y + icons[1].height <= iconed.actionAt(0).mapToItem(iconed, 0, 0).y, "they stand over the actions");
+            for (const index of [0, 1]) {
+                icons[index].forceActiveFocus(Qt.TabFocusReason);
+                keyClick(Qt.Key_Return);
+                compare(placeSpy.signalArguments[index][0], index, "each icon names its own place");
+            }
         }
 
         function buttonsBottom(item) {

@@ -202,7 +202,6 @@ Item {
             Component.onCompleted: {
                 modelData.cursor = Qt.binding(() => root.plate);
                 modelData.barRoom = Qt.binding(() => root.overflows ? Theme.scrollArea.gutter : 0);
-                modelData.helpByKey = Qt.binding(() => root.keyChose);
             }
             function onPointed() { if (root.reachable(modelData)) root.currentIndex = root.items().indexOf(modelData); }
         }
@@ -215,9 +214,9 @@ Item {
         delegate: Connections {
             required property var modelData
             target: modelData
-            // Help takes the keyboard in its own dialog and restores the
+            // A dialog the entry opens takes the keyboard and restores the
             // opener on close; activating the window here would steal it.
-            function onTriggered() { if (!modelData.keepsOpen) root.close(modelData.info === ""); }
+            function onTriggered() { if (!modelData.keepsOpen) root.close(!modelData.opensDialog); }
         }
     }
 

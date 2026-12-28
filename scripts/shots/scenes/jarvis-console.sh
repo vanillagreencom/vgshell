@@ -99,7 +99,7 @@ print("true" if any(row.get("activeFocus") is True for row in json.load(sys.stdi
   # the tour above leaves the scroll bar fading.
   take "jarvis-console-$1-muted"
   record_item "jarvis-console-$1-muted" "$(surface_box window:Jarvis)"
-  jarvis_console_answered_sheet "$1"
+  jarvis_console_sized_sheets "$1"
   expect "the Jarvis console hides after its images" ok ipc shell hide window vgs.jarvis
   expect "disabling vgs.jarvis after its console images is allowed" ok ipc shell setPluginEnabled vgs.jarvis false
   expect_poll "vgs.jarvis is gone after its console images" absent ipc smoke jarvisProcess
@@ -114,50 +114,31 @@ print("true" if any(row.get("activeFocus") is True for row in json.load(sys.stdi
 
 # These are production views: only the package command and scripted brain
 # are fixtures. State poses are driven through the same canonical IPC that
-# a user action uses; the smoke row separately owns dialog/keyboard paths.
+# a user action uses; the smoke row separately owns the keyboard paths.
 jarvis_console_approved_sheets() { # MODE
-  jarvis_console_ask_kind() { ipc smoke readInstance window vgs.jarvis activeAsks | py_reply 'import json,sys; v=next(r for r in json.load(sys.stdin) if r["what"]==sys.argv[1]); print(v["kind"]+":"+v["state"])' "$1"; }
   jarvis_asks_ready
   jarvis_console_view chat || fail "opening Chat for its image failed"
   park_pointer
   take_posed "jarvis-console-$1-now"
-  jarvis_console_view needs || fail "opening Needs you for its image failed"
-  expect_poll "the primary Needs you image has three canonical asks" '[3, 0]' jarvis_asks_read counts
-  expect_poll "the bar badge shows the same three asks" 3 jarvis_asks_badge
+  jarvis_console_view tasks || fail "opening Owner Tasks for its image failed"
+  expect_poll "the Owner Tasks image has three open tasks" '[3, 0]' jarvis_asks_read counts
+  expect_poll "the bar badge shows the same three" 3 jarvis_asks_badge
   park_pointer
-  take_posed "jarvis-console-$1-needs-you"
-  ipc smoke revealScopedText window vgs.jarvis MessageRow "Restart px13 after its update" IconButton Snooze >/dev/null || fail "revealing the task row's actions failed"
-  park_pointer
-  take_posed "jarvis-console-$1-needs-you-bottom"
-  ipc smoke revealScopedText window vgs.jarvis MessageRow "Review the console design" IconButton Snooze >/dev/null || fail "revealing the tracker-item ask failed"
-  expect_poll "the tracker-item ask stands open at rest" tracker-item:open jarvis_console_ask_kind "Review the console design"
-  # Every card's Snooze shares its tooltip, so the read asks whether any is open.
+  take_posed "jarvis-console-$1-owner-tasks"
+  # Every task's Snooze shares its tooltip, so the read asks whether any is open.
   jarvis_console_tip_open() { ipc smoke itemValues window vgs.jarvis Tooltip text,opened | py_reply 'import json,sys; print(str(any(r.get("text")==sys.argv[1] and r.get("opened") is True for r in json.load(sys.stdin))).lower())' "$1"; }
   point_item "scoped:Jarvis" window vgs.jarvis MessageRow "Review the console design" IconButton Snooze >/dev/null \
-    || fail "resting the pointer on the tracker-item ask's Snooze failed"
-  expect_poll "the tracker-item ask's Snooze says what it does" true jarvis_console_tip_open "Hide this question until a time you choose. Nothing is sent."
-  take_posed "jarvis-console-$1-needs-you-tracker"
+    || fail "resting the pointer on the task's Snooze failed"
+  expect_poll "Snooze says what it does" true jarvis_console_tip_open "Hide this task until a time you choose. Nothing is sent."
+  take_posed "jarvis-console-$1-owner-tasks-tooltip"
   park_pointer
-  jarvis_console_needs_top || fail "returning Needs you to its top failed"
   jarvis_console_unread_sheet "$1"
-  jarvis_console_ask_dialog_sheets "$1"
-  jarvis_console_needs_top || fail "returning Needs you to its top after dialog images failed"
-  jarvis_console_reply_sheets "$1"
+  jarvis_console_editor_sheets "$1"
   jarvis_console_refused_sheet "$1"
-  jarvis_console_needs_top || fail "returning Needs you to its top after the reply images failed"
   jarvis_console_recovery_sheet "$1"
-  jarvis_console_checking_sheet "$1"
-  jarvis_asks_states
-  expect_poll "the state image badge excludes its snoozed and checking asks" 1 jarvis_asks_badge
-  expect_poll "the state image counts no ask that waits on its asker" absent jarvis_asks_needs_count
-  click_item window:Jarvis window vgs.jarvis Checkbox "Show snoozed" || fail "opening the snoozed state for its image failed"
-  expect_poll "the state image includes its snoozed asks" true ipc smoke readInstance window vgs.jarvis snoozedExpanded
-  park_pointer
-  take_posed "jarvis-console-$1-needs-you-states"
-  ipc smoke revealScopedText window vgs.jarvis MessageRow "Review the console design" IconButton Snooze >/dev/null || fail "revealing the snoozed date and actions failed"
-  expect_poll "the scrolled snoozed image retains count one" 1 jarvis_asks_badge
-  park_pointer
-  take_posed "jarvis-console-$1-needs-you-states-bottom"
+  jarvis_console_reply_sheets "$1"
+  jarvis_console_section_sheets "$1"
+  jarvis_console_many_sheets "$1"
   jarvis_console_view history || fail "opening History for its image failed"
   park_pointer
   take_posed "jarvis-console-$1-history"
@@ -195,187 +176,213 @@ print(row["title"]); print(row["linkText"])
   jarvis_console_view chat || fail "returning to Chat after console images failed"
 }
 
-# Needs you at its top: the count line, which holds Show snoozed, a third
-# of the way down a view it cannot scroll past.
-jarvis_console_needs_top() {
-  [[ $(ipc smoke revealText window vgs.jarvis Checkbox "Show snoozed") != absent ]]
-}
-# History's list at its top: under the search on a tabbed console, the
-# History panel's first group, Today, otherwise.
+# History's list at its top, its first group, Today.
 jarvis_console_history_top() {
-  local tabs
-  tabs="$(jarvis_console_tabbed)" || return 1
-  if [[ $tabs == 1 ]]; then
-    ipc smoke scrollTo window vgs.jarvis 0 >/dev/null
-  else
-    [[ $(ipc smoke revealText window vgs.jarvis DisplayedText Today) != absent ]]
-  fi
+  [[ $(ipc smoke revealText window vgs.jarvis DisplayedText Today) != absent ]]
 }
 
-# The newest conversation opened from History, read-only: on a tabbed
-# console in History, otherwise in Chat. Escape returns from it.
+# The newest conversation opened from History, on a page of its own. Escape
+# goes back to History.
 jarvis_console_conversation_sheet() { # MODE
-  local tabs
-  tabs="$(jarvis_console_tabbed)" || fail "reading whether the console has tabs failed"
-  if [[ $tabs == 1 ]]; then
-    click_item window:Jarvis window vgs.jarvis DeviceRow "typed from console" || fail "opening a conversation from History failed"
-  else
-    # The newest conversation's row is the first with Open. The link spans
-    # the row's width and hovers only over its words.
-    click_link Jarvis vgs.jarvis Open Open || fail "opening a conversation from History failed"
-  fi
-  expect_poll "the conversation shows read-only" true ipc smoke readInstance window vgs.jarvis readingHistory
+  local title
+  title="$(ipc smoke itemValues window vgs.jarvis MessageRow visible,kind,title | py_reply 'import json,sys; print(next(r["title"] for r in json.load(sys.stdin) if r.get("visible") and r.get("kind")=="conversation"))')" \
+    || fail "History shows no conversation"
+  ipc smoke revealScopedText window vgs.jarvis MessageRow "$title" Button Open >/dev/null || fail "revealing the conversation's Open failed"
+  click_scoped_in window:Jarvis window vgs.jarvis MessageRow "$title" Button Open || fail "opening a conversation from History failed"
+  expect_poll "the conversation shows on its page" conversation jarvis_console_page
   park_pointer
   take_posed "jarvis-console-$1-history-conversation"
   type_keys -k Escape || fail "leaving the opened conversation failed"
-  expect_poll "Escape leaves the opened conversation" false ipc smoke readInstance window vgs.jarvis readingHistory
+  expect_poll "Escape goes back to History" history jarvis_console_page
 }
 
-# After every paired take, and only on a console whose History filter
-# lists Answered, which the base revision's has not: one Reply through the
-# package boundary, then History's Answered list.
-jarvis_console_answered_sheet() { # MODE
-  local answered
-  jarvis_console_view history || fail "opening History for the answered image failed"
-  answered="$(ipc smoke readShownDescendant window vgs.jarvis ResultsFilter model | py_reply 'import json,sys; print(str("Answered" in json.load(sys.stdin)).lower())')" \
-    || fail "reading the History filter's choices failed"
-  if [[ $answered != true ]]; then
-    jarvis_console_view chat || fail "returning to Chat without an answered image failed"
-    return 0
-  fi
-  expect "the answered image sends Reply through the package boundary" ok jarvis_asks_request reply jarvis-briefing "Keep the briefing at nine."
-  expect_poll "the package accepts the answered image's Reply" accepted jarvis_asks_answer
-  jarvis_history_filter Answered || fail "choosing Answered for its image failed"
-  expect_poll "Answered lists the reply" shown jarvis_asks_row_shows "Choose the voice for tomorrow's briefing" Label "You replied: Keep the briefing at nine."
-  park_pointer
-  take_posed "jarvis-console-$1-history-answered"
-  jarvis_console_view chat || fail "returning to Chat after the answered image failed"
-}
-
-jarvis_console_ask_dialog_sheets() { # MODE
-  jarvis_asks_action "Choose the voice for tomorrow's briefing" Reply || fail "opening the Reply dialog for images failed"
-  expect_poll "the Reply dialog gives its field keyboard focus" true ipc smoke activeFocusWithin window vgs.jarvis TextArea
-  expect "the empty Reply dialog explains its disabled Send" '"Write your reply first."' jarvis_asks_button_reason "Send reply"
-  type_keys -k Tab || fail "reaching the disabled Send reply for its image failed"
-  expect_poll "the disabled Send reply takes keyboard focus" true jarvis_asks_button_focus "Send reply"
-  expect_poll "the disabled Reply reason is visible" true ipc smoke readMatchingDescendant window vgs.jarvis Tooltip text "Write your reply first." opened
+# The Reply page, empty and with a draft, and the Snooze page with its
+# calendar and its choice. Neither sends: the back button leaves each.
+jarvis_console_editor_sheets() { # MODE
+  jarvis_asks_action "$jarvis_asks_fleet" Reply || fail "opening the Reply page for images failed"
+  expect_poll "the Reply page opens" reply jarvis_console_page
+  expect_poll "the Reply page gives its field keyboard focus" true ipc smoke activeFocusWithin window vgs.jarvis TextArea
+  expect "the empty Reply page explains its disabled Send" '"Write your reply first."' jarvis_asks_button_reason "Send reply"
   park_pointer
   take_posed "jarvis-console-$1-reply-empty"
-  type_keys -M shift -k Tab -m shift || fail "returning to the Reply field failed"
-  type_keys "Use the current voice for tomorrow's briefing." || fail "typing the Reply draft for its image failed"
+  type_keys "px13 is back after its restart." || fail "typing the Reply draft for its image failed"
   expect_poll "the Reply draft enables Send reply" '""' jarvis_asks_button_reason "Send reply"
   park_pointer
   take_posed "jarvis-console-$1-reply-draft"
-  type_keys -k Tab -k Tab -k Return || fail "cancelling the Reply draft by keyboard failed"
-  expect_poll "Cancel closes Reply without submitting it" closed jarvis_asks_editing
-  expect "the cancelled Reply sends no package action" 0 jarvis_asks_calls reply count
+  click_item window:Jarvis window vgs.jarvis IconButton Back || fail "leaving the Reply page failed"
+  expect_poll "back returns to Owner Tasks" tasks jarvis_console_page
+  expect "the Reply page left sends no package action" 0 jarvis_asks_calls reply count
 
-  jarvis_asks_action "Review the console design" Snooze || fail "opening the Snooze dialog for images failed"
-  expect_poll "the Later dialog opens its date editor" '"later"' jarvis_asks_editor
-  expect_poll "the Later date field has keyboard focus" true ipc smoke activeFocusWithin window vgs.jarvis DateField
-  type_keys -k Down || fail "opening the Later calendar for its image failed"
-  expect_poll "the Later calendar is open" true jarvis_asks_picker_open
+  jarvis_asks_action "Review the console design" Snooze || fail "opening the Snooze page for images failed"
+  expect_poll "the Snooze page opens" snooze jarvis_console_page
+  expect_poll "its date field has keyboard focus" true ipc smoke activeFocusWithin window vgs.jarvis DateField
+  type_keys -k Down || fail "opening the calendar for its image failed"
+  expect_poll "the calendar is open" true jarvis_asks_picker_open
   park_pointer
-  take_posed "jarvis-console-$1-later-calendar"
-  type_keys -k Right -k Return || fail "choosing a future day for the Later image failed"
+  take_posed "jarvis-console-$1-snooze-calendar"
+  type_keys -k Right -k Return || fail "choosing a future day for the Snooze image failed"
   expect_poll "the date choice closes the calendar" false jarvis_asks_picker_open
   expect_poll "the date choice returns focus to its field" true ipc smoke activeFocusWithin window vgs.jarvis DateField
-  type_keys -k Tab -k Down || fail "choosing Noon for the Later image failed"
-  expect_poll "the Later return time reads Noon" '"Noon"' ipc smoke readShownDescendant window vgs.jarvis ResultsFilter currentText
+  # The date field's own calendar button stands between the two.
+  type_keys -k Tab -k Tab -k Down || fail "choosing Noon for the Snooze image failed"
+  expect_poll "the return time reads Noon" '"Noon"' ipc smoke readShownDescendant window vgs.jarvis ResultsFilter currentText
   park_pointer
-  take_posed "jarvis-console-$1-later-selected"
-  type_keys -k Tab -k Tab -k Return || fail "cancelling the Later choice by keyboard failed"
-  expect_poll "Cancel closes Later without snoozing" closed jarvis_asks_editing
-  expect "the cancelled Later sends no package action" 0 jarvis_asks_calls later count
-  expect_poll "dialog images retain the three canonical active asks" '[3, 0]' jarvis_asks_read counts
+  take_posed "jarvis-console-$1-snooze"
+  type_keys -k Escape || fail "leaving the Snooze page failed"
+  expect_poll "Escape returns to Owner Tasks" tasks jarvis_console_page
+  expect "the Snooze page left sends no package action" 0 jarvis_asks_calls later count
+  # Escape gave the keys back to Snooze, which shows its tooltip and ring. A
+  # click on the section's own segment takes them for the next pictures.
+  jarvis_tasks_section Open || fail "taking the keys off the task's Snooze failed"
 }
 
 # A Done whose receipt is lost: the package records it and answers nothing
-# readable, so Needs you holds the request unconfirmed and shows it on the
-# ask's card with Send again, which sends the same request once the
-# package answers again, which confirms it from the recorded receipt.
+# readable, so Owner Tasks holds the request unconfirmed at its top with
+# Send again, which sends the same request once the package answers again
+# and confirms it from the recorded receipt.
 jarvis_console_recovery_sheet() { # MODE
-  jarvis_console_unconfirmed() { ipc smoke readInstance window vgs.jarvis unconfirmedRequest | py_reply 'import json,sys; v=json.load(sys.stdin); print("none" if v is None else v["action"]+":"+v["id"])'; }
-  jarvis_console_recovery_shown() { ipc smoke readInstance window vgs.jarvis askRecoveryText | py_reply 'import json,sys; print(str(json.load(sys.stdin)!="").lower())'; }
+  # The notice is an inline type of OwnerTasks.qml, which the probe's exact
+  # type names do not match, so it is read by its words.
+  jarvis_console_unconfirmed() { ipc smoke itemTexts window vgs.jarvis DisplayedText | py_reply 'import json,sys; print(str(any("Jarvis could not confirm" in text for row in json.load(sys.stdin) for text in row)).lower())'; }
   jarvis_asks_control --mode receipt-malformed || fail "losing the package receipt for the recovery image failed"
   expect "the recovery image sends Done through the package boundary" ok jarvis_asks_request done fleet-update "px13 is back after its restart."
   expect_poll "the lost receipt leaves Done unconfirmed" unknown jarvis_asks_answer
-  expect_poll "Needs you holds the unconfirmed Done" done:fleet-update jarvis_console_unconfirmed
-  expect_poll "Needs you shows its recovery line" true jarvis_console_recovery_shown
-  take "jarvis-console-$1-needs-you-recovery"
+  expect_poll "Owner Tasks says so at its top" true jarvis_console_unconfirmed
+  take "jarvis-console-$1-owner-tasks-unconfirmed"
   jarvis_asks_control --mode ready || fail "restoring the package receipt after the recovery image failed"
   click_item window:Jarvis window vgs.jarvis RowAction "Send again" || fail "sending the unconfirmed Done again failed"
   expect_poll "the retried Done is confirmed" accepted jarvis_asks_answer
-  expect_poll "the confirmed Done leaves nothing to recover" none jarvis_console_unconfirmed
-  expect_poll "the confirmed Done reads as checking" checking jarvis_asks_read row fleet-update
+  expect_poll "the confirmed Done leaves nothing to say" false jarvis_console_unconfirmed
 }
 
-# A partial package read: one warning over the list, whose sources Details
-# alone names. Ready mode restores the whole read.
+# A list that could not be read whole: the warning, Retry's read running,
+# and the same failure again. Ready mode restores the whole read.
 jarvis_console_unread_sheet() { # MODE
+  jarvis_console_reading() { ipc smoke itemValues window vgs.jarvis Callout objectName,visible,text | py_reply 'import json,sys; print(str(any(r.get("objectName")=="taskTrouble" and r.get("visible") and r.get("text", "").startswith("Reading ") for r in json.load(sys.stdin))).lower())'; }
   jarvis_asks_control --mode partial || fail "making the package read partial for the unread image failed"
-  expect "the unread image refreshes the asks" ok jarvis_asks_refresh
+  expect "the unread image refreshes the tasks" ok jarvis_asks_refresh
   expect_poll "the unread image shows its one notice" true jarvis_asks_unread_notice
-  expect "the unread image names no source outside Details" none jarvis_asks_raw_sources
+  expect "the unread image names no source" none jarvis_asks_raw_sources
   park_pointer
-  take_posed "jarvis-console-$1-needs-you-unread"
+  take_posed "jarvis-console-$1-owner-tasks-unread"
+  jarvis_asks_control --mode partial-slow || fail "slowing the package read for the reading image failed"
+  click_item window:Jarvis window vgs.jarvis RowAction Retry || fail "pressing Retry for the reading image failed"
+  expect_poll "Retry shows that a read runs" true jarvis_console_reading
+  take_posed "jarvis-console-$1-owner-tasks-reading"
+  expect_poll "a Retry that failed says so" true jarvis_asks_tried_again
+  park_pointer
+  take_posed "jarvis-console-$1-owner-tasks-unread-again"
   jarvis_asks_control --mode ready || fail "restoring the whole package read after the unread image failed"
   expect "the unread image's whole read is refreshed" ok jarvis_asks_refresh
   expect_poll "a whole read drops the unread notice" false jarvis_asks_unread_notice
 }
 
-# A Reply in flight on its card, then the same Reply confirmed: the card
-# shows the person's words and waits for its asker. The package records the
-# receipt and holds its answer until the command's deadline, so the console
-# holds the Reply as sending, then unconfirmed; its Send again confirms it from
-# the recorded receipt.
+# A Reply in flight on its row, then one sent from its page: the package
+# records the receipt and holds its answer until the command's deadline, so
+# the console holds the Reply as sending, then unconfirmed; its Send again
+# confirms it from the recorded receipt.
 jarvis_console_reply_sheets() { # MODE
-  local reply="Use the current voice for tomorrow's briefing."
-  jarvis_console_sending() { ipc smoke readInstance window vgs.jarvis pendingAsk | py_reply 'import json,sys; print(str(json.load(sys.stdin)!="").lower())'; }
   jarvis_asks_control --mode receipt-timeout || fail "holding the package answer for the sending image failed"
-  expect "the sending image sends Reply through the package boundary" ok jarvis_asks_request reply jarvis-briefing "$reply"
-  expect_poll "Needs you holds the Reply in flight" true jarvis_console_sending
+  expect "the sending image sends Reply through the package boundary" ok jarvis_asks_request reply tracker-design "Keep the second one."
+  expect_poll "the row holds the Reply in flight" shown jarvis_asks_row_shows "Review the console design" DisplayedText "Sending your reply…"
   park_pointer
-  take_posed "jarvis-console-$1-needs-you-sending"
+  take_posed "jarvis-console-$1-owner-tasks-sending"
   expect_poll "the held Reply goes unconfirmed at its deadline" unknown jarvis_asks_answer
   jarvis_asks_control --mode ready || fail "restoring the package answer after the sending image failed"
-  click_scoped_in window:Jarvis window vgs.jarvis MessageRow "Choose the voice for tomorrow's briefing" RowAction "Send again" \
-    || fail "sending the unconfirmed Reply again failed"
+  click_item window:Jarvis window vgs.jarvis RowAction "Send again" || fail "sending the unconfirmed Reply again failed"
   expect_poll "the retried Reply is confirmed" accepted jarvis_asks_answer
-  expect_poll "the replied card shows the person's words" shown jarvis_asks_row_shows "Choose the voice for tomorrow's briefing" Label "You replied: $reply"
-  expect_poll "the replied card waits for its asker" shown jarvis_asks_row_shows "Choose the voice for tomorrow's briefing" Badge "Waiting for Jarvis"
+  jarvis_asks_action "Choose the voice for tomorrow's briefing" Reply || fail "opening Reply for the sent image failed"
+  expect_poll "the Reply page opens for the sent image" reply jarvis_console_page
+  type_keys "Use the current voice." || fail "typing the reply for the sent image failed"
+  type_keys -k Tab -k Return || fail "sending the reply for the sent image failed"
+  expect_poll "the sent reply returns to Owner Tasks" tasks jarvis_console_page
+  # The task with an instruction line stays open under its answer.
+  expect_poll "a task that only Slack settles keeps its answer in Open" shown jarvis_asks_row_shows "Review the console design" Label "Keep the second one."
   park_pointer
-  take_posed "jarvis-console-$1-needs-you-replied"
+  take_posed "jarvis-console-$1-owner-tasks-sent"
 }
 
-# The Done the recovery image confirmed: the task's card waits for its
-# asker, as a replied card does.
-jarvis_console_checking_sheet() { # MODE
-  expect_poll "the checking card waits for its asker" shown jarvis_asks_row_shows "Restart px13 after its update" Badge "Waiting for the VGS overseer"
-  ipc smoke revealScopedText window vgs.jarvis MessageRow "Restart px13 after its update" Badge "Waiting for the VGS overseer" >/dev/null \
-    || fail "revealing the checking card failed"
-  park_pointer
-  take_posed "jarvis-console-$1-needs-you-checking"
-  jarvis_console_needs_top || fail "returning Needs you to its top after the checking image failed"
-}
-
-# A Done the package refuses: the task's card shows the package's cause,
-# and the person acts again from the same card.
+# A Done the package refuses: the task's row says that nothing was sent,
+# and the owner acts again from the same row.
 jarvis_console_refused_sheet() { # MODE
+  local cause="The list changed, so nothing was sent. Try again."
   jarvis_asks_control --mode refuse || fail "making the package refuse for the refused image failed"
   expect "the refused image sends Done through the package boundary" ok jarvis_asks_request done fleet-update "px13 is back after its restart."
   expect_poll "the package refuses the Done" refused jarvis_asks_answer
-  expect_poll "the task's card shows the refusal's cause" shown jarvis_asks_row_shows "Restart px13 after its update" Callout "This ask changed. Refresh before trying again."
-  ipc smoke revealScopedText window vgs.jarvis MessageRow "Restart px13 after its update" Callout "This ask changed. Refresh before trying again." >/dev/null \
-    || fail "revealing the refused card failed"
+  expect_poll "the task's row shows the refusal's cause" shown jarvis_asks_row_shows "$jarvis_asks_fleet" DisplayedText "$cause"
   park_pointer
-  take_posed "jarvis-console-$1-needs-you-refused"
+  take_posed "jarvis-console-$1-owner-tasks-refused"
   jarvis_asks_control --mode ready || fail "restoring the package answer after the refused image failed"
-  jarvis_console_needs_top || fail "returning Needs you to its top after the refused image failed"
 }
 
-# A long Needs you ask, open, whose question is formatted text with each
-# element the formatted-text rule sets (LinkText's markdown mode). The row
+# Answered, with two answers their askers have not closed and two closed
+# tasks, and Snoozed.
+jarvis_console_section_sheets() { # MODE
+  local until
+  jarvis_tasks_section Answered || fail "opening Answered for its image failed"
+  expect_poll "the Answered image holds its four tasks" '["jarvis-briefing", "fleet-update", "closed-slack", "closed-console"]' jarvis_asks_read answered
+  park_pointer
+  take_posed "jarvis-console-$1-owner-tasks-answered"
+  until="$(jarvis_asks_tomorrow)" || return 1
+  expect "the Snoozed image snoozes a task through the package boundary" ok jarvis_asks_request later tracker-design "" "$until"
+  expect_poll "the package accepts the Snoozed image's Later" accepted jarvis_asks_answer
+  jarvis_tasks_section Snoozed || fail "opening Snoozed for its image failed"
+  expect_poll "the Snoozed image holds its task" '["tracker-design"]' jarvis_asks_read snoozed
+  park_pointer
+  take_posed "jarvis-console-$1-owner-tasks-snoozed"
+  jarvis_tasks_section Open || fail "returning to Open failed"
+}
+
+# A count of two digits over a list longer than the page, the end of a list
+# past its room, and an empty list. The tour's three tasks come back after.
+jarvis_console_many_sheets() { # MODE
+  jarvis_asks_control --seed 13
+  expect "the thirteen tasks refresh" ok jarvis_asks_refresh
+  expect_poll "the thirteen tasks are counted" '[13, 0]' jarvis_asks_read counts
+  expect_poll "the header counts thirteen" 13 jarvis_asks_needs_count
+  park_pointer
+  take "jarvis-console-$1-owner-tasks-many"
+  jarvis_asks_control --seed 130
+  expect "the long backlog refreshes" ok jarvis_asks_refresh
+  expect_poll "the long backlog is counted whole" '[130, 0]' jarvis_asks_read counts
+  local hidden
+  hidden="$(ipc smoke itemValues window vgs.jarvis Label objectName,visible,text | py_reply 'import json,sys; print(next((r["text"] for r in json.load(sys.stdin) if r.get("objectName")=="taskHidden" and r.get("visible")), "absent"))')" || return 1
+  [[ $hidden == *" more tasks are not shown" ]] || fail "the long backlog does not say what it leaves out: $hidden"
+  [[ $(ipc smoke revealText window vgs.jarvis Label "$hidden") != absent ]] || fail "revealing the end of the long backlog failed"
+  park_pointer
+  take "jarvis-console-$1-owner-tasks-hidden"
+  jarvis_asks_control --seed 0
+  expect "the empty list refreshes" ok jarvis_asks_refresh
+  expect_poll "the empty list is counted" '[0, 0]' jarvis_asks_read counts
+  park_pointer
+  take "jarvis-console-$1-owner-tasks-empty"
+  jarvis_asks_control --seed 3
+  expect "the three tasks return" ok jarvis_asks_refresh
+  expect_poll "the three tasks are counted again" '[3, 0]' jarvis_asks_read counts
+}
+
+# The pages at the owner's console size.
+jarvis_console_sized_sheets() { # MODE
+  local address page
+  address="$(window_address Jarvis)" || return 1
+  expect "the console takes the owner's size" ok hypr dispatch "hl.dsp.window.resize({ x = 600, y = 1015, relative = false, window = \"address:$address\" })"
+  expect "and stands clear of the bar" ok hypr dispatch "hl.dsp.window.move({ x = $(((mon_w - 600) / 2)), y = 46, relative = false, window = \"address:$address\" })"
+  expect_poll "the console has the owner's size" "[$(((mon_w - 600) / 2)), 46, 600, 1015]" surface_box window:Jarvis
+  for page in chat tasks history; do
+    jarvis_console_view "$page" || fail "opening $page at the owner's size failed"
+    park_pointer
+    take_posed "jarvis-console-$1-owner-size-$page"
+  done
+  jarvis_console_view tasks || fail "opening Owner Tasks for the Reply page at the owner's size failed"
+  jarvis_asks_action "$jarvis_asks_fleet" Reply || fail "opening the Reply page at the owner's size failed"
+  expect_poll "the Reply page opens at the owner's size" reply jarvis_console_page
+  park_pointer
+  take_posed "jarvis-console-$1-owner-size-reply"
+  jarvis_console_view chat || fail "returning to Chat after the owner's size failed"
+}
+
+# A long task, open in place, whose text is formatted with each element the
+# formatted-text rule sets (LinkText's markdown mode). The row
 # is written into the fixture's own state, as its controls write it, and
 # the package removes it after the image, so every other take reads the
 # asks the tour left.
@@ -412,20 +419,19 @@ Both keep the part already downloaded in `wallpapers/nord.jpg.part`, as the log 
 ```
 
 **Recommended:** A, because it needs nothing from you."""
-row=dict(state["rows"][0], id="long-card", kind="jarvis-ask", what=question, state="open", snoozedUntil=None, revision="1",
-    askedBy={"id":"overseer","name":"Shell overseer"}, link=None, threadRef="thread:long-card")
-row.pop("statusText", None)
+row=dict(state["rows"][0], id="long-card", kind="jarvis-ask", what=question, state="open", snoozedUntil=None,
+    askedBy={"id":"overseer","name":"vgshell overseer"}, link=None, threadRef="thread:long-card")
 state["rows"].append(row); state["revision"]+=1
 staged=path.with_name(path.name+".next"); staged.write_text(json.dumps(state)); staged.replace(path)
 PYLONGASK
   expect "the long ask is refreshed" ok jarvis_asks_refresh
-  expect_poll "the long ask reaches Needs you" open jarvis_asks_read row long-card
-  jarvis_console_view needs || fail "opening Needs you for the long ask failed"
-  # The question draws as Console.qml's AskText, a LinkText the probe's
+  expect_poll "the long ask reaches Owner Tasks" open jarvis_asks_read row long-card
+  jarvis_console_view tasks || fail "opening Owner Tasks for the long ask failed"
+  # The task's text is an inline type of OwnerTasks.qml, a LinkText the probe's
   # exact type names do not match, so each read names the DisplayedText
   # query, which takes any LinkText whose text is TEXT (Probe.qml
   # matchesType, reads). A scope cannot find the card: a LinkText draws its
-  # `plain`, which holds the More.. link after the first line.
+  # `plain`, which holds the More link after the first line.
   [[ $(ipc smoke revealText window vgs.jarvis DisplayedText "$first") != absent ]] || fail "revealing the long ask failed"
   # A Markdown text's spans hold their own line's top and height, which
   # click_link's line pitch does not read.
@@ -434,18 +440,16 @@ PYLONGASK
     offset="$(ipc smoke itemValues window vgs.jarvis DisplayedText visible,text,links,underlined | py_reply '
 import json,sys
 item=next((i for i in json.load(sys.stdin) if i["visible"] and i["text"]==sys.argv[1]), None)
-index=None if item is None else next((n for n,l in enumerate(item["links"]) if l["words"]=="More.."), None)
+index=None if item is None else next((n for n,l in enumerate(item["links"]) if l["words"]=="More"), None)
 span=None if index is None else next((s for s in item["underlined"] if s["index"]==index), None)
 print("absent" if span is None else "%s %s" % ((span["left"]+span["right"])/2, span["top"]+span["height"]/2))' "$first")" || break
     [[ $offset != absent ]] && break
     sleep 0.1
   done
-  [[ $offset != absent ]] || fail "the long ask draws no More.. link"
-  read -r dx dy <<<"$offset" || fail "reading the long ask's More.. link failed"
+  [[ $offset != absent ]] || fail "the long ask draws no More link"
+  read -r dx dy <<<"$offset" || fail "reading the long ask's More link failed"
   click_item window:Jarvis window vgs.jarvis DisplayedText "$first" "$dx" "$dy" || fail "opening the long ask failed"
-  # Open, the card's question draws the whole ask in place of its first
-  # line; every card holds a Show less, hidden while it is closed, so that
-  # link names no card.
+  # Open, the row draws the whole text in place of its first line.
   jarvis_console_long_open() {
     ipc smoke itemValues window vgs.jarvis DisplayedText visible,text | py_reply '
 import json,sys
@@ -454,9 +458,9 @@ print("open" if any(isinstance(t,str) and t.startswith(sys.argv[1]+"\n") for t i
   }
   expect_poll "the long ask stands open" open jarvis_console_long_open
   park_pointer
-  take_posed "jarvis-console-$1-needs-you-long"
+  take_posed "jarvis-console-$1-owner-tasks-long"
   jarvis_asks_control --verify long-card || fail "removing the long ask failed"
   expect "the long ask's removal is refreshed" ok jarvis_asks_refresh
-  expect_poll "the long ask leaves Needs you" absent jarvis_asks_read row long-card
+  expect_poll "the long ask leaves Owner Tasks" absent jarvis_asks_read row long-card
   jarvis_console_view chat || fail "returning to Chat after the long ask failed"
 }

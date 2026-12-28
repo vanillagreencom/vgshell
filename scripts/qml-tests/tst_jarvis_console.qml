@@ -5,15 +5,17 @@ import qs.Ui
 import qs.Unit
 import "../../shell/plugins/vgs.jarvis"
 import "../../shell/plugins/vgs.jarvis/Session.js" as Session
+import "../../shell/plugins/vgs.jarvis/StatusPublication.js" as Publication
 
 // The message box keeps a visible keyboard target as typing turns off and
-// on, and leaves a panel's or another control's focus alone, and its
-// locked reason opens inside the box, off the notice above it. History and
-// Needs you open as panels over Chat from the header, hold the keys and
-// give them back. History is one list in time groups under five filters,
-// and each task row offers its own Open and Stop, with no selection. An
-// ask card's actions are icons that light for the pointer and the focus,
-// and unread sources fold into one notice.
+// on, and leaves another page's or another control's focus alone, and its
+// locked reason opens inside the box, off the notice above it. One header
+// stands over every page; a page takes the keys, back gives them to the
+// control that opened it, and no dialog covers one. Owner Tasks shows one
+// section of the owner's tasks in one box, each task's instruction, places
+// and answer, and opens a whole text in place. History is one list in time
+// groups under four filters, and each coding task's row offers its own Open
+// and Stop, with no selection.
 Item {
     id: root
     width: 760
@@ -65,11 +67,9 @@ Item {
             UnitTheme.reset();
             root.savedShortcutNames = ShortcutLabels.names;
             ShortcutLabels.names = Object.assign({}, ShortcutLabels.symbolNames, { "CODE:44": { keysym: "j", codepoint: 106 } });
-            jarvisConsole.panel = "";
+            jarvisConsole.close();
             jarvisConsole.historyType = 0;
-            jarvisConsole.selectedSession = "";
-            jarvisConsole.forwardedAnswer = "";
-            jarvisConsole.historyQuery = "";
+            historyControls(jarvisConsole).search.text = "";
             jarvisConsole.shell = root.shellWith(root.values({}));
             composerControls().entry.text = "";
             wait(0); // Drain the tab's queued focus before each case chooses its control.
@@ -91,12 +91,15 @@ Item {
             };
         }
         // The console's header controls by their object names, and the
-        // History panel's controls.
+        // History page's controls.
         function header(name) { return findChild(jarvisConsole, name); }
+        // Give the console the keys as its window's host does once it is
+        // open, and again on each summons of an open one: the plugin's
+        // initialFocus takes them (PluginSlot.focusInitial).
+        function hostFocuses() { KeyNavLogic.focusInitial(jarvisConsole.initialFocus, jarvisConsole.Window.window); }
         function historyControls(console) {
             const all = collect(console, n => true, []);
             return {
-                panel: all.find(n => n.objectName === "historyPanel"),
                 search: all.find(n => n.placeholderText === "Search history"),
                 filter: all.find(n => n.accessibleLabel === "Filter history")
             };
@@ -111,27 +114,100 @@ Item {
             return false;
         }
 
-        // The card that draws the ask with ID in CONSOLE, and its row.
-        function askCard(console, id) {
-            return collect(console, n => n instanceof Card && n.visible && n.ask !== undefined && n.ask !== null && n.ask.id === id, [])[0];
+        // The owner's tasks as the service holds them (JarvisProtocol
+        // ownerTask), one with ID that reads WHAT under CHANGE.
+        function held(id, what, change) {
+            return Object.assign({ id: id, revision: "one", kind: "jarvis-ask", askType: "decision", title: "", what: what, summary: "",
+                asker: "Jarvis", askedAt: new Date().toISOString(), state: "open", until: null, statusText: "",
+                links: [{ kind: "slack", label: "Slack thread", url: "https://slack.example.invalid/archives/C0/p1" }], answer: null,
+                actions: { reply: { allowed: true, reason: "" }, done: { allowed: true, reason: "" }, later: { allowed: true, reason: "" } } }, change);
         }
-        function askRow(console, id) {
-            const card = askCard(console, id);
-            return card === undefined ? undefined : collect(card, n => n instanceof MessageRow, [])[0];
+        function answered(id, what, change) {
+            return held(id, what, Object.assign({ state: "answered", actions: null, answer: { text: "Yes.", at: new Date().toISOString(), channel: "console" } }, change));
         }
-        // The control ROW draws for its action ID.
-        function askAction(row, id) {
-            return row.actionAt(row.actions.findIndex(action => action.id === id));
+        // CONSOLE on Owner Tasks over VIEWS, { active, snoozed, answered },
+        // published as the service publishes them, with its text and link
+        // routes answering from them. The world it returns gathers each IPC
+        // call and each command, and `show` publishes other views. ADJUST
+        // changes the shell's stand-ins before the console reads it.
+        function showOwnerTasks(console, views, adjust) {
+            const world = { calls: [], opened: [], locked: false, change: {}, list: null, shell: null };
+            const publish = next => {
+                world.list = Object.assign(Publication.tasksEmpty(), { views: Object.assign({ active: [], snoozed: null, answered: null }, next),
+                    snoozed: next.snoozed === undefined ? 0 : next.snoozed.length }, world.change);
+                const shown = Publication.taskStatus(world.list, "open");
+                return { ownerAsks: shown.list, ownerAskCounts: shown.counts };
+            };
+            const values = Object.assign(root.values({}), publish(views));
+            const shell = root.shellWith(values);
+            shell.run = { detached: argv => { world.opened.push(argv); return "ok"; } };
+            shell.ipc.call = (name, arg) => {
+                world.calls.push([name, arg]);
+                if (name !== "owner-ask-text" && name !== "owner-ask-open") return "ok";
+                if (world.locked) return "refused: owner-ask=locked";
+                const wanted = JSON.parse(arg), row = Publication.taskAt(world.list, wanted.id, wanted.revision);
+                if (row === null) return "refused: owner-ask=changed";
+                if (name === "owner-ask-text") return JSON.stringify({ text: Publication.taskText(row) });
+                world.opened.push(row.links[wanted.place].url);
+                return "ok";
+            };
+            if (adjust !== undefined) adjust(shell, world);
+            world.shell = shell;
+            world.publish = publish;
+            world.show = (next, more) => {
+                console.shell = Object.assign({}, shell, { status: { values: Object.assign({}, shell.status.values, publish(next), more) } });
+                if (console.page === "tasks") rowsDrawn(console);
+                else wait(0);
+            };
+            console.shell = shell;
+            openTasks(console);
+            return world;
         }
-        // The source icon ITEM draws.
-        function sourceOf(item) {
-            return collect(item, n => n instanceof IconButton && n.visible && n.iconName === "external-link", [])[0];
+        function openTasks(console) {
+            const icon = findChild(console, "tasksAction");
+            icon.forceActiveFocus(Qt.TabFocusReason);
+            icon.clicked();
+            compare(console.page, "tasks");
+            rowsDrawn(console);
         }
-        // The question ITEM draws: the shown LinkText of a question, the
-        // one that names it.
-        function askText(item) {
-            return collect(item, n => n instanceof LinkText && n.question !== undefined && n.visible, [])[0];
+        function showSection(console, name) {
+            tasksOf(console).section = name;
+            rowsDrawn(console);
         }
+        // The rows build in the frames after the page shows (FirstView).
+        function rowsDrawn(console) {
+            const wanted = tasksOf(console).current.rows.length;
+            tryVerify(() => taskRows(console).length === wanted, 2000, "the section's rows draw");
+            wait(0);
+        }
+        function openHistory(console) {
+            findChild(console, "historyAction").clicked();
+            compare(console.page, "history");
+            wait(0);
+        }
+        // The operation the service publishes for one action on ID.
+        function operation(kind, action, id, change) {
+            const request = Object.assign({ action: action, id: id, requestId: "held-" + kind, expectedRevision: "one",
+                text: action === "reply" ? "Use the blue cover." : "", until: action === "later" ? new Date(Date.now() + 3600000).toISOString() : null }, change);
+            return { kind: kind, home: "", request: request, result: kind !== "answered" ? null
+                : { v: 1, requestId: request.requestId, kind: "accepted", state: "checking", cause: "" } };
+        }
+        function tasksOf(console) { return findChild(console, "ownerTasks"); }
+        // The rows of the section CONSOLE shows, and the one of the task ID.
+        function taskRows(console) {
+            return collect(findChild(console, "taskList"), n => n.task !== undefined && n.live === true && n.visible, []);
+        }
+        function ownerTaskRow(console, id) { return taskRows(console).find(row => row.task.id === id); }
+        function messageOf(row) { return collect(row, n => n instanceof MessageRow, [])[0]; }
+        // The control the task's row draws for its action ID.
+        function taskAction(row, id) {
+            const message = messageOf(row);
+            return message.actionAt(message.actions.findIndex(action => action.id === id));
+        }
+        function placesOf(row) { return collect(row, n => n instanceof IconButton && n.visible && n.actionData === undefined, []); }
+        // The item named NAME that ITEM shows, or undefined.
+        function named(item, name) { return collect(item, n => n.objectName === name && n.visible, [])[0]; }
+        function words(item) { return displayedTextItems(item).map(displayedText); }
         // The dialog CONSOLE shows.
         function shownDialog(console) {
             return collect(console, n => n instanceof Dialog && n.visible, [])[0];
@@ -149,324 +225,532 @@ Item {
             const y = span.top !== undefined ? span.top + span.height / 2 : span.line * link.linePitch + link.linePitch / 2;
             mouseClick(link, (span.left + span.right) / 2, y);
         }
-        function ask(id, what) {
-            return { id: id, revision: "one", kind: "jarvis-ask", what: what, askedBy: { id: "jarvis", name: "Jarvis" },
-                askedAt: new Date().toISOString(), link: { label: "Slack thread", url: "https://slack.example.invalid/archives/C0/p1" },
-                state: "open", snoozedUntil: null,
-                actions: { reply: { allowed: true, reason: "" }, done: { allowed: true, reason: "" }, later: { allowed: true, reason: "" } } };
-        }
-        // CONSOLE on Needs you over the ACTIVE asks; the list it returns
-        // gathers each command the console starts. ADJUST, when given,
-        // changes the shell's stand-ins before the console reads it.
-        function showAsks(console, active, adjust) {
-            const values = root.values({});
-            values.ownerAsks = { kind: "ready", homeId: "home", revision: "one", active: active, snoozed: [],
-                activeCount: active.length, snoozedCount: 0, activeCursor: null, activeNextCursor: null, snoozedCursor: null, snoozedNextCursor: null };
-            const opened = [];
-            const shell = root.shellWith(values);
-            shell.run = { detached: argv => { opened.push(argv); return "ok"; } };
-            if (adjust !== undefined) adjust(shell);
-            console.shell = shell;
-            console.panel = "needs";
-            wait(0);
-            return opened;
-        }
-
         function cleanup() {
             if (root.recoveryConsole !== null) {
                 root.recoveryConsole.destroy();
                 root.recoveryConsole = null;
             }
-            jarvisConsole.closeAskEditor();
-            jarvisConsole.closeUnreadDetails();
-            jarvisConsole.panel = "";
-            jarvisConsole.snoozedExpanded = false;
+            jarvisConsole.close();
             jarvisConsole.visible = true;
             wait(0);
             ShortcutLabels.names = root.savedShortcutNames;
         }
 
-        function test_needs_you_shows_partial_rows_data() {
+        // Each section holds its own tasks under a filter that counts what
+        // waits, and says so when it holds none.
+        function test_each_section_shows_its_own_tasks_data() {
+            const soon = new Date(Date.now() + 3600000).toISOString();
+            const views = {
+                active: [held("open", "Choose the cover"), held("waits", "Choose the title", { state: "checking", answer: { text: "Blue.", at: new Date().toISOString(), channel: "" } })],
+                snoozed: [held("later", "Choose the paper", { state: "snoozed", until: soon })],
+                answered: [answered("closed", "Choose the ink")]
+            };
             return [
-                { tag: "complete-empty", partial: false, row: false },
-                { tag: "partial-empty", partial: true, row: false },
-                { tag: "partial-with-row", partial: true, row: true }
+                { tag: "open", index: 0, views: views, names: ["Open 1", "Answered", "Snoozed 1"], ids: ["open"] },
+                { tag: "answered", index: 1, views: views, names: ["Open 1", "Answered", "Snoozed 1"], ids: ["waits", "closed"] },
+                { tag: "snoozed", index: 2, views: views, names: ["Open 1", "Answered", "Snoozed 1"], ids: ["later"] },
+                { tag: "no-open", index: 0, views: { snoozed: [], answered: [] }, names: ["Open", "Answered", "Snoozed"], ids: [], empty: "No open tasks" },
+                { tag: "no-answered", index: 1, views: { snoozed: [], answered: [] }, names: ["Open", "Answered", "Snoozed"], ids: [], empty: "No answered tasks" },
+                { tag: "no-snoozed", index: 2, views: { snoozed: [], answered: [] }, names: ["Open", "Answered", "Snoozed"], ids: [], empty: "No snoozed tasks" }
             ];
         }
-        function test_needs_you_shows_partial_rows(data) {
-            const source = "ssh:vg-control · project-list · registration-unreadable unreadable";
-            const rows = data.row ? [ask("partial-ask", "Choose a title for the reading shelf.")] : [];
-            showAsks(jarvisConsole, rows, shell => {
-                if (data.partial) shell.status.values.ownerAsks.unread = [source];
-            });
-            verify(renderedFrame(jarvisConsole), "Needs you draws the list");
-            const notice = findChild(jarvisConsole, "askUnreadNotice");
-            compare(notice.visible, data.partial);
-            const words = displayedTextItems(jarvisConsole).map(displayedText);
-            verify(!words.some(text => text.includes(source)), "the source shows in Details alone");
-            compare(words.includes("0 waiting for you"), !data.partial);
-            verify(!words.includes("Your asks are unavailable"));
-            compare(askRow(jarvisConsole, "partial-ask") !== undefined, data.row);
+        function test_each_section_shows_its_own_tasks(data) {
+            const world = showOwnerTasks(jarvisConsole, data.views);
+            const filter = header("taskFilter");
+            compare(filter.model, data.names);
+            verify(filter.visible);
+            filter.forceActiveFocus(Qt.TabFocusReason);
+            for (let step = 0; step < data.index; step++) keyClick(Qt.Key_Right);
+            tryVerify(() => taskRows(jarvisConsole).length === data.ids.length, 1000, "the section's rows draw");
+            compare(taskRows(jarvisConsole).map(row => row.task.id), data.ids);
+            if (data.empty !== undefined) verify(words(jarvisConsole).includes(data.empty));
+            const told = world.calls.filter(call => call[0] === "owner-asks-section").map(call => call[1]);
+            compare(told.slice(-1), data.index === 0 ? [] : [["open", "answered", "snoozed"][data.index]], "the service learns the section on show");
+            verify(!words(jarvisConsole).some(text => /need you|needs you|\basks\b|Show less|Next/i.test(text)), "the list has one name and no pages");
         }
 
-        // Repeated unread sources make one warning with Retry and Details;
-        // Details lists each source once, a repeated one with its count, and
-        // closes back to Details.
-        function test_unread_sources_fold_into_one_notice_with_details() {
-            const timeout = "ssh:admin@vg-control · mailbox-read · timeout";
-            const refused = "ssh:admin@vg-build · mailbox-read · refused";
-            const calls = [];
-            showAsks(jarvisConsole, [ask("partial-ask", "Choose a title for the reading shelf.")], shell => {
-                shell.status.values.ownerAsks.unread = [timeout, timeout, refused, timeout, "3 more unread sources"];
-                shell.ipc.call = (name, arg) => { calls.push(name); return "ok"; };
-            });
-            verify(renderedFrame(jarvisConsole), "Needs you draws the list");
-            const notice = findChild(jarvisConsole, "askUnreadNotice");
-            verify(notice.visible);
-            compare(notice.tone, "warning");
-            compare(notice.text, "Questions from vg-control and vg-build could not be loaded, so this list may be incomplete.",
-                "the notice names the places in plain words");
-            compare(collect(jarvisConsole.asksBody, n => n instanceof Callout && n.visible, []).length, 1, "one notice holds the partial list");
-            verify(!displayedTextItems(jarvisConsole).map(displayedText).some(text => text.includes("ssh:")), "no source shows outside Details");
-            const action = text => collect(notice, n => n instanceof RowAction && n.visible && n.text === text, [])[0];
-            action("Retry").forceActiveFocus(Qt.TabFocusReason);
-            keyClick(Qt.Key_Return);
-            compare(calls.filter(name => name === "owner-asks-refresh").length, 1, "Retry refreshes the asks");
-            const details = action("Details");
-            details.forceActiveFocus(Qt.TabFocusReason);
-            keyClick(Qt.Key_Return);
-            tryVerify(() => shownDialog(jarvisConsole) !== undefined, 1000, "Details opens its dialog");
-            const dialog = shownDialog(jarvisConsole);
-            const lines = displayedTextItems(dialog).map(displayedText);
-            const timeouts = lines.filter(line => line.startsWith(timeout));
-            compare(timeouts.length, 1, "a repeated source shows once");
-            verify(timeouts[0] !== timeout && timeouts[0].includes("3"), "it carries its count");
-            compare(lines.filter(line => line === refused).length, 1, "a single source shows as it is");
-            verify(lines.includes("3 more unread sources"));
-            const inDialog = () => { for (let at = dialog.Window.activeFocusItem; at !== null; at = at.parent) if (at === dialog) return true; return false; };
-            tryVerify(inDialog, 1000, "the dialog takes the keys");
-            keyClick(Qt.Key_Escape);
-            tryVerify(() => shownDialog(jarvisConsole) === undefined, 1000, "Escape closes Details");
-            tryCompare(details, "activeFocus", true, 1000, "the focus returns to Details");
+        // A task answered and not closed waits on its asker: Answered says
+        // whom, offers one more reply, and neither Done nor Snooze.
+        function test_an_answered_task_offers_only_one_more_reply() {
+            const task = held("waits", "Restart px13", { askType: "task", asker: "vgs overseer", state: "checking", answer: { text: "Done.", at: new Date().toISOString(), channel: "" } });
+            showOwnerTasks(jarvisConsole, { active: [task, held("open", "Restart px14", { askType: "task", asker: "vgs overseer" })], answered: [answered("closed", "Restart px15")] });
+            compare(messageOf(ownerTaskRow(jarvisConsole, "open")).actions.map(action => action.id), ["reply", "done", "later"]);
+            showSection(jarvisConsole, "answered");
+            const row = ownerTaskRow(jarvisConsole, "waits");
+            compare(messageOf(row).actions.map(action => action.id), ["reply"]);
+            compare(displayedText(named(row, "taskWaits")), "Waiting for the vgs overseer");
+            compare(taskAction(row, "reply").tooltip, "Add to your answer to the vgs overseer.");
+            const closed = ownerTaskRow(jarvisConsole, "closed");
+            compare([messageOf(closed).actions.length, named(closed, "taskWaits")], [0, undefined], "a closed task offers nothing");
         }
 
-        // The places a notice names, from the package's source summaries:
-        // an ssh route's host, this computer for any other route, each once;
-        // a summary with no route names none.
-        function test_unread_places_name_each_host_once_data() {
-            return [
-                { tag: "empty", unread: [], places: [], text: "Some questions could not be loaded, so this list may be incomplete." },
-                { tag: "user-at-host", unread: ["ssh:admin@vg-control · mailbox-read · timeout"], places: ["vg-control"],
-                    text: "Questions from vg-control could not be loaded, so this list may be incomplete." },
-                { tag: "host-alone", unread: ["ssh:vg-control · project-list · registration-unreadable unreadable"], places: ["vg-control"] },
-                { tag: "repeated", unread: ["ssh:admin@vg-control · mailbox-read · timeout", "ssh:admin@vg-control · mailbox-read · refused"], places: ["vg-control"] },
-                { tag: "local", unread: ["home · mailbox-read · unreadable"], places: ["this computer"],
-                    text: "Questions from this computer could not be loaded, so this list may be incomplete." },
-                { tag: "summary-only", unread: ["3 more unread sources"], places: [] },
-                { tag: "three", unread: ["ssh:a@one · list · timeout", "3 more unread sources", "ssh:b@two · list · timeout", "local · list · timeout"],
-                    places: ["one", "two", "this computer"], text: "Questions from one, two and this computer could not be loaded, so this list may be incomplete." }
-            ];
-        }
-        function test_unread_places_name_each_host_once(data) {
-            const places = jarvisConsole.unreadPlaces(data.unread);
-            compare(JSON.stringify(places), JSON.stringify(data.places));
-            if (data.text !== undefined) compare(jarvisConsole.unreadText(places), data.text);
-        }
-
-        // An overseer is a role and reads with "the" inside a sentence; a
-        // name reads alone. Every tooltip and badge that names the asker
-        // reads it so.
-        function test_an_overseer_reads_with_the_data() {
-            return [
-                { tag: "overseer", name: "VGS overseer", phrase: "the VGS overseer" },
-                { tag: "other-overseer", name: "Kendex overseer", phrase: "the Kendex overseer" },
-                { tag: "name", name: "Jarvis", phrase: "Jarvis" }
-            ];
-        }
-        function test_an_overseer_reads_with_the(data) {
-            compare(jarvisConsole.askerInSentence(data.name), data.phrase);
-            const row = Object.assign(ask("asked", "Restart px13"), { askType: "task", askedBy: { id: "asker", name: data.name } });
-            const tips = jarvisConsole.askActions(row).map(action => action.tooltip);
-            compare(tips.slice(0, 2), ["Send your answer to " + data.phrase + ".",
-                "Tell " + data.phrase + " it is done. The question closes once they confirm it."]);
-            const checking = Object.assign({}, row, { state: "checking" });
-            compare(jarvisConsole.askState(checking), "Waiting for " + data.phrase);
-        }
-
-        // Cards still on the person come first; a card that waits on its
-        // asker moves below them, in the package's order, and keeps its
-        // controls and their focus through the move.
-        function test_waiting_cards_sort_below_open_ones() {
-            const replied = ask("replied", "Choose the cover");
-            const checked = Object.assign(ask("checked", "Restart px13"), { askType: "task" });
-            const open = ask("open", "Choose the title");
-            let shell;
-            showAsks(jarvisConsole, [replied, checked, open], fixture => { shell = fixture; });
-            verify(renderedFrame(jarvisConsole), "Needs you draws the cards");
-            const top = id => askCard(jarvisConsole, id).mapToItem(jarvisConsole.asksBody, 0, 0).y;
-            tryVerify(() => top("replied") < top("checked") && top("checked") < top("open"), 1000, "the package's order at rest");
-            const reply = askAction(askRow(jarvisConsole, "replied"), "reply");
-            reply.forceActiveFocus(Qt.TabFocusReason);
-            verify(reply.activeFocus);
-            const request = { action: "reply", id: "replied", requestId: "sorted", expectedRevision: "one", text: "Blue.", until: null };
-            const values = Object.assign({}, shell.status.values, {
-                ownerAsks: Object.assign({}, shell.status.values.ownerAsks, { active: [replied, Object.assign({}, checked, { state: "checking" }), open] }),
-                ownerAskAnswer: { kind: "answered", home: "", request: request, result: { v: 1, requestId: "sorted", kind: "accepted", state: "open", cause: "" } } });
-            jarvisConsole.shell = Object.assign({}, shell, { status: { values: values } });
-            tryVerify(() => top("open") < top("replied") && top("replied") < top("checked"), 1000, "waiting cards follow the open one in the package's order");
-            compare(askAction(askRow(jarvisConsole, "replied"), "reply"), reply, "the moved card keeps its Reply");
-            verify(reply.activeFocus, "the focus moves with the card");
-        }
-
-        // Mark done shows on a Jarvis ask that is a task and not yet sent;
-        // an approval is never a task, and a decision has no Done.
+        // Mark done shows on a Jarvis ask that is a task; an approval is
+        // never a task, and a decision has no Done.
         function test_mark_done_shows_only_on_a_jarvis_task_data() {
             return [
-                { tag: "jarvis-task", kind: "jarvis-ask", askType: "task", state: "open", done: true },
-                { tag: "jarvis-decision", kind: "jarvis-ask", askType: "decision", state: "open", done: false },
-                { tag: "jarvis-untyped", kind: "jarvis-ask", askType: undefined, state: "open", done: false },
-                { tag: "tracker-task", kind: "tracker-item", askType: "task", state: "open", done: false },
-                { tag: "fleet-task", kind: "fleet-approval", askType: "task", state: "open", done: false },
-                { tag: "task-checking", kind: "jarvis-ask", askType: "task", state: "checking", done: false }
+                { tag: "jarvis-task", kind: "jarvis-ask", askType: "task", done: true },
+                { tag: "jarvis-decision", kind: "jarvis-ask", askType: "decision", done: false },
+                { tag: "tracker-task", kind: "tracker-item", askType: "task", done: false },
+                { tag: "fleet-task", kind: "fleet-approval", askType: "task", done: false }
             ];
         }
         function test_mark_done_shows_only_on_a_jarvis_task(data) {
-            const row = Object.assign(ask("rule", "Choose the rule"), { kind: data.kind, state: data.state });
-            if (data.askType !== undefined) row.askType = data.askType;
-            compare(jarvisConsole.askActions(row).some(action => action.id === "done"), data.done);
+            showOwnerTasks(jarvisConsole, { active: [held("rule", "Choose the rule", { kind: data.kind, askType: data.askType })] });
+            compare(messageOf(ownerTaskRow(jarvisConsole, "rule")).actions.some(action => action.id === "done"), data.done);
         }
 
-        // The header's count and the Needs you panel count only the active
-        // asks still on the person: a checking row and a row he replied to
-        // wait on their askers. The icon's name carries the count.
-        function test_needs_you_counts_only_what_waits_on_the_person() {
-            const request = { action: "reply", id: "replied", requestId: "counted", expectedRevision: "one", text: "Blue.", until: null };
-            showAsks(jarvisConsole, [ask("open", "Choose the cover"), ask("replied", "Choose the title"),
-                Object.assign(ask("checked", "Restart the runner"), { askType: "task", state: "checking" })], shell => {
-                shell.status.values.ownerAsks.activeCount = 5;
-                shell.status.values.ownerAsks.activeNextCursor = "second-page";
-                shell.status.values.ownerAskAnswer = { kind: "answered", home: "", request: request,
-                    result: { v: 1, requestId: "counted", kind: "accepted", state: "open", cause: "" } };
+        // The count is the shared corner badge over the header icon: one
+        // digit, two that read 9+, or no badge. The icon's name says it whole.
+        function test_the_header_counts_the_open_tasks_data() {
+            return [{ tag: "none", count: 0, drawn: "" }, { tag: "one-digit", count: 3, drawn: "3" }, { tag: "two-digits", count: 12, drawn: "9+" }];
+        }
+        function test_the_header_counts_the_open_tasks(data) {
+            const active = [];
+            for (let i = 0; i < data.count; i++) active.push(held("task-" + i, "Choose " + i));
+            active.push(held("waits", "Choose the title", { state: "checking" }));
+            showOwnerTasks(jarvisConsole, { active: active });
+            const icon = header("tasksAction"), badge = findChild(icon, "icon-button-count");
+            compare(badge.active, data.count > 0);
+            compare(icon.Accessible.name, data.count > 0 ? "Owner Tasks, " + data.count : "Owner Tasks");
+            compare(icon.tooltip, "Owner Tasks");
+            if (data.count === 0) return;
+            compare([badge.item.displayedText, badge.item.size, badge.item.variant], [data.drawn, "corner", "unread"]);
+            const at = badge.mapToItem(icon, badge.width / 2, badge.height / 2);
+            verify(at.x > icon.width / 2 && at.y < icon.height / 2, "the badge stands over the icon's top right");
+        }
+
+        // The owner's third picture: a title and its evidence ran together.
+        // A task reads in regular weight, closed and open; More shows its
+        // whole text in place, set in paragraphs, and leaves no way to close
+        // it but a new opening of the console.
+        function test_more_opens_the_whole_text_in_place() {
+            const what = "Install the update on **px13**.\n\nRequired evidence: The version px13 shows after its restart.";
+            showOwnerTasks(jarvisConsole, { active: [held("update", what, { askType: "task" }), held("short", "Choose one.")] });
+            const text = () => named(ownerTaskRow(jarvisConsole, "update"), "taskText");
+            compare([text().role, text().plain], ["body", "Install the update on px13.\u00a0More"]);
+            compare(named(ownerTaskRow(jarvisConsole, "short"), "taskText").plain, "Choose one.", "a task that says no more offers none");
+            clickWords(text(), "More");
+            tryCompare(text(), "plain", "Install the update on px13.\u2029Required evidence: The version px13 shows after its restart.");
+            compare([text().role, text().links.length], ["body", 0]);
+            verify(!words(jarvisConsole).some(line => line.includes("Show less")));
+            jarvisConsole.back();
+            openTasks(jarvisConsole);
+            verify(text().plain.includes("Required evidence"), "another page leaves the task open");
+            jarvisConsole.close();
+            jarvisConsole.open("{}");
+            openTasks(jarvisConsole);
+            compare(text().plain, "Install the update on px13.\u00a0More", "a new opening shows every task closed");
+        }
+
+        // A locked session reads no text and opens no link, and says why.
+        function test_a_locked_session_opens_no_text_and_no_place() {
+            const world = showOwnerTasks(jarvisConsole, { active: [held("long", "Choose one.\n\nThen another.")] });
+            world.locked = true;
+            const row = ownerTaskRow(jarvisConsole, "long");
+            clickWords(named(row, "taskText"), "More");
+            compare(displayedText(collect(named(jarvisConsole, "taskProblem"), n => n instanceof Label && n.visible, [])[0]), "Unlock your session first.");
+            compare(named(row, "taskText").plain, "Choose one.\u00a0More");
+            placesOf(row)[0].clicked();
+            taskAction(row, "reply").clicked();
+            compare([world.opened.length, jarvisConsole.page], [0, "tasks"]);
+        }
+
+        // A task that changed while the session was locked shows its new
+        // text once the session unlocks, on the list and on the Reply page,
+        // and the line that asked for the unlock goes with the lock.
+        function test_an_unlock_reads_the_changed_text_data() { return [{ tag: "list", reply: false }, { tag: "reply", reply: true }]; }
+        function test_an_unlock_reads_the_changed_text(data) {
+            const world = showOwnerTasks(jarvisConsole, { active: [held("long", "Choose one.\n\nThen another.")] });
+            const lock = locked => {
+                world.locked = locked;
+                jarvisConsole.shell = Object.assign({}, jarvisConsole.shell, { session: { locked: locked } });
+                wait(0);
+            };
+            if (data.reply) taskAction(ownerTaskRow(jarvisConsole, "long"), "reply").clicked();
+            else clickWords(named(ownerTaskRow(jarvisConsole, "long"), "taskText"), "More");
+            const text = () => data.reply ? named(jarvisConsole, "editedText") : named(ownerTaskRow(jarvisConsole, "long"), "taskText");
+            const line = () => named(jarvisConsole, data.reply ? "replyProblem" : "taskProblem");
+            tryCompare(text(), "plain", "Choose one.\u2029Then another.");
+            lock(true);
+            jarvisConsole.shell = Object.assign({}, jarvisConsole.shell, { status: { values: Object.assign({}, world.shell.status.values,
+                world.publish({ active: [held("long", "Choose one.\n\nThen a third.", { revision: "two" })] })) } });
+            wait(0);
+            compare(text().plain, "Choose one.\u2029Then another.", "a locked session reads no text");
+            compare(line() !== undefined, data.reply);
+            lock(false);
+            tryCompare(text(), "plain", "Choose one.\u2029Then a third.");
+            compare(line(), undefined, "the line goes with the lock");
+        }
+
+        // A Jarvis that is not ready yet reads the list by itself, so the
+        // page opens with no error line, and Send again's reason goes once
+        // Jarvis is ready.
+        function test_a_line_that_waits_for_jarvis_goes_with_it() {
+            const world = showOwnerTasks(jarvisConsole, { active: [held("cover", "Choose the cover")] }, shell => {
+                shell.status.values.detail = null;
+                shell.status.values.ownerAskAnswer = operation("unknown", "done", "cover");
             });
-            verify(renderedFrame(jarvisConsole), "Needs you draws the cards");
-            compare(jarvisConsole.needsYouCount, 3, "five active asks less the two loaded ones that wait");
-            verify(displayedTextItems(jarvisConsole).some(item => displayedText(item) === "3 waiting for you"));
-            const count = header("needsCount");
-            verify(count.visible);
-            compare([count.variant, count.text], ["unread", "3"], "the header counts the same asks");
-            compare(header("needsAction").Accessible.name, "Needs you, 3 waiting");
+            compare(named(jarvisConsole, "taskProblem"), undefined);
+            compare(world.calls.filter(call => call[0] === "owner-asks-refresh").length, 0);
+            collect(named(jarvisConsole, "taskTopNotice"), n => n instanceof RowAction && n.visible, [])[0].clicked();
+            compare(named(jarvisConsole, "taskProblem").text, "Wait for Jarvis to be ready.");
+            world.show({ active: [held("cover", "Choose the cover")] }, { detail: root.values({}).detail });
+            tryVerify(() => named(jarvisConsole, "taskProblem") === undefined, 1000, "the line goes with its cause");
         }
 
-        // An ask action's state shows on its own card, through a notice in
-        // the card's tone for it, and the list's top repeats none of it;
-        // an unconfirmed action's Send again sends the held request again.
-        function test_an_ask_action_shows_on_its_card_data() {
+        // The package's instruction line shows on every task that has one,
+        // whatever its section, open or closed, and on no other.
+        function test_the_instruction_line_shows_on_the_tasks_that_have_one() {
+            const line = "Reply in the Slack thread with one of the offered options.";
+            const soon = new Date(Date.now() + 3600000).toISOString();
+            showOwnerTasks(jarvisConsole, {
+                active: [held("options", "Choose A or B.\n\nA is the old one.", { statusText: line }), held("plain", "Choose the cover"),
+                    held("answered", "Choose C or D", { statusText: line, state: "checking", answer: { text: "C", at: soon, channel: "" } })],
+                snoozed: [held("later", "Choose E or F", { statusText: line, state: "snoozed", until: soon })]
+            });
+            const status = id => { const label = named(ownerTaskRow(jarvisConsole, id), "taskStatus"); return label === undefined ? "" : displayedText(label); };
+            compare([status("options"), status("plain"), status("answered")], [line, "", line]);
+            clickWords(named(ownerTaskRow(jarvisConsole, "options"), "taskText"), "More");
+            compare(status("options"), line, "an open task keeps it");
+            showSection(jarvisConsole, "snoozed");
+            compare(status("later"), line);
+        }
+
+        // One icon per place, each opening its own: a Slack thread and a
+        // Linear issue show two, and a task with none shows none.
+        function test_each_place_has_its_own_icon() {
+            const slack = { kind: "slack", label: "Slack thread", url: "https://slack.example.invalid/archives/C0/p1" };
+            const linear = { kind: "linear", label: "Owner Task issue", url: "https://linear.example.invalid/VGS-7" };
+            const other = { kind: "other", label: "Briefing", url: "https://example.invalid/briefing" };
+            const world = showOwnerTasks(jarvisConsole, { active: [held("both", "Choose both", { links: [slack, linear] }),
+                held("other", "Choose other", { links: [other] }), held("none", "Choose none", { links: [] })] });
+            const icons = id => placesOf(ownerTaskRow(jarvisConsole, id));
+            compare(icons("both").map(icon => [icon.iconName, icon.tooltip]), [["vgs-slack", "Open in Slack"], ["vgs-linear", "Open in Linear"]]);
+            compare(icons("other").map(icon => [icon.iconName, icon.tooltip]), [["link", "Open link"]]);
+            compare(icons("none").length, 0);
+            const row = ownerTaskRow(jarvisConsole, "both");
+            compare(icons("both")[1].mapToItem(messageOf(row), icons("both")[1].width, 0).x, messageOf(row).width, "the icons end the first line");
+            for (const icon of icons("both")) { icon.forceActiveFocus(Qt.TabFocusReason); keyClick(Qt.Key_Return); }
+            icons("other")[0].clicked();
+            compare(world.opened, [slack.url, linear.url, other.url]);
+        }
+
+        // The owner's answer stands apart from the text over it, on the fill
+        // of his own turns, under a line that says where he gave it.
+        function test_the_answer_stands_apart_from_the_text_data() {
             return [
-                { tag: "sending-reply", kind: "first-pending", action: "reply", tone: "info", retry: false },
-                { tag: "sending-done", kind: "first-pending", action: "done", tone: "info", retry: false },
-                { tag: "unconfirmed", kind: "unknown", action: "done", tone: "warning", retry: true, text: "Jarvis could not confirm it was told this is done." },
-                { tag: "unconfirmed-reply", kind: "unknown", action: "reply", tone: "warning", retry: true, text: "Jarvis could not confirm it received your answer." },
-                { tag: "not-sent", kind: "not-sent", action: "reply", tone: "danger", retry: false },
-                { tag: "refused", kind: "answered", action: "reply", tone: "danger", retry: false, cause: "This ask changed. Refresh before trying again." }
+                { tag: "console", channel: "", text: "A <b>literal</b> answer", line: "You replied" },
+                { tag: "slack", channel: "slack", text: "Use A.", line: "You replied in Slack" },
+                { tag: "linear", channel: "linear", text: "Use A.", line: "You replied in Linear" },
+                { tag: "another-computer", channel: "another-computer", text: "Use A.", line: "You replied on another computer" },
+                { tag: "other", channel: "other", text: "Use A.", line: "You replied" },
+                { tag: "done", channel: "console", text: "", line: "You marked this done" }
             ];
         }
-        function test_an_ask_action_shows_on_its_card(data) {
-            const request = { action: data.action, id: "target", requestId: "held", expectedRevision: "one",
-                text: data.action === "reply" ? "Use the blue cover." : "", until: null };
-            const sent = [];
-            showAsks(jarvisConsole, [Object.assign(ask("target", "Choose the cover"), { askType: "task" }), ask("other", "Choose the title")], shell => {
-                shell.status.values.ownerAskAnswer = { kind: data.kind, home: "", request: request,
-                    result: data.kind === "answered" ? { v: 1, requestId: "held", kind: "refused", state: "open", cause: data.cause } : null };
-                shell.ipc.call = (name, arg) => { if (name === "owner-ask-action") sent.push(JSON.parse(arg)); return "ok"; };
-            });
-            verify(renderedFrame(jarvisConsole), "Needs you draws the cards");
-            const noticeOf = id => collect(askCard(jarvisConsole, id), n => n.objectName === "askCardNotice" && n.visible, [])[0];
-            const notice = noticeOf("target");
-            verify(notice !== undefined, "the target card shows its action's state");
-            compare(notice.tone, data.tone);
-            compare(noticeOf("other"), undefined, "another card shows nothing");
-            if (data.cause !== undefined) compare(notice.text, data.cause, "a refusal shows its cause");
-            if (data.text !== undefined) compare(notice.text, data.text, "the notice names the asker the action did not reach");
-            compare(collect(jarvisConsole.asksBody, n => n instanceof Callout && n.visible && n.objectName !== "askCardNotice", []).length, 0,
-                "the list's top repeats none of it");
-            const retry = collect(notice, n => n instanceof RowAction && n.visible && n.text === "Send again", [])[0];
-            compare(retry !== undefined, data.retry);
-            if (data.retry) {
-                retry.forceActiveFocus(Qt.TabFocusReason);
-                keyClick(Qt.Key_Return);
-                compare(sent.length, 1, "Send again sends once");
-                compare(JSON.stringify(sent[0]), JSON.stringify(request), "Send again sends the held request again");
+        function test_the_answer_stands_apart_from_the_text(data) {
+            const answer = { text: data.text, at: new Date().toISOString(), channel: data.channel };
+            showOwnerTasks(jarvisConsole, { active: [held("asks", "Choose A or B", { state: "checking", statusText: "Type yes in Slack.", answer: answer })] });
+            const row = ownerTaskRow(jarvisConsole, "asks");
+            verify(renderedFrame(jarvisConsole), "the row draws");
+            verify(words(row).includes(data.line), JSON.stringify(words(row)));
+            const said = named(row, "taskAnswer");
+            compare(said === undefined, data.text === "");
+            const box = collect(row, n => n instanceof Rectangle && n.visible && Qt.colorEqual(n.color, Theme.color.surfaceRaised), [])[0];
+            verify(box !== undefined, "the answer has the fill of the owner's own turns");
+            const above = named(row, "taskStatus");
+            fuzzyCompare(box.mapToItem(row, 0, 0).y - above.mapToItem(row, 0, above.height).y, Theme.stack.group, 0.5, "one group gap over it");
+            if (said !== undefined) compare([displayedText(said), said.textFormat], [data.text, Text.PlainText]);
+        }
+
+        // Reply opens a page with the whole task and a way back. No dialog
+        // covers the console. Back gives the keys and the place back, and
+        // the reply that was not sent waits on its task until the console
+        // closes.
+        function test_reply_and_snooze_are_pages_data() { return [{ tag: "reply", action: "reply" }, { tag: "snooze", action: "later" }]; }
+        function test_reply_and_snooze_are_pages(data) {
+            const active = [];
+            for (let i = 0; i < 14; i++) active.push(held("task-" + i, "Choose " + i + "\n\nThe rest of " + i + "."));
+            showOwnerTasks(jarvisConsole, { active: active });
+            verify(renderedFrame(jarvisConsole), "the list draws");
+            const view = collect(jarvisConsole, n => n instanceof ScrollArea && n.keyboardScroll, [])[0];
+            const button = taskAction(ownerTaskRow(jarvisConsole, "task-11"), data.action);
+            button.forceActiveFocus(Qt.TabFocusReason);
+            tryVerify(() => view.contentY > 0);
+            const place = view.contentY;
+            keyClick(Qt.Key_Return);
+            compare(jarvisConsole.page, data.action === "reply" ? "reply" : "snooze");
+            compare(displayedText(header("pageTitle")), data.action === "reply" ? "Reply to Jarvis" : "Snooze");
+            compare(shownDialog(jarvisConsole), undefined);
+            compare(named(jarvisConsole, "editedText").plain, "Choose 11\u2029The rest of 11.");
+            const field = data.action === "reply" ? header("replyField") : collect(jarvisConsole, n => n instanceof DateField, [])[0].input;
+            tryCompare(field, "activeFocus", true, 1000, "the page's first control takes the keys");
+            if (data.action === "reply") {
+                for (const key of [Qt.Key_B, Qt.Key_L, Qt.Key_U, Qt.Key_E]) keyClick(key);
+                keyClick(Qt.Key_Tab);
+                tryCompare(header("taskSend"), "activeFocus", true, 1000, "Tab leaves the box for Send reply");
+                header("backAction").clicked();
+            } else {
+                const date = collect(jarvisConsole, n => n instanceof DateField, [])[0], time = collect(jarvisConsole, n => n.accessibleLabel === "Return time", [])[0];
+                const calendar = collect(date, n => n instanceof IconButton, [])[0];
+                for (const next of [calendar, time, header("taskSend")]) {
+                    keyClick(Qt.Key_Tab);
+                    tryCompare(next, "activeFocus", true);
+                    if (next === time) { keyClick(Qt.Key_Down); compare(time.currentText, "Noon"); }
+                }
+                keyClick(Qt.Key_Backtab);
+                tryCompare(time, "activeFocus", true);
+                keyClick(Qt.Key_Escape);
             }
+            compare(jarvisConsole.page, "tasks");
+            tryCompare(button, "activeFocus", true, 1000, "the keys return to the button that opened it");
+            tryCompare(view, "contentY", place, 1000, "the list stands where it was");
+            if (data.action !== "reply") return;
+            button.clicked();
+            compare(field.text, "blue", "the reply waits on its task");
+            jarvisConsole.close();
+            jarvisConsole.open("{}");
+            openTasks(jarvisConsole);
+            taskAction(ownerTaskRow(jarvisConsole, "task-11"), "reply").clicked();
+            compare(field.text, "", "and goes with the console");
         }
 
-        // An accepted reply shows on its card, which waits for its asker as a
-        // checking row does, and once the operation moves on to another ask
-        // the service's record of the reply keeps it there. With the
-        // operation gone and no record of the reply, as for a reply the
-        // service could not record, the card neither shows it nor waits.
-        function test_an_accepted_reply_shows_on_its_card_and_waits() {
-            const request = { action: "reply", id: "target", requestId: "replied", expectedRevision: "one", text: "Use the <b>blue</b> cover.", until: null };
-            const target = ask("target", "Choose the cover");
-            const checked = Object.assign(ask("checked", "Choose the title"), { askType: "task", state: "checking",
-                statusText: "Jarvis is checking your evidence before closing this ask." });
-            let shell;
-            showAsks(jarvisConsole, [target, checked], fixture => {
-                shell = fixture;
-                shell.status.values.ownerAskAnswer = { kind: "answered", home: "", request: request,
-                    result: { v: 1, requestId: "replied", kind: "accepted", state: "open", cause: "" } };
+        // An accepted reply brings the list back with one line that says so,
+        // until the page closes, and drops the draft.
+        function test_an_accepted_reply_returns_to_the_list() {
+            const task = held("cover", "Choose the cover");
+            const world = showOwnerTasks(jarvisConsole, { active: [task, held("other", "Choose the title")] });
+            taskAction(ownerTaskRow(jarvisConsole, "cover"), "reply").clicked();
+            const field = header("replyField");
+            compare(header("taskSend").disabledReason, "Write your reply first.");
+            tryCompare(field, "activeFocus", true);
+            for (const key of [Qt.Key_B, Qt.Key_L, Qt.Key_U, Qt.Key_E]) keyClick(key);
+            header("taskSend").clicked();
+            const sent = JSON.parse(world.calls.filter(call => call[0] === "owner-ask-action").pop()[1]);
+            compare([sent.action, sent.id, sent.expectedRevision, sent.text, sent.until], ["reply", "cover", "one", "blue", null]);
+            world.show({ active: [task, held("other", "Choose the title")] }, { ownerAskAnswer: { kind: "first-pending", home: "", request: sent, result: null } });
+            verify(header("taskSend").disabledReason !== "" && named(jarvisConsole, "taskHeld") !== undefined, "the page says the reply is on its way");
+            const waits = Object.assign({}, task, { state: "checking", answer: { text: "blue", at: new Date().toISOString(), channel: "" } });
+            world.show({ active: [waits, held("other", "Choose the title")] }, { ownerAskAnswer: { kind: "answered", home: "", request: sent,
+                result: { v: 1, requestId: sent.requestId, kind: "accepted", state: "checking", cause: "" } } });
+            compare(jarvisConsole.page, "tasks");
+            verify(named(jarvisConsole, "taskSent") !== undefined);
+            showSection(jarvisConsole, "answered");
+            compare(named(jarvisConsole, "taskSent"), undefined, "the line stands at the top of Open alone");
+            showSection(jarvisConsole, "open");
+            compare(taskRows(jarvisConsole).map(row => row.task.id), ["other"], "the task left Open");
+            tryVerify(() => focusWithin(header("taskFilter")), 1000, "the keys rest on the page's first control");
+            compare(tasksOf(jarvisConsole).drafts, ({}));
+            jarvisConsole.back();
+            openTasks(jarvisConsole);
+            compare(named(jarvisConsole, "taskSent"), undefined, "the line goes with the page");
+        }
+
+        // The list moved on under the reply: with the same text it goes with
+        // the new revision, and a new text shows first and keeps the draft.
+        function test_a_reply_answers_the_text_the_owner_read_data() {
+            return [{ tag: "same-text", what: "Choose the cover", sent: 1 }, { tag: "new-text", what: "Choose the back cover", sent: 0 }];
+        }
+        function test_a_reply_answers_the_text_the_owner_read(data) {
+            const world = showOwnerTasks(jarvisConsole, { active: [held("cover", "Choose the cover")] });
+            taskAction(ownerTaskRow(jarvisConsole, "cover"), "reply").clicked();
+            const field = header("replyField");
+            tryCompare(field, "activeFocus", true);
+            keyClick(Qt.Key_B);
+            world.show({ active: [held("cover", data.what, { revision: "two" })] });
+            compare(field.text, "b");
+            tryCompare(named(jarvisConsole, "editedText"), "plain", data.what);
+            compare(named(jarvisConsole, "taskChanged") !== undefined, data.sent === 0, "a new text says so");
+            if (data.sent === 0) {
+                header("taskSend").clicked();
+                compare(world.calls.filter(call => call[0] === "owner-ask-action").length, 1, "once he read it, it goes");
+                return;
+            }
+            header("taskSend").clicked();
+            compare(JSON.parse(world.calls.filter(call => call[0] === "owner-ask-action")[0][1]).expectedRevision, "two");
+        }
+
+        // The Reply page says that its task is gone only when a whole list
+        // lacks it, and keeps its Send again while the row is not on show.
+        function test_the_reply_page_tells_gone_from_unread_data() {
+            const gone = "This task is no longer in your list.", away = "This task cannot be shown at the moment.";
+            return [
+                { tag: "gone", list: list => list, reason: gone },
+                { tag: "full", list: list => null, reason: away },
+                { tag: "reading", list: list => ({ kind: "reading", reading: true, trouble: null, older: false, sections: list.sections }), reason: away },
+                { tag: "unread", list: list => { list.trouble = { kind: "unread", places: ["vg-control"], at: "2026-12-20T12:41:00Z", again: false }; return list; }, reason: away },
+                { tag: "past-the-room", list: list => { list.sections.open.hidden = 1; return list; }, reason: away }
+            ];
+        }
+        function test_the_reply_page_tells_gone_from_unread(data) {
+            const world = showOwnerTasks(jarvisConsole, { active: [held("cover", "Choose the cover"), held("other", "Choose the title")] });
+            taskAction(ownerTaskRow(jarvisConsole, "cover"), "reply").clicked();
+            const show = more => {
+                const next = world.publish({ active: [held("other", "Choose the title")] });
+                jarvisConsole.shell = Object.assign({}, world.shell, { status: { values: Object.assign({}, world.shell.status.values, next,
+                    { ownerAsks: data.list(JSON.parse(JSON.stringify(next.ownerAsks))) }, more) } });
+                wait(0);
+            };
+            show({});
+            compare(header("taskSend").disabledReason, data.reason);
+            show({ ownerAskAnswer: operation("unknown", "reply", "cover") });
+            verify(collect(named(jarvisConsole, "taskHeld"), n => n instanceof RowAction && n.visible && n.text === "Send again", []).length === 1);
+        }
+
+        // What the list could not read, and what Retry does about it.
+        function test_a_list_that_could_not_be_read_says_so_data() {
+            const at = "2026-12-20T12:41:00Z", clock = new Date(at).toTimeString().slice(0, 5);
+            const trouble = (kind, places, again) => ({ kind: kind, places: places, at: at, again: again === true });
+            const next = " Tried at " + clock + ". VGS tries again every minute.";
+            return [
+                { tag: "one", trouble: trouble("unread", ["vg-control"]), text: "Tasks from vg-control are missing from this list.", retry: true },
+                { tag: "three", trouble: trouble("unread", ["one", "two", "this computer"]), text: "Tasks from one, two and this computer are missing from this list.", retry: true },
+                { tag: "no-name", trouble: trouble("unread", []), text: "Some tasks are missing from this list.", retry: true },
+                { tag: "reading", trouble: trouble("unread", ["vg-control"]), reading: true, text: "Reading vg-control again…", retry: false },
+                { tag: "restarted", trouble: trouble("stopped", []), reading: true, text: "Reading your tasks again…", retry: false },
+                { tag: "again", trouble: trouble("unread", ["vg-control"], true), text: "vg-control still does not answer." + next, retry: true },
+                { tag: "again-two", trouble: trouble("unread", ["one", "two"], true), text: "one and two still do not answer." + next, retry: true },
+                { tag: "failed", trouble: trouble("failed", []), text: "Your tasks could not be read.", retry: true },
+                { tag: "failed-again", trouble: trouble("failed", [], true), text: "Your tasks still could not be read." + next, retry: true },
+                { tag: "stopped", trouble: trouble("stopped", []), text: "Jarvis stopped. This list updates when it starts again.", retry: false },
+                { tag: "whole", trouble: null }
+            ];
+        }
+        function test_a_list_that_could_not_be_read_says_so(data) {
+            const world = showOwnerTasks(jarvisConsole, { active: [held("cover", "Choose the cover")] }, (shell, world) => {
+                world.change = { trouble: data.trouble, reading: data.reading === true };
             });
-            verify(renderedFrame(jarvisConsole), "Needs you draws the cards");
-            const replied = () => collect(askCard(jarvisConsole, "target"), n => n instanceof Label && n.visible && displayedText(n).includes(request.text), [])[0];
-            const line = replied();
-            verify(line !== undefined, "the card shows the reply");
-            compare(displayedText(line), "You replied: " + request.text);
-            compare(line.textFormat, Text.PlainText, "the reply shows as the characters he wrote");
-            const message = askRow(jarvisConsole, "target");
-            compare(message.stateText, "Waiting for Jarvis");
-            compare(message.stateTone, "info");
-            const waiting = askRow(jarvisConsole, "checked");
-            compare([waiting.stateText, waiting.stateTone], [message.stateText, message.stateTone], "a checking row reads as waiting alike");
-            verify(askAction(message, "reply").enabled, "a waiting card keeps its Reply");
-            compare(askAction(message, "reply").tooltip, "Add to your answer to Jarvis.", "a waiting card's Reply adds to the answer");
-            compare(waiting.actions.map(action => action.id), ["reply"], "a waiting card offers neither Snooze nor a second Done");
-            compare(message.actions.map(action => action.id), ["reply"]);
-            verify(!displayedTextItems(askCard(jarvisConsole, "checked")).some(item => displayedText(item) === checked.statusText),
-                "the waiting badge stands for the package's checking line");
-            verify(displayedTextItems(jarvisConsole).some(item => displayedText(item) === "0 waiting for you"), "a waiting card is not counted as on the person");
-
-            const later = values => { jarvisConsole.shell = Object.assign({}, shell, { status: { values: values } }); wait(0); };
-            const base = shell.status.values;
-            // The record Service.recordOwnerAskReply publishes for the accepted reply.
-            const recorded = { home: "", rows: [{ requestId: "replied", id: "target", what: target.what, askedBy: "Jarvis",
-                askedAt: target.askedAt, repliedAt: Date.now(), text: request.text }] };
-            later(Object.assign({}, base, { ownerAsksAnswered: recorded, ownerAskAnswer: { kind: "answered", home: "",
-                result: { v: 1, requestId: "done", kind: "accepted", state: "checking", cause: "" },
-                request: { action: "done", id: "checked", requestId: "done", expectedRevision: "one", text: "", until: null } } }));
-            verify(replied() !== undefined, "the reply stays after the next action");
-            compare(askRow(jarvisConsole, "target").stateText, "Waiting for Jarvis", "and the card still waits");
-            later(Object.assign({}, base, { ownerAskAnswer: null, ownerAsks: Object.assign({}, base.ownerAsks, { active: [checked], activeCount: 1 }) }));
-            later(Object.assign({}, base, { ownerAskAnswer: null }));
-            verify(askRow(jarvisConsole, "target") !== undefined);
-            compare(replied(), undefined, "a row that left the list keeps no reply");
-            compare(askRow(jarvisConsole, "target").stateText, "", "nor waits");
+            world.show({ active: [held("cover", "Choose the cover")] });
+            const notice = named(jarvisConsole, "taskTrouble");
+            compare(taskRows(jarvisConsole).length, 1, "the list VGS holds stays under it");
+            if (data.trouble === null) { compare(notice, undefined); return; }
+            compare([notice.tone, notice.text], ["warning", data.text]);
+            verify(!/ssh:|·/.test(notice.text));
+            const retry = collect(notice, n => n instanceof RowAction && n.visible, [])[0];
+            compare(retry !== undefined, data.retry);
+            compare(collect(notice.parent, n => n instanceof Spinner && n.visible, []).length, data.reading === true ? 1 : 0);
+            if (!data.retry) return;
+            const asked = () => world.calls.filter(call => call[0] === "owner-asks-refresh").length;
+            const before = asked();
+            retry.forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Return);
+            compare(asked(), before + 1);
+            world.show({ active: [held("cover", "Choose the cover")] }, { ownerAskAnswer: operation("first-pending", "done", "cover") });
+            compare(retry.disabledReason, "Wait for your last action to finish.", "Retry waits while an action runs");
         }
 
-        // An ask card's action icons rest muted and light for the pointer
-        // and the keyboard focus; its source icon ends their line.
-        function test_an_ask_cards_actions_light_for_the_pointer_and_the_focus() {
+        // The rows gave their room to another reading: the count stays and
+        // Retry asks for them again.
+        function test_a_list_with_no_room_keeps_its_count() {
+            const world = showOwnerTasks(jarvisConsole, { active: [held("cover", "Choose the cover")] });
+            jarvisConsole.shell = Object.assign({}, world.shell, { status: { values: Object.assign({}, world.shell.status.values, { ownerAsks: null }) } });
+            wait(0);
+            verify(named(jarvisConsole, "taskTrouble") !== undefined);
+            verify(!words(jarvisConsole).includes("No open tasks"), "a list not on show never reads as empty");
+            compare(header("tasksAction").count, "1");
+        }
+
+        // Past its room a section says how many tasks it leaves out, and an
+        // older package's Answered says what brings the rest.
+        function test_a_section_says_what_it_leaves_out() {
+            const world = showOwnerTasks(jarvisConsole, { active: [held("cover", "Choose the cover")], answered: [] });
+            for (const [hidden, text] of [[1, "1 more task is not shown"], [12, "12 more tasks are not shown"]]) {
+                const list = JSON.parse(JSON.stringify(world.shell.status.values.ownerAsks));
+                list.sections.open.hidden = hidden;
+                list.older = true;
+                jarvisConsole.shell = Object.assign({}, world.shell, { status: { values: Object.assign({}, world.shell.status.values, { ownerAsks: list }) } });
+                wait(0);
+                compare(displayedText(named(jarvisConsole, "taskHidden")), text);
+            }
+            compare(named(jarvisConsole, "taskOlder"), undefined);
+            showSection(jarvisConsole, "answered");
+            compare(displayedText(named(jarvisConsole, "taskOlder")), "Update Jarvis to see older answers");
+        }
+
+        // From an answer until the read after it ends the rows carry a
+        // reading the package refuses: every action says to wait, a reply is
+        // still typed, and Retry stays free.
+        function test_the_actions_wait_while_the_list_settles() {
+            const tasks = [held("cover", "Choose the cover", { askType: "task" }), held("other", "Choose the title")];
+            const world = showOwnerTasks(jarvisConsole, { active: tasks }, (shell, world) => { world.change = { trouble: { kind: "failed", places: [], at: "2026-12-20T12:41:00Z", again: false } }; });
+            const wait = "Wait for the list to update.";
+            const settle = settling => { world.change = Object.assign({}, world.change, { settling: settling }); world.show({ active: tasks }); };
+            settle(true);
+            for (const id of ["reply", "done", "later"]) {
+                const action = taskAction(ownerTaskRow(jarvisConsole, "cover"), id);
+                compare(action.disabledReason, wait);
+                action.clicked();
+            }
+            compare([jarvisConsole.page, world.calls.filter(call => call[0] === "owner-ask-action").length], ["tasks", 0]);
+            compare(collect(named(jarvisConsole, "taskTrouble"), n => n instanceof RowAction && n.visible, [])[0].disabledReason, "");
+            settle(false);
+            taskAction(ownerTaskRow(jarvisConsole, "cover"), "reply").clicked();
+            const field = header("replyField");
+            tryCompare(field, "activeFocus", true);
+            settle(true);
+            keyClick(Qt.Key_B);
+            compare([field.text, header("taskSend").disabledReason], ["b", wait]);
+            settle(false);
+            compare(header("taskSend").disabledReason, "");
+        }
+
+        // A section shows as being read until its own walk ends, also over
+        // the tasks it can show already.
+        function test_a_section_shows_its_read_until_it_ends() {
+            const waits = held("waits", "Choose the cover", { state: "checking", answer: { text: "Blue.", at: new Date().toISOString(), channel: "" } });
+            const world = showOwnerTasks(jarvisConsole, { active: [waits] });
+            compare(named(jarvisConsole, "taskReading"), undefined);
+            showSection(jarvisConsole, "answered");
+            compare([taskRows(jarvisConsole).length, named(jarvisConsole, "taskReading") !== undefined], [1, true]);
+            world.show({ active: [waits], answered: [answered("older", "Choose the title")] });
+            compare([taskRows(jarvisConsole).length, named(jarvisConsole, "taskReading")], [2, undefined]);
+        }
+
+        // An action on its way or refused says so on its own row. One Jarvis
+        // has not confirmed stands at the top of every section, names its
+        // task, and sends the held request again.
+        function test_an_action_says_what_came_of_it_data() {
+            return [
+                { tag: "sending-reply", kind: "first-pending", action: "reply", tone: "info", text: "Sending your reply…" },
+                { tag: "sending-done", kind: "first-pending", action: "done", tone: "info", text: "Sending…" },
+                { tag: "not-sent", kind: "not-sent", action: "reply", tone: "danger", text: "The action was not sent. Try again." },
+                { tag: "refused", kind: "answered", action: "reply", tone: "danger", text: "The list changed, so nothing was sent. Try again.", refused: "open" },
+                { tag: "refused-closed", kind: "answered", action: "reply", tone: "danger", text: "This task is already closed.", refused: "closed" },
+                { tag: "unconfirmed-done", kind: "unknown", action: "done", tone: "warning", retry: true, text: "Jarvis could not confirm it was told this is done." },
+                { tag: "unconfirmed-reply", kind: "unknown", action: "reply", tone: "warning", retry: true, text: "Jarvis could not confirm it received your answer." },
+                { tag: "unconfirmed-snooze", kind: "unknown", action: "later", tone: "warning", retry: true, text: "Jarvis could not confirm your snooze until " }
+            ];
+        }
+        function test_an_action_says_what_came_of_it(data) {
+            const held1 = operation(data.kind, data.action, "target");
+            if (data.refused) held1.result = Object.assign(held1.result, { kind: "refused", state: data.refused, cause: "The ask list changed; refresh it before acting." });
+            const world = showOwnerTasks(jarvisConsole, { active: [held("target", "Choose the cover", { askType: "task" }), held("other", "Choose the title")], snoozed: [] },
+                shell => { shell.status.values.ownerAskAnswer = held1; });
+            const onRow = id => collect(ownerTaskRow(jarvisConsole, id), n => n instanceof Callout && n.visible, []);
+            const top = () => named(jarvisConsole, "taskTopNotice");
+            compare([onRow("target").length, onRow("other").length, top() !== undefined], [data.retry ? 0 : 1, 0, data.retry === true]);
+            const notice = data.retry ? top() : onRow("target")[0];
+            compare(notice.tone, data.tone);
+            verify(notice.text.includes(data.text) && !/refresh|\bask\b/.test(notice.text), notice.text);
+            showSection(jarvisConsole, "snoozed");
+            verify(top() !== undefined && top().text.includes("Choose the cover"), "another section names the task");
+            const again = collect(top(), n => n instanceof RowAction && n.visible && n.text === "Send again", [])[0];
+            compare(again !== undefined, data.retry === true);
+            if (!data.retry) return;
+            again.forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Return);
+            compare(world.calls.filter(call => call[0] === "owner-ask-action").map(call => call[1]), [JSON.stringify(held1.request)], "the held request goes again, once");
+        }
+
+        // An action's icons rest muted and light for the pointer and the
+        // keyboard focus.
+        function test_a_tasks_actions_light_for_the_pointer_and_the_focus() {
             compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
-            showAsks(jarvisConsole, [Object.assign(ask("cover", "Choose the cover"), { askType: "task" })]);
-            verify(renderedFrame(jarvisConsole), "Needs you draws the card");
-            const message = askRow(jarvisConsole, "cover");
-            tryVerify(() => message.actionAt(2) != null);
-            const actions = [0, 1, 2].map(index => message.actionAt(index));
-            compare(actions.map(button => button.label), ["Reply", "Mark done", "Snooze"], "a task offers Mark done");
-            verify(actions.every(button => button instanceof IconButton));
-            verify(actions.every(button => button.tooltip !== button.label), "each tooltip says what the action does");
-            const source = sourceOf(message);
-            fuzzyCompare(source.mapToItem(message, 0, source.height / 2).y, actions[0].mapToItem(message, 0, actions[0].height / 2).y, 1,
-                "the source icon centres on the actions' line");
-            compare(source.mapToItem(message, source.width, 0).x, message.width, "the source icon ends the line");
+            showOwnerTasks(jarvisConsole, { active: [held("cover", "Choose the cover", { askType: "task" })] });
+            verify(renderedFrame(jarvisConsole), "the row draws");
+            const actions = ["reply", "done", "later"].map(id => taskAction(ownerTaskRow(jarvisConsole, "cover"), id));
+            compare(actions.map(button => button.label), ["Reply", "Mark done", "Snooze"]);
+            verify(actions.every(button => button.iconName !== header("historyAction").iconName), "no action draws History's mark");
+            verify(actions.every(button => button instanceof IconButton && button.tooltip !== button.label), "each tooltip says what the action does");
             for (const button of actions) {
                 const glyph = button.contentItem;
                 mouseMove(root, 1, 1);
@@ -529,61 +813,6 @@ Item {
             verify(!jarvisConsole.acceptDraft("another failure").ok);
             compare(entry.text, " ");
             compare(sent.length, 0);
-        }
-
-        function test_handoff_preserves_active_ask_editor_data() {
-            return [
-                { tag: "reply", action: "reply", text: "  Keep my unsent reply.\nDo not replace it. " },
-                { tag: "reply-whitespace", action: "reply", text: " \n  " },
-                { tag: "later", action: "later", text: "" }
-            ];
-        }
-        function test_handoff_preserves_active_ask_editor(data) {
-            const values = root.values({});
-            const ask = { id: "voice", revision: "one", kind: "jarvis-ask", what: "Choose the voice",
-                askedBy: { id: "jarvis", name: "Jarvis" }, askedAt: new Date().toISOString(),
-                link: { label: "Original thread", url: "https://example.invalid/thread" }, state: "open", snoozedUntil: null,
-                actions: { reply: { allowed: true, reason: "" }, done: { allowed: true, reason: "" }, later: { allowed: true, reason: "" } } };
-            values.ownerAsks = { kind: "ready", homeId: "home", revision: "one", active: [ask], snoozed: [],
-                activeCount: 1, snoozedCount: 0, activeCursor: null, activeNextCursor: null,
-                snoozedCursor: null, snoozedNextCursor: null };
-            const sent = [];
-            const shell = root.shellWith(values);
-            shell.ipc.call = (name, arg) => { sent.push([name, arg]); return "ok"; };
-            jarvisConsole.shell = shell;
-            jarvisConsole.panel = "needs";
-            wait(0);
-            const row = askRow(jarvisConsole, ask.id);
-            verify(row !== undefined);
-            const action = askAction(row, data.action);
-            action.forceActiveFocus(Qt.TabFocusReason);
-            keyClick(Qt.Key_Return);
-            compare(jarvisConsole.editingAsk, ask, "the shipped row action opens this ask");
-            compare(jarvisConsole.editingAction, data.action);
-            const reply = collect(jarvisConsole, n => n.placeholderText === "Write your reply", [])[0];
-            const date = collect(jarvisConsole, n => n instanceof DateField, [])[0];
-            const time = collect(jarvisConsole, n => n.accessibleLabel === "Return time", [])[0];
-            const focused = data.action === "reply" ? reply : date.input;
-            tryCompare(focused, "activeFocus", true);
-            reply.text = data.text;
-            date.date = "2037-04-19";
-            time.currentIndex = 2;
-            const before = [reply.text, date.displayText, time.currentIndex, jarvisConsole.laterInstant()];
-            const entry = composerControls().entry;
-            compare(entry.text, "");
-            const result = jarvisConsole.acceptDraft("Facts only: another failure");
-            verify(!result.ok);
-            verify(result.reason !== "", "the existing recovery receives a cause");
-            wait(0); // Also catch a queued focus change from draft admission.
-            compare(jarvisConsole.editingAsk, ask);
-            compare(jarvisConsole.editingHome, "home");
-            compare(jarvisConsole.editingAction, data.action);
-            compare([reply.text, date.displayText, time.currentIndex, jarvisConsole.laterInstant()], before);
-            compare(jarvisConsole.panel, "needs");
-            verify(focused.activeFocus, "refusal leaves the active editor's focus alone");
-            compare(entry.text, "");
-            compare(sent.length, 0, "refusal sends neither a message nor an ask action");
-            compare(jarvisConsole.conversation.length, 0);
         }
 
         function test_enter_sends_and_shift_enter_adds_a_line() {
@@ -651,39 +880,37 @@ Item {
         }
 
         // A search keeps a conversation whose turn matches. Its Open shows
-        // the whole conversation in Chat, read-only, with History closed and
-        // the keys on Back to current conversation; Escape returns to the
-        // live conversation's message box, and the search stays.
+        // the whole conversation on a page of its own, read-only; Escape
+        // goes back to History and its link, and the search stays.
         function test_search_opens_the_entire_read_only_conversation() {
             const values = root.values({});
             values.conversation = ["Question", "A unique answer", "Follow-up"].map((text, index) => ({
                 gen: 3, session: "fixture:1", started: 100, at: 100 + index, role: index === 1 ? "assistant" : "user", stage: "final", text
             }));
             jarvisConsole.shell = root.shellWith(values);
-            jarvisConsole.panel = "history";
+            openHistory(jarvisConsole);
             const history = historyControls(jarvisConsole);
             tryCompare(history.search, "activeFocus", true);
             history.search.text = "unique";
             tryVerify(() => historyRows(jarvisConsole).length === 1, 1000, "the search keeps the matching conversation");
             const row = historyRows(jarvisConsole)[0];
-            compare([row.kind, row.title, row.linkText], ["conversation", "Question", "Open"]);
-            row.linkControl.forceActiveFocus(Qt.TabFocusReason);
+            compare([row.kind, row.title, row.linkText, row.actionAt(0).text], ["conversation", "Question", "", "Open"]);
+            row.actionAt(0).forceActiveFocus(Qt.TabFocusReason);
             keyClick(Qt.Key_Return);
-            compare(jarvisConsole.selectedSession, "fixture:1:3");
-            compare(jarvisConsole.panel, "", "Open closes History");
-            const back = collect(jarvisConsole, n => n instanceof RowAction && n.text === "Back to current conversation", [])[0];
-            tryCompare(back, "activeFocus", true, 1000, "the keys stay on Back as History closes");
+            compare([jarvisConsole.page, displayedText(header("pageTitle"))], ["conversation", "Conversation"]);
             verify(!composerControls().entry.visible, "the message box gives way to the conversation");
             compare(collect(jarvisConsole, n => n instanceof MessageRow && n.visible && n.turn !== "", []).map(row => row.bodyText),
                 ["Question", "A unique answer", "Follow-up"]);
+            wait(0);
             keyClick(Qt.Key_Escape);
-            compare(jarvisConsole.selectedSession, "");
-            compare(jarvisConsole.historyQuery, "unique");
-            tryCompare(composerControls().entry, "activeFocus", true, 1000, "Escape returns to the message box");
+            compare([jarvisConsole.page, history.search.text], ["history", "unique"]);
+            tryCompare(row.actionAt(0), "activeFocus", true, 1000, "the keys return to the row's Open");
+            keyClick(Qt.Key_Escape);
+            compare(jarvisConsole.page, "chat");
         }
 
-        // Jarvis main's answer shows in Chat as the reading view, titled
-        // for it, with no panel open; Back returns to the live conversation.
+        // Jarvis main's answer shows on a page titled for it, whatever page
+        // showed before; back returns to the live conversation.
         function test_waiting_and_opening_the_forwarded_answer() {
             const values = root.values({ conversation: { kind: "active", purpose: "conversation" }, forwardWait: { kind: "waiting" } });
             const shell = root.shellWith(values), stops = [];
@@ -697,542 +924,208 @@ Item {
             stop.forceActiveFocus(Qt.TabFocusReason);
             keyClick(Qt.Key_Return);
             compare(stops, [""]);
-            jarvisConsole.panel = "needs";
+            openHistory(jarvisConsole);
             const answer = "First line\nA <b>literal</b> answer";
-            jarvisConsole.open(JSON.stringify({ forwardedAnswer: answer }));
-            compare(jarvisConsole.panel, "", "the answer opens no panel");
-            const back = collect(jarvisConsole, n => n instanceof RowAction && n.text === "Back to current conversation", [])[0];
-            tryCompare(back, "activeFocus", true);
-            verify(displayedTextItems(jarvisConsole).some(item => displayedText(item) === "Answer from Jarvis main"), "the answer's title shows");
+            // The window opens on the answer, and a summons of the open
+            // window shows it again.
+            for (let opens = 0; opens < 2; opens++) {
+                outside.forceActiveFocus();
+                jarvisConsole.open(JSON.stringify({ forwardedAnswer: answer }));
+                hostFocuses();
+                wait(0);
+                verify(focusWithin(jarvisConsole.initialFocus) && jarvisConsole.initialFocus.visible && jarvisConsole.initialFocus !== composerControls().entry, "the answer's page has the keys");
+            }
+            compare([jarvisConsole.page, jarvisConsole.pages.length], ["conversation", 2]);
+            compare(displayedText(header("pageTitle")), "Answer from Jarvis main");
             verify(collect(jarvisConsole, n => n instanceof MessageRow && n.visible && n.bodyText === answer, []).length === 1);
-            keyClick(Qt.Key_Return);
-            compare(jarvisConsole.forwardedAnswer, "");
-            tryCompare(composerControls().entry, "activeFocus", true, 1000, "Back returns to the message box");
+            wait(0);
+            header("backAction").clicked();
+            compare(jarvisConsole.page, "chat");
+            tryCompare(composerControls().entry, "activeFocus", true, 1000, "back returns to the message box");
         }
 
-        function test_ask_recovery_survives_console_recreation_data() {
+        // An action in flight outlives the console that sent it, with the
+        // list away: its own words name a reply.
+        function test_an_action_in_flight_survives_console_recreation_data() {
             return ["first-pending", "unknown", "retry-pending"].map(kind => ({ tag: kind, kind: kind }));
         }
-        function test_ask_recovery_survives_console_recreation(data) {
+        function test_an_action_in_flight_survives_console_recreation(data) {
             jarvisConsole.visible = false;
-            const request = { action: "reply", id: "ask", requestId: "retained-reply", expectedRevision: "one",
-                text: "Keep this answer in the original thread.", until: null };
+            const held1 = operation(data.kind, "reply", "ask", { text: "Keep this answer in the original thread." });
             const shell = root.shellWith(root.values({}));
             shell.status.values.ownerAsks = null;
-            shell.status.values.ownerAskAnswer = { kind: data.kind, home: "", request: request, result: null };
+            shell.status.values.ownerAskAnswer = held1;
             const sent = [];
-            shell.ipc.call = (name, arg) => { if (name === "owner-ask-action") sent.push(JSON.parse(arg)); return "ok"; };
+            shell.ipc.call = (name, arg) => { if (name === "owner-ask-action") sent.push(arg); return "ok"; };
             function createConsole() {
                 root.recoveryConsole = recoveryConsoleComponent.createObject(root, { shell: shell });
                 verify(root.recoveryConsole !== null);
                 root.recoveryConsole.open("{}");
-                root.recoveryConsole.panel = "needs";
-                wait(0);
+                openTasks(root.recoveryConsole);
                 return root.recoveryConsole;
             }
-            const original = createConsole();
-            const recovery = original.askRecoveryText;
-            verify(recovery.indexOf(request.text) !== -1, "the retained reply survives: " + recovery);
+            const notice = console => named(console, "taskTopNotice");
+            const said = notice(createConsole()).text;
+            verify(said.includes(held1.request.text), said);
             const destroyed = root.destroyedRecoveryConsoles;
-            original.destroy();
+            root.recoveryConsole.destroy();
             root.recoveryConsole = null;
             tryCompare(root, "destroyedRecoveryConsoles", destroyed + 1);
             const replacement = createConsole();
-            compare(sent.length, 0, "opening and recreating never sends an action");
-            compare(replacement.pendingAsk, data.kind === "unknown" ? "" : request.requestId);
-            compare(replacement.askRecoveryText, recovery);
-            verify(displayedTextItems(replacement).some(n => displayedText(n) === replacement.askRecoveryText),
-                "the retained reply is visible with the optional ask page absent");
-            shell.status.values = Object.assign({}, shell.status.values,
-                { ownerAskAnswer: { kind: "unknown", home: "", request: request, result: null } });
-            replacement.shell = null;
-            replacement.shell = shell;
+            compare([sent.length, notice(replacement).text], [0, said], "opening and recreating never sends an action");
+            replacement.shell = Object.assign({}, shell, { status: { values: Object.assign({}, shell.status.values, { ownerAskAnswer: Object.assign({}, held1, { kind: "unknown" }) }) } });
             wait(0);
-            compare(JSON.stringify(replacement.unconfirmedRequest), JSON.stringify(request));
-            const retry = collect(replacement, n => n.text === "Send again" && n.visible, [])[0];
-            verify(retry !== undefined);
-            compare(retry.disabledReason, "");
-            retry.forceActiveFocus(Qt.TabFocusReason);
+            const again = collect(notice(replacement), n => n instanceof RowAction && n.text === "Send again" && n.visible, [])[0];
+            again.forceActiveFocus(Qt.TabFocusReason);
             keyClick(Qt.Key_Return);
-            compare(sent.length, 1);
-            compare(JSON.stringify(sent[0]), JSON.stringify(request), "the deliberate retry keeps all six primitives");
-            replacement.closeAskEditor();
-            compare(JSON.stringify(replacement.unconfirmedRequest), JSON.stringify(request), "Cancel cannot clear canonical recovery");
-            shell.settings.home = "another-home";
-            replacement.shell = null;
-            replacement.shell = shell;
-            compare(replacement.unconfirmedRequest, null, "old Home recovery is not offered in another Home");
-            compare(sent.length, 1);
+            compare(sent, [JSON.stringify(held1.request)], "Send again keeps all six primitives");
+            replacement.shell = Object.assign({}, replacement.shell, { settings: Object.assign({}, shell.settings, { home: "another-home" }) });
+            wait(0);
+            compare(notice(replacement), undefined, "another Home offers none of it");
         }
 
-        function test_canonical_ask_reorder_retains_focus_and_current_payload() {
-            const actions = { reply: { allowed: true, reason: "" }, done: { allowed: true, reason: "" }, later: { allowed: true, reason: "" } };
-            const row = id => ({ id: id, revision: "one", kind: "jarvis-ask", what: "Choose " + id,
-                askedBy: { id: "jarvis", name: "Jarvis" }, askedAt: new Date().toISOString(),
-                link: { label: "Original thread", url: "https://example.invalid/thread" }, state: "open", snoozedUntil: null, actions: actions });
-            const first = row("first"), second = row("second");
-            function publication(rows) {
-                const values = root.values({});
-                values.ownerAsks = { kind: "ready", homeId: "home", revision: "two", active: rows, snoozed: [], activeCount: 2, snoozedCount: 0 };
-                return root.shellWith(values);
-            }
-            jarvisConsole.shell = publication([first, second]);
-            jarvisConsole.panel = "needs";
-            wait(0);
-            const original = askRow(jarvisConsole, "first");
-            const button = original.actionAt(0);
+        function test_a_new_reading_keeps_the_row_and_its_focus() {
+            const first = held("first", "Choose first"), second = held("second", "Choose second");
+            const world = showOwnerTasks(jarvisConsole, { active: [first, second] });
+            const row = ownerTaskRow(jarvisConsole, "first"), button = taskAction(row, "reply");
             button.forceActiveFocus(Qt.TabFocusReason);
             verify(button.activeFocus);
-            const changed = Object.assign({}, first, { what: "Choose the updated voice", actions: Object.assign({}, actions,
-                { reply: { allowed: false, reason: "Jarvis is checking this ask." } }) });
-            jarvisConsole.shell = publication([second, changed]);
-            wait(0);
-            const updated = askRow(jarvisConsole, "first");
-            compare(updated, original, "the canonical ask id keeps its row across reorder");
-            compare(askText(askCard(jarvisConsole, "first")).plain, changed.what, "the kept row draws the current question");
-            compare(updated.actionAt(0), button);
+            const reason = "Jarvis checks this task.";
+            world.show({ active: [second, held("first", "Choose the updated voice", { revision: "two",
+                actions: Object.assign({}, first.actions, { reply: { allowed: false, reason: reason } }) })] });
+            compare(ownerTaskRow(jarvisConsole, "first"), row, "the task's id keeps its row");
+            compare(named(row, "taskText").plain, "Choose the updated voice");
+            compare(taskAction(row, "reply"), button);
             verify(button.activeFocus);
-            compare(button.disabledReason, changed.actions.reply.reason);
+            compare(button.disabledReason, reason);
         }
 
-        // An ask never posted on a tracker has no link: its active or
-        // snoozed card keeps its sender, words, state and actions and shows
-        // no link control, and a linked card still opens its link.
-        function test_ask_without_link_shows_no_link_control() {
-            const actions = { reply: { allowed: true, reason: "" }, done: { allowed: true, reason: "" }, later: { allowed: true, reason: "" } };
-            const row = (id, link, state, until) => ({ id: id, revision: "one", kind: "jarvis-ask", what: "Choose " + id,
-                askedBy: { id: "jarvis", name: "Jarvis" }, askedAt: new Date().toISOString(),
-                link: link, state: state, snoozedUntil: until, actions: actions });
-            const link = { label: "Original thread", url: "https://example.invalid/thread" };
-            const later = new Date(Date.now() + 3600000).toISOString();
-            const values = root.values({});
-            values.ownerAsks = { kind: "ready", homeId: "home", revision: "one",
-                active: [row("linked", link, "open", null), row("unposted", null, "open", null)],
-                snoozed: [row("resting", null, "snoozed", later)], activeCount: 2, snoozedCount: 1 };
-            const opened = [];
-            const shell = root.shellWith(values);
-            shell.run = { detached: argv => { opened.push(argv); return "ok"; } };
-            jarvisConsole.shell = shell;
-            jarvisConsole.snoozedExpanded = true;
-            jarvisConsole.panel = "needs";
+        // The plugin publishes its whole status anew for a voice level or a
+        // state many times a second. The same tasks in a new copy leave every
+        // row as it is, and a new reading keeps a row's icons.
+        function test_an_unrelated_publication_rebuilds_no_row() {
+            const links = [{ kind: "slack", label: "Slack thread", url: "https://slack.example.invalid/p1" }];
+            const active = [held("first", "Choose first", { links: links }), held("second", "Choose second", { links: links })];
+            const world = showOwnerTasks(jarvisConsole, { active: active });
+            const row = ownerTaskRow(jarvisConsole, "first"), icon = placesOf(row)[0], task = row.task;
+            jarvisConsole.shell = Object.assign({}, world.shell, { status: { values: JSON.parse(JSON.stringify(Object.assign({ level: { capture: 1, playback: 0 } }, world.shell.status.values))) } });
             wait(0);
-            const card = what => askRow(jarvisConsole, what.slice("Choose ".length));
-            const links = message => collect(message, n => n instanceof IconButton && n.visible && n.iconName === "external-link", []);
-            const linked = card("Choose linked");
-            for (const [what, state] of [["Choose unposted", linked.stateText], ["Choose resting", "Snoozed"]]) {
-                const message = card(what);
-                verify(message !== undefined && message.visible, what);
-                compare(links(message).length, 0, what + " shows no link control");
-                compare(message.sender, linked.sender);
-                compare(message.stateText, state);
-                compare(JSON.stringify(message.actions), JSON.stringify(linked.actions));
-            }
-            const buttons = links(linked);
-            compare(buttons.map(n => n.label), ["Open Original thread"]);
-            verify(renderedFrame(buttons[0]));
-            mouseClick(buttons[0]);
-            compare(opened, [["gio", "open", link.url]]);
-            jarvisConsole.snoozedExpanded = false;
+            verify(ownerTaskRow(jarvisConsole, "first").task === task, "the row reads the same task");
+            compare(placesOf(row)[0], icon);
+            world.show({ active: active.map(entry => Object.assign({}, entry, { revision: "two" })) });
+            compare(ownerTaskRow(jarvisConsole, "first").task.revision, "two");
+            compare(placesOf(row)[0], icon, "a new reading keeps the icon");
         }
 
-        function test_short_linked_question_reaches_source_without_expanding() {
-            const row = ask("short", "Choose the cover");
-            const opened = showAsks(jarvisConsole, [row]);
-            const card = askCard(jarvisConsole, row.id);
-            const message = askRow(jarvisConsole, row.id);
-            const question = askText(message);
-            compare(message.stateText, "");
-            compare(question.plain, row.what);
-            compare(question.links.length, 0, "a short question offers no More..");
-            tryVerify(() => message.actionAt(1) != null);
-            compare([0, 1].map(index => message.actionAt(index).label), ["Reply", "Snooze"], "a decision offers no Mark done");
-            const source = sourceOf(card);
-            verify(source !== undefined);
-            compare(source.label, "Open Slack thread");
-            const refresh = collect(jarvisConsole, n => n instanceof IconButton && n.visible && n.label === "Refresh", [])[0];
-            verify(refresh !== undefined);
-            refresh.forceActiveFocus(Qt.TabFocusReason);
-            for (const index of [0, 1]) {
-                keyClick(Qt.Key_Tab);
-                verify(message.actionAt(index).activeFocus, "Tab reaches " + message.actions[index].label + " in order");
-            }
+        // Tab walks a task in the order it reads: its places, its text's
+        // links, then its actions. More goes with its link, so the keys move
+        // on to the text's own links, or to the first action.
+        function test_tab_walks_a_task_and_more_hands_the_keys_on() {
+            const issue = "https://example.invalid/issues/synthetic-preview";
+            const world = showOwnerTasks(jarvisConsole, { active: [held("linked", "**[DEMO-42](" + issue + ")**: Choose the cover\n\nThe sample uses synthetic data."),
+                held("plain", "Choose the title\n\nThe sample is short.")] });
+            const row = ownerTaskRow(jarvisConsole, "linked"), text = named(row, "taskText");
+            compare(text.plain, "DEMO-42: Choose the cover\u00a0More");
+            header("taskFilter").forceActiveFocus(Qt.TabFocusReason);
             keyClick(Qt.Key_Tab);
-            verify(source.activeFocus, "the source follows the actions");
+            tryCompare(tasksList(), "activeFocus", true, 1000, "the list's own stop scrolls it by the keys");
+            keyClick(Qt.Key_Tab);
+            tryCompare(placesOf(row)[0], "activeFocus", true);
+            keyClick(Qt.Key_Tab);
+            tryCompare(text, "activeFocus", true);
+            keyClick(Qt.Key_End);
             keyClick(Qt.Key_Return);
-            compare(opened, [["gio", "open", row.link.url]]);
-            verify(!card.open, "opening the source leaves the question collapsed");
+            compare(text.plain, "DEMO-42: Choose the cover\u2029The sample uses synthetic data.");
+            tryCompare(text, "activeFocus", true, 1000, "the text's own link keeps the keys");
+            keyClick(Qt.Key_Home);
+            keyClick(Qt.Key_Return);
+            compare(world.opened, [["gio", "open", issue]]);
+            keyClick(Qt.Key_Tab);
+            tryCompare(taskAction(row, "reply"), "activeFocus", true);
+            const other = ownerTaskRow(jarvisConsole, "plain");
+            named(other, "taskText").forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Return);
+            tryCompare(taskAction(other, "reply"), "activeFocus", true, 1000, "a text with no link hands the keys to the row's first action");
         }
 
-        function test_approval_instruction_stays_visible_after_snoozing() {
-            const words = "Choose the sample cover for the library display, confirm that the updated illustration is ready for tomorrow morning, and check that the new caption fits beside the picture.";
-            const context = "**Context:** The sample uses synthetic data.";
-            const what = "**[DEMO-42](https://example.invalid/issues/synthetic-preview)**: " + words + "\n\n" + context;
-            const preview = "DEMO-42: " + words;
-            const ask = { id: "approval", revision: "one", kind: "fleet-approval", what: what,
-                askedBy: { id: "fleet", name: "Fleet" }, askedAt: new Date().toISOString(),
-                link: { label: "Slack thread", url: "https://slack.example.invalid/archives/C0000000000/p1700000000000000" },
-                threadRef: "thread:approval", state: "open", snoozedUntil: null, statusText: "Approve this request in its Slack thread.",
-                actions: { reply: { allowed: true, reason: "" }, done: { allowed: false, reason: "Approve in Slack." }, later: { allowed: true, reason: "" } } };
-            const snoozed = Object.assign({}, ask, { revision: "two", state: "snoozed", snoozedUntil: new Date(Date.now() + 3600000).toISOString() });
-            const opened = [];
-            for (const row of [ask, snoozed]) {
-                const resting = row === snoozed;
-                const values = root.values({});
-                values.ownerAsks = { kind: "ready", homeId: "home", revision: row.revision,
-                    active: resting ? [] : [row], snoozed: resting ? [row] : [], activeCount: resting ? 0 : 1, snoozedCount: resting ? 1 : 0,
-                    activeCursor: null, activeNextCursor: null, snoozedCursor: null, snoozedNextCursor: null };
-                const shell = root.shellWith(values);
-                shell.run = { detached: argv => { opened.push(argv); return "ok"; } };
-                jarvisConsole.shell = shell;
-                jarvisConsole.panel = "needs";
-                wait(0);
-                if (resting) {
-                    const toggle = findChild(jarvisConsole, "showSnoozed");
-                    verify(toggle !== null && toggle.visible);
-                    toggle.forceActiveFocus(Qt.TabFocusReason);
-                    keyClick(Qt.Key_Return);
-                    verify(jarvisConsole.snoozedExpanded);
-                }
-                const card = () => askRow(jarvisConsole, row.id);
-                tryVerify(() => card() !== undefined);
-                const message = card();
-                const source = sourceOf(message);
-                verify(source !== undefined);
-                compare(source.label, "Open Slack thread");
-                // Closed, the row reads the question's first line whole,
-                // with no mark and no address, and a More.. link a no-break
-                // space after it.
-                const question = askText(message);
-                compare(question.plain, preview + "\u00a0More..");
-                compare(question.links.map(item => item.words), ["DEMO-42", "More.."]);
-                clickWords(question, "DEMO-42");
-                verify(opened.length === 1 && opened.pop().includes("https://example.invalid/issues/synthetic-preview"), "the summary's link opens");
-                question.forceActiveFocus(Qt.TabFocusReason);
-                keyClick(Qt.Key_End);
-                keyClick(Qt.Key_Return);
-                compare(question.plain, "DEMO-42: " + words + "\u2029Context: The sample uses synthetic data.", "More.. shows the whole question");
-                const less = collect(message, n => n instanceof RowAction && n.text === "Show less" && n.visible, [])[0];
-                verify(less !== undefined);
-                tryCompare(less, "activeFocus", true, 1000, "the focus moves from the More.. link that went");
-                keyClick(Qt.Key_Tab);
-                verify(message.actionAt(0).activeFocus, "the actions follow Show less");
-                for (let index = 1; index <= message.actions.length; index++) keyClick(Qt.Key_Tab);
-                verify(source.activeFocus, "the source ends the actions' line");
-                keyClick(Qt.Key_Return);
-                compare(opened.pop(), ["gio", "open", ask.link.url]);
-                for (let index = 0; index <= message.actions.length; index++) keyClick(Qt.Key_Backtab);
-                verify(less.activeFocus);
-                keyClick(Qt.Key_Return);
-                compare(question.plain, preview + "\u00a0More..");
-                tryCompare(question, "activeFocus", true, 1000, "Show less returns the focus to the question");
-                // On More.., not on the summary's first link: Return opens
-                // the card again and no browser.
-                keyClick(Qt.Key_Return);
-                compare(opened.length, 0, "Return after Show less opens no link");
-                compare(question.plain, "DEMO-42: " + words + "\u2029Context: The sample uses synthetic data.", "Return after Show less opens the card");
-                tryCompare(less, "activeFocus", true, 1000);
-                keyClick(Qt.Key_Return);
-                tryCompare(question, "activeFocus", true, 1000);
-                compare(message.stateText, resting ? "Snoozed" : "", "a badge names a state, never a kind");
-                verify(displayedTextItems(message).some(item => displayedText(item) === ask.statusText), "the approval instruction is displayed");
-                tryVerify(() => message.actionAt(0) != null);
-                const reply = message.actionAt(0);
-                verify(reply.visible && reply.label === "Reply");
-                reply.forceActiveFocus(Qt.TabFocusReason);
-                keyClick(Qt.Key_Return);
-                compare(jarvisConsole.editingAsk, row);
-                compare(jarvisConsole.editingAction, "reply");
-                jarvisConsole.closeAskEditor();
-                wait(0);
-            }
-        }
-
-        // An ask hours old reads its wait, not a clock time. Opened, it
-        // draws the whole question once, from Markdown in which no image or
-        // HTML tag can start, so drawing it loads nothing; an image reads
-        // as its alt text.
-        function test_an_open_ask_reads_its_wait_and_draws_its_question_without_images() {
+        // A task hours old reads its wait, not a clock time. Its whole text
+        // is drawn once, from Markdown in which no image or HTML tag can
+        // start, so drawing it loads nothing; an image reads as its words.
+        function test_an_open_task_reads_its_wait_and_draws_no_image() {
             const what = "Choose the cover\n\n**Context:** the old one\n\n![the old cover](https://example.invalid/cover.png)\n\n"
                 + "<img src=\"file:///etc/hostname\">\n\n![the new cover][new]\n\n[new]: https://example.invalid/new.png";
-            const cover = Object.assign(ask("cover", what), { link: null, askedAt: new Date(Time.now.getTime() - (2 * 60 + 5) * 60000).toISOString() });
-            showAsks(jarvisConsole, [cover]);
-            const message = askRow(jarvisConsole, "cover");
-            verify(message !== undefined && message.visible, "the ask draws its card");
-            compare(message.timeText, "2h ago");
-            const question = askText(message);
-            compare(question.plain, "Choose the cover\u00a0More..");
-            clickWords(question, "More..");
-            tryCompare(question, "plain", "Choose the cover\u2029Context: the old one\u2029the old cover\u2029<\u2060img src=\"file:///etc/hostname\">\u2029the new cover");
-            compare(displayedTextItems(message).filter(item => item.question !== undefined).length, 1, "the open ask draws its question once");
-            verify(question.markdown && collect(question, n => n instanceof TextEdit && n.visible, []).length === 1, "Qt's reading of the Markdown draws the question");
-            const fed = question.inertMarkdown(question.text);
+            showOwnerTasks(jarvisConsole, { active: [held("cover", what, { asker: "vgs overseer", askedAt: new Date(Time.now.getTime() - (2 * 60 + 5) * 60000).toISOString() })] });
+            const row = ownerTaskRow(jarvisConsole, "cover"), text = named(row, "taskText");
+            compare(messageOf(row).sender, "vgs overseer, 2h ago");
+            clickWords(text, "More");
+            tryCompare(text, "plain", "Choose the cover\u2029Context: the old one\u2029the old cover\u2029<\u2060img src=\"file:///etc/hostname\">\u2029the new cover");
+            const fed = text.inertMarkdown(text.text);
             verify(!/!\[/.test(fed), "no image can start: " + fed);
             verify(!/<[A-Za-z\/!?]/.test(fed), "no HTML tag can start: " + fed);
         }
 
-        // A question reads as Qt reads its Markdown, with no mark and no
-        // address: its characters are the document's, blocks apart at
-        // U+2029, a soft line break a space, and a list item's bullet or
-        // number drawn beside it, not among them. A link opens only an
-        // http or https address, each where it stands.
-        function test_a_question_reads_as_text_with_its_web_links_data() {
-            const plan = "https://example.invalid/plan", issue = "https://linear.example.invalid/VGS-7";
-            return [
-                { tag: "emphasis-and-link", what: "**[VGS-7](" + issue + ")**: Choose *A* or `B`.", shown: "VGS-7: Choose A or B.", links: [["VGS-7", issue]] },
-                { tag: "blocks", what: "Choose one\nof these\n\n- **A**: keep it\n- **B**: follow [the plan](" + plan + ")\n  - in full\n\n3. three\n4. four\n\nAnswer in Slack.",
-                    shown: "Choose one of these\u2029A: keep it\u2029B: follow the plan\u2029in full\u2029three\u2029four\u2029Answer in Slack.", links: [["the plan", plan]] },
-                { tag: "other-schemes", what: "[Settings](page:vgs.jarvis/Settings) [passwd](file:///etc/passwd) [run](javascript:alert(1)) [mail](mailto:a@example.invalid)",
-                    shown: "Settings passwd run mail", links: [] },
-                { tag: "escaped-page-reference", what: "\\[Settings\\](page:vgs.jarvis/Settings)", shown: "[Settings](page:vgs.jarvis/Settings)", links: [] },
-                { tag: "repeated-link", what: "[VGS-7](" + issue + ") blocks [VGS-7](" + issue + ")", shown: "VGS-7 blocks VGS-7", links: [["VGS-7", issue], ["VGS-7", issue]] },
-                { tag: "two-addresses", what: "[the plan](" + plan + ") or [the plan](" + issue + ")", shown: "the plan or the plan", links: [["the plan", plan], ["the plan", issue]] },
-                { tag: "words-also-unlinked", what: "Read [the plan](" + plan + "), then the plan again", shown: "Read the plan, then the plan again", links: [["the plan", plan]] }
-            ];
+        // The Reply page keeps a long task inside the console at its default
+        // size and at a small one: the task scrolls, the editor and its
+        // button stay in view, and a link in the task opens by the keys.
+        function test_the_editor_stays_in_view_under_a_long_task_data() {
+            const rows = [];
+            for (const action of ["reply", "later"])
+                for (const [size, width, height] of [["default", 760, 900], ["owner", 600, 1015], ["small", 480, 420]])
+                    rows.push({ tag: action + "-" + size, action: action, width: width, height: height });
+            return rows;
         }
-        function test_a_question_reads_as_text_with_its_web_links(data) {
-            showAsks(jarvisConsole, [ask("question", data.what)]);
-            askRow(jarvisConsole, "question").actionAt(0).clicked();
-            const dialog = shownDialog(jarvisConsole);
-            verify(dialog !== undefined, "Reply shows its dialog");
-            const question = askText(dialog);
-            tryCompare(question, "plain", data.shown);
-            compare(JSON.stringify(question.links.map(item => [item.words, item.url])), JSON.stringify(data.links), "the drawn links are the web links where they stand");
-            for (const item of question.links) compare(question.plain.slice(item.start, item.end), item.words, "a link's span holds its words");
-        }
-
-        // A question's link opens its address in the browser from the row
-        // as it opens, the open row and both dialogs, by pointer and keys.
-        function test_a_question_link_opens_from_each_place_data() {
-            return ["closed", "open", "reply", "later"].map(place => ({ tag: place, place: place }));
-        }
-        function test_a_question_link_opens_from_each_place(data) {
+        function test_the_editor_stays_in_view_under_a_long_task(data) {
+            const paragraph = "Choose whether the shell keeps the current layout for the list or moves the actions under the text, and say what to change in either.";
             const issue = "https://linear.example.invalid/VGS-7", plan = "https://example.invalid/plan";
-            const opened = showAsks(jarvisConsole, [ask("linked", "[VGS-7](" + issue + "): Choose A or B\n\nSee [the plan](" + plan + ").")]);
-            const row = askRow(jarvisConsole, "linked");
-            let holder = row;
-            if (data.place === "open") clickWords(askText(row), "More..");
-            if (data.place === "reply" || data.place === "later") {
-                askAction(row, data.place).clicked();
-                holder = shownDialog(jarvisConsole);
-                verify(holder !== undefined, "the action shows its dialog");
-            }
-            const question = askText(holder);
-            const words = data.place === "closed" ? "VGS-7" : "the plan";
-            tryVerify(() => question.links.some(item => item.words === words), 1000, words + " is a link");
-            clickWords(question, words);
-            compare(JSON.stringify(opened), JSON.stringify([["gio", "open", data.place === "closed" ? issue : plan]]), "the pointer opens the address");
-            if (data.place === "reply" || data.place === "later") {
-                // The dialog's own cycle: from its first stop Backtab
-                // reaches the question's links.
-                const field = data.place === "reply" ? collect(holder, n => n.placeholderText === "Write your reply", [])[0]
-                    : collect(holder, n => n instanceof DateField, [])[0].input;
-                field.forceActiveFocus(Qt.TabFocusReason);
-                keyClick(Qt.Key_Backtab);
-                verify(question.activeFocus, "Backtab from the first control reaches the question's links");
-            } else {
-                question.forceActiveFocus(Qt.TabFocusReason);
-            }
-            keyClick(Qt.Key_Home);
-            keyClick(Qt.Key_Return);
-            compare(opened.length, 2, "Return opens the selected link");
-            compare(JSON.stringify(opened[1]), JSON.stringify(["gio", "open", issue]));
-        }
-
-        // Each dialog keeps a long question inside the console at its
-        // default size and at a small one: the question scrolls in its own
-        // area, the dialog stays inside the window, and the field and
-        // the buttons lie in view while the keys reach them. The keys keep
-        // the question's selected link in view, its first and its last,
-        // so Return opens a link that shows.
-        function test_ask_dialogs_hold_a_long_question_data() {
-            return [
-                { tag: "reply-default", action: "reply", width: 760, height: 900 },
-                { tag: "later-default", action: "later", width: 760, height: 900 },
-                { tag: "reply-small", action: "reply", width: 480, height: 420 },
-                { tag: "later-small", action: "later", width: 480, height: 420 }
-            ];
-        }
-        function test_ask_dialogs_hold_a_long_question(data) {
-            const paragraph = "Choose whether the shell keeps the current layout for the Needs you tab or moves the actions under the question, and say what to change in either.";
-            const issue = "https://linear.example.invalid/VGS-7", plan = "https://example.invalid/plan";
-            const what = "**[VGS-7](" + issue + ")**: " + paragraph + "\n\n" + Array(12).fill(paragraph).join("\n\n") + " See [the plan](" + plan + ").";
+            const what = "**[VGS-7](" + issue + ")**: " + paragraph + "\n\n" + Array(24).fill(paragraph).join("\n\n") + " See [the plan](" + plan + ").";
             root.recoveryConsole = sizedConsoleComponent.createObject(root, { width: data.width, height: data.height });
             const sized = root.recoveryConsole;
-            const opened = showAsks(sized, [ask("long", what)]);
-            askAction(askRow(sized, "long"), data.action).clicked();
-            const dialog = shownDialog(sized);
-            verify(dialog !== undefined, "the action shows its dialog");
-            tryVerify(() => dialog.height > 0);
-            const box = dialog.mapToItem(sized, 0, 0);
-            verify(box.y >= 0 && box.y + dialog.height <= sized.height, "the dialog stays inside the console: " + box.y + "+" + dialog.height);
-            const question = askText(dialog);
-            let area = question.parent;
+            const world = showOwnerTasks(sized, { active: [held("long", what)] });
+            taskAction(ownerTaskRow(sized, "long"), data.action).clicked();
+            const text = named(sized, "editedText");
+            verify(text !== undefined, "the page shows the task");
+            let area = text.parent;
             while (area.fadeExtent === undefined) area = area.parent;
-            verify(area.overflowing, "the long question scrolls in its own area");
-            verify(area.height < question.height);
-            const shown = item => {
-                let view = item.parent;
-                while (view !== null && (view.fadeExtent === undefined || view === area)) view = view.parent;
-                const at = item.mapToItem(view, 0, 0);
-                return at.y >= 0 && at.y + item.height <= view.height;
-            };
-            const controls = data.action === "reply"
-                ? [collect(dialog, n => n.placeholderText === "Write your reply", [])[0]]
-                : [collect(dialog, n => n instanceof DateField, [])[0].input, collect(dialog, n => n.accessibleLabel === "Return time", [])[0]];
-            const buttons = collect(dialog, n => n instanceof Button && (n.text === "Send reply" || n.text === "Snooze" || n.text === "Cancel"), []);
-            compare(buttons.length, 2);
-            tryVerify(() => controls[0].activeFocus, 1000, "the dialog's first control takes the focus");
-            for (const item of controls.concat(buttons)) {
-                if (!item.activeFocus) keyClick(Qt.Key_Tab);
-                verify(item.activeFocus, "Tab reaches " + (item.text || item.placeholderText || item.accessibleLabel || "the date"));
-                tryVerify(() => shown(item), 1000, "it lies in view");
-                if (data.height === 900) verify(controls.concat(buttons).every(shown), "at the default size the field and the buttons show together");
+            verify(renderedFrame(sized), "the page draws");
+            tryVerify(() => area.overflowing, 1000, "the long task scrolls");
+            const first = data.action === "reply" ? findChild(sized, "replyField") : collect(sized, n => n instanceof DateField, [])[0].input;
+            tryCompare(first, "activeFocus", true);
+            for (const item of [first, findChild(sized, "taskSend")]) {
+                const at = item.mapToItem(sized, 0, 0);
+                verify(at.x >= 0 && at.x + item.width <= sized.width && at.y >= 0 && at.y + item.height <= sized.height, "the editor lies inside the console");
             }
-            // The selected link's middle lies in every view around it, the
-            // question's own and the dialog body's: a view shorter than the
-            // link and the reveal's margins shows that much of it.
-            const linkShown = () => {
-                const box = question.linkBox;
-                for (let view = question.parent; view !== null; view = view.parent) {
-                    if (view.fadeExtent === undefined) continue;
-                    const middle = question.mapToItem(view, 0, box.y + box.height / 2).y;
-                    if (middle < 0 || middle > view.height) return false;
-                }
-                return true;
-            };
-            question.forceActiveFocus(Qt.TabFocusReason);
+            text.forceActiveFocus(Qt.TabFocusReason);
             for (const step of [{ key: Qt.Key_End, url: plan }, { key: Qt.Key_Home, url: issue }]) {
                 keyClick(step.key);
-                tryVerify(linkShown, 1000, "the selected link lies in view");
                 keyClick(Qt.Key_Return);
-                compare(JSON.stringify(opened[opened.length - 1]), JSON.stringify(["gio", "open", step.url]), "Return opens the link that shows");
+                compare(world.opened.pop(), ["gio", "open", step.url]);
             }
-            compare(opened.length, 2);
         }
 
-        // A reply Jarvis refused keeps its notice while a link of the
-        // question opens or fails to: each operation clears its own.
-        function test_a_refused_reply_keeps_its_notice_while_a_link_opens() {
+        // A reply that did not go keeps its notice while a link of the task
+        // opens or fails to, on its page and back in the list: each clears
+        // its own.
+        function test_a_reply_that_did_not_go_keeps_its_notice() {
             const plan = "https://example.invalid/plan";
-            let launch = "ok";
-            root.recoveryConsole = sizedConsoleComponent.createObject(root, { width: 760, height: 900 });
-            const sized = root.recoveryConsole;
-            const opened = showAsks(sized, [ask("linked", "See [the plan](" + plan + ").")], shell => {
-                shell.ipc.call = (name, arg) => name === "owner-ask-action" ? "unavailable" : "ok";
-                const record = shell.run.detached;
-                shell.run.detached = argv => { record(argv); return launch; };
+            let launch = "failed";
+            showOwnerTasks(jarvisConsole, { active: [held("linked", "See [the plan](" + plan + ").")] }, shell => {
+                const answer = shell.ipc.call;
+                shell.ipc.call = (name, arg) => name === "owner-ask-action" ? "refused: jarvis=not-ready" : answer(name, arg);
+                shell.run.detached = argv => launch;
             });
-            askRow(sized, "linked").actionAt(0).clicked();
-            const dialog = shownDialog(sized);
-            verify(dialog !== undefined, "Reply shows its dialog");
-            collect(dialog, n => n.placeholderText === "Write your reply", [])[0].text = "Keep the plan.";
-            sized.submitAskEditor();
-            const refused = sized.askProblem;
-            verify(refused !== "", "the refused reply leaves its notice");
-            const question = askText(dialog);
-            tryVerify(() => question.links.some(item => item.words === "the plan"), 1000, "the plan is a link");
-            launch = "failed";
-            clickWords(question, "the plan");
-            compare(opened.length, 1);
-            verify(sized.askLinkProblem !== "", "the failed launch leaves its own notice");
-            compare(sized.askProblem, refused, "the failed launch leaves the reply's notice");
+            taskAction(ownerTaskRow(jarvisConsole, "linked"), "reply").clicked();
+            tryCompare(header("replyField"), "activeFocus", true);
+            keyClick(Qt.Key_B);
+            header("taskSend").clicked();
+            const refused = "This could not be sent. Try again.";
+            compare(named(jarvisConsole, "replyProblem").text, refused);
+            clickWords(named(jarvisConsole, "editedText"), "the plan");
+            compare(named(jarvisConsole, "replyProblem").text, refused + " The link could not be opened.");
             launch = "ok";
-            clickWords(question, "the plan");
-            compare(opened.length, 2);
-            compare(sized.askLinkProblem, "", "the launch that opens clears its own notice");
-            compare(sized.askProblem, refused, "and leaves the reply's");
-            verify(displayedTextItems(dialog).some(item => displayedText(item).indexOf(refused) !== -1), "the dialog still shows the reply's notice");
-        }
-
-        function test_a_refused_reply_keeps_its_notice_across_ask_pages() {
-            const first = ask("first", "Choose the voice for the briefing.");
-            const second = ask("second", "Choose the time for the briefing.");
-            const previous = { kind: "answered", home: "",
-                request: { action: "done", id: "earlier-ask", requestId: "earlier-done", expectedRevision: "one", text: "", until: null },
-                result: { v: 1, requestId: "earlier-done", kind: "accepted", state: "checking", cause: "" } };
-            let shell, sent, pageRequest;
-            let refusePage = false;
-            showAsks(jarvisConsole, [first], fixture => {
-                shell = fixture;
-                shell.status.values.ownerAsks.activeCount = 2;
-                shell.status.values.ownerAsks.activeNextCursor = "second-page";
-                shell.status.values.ownerAskAnswer = previous;
-                shell.ipc.call = (name, arg) => {
-                    if (name === "owner-ask-action") {
-                        sent = JSON.parse(arg);
-                        return "refused: jarvis=not-ready";
-                    }
-                    if (name === "owner-asks-page") {
-                        pageRequest = JSON.parse(arg);
-                        return refusePage ? "refused: jarvis=not-ready" : "ok";
-                    }
-                    return "ok";
-                };
-            });
-            const firstPage = shell.status.values.ownerAsks;
-            const secondPage = Object.assign({}, firstPage, { active: [second], activeCursor: "second-page", activeNextCursor: null });
-
-            askRow(jarvisConsole, first.id).actionAt(0).clicked();
-            const dialog = shownDialog(jarvisConsole);
-            verify(dialog !== undefined, "Reply opens the editor");
-            const draft = "Use the current voice.";
-            collect(dialog, n => n.placeholderText === "Write your reply", [])[0].text = draft;
-            collect(dialog, n => n instanceof Button && n.text === "Send reply", [])[0].clicked();
-            verify(sent !== undefined, "Send reply reaches the refusing service");
-            compare([sent.action, sent.id, sent.text], ["reply", first.id, draft]);
-            verify(renderedFrame(dialog), "the reply editor draws the refusal");
-            const refused = displayedTextItems(dialog).map(item => displayedText(item)).find(line => line.includes("could not be sent"));
-            verify(refused !== undefined, "the editor shows that the reply was not sent");
-
-            collect(dialog, n => n instanceof Button && n.text === "Cancel", [])[0].clicked();
-            verify(shownDialog(jarvisConsole) === undefined, "Cancel closes the reply editor");
-            const visibleNotice = () => collect(jarvisConsole, n => n instanceof Callout && n.tone === "danger" && n.visible, [])
-                .map(notice => displayedTextItems(notice).map(item => displayedText(item)).join(" ")).join(" ");
-            verify(renderedFrame(jarvisConsole), "Needs you draws after the editor closes");
-            compare(visibleNotice(), refused, "Needs you shows the refused reply");
-
-            for (const step of [
-                { button: "Next asks", cursor: "second-page", landing: secondPage },
-                { button: "Back to first", cursor: null, landing: firstPage },
-                { button: "Next asks", cursor: "second-page", landing: null },
-                { button: "Next asks", cursor: "second-page", landing: secondPage }
-            ]) {
-                refusePage = step.landing === null;
-                pageRequest = null;
-                const control = collect(jarvisConsole, n => n instanceof RowAction && n.text === step.button && n.visible, [])[0];
-                verify(control !== undefined, step.button + " is visible");
-                control.clicked();
-                compare(pageRequest, { view: "active", cursor: step.cursor, expectedRevision: firstPage.revision });
-                if (step.landing !== null) {
-                    const values = Object.assign({}, shell.status.values,
-                        { ownerAsks: step.landing, ownerAskAnswer: JSON.parse(JSON.stringify(previous)) });
-                    jarvisConsole.shell = Object.assign({}, shell, { status: { values: values } });
-                }
-                verify(renderedFrame(jarvisConsole), "Needs you draws after " + step.button);
-                verify(askCard(jarvisConsole, (step.landing || firstPage).active[0].id) !== undefined, "the expected ask page is visible");
-                const notice = visibleNotice();
-                verify(notice.includes(refused), "the reply refusal stays visible after " + step.button);
-                compare(notice.includes("This page changed"), refusePage, "the page refusal shows until a page change succeeds");
-            }
-        }
-
-        // Recovery names the ask its Retry acts on, for each
-        // action, while the ask is on the page.
-        function test_ask_recovery_names_its_ask_data() {
-            return ["reply", "done", "later"].map(action => ({ tag: action, action: action }));
-        }
-        function test_ask_recovery_names_its_ask(data) {
-            const values = root.values({});
-            const ask = { id: "voice", revision: "one", kind: "jarvis-ask", what: "Choose the voice for tomorrow's briefing",
-                askedBy: { id: "jarvis", name: "Jarvis" }, askedAt: new Date().toISOString(),
-                link: { label: "Original thread", url: "https://example.invalid/thread" }, state: "open", snoozedUntil: null,
-                actions: { reply: { allowed: true, reason: "" }, done: { allowed: true, reason: "" }, later: { allowed: true, reason: "" } } };
-            values.ownerAsks = { kind: "ready", homeId: "home", revision: "one", active: [ask], snoozed: [], activeCount: 1, snoozedCount: 0 };
-            values.ownerAskAnswer = { kind: "unknown", home: "", result: null,
-                request: { action: data.action, id: ask.id, requestId: "r", expectedRevision: "one",
-                    text: data.action === "reply" ? "Keep the current voice." : "", until: data.action === "later" ? new Date(2026, 9, 1, 9).toISOString() : null } };
-            jarvisConsole.shell = root.shellWith(values);
-            verify(jarvisConsole.askRecoveryText.indexOf(ask.what) !== -1, jarvisConsole.askRecoveryText);
+            clickWords(named(jarvisConsole, "editedText"), "the plan");
+            compare(named(jarvisConsole, "replyProblem").text, refused);
+            header("backAction").clicked();
+            compare(named(jarvisConsole, "taskProblem").text, refused);
         }
 
         // Gate and engine changes arrive while the same Console stays open.
@@ -1250,7 +1143,7 @@ Item {
                 rows.push({ tag: "local-to-cloud-" + focus, from: typed, to: speech, focus: focus, expected: "entry" });
             for (const focus of ["entry", "speechHint"])
                 rows.push({ tag: "cloud-to-local-" + focus, from: speech, to: typed, focus: focus, expected: "entry" });
-            for (const focus of ["outside", "header", "asks", "history"])
+            for (const focus of ["outside", "header", "tasks", "history"])
                 for (const fromSpeech of [false, true])
                     rows.push({ tag: "keep-" + focus + "-" + fromSpeech, from: fromSpeech ? speech : typed,
                         to: fromSpeech ? typed : speech, focus: focus, expected: focus });
@@ -1272,10 +1165,10 @@ Item {
             let focused;
             if (data.focus === "outside") focused = outside;
             else if (data.focus === "header") focused = header("historyAction");
-            else if (data.focus === "asks" || data.focus === "history") {
-                jarvisConsole.panel = data.focus === "asks" ? "needs" : "history";
-                tryVerify(() => data.focus === "history" || jarvisConsole.asksBody !== null, 1000, "Needs you builds its list");
-                focused = data.focus === "history" ? historyControls(jarvisConsole).search : jarvisConsole.asksBody;
+            else if (data.focus === "tasks" || data.focus === "history") {
+                if (data.focus === "tasks") openTasks(jarvisConsole);
+                else openHistory(jarvisConsole);
+                focused = data.focus === "history" ? historyControls(jarvisConsole).search : header("taskFilter");
             } else focused = controls[data.focus];
             verify(focused !== undefined, "find source " + data.focus);
             focused.forceActiveFocus(Qt.TabFocusReason);
@@ -1465,33 +1358,26 @@ Item {
             verify(jarvisConsole.talkLine.indexOf("Super+J") !== -1);
         }
 
-        // Tab walks History, Needs you, New conversation, More and Settings,
-        // then Chat: the speech-only notice's link while it shows, the
-        // message box, locked or not, then Send or Stop, and on to History;
-        // while Chat reads an earlier conversation, Back to current
-        // conversation alone. Backtab runs the same chain in reverse, from
-        // History to Chat's last control, and from the message box, or Back,
-        // to Settings.
+        // Tab runs through the header and Chat as one chain, from History to
+        // Settings, then the notice a speech-only voice shows, the message
+        // box, locked or not, then Send or Stop, and on to History. Backtab
+        // runs the same chain in reverse, from History to Chat's last
+        // control, and from the message box to Settings.
         function test_the_header_and_chat_tab_in_one_chain_data() {
             return [
-                { tag: "typed", regions: {}, reading: false, last: "send" },
-                { tag: "speech", regions: { engine: { kind: "duplex" } }, reading: false, last: "" },
-                { tag: "working", regions: { conversation: { kind: "active", purpose: "conversation" }, turn: { kind: "thinking" } }, reading: false, last: "stop" },
-                { tag: "reading", regions: {}, reading: true, last: "" }
+                { tag: "typed", regions: {}, last: "send" },
+                { tag: "speech", regions: { engine: { kind: "duplex" } }, last: "" },
+                { tag: "working", regions: { conversation: { kind: "active", purpose: "conversation" }, turn: { kind: "thinking" } }, last: "stop" }
             ];
         }
         function test_the_header_and_chat_tab_in_one_chain(data) {
-            const values = root.values(data.regions);
-            values.conversation = [{ gen: 1, role: "user", text: "An earlier question", stage: "final", at: 10, session: "fixture:earlier" }];
-            jarvisConsole.shell = root.shellWith(values);
-            if (data.reading) jarvisConsole.selectedSession = "fixture:earlier:1";
+            jarvisConsole.shell = root.shellWith(root.values(data.regions));
             wait(0);
             const controls = composerControls();
-            const back = collect(jarvisConsole, n => n instanceof RowAction && n.visible && n.text === "Back to current conversation", [])[0];
             const speech = collect(jarvisConsole, n => n instanceof Callout && n.visible && n.text === jarvisConsole.speechOnlyText, [])[0];
-            const heads = ["historyAction", "needsAction", "newConversationAction", "moreButton", "settingsButton"].map(header);
+            const heads = ["historyAction", "tasksAction", "newConversationAction", "moreButton", "settingsButton"].map(header);
             const box = [controls.entry].concat(data.last === "send" ? [controls.send] : data.last === "stop" ? [controls.stop] : []);
-            const chat = data.reading ? [back] : speech !== undefined ? [speech.firstStop].concat(box) : box;
+            const chat = speech !== undefined ? [speech.firstStop].concat(box) : box;
             verify(heads.concat(chat).every(item => item !== undefined && item !== null && item.visible), "every stop shows");
             heads[0].forceActiveFocus(Qt.TabFocusReason);
             for (const next of heads.slice(1).concat(chat, [heads[0]])) {
@@ -1500,92 +1386,159 @@ Item {
             }
             // Backtab skips the speech-only notice: the message box goes
             // straight back to Settings.
-            const reversed = (data.reading ? [back] : box).slice().reverse().concat(heads.slice().reverse());
-            for (const next of reversed) {
+            for (const next of box.slice().reverse().concat(heads.slice().reverse())) {
                 keyClick(Qt.Key_Backtab);
                 tryCompare(next, "activeFocus", true);
             }
-            jarvisConsole.selectedSession = "";
         }
 
-        // Each header icon opens its panel by the keys, which take the
-        // panel's initial control, the search field or the asks list.
-        // Escape, a click on the scrim and Close each give the keys back to
-        // the icon, with the way it was reached.
-        function test_a_panel_takes_the_keys_and_gives_them_back_data() {
+        // The header stands on every page with its five actions, the way
+        // back on each but Chat, and the open page's icon lit. Nothing of
+        // another page shows.
+        function test_every_page_keeps_the_one_header_data() {
+            return [
+                { tag: "chat", page: "chat", title: "Jarvis", lit: "" },
+                { tag: "tasks", page: "tasks", title: "Owner Tasks", lit: "tasksAction" },
+                { tag: "reply", page: "reply", title: "Reply to the vgs overseer", lit: "tasksAction" },
+                { tag: "snooze", page: "snooze", title: "Snooze", lit: "tasksAction" },
+                { tag: "history", page: "history", title: "History", lit: "historyAction" },
+                { tag: "conversation", page: "conversation", title: "Conversation", lit: "historyAction" }
+            ];
+        }
+        function test_every_page_keeps_the_one_header(data) {
+            root.recoveryConsole = sizedConsoleComponent.createObject(root, { width: 600, height: 1015 });
+            const sized = root.recoveryConsole;
+            showOwnerTasks(sized, { active: [held("cover", "Choose the cover", { asker: "vgs overseer" })] }, shell => {
+                shell.status.values.conversation = [{ gen: 1, role: "user", text: "Plan the week", stage: "final", at: Date.now(), started: Date.now(), session: "fixture:1" }];
+            });
+            if (data.page === "chat") sized.back();
+            else if (data.page === "history" || data.page === "conversation") openHistory(sized);
+            else if (data.page !== "tasks") taskAction(ownerTaskRow(sized, "cover"), data.page === "reply" ? "reply" : "later").clicked();
+            if (data.page === "conversation") {
+                tryVerify(() => historyRows(sized).length === 1);
+                historyRows(sized)[0].actionAt(0).clicked();
+            }
+            compare(sized.page, data.page);
+            verify(renderedFrame(sized), "the page draws");
+            compare(displayedText(findChild(sized, "pageTitle")), data.title);
+            compare(findChild(sized, "backAction").visible, data.page !== "chat");
+            const heads = ["historyAction", "tasksAction", "newConversationAction", "moreButton", "settingsButton"].map(name => findChild(sized, name));
+            verify(heads.every(icon => icon.visible));
+            compare(heads.filter(icon => icon.checked).map(icon => icon.objectName), data.lit === "" ? [] : [data.lit]);
+            compare(findChild(sized, "statusChip").visible, false, "Ready shows no chip");
+            // The parts of each page, and the one page that may show them.
+            const parts = { chat: "Message Jarvis", history: "Search history", reply: "Write your reply" };
+            for (const page in parts)
+                compare(collect(sized, n => n.placeholderText === parts[page] && n.visible, []).length, page === data.page ? 1 : 0, parts[page]);
+            compare(collect(sized, n => n instanceof MessageRow && n.visible && n.turn === "own", []).length, data.page === "conversation" ? 1 : 0, "no turn of a conversation shows on another page");
+            compare(findChild(sized, "taskFilter").visible, data.page === "tasks");
+            compare(shownDialog(sized), undefined);
+            // Every shown control lies inside the console's content edges.
+            const pane = collect(sized, n => n instanceof Pane, [])[0];
+            for (const icon of heads) {
+                const at = icon.mapToItem(sized, 0, 0).x;
+                verify(at >= 0 && at + icon.width <= sized.width - pane.contentInset + 0.5, icon.objectName + " lies inside the content edge");
+            }
+            const lit = heads.find(icon => icon.checked);
+            if (lit === undefined || data.page !== "tasks" && data.page !== "history") return;
+            const pages = sized.pages.length;
+            lit.clicked();
+            compare([sized.page, sized.pages.length, lit.checked], [data.page, pages, true], "a press on the open page's icon does nothing");
+        }
+
+        // Each header icon opens its page by the keys, which take the page's
+        // first control; Escape and the back button give them back to the
+        // icon, with the way it was reached.
+        function test_a_page_takes_the_keys_and_gives_them_back_data() {
             const rows = [];
-            for (const panel of ["history", "needs"])
-                for (const way of ["escape", "scrim", "close"]) rows.push({ tag: panel + "-" + way, panel: panel, way: way });
+            for (const page of ["history", "tasks"])
+                for (const way of ["escape", "back"]) rows.push({ tag: page + "-" + way, page: page, way: way });
             return rows;
         }
-        function test_a_panel_takes_the_keys_and_gives_them_back(data) {
-            compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
-            showAsks(jarvisConsole, [ask("cover", "Choose the cover")]);
-            jarvisConsole.panel = "";
+        function test_a_page_takes_the_keys_and_gives_them_back(data) {
+            showOwnerTasks(jarvisConsole, { active: [held("cover", "Choose the cover")] });
+            jarvisConsole.back();
             wait(0);
-            const icon = header(data.panel === "history" ? "historyAction" : "needsAction");
-            const panel = findChild(jarvisConsole, data.panel + "Panel");
+            const icon = header(data.page + "Action");
             icon.forceActiveFocus(Qt.TabFocusReason);
             keyClick(Qt.Key_Return);
-            compare(jarvisConsole.panel, data.panel);
-            tryCompare(panel, "progress", 1);
-            const initial = () => data.panel === "history" ? historyControls(jarvisConsole).search : jarvisConsole.asksBody;
-            tryVerify(() => initial() !== null && initial().activeFocus, 1000, "the panel's initial control takes the keys");
+            compare(jarvisConsole.page, data.page);
+            const first = data.page === "history" ? historyControls(jarvisConsole).search : header("taskFilter");
+            tryCompare(first, "activeFocus", true, 1000, "the page's first control takes the keys");
             if (data.way === "escape") keyClick(Qt.Key_Escape);
-            else if (data.way === "scrim") mouseClick(jarvisConsole, jarvisConsole.width - 2, jarvisConsole.height / 2);
-            else mouseClick(collect(panel, n => n instanceof IconButton && n.visible && n.label === "Close", [])[0]);
-            compare(jarvisConsole.panel, "", data.way + " closes the panel");
+            else header("backAction").clicked();
+            compare(jarvisConsole.page, "chat");
             tryCompare(icon, "activeFocus", true, 1000, "the keys return to the icon");
-            compare(icon.focusReason, Qt.TabFocusReason, "with the way it was reached");
         }
 
-        // The restart notice's action, with Needs you open and a card's
-        // action focused, opens History on its Problems, the search cleared
-        // and focused (Service.summonProblems). Closing History leaves the
-        // keys on a shown control outside both panels, the Needs you icon
-        // Needs you gave them back to, never the hidden card. An ordinary
-        // open returns to Chat.
+        // The other icon's page takes the place of the one on show, so back
+        // goes to Chat and the stack never holds a page twice; from a page
+        // over it, the list shows again where it stood.
+        function test_the_stack_never_holds_a_page_twice() {
+            showOwnerTasks(jarvisConsole, { active: [held("cover", "Choose the cover")] });
+            const names = () => jarvisConsole.pages.map(entry => entry.page);
+            openHistory(jarvisConsole);
+            compare(names(), ["chat", "history"]);
+            openTasks(jarvisConsole);
+            compare(names(), ["chat", "tasks"]);
+            taskAction(ownerTaskRow(jarvisConsole, "cover"), "reply").clicked();
+            compare(names(), ["chat", "tasks", "reply"]);
+            header("tasksAction").clicked();
+            compare(names(), ["chat", "tasks"]);
+            taskAction(ownerTaskRow(jarvisConsole, "cover"), "reply").clicked();
+            openHistory(jarvisConsole);
+            compare(names(), ["chat", "history"]);
+            jarvisConsole.back();
+            compare(names(), ["chat"]);
+        }
+
+        // The restart notice's action opens History on its Problems from any
+        // page, the search cleared and focused (Service.summonProblems). An
+        // ordinary open returns to Chat.
         function test_a_problems_open_shows_the_problems_list() {
-            showAsks(jarvisConsole, [ask("cover", "Choose the cover")]);
-            jarvisConsole.panel = "";
-            wait(0);
-            const needsIcon = header("needsAction");
-            needsIcon.forceActiveFocus(Qt.TabFocusReason);
-            keyClick(Qt.Key_Return);
-            tryVerify(() => askRow(jarvisConsole, "cover") !== undefined, 1000, "Needs you draws its card");
-            const reply = askAction(askRow(jarvisConsole, "cover"), "reply");
-            reply.forceActiveFocus(Qt.TabFocusReason);
+            showOwnerTasks(jarvisConsole, { active: [held("cover", "Choose the cover")] });
             const history = historyControls(jarvisConsole);
             history.search.text = "missing";
             jarvisConsole.historyType = 1;
-            jarvisConsole.open(JSON.stringify({ problems: true }));
-            tryCompare(jarvisConsole, "panel", "history");
-            compare([jarvisConsole.historyType, jarvisConsole.historyQuery, history.search.text], [3, "", ""]);
-            tryCompare(history.search, "activeFocus", true);
-            jarvisConsole.open(JSON.stringify({ problems: true }));
-            tryCompare(jarvisConsole, "panel", "history", 1000, "a second open keeps History");
-            compare(jarvisConsole.historyType, 3);
-            tryCompare(history.search, "activeFocus", true);
+            for (let opens = 0; opens < 2; opens++) {
+                outside.forceActiveFocus();
+                jarvisConsole.open(JSON.stringify({ problems: true }));
+                hostFocuses();
+                compare([jarvisConsole.page, jarvisConsole.historyType, history.search.text], ["history", 3, ""]);
+                tryCompare(history.search, "activeFocus", true);
+            }
             keyClick(Qt.Key_Escape);
-            compare(jarvisConsole.panel, "");
-            tryCompare(needsIcon, "activeFocus", true, 1000, "the keys rest on the Needs you icon");
-            verify(!focusWithin(history.panel) && !focusWithin(findChild(jarvisConsole, "needsPanel")), "no panel holds the keys");
-            jarvisConsole.panel = "needs";
+            compare(jarvisConsole.page, "chat");
+            tryCompare(composerControls().entry, "activeFocus", true);
+            openTasks(jarvisConsole);
             jarvisConsole.open("{}");
-            compare(jarvisConsole.panel, "", "an ordinary open returns to Chat");
+            compare(jarvisConsole.page, "chat", "an ordinary open returns to Chat");
+        }
+
+        // The menu's two limits are plain entries that open the help dialog.
+        function test_the_limits_open_their_help_from_plain_entries() {
+            const menu = collect(header("moreButton"), n => n instanceof Menu, [])[0];
+            const help = collect(header("moreButton"), n => n instanceof InfoButton, [])[0];
+            for (const [name, words] of [["Message limits", "characters"], ["History limits", "failures"]]) {
+                const entry = menu.items().find(item => item.text === name);
+                verify(entry !== undefined && entry.opensDialog);
+                entry.triggered();
+                verify(help.infoOpen);
+                compare(help.title, name);
+                verify(help.info.includes(words), help.info);
+                help.closeInfo();
+            }
         }
 
         // History's sources, one entry of each kind, newest first: a
-        // conversation, a coding task, a refused action and a question
-        // answered here, each a minute older than the one before.
+        // conversation, a coding task and a refused action, each a minute
+        // older than the one before.
         function historyWorld(values) {
             const minute = 60000, now = Date.now();
             values.conversation = [{ gen: 1, role: "user", text: "Plan the week", stage: "final", at: now - minute, started: now - minute, session: "fixture:week" }];
             values.taskList = [Object.assign(task("build", "working", null), { createdAt: now - 2 * minute })];
             values.auditFailures = [{ time: new Date(now - 3 * minute).toISOString(), tool: "files.delete", effect: "destructive",
                 decision: "refuse", outcome: "cancelled", refusal: null, cause: null }];
-            values.ownerAsksAnswered = { home: "", rows: [{ requestId: "answered", id: "cover", what: "Choose the **cover**", askedBy: "VGS overseer",
-                askedAt: new Date(now - 60 * minute).toISOString(), repliedAt: now - 4 * minute, text: "Use the blue cover." }] };
             return values;
         }
 
@@ -1593,23 +1546,22 @@ Item {
         // to show, its own empty line; a search with no match says so.
         function test_each_history_filter_shows_only_its_kind_data() {
             return [
-                { tag: "all", index: 0, kinds: ["conversation", "task", "problem", "answered"], empty: "Nothing in history yet" },
+                { tag: "all", index: 0, kinds: ["conversation", "task", "problem"], empty: "Nothing in history yet" },
                 { tag: "conversations", index: 1, kinds: ["conversation"], empty: "No conversations yet" },
                 { tag: "coding-tasks", index: 2, kinds: ["task"], empty: "No coding tasks" },
-                { tag: "problems", index: 3, kinds: ["problem"], empty: "No recent failures" },
-                { tag: "answered", index: 4, kinds: ["answered"], empty: "No answered questions yet" }
+                { tag: "problems", index: 3, kinds: ["problem"], empty: "No recent failures" }
             ];
         }
         function test_each_history_filter_shows_only_its_kind(data) {
-            const shown = () => displayedTextItems(findChild(jarvisConsole, "historyPanel")).map(displayedText);
+            const shown = () => words(jarvisConsole);
             jarvisConsole.shell = root.shellWith(historyWorld(root.values({})));
             jarvisConsole.historyType = data.index;
-            jarvisConsole.panel = "history";
-            tryCompare(historyControls(jarvisConsole).filter, "currentText", ["All", "Conversations", "Coding tasks", "Problems", "Answered"][data.index]);
+            openHistory(jarvisConsole);
+            tryCompare(historyControls(jarvisConsole).filter, "currentText", ["All", "Conversations", "Coding tasks", "Problems"][data.index]);
             tryVerify(() => historyRows(jarvisConsole).length === data.kinds.length, 1000, "the filter's rows draw");
             compare(historyRows(jarvisConsole).map(row => row.kind), data.kinds, "newest first, its kind alone");
             compare(historyRows(jarvisConsole).map(row => row.avatarIcon), data.kinds.map(kind =>
-                ({ conversation: "message-square", task: "code", problem: "circle-alert", answered: "reply" })[kind]), "each row leads with its kind's mark");
+                ({ conversation: "message-square", task: "code", problem: "circle-alert" })[kind]), "each row leads with its kind's mark");
             verify(shown().includes("Today"), "the rows stand under Today");
             verify(!shown().includes(data.empty), "no empty line beside rows");
             historyControls(jarvisConsole).search.text = "no such words";
@@ -1627,13 +1579,12 @@ Item {
         // type the console sets after it, as the Problems open does.
         function test_a_clicked_history_filter_entry_shows_its_type_data() {
             return [{ tag: "coding-tasks", index: 2, entry: "Coding tasks", kind: "task" },
-                { tag: "answered", index: 4, entry: "Answered", kind: "answered" }];
+                { tag: "problems", index: 3, entry: "Problems", kind: "problem" }];
         }
         function test_a_clicked_history_filter_entry_shows_its_type(data) {
             jarvisConsole.shell = root.shellWith(historyWorld(root.values({})));
-            jarvisConsole.panel = "history";
+            openHistory(jarvisConsole);
             const history = historyControls(jarvisConsole);
-            tryCompare(history.panel, "progress", 1);
             const filter = history.filter;
             verify(filter !== undefined && filter.visible);
             filter.openList();
@@ -1655,9 +1606,9 @@ Item {
             filter.forceActiveFocus(Qt.TabFocusReason);
             tryCompare(filter, "activeFocus", true);
             keyClick(Qt.Key_Tab);
-            tryCompare(jarvisConsole.historyBody, "activeFocus", true, 1000, "Tab from the filter reaches the list");
-            jarvisConsole.historyType = 3;
-            compare(filter.currentText, "Problems", "the filter follows a type set after the click");
+            tryCompare(tasksList(), "activeFocus", true, 1000, "Tab from the filter reaches the list");
+            jarvisConsole.historyType = 1;
+            compare(filter.currentText, "Conversations", "the filter follows a type set after the click");
         }
 
         // A task's goal draws as formatted text, through LinkText's Markdown
@@ -1672,49 +1623,18 @@ Item {
             verify(!displayedTextItems(row).some(item => displayedText(item).includes("**")), "no mark shows");
         }
 
-        // A reply the package accepted shows on its card and under Answered,
-        // in the same words, with the asker as the package names it and the
-        // question's first line formatted. A record of another home shows
-        // nothing.
-        function test_an_accepted_reply_shows_under_answered_and_on_its_card() {
-            const text = "Use the blue cover.";
-            const request = { action: "reply", id: "cover", requestId: "replied", expectedRevision: "one", text: text, until: null };
-            let shell;
-            showAsks(jarvisConsole, [Object.assign(ask("cover", "Choose the **cover**\n\nThe old one is worn."), { askedBy: { id: "overseer", name: "VGS overseer" } })], fixture => {
-                shell = fixture;
-                shell.status.values.ownerAskAnswer = { kind: "answered", home: "", request: request,
-                    result: { v: 1, requestId: "replied", kind: "accepted", state: "open", cause: "" } };
-                shell.status.values.ownerAsksAnswered = { home: "", rows: [{ requestId: "replied", id: "cover", what: "Choose the **cover**",
-                    askedBy: "VGS overseer", askedAt: new Date().toISOString(), repliedAt: Date.now(), text: text }] };
-            });
-            const words = "You replied: " + text;
-            tryVerify(() => askCard(jarvisConsole, "cover") !== undefined);
-            verify(displayedTextItems(askCard(jarvisConsole, "cover")).some(item => displayedText(item) === words), "the card shows the reply");
-            jarvisConsole.panel = "history";
-            jarvisConsole.historyType = 4;
-            tryVerify(() => historyRows(jarvisConsole).length === 1, 1000, "Answered lists the reply");
-            const row = historyRows(jarvisConsole)[0];
-            compare([row.kind, row.sender, row.avatarIcon], ["answered", "VGS overseer", "reply"]);
-            tryCompare(askText(row), "plain", "Choose the cover");
-            verify(displayedTextItems(row).some(item => displayedText(item) === words), "the row shows the same reply");
-            const elsewhere = Object.assign({}, shell.status.values, { ownerAsksAnswered: Object.assign({}, shell.status.values.ownerAsksAnswered, { home: "another-home" }) });
-            jarvisConsole.shell = Object.assign({}, shell, { status: { values: elsewhere } });
-            tryVerify(() => historyRows(jarvisConsole).length === 0, 1000, "another home's record shows nothing");
-        }
-
         // At the largest text in a 600 pixel console, the search field and
-        // the filter stay inside the History panel's content edge, and the
+        // the filter stay inside the page's content edge, and the
         // filter shows each of its labels whole.
         function test_history_search_and_filter_fit_at_large_text() {
             compare(UnitTheme.override({ font: { size: 20 }, motion: { scale: 0 } }), "ok");
             root.recoveryConsole = sizedConsoleComponent.createObject(root, { width: 600, height: 1015 });
             const sized = root.recoveryConsole;
             sized.shell = root.shellWith(root.values({}));
-            sized.panel = "history";
+            openHistory(sized);
             const history = historyControls(sized);
-            tryCompare(history.panel, "progress", 1);
-            verify(renderedFrame(sized), "the panel draws");
-            const pane = collect(history.panel, n => n instanceof Pane, [])[0];
+            verify(renderedFrame(sized), "the page draws");
+            const pane = collect(sized, n => n instanceof Pane, [])[0];
             const start = pane.contentInset, end = pane.contentInset + pane.contentWidth;
             for (const item of [history.search, history.filter]) {
                 const left = item.mapToItem(pane, 0, 0).x;
@@ -1725,57 +1645,6 @@ Item {
                 sized.historyType = index;
                 tryCompare(history.filter, "currentText", history.filter.model[index]);
                 verify(!history.filter.contentItem.truncated, history.filter.model[index] + " shows whole");
-            }
-        }
-
-        // The Reply dialog opened from a card in Needs you holds the keys
-        // above the panel, and Escape there closes the dialog alone and
-        // gives the keys back to the card's Reply.
-        function test_the_reply_dialog_stands_above_needs_you() {
-            showAsks(jarvisConsole, [ask("cover", "Choose the cover")]);
-            tryVerify(() => askRow(jarvisConsole, "cover") !== undefined, 1000, "Needs you draws its card");
-            const reply = askAction(askRow(jarvisConsole, "cover"), "reply");
-            reply.forceActiveFocus(Qt.TabFocusReason);
-            keyClick(Qt.Key_Return);
-            const dialog = shownDialog(jarvisConsole);
-            verify(dialog !== undefined, "Reply opens its dialog");
-            tryVerify(() => focusWithin(dialog), 1000, "the dialog takes the keys");
-            for (let step = 0; step < 4; step++) {
-                keyClick(Qt.Key_Tab);
-                verify(focusWithin(dialog), "Tab stays in the dialog");
-            }
-            keyClick(Qt.Key_Escape);
-            tryVerify(() => shownDialog(jarvisConsole) === undefined, 1000, "Escape closes the dialog");
-            compare(jarvisConsole.panel, "needs", "Needs you stays open");
-            tryCompare(reply, "activeFocus", true, 1000, "the keys return to the card's Reply");
-        }
-
-        // A card whose question is longer than 16 KiB, once its reply is
-        // recorded and the reply's operation has moved on to another ask,
-        // waits for its asker through two refreshes: no Snooze, after the
-        // card still on the person, and out of the count.
-        function test_a_recorded_reply_keeps_a_long_card_waiting() {
-            const long = "Choose the layout. " + Array(17 * 1024).fill("x").join("");
-            const open = ask("open", "Choose the title");
-            let shell;
-            showAsks(jarvisConsole, [ask("long", long), open], fixture => {
-                shell = fixture;
-                shell.status.values.ownerAsksAnswered = { home: "", rows: [{ requestId: "replied", id: "long", what: "Choose the layout.",
-                    askedBy: "Jarvis", askedAt: new Date().toISOString(), repliedAt: Date.now(), text: "Keep the grid." }] };
-                shell.status.values.ownerAskAnswer = { kind: "answered", home: "",
-                    request: { action: "done", id: "open", requestId: "later", expectedRevision: "one", text: "", until: null },
-                    result: { v: 1, requestId: "later", kind: "accepted", state: "open", cause: "" } };
-            });
-            for (const revision of ["two", "three"]) {
-                const values = Object.assign({}, shell.status.values, { ownerAsks: Object.assign({}, shell.status.values.ownerAsks, { revision: revision }) });
-                jarvisConsole.shell = Object.assign({}, shell, { status: { values: values } });
-                wait(0);
-                const row = askRow(jarvisConsole, "long");
-                verify(row !== undefined, "the long card draws");
-                compare(row.actions.map(action => action.id), ["reply"], "a waiting card offers no Snooze");
-                compare(row.stateText, "Waiting for Jarvis");
-                compare(jarvisConsole.orderedActiveAsks.map(item => item.id), ["open", "long"], "the waiting card sorts last");
-                compare(jarvisConsole.needsYouCount, 1, "the waiting card is not counted");
             }
         }
 
@@ -1792,16 +1661,16 @@ Item {
             shell.ipc.call = (name, arg) => { calls.push([name, arg]); return "ok"; };
             jarvisConsole.shell = shell;
             jarvisConsole.historyType = 2;
-            jarvisConsole.panel = "history";
-            tryVerify(() => jarvisConsole.historyBody !== null, 1000, "History builds its list");
-            wait(0);
+            openHistory(jarvisConsole);
+            calls.length = 0;
             return shell;
         }
         function taskRow(id) {
             return collect(jarvisConsole, n => n instanceof MessageRow && n.visible && n.kind === "task" && n.row.id === id, [])[0];
         }
+        // The list's own scroll stop, before its rows in Tab's order.
         function tasksList() {
-            return jarvisConsole.historyBody;
+            return collect(jarvisConsole, n => n instanceof ScrollArea && n.keyboardScroll && n.fadeExtent !== undefined, [])[0].focusProxy;
         }
 
         // Each task row offers its own task's actions: Open while the
@@ -1891,22 +1760,6 @@ Item {
             verify(view.contentY > 0, "the tasks overflow the view, so the walk scrolled it");
         }
 
-        // History holds no task selection: no row draws highlighted and no
-        // button in the panel outside a task's row acts on a task; the
-        // panel's title row holds only Close, which acts on no task. Chat
-        // under the panel keeps its own controls.
-        function test_history_tasks_hold_no_selection_and_no_footer_action() {
-            showTasks([task("first", "working", null), task("second", "working", null)], []);
-            const panel = findChild(jarvisConsole, "historyPanel");
-            const title = collect(panel, n => n instanceof Pane, [])[0].titleContent[0];
-            verify(title !== undefined && title !== null, "find the panel's title row");
-            const within = (node, test) => { for (let at = node; at !== null; at = at.parent) if (test(at)) return true; return false; };
-            const loose = collect(panel, n => n instanceof Button && n.visible, [])
-                .filter(n => !within(n, at => at instanceof MessageRow || at === title));
-            compare(loose.length, 0, "every shown button belongs to a task row: " + loose.map(n => n.text));
-            compare(collect(jarvisConsole, n => n.highlighted === true && n.visible, []).length, 0, "no row holds a selection");
-        }
-
         function test_sign_in_notice_opens_the_ai_model_field() {
             const values = root.values({ gate: { kind: "down", reason: "unconfigured" } });
             values.setupModel = { tone: "warning", text: "To do", action: "signIn",
@@ -1936,7 +1789,7 @@ Item {
             const checkedAt = "2026-11-26T09:41:00Z";
             return [
                 { tag: "unread", reach: undefined, shown: false, warning: false, link: "" },
-                { tag: "main", reach: { kind: "main" }, shown: true, warning: false, link: "" },
+                { tag: "main", reach: { kind: "main" }, shown: false, warning: false, link: "" },
                 { tag: "reachable", reach: { kind: "satellite", host: "cachy", reachable: true, cause: "", checkedAt: checkedAt }, shown: true, warning: false, link: "", checked: true },
                 { tag: "uncontacted", reach: { kind: "satellite", host: "cachy", reachable: null, cause: "", checkedAt: null }, shown: true, warning: false, link: "" },
                 { tag: "unanswered", reach: { kind: "satellite", host: "cachy", reachable: false, cause: "main-unreachable", checkedAt: checkedAt }, shown: true, warning: true, link: "", checked: true },

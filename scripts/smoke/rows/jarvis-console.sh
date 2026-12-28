@@ -9,7 +9,7 @@
 # loads: .agents/skills/jarvis/* -- a load past a process the row runs, or a copy
 # loads: shell/Commons/Nmcli.js shell/Commons/TextList.js shell/Commons/Workspaces.qml shell/Hosts/AppWindow.qml shell/Hosts/PluginSlot.qml shell/Hosts/SummonHost.qml -- a startup file the row observes
 # loads: scripts/fixtures/jarvis/* -- a fixture a harness function the row calls starts or reads
-# loads: scripts/smoke/mutate.py scripts/qml_controls.py scripts/qml_source.py shell/plugins/vgs.jarvis/Console.qml shell/plugins/vgs.jarvis/Service.qml -- the mutation process reads these copied controls
+# loads: scripts/smoke/mutate.py scripts/qml_controls.py scripts/qml_source.py shell/plugins/vgs.jarvis/Console.qml shell/plugins/vgs.jarvis/ConsoleHistory.qml shell/plugins/vgs.jarvis/Service.qml -- the mutation process reads these copied controls
 set -euo pipefail
 # shellcheck disable=SC2168 # smoke_row sources this file inside its function.
 local jarvis_fixture_tree="" jarvis_fixture_shim="" jarvis_fixture_name="" jarvis_fixture_revision=""
@@ -56,7 +56,7 @@ jarvis_console_restore_asks() {
 }
 jarvis_console_stock_sources() {
   local file plugin=shell/plugins/vgs.jarvis
-  for file in Console.qml Service.qml backend/jarvisd.js backend/ChainedEngine.js; do
+  for file in Console.qml ConsoleHistory.qml Service.qml backend/jarvisd.js backend/ChainedEngine.js; do
     if ! cmp -s -- "$sandbox/tree-jarvis-console-stock/$plugin/$file" "$repo/$plugin/$file"; then
       printf 'different=%s\n' "$file"
       return 1
@@ -218,14 +218,12 @@ jarvis_console_focus_control() {
    expect_poll "the console text field has focus" true jarvis_console_composer_focused >"$sandbox/jarvis-console-focus-control.log"
    echo "$failures")
 }
-# How far the History panel has come in: 1 at rest, open.
-jarvis_console_history_shown() { ipc smoke readMatchingDescendant window vgs.jarvis SidePanel objectName historyPanel progress; }
-jarvis_console_panel() { ipc smoke readInstance window vgs.jarvis panel; }
+jarvis_console_history_shown() { ipc smoke readInstance window vgs.jarvis historyShown; }
 jarvis_console_focus() { ipc smoke activeFocusItem window vgs.jarvis; }
+# A page's list is its scroll area's one Tab stop, before the rows' own
+# controls. QQuickControl is Qt's concrete template type for it.
 jarvis_console_body_focused() {
-  # QQuickControl is Qt's concrete template type. The scroll proxy has no
-  # content children; the History task/problem controls own their content.
-  ipc smoke itemValues window vgs.jarvis QQuickControl activeFocus,contentItem.children.length | py_reply 'import json,sys; rows=json.load(sys.stdin); print("true" if any(r.get("activeFocus") and (r.get("contentItem.children.length") or 0)>0 for r in rows) else "false")'
+  ipc smoke itemValues window vgs.jarvis QQuickControl activeFocus | py_reply 'import json,sys; print(str(any(r.get("activeFocus") for r in json.load(sys.stdin))).lower())'
 }
 jarvis_console_fixture_task() { # INDEX
   ipc smoke jarvisProcess | py_reply 'import json,sys; rows=json.load(sys.stdin)["status"].get("taskList", []); i=int(sys.argv[1]); print(rows[i]["id"] if len(rows)>i else "missing")' "$1"
@@ -250,7 +248,7 @@ PY_COUNT
 jarvis_console_audit() {
   ipc smoke itemTexts window vgs.jarvis DisplayedText | py_reply 'import json,sys; print("shown" if any("Deleting a file was refused." in row for row in json.load(sys.stdin)) else "missing")'
 }
-jarvis_console_tasks_tab_check() { expect_poll "the History icon opens History" 1 jarvis_console_history_shown; }
+jarvis_console_tasks_tab_check() { expect_poll "the History icon opens History" true jarvis_console_history_shown; }
 jarvis_console_stop_check() { expect_poll "Stop on the second task's row sends its fixture id" "$1" jarvis_console_intent task-stop; }
 jarvis_console_audit_check() { expect_poll "History draws a plain problem sentence" shown jarvis_console_audit; }
 # A failed voice stream's record draws its cause after its result, as a
@@ -364,10 +362,10 @@ expect "a second console key press keeps one Jarvis window" 1 jarvis_console_cli
 expect_poll "the console text field has focus" true jarvis_console_composer_focused
 jarvis_asks_contract_check
 jarvis_asks_ui_path
-# Closing Needs you gives the keys back to the header icon that opened it
-# (SidePanel), so a click puts them in the message box.
-click_item window:Jarvis window vgs.jarvis TextArea "" || fail "reaching the message box after Needs you failed"
-expect_poll "Chat has composer focus after Needs you closes" true jarvis_console_composer_focused
+# Back from Owner Tasks gives the keys to the header icon that opened it,
+# so a click puts them in the message box.
+click_item window:Jarvis window vgs.jarvis TextArea "" || fail "reaching the message box after Owner Tasks failed"
+expect_poll "Chat has composer focus after Owner Tasks closes" true jarvis_console_composer_focused
 say_before="$(jarvis_console_say_count)"
 type_keys "typed from console" || fail "typing into the console failed"
 type_keys -k Return || fail "pressing Enter in the console failed"
@@ -413,20 +411,20 @@ expect_poll "Tab from the list reaches a row's Open" '["Button","Open"]' jarvis_
 type_keys -k Return || fail "opening the first task by keyboard failed"
 expect_poll "Open on the first task's row opens its alive fixture" "$first_task" jarvis_console_intent task-open
 type_keys -k Escape || fail "Escape from Tasks failed"
-expect_poll "Escape closes History" '""' jarvis_console_panel
+expect_poll "Escape goes back to Chat" chat jarvis_console_page
 type_keys -k Escape || fail "Escape from Chat failed"
 expect_poll "Escape from Chat closes the console" 0 jarvis_console_client_count
 jarvis_console_open
 hold_barrier
 jarvis_console_tasks_path
-# Escape gives the keys back to the History icon; Tab reaches Needs you,
-# whose list Return opens with the keys, and Escape and Backtab return to
-# History.
-type_keys -k Escape -k Tab -k Return || fail "opening Needs you from History's icon failed"
-expect_poll "Needs you opens" '"needs"' jarvis_console_panel
-expect_poll "Needs you takes keyboard focus" true jarvis_console_body_focused
+# Escape gives the keys back to the History icon; Tab reaches Owner Tasks,
+# whose sections Return opens with the keys, and Escape and Backtab return
+# to History.
+type_keys -k Escape -k Tab -k Return || fail "opening Owner Tasks from History's icon failed"
+expect_poll "Owner Tasks opens" tasks jarvis_console_page
+expect_poll "Owner Tasks takes keyboard focus" true ipc smoke activeFocusWithin window vgs.jarvis SegmentedControl
 type_keys -k Escape -M shift -k Tab -m shift -k Return || fail "returning to History failed"
-expect_poll "the console returns to History" '"history"' jarvis_console_panel
+expect_poll "the console returns to History" history jarvis_console_page
 expect_poll "History returns focus to its search" true ipc smoke activeFocusWithin window vgs.jarvis TextField
 jarvis_history_filter Problems || fail "filtering History to problems failed"
 jarvis_console_audit_check
@@ -447,14 +445,33 @@ expect_poll "Problems take keyboard focus" true jarvis_console_body_focused
 type_keys -k Page_Down -k Page_Up -M shift -k Tab -m shift || fail "History scrolling or Backtab failed"
 expect_poll "History Backtab returns to its filter" true ipc smoke activeFocusWithin window vgs.jarvis ResultsFilter
 type_keys -k Escape || fail "Escape from History failed"
-expect_poll "Escape closes History" '""' jarvis_console_panel
+expect_poll "Escape goes back to Chat from the filter" chat jarvis_console_page
 type_keys -k Escape || fail "Escape from Chat failed"
 expect_poll "Escape from Chat closes the console" 0 jarvis_console_client_count
+# The window host gives the keys to the first control of the page a summons
+# shows, in a window it opens and in one that is open: a restart notice's
+# History takes what the person types, and a forwarded answer scrolls.
+for jarvis_console_summons in opened reused; do
+  expect "the restart notice summons the $jarvis_console_summons console" ok ipc shell summon window vgs.jarvis '{"problems":true}'
+  expect_poll "the $jarvis_console_summons console shows History" history jarvis_console_page
+  expect_poll "the $jarvis_console_summons console holds the keyboard" true ipc smoke windowFocused window vgs.jarvis
+  type_keys "voice" || fail "typing into the $jarvis_console_summons console failed"
+  expect_poll "the keys reach the History search of the $jarvis_console_summons console" '"voice"' ipc smoke readShownDescendant window vgs.jarvis TextField text
+done
+type_keys -M ctrl a -m ctrl -k BackSpace || fail "clearing the summoned History search failed"
+expect "a forwarded answer summons the open console" ok ipc shell summon window vgs.jarvis '{"forwardedAnswer":"An answer from the main."}'
+expect_poll "the answer shows on its page" conversation jarvis_console_page
+expect_poll "the answer's page has the keys" true jarvis_console_body_focused
+type_keys -k Escape || fail "Escape from the forwarded answer failed"
+expect_poll "Escape goes back to Chat from the answer" chat jarvis_console_page
+type_keys -k Escape || fail "Escape from Chat after the answer failed"
+expect_poll "Escape from Chat closes the summoned console" 0 jarvis_console_client_count
 jarvis_console_open
 hold_barrier
 expect_poll "the console window is open before disable" 1 jarvis_console_client_count
 jarvis_disable
 expect_poll "disabling Jarvis closes the console window" 0 jarvis_console_client_count
+expect "the task list logged its planted failures alone" "$jarvis_asks_planted" jarvis_asks_logged
 
 jarvis_console_select jarvis-console-typed
 python3 -B "$source_repo/scripts/smoke/mutate.py" --jarvis-row-control "jarvis-console-no-summon" "$jarvis_fixture_tree"
@@ -493,7 +510,7 @@ for jarvis_console_mutant in history stop audit groups; do
   expect_poll "the mutant Chat has composer focus before History opens" true jarvis_console_composer_focused
   if [[ $jarvis_console_mutant == history ]]; then
     jarvis_console_history_keys || fail "opening the mutant History failed"
-    expect "control: a History panel that never opens breaks the History assertion" 1 jarvis_console_history_control
+    expect "control: a History page that never shows breaks the History assertion" 1 jarvis_console_history_control
   else
     jarvis_console_tasks_path
     case "$jarvis_console_mutant" in

@@ -1,6 +1,7 @@
 "use strict";
 // The selected home's package is the sole owner of asks and their state.
-// This owner retains only two bounded pages and one cancellable operation.
+// This owner holds no ask: it walks the package's pages, hands each on as it
+// comes and says what the walk came to. It runs one cancellable operation.
 const Child = require("./Child.js");
 const SessionCommand = require("./SessionCommand.js");
 
@@ -10,15 +11,20 @@ const OUTPUT_BYTES = 128 * 1024;
 // claim. With the console open a read is at most a minute old, matching the
 // jarvis package's 60-second reuse window for an unchanged list. A shorter
 // period would only rerun the package to answer the same collection. With it
-// closed the list is not on screen, so the read slows to five minutes. A Chat
-// open and Refresh read at once either way.
+// closed the list is not on screen, so the read slows to five minutes. An
+// open console and Retry read at once either way.
 const CLOSED_REFRESH_MS = 300000;
 const OPEN_REFRESH_MS = 60000;
 // A first read can reach a package dependency before it is ready.
 const FIRST_READ_RETRY_MS = 2500;
 const FIRST_READ_RETRIES = 2;
-const READ_FAILED = "Your asks could not be read. Press Refresh to try again.";
-const CLOCK = { set: (fn, ms) => setTimeout(fn, ms), clear: handle => clearTimeout(handle) };
+// A walk the list changed under starts once more, then waits for the next read.
+const WALKS = 2;
+// The one refusal that says the list moved on under a walk, in the package's
+// words: it gives a stale cursor no key of its own (owner_asks.py page), and
+// test-jarvis-owner-asks.js reads these words from the package itself.
+const STALE_CURSOR = "The page cursor is stale or invalid; refresh from the first page.";
+const CLOCK = { now: () => Date.now(), set: (fn, ms) => setTimeout(fn, ms), clear: handle => clearTimeout(handle) };
 
 // Only owner_asks.py's diagnostic() redacts dependency text before emitting it.
 function listDiagnostic(stderr) {
@@ -37,36 +43,43 @@ function listDiagnostic(stderr) {
     return null;
 }
 
-function create({ Protocol, environment, publish, answer, log, clock = CLOCK, run = Child.run, place = SessionCommand.place }) {
+// Whether STDOUT is the package's refusal of a cursor from an older list.
+function staleCursor(stdout) {
+    try {
+        const result = JSON.parse(stdout);
+        return result?.kind === "unavailable" && result.cause === STALE_CURSOR;
+    } catch { return false; }
+}
+
+function create({ Protocol, environment, publish, publishPage, answer, log, clock = CLOCK, run = Child.run, place = SessionCommand.place }) {
     let home = null;
+    // The text of the Home folder setting that named it.
+    let setting;
+    // The last home that had a list, whose tasks the service may still hold.
+    let listed = null;
     let generation = 0;
     let controller = null;
     let timer = null;
     let closed = false;
     let activeRequest = null;
     let consoleShown = false;
+    // The section of Owner Tasks on show, and the views a read walks for it:
+    // the active one, for the count, and beside it each view that says which
+    // tasks the section holds. A snoozed task never stands in Answered, so
+    // Answered needs all three.
+    const VIEWS = { open: ["active"], snoozed: ["active", "snoozed"], answered: ["active", "snoozed", "answered"] };
+    let section = "open";
+    // Whether an operation runs, and whether the section changed meanwhile
+    // to one whose view the operation's own read may have passed.
+    let running = false;
+    let sectionMissed = false;
     let firstReadRetries = 0;
-    // The last list failure logged for this home, so a failing periodic
-    // read logs once per cause rather than at every poll.
+    // The last list failure or partial reading logged for this home, so a
+    // periodic read logs once per cause rather than at every poll.
     let listCause = null;
-    let snapshot = { kind: "unavailable", cause: "Set a Home folder in Jarvis settings to see requests that need your attention." };
-    let cursors = { active: null, snoozed: null };
-    // A refresh the shell asked for republishes its result even when
-    // unchanged: the shell may have dropped its copy for room
-    // (StatusPublication.js) while this one stayed ready.
-    let republish = false;
     const pending = new Set();
 
-    function show(value) {
-        Protocol.ownerAsksSnapshot(value);
-        // A periodic read must not flash canonical counts or remove the
-        // focused row merely to publish a later observation timestamp.
-        const unchanged = snapshot.kind === "ready" && value.kind === "ready"
-            && JSON.stringify({ ...snapshot, observedAt: "" }) === JSON.stringify({ ...value, observedAt: "" });
-        snapshot = value;
-        if (!unchanged || republish) publish(value);
-        republish = false;
-    }
+    function show(value) { publish(Protocol.ownerAsksSnapshot(value)); }
 
     function begin() {
         generation++;
@@ -74,6 +87,7 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
         timer = null;
         if (controller !== null) controller.abort();
         controller = new AbortController();
+        running = false;
         return { home, generation, signal: controller.signal };
     }
 
@@ -92,26 +106,35 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
         schedule();
     }
     // A list failure logs on a change of cause and once at the next complete
-    // read (cause null). Actions are the user's own presses, so each failed
-    // action logs.
+    // read. Actions are the user's own presses, so each failed action logs.
     function report(token, verb, cause, diagnostic = null) {
         if (verb !== "list") { log("jarvis: owner-asks=" + verb + " cause=" + cause); return; }
-        if (!live(token)) return;
-        const key = diagnostic === null ? cause : cause + " " + diagnostic.key;
-        if (key === listCause) return;
-        listCause = key;
-        log("jarvis: owner-asks=list " + (cause === null ? "recovered" : "cause=" + cause)
-            + (diagnostic === null ? "" : " stderr=" + diagnostic.line));
+        note(token, diagnostic === null ? cause : cause + " " + diagnostic.key,
+            "cause=" + cause + (diagnostic === null ? "" : " stderr=" + diagnostic.line));
     }
-    function track(work, token, completed) {
+    // UNREAD, the sources a finished read could not reach, stays in the log:
+    // the console names their computers alone.
+    function reportRead(token, unread) {
+        const words = unread === undefined ? null : "unread=" + JSON.stringify(unread);
+        note(token, words, words ?? "recovered");
+    }
+    function note(token, key, words) {
+        if (!live(token) || key === listCause) return;
+        listCause = key;
+        log("jarvis: owner-asks=list " + words);
+    }
+    function track(work, token) {
+        running = true;
         const settled = work.catch(error => {
             if (!live(token)) return;
             log("jarvis: owner-asks=failed cause=" + (error.code || "unexpected"));
-            show({ kind: "unavailable", cause: READ_FAILED });
+            show({ kind: "unavailable", reason: "failed", at: now(), asked: false });
         }).finally(() => {
-            if (completed !== undefined) completed();
             pending.delete(settled);
-            later(token);
+            if (!live(token)) return;
+            running = false;
+            if (sectionMissed) start(false);
+            else later(token);
         });
         pending.add(settled);
         return settled;
@@ -124,7 +147,12 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
             report(token, verb, "home-unreadable");
             return { kind: "unavailable" };
         }
-        if (location.kind === "blocked") return { kind: "blocked" };
+        if (location.kind === "blocked") {
+            // A home that is not set up yet holds no list, and Setup shows
+            // that step. Any other block is a read that failed.
+            if (location.block !== "not-set-up") report(token, verb, "home-blocked=" + location.block);
+            return { kind: "blocked" };
+        }
         let result;
         const childEnvironment = SessionCommand.callEnvironment(environment);
         try {
@@ -139,98 +167,120 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
         }
         if (!live(token)) return { kind: "stale" };
         if (result.kind !== "exited" || result.code !== 0) {
-            if (verb === "list" && result.kind === "exited" && result.code === 2) {
-                // Older packages reject owner-asks as an unknown command.
-                return { kind: result.stderr.trim() === "jarvis-session: arguments=invalid" ? "unsupported" : "package-refused" };
-            }
-            const diagnostic = verb === "list" && result.kind === "exited" && result.code === 1 ? listDiagnostic(result.stderr) : null;
-            report(token, verb, result.kind === "exited" ? "exit-" + result.code : result.reason, diagnostic);
-            return { kind: verb === "list" ? "unavailable" : "unknown" };
+            const code = verb === "list" && result.kind === "exited" ? result.code : null;
+            // Older packages reject owner-asks as an unknown command.
+            if (code === 2 && result.stderr.trim() === "jarvis-session: arguments=invalid") return { kind: "unsupported" };
+            if (code === 1 && staleCursor(result.stdout)) return { kind: "changed" };
+            report(token, verb, result.kind === "exited" ? "exit-" + result.code : result.reason, code === 1 ? listDiagnostic(result.stderr) : null);
+            return { kind: code === 2 ? "package-refused" : verb === "list" ? "unavailable" : "unknown" };
         }
         try {
             const text = result.stdout.trim();
-            if (text.indexOf("\n") !== -1) return { kind: verb === "list" ? "unavailable" : "unknown" };
+            if (text.indexOf("\n") !== -1) throw new Error("lines");
             return { kind: "value", value: JSON.parse(text) };
-        } catch (error) { return { kind: verb === "list" ? "unavailable" : "unknown" }; }
+        } catch (error) {
+            report(token, verb, "unreadable");
+            return { kind: verb === "list" ? "unavailable" : "unknown" };
+        }
     }
 
-    async function read(token, expectedRevision) {
-        const listChanged = "Your asks changed while the page was read. Press Refresh to start again.";
-        const pages = {};
-        for (const view of ["active", "snoozed"]) {
-            const cursor = cursors[view];
+    const now = () => new Date(clock.now()).toISOString();
+
+    // Every page of VIEW at one revision, each handed on as it comes. A
+    // REVISION that is not null is the one the read's earlier views had.
+    async function walk(token, view, revision) {
+        const ids = new Set();
+        let cursor = null, unread;
+        for (;;) {
             const result = await command(token, "list", ["--view", view, ...(cursor === null ? [] : ["--cursor", cursor])]);
-            if (!live(token)) return;
-            if (result.kind !== "value") {
-                if (result.kind === "unsupported" && view === "active" && cursor === null) {
-                    firstReadRetries = 0;
-                    show({ kind: "unsupported" });
-                    return;
+            if (result.kind !== "value") return result;
+            let page;
+            try {
+                page = Protocol.ownerAsksPage(result.value, view, cursor);
+                if (revision !== null && page.revision !== revision) return { kind: "changed" };
+                for (const row of page.rows) {
+                    if (ids.has(row.id)) throw new Error("repeated");
+                    ids.add(row.id);
                 }
-                if (result.kind === "package-refused") {
-                    firstReadRetries = 0;
-                    show({ kind: "unavailable", cause: "Jarvis could not load the requests in Needs you. Press Refresh to try again." });
-                    return;
-                }
-                if (result.kind === "blocked") firstReadRetries = 0;
-                // The package can reject a stale cursor (KEN-5920). Refresh
-                // clears both cursors and reads the current first pages.
-                show({ kind: "unavailable", cause: cursor === null ? READ_FAILED : listChanged });
-                return;
-            }
-            try { pages[view] = Protocol.ownerAsksPage(result.value, view, cursor); }
-            catch (error) {
+                if (page.complete && view !== "answered" && ids.size !== (view === "active" ? page.activeCount : page.snoozedCount))
+                    throw new Error("count");
+            } catch (error) {
                 report(token, "list", "unaccepted");
-                show({ kind: "unavailable", cause: READ_FAILED });
+                return { kind: "unavailable" };
+            }
+            revision = page.revision;
+            // A page full of rows can leave its unread sources out.
+            unread = unread ?? page.unread;
+            publishPage({ view, first: cursor === null, rows: page.rows });
+            if (page.complete) return { kind: "walked", revision, unread, snoozedCount: page.snoozedCount };
+            cursor = page.nextCursor;
+        }
+    }
+
+    async function walkAll(token, views) {
+        let revision = null, unread, snoozedCount = 0, older = false;
+        for (const view of views) {
+            const result = await walk(token, view, revision);
+            if (result.kind === "walked") {
+                revision = result.revision;
+                unread = unread ?? result.unread;
+                snoozedCount = result.snoozedCount;
+            } else if (view === "answered" && result.kind === "unsupported") {
+                older = true;
+                publishPage({ view, first: true, rows: [] });
+            } else return result;
+        }
+        return { kind: "walked", revision, unread, snoozedCount, older };
+    }
+
+    // ASKED is a read the owner asked for, which the console shows running.
+    async function read(token, asked) {
+        sectionMissed = false;
+        const views = VIEWS[section];
+        for (let walks = 0; walks < WALKS; walks++) {
+            const result = await walkAll(token, views);
+            if (!live(token)) return;
+            if (result.kind === "changed") continue;
+            if (result.kind === "walked") {
+                firstReadRetries = 0;
+                reportRead(token, result.unread);
+                show({ kind: "ready", at: now(), asked, revision: result.revision, snoozedCount: result.snoozedCount, views, older: result.older,
+                    ...(result.unread === undefined ? {} : { unread: result.unread }) });
                 return;
             }
-        }
-        const a = pages.active, s = pages.snoozed;
-        if (a.homeId !== s.homeId || a.revision !== s.revision || a.activeCount !== s.activeCount || a.snoozedCount !== s.snoozedCount
-                || expectedRevision !== null && a.revision !== expectedRevision) {
-            show({ kind: "unavailable", cause: listChanged });
+            if (["unsupported", "package-refused", "blocked"].includes(result.kind)) firstReadRetries = 0;
+            show(result.kind === "unsupported" ? { kind: "unsupported" } : { kind: "unavailable", reason: "failed", at: now(), asked });
             return;
         }
-        firstReadRetries = 0;
-        report(token, "list", null);
-        // Source summaries describe the shared collection, so publish them once.
-        const unread = a.unread ?? s.unread;
-        show({ kind: "ready", homeId: a.homeId, revision: a.revision, observedAt: a.observedAt,
-            activeCount: a.activeCount, snoozedCount: a.snoozedCount, active: a.rows, snoozed: s.rows,
-            activeCursor: cursors.active, activeNextCursor: a.nextCursor,
-            snoozedCursor: cursors.snoozed, snoozedNextCursor: s.nextCursor,
-            ...(unread === undefined ? {} : { unread }) });
+        report(token, "list", "changed");
+        show({ kind: "kept", at: now(), asked, views });
     }
 
-    function refresh(first = true) {
+    function start(asked) {
+        const token = begin();
+        return track(read(token, asked), token);
+    }
+
+    function refresh(asked = true) {
         if (closed || activeRequest !== null) return;
-        if (first) {
-            cursors = { active: null, snoozed: null };
-            firstReadRetries = FIRST_READ_RETRIES;
-        }
-        republish = first;
-        const token = begin();
         if (home === null) {
-            show({ kind: "unavailable", cause: "Set a Home folder in Jarvis settings to see requests that need your attention." });
+            begin();
+            show({ kind: "unavailable", reason: "home", at: now(), asked });
             return;
         }
-        // Every Chat open asks for a first-page read. A ready first page
-        // stays published while it runs, so the open's first frame draws the
-        // counts it settles on; only a paged view or another home's page
-        // gives way to reading.
-        if (first && !(snapshot.kind === "ready" && snapshot.activeCursor === null && snapshot.snoozedCursor === null))
+        if (asked) {
+            firstReadRetries = FIRST_READ_RETRIES;
             show({ kind: "reading" });
-        return track(read(token, null), token);
+        }
+        return start(asked);
     }
 
-    function page(view, cursor, expectedRevision) {
-        if (closed || activeRequest !== null || snapshot.kind !== "ready" || snapshot.revision !== expectedRevision
-                || cursor !== null && cursor !== snapshot[view + "NextCursor"]) return false;
-        firstReadRetries = 0;
-        cursors[view] = cursor;
-        const token = begin();
-        show({ kind: "reading" });
-        return track(read(token, expectedRevision), token);
+    // A section's read waits for the one that runs, and never stops it.
+    function setSection(value) {
+        if (closed || value === section) return;
+        section = value;
+        sectionMissed = running && section !== "open";
+        if (section !== "open" && home !== null && !running) return start(false);
     }
 
     function act(request) {
@@ -239,7 +289,7 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
         request = Object.freeze({ ...request });
         if (activeRequest !== null) {
             answer({ v: 1, requestId: request.requestId, kind: "not-sent", state: null,
-                cause: "Wait for the current ask action to finish." });
+                cause: "Wait for your last action to finish." });
             return;
         }
         if (home === null) {
@@ -256,7 +306,10 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
             const body = { requestId: request.requestId, expectedRevision: request.expectedRevision };
             if (request.action === "later") body.until = request.until;
             else body.text = request.text;
-            const result = await command(token, request.action, ["--id", request.id], JSON.stringify(body) + "\n");
+            // The action ends with the package's answer: Retry and the next
+            // action need not wait for the read after it, and stop it.
+            const result = await command(token, request.action, ["--id", request.id], JSON.stringify(body) + "\n")
+                .finally(() => { if (live(token)) activeRequest = null; });
             if (!live(token)) return;
             let receipt;
             try {
@@ -265,19 +318,25 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
                 if (receipt.requestId !== request.requestId) throw new Error("identity");
             } catch (error) {
                 receipt = { v: 1, requestId: request.requestId, kind: "unknown", state: null,
-                    cause: "Jarvis could not confirm the action. Press Refresh and check the request before you try again." };
+                    cause: "Jarvis could not confirm the action. Check the task before you try again." };
             }
+            if (receipt.kind === "refused") log("jarvis: owner-asks=" + request.action + " refused=" + JSON.stringify(receipt.cause));
             answer(receipt);
-            cursors = { active: null, snoozed: null };
-            await read(token, null);
+            if (live(token)) await read(token, false);
         })();
-        return track(work, token, () => { if (live(token)) activeRequest = null; });
+        return track(work, token);
     }
 
-    function setHome(value) {
-        if (closed || value === home && generation > 0) return;
-        if (value !== home) { snapshot = { kind: "reading" }; listCause = null; }
+    // VALUE is the home folder, or null, and NAMED the setting's own text. The
+    // service drops its list for each new text, so each is read again.
+    function setHome(value, named) {
+        if (closed || value === home && named === setting && generation > 0) return;
+        setting = named;
+        if (value !== home) listCause = null;
+        // The service keeps the last list while its home cannot be read.
+        if (value !== null && listed !== null && value !== listed) show({ kind: "cleared" });
         home = value;
+        listed = value ?? listed;
         activeRequest = null;
         return refresh();
     }
@@ -286,6 +345,7 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
     function setConsole(shown) {
         if (closed || shown === consoleShown) return;
         consoleShown = shown;
+        if (!shown) section = "open";
         if (timer === null) return;
         clock.clear(timer);
         schedule();
@@ -294,7 +354,7 @@ function create({ Protocol, environment, publish, answer, log, clock = CLOCK, ru
         if (!closed) { closed = true; begin(); }
         return Promise.allSettled(Array.from(pending));
     }
-    return { setHome, setConsole, refresh, page, act, close };
+    return { setHome, setConsole, setSection, refresh, act, close };
 }
 
 module.exports = { create, COMMAND_MS, OUTPUT_BYTES, CLOSED_REFRESH_MS, OPEN_REFRESH_MS };

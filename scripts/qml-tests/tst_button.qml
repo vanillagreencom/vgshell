@@ -33,6 +33,7 @@ Item {
     Button { id: large; text: "Large"; iconName: "check"; size: "lg"; y: 350 }
     IconButton { id: smallIcon; iconName: "chevron-left"; label: "Back"; size: "sm"; y: 400 }
     IconButton { id: dangerIcon; iconName: "x"; label: "Close"; variant: "danger"; x: 200; y: 400 }
+    IconButton { id: countIcon; iconName: "inbox"; label: "Tasks"; size: "sm"; x: 240; y: 440 }
     IconButton { id: besideIcon; iconName: "settings"; label: "Settings"; tooltipSide: "right"; x: 200; y: 160 }
     IconButton { id: lookIcon; iconName: "mic"; label: "Look"; x: 200; y: 230; restColor: "#a3a7b3"; activeColor: "#f4f5f8"; onColor: "#33cc66"; ringColor: "#4fd1c5" }
     Button {
@@ -211,6 +212,26 @@ Item {
             compare(iconOnly.Accessible.name, "Close");
             const unnamed = Qt.createQmlObject("import qs.Ui\nIconButton { iconName: \"x\" }", root);
             unnamed.destroy();
+        }
+
+        // The count is Badge's corner count over the glyph's top-right
+        // corner. It takes no room, and "" builds none.
+        function test_icon_button_counts_in_the_corner_data() {
+            return [{ tag: "one-digit", count: "3", drawn: "3" }, { tag: "two-digits", count: "12", drawn: "9+" }];
+        }
+        function test_icon_button_counts_in_the_corner(data) {
+            const badge = findChild(countIcon, "icon-button-count"), box = [countIcon.implicitWidth, countIcon.implicitHeight];
+            verify(!badge.active);
+            compare(countIcon.Accessible.name, "Tasks");
+            countIcon.count = data.count;
+            compare([badge.item.variant, badge.item.size, badge.item.displayedText], ["unread", "corner", data.drawn]);
+            compare(countIcon.Accessible.name, "Tasks, " + data.count, "the name says the count whole");
+            const glyph = countIcon.contentItem, at = badge.mapToItem(glyph, badge.width / 2, badge.height / 2);
+            fuzzyCompare(at.x, glyph.width, 0.6);
+            fuzzyCompare(at.y, 0, 0.6);
+            compare([countIcon.implicitWidth, countIcon.implicitHeight], box);
+            countIcon.count = "";
+            verify(!badge.active);
         }
 
         // A ghost icon rests in the muted text colour, opaque, and takes its

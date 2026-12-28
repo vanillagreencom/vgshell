@@ -14,6 +14,8 @@ const core = load(path.join(tree, "shell/Core/PluginLogic.js"), { "qs.Commons 1.
 const publicationFile = path.join(tree, "shell/plugins/vgs.jarvis/StatusPublication.js");
 const publication = load(publicationFile);
 const manifest = JSON.parse(fs.readFileSync(path.join(tree, "shell/plugins/vgs.jarvis/manifest.json"), "utf8"));
+const DesktopLaunch = load(path.join(tree, "shell/Commons/DesktopLaunch.js"));
+const wired = fields => Protocol.accept(JSON.stringify({ v: 1, gen: 0, revision: "a".repeat(64), ...fields }), "daemon");
 const Conversation = load(path.join(tree, "shell/plugins/vgs.jarvis/Conversation.js"));
 const serviceFile = path.join(tree, "shell/plugins/vgs.jarvis/Service.qml");
 const serviceSource = fs.readFileSync(serviceFile, "utf8");
@@ -29,15 +31,17 @@ function statusWith(values = {}) {
     return status;
 }
 function service(source = serviceSource, values = {}, policy = publication) {
-    const names = ["ownerAskOperation", "setOwnerAskOperation", "unconfirmOwnerAsk", "ownerAsksIntent", "publishOwnerAsks", "recordOwnerAskReply", "start", "ended", "refuseStart", "restartRefused", "broken", "publishEchoCancel", "publishMainReach"];
+    const names = ["ownerAskOperation", "setOwnerAskOperation", "unconfirmOwnerAsk", "ownerAsksIntent", "publishOwnerAsks", "showOwnerTasks", "showTaskSection", "ownerTaskOf", "ownerTaskText", "openOwnerTask", "start", "ended", "refuseStart", "restartRefused", "broken", "publishEchoCancel", "publishMainReach"];
     const methods = names.map(name => {
         const match = source.match(new RegExp("^    function " + name + "\\([^\\n]*\\) \\{\\n[\\s\\S]*?^    \\}", "m"));
         assert.ok(match, "shipped Service method " + name); return match[0];
     }).join("\n");
-    const sent = [], work = [], warnings = [], status = statusWith(values);
+    const sent = [], work = [], warnings = [], opened = [], status = statusWith(values);
     // The Qt Timer surface the copied methods call: start, stop and restart.
     const timer = { start() {}, stop() {}, restart() {} };
-    const root = { shell: { status, settings: { home: "" }, manifest: { ...manifest, __revision: "a".repeat(64) } },
+    const root = { shell: { status, settings: { home: "" }, manifest: { ...manifest, __revision: "a".repeat(64) },
+            run: { detached(argv) { opened.push(plain(argv)); return "ok"; } } },
+        ownerTasks: policy.tasksEmpty(), taskSection: "open",
         selectedHome: "", lifetime: { kind: "ready" }, cause: "", locked: false, roleReading: null,
         voiceProvider: "local", echoCancel: null,
         child: { running: true }, childSerial: 1, retries: 0, startRefusal: null, outputTail: "", errorTail: "",
@@ -48,7 +52,7 @@ function service(source = serviceSource, values = {}, policy = publication) {
         send(fields) { sent.push({ fields, operation: plain(status.values.ownerAskAnswer) }); }
     };
     Object.assign(root, vm.runInNewContext("(function() { with(root) { " + methods + "\nreturn {" + names.join(",") + "}; } })()", {
-        root, Protocol, StatusPublication: policy, Conversation, Gate,
+        root, Protocol, StatusPublication: policy, Conversation, Gate, DesktopLaunch,
         console: { warn: message => warnings.push(message) }
     }));
     // A QML binding reads its inputs again on each access.
@@ -58,14 +62,14 @@ function service(source = serviceSource, values = {}, policy = publication) {
     function callback(name) {
         const match = source.match(new RegExp("^    " + name + ": \\{\\n([\\s\\S]*?)^    \\}", "m"));
         assert.ok(match, "shipped Service callback " + name);
-        return vm.runInNewContext("(function() { with(root) { " + match[1] + " } })", { root });
+        return vm.runInNewContext("(function() { with(root) { " + match[1] + " } })", { root, StatusPublication: policy });
     }
-    return { root, status, sent, work, warnings, homeChanged: callback("onSelectedHomeChanged"), destroyed: callback("Component.onDestruction"),
+    return { root, status, sent, work, warnings, opened, homeChanged: callback("onSelectedHomeChanged"), destroyed: callback("Component.onDestruction"),
         admit: request => root.ownerAsksIntent("owner-ask-action", JSON.stringify(request)),
-        answer(result) {
-            const message = Protocol.accept(JSON.stringify({ v: 1, type: "owner-ask-answer", gen: 0, revision: "a".repeat(64), result }), "daemon");
-            return root.publishOwnerAsks(message);
-        } };
+        // The daemon's three messages, each through the shipped wire judge.
+        hear: snapshot => root.publishOwnerAsks(wired({ type: "owner-asks", snapshot })),
+        page: page => root.publishOwnerAsks(wired({ type: "owner-asks-page", ...page })),
+        answer: result => root.publishOwnerAsks(wired({ type: "owner-ask-answer", result })) };
 }
 const fixture = path.join(__dirname, "fixtures/jarvis/owner-asks.js");
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "owner-asks-"));
@@ -94,7 +98,7 @@ function failList(folder, code, stdout, stderr) {
 function clock() {
     let serial = 0;
     const timers = new Map(), waiters = [];
-    return { timers,
+    return { timers, now: () => Date.now(),
         set(fn, ms) { timers.set(++serial, { fn, ms }); for (const resolve of waiters.splice(0)) resolve({ id: serial, ms }); return serial; },
         clear(id) { timers.delete(id); },
         scheduled: () => new Promise(resolve => waiters.push(resolve)),
@@ -102,217 +106,509 @@ function clock() {
         fire() { const [id, entry] = timers.entries().next().value; timers.delete(id); entry.fn(); } };
 }
 function client(extra = {}) {
-    const snapshots = [], answers = [], logs = [], time = clock();
+    const snapshots = [], pages = [], answers = [], logs = [], time = clock();
     const owner = OwnerAsks.create({ Protocol, environment, log: s => logs.push(s), clock: time, ...extra,
         publish: s => { snapshots.push(s); if (extra.publish) extra.publish(s); },
+        publishPage: page => { pages.push(page); if (extra.publishPage) extra.publishPage(page); },
         answer: s => { answers.push(s); if (extra.answer) extra.answer(s); } });
-    return { owner, snapshots, answers, logs, time, current: () => snapshots[snapshots.length - 1] };
+    return { owner, snapshots, pages, answers, logs, time, current: () => snapshots[snapshots.length - 1] };
 }
+// The production daemon owner and the shipped service methods, joined by
+// the shipped wire judge: what the console and the bar read is `list` and
+// `counts`.
+function joined(run) {
+    const h = service();
+    const c = client({ publish: h.hear, publishPage: h.page, answer: h.answer, ...(run === undefined ? {} : { run }) });
+    h.root.send = fields => {
+        if (fields.intent === "owner-ask-action") h.work.push(c.owner.act(fields.request));
+    };
+    return { h, c, list: () => plain(h.status.values.ownerAsks), counts: () => plain(h.status.values.ownerAskCounts),
+        ids: section => plain(h.status.values.ownerAsks.sections[section].rows.map(row => row.id)),
+        row: (section, id) => plain(h.status.values.ownerAsks.sections[section].rows.find(row => row.id === id)) };
+}
+const listCalls = folder => fs.readFileSync(path.join(folder, ".owner-asks-fixture-calls.jsonl"), "utf8").trim().split("\n").filter(Boolean)
+    .map(JSON.parse).filter(call => call.argv[1] === "list");
 (async () => {
     // The partial page captured in KEN-6325.
     const partialPage = { v: 1, homeId: "home-id", revision: "example-revision", observedAt: "2026-12-05T10:49:17+00:00",
         activeCount: 0, snoozedCount: 0, rows: [], nextCursor: null, complete: true,
         unread: ["ssh:vg-control · project-list · registration-unreadable unreadable"] };
     assert.deepEqual(plain(Protocol.ownerAsksPage(partialPage, "active", null)), partialPage);
-    const { unread, ...clearPage } = partialPage;
-    assert.deepEqual(plain(Protocol.ownerAsksPage(clearPage, "active", null)), clearPage);
     const summaries = [...Array(8).fill("🦉".repeat(160)), "1 more unread destinations"];
     assert.deepEqual(plain(Protocol.ownerAsksPage({ ...partialPage, unread: summaries }, "active", null)).unread, summaries);
-    for (const malformed of [[], [3], ["🦉".repeat(161)], Array(10).fill("Unavailable source")]) {
-        assert.throws(() => Protocol.ownerAsksPage({ ...partialPage, unread: malformed }, "active", null), /protocol=owner-asks-page$/);
-    }
+    for (const malformed of [[], [3], ["🦉".repeat(161)], Array(10).fill("Unavailable source")])
+        assert.throws(() => Protocol.ownerAsksPage({ ...partialPage, unread: malformed }, "active", null), /protocol=owner-asks-unread$/);
     assert.throws(() => Protocol.ownerAsksPage({ ...partialPage, unknown: true }, "active", null), /protocol=shape-owner-asks-page$/);
 
-    const folder = home("first", 7), c = client();
-    await c.owner.setHome(folder);
-    assert.equal(c.current().kind, "ready");
-    assert.equal(c.current().active.length, 3);
-    assert.equal(c.current().activeCount, 7, "canonical count exceeds the visible page");
-    const publications = c.snapshots.length;
-    await c.owner.refresh(false);
-    assert.equal(c.snapshots.length, publications, "an unchanged periodic read retains published controls and unread count");
-    // Each Chat open asks for this read; the open's first frame draws the
-    // published page, so no publication may drop the count it settles on.
-    await c.owner.refresh();
-    const reread = c.snapshots.slice(publications).map(s => [s.kind, s.activeCount]);
-    assert.deepEqual(reread, [["ready", 7]], "an open's reread keeps the ready first page and its count, and republishes it");
-    await c.owner.page("active", c.current().activeNextCursor, c.current().revision);
-    assert.equal(c.current().active[0].id, "ask-3");
-    assert.equal(c.current().active.length, 3, "paging replaces rather than accumulates rows");
-    assert.equal(c.current().activeCount, 7);
-    await c.owner.page("active", c.current().activeNextCursor, c.current().revision);
-    assert.equal(c.current().active.length, 1);
-    assert.equal(c.current().activeNextCursor, null);
-    await c.owner.page("active", null, c.current().revision);
-    assert.equal(c.current().active[0].id, "jarvis-briefing");
-    const request = (action, id, text = "") => ({ action, id, requestId: "request-" + action,
-        expectedRevision: c.current().active.concat(c.current().snoozed).find(row => row.id === id).revision,
-        text, until: action === "later" ? new Date(Date.now() + 86400000).toISOString() : null });
-    const reply = request("reply", "jarvis-briefing", "Keep this in the original thread.\nOwner answer.");
-    await c.owner.act(reply);
-    assert.equal(c.answers[c.answers.length - 1].kind, "accepted");
-    const calls = fs.readFileSync(path.join(folder, ".owner-asks-fixture-calls.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
-    const call = calls.find(call => call.argv[1] === "reply");
-    assert.equal(call.input.text, reply.text);
-    assert.equal(call.argv.includes(reply.text), false, "owner text travels only through stdin");
-    await c.owner.act(request("done", "fleet-update", "px13 is back after its restart."));
-    assert.equal(c.current().active.find(row => row.id === "fleet-update").state, "checking");
-    assert.equal(c.current().activeCount, 7, "Done does not close an unverified ask");
-    control("--verify", folder, "fleet-update");
-    await c.owner.refresh();
-    assert.equal(c.current().activeCount, 6);
-    assert.equal(c.current().active.some(row => row.id === "fleet-update"), false);
-    await c.owner.act(request("later", "tracker-design"));
-    assert.equal(c.current().activeCount, 5);
-    assert.equal(c.current().snoozedCount, 1);
-    assert.equal(c.current().snoozed[0].id, "tracker-design");
-    assert.equal(c.current().snoozed[0].state, "snoozed");
+    // One package row, and what VGS holds of it.
+    const offered = { allowed: true, reason: "" };
+    const packageRow = { id: "one", revision: "r1", kind: "jarvis-ask", what: "Choose one.", askedBy: { id: "overseer", name: "vgs overseer" },
+        askedAt: "2026-12-05T10:49:17.990240+00:00", link: null, threadRef: "thread:one", state: "open", snoozedUntil: null,
+        actions: { reply: offered, done: offered, later: offered } };
+    const heldRow = { id: "one", revision: "r1", kind: "jarvis-ask", askType: "decision", title: "", what: "Choose one.", summary: "",
+        asker: "vgs overseer", askedAt: packageRow.askedAt, state: "open", until: null, statusText: "", links: [], answer: null, actions: packageRow.actions };
+    const pageOf = (row, view = "active") => ({ v: 1, homeId: "home", revision: "r1", observedAt: "2026-12-05T10:49:17Z",
+        activeCount: view === "active" ? 1 : 0, snoozedCount: view === "snoozed" ? 1 : 0, rows: [row], nextCursor: null, complete: true });
+    const readRow = (row, view) => plain(Protocol.ownerAsksPage(pageOf(row, view), view ?? "active", null).rows[0]);
+    const place = { label: "Slack thread", url: "https://example.slack.com/archives/C0/p1" };
+    const given = { text: "Use A.", at: "2026-12-05T11:00:00Z" };
+    const { actions: _a, snoozedUntil: _s, threadRef: _t, ...answeredFields } = packageRow;
+    for (const [name, row, view, change] of [
+        ["a plain row", {}, "active", {}],
+        ["metadata VGS does not read", { futureField: { label: "Later" } }, "active", {}],
+        ["an older package's one link has no kind", { link: place }, "active", { links: [{ kind: "other", ...place }] }],
+        ["each place keeps its kind", { link: place, links: [{ kind: "slack", ...place }, { kind: "linear", ...place }] }, "active",
+            { links: [{ kind: "slack", ...place }, { kind: "linear", ...place }] }],
+        ["the issue's title and text", { title: "Choose one.", summary: "Choose one.", askType: "task" }, "active",
+            { title: "Choose one.", summary: "Choose one.", askType: "task" }],
+        ["the owner's answer", { state: "checking", answer: given }, "active", { state: "checking", answer: { ...given, channel: "" } }],
+        ["a tab the owner typed", { state: "checking", answer: { ...given, text: "A\tor\r\nB" } }, "active",
+            { state: "checking", answer: { ...given, text: "A or \nB", channel: "" } }],
+        ["a snoozed row", { state: "snoozed", snoozedUntil: given.at }, "snoozed", { state: "snoozed", until: given.at }]
+    ]) assert.deepEqual(readRow({ ...packageRow, ...row }, view), { ...heldRow, ...change }, name);
+    assert.deepEqual(readRow({ ...answeredFields, state: "answered", answer: { ...given, channel: "slack" } }, "answered"),
+        { ...heldRow, state: "answered", answer: { ...given, channel: "slack" }, actions: null }, "an answered row offers nothing");
+    for (const [name, row, view, reason] of [
+        ["no id", { id: "" }, "active", "owner-ask-row"],
+        ["a file link", { links: [{ kind: "other", label: "File", url: "file:///private" }] }, "active", "owner-ask-link"],
+        ["an unknown place", { links: [{ kind: "mail", ...place }] }, "active", "owner-ask-link"],
+        ["a refusal with no reason", { actions: { ...packageRow.actions, done: { allowed: false, reason: "" } } }, "active", "owner-ask-offer"],
+        ["an unknown type", { askType: "question" }, "active", "owner-ask-row"],
+        ["a snoozed row among the active", { state: "snoozed", snoozedUntil: given.at }, "active", "owner-ask-row"],
+        ["an answered row with no answer", { state: "answered" }, "answered", "owner-ask-reply"],
+        ...["", "text\u0000", "text\t", "text\r\n", "text\u007f", "text\u0085"].map(what => ["the text " + JSON.stringify(what), { what }, "active", "owner-ask-row"])
+    ]) assert.throws(() => readRow({ ...packageRow, ...row }, view), new RegExp("protocol=" + reason + "$"), name);
+    assert.throws(() => Protocol.ownerAsksPage(pageOf({ ...packageRow, what: "W".repeat(16 * 1024) }), "active", null), /protocol=owner-asks-page$/,
+        "a page past the package's own bound");
 
-    const oldPage = c.current();
-    assert.notEqual(oldPage.activeNextCursor, null);
-    control("--verify", folder, "ask-3");
-    control("--verify", folder, "tracker-design");
-    await c.owner.page("active", oldPage.activeNextCursor, oldPage.revision);
-    assert.equal(c.current().kind, "unavailable");
-    assert.match(c.current().cause, /changed.*Refresh/, "a stale continuation tells the owner how to reload the list");
-    await c.owner.refresh();
-    assert.equal(c.current().kind, "ready");
-    assert.deepEqual([c.current().activeCursor, c.current().snoozedCursor], [null, null]);
-    assert.deepEqual(plain(c.current().active.map(row => row.id)), ["jarvis-briefing", "ask-4", "ask-5"]);
-    assert.deepEqual(plain(c.current().snoozed), [], "Refresh also reads the current snoozed page");
-
-    for (const mode of ["unavailable", "malformed"]) {
-        control("--mode", folder, mode); await c.owner.refresh();
-        assert.equal(c.current().kind, "unavailable", "unread source never becomes empty success");
-        assert.equal(Object.hasOwn(c.current(), "activeCount"), false);
-    }
-    control("--mode", folder, "ready"); await c.owner.refresh();
-    const accepted = c.current();
-    const envelope = { v: 1, gen: 0, revision: "a".repeat(64) };
-    let packagePage = partialPage;
-    const partial = client({ run: async (_file, argv) => ({ kind: "exited", code: 0, stderr: "", stdout: JSON.stringify(
-        argv.includes("snoozed") ? { ...packagePage, rows: [] } : packagePage) }) });
-    try {
-        await partial.owner.setHome(folder);
-        for (const page of [partialPage, { ...clearPage, unread, activeCount: 1, rows: [accepted.active[0]] }, clearPage]) {
-            packagePage = page;
-            await partial.owner.refresh();
-            const frame = JSON.stringify({ ...envelope, type: "owner-asks", snapshot: partial.current() });
-            const snapshot = plain(Protocol.accept(frame, "daemon").snapshot);
-            assert.equal(snapshot.kind, "ready");
-            assert.deepEqual(snapshot.active, plain(page.rows));
-            assert.deepEqual(snapshot.unread, page.unread);
-        }
-    } finally { await partial.owner.close(); }
-
+    // The wire: each message from its one endpoint, its shape exact.
+    const reply = { action: "reply", id: "one", requestId: "request-reply", expectedRevision: "r1", text: "One reply.", until: null };
+    const readyRead = { kind: "ready", at: given.at, asked: false, revision: "r1", snoozedCount: 0, views: ["active"], older: false };
     for (const [direction, frame] of [
         ["shell", { type: "intent", intent: "owner-asks-refresh" }],
-        ["shell", { type: "intent", intent: "owner-asks-page", view: "active", cursor: null, expectedRevision: accepted.revision }],
+        ["shell", { type: "intent", intent: "owner-asks-section", section: "answered" }],
         ["shell", { type: "intent", intent: "owner-ask-action", request: reply }],
-        ["daemon", { type: "owner-asks", snapshot: accepted }],
-        ["daemon", { type: "owner-ask-answer", result: { v: 1, requestId: reply.requestId, kind: "unknown", state: null, cause: "The action was not confirmed." } }],
-        ["daemon", { type: "owner-ask-answer", result: { v: 1, requestId: reply.requestId, kind: "not-sent", state: null, cause: "The session is locked." } }]
+        ["daemon", { type: "owner-asks-page", view: "active", first: true, rows: [heldRow] }],
+        ["daemon", { type: "owner-asks", snapshot: readyRead }],
+        ["daemon", { type: "owner-asks", snapshot: { kind: "kept", at: given.at, asked: false, views: ["active", "snoozed"] } }],
+        ["daemon", { type: "owner-asks", snapshot: { kind: "unavailable", reason: "failed", at: given.at, asked: true } }],
+        ["daemon", { type: "owner-ask-answer", result: { v: 1, requestId: "one", kind: "unknown", state: null, cause: "The action was not confirmed." } }],
+        ["daemon", { type: "owner-ask-answer", result: { v: 1, requestId: "one", kind: "not-sent", state: null, cause: "The session is locked." } }]
     ]) {
-        const line = JSON.stringify({ ...envelope, ...frame });
+        const line = JSON.stringify({ v: 1, gen: 0, revision: "a".repeat(64), ...frame });
         Protocol.accept(line, direction);
         assert.throws(() => Protocol.accept(line, direction === "shell" ? "daemon" : "shell"), "the other endpoint cannot produce this message");
-        assert.throws(() => Protocol.accept(JSON.stringify({ ...envelope, ...frame, extra: true }), direction), "wire shape stays exact");
+        assert.throws(() => Protocol.accept(JSON.stringify({ ...JSON.parse(line), extra: true }), direction), "wire shape stays exact");
+    }
+    for (const views of [[], ["answered"], ["active", "active"], ["active", "other"]]) {
+        assert.throws(() => Protocol.ownerAsksSnapshot({ ...readyRead, views }), /protocol=owner-asks-ready$/);
+        assert.throws(() => Protocol.ownerAsksSnapshot({ kind: "kept", at: given.at, asked: false, views }), /protocol=owner-asks-kept$/);
     }
     assert.throws(() => Protocol.ownerAskAnswer({ v: 1, requestId: "public", kind: "unknown", state: null, cause: "Not confirmed." }, "done"),
         "unknown is local transport state, never a fabricated public package acknowledgement");
-    for (const mutate of [
-        value => { value.active.push({ ...value.active[0] }); },
-        value => { value.activeNextCursor = value.activeCursor = "same"; },
-        value => { value.active[0].link.url = "file:///private"; },
-        value => { value.active[0].link = { label: value.active[0].link.label }; },
-        value => { value.active[0].actions.done = { allowed: false, reason: "" }; },
-        value => { value.active[0].futureField = { label: "Used only by the package" }; }
+
+    // Every page of a view arrives as one list. Seven tasks are three pages.
+    const folder = home("first", 7), j = joined();
+    await j.c.owner.setHome(folder);
+    assert.deepEqual(j.c.snapshots.map(s => s.kind), ["reading", "ready"]);
+    assert.deepEqual(j.c.pages.map(page => [page.view, page.first, page.rows.length]), [["active", true, 3], ["active", false, 3], ["active", false, 1]]);
+    assert.deepEqual(j.ids("open"), ["jarvis-briefing", "tracker-design", "fleet-update", "ask-3", "ask-4", "ask-5", "ask-6"], "one list, in the package's order");
+    assert.deepEqual(j.counts(), { open: 7, snoozed: 0 });
+    assert.equal(j.list().sections.answered.read, false, "Open reads no other section");
+    assert.deepEqual(plain(j.row("open", "tracker-design").places), ["slack", "linear"]);
+    assert.equal(j.row("open", "tracker-design").status, "Reply in the Slack thread with one of the offered options.");
+    assert.deepEqual([j.row("open", "ask-3").status, plain(j.row("open", "ask-3").places)], ["", ["other"]]);
+    // A timed read says nothing until it ends, and changes nothing the console reads.
+    const before = JSON.stringify(j.h.status.values), told = j.c.snapshots.length;
+    await j.c.owner.refresh(false);
+    assert.deepEqual(j.c.snapshots.slice(told).map(s => s.kind), ["ready"]);
+    assert.equal(JSON.stringify(j.h.status.values), before, "an unchanged timed read changes no published value");
+
+    // The section on show is read as it opens, and with each timed read after.
+    j.c.owner.setSection("answered");
+    await j.c.time.scheduled();
+    assert.deepEqual(j.ids("answered"), ["closed-slack", "closed-console"]);
+    assert.equal(j.list().sections.answered.read, true);
+    assert.deepEqual(j.row("answered", "closed-slack").answer.channel, "slack");
+    assert.equal(j.row("answered", "closed-slack").actions, null);
+    // An answer from Slack: the asker has not closed the task, so it stays
+    // in Open with the answer, and once only.
+    control("--answer", folder, "ask-3", "Go on.");
+    await j.c.owner.refresh(false);
+    assert.equal(j.row("open", "ask-3").answer.text, "Go on.");
+    assert.equal(j.ids("answered").includes("ask-3"), false, "an id in two views shows once");
+
+    // An accepted reply moves the task before any read, by the receipt alone.
+    const request = (action, id, text = "") => ({ action, id, requestId: "request-" + action + "-" + id,
+        expectedRevision: j.row("open", id).revision, text, until: action === "later" ? new Date(Date.now() + 86400000).toISOString() : null });
+    const seen = [];
+    const publishAnswer = j.h.root.publishOwnerAsks;
+    j.h.root.publishOwnerAsks = message => {
+        const kept = publishAnswer(message);
+        if (message.type === "owner-ask-answer") seen.push([j.ids("open"), j.ids("answered"), j.counts()]);
+        return kept;
+    };
+    const sentReply = request("reply", "jarvis-briefing", "Keep this in the original thread.\nOwner answer.");
+    assert.equal(j.h.admit(sentReply), "ok");
+    await j.h.work.at(-1);
+    j.h.root.publishOwnerAsks = publishAnswer;
+    assert.equal(seen[0][0].includes("jarvis-briefing"), false);
+    assert.equal(seen[0][1][0], "jarvis-briefing", "the newest answer stands first");
+    assert.deepEqual(seen[0][2], { open: 6, snoozed: 0 });
+    assert.equal(j.row("answered", "jarvis-briefing").answer.text, sentReply.text, "the next read confirms it");
+    assert.equal(j.row("answered", "jarvis-briefing").actions.reply, "", "a task its asker has not closed still takes a reply");
+    const sentCall = fs.readFileSync(path.join(folder, ".owner-asks-fixture-calls.jsonl"), "utf8").trim().split("\n").map(JSON.parse).find(call => call.argv[1] === "reply");
+    assert.equal(sentCall.input.text, sentReply.text);
+    assert.equal(sentCall.argv.includes(sentReply.text), false, "owner text travels only through stdin");
+    // A task with an instruction line keeps asking for the owner, answered or not.
+    assert.equal(j.h.admit(request("reply", "tracker-design", "A")), "ok");
+    await j.h.work.at(-1);
+    assert.equal(j.row("open", "tracker-design").answer.text, "A");
+    assert.equal(j.ids("answered").includes("tracker-design"), false);
+    assert.equal(j.h.admit(request("later", "ask-4")), "ok");
+    await j.h.work.at(-1);
+    assert.deepEqual(j.counts(), { open: 5, snoozed: 1 });
+    j.c.owner.setSection("snoozed");
+    await j.c.time.scheduled();
+    assert.deepEqual(j.ids("snoozed"), ["ask-4"]);
+    assert.notEqual(j.row("snoozed", "ask-4").until, null);
+    // Its snooze ends while Open is on show: the older snoozed view goes.
+    j.c.owner.setSection("open");
+    const stateFile = path.join(folder, ".owner-asks-fixture.json"), planted = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+    Object.assign(planted.rows.find(row => row.id === "ask-4"), { state: "open", snoozedUntil: null });
+    planted.revision++;
+    fs.writeFileSync(stateFile, JSON.stringify(planted));
+    await j.c.owner.refresh(false);
+    assert.equal(j.ids("open").includes("ask-4"), true, "a task that needs the owner never hides under an older snooze");
+    assert.deepEqual(j.ids("snoozed"), []);
+    control("--verify", folder, "ask-5");
+    await j.c.owner.refresh();
+    assert.equal(j.ids("open").includes("ask-5"), false, "the asker alone closes a task");
+
+    // A view of an older revision neither hides a task nor lends it an
+    // answer: each section shows only what its own walk read.
+    {
+        const target = home("revisions", 3), v = joined();
+        const open = async section => { const read = v.c.time.scheduled(); v.c.owner.setSection(section); if (section === "open") return v.c.owner.refresh(false); await read; };
+        const held = section => [v.list().sections[section].read, v.ids(section), v.list().sections[section].hidden];
+        const snooze = async id => {
+            assert.equal(v.h.admit({ action: "later", id, requestId: "snooze-" + id, expectedRevision: v.row("open", id).revision, text: "",
+                until: new Date(Date.now() + 86400000).toISOString() }), "ok");
+            await v.h.work.at(-1);
+        };
+        await v.c.owner.setHome(target);
+        // Answered in Slack, then snoozed: Answered opens with Snoozed unread.
+        control("--answer", target, "fleet-update", "px13 is back.");
+        await v.c.owner.refresh(false);
+        await snooze("fleet-update");
+        await open("answered");
+        assert.deepEqual([held("answered"), held("snoozed"), v.counts().snoozed], [[true, ["closed-slack", "closed-console"], 0], [true, ["fleet-update"], 0], 1],
+            "a snoozed task never stands in Answered");
+        // Snoozed was read, and its asker closes the task afterwards.
+        await open("snoozed");
+        control("--verify", target, "fleet-update");
+        await open("answered");
+        assert.deepEqual([held("answered"), held("snoozed"), v.counts().snoozed], [[true, ["fleet-update", "closed-slack", "closed-console"], 0], [true, [], 0], 0],
+            "an older snooze never hides an answer");
+        // The same while Open is on show: the closed task is not on offer.
+        await snooze("jarvis-briefing");
+        await open("snoozed");
+        const gone = v.row("snoozed", "jarvis-briefing");
+        control("--verify", target, "jarvis-briefing");
+        await open("open");
+        assert.deepEqual([held("snoozed"), held("answered")], [[false, [], 0], [false, [], 0]], "a section waits for its own walk");
+        assert.equal(v.h.root.ownerTaskText(JSON.stringify({ id: gone.id, revision: gone.revision })), "refused: owner-ask=changed");
+        // The owner answers in Slack, and answers again there.
+        control("--answer", target, "tracker-design", "A");
+        await open("answered");
+        assert.equal(v.row("open", "tracker-design").answer.text, "A");
+        await open("open");
+        control("--answer", target, "tracker-design", "B");
+        await v.c.owner.refresh(false);
+        assert.equal(v.row("open", "tracker-design").answer, null, "an older answer never stands under a newer task");
+        await open("answered");
+        assert.equal(v.row("open", "tracker-design").answer.text, "B");
+        await v.c.owner.close();
+    }
+
+    // The console reads one whole text, and opens one place, by id and revision.
+    const at = row => JSON.stringify({ id: row.id, revision: row.revision, place: 1 });
+    const fleet = j.row("open", "fleet-update"), design = j.row("open", "tracker-design");
+    assert.equal(fleet.text, "Restart px13 after its update");
+    assert.equal(fleet.more, true);
+    assert.equal(JSON.parse(j.h.root.ownerTaskText(at(fleet))).text,
+        "Restart px13 after its update\n\nThe update waits for a restart. Save your work first.\n\nCompletion evidence: px13 answers after its restart.");
+    assert.equal(j.h.root.openOwnerTask(at(design)), "ok");
+    assert.deepEqual(j.h.opened, [["gio", "open", "https://linear.app/vanillagreen/issue/VGS-2185"]], "each place opens its own address");
+    for (const [name, ask, answer] of [
+        ["another revision", JSON.stringify({ id: fleet.id, revision: "older", place: 0 }), "refused: owner-ask=changed"],
+        ["an unknown task", JSON.stringify({ id: "none", revision: fleet.revision, place: 0 }), "refused: owner-ask=changed"],
+        ["no JSON", "fleet-update", "refused: owner-ask=json"], ["null", "null", "refused: owner-ask=changed"]
+    ]) for (const call of ["ownerTaskText", "openOwnerTask"]) assert.equal(j.h.root[call](ask), answer, call + ": " + name);
+    assert.equal(j.h.root.openOwnerTask(JSON.stringify({ id: design.id, revision: design.revision, place: 2 })), "refused: owner-ask=place");
+    function lockedContract(source) {
+        const h = service(source);
+        h.root.ownerTasks = j.h.root.ownerTasks;
+        h.root.locked = true;
+        assert.equal(h.root.ownerTaskText(at(fleet)), "refused: owner-ask=locked");
+        assert.equal(h.root.openOwnerTask(at(design)), "refused: owner-ask=locked");
+        assert.deepEqual(h.opened, []);
+    }
+    lockedContract(serviceSource);
+    const lockNeedle = 'if (locked) return { reply: "refused: owner-ask=locked", row: null };';
+    assert.equal(serviceSource.split(lockNeedle).length, 2);
+    assert.throws(() => lockedContract(serviceSource.replace(lockNeedle, "")), assert.AssertionError, "control: a locked session reads no task");
+
+    // A list that was read once stays through a read that fails.
+    const listed = j.ids("open");
+    for (const mode of ["unavailable", "malformed"]) {
+        control("--mode", folder, mode); await j.c.owner.refresh();
+        assert.deepEqual([j.list().kind, j.list().trouble.kind, j.ids("open")], ["ready", "failed", listed], mode);
+    }
+    control("--mode", folder, "ready"); await j.c.owner.refresh();
+    assert.equal(j.list().trouble, null);
+
+    // The list changes during the walk: the walk starts once more, and what
+    // it read before goes nowhere. A change in every walk keeps the old list,
+    // and where there is none says that the tasks could not be read.
+    const changedLog = "jarvis: owner-asks=list cause=changed";
+    for (const [name, listed, changes, kinds, openCount, trouble, logs] of [
+        ["one change", true, 1, ["reading", "ready"], 8, null, []],
+        ["a change in each walk", true, Infinity, ["reading", "kept"], 7, null, [changedLog]],
+        ["a change in each walk of the first read", false, Infinity, ["reading", "kept", "reading", "kept"], 0, "failed", [changedLog]]
     ]) {
-        const value = JSON.parse(JSON.stringify(accepted)); mutate(value);
-        assert.throws(() => Protocol.ownerAsksSnapshot(value));
+        const target = home("changing-" + changes + "-" + listed, 7);
+        let left = 0;
+        const walk = joined((file, argv, options) => {
+            if (argv.includes("--cursor") && left > 0) {
+                left--;
+                const file = path.join(target, ".owner-asks-fixture.json"), state = JSON.parse(fs.readFileSync(file, "utf8"));
+                state.revision++;
+                state.rows.push({ ...state.rows[0], id: "new-" + state.revision, what: "New " + state.revision });
+                fs.writeFileSync(file, JSON.stringify(state));
+            }
+            return Child.run(file, argv, options);
+        });
+        if (!listed) left = changes;
+        await walk.c.owner.setHome(target);
+        const told = listed ? walk.c.snapshots.length : 0;
+        left = changes;
+        await walk.c.owner.refresh();
+        assert.deepEqual(walk.c.snapshots.slice(told).map(s => s.kind), kinds, name);
+        assert.equal(walk.ids("open").length, openCount, name);
+        assert.deepEqual([walk.list().trouble?.kind ?? null, walk.list().reading], [trouble, false], name);
+        assert.deepEqual(walk.c.logs, logs, name + ": its cause goes to the log once");
+        await walk.c.owner.close();
     }
-    const linked = accepted.active.find(row => row.link !== null);
-    const mixed = { v: 1, homeId: "home", revision: "1", observedAt: new Date().toISOString(), activeCount: 2, snoozedCount: 0,
-        rows: [linked, { ...linked, id: "unposted", link: null }], nextCursor: null, complete: true };
-    assert.doesNotThrow(() => Protocol.ownerAsksPage(mixed, "active", null), "an ask never posted on a tracker has no link");
-    const checking = { ...linked, state: "checking", statusText: "The asker is reviewing your answer." };
-    const expected = { ...mixed, rows: [checking, mixed.rows[1]] };
-    const extended = { ...expected, rows: [{ ...checking, futureField: { label: "Used only by the package" } }, mixed.rows[1]] };
-    assert.deepEqual(plain(Protocol.ownerAsksPage(extended, "active", null)), expected);
-    for (const askType of ["task", "decision"]) {
-        const typed = { ...mixed, rows: [{ ...linked, askType }, mixed.rows[1]] };
-        assert.deepEqual(plain(Protocol.ownerAsksPage(typed, "active", null)), typed, "the reader keeps the ask's " + askType + " type");
-        assert.deepEqual(plain(Protocol.ownerAsksPage(typed, "active", null, true)), typed, "the wire carries the " + askType + " type");
+
+    // What the package's own page() says of a cursor from an older list, and
+    // of a row past its page bound, which comes with no diagnostic.
+    const refusals = cp.spawnSync("python3", ["-c", `
+import base64, json, sys
+sys.path.insert(0, sys.argv[1])
+import owner_asks
+rows = [{"id": "one", "what": "One", "link": None}, {"id": "two", "what": "W" * 17000, "link": None}]
+for revision in ("older", "now"):
+    state = {"homeId": "home", "sequence": 1, "pageSnapshots": {"active": {"sequence": 1, "revision": "now", "observedAt": "", "activeCount": 2, "snoozedCount": 0, "rows": rows}}}
+    cursor = base64.urlsafe_b64encode(json.dumps(["home", revision, "active", 1]).encode()).decode()
+    try: owner_asks.OwnerAsks.page(None, state, "active", cursor)
+    except owner_asks.Unavailable as error: print(json.dumps({"v": 1, "kind": "unavailable", "cause": str(error)}))
+`, path.join(tree, ".agents/skills/jarvis/scripts/lib")], { env: { ...environment, PYTHONDONTWRITEBYTECODE: "1" }, encoding: "utf8" });
+    assert.deepEqual([refusals.status, refusals.stderr], [0, ""]);
+    const [olderCursor, oversized] = refusals.stdout.trim().split("\n");
+    assert.notEqual(oversized, undefined);
+
+    // The second page fails: a refused cursor alone starts a second walk;
+    // any other failure is a failed read, once, over the old list.
+    for (const [name, result, kinds, walks, log] of [
+        ["a stale cursor", { kind: "exited", code: 1, stdout: olderCursor + "\n", stderr: "" }, ["reading", "kept"], 2, "changed"],
+        ["a row past the page bound", { kind: "exited", code: 1, stdout: oversized + "\n", stderr: "" }, ["reading", "unavailable"], 1, "exit-1"],
+        ["a timeout", { kind: "stopped", reason: "timeout", stdout: "", stderr: "" }, ["reading", "unavailable"], 1, "timeout"],
+        ["prose", { kind: "exited", code: 0, stdout: "unreadable\n", stderr: "" }, ["reading", "unavailable"], 1, "unreadable"],
+        ["two lines", { kind: "exited", code: 0, stdout: "{}\n{}\n", stderr: "" }, ["reading", "unavailable"], 1, "unreadable"],
+        ["a refused call", { kind: "exited", code: 2, stdout: "", stderr: "" }, ["reading", "unavailable"], 1, "exit-2"]
+    ]) {
+        const target = home("page-" + name.replaceAll(" ", "-"), 7);
+        let slow = false;
+        const walk = joined((file, argv, options) => slow && argv.includes("--cursor")
+            ? Promise.resolve(result) : Child.run(file, argv, options));
+        await walk.c.owner.setHome(target);
+        const calls = listCalls(target).length, told = walk.c.snapshots.length;
+        slow = true;
+        await walk.c.owner.refresh();
+        assert.deepEqual([walk.c.snapshots.slice(told).map(s => s.kind), listCalls(target).length - calls], [kinds, walks], name);
+        assert.deepEqual([walk.list().trouble?.kind ?? null, walk.ids("open").length], [log === "changed" ? null : "failed", 7], name);
+        await walk.c.owner.refresh();
+        assert.deepEqual(walk.c.logs, ["jarvis: owner-asks=list cause=" + log], name + ": its cause goes to the log once");
+        await walk.c.owner.close();
     }
-    for (const askType of ["", "Task", "question", null, 1])
-        assert.throws(() => Protocol.ownerAsksPage({ ...mixed, rows: [{ ...linked, askType }], activeCount: 1 }, "active", null), /protocol=owner-ask-row$/);
-    const invalidExtended = { ...extended, rows: [{ ...extended.rows[0], id: "" }, extended.rows[1]] };
-    assert.throws(() => Protocol.ownerAsksPage(invalidExtended, "active", null), /protocol=owner-ask-row$/);
-    assert.doesNotThrow(() => Protocol.ownerAsksPage({ ...mixed, observedAt: "2026-11-28T03:34:38.990240+00:00" }, "active", null),
-        "the package can report an observation time with microsecond precision");
-    // A synthetic bug report with the decision and Markdown example an ask can carry.
-    const what = [
-        "Choose a shorter title for the reading shelf card.",
-        "",
-        "**Bug:** The title of the reading shelf wraps on small catalog cards.",
-        "At the narrow card width, the second line crowds the opening-hours label. The cards appear in a single row.",
-        "",
-        "**Recommended:** Use `Shared reading shelf` as the catalog title.",
-        "",
-        "**Alternative:** Keep `Community book exchange` and give the title room.",
-        "The longer title pushes the opening-hours label down and out of alignment.",
-        "",
-        "**Decision:** Pick a catalog title that readers can understand on its own.",
-        "The sample shows the catalog record for the reported card, including the text from the printed sign.",
-        "Volunteers can compare the small card with the sign near the entrance before the next printing.",
-        "",
-        "```json",
-        "{",
-        '  "collection": "Shared reading shelf",',
-        '  "location": "Library entrance",',
-        '  "sign": "Take a book, leave a book",',
-        '  "catalogTitle": "Shared reading shelf",',
-        '  "access": "Open to all visitors during library hours",',
-        '  "categories": ["Fiction", "Nonfiction", "Children\'s books"],',
-        '  "additions": "Leave a book in good condition on the shelf",',
-        '  "loans": "Take a book home without checking it out",',
-        '  "returns": "Return books here or pass them along to someone else",',
-        '  "capacity": "Leave enough room for visitors to browse",',
-        '  "labels": "Use large, clear print for the shelf sign",',
-        '  "audience": "Visitors who are new to the library or to book exchanges",',
-        '  "examples": ["A paperback novel", "An illustrated guide", "A picture book"],',
-        '  "hours": "Follow the posted library schedule",',
-        '  "care": "Keep books away from the front door on rainy days",',
-        '  "review": "Read the narrow card and check that the opening-hours label lines up with adjacent cards",',
-        '  "sortOrder": "Group books by audience with the covers facing outward",',
-        '  "overflow": "Set aside spare books to rotate onto the shelf when there is room",',
-        '  "contacts": ["Library desk", "Volunteer coordinator"],',
-        '  "supplies": ["Shelf labels", "Bookends", "Catalog cards"],',
-        '  "placement": "Use a reachable shelf alongside the library notice board",',
-        '  "reminder": "Compare the old and new cards side by side under the same display settings",',
-        [
-            '  "description": "The shared reading shelf is open to everyone.',
-            "Visitors can take any book they would like to read, leave a book for someone else,",
-            "or do both on different visits. Families can browse the shelf together and choose",
-            "books to bring home. The library sorts the books from time to time so each section",
-            "is easy to reach. Books scattered about may be returned to a shelf with room.",
-            'The shelf has a mix of titles and will change as readers bring books from their own collections."'
-        ].join(" "),
-        "}",
-        "```",
-        "",
-        "Reply with the catalog title to use on the fixed card."
-    ].join("\n");
-    const withWhat = what => ({ ...mixed, rows: [{ ...linked, what }, mixed.rows[1]] });
-    assert.equal(Protocol.ownerAsksPage(withWhat(what), "active", null).rows[0].what, what);
-    const separated = "First line\u2028Second line\u2029Another paragraph";
-    assert.equal(Protocol.ownerAsksPage(withWhat(separated), "active", null).rows[0].what, separated);
-    for (const invalid of ["", "text\u0000", "text\t", "text\r\n", "text\u007f", "text\u0085"])
-        assert.throws(() => Protocol.ownerAsksPage(withWhat(invalid), "active", null), /protocol=owner-ask-row$/);
-    const remainingBytes = 16 * 1024 - Buffer.byteLength(JSON.stringify(withWhat(what)));
-    const atLimit = what + "é".repeat(Math.floor(remainingBytes / 2)) + "x".repeat(remainingBytes % 2);
-    assert.equal(Protocol.ownerAsksPage(withWhat(atLimit), "active", null).rows[0].what, atLimit);
-    assert.throws(() => Protocol.ownerAsksPage(withWhat(atLimit + "x"), "active", null), /protocol=owner-asks-page$/);
+
+    // A home without its session program: a failed read where the package was
+    // installed, and nothing to log where Setup has yet to install it.
+    for (const [block, logs] of [["package", ["jarvis: owner-asks=list cause=home-blocked=package"]], ["not-set-up", []]]) {
+        const blocked = client({ place: () => ({ kind: "blocked", block }) });
+        await blocked.owner.setHome(root);
+        await blocked.owner.refresh(false);
+        assert.deepEqual([blocked.current().kind, blocked.logs], ["unavailable", logs], block);
+        await blocked.owner.close();
+    }
+
+    // The owner marks two tasks done one after the other. The first answer
+    // ends the revision the rows carry, so the list settles until the read
+    // after it ends; Retry reads at once meanwhile, and a request that comes
+    // by another way than the console still gets the package's own answer.
+    {
+        const target = home("after-answer", 4), held = [];
+        let holding = false;
+        const busy = joined((file, argv, options) => {
+            if (!holding || argv[5] !== "list") return Child.run(file, argv, options);
+            return new Promise(resolve => { held.push(options.signal); options.signal.addEventListener("abort", () => resolve({ kind: "stopped", reason: "cancelled", stdout: "", stderr: "" })); });
+        });
+        await busy.c.owner.setHome(target);
+        const press = (id, revision) => busy.h.admit({ action: "done", id, requestId: "done-" + id + "-" + revision, expectedRevision: revision, text: "", until: null });
+        const offered = id => busy.row("open", id).revision;
+        const until = async (test, what) => { for (let turn = 0; !test(); turn++) { assert.ok(turn < 400, what); await new Promise(resolve => setTimeout(resolve, 25)); } };
+        const answers = () => busy.c.answers.map(answer => answer.kind);
+        assert.equal(busy.list().settling, false);
+        holding = true;
+        assert.equal(press("jarvis-briefing", offered("jarvis-briefing")), "ok");
+        await until(() => held.length === 1, "the read after the first answer starts");
+        assert.deepEqual([answers(), busy.list().settling], [["accepted"], true], "the rows on offer are of the revision the answer ended");
+        assert.equal(press("fleet-update", offered("fleet-update")), "ok");
+        await until(() => held.length === 2, "the read after the second answer starts");
+        assert.deepEqual([answers(), busy.list().settling, held[0].aborted], [["accepted", "refused"], true, true]);
+        holding = false;
+        const retry = busy.c.owner.refresh();
+        assert.deepEqual([busy.c.snapshots.at(-1).kind, busy.list().reading, busy.list().settling, held[1].aborted], ["reading", true, true, true], "Retry reads at once");
+        await retry;
+        assert.equal(busy.list().settling, false, "the read that ends settles the list");
+        assert.equal(press("fleet-update", offered("fleet-update")), "ok");
+        await busy.h.work.at(-1);
+        assert.deepEqual([answers().at(-1), busy.list().settling], ["accepted", false], "the second task is done");
+        // A daemon that ends and another home end it too.
+        for (const end of [h => h.root.ended({ status: 0, code: 1 }), h => { h.root.shell.settings.home = h.root.selectedHome = "another"; h.homeChanged(); }]) {
+            const h = service(serviceSource, { ownerAskAnswer: { kind: "first-pending", home: "", request: reply, result: null } });
+            h.answer({ v: 1, requestId: reply.requestId, kind: "accepted", state: "checking", cause: "" });
+            assert.equal(h.status.values.ownerAsks.settling, true);
+            end(h);
+            assert.equal(h.status.values.ownerAsks.settling, false);
+        }
+        const unsent = service(serviceSource, { ownerAsks: null, ownerAskAnswer: { kind: "first-pending", home: "", request: reply, result: null } });
+        unsent.answer({ v: 1, requestId: reply.requestId, kind: "not-sent", state: null, cause: "Unlock your session first." });
+        assert.equal(unsent.root.ownerTasks.settling, false, "no read follows an action that was not sent");
+        await busy.c.owner.close();
+        await Promise.all(busy.h.work);
+    }
+
+    // The same home written another way: the service drops the list for the
+    // new text, and the daemon reads it again at once.
+    {
+        const target = home("renamed", 3), renamed = joined();
+        await renamed.c.owner.setHome(target, "~/renamed");
+        renamed.h.root.shell.settings.home = renamed.h.root.selectedHome = target;
+        renamed.h.homeChanged();
+        assert.deepEqual([renamed.ids("open"), renamed.counts().open], [[], 0]);
+        await renamed.c.owner.setHome(target, target);
+        assert.deepEqual([renamed.ids("open").length, renamed.counts().open], [3, 3]);
+        const reads = listCalls(target).length;
+        await renamed.c.owner.setHome(target, target);
+        assert.equal(listCalls(target).length, reads, "an unchanged setting reads nothing");
+        await renamed.c.owner.close();
+    }
+
+    // A read that ran ends the notice of a stopped daemon or a missing home,
+    // also where the list changed under it.
+    for (const kind of ["stopped", "home", "failed"]) {
+        const at = given.at, trouble = { kind, places: [], at, again: false };
+        const views = { active: [heldRow], snoozed: null, answered: null };
+        const kept = change => publication.tasksHeard({ ...publication.tasksEmpty(), views, trouble, ...change }, { kind: "kept", at, asked: false, views: ["active"] }).trouble;
+        assert.equal(kept({})?.kind ?? null, kind === "failed" ? "failed" : null, kind);
+        assert.deepEqual(plain(kept({ views: { active: null, snoozed: null, answered: null } })), { kind: "failed", places: [], at, again: false }, kind + " over no list");
+    }
+
+    // One source times out, then answers. The warning names its computer,
+    // Retry shows the read it runs, and a second failure says when.
+    {
+        const target = home("partial", 3), partial = joined();
+        control("--mode", target, "partial");
+        await partial.c.owner.setHome(target);
+        const first = partial.list().trouble;
+        assert.deepEqual([first.kind, first.places, first.again], ["unread", ["vg-control", "vg-build"], false]);
+        assert.equal(partial.ids("open").length, 3, "the rows the package could read still show");
+        const states = [];
+        const hear = partial.h.root.publishOwnerAsks;
+        partial.h.root.publishOwnerAsks = message => {
+            const kept = hear(message);
+            if (message.type === "owner-asks") states.push([partial.list().reading, partial.list().trouble === null ? null : partial.list().trouble.again]);
+            return kept;
+        };
+        await partial.c.owner.refresh(false);
+        await partial.c.owner.refresh();
+        await partial.c.owner.refresh(false);
+        control("--mode", target, "ready");
+        await partial.c.owner.refresh();
+        partial.h.root.publishOwnerAsks = hear;
+        assert.deepEqual(states, [[false, false], [true, false], [false, true], [false, true], [true, true], [false, null]],
+            "a timed read shows no reading and claims no retry");
+        const unreadLog = "jarvis: owner-asks=list unread=" + JSON.stringify([...Array(6).fill("ssh:admin@vg-control · mailbox-read · timeout"),
+            ...Array(2).fill("ssh:admin@vg-build · mailbox-read · refused"), "3 more unread sources"]);
+        assert.deepEqual(partial.c.logs, [unreadLog, "jarvis: owner-asks=list recovered"], "the sources stay in the log, once per change");
+        await partial.c.owner.close();
+    }
+
+    // A package older than the answered view still lists its open tasks.
+    {
+        const target = home("older", 3), older = joined();
+        control("--mode", target, "older");
+        await older.c.owner.setHome(target);
+        older.c.owner.setSection("answered");
+        await older.c.time.scheduled();
+        assert.deepEqual([older.list().older, older.list().sections.answered.read, older.ids("open").length, older.list().trouble], [true, true, 3, null]);
+        await older.c.owner.close();
+    }
+
+    // The pure list judge: the sections, one line per task and the room.
+    const task = change => ({ ...plain(heldRow), ...change });
+    const heldTasks = (views, change = {}) => ({ ...publication.tasksEmpty(), views: { active: [], snoozed: null, answered: null, ...views }, ...change });
+    const sectionsOf = held => Object.fromEntries(Object.entries(publication.taskSections(held)).map(([name, rows]) => [name, rows.map(row => row.id)]));
+    const checking = change => task({ state: "checking", answer: { ...given, channel: "" }, ...change });
+    const closed = change => task({ state: "answered", actions: null, answer: { ...given, channel: "slack" }, ...change });
+    assert.deepEqual(sectionsOf(heldTasks({
+        active: [task({ id: "open" }), checking({ id: "waits" }), checking({ id: "asks", statusText: "Type yes in the Slack thread." }), task({ id: "slack" }),
+            checking({ id: "newer", answer: { ...given, at: "2026-12-06T11:00:00Z", channel: "" } })],
+        snoozed: [task({ id: "later", state: "snoozed", until: given.at })],
+        answered: [closed({ id: "slack" }), closed({ id: "waits" }), closed({ id: "later" }), closed({ id: "gone" })]
+    })), { open: ["open", "asks", "slack"], answered: ["newer", "waits", "gone"], snoozed: ["later"] }, "each id once, by the first rule that holds");
+    const lost = publication.taskSections(heldTasks({ active: [checking({ id: "older", answer: { ...given, channel: "" } }), checking({ id: "lost", answer: null })],
+        answered: [closed({ id: "lost", answer: { ...given, at: "2026-12-07T11:00:00Z", channel: "slack" } })] })).answered;
+    assert.deepEqual(plain(lost.map(row => [row.id, row.answer.at])), [["lost", "2026-12-07T11:00:00Z"], ["older", given.at]], "a waiting task keeps the answer its own row left out");
+    // The owner's third picture: a title and its evidence line ran together.
+    const evidence = "Install the update on px13.\n\nRequired evidence: The version px13 shows after its restart.";
+    for (const [name, row, line, more, whole] of [
+        ["one line", { what: "Choose one." }, "Choose one.", false, "Choose one."],
+        ["a text of two paragraphs", { what: evidence }, "Install the update on px13.", true, evidence],
+        ["a text that opens with its title", { title: "Choose **one**.", what: "Choose one. Then say why." }, "Choose **one**.", true, "Choose one. Then say why."],
+        ["a title of its own", { title: "Pick a name", what: "The shelf needs one." }, "Pick a name", true, "Pick a name\n\nThe shelf needs one."],
+        ["a title that is the text", { title: "Choose one.", what: "Choose one.", summary: "Choose one." }, "Choose one.", false, "Choose one."],
+        ["a deadline beside no title", { what: "Choose one.", summary: "Deadline: Friday." }, "Choose one.", true, "Choose one.\n\nDeadline: Friday."],
+        ["a long line", { what: "word ".repeat(100).trim() }, "word ".repeat(60).trim() + "…", true, "word ".repeat(100).trim()]
+    ]) {
+        assert.deepEqual(plain(publication.taskLine(task(row))), { text: line, more }, name);
+        assert.equal(publication.taskText(task(row)), whole, name);
+    }
+    // Past the room a section says how many it leaves out, and Open has it first.
+    const many = Array.from({ length: 200 }, (_, index) => task({ id: "task-" + index, what: "W".repeat(200) }));
+    const crowded = publication.taskStatus(heldTasks({ active: many, answered: [closed({ id: "gone" })] }), "answered");
+    const openShown = crowded.list.sections.open;
+    assert.ok(openShown.rows.length > 40 && openShown.rows.length + openShown.hidden === 200, "no task is lost without the count that says so");
+    assert.deepEqual([crowded.list.sections.answered.rows.length, crowded.list.sections.answered.hidden], [0, 1]);
+    assert.ok(Buffer.byteLength(JSON.stringify(crowded.list)) < 33 * 1024);
+    assert.equal(crowded.counts.open, 200, "the badge counts the tasks the rows leave out");
+    const shared = publication.taskStatus(heldTasks({ active: many.slice(0, 40), answered: many.map(row => closed({ id: "a-" + row.id })), snoozed: [task({ id: "later", state: "snoozed", until: given.at })] }), "snoozed");
+    assert.deepEqual([shared.list.sections.snoozed.rows.length, shared.list.sections.answered.hidden > 0], [1, true], "the section on show has the room next");
+
+    // What the quota and shutdown cases publish.
+    const accepted = publication.taskStatus(j.h.root.ownerTasks, "open").list;
     function doneChecks(judge) {
         assert.throws(() => judge.ownerAskAnswer({ v: 1, requestId: "done", kind: "accepted", state: "closed", cause: "" }, "done"));
     }
@@ -326,17 +622,13 @@ function client(extra = {}) {
     fs.writeFileSync(path.join(mutationRoot, "JarvisProtocol.js"), source.replace(needle, 'false && ' + needle));
     assert.throws(() => doneChecks(load(path.join(mutationRoot, "JarvisProtocol.js"))), assert.AssertionError,
         "control: dropping the Done/checking invariant must fail this assertion");
-    await c.owner.close();
-    assert.equal(c.time.timers.size, 0);
+    await j.c.owner.close();
+    assert.equal(j.c.time.timers.size, 0);
 
-    const backlog = client();
-    await backlog.owner.setHome(home("large-backlog", 70));
-    assert.equal(backlog.current().activeCount, 70, "a legitimate backlog above64 is still browsable");
-    assert.equal(backlog.current().active.length, 3);
-    await backlog.owner.page("active", backlog.current().activeNextCursor, backlog.current().revision);
-    assert.equal(backlog.current().active[0].id, "ask-3");
-    assert.equal(backlog.current().activeCount, 70);
-    await backlog.owner.close();
+    const backlog = joined();
+    await backlog.c.owner.setHome(home("large-backlog", 70));
+    assert.deepEqual([backlog.counts().open, backlog.ids("open").length + backlog.list().sections.open.hidden], [70, 70], "more tasks than one page hold one list");
+    await backlog.c.owner.close();
 
     // The console's open state sets the period of the one periodic read.
     const cadenceHome = home("cadence", 3), cadence = client();
@@ -353,11 +645,15 @@ function client(extra = {}) {
     cadence.time.fire();
     cadence.owner.setConsole(true);
     assert.equal((await scheduled).ms, 60000, "a read in flight schedules its successor at the period set meanwhile");
-    const listCalls = () => fs.readFileSync(path.join(cadenceHome, ".owner-asks-fixture-calls.jsonl"), "utf8").trim().split("\n")
-        .map(JSON.parse).filter(call => call.argv[1] === "list").length;
-    const listed = listCalls();
+    const calls = listCalls(cadenceHome).length;
     await cadence.owner.refresh();
-    assert.ok(listCalls() > listed, "Refresh reads at once while a periodic read is pending");
+    assert.ok(listCalls(cadenceHome).length > calls, "Retry reads at once while a periodic read is pending");
+    // A section waits for the read that runs, never stops it, and is read after it.
+    const running = cadence.owner.refresh(false), told2 = cadence.snapshots.length;
+    cadence.owner.setSection("snoozed");
+    await running;
+    await cadence.time.scheduled();
+    assert.deepEqual(cadence.snapshots.slice(told2).map(s => [s.kind, plain(s.views)]), [["ready", ["active"]], ["ready", ["active", "snoozed"]]]);
     assert.equal(cadence.time.pending(), 60000);
     await cadence.owner.close();
     assert.equal(cadence.time.timers.size, 0);
@@ -366,12 +662,12 @@ function client(extra = {}) {
     const redactionWarning = 'jarvis-session: owner-asks-failure={"detail":"unavailable","key":["owner-asks-presentation-threads","diagnostic-redaction-unavailable"]}';
     const askFailure = 'jarvis-session: owner-asks-failure={"detail":"The mailbox read timed out.","key":["mailbox/lane-mail","timeout","None"]}';
     const lockFailure = 'jarvis-session: owner-asks-failure={"detail":"The mailbox lock could not be acquired.","key":["mailbox/lane-mail","refusal","lock-failed"]}';
-    const firstReadCause = "Your asks could not be read. Press Refresh to try again.";
+    const failedRead = s => assert.deepEqual([s.kind, s.reason], ["unavailable", "failed"]);
     const recovering = client(), recoveringHome = home("recovering-list", 3);
     failList(recoveringHome, 1, '{"v":1,"kind":"unavailable","cause":"The mailbox read timed out."}\n',
         ["Unrelated child stderr", threadWarning, askFailure, "More unrelated child stderr", ""].join("\n"));
     await recovering.owner.setHome(recoveringHome);
-    assert.deepEqual(recovering.current(), { kind: "unavailable", cause: firstReadCause });
+    failedRead(recovering.current());
     const firstReadLog = "jarvis: owner-asks=list cause=exit-1 stderr=" + askFailure;
     assert.deepEqual(recovering.logs, [firstReadLog], "log the package diagnostic alone beside the failed list exit");
     assert.equal(recovering.time.pending(), 300000, "a startup failure while closed keeps the ordinary closed-console period");
@@ -383,7 +679,6 @@ function client(extra = {}) {
     recovering.time.fire();
     assert.equal((await scheduled).ms, 60000, "a successful first retry cancels the unused retry");
     assert.equal(recovering.current().kind, "ready");
-    assert.equal(recovering.current().activeCount, 3);
     failList(recoveringHome, 1, "", "");
     scheduled = recovering.time.scheduled();
     recovering.time.fire();
@@ -396,7 +691,7 @@ function client(extra = {}) {
     failList(exhaustedHome, 0, 'kendex-owner-asks-v1\n{"cause":"The request reached its deadline during the mailbox read."}\n', "");
     exhausted.owner.setConsole(true);
     await exhausted.owner.setHome(exhaustedHome);
-    assert.deepEqual(exhausted.current(), { kind: "unavailable", cause: firstReadCause });
+    failedRead(exhausted.current());
     assert.equal(exhausted.time.pending(), retryDelay);
     exhausted.owner.setConsole(false);
     assert.equal(exhausted.time.pending(), 300000, "the fast delay applies while the console is open");
@@ -467,7 +762,7 @@ function client(extra = {}) {
         h.root.shell.settings.home = uncertainHome;
         h.root.selectedHome = uncertainHome;
         function connect() {
-            return client({ publish: snapshot => h.root.publishOwnerAsks({ type: "owner-asks", snapshot }), answer: result => h.answer(result),
+            return client({ publish: h.hear, publishPage: h.page, answer: h.answer,
                 run(file, argv, options) {
                     if (argv[5] === "list" || mode !== "receipt-timeout") return Child.run(file, argv, options);
                     let deadline;
@@ -498,14 +793,16 @@ function client(extra = {}) {
             if (action === "later") request.until = new Date(Date.now() + 172800000).toISOString();
             else request.text = "Changed caller object.";
             await h.work.at(-1);
-            assert.equal(control("--state", uncertainHome).rows.find(row => row.id === request.id).revision, "2", "fixture really acted");
+            assert.equal(control("--state", uncertainHome).revision, 2, "fixture really acted");
             assert.equal(h.status.values.ownerAskAnswer.kind, "unknown", mode);
             assert.deepEqual(plain(h.status.values.ownerAskAnswer.request), original, "the caller cannot mutate canonical recovery");
             assert.equal(h.admit(request), "refused: owner-ask=unconfirmed");
             assert.equal(h.admit({ ...original, requestId: "new-identity", expectedRevision: "2" }), "refused: owner-ask=unconfirmed");
             control("--mode", uncertainHome, "unavailable");
             await uncertain.owner.refresh();
-            assert.equal(h.status.values.ownerAsks.kind, "unavailable");
+            assert.equal(h.status.values.ownerAsks.trouble.kind, "failed");
+            const shown = () => [h.status.values.ownerAsks.sections.open.rows.length, h.status.values.ownerAskCounts.open], listed = shown();
+            assert.ok(listed[0] > 1);
             // Recreate the actual backend owner while the existing Service and
             // core status survive. The public package keeps its receipt on disk.
             await uncertain.owner.close();
@@ -522,7 +819,7 @@ function client(extra = {}) {
             await uncertain.owner.setHome(uncertainHome);
             h.root.lifetime = { kind: "ready" };
             h.root.cause = "";
-            assert.equal(h.status.values.ownerAsks.kind, "unavailable");
+            assert.deepEqual([h.status.values.ownerAsks.trouble.kind, shown()], ["failed", listed], "a restart keeps the last list and its count under the callout");
             control("--mode", uncertainHome, "ready");
             assert.equal(h.admit(original), "ok");
             assert.equal(h.sent.at(-1).operation.kind, "retry-pending");
@@ -530,7 +827,7 @@ function client(extra = {}) {
             assert.equal(h.status.values.ownerAskAnswer.kind, "answered");
             assert.equal(h.status.values.ownerAskAnswer.result.kind, "accepted", "the restarted child reaches the package idempotency lookup");
             const state = control("--state", uncertainHome);
-            assert.equal(state.rows.find(row => row.id === original.id).revision, "2", "retry does not apply the action twice");
+            assert.equal(state.revision, 2, "retry does not apply the action twice");
             assert.deepEqual(Object.keys(state.receipts), [original.requestId]);
             const actions = fs.readFileSync(path.join(uncertainHome, ".owner-asks-fixture-calls.jsonl"), "utf8").trim().split("\n")
                 .map(JSON.parse).filter(call => call.argv[1] !== "list");
@@ -549,6 +846,7 @@ function client(extra = {}) {
                 h.root.shell.settings.home = other;
                 h.root.selectedHome = other;
                 h.homeChanged();
+                assert.deepEqual(shown(), [0, 0], "another home shows no task of the last one");
                 assert.equal(h.status.values.ownerAskAnswer, null, "Home change releases recovery ownership");
                 h.answer({ v: 1, requestId: next.requestId, kind: "accepted", state: "open", cause: "" });
                 assert.equal(h.status.values.ownerAskAnswer, null, "an old receipt cannot populate an empty Home owner");
@@ -563,7 +861,7 @@ function client(extra = {}) {
     for (const mode of ["receipt-malformed", "receipt-timeout"])
         for (const action of ["reply", "done", "later"]) await uncertainContract(serviceSource, mode, action);
     const serviceControl = path.join(mutationRoot, "Service.qml");
-    const clearNeedle = 'const asks = StatusPublication.write(shell.status, "ownerAsks", { kind: "reading" });';
+    const clearNeedle = 'if (!publishMainReach(shell.settings.home, null)) return;';
     assert.equal(serviceSource.split(clearNeedle).length - 1, 1);
     fs.writeFileSync(serviceControl, serviceSource.replace(clearNeedle,
         'setOwnerAskOperation(null);\n        ' + clearNeedle));
@@ -577,15 +875,7 @@ function client(extra = {}) {
     for (let gen = 0; gen < 64; gen++) fullConversation = Conversation.update(fullConversation,
         { gen, role: "assistant", text: "語".repeat(4000), stage: "final", at: gen, session: "one" });
     assert.ok(Buffer.byteLength(JSON.stringify(fullConversation)) > 23000);
-    const bulky = JSON.parse(JSON.stringify(accepted));
-    bulky.active = []; bulky.snoozed = [];
-    for (const view of ["active", "snoozed"]) {
-        for (let index = 0; index < 16; index++) bulky[view].push({ ...accepted.active[0], id: view + index,
-            what: "W".repeat(200), state: view === "active" ? "open" : "snoozed",
-            snoozedUntil: view === "active" ? null : new Date(Date.now() + 86400000).toISOString() });
-        bulky[view + "Count"] = 16; bulky[view + "Cursor"] = null; bulky[view + "NextCursor"] = null;
-    }
-    Protocol.ownerAsksSnapshot(bulky);
+    const bulky = plain(publication.taskStatus(heldTasks({ active: many }), "open").list);
     function quotaContract(policy) {
         const status = statusWith();
         assert.equal(policy.write(status, "ownerAsks", bulky), "ok");
@@ -606,9 +896,9 @@ function client(extra = {}) {
         assert.equal(status.values.ownerAsks, null, "incoming pages also yield to retained conversation");
     }
     quotaContract(publication);
-    const quotaSource = fs.readFileSync(publicationFile, "utf8"), quotaNeedle = 'var OPTIONAL = ["ownerAsksAnswered", "ownerAsks"];';
+    const quotaSource = fs.readFileSync(publicationFile, "utf8"), quotaNeedle = 'var OPTIONAL = ["ownerAsks"];';
     assert.equal(quotaSource.split(quotaNeedle).length, 2);
-    fs.writeFileSync(path.join(mutationRoot, "StatusPublication.js"), quotaSource.replace(quotaNeedle, 'var OPTIONAL = ["ownerAsksAnswered"];'));
+    fs.writeFileSync(path.join(mutationRoot, "StatusPublication.js"), quotaSource.replace(quotaNeedle, 'var OPTIONAL = [];'));
     assert.throws(() => quotaContract(load(path.join(mutationRoot, "StatusPublication.js"))), assert.AssertionError,
         "control: retaining asks over conversation growth must fail");
 
@@ -689,103 +979,19 @@ function client(extra = {}) {
     assert.throws(() => receiptQuotaContract(load(path.join(mutationRoot, "StatusPublication.js")), "accepted", "first-pending"), assert.AssertionError,
         "control: reporting an optional page clear as a retained receipt must fail");
 
-    // The console's answered questions: Service records each Reply the
-    // package accepted, with the question and asker from the page it was
-    // sent from, in shell memory under its home.
-    const asked = { ...accepted.active[0], id: retainedRequest.id, what: "Q".repeat(250) + "\nSecond line",
-        askedBy: { id: "overseer", name: "VGS overseer" } };
-    const askPage = { ...accepted, active: [asked], snoozed: [], activeCount: 1, snoozedCount: 0,
-        activeCursor: null, activeNextCursor: null, snoozedCursor: null, snoozedNextCursor: null };
-    Protocol.ownerAsksSnapshot(askPage);
-    const answeredRows = h => h.status.values.ownerAsksAnswered === undefined ? [] : plain(h.status.values.ownerAsksAnswered.rows);
-    const answeredLogs = h => h.warnings.filter(line => line.startsWith("jarvis: owner-asks answered="));
-    const priorRow = { requestId: "prior", id: "older-ask", what: "Earlier question?", askedBy: "Jarvis",
-        askedAt: asked.askedAt, repliedAt: 1, text: "Earlier reply." };
-    function sendReply(h, requestId, text = "One reply.") {
-        assert.equal(h.admit({ ...retainedRequest, requestId, text }), "ok");
-        assert.equal(h.answer({ ...receipt("accepted"), requestId }), true);
-    }
-    function answeredContract(source) {
-        const h = service(source, { ownerAsks: askPage });
-        const before = Date.now();
-        sendReply(h, "answered-1", "🦉".repeat(600));
-        const [row] = answeredRows(h);
-        assert.ok(row.repliedAt >= before && row.repliedAt <= Date.now());
-        assert.deepEqual({ ...row, repliedAt: 0 }, { requestId: "answered-1", id: retainedRequest.id, what: "Q".repeat(200),
-            askedBy: "VGS overseer", askedAt: asked.askedAt, repliedAt: 0, text: "🦉".repeat(500) },
-            "the question's first line and the reply, each cut whole characters short");
-        assert.equal(h.status.values.ownerAsksAnswered.home, "");
-        sendReply(h, "answered-1", "🦉".repeat(600));
-        assert.deepEqual(answeredRows(h).map(held => held.requestId), ["answered-1"], "a replayed receipt records once");
-    }
-    answeredContract(serviceSource);
-    for (const [action, kind] of [["reply", "refused"], ["reply", "not-sent"], ["reply", "unknown"], ["done", "accepted"], ["later", "accepted"]]) {
-        const h = service(serviceSource, { ownerAsks: askPage });
-        const request = { ...retainedRequest, requestId: action + "-" + kind, action, text: action === "reply" ? "One reply." : "",
-            until: action === "later" ? new Date(Date.now() + 86400000).toISOString() : null };
-        assert.equal(h.admit(request), "ok");
-        h.answer({ ...receipt(kind), requestId: request.requestId,
-            state: kind !== "accepted" ? null : action === "done" ? "checking" : action === "later" ? "snoozed" : "open" });
-        assert.equal(h.status.values.ownerAsksAnswered, undefined, action + "/" + kind + " records nothing");
-    }
-    for (const [name, page] of [["off the page", { ...askPage, active: [{ ...asked, id: "another-ask" }] }],
-        ["page reading", { kind: "reading" }], ["page released", null]]) {
-        const h = service(serviceSource, { ownerAsks: page });
-        sendReply(h, "unread-row");
-        assert.equal(h.status.values.ownerAskAnswer.kind, "answered", name);
-        assert.equal(h.status.values.ownerAsksAnswered, undefined, name);
-        assert.deepEqual(answeredLogs(h), ["jarvis: owner-asks answered=unrecorded cause=row-unread"], name);
-    }
-    const many = service(serviceSource, { ownerAsks: askPage });
-    for (let index = 1; index <= 21; index++) sendReply(many, "reply-" + index);
-    const newest = Array.from({ length: 20 }, (_, index) => "reply-" + (21 - index));
-    assert.deepEqual(answeredRows(many).map(row => row.requestId), newest, "the newest 20 replies stay");
-    many.root.start();
-    assert.deepEqual(answeredRows(many).map(row => row.requestId), newest, "a daemon restart keeps the record");
-    const moved = service(serviceSource, { ownerAsks: askPage, ownerAsksAnswered: { home: "/elsewhere", rows: [priorRow] } });
-    sendReply(moved, "after-move");
-    assert.deepEqual([moved.status.values.ownerAsksAnswered.home, answeredRows(moved).map(row => row.requestId)], ["", ["after-move"]],
-        "a write under another home starts fresh");
-    // Near the core's cap: the answered operation fits, the longer record
-    // does not, and the ask page keeps its place.
-    const crowded = service(serviceSource, { ownerAsks: askPage, ownerAsksAnswered: { home: "", rows: [priorRow] } });
-    const crowdedReceipt = { ...receipt("accepted"), requestId: "crowded" };
-    assert.equal(crowded.admit({ ...retainedRequest, requestId: "crowded" }), "ok");
-    const pending = plain(crowded.status.values.ownerAskAnswer);
-    assert.equal(crowded.status.set("ownerAskAnswer", { ...pending, kind: "answered", result: crowdedReceipt }), "ok");
-    fillStatus(crowded.status, (status, key, value) => status.set(key, value));
-    assert.equal(crowded.status.set("ownerAskAnswer", pending), "ok");
-    assert.equal(crowded.answer(crowdedReceipt), true);
-    assert.equal(crowded.status.values.ownerAskAnswer.kind, "answered");
-    assert.deepEqual(answeredRows(crowded), [priorRow], "a refused write keeps the previous list");
-    assert.deepEqual(plain(crowded.status.values.ownerAsks), plain(askPage), "the record never releases the ask page");
-    assert.deepEqual(answeredLogs(crowded), ["jarvis: owner-asks answered=refused"]);
-    // The record holds at most 8 KiB of the shared quota, counted in UTF-8
-    // as the core counts it, whatever the script: the oldest rows give way.
-    const recordBytes = h => Buffer.byteLength(JSON.stringify(h.status.values.ownerAsksAnswered));
-    const wideAsked = { ...asked, what: "語".repeat(250) };
-    const widePage = { ...askPage, active: [wideAsked] };
-    Protocol.ownerAsksSnapshot(widePage);
-    const heavy = service(serviceSource, { ownerAsks: widePage });
-    for (let index = 1; index <= 20; index++) sendReply(heavy, "heavy-" + index, "🦉".repeat(500));
-    const heavyRows = answeredRows(heavy);
-    assert.ok(heavyRows.length > 1 && heavyRows.length < 20, "the fixture reaches the byte bound before the row bound");
-    assert.deepEqual(heavyRows.map(row => row.requestId), Array.from({ length: heavyRows.length }, (_, index) => "heavy-" + (20 - index)),
-        "the newest rows stay");
-    assert.ok(recordBytes(heavy) <= 8192, "the record stays within 8 KiB");
-    assert.ok(8192 - recordBytes(heavy) <= Buffer.byteLength(JSON.stringify(heavyRows[0])), "only the rows past 8 KiB go");
-    // Near the quota, a full conversation or a full ask page takes the
-    // record's room: the record is released first, and both stay.
-    const heavyRecord = plain(heavy.status.values.ownerAsksAnswered);
-    for (const [key, grown, small] of [["conversation", fullConversation, Conversation.start()], ["ownerAsks", bulky, { kind: "reading" }]]) {
-        const status = statusWith({ ownerAsks: bulky, conversation: fullConversation, ownerAsksAnswered: null });
-        fillStatus(status, (held, name, value) => held.set(name, value));
-        assert.equal(status.set(key, small), "ok");
-        assert.equal(status.set("ownerAsksAnswered", heavyRecord), "ok");
-        assert.equal(core.statusWrite(manifest, status.values, key, grown).ok, false, key + " needs the record's room");
-        assert.equal(publication.write(status, key, grown), "ok", key);
-        assert.deepEqual([plain(status.values.conversation), plain(status.values.ownerAsks), status.values.ownerAsksAnswered],
-            [plain(fullConversation), plain(bulky), null], key + ": the record yields before the page");
+    // The rows gave way to another reading. The service still holds the
+    // tasks, so the badge keeps its count and the next read, changed or
+    // not, publishes the rows again.
+    {
+        const h = service();
+        const deliver = () => { h.page({ view: "active", first: true, rows: many.slice(0, 32) }); return h.hear(readyRead); };
+        assert.equal(deliver(), true);
+        fillStatus(h.status);
+        assert.equal(h.status.values.ownerAsks, null);
+        assert.equal(h.status.values.ownerAskCounts.open, 32);
+        assert.equal(publication.write(h.status, "memoryInbox", []), "ok");
+        assert.equal(deliver(), true);
+        assert.equal(h.status.values.ownerAsks.sections.open.rows.length, 32);
     }
 
     const identities = service(serviceSource, { ownerAskAnswer: operation("unknown") });
@@ -830,19 +1036,22 @@ function client(extra = {}) {
                 until: kind === "past-later" ? new Date(Date.now() - 1000).toISOString() : null };
             await canonical.owner.act(request);
             assert.equal(canonical.answers.at(-1).kind, "refused", "the public package judges " + kind);
+            assert.deepEqual(canonical.logs, ["jarvis: owner-asks=" + request.action + " refused=" + JSON.stringify(canonical.answers.at(-1).cause)], "its own words go to the log");
             assert.equal(control("--state", target).revision, 1, "refusal has no effect");
             const calls = fs.readFileSync(path.join(target, ".owner-asks-fixture-calls.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
             assert.equal(calls.filter(call => call.argv[1] !== "list").length, 1, "backend page state does not replace the package judge");
         } finally { await canonical.owner.close(); }
     }
 
-    // Execute the shipped Service callback: a dead daemon must not leave
-    // ready rows/counts that still invite a reply against its old source.
+    // Execute the shipped Service callback: a dead daemon's last list stays
+    // only under the notice that no one reads it now.
     function serviceEndContract(source) {
-        const h = service(source, { ownerAsks: accepted });
+        const h = service(source);
+        h.page({ view: "active", first: true, rows: [heldRow] });
+        h.hear(readyRead);
         h.root.ended({ status: 0, code: 78 });
-        assert.equal(h.status.values.ownerAsks.kind, "unavailable");
-        assert.equal(Object.hasOwn(h.status.values.ownerAsks, "activeCount"), false, "a dead source publishes no canonical count");
+        assert.equal(h.status.values.ownerAsks.trouble?.kind, "stopped");
+        assert.equal(h.status.values.ownerAsks.sections.open.rows.length, 1);
     }
     serviceEndContract(serviceSource);
 
@@ -876,9 +1085,9 @@ function client(extra = {}) {
         assert.deepEqual([restarted, early.root.startRefusal, early.root.lifetime.kind], [1, null, "retry"], "a setting changed before the child ends starts once");
     }
     startRefusalContract(serviceSource);
-    const endNeedle = 'if (!publishOwnerAsks({ type: "owner-asks", snapshot: { kind: "unavailable",';
+    const endNeedle = 'if (!publishOwnerAsks({ type: "owner-asks", snapshot: { kind: "unavailable", reason: "stopped",';
     assert.equal(serviceSource.split(endNeedle).length, 2);
-    assert.throws(() => serviceEndContract(serviceSource.replace(endNeedle, 'if (false && !publishOwnerAsks({ type: "owner-asks", snapshot: { kind: "unavailable",')),
+    assert.throws(() => serviceEndContract(serviceSource.replace(endNeedle, 'if (false && !publishOwnerAsks({ type: "owner-asks", snapshot: { kind: "unavailable", reason: "stopped",')),
         assert.AssertionError, "control: retaining ended daemon asks must fail");
 
     // A held real-owner child callback from the old home cannot publish
@@ -891,11 +1100,27 @@ function client(extra = {}) {
     const page = { v: 1, homeId: "late", revision: "late", observedAt: new Date().toISOString(), activeCount: 0, snoozedCount: 0, rows: [], nextCursor: null, complete: true };
     held[0].resolve({ kind: "exited", code: 0, stdout: JSON.stringify(page), stderr: "" });
     await first;
-    assert.equal(stale.snapshots.some(snapshot => snapshot.homeId === "late"), false);
+    assert.deepEqual([stale.pages, stale.snapshots.map(snapshot => snapshot.kind)], [[], ["reading", "cleared", "reading"]]);
     const closing = stale.owner.close();
     assert.equal(held[1].options.signal.aborted, true);
     held[1].resolve({ kind: "stopped", reason: "cancelled", stdout: "", stderr: "" });
     await second; await closing;
     assert.equal(stale.time.timers.size, 0);
+    // One name for the list in every text the owner reads: "Owner Tasks".
+    // The older names are gone from the plugin, and the files that draw the
+    // list or speak of it say no "asks" either, a word the wire alone keeps.
+    const plugin = path.join(tree, "shell/plugins/vgs.jarvis");
+    const said = (file, text) => file.endsWith(".json") ? text.match(/"(?:[^"\\]|\\.)*"/g)
+        : text.split("\n").filter(line => !/^\s*\/\//.test(line)).join("\n").match(/"(?:[^"\\\n]|\\.)*"/g) ?? [];
+    const oldNames = (file, text, own) => said(file, text).filter(words => /\bNeeds you\b|\bneed you\b|\bDecisions\b|\bowner asks?\b/i.test(words) && !/^"Jarvis needs you to repeat that/.test(words)
+        || own && / /.test(words) && !/^"(refused|jarvis|jarvis-session): /.test(words) && /\basks?\b(?! again)/i.test(words));
+    const listFiles = ["Console.qml", "OwnerTasks.qml", "TaskReply.qml", "ConsoleHistory.qml", "Widget.qml", "StatusPublication.js", "backend/OwnerAsks.js"];
+    const files = ["", "backend"].flatMap(folder => fs.readdirSync(path.join(plugin, folder)).filter(name => /\.(qml|js|json|md)$/.test(name)).map(name => path.join(folder, name)));
+    assert.ok(listFiles.every(file => files.includes(file)), "every file of the list is read");
+    for (const file of files)
+        assert.deepEqual(oldNames(file, fs.readFileSync(path.join(plugin, file), "utf8"), listFiles.includes(file)), [], file);
+    for (const [file, text] of [["Console.qml", 'label: "Needs you"'], ["Widget.qml", '+ " asks need you"'], ["OwnerTasks.qml", 'text: "Your asks are unavailable"']])
+        assert.equal(oldNames(file, text, true).length, 1, "control: an older name is found: " + text);
+    assert.equal(manifest.status.ownerAsks.label, "Owner Tasks");
     console.log("test-jarvis-owner-asks: ok");
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => fs.rmSync(root, { recursive: true, force: true }));

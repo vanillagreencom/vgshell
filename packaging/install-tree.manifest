@@ -289,7 +289,6 @@ f share/vgshell/shell/Ui/layout/ScrollArea.qml
 f share/vgshell/shell/Ui/layout/ScrollBar.qml
 f share/vgshell/shell/Ui/layout/Section.qml
 f share/vgshell/shell/Ui/layout/SectionHeader.qml
-f share/vgshell/shell/Ui/layout/SidePanel.qml
 f share/vgshell/shell/Ui/layout/SlimScrollBar.qml
 f share/vgshell/shell/Ui/layout/SurfaceHeight.qml
 f share/vgshell/shell/Ui/layout/TabPages.qml
@@ -466,6 +465,7 @@ f share/vgshell/shell/plugins/vgs.jarvis/Bubble.qml
 f share/vgshell/shell/plugins/vgs.jarvis/CloneRuntime.qml
 f share/vgshell/shell/plugins/vgs.jarvis/Composer.js
 f share/vgshell/shell/plugins/vgs.jarvis/Console.qml
+f share/vgshell/shell/plugins/vgs.jarvis/ConsoleHistory.qml
 f share/vgshell/shell/plugins/vgs.jarvis/Conversation.js
 f share/vgshell/shell/plugins/vgs.jarvis/FleetRuntime.qml
 f share/vgshell/shell/plugins/vgs.jarvis/History.js
@@ -475,6 +475,7 @@ f share/vgshell/shell/plugins/vgs.jarvis/KeyEditor.qml
 f share/vgshell/shell/plugins/vgs.jarvis/Keys.qml
 f share/vgshell/shell/plugins/vgs.jarvis/LocalRuntime.qml
 f share/vgshell/shell/plugins/vgs.jarvis/LocalTier.qml
+f share/vgshell/shell/plugins/vgs.jarvis/OwnerTasks.qml
 f share/vgshell/shell/plugins/vgs.jarvis/ParticleOrb.qml
 f share/vgshell/shell/plugins/vgs.jarvis/ReplyCard.qml
 f share/vgshell/shell/plugins/vgs.jarvis/Service.qml
@@ -482,6 +483,7 @@ f share/vgshell/shell/plugins/vgs.jarvis/Session.js
 f share/vgshell/shell/plugins/vgs.jarvis/SessionStart.qml
 f share/vgshell/shell/plugins/vgs.jarvis/SetupGate.js
 f share/vgshell/shell/plugins/vgs.jarvis/StatusPublication.js
+f share/vgshell/shell/plugins/vgs.jarvis/TaskReply.qml
 f share/vgshell/shell/plugins/vgs.jarvis/Widget.qml
 f share/vgshell/shell/plugins/vgs.jarvis/WidgetView.js
 f share/vgshell/shell/plugins/vgs.jarvis/Words.qml
