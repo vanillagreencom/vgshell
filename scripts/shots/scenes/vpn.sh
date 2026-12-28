@@ -2,6 +2,10 @@
 
 scene_vpn_ships() { ships_plugin vgs.system vgs.vpn; }
 
+# A before archive can predate the NordVPN stand-in. Exclude the host
+# command on either side, while the current world still supplies its shim.
+scene_vpn_prelaunch() { shell_hidden_commands+=(nordvpn); }
+
 # An unfiltered checkout capture includes VPN where both plugins ship.
 scene_vpn_fence() {
   if [[ " ${scenes[*]} " == *" vpn "* ]] ||
@@ -123,9 +127,17 @@ scene_vpn() { # MODE
   vpn_shot_expand panel "" "Office VPN" "$vpn_shot_office" true
   expect_poll "the flyout's Office VPN switch says why it cannot connect" true vpn_shot_blocked panel "$vpn_shot_office"
   park_pointer
-  take "vpn-$1-dropdown-plugin"
+  # The click can leave the row hovered while the flyout fits its expanded
+  # contents. Wait for the pointer leave before checking the scroll bar and
+  # focus ring. The last read observes chrome without clearing focus again.
+  shots_baseline_safety expect_poll "the pointer leaves Office VPN" false control_hovered panel vgs.vpn "$disclosure_row" "Office VPN"
+  shots_baseline_safety expect_poll "the expanded VPN flyout draws at its current size" drawn ipc smoke windowDrawn panel vgs.vpn
+  shots_baseline_safety expect_poll "the VPN flyout clears its chrome" clean shot_chrome_clear
+  shots_baseline_safety expect_poll "the VPN flyout stays clear" clean shot_chrome_read
+  SHOT_CHROME_READER=shot_chrome_read SHOT_CHROME_REQUIRE=clean take_raw "vpn-$1-dropdown-plugin"
   expect "the VPN flyout hides" ok ipc shell hide panel vgs.vpn
 
+  vpn_shot_portal "$1" || return
   devices_vpn_kill_tree remove
   device_reply nmcli 0 "" -t -f NAME,UUID,TYPE,STATE connection show
   expect "VPN reads no profile" ok ipc vgs.vpn invoke refresh ""
@@ -530,6 +542,119 @@ vpn_kill_top() { # NAME MODE [NOTICE]
   expect "the VPN flyout hides after the problem shot" ok ipc shell hide panel vgs.vpn
 }
 
+vpn_shot_portal_event() { python3 "$repo/scripts/smoke/fixtures/devices/network.py" "unix:path=$rt_dir/system-bus" "$1"; }
+
+vpn_shot_portal_wifi() { # up|down
+  python3 - "unix:path=$rt_dir/system-bus" "$1" <<'PYVPNLINK'
+import sys
+
+import dbus
+
+manager = "/org/freedesktop/NetworkManager"
+device = manager + "/Devices/wlan0"
+name = "vpn_shot_portal"
+nm = "org.freedesktop.NetworkManager"
+bus = dbus.bus.BusConnection(sys.argv[1])
+root = dbus.Interface(bus.get_object(nm, "/org/freedesktop"), "org.freedesktop.DBus.Mock")
+if sys.argv[2] == "up":
+    profile = root.AddWiFiConnection(device, name, "VGS Smoke Wi-Fi", "wpa-psk")
+    root.AddActiveConnection([device], profile, manager + "/AccessPoint/ap0", name, dbus.UInt32(2))
+else:
+    root.RemoveActiveConnection(device, manager + "/ActiveConnection/" + name)
+    profile = bus.get_object(nm, manager + "/Settings/" + name)
+    dbus.Interface(profile, nm + ".Settings.Connection").Delete()
+print("ok")
+PYVPNLINK
+}
+
+vpn_shot_portal_list() { # WIFI_STATE
+  local details
+  details="$(awk -v uuid="$vpn_shot_home" 'BEGIN { RS = "" } index($0, "connection.uuid:" uuid "\n") == 1' "$repo/scripts/fixtures/vpn/details.txt")" || return 1
+  [[ -n $details ]] || { fail "the paused VPN shot's Home tunnel details are unreadable"; return 1; }
+  device_reply nmcli 0 "Home tunnel:$vpn_shot_home:wireguard:"$'\n'"VGS Smoke Wi-Fi:$vpn_shot_wifi:802-11-wireless:$1" \
+    -t -f NAME,UUID,TYPE,STATE connection show
+  device_reply nmcli 0 "$details" -t -f connection.uuid,vpn.service-type,vpn.data,wireguard.peers connection show uuid "$vpn_shot_home"
+}
+
+# Use the same System pane and framing for the state before and after.
+# The older pane reads a planted managed pause, while the current pane's
+# NordVPN pause goes through its command runner and two connectivity reads.
+vpn_shot_portal() { # MODE
+  tree_has shell/plugins/vgs.vpn/VpnLogic.js 'function pausedProfile(' || return 0
+  local name="vpn-$1-pane-paused" provider=managed box origin crop
+  local check=(--wait 10 networking connectivity check)
+  vpn_shot_portal_list "" || return 1
+  expect "VPN reads one profile for its paused shot" ok ipc vgs.vpn invoke refresh ""
+  expect_poll "the paused shot lists only Home tunnel" 1 vpn_shot_status count
+  devices_vpn_kill_tree ready
+  tree_rescan "the kill switch step is set up for the paused shot"
+  if tree_has shell/plugins/vgs.vpn/manifest.json '"nordvpn"'; then
+    provider=nord
+    [[ $(command_placement nordvpn "$shim/nordvpn") == first ]] || {
+      fail "the paused shot's shell does not resolve the NordVPN stand-in"
+      return 1
+    }
+    vpn_kill_plant "" off 0 "state=off reason=disarmed blocked=0 tunnel= profile= peers=" off
+    device_reply nordvpn 0 'NordVPN Version 6.1.1 (outdated)' --version
+    device_reply nordvpn 0 'Status: Connected' status
+    device_reply nordvpn 0 'Kill Switch: disabled' settings
+    vpn_shot_wait_reply nordvpn vpn-shot-pause 0 'Connection paused for 5m.' pause 5m
+    tree_rescan "VPN finds the NordVPN stand-in for the paused shot"
+    device_reply nmcli 0 limited "${check[@]}"
+    expect "the paused shot has no full connectivity before joining" ok vpn_shot_portal_event limited
+    vpn_shot_portal_list activated || return 1
+    expect "a new Wi-Fi connection starts the paused shot" ok vpn_shot_portal_wifi up
+    expect "VPN reads that Wi-Fi profile as active" ok ipc vgs.vpn invoke refresh ""
+    expect_poll "the app's five-minute pause was requested" waiting vpn_shot_portal_waiting
+    device_reply nmcli 0 portal "${check[@]}"
+    # The app's status change belongs to the end of the scene. Hold any
+    # background status read until the fixture's owner cancels the pause.
+    vpn_shot_wait_reply nordvpn vpn-shot-cancel 0 'Status: Disconnected' status
+    expect "the paused shot's sign-in network appears" ok vpn_shot_portal_event portal
+    : >"$devices_dir/vpn-shot-pause"
+    expect_poll "the app stays paused on a confirmed portal" '"paused"' vpn_shot_status portal
+  else
+    vpn_kill_plant "$vpn_shot_home" block "$((EPOCHSECONDS + 300))" \
+      "state=holding reason=portal-open blocked=0 tunnel=wg-home profile=$vpn_shot_home peers=203.0.113.10:51820" holding
+  fi
+
+  expect "VPN's pane summons for its paused shot" ok ipc shell summon window vgs.system '{"pane":"vgs.vpn"}'
+  expect_poll "VPN's pane is mounted for its paused shot" shown vpn_shot_shown
+  if [[ $provider == nord ]]; then
+    expect_poll "the paused line is drawn in the VPN section" true vpn_shot_read window Callout vpn-problem visible
+    [[ $(vpn_shot_status portal) == '"paused"' ]] || { fail "the app is no longer paused"; return 1; }
+  else
+    expect_poll "Home tunnel is drawn as paused in the VPN section" paused vpn_shot_row_key "$vpn_shot_home"
+    [[ $(vpn_shot_row_key "$vpn_shot_home") == paused ]] || { fail "Home tunnel is no longer paused"; return 1; }
+  fi
+  expect_poll "the paused shot has the Profiles heading" shown vpn_shot_top
+  expect "the VPN section scrolls to its first row" 0 ipc smoke setViewY window vgs.system Profiles 0
+  box="$(ipc smoke viewHolding window vgs.system Profiles)" || return 1
+  origin="$(surface_box "window:System Settings")" || return 1
+  crop="$(py_reply 'import json,sys; x,y,w,h=json.load(sys.stdin)["box"]; ox,oy,*_=json.loads(sys.argv[1]); print(json.dumps([ox+x,oy+y,w,h]))' "$origin" <<<"$box")" || return 1
+  record_item "$name" "$crop"
+  vpn_shot_record "$name" "$1"
+  take "$name"
+  if [[ $provider == nord ]]; then
+    [[ $(vpn_shot_status portal) == '"paused"' ]] || { fail "the app's pause ended during its shot"; return 1; }
+  fi
+  expect "the VPN System window closes after its paused shot" ok ipc shell hide window vgs.system
+
+  if [[ $provider == nord ]]; then
+    device_reply nordvpn 0 'Status: Disconnected' status
+    : >"$devices_dir/vpn-shot-cancel"
+    expect "the paused shot's owner cancels the pause" ok vpn_shot_portal_event full
+    expect_poll "the paused shot's app settles" '"idle"' vpn_shot_status portal
+    expect "the paused shot switches off connectivity checks" ok vpn_shot_portal_event checks-off
+    expect "the paused shot leaves the private Wi-Fi" ok vpn_shot_portal_wifi down
+    device_reply_clear nordvpn
+    rm -f -- "${devices_dir:?}"/vpn-shot-{pause,cancel}{,.waiting}
+  fi
+}
+
+vpn_shot_portal_waiting() { if [[ -f $devices_dir/vpn-shot-pause.waiting ]]; then echo waiting; else echo pending; fi; }
+vpn_shot_row_key() { vpn_shot_read window ProfileRow "vpn-profile:$1" view | py_reply 'import json,sys; print(json.load(sys.stdin)["key"])'; }
+
 vpn_shot_state() { ipc smoke statusValues vgs.vpn | py_reply 'import json,sys; v=json.load(sys.stdin).get("profiles") or {"rows": []}; s=next((r["state"] for r in v["rows"] if r["uuid"] == sys.argv[1]), None); print(json.dumps(None if s is None else s or "off"))' "$1"; }
 
 vpn_shot_in_flight() { ipc smoke statusValues vgs.vpn | py_reply 'import json,sys; print(json.dumps((json.load(sys.stdin).get("profiles") or {}).get("action")))'; }
@@ -696,8 +821,9 @@ vpn_shot_curl_called() { [[ -e $devices_dir/vpn-shot-curl ]] && echo called || e
 # vpn_shot_held_reply MARKER STATUS STDOUT ARGV...: device_reply whose
 # answer waits for STATE/MARKER (stand-in.py's "wait"), so the call stays
 # in flight until the scene writes the marker.
-vpn_shot_held_reply() {
-  python3 - "$devices_dir/replies/nmcli.json" "$@" <<'PY'
+vpn_shot_held_reply() { vpn_shot_wait_reply nmcli "$@"; }
+vpn_shot_wait_reply() { # COMMAND MARKER STATUS STDOUT ARGV...
+  python3 - "$devices_dir/replies/$1.json" "${@:2}" <<'PY'
 import json, os, sys
 path, marker, status, stdout, argv = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5:]
 rows = json.load(open(path)) if os.path.exists(path) else []

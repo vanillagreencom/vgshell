@@ -109,6 +109,14 @@ sudo vgs-kill-switch off
 
 </details>
 
+## Network sign-in with NordVPN
+
+If NordVPN is connected when you join Wi-Fi and the internet check fails, VGS can pause NordVPN once to check for a sign-in page. Use **Sign in** in Network when it appears.
+
+VGS asks NordVPN to reconnect early when internet access returns, when you leave the Wi-Fi or when the check after pausing finds no sign-in page. VGS makes this request only if it can still identify the pause it started. NordVPN's own five-minute timer triggers a separate reconnect attempt. The timer keeps running if VGS closes while the NordVPN service is running.
+
+If NordVPN's kill switch is on, VGS leaves it on and the VPN section explains why sign-in is blocked. The section also tells you when VGS cannot reconnect NordVPN.
+
 ## Reconnect
 
 Once the kill switch is set up, on or off, a WireGuard VPN you turned on in VGS reconnects by itself after it drops and after this computer wakes. NetworkManager does the reconnecting: turning a profile on in VGS sets it to connect automatically in NetworkManager, and turning it off in VGS clears that. NetworkManager tries four times, then again after a pause. While the VPN is down, the kill switch, if on, blocks traffic until it is back.

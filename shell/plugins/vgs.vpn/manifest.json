@@ -128,6 +128,12 @@
       "purpose": "Reads, connects and changes your saved VPN profiles"
     },
     {
+      "command": "nordvpn",
+      "optional": true,
+      "requestOnly": true,
+      "purpose": "Pauses the NordVPN app when you join a Wi-Fi network that needs sign-in"
+    },
+    {
       "command": "gum",
       "packages": {
         "pacman": "gum",

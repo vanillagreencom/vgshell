@@ -52,6 +52,7 @@ FocusScope {
     readonly property string held: notice === null ? "" : notice.uuid
     readonly property string paused: shell === null ? "" : Logic.pausedProfile(shell.status.values.killSwitchState)
     readonly property bool answering: profiles.state === "available"
+    readonly property string calloutProblem: !answering || localProblem === "" ? profiles.problem : localProblem
     readonly property bool listed: answering && profileRows.length > 0
     readonly property var pollChoices: [10, 30, 60]
     readonly property Item list: expanded ? paneList.item : flyoutList.item
@@ -363,10 +364,10 @@ FocusScope {
         Callout {
             objectName: "vpn-problem"
             width: parent.width
-            visible: text !== "" && !root.prompting && root.profiles.state !== "no-answer"
+            visible: text !== "" && !root.prompting
             tone: "danger"
             plain: true
-            text: root.localProblem !== "" ? root.localProblem : root.profiles.problem
+            text: root.calloutProblem
         }
         EmptyState {
             id: empty

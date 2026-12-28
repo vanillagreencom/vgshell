@@ -16,7 +16,7 @@ import "VpnLogic.js" as Logic
 // saves the active wired network's identity as a trusted entry. A password
 // connect is no IPC action: its masked prompt calls VpnLogic.submitConnect, which reaches
 // connectWithPassword here directly with the one-use stdin closure.
-// nmcli's output stays in this file: VpnLogic parses the fields a view
+// nmcli's output stays with its readers: VpnLogic parses the fields a view
 // shows and drops the rest, and a log line names the operation, its
 // completion and its exit code alone.
 Item {
@@ -33,6 +33,7 @@ Item {
         DBUS_SYSTEM_BUS_ADDRESS: Quickshell.env("DBUS_SYSTEM_BUS_ADDRESS") || null,
         DBUS_SESSION_BUS_ADDRESS: Quickshell.env("DBUS_SESSION_BUS_ADDRESS") || null, XDG_RUNTIME_DIR: Quickshell.env("XDG_RUNTIME_DIR") })
     readonly property bool profilesMissing: shell === null || shell.requirements.missing.indexOf("nmcli") !== -1
+    readonly property bool nordMissing: shell === null || shell.requirements.missing.indexOf("nordvpn") !== -1
     property var listing: Logic.emptyProfiles("reading")
     // Per uuid: { service, server } from the one detail read, or null
     // after a failed read with no previous metadata. An absent entry
@@ -103,6 +104,8 @@ Item {
     PortalSignIn {
         id: portalSignIn
         controller: root
+        onPortalChanged: Qt.callLater(root.publish)
+        onProblemChanged: Qt.callLater(root.publish)
     }
     // From a write's end until the next poll's status read ends: the grace
     // a sync takes to follow the write (VpnLogic.killSwitchState).
@@ -185,7 +188,9 @@ Item {
 
     function publish() {
         if (shell === null) return;
-        const writes = Logic.statusWrites(connection, profiles, killSwitch, killSetup);
+        const value = Object.assign({}, profiles, { portal: portalSignIn.portal,
+            problem: [profiles.state === "available" ? profiles.problem : "", portalSignIn.problem].filter(text => text !== "").join("\n") });
+        const writes = Logic.statusWrites(connection, value, killSwitch, killSetup);
         for (const write of writes) {
             const reply = shell.status.set(write[0], write[1]);
             if (!shell.status.isOk(reply)) console.warn("vpn: status " + write[0] + " " + reply);
@@ -285,6 +290,7 @@ Item {
         if (!registered || profilesMissing) return;
         if (profilesReader.running) { profilesReader.again = true; return; }
         profilesReader.completion = null;
+        profilesReader.linkRevision = portalSignIn.linkRevision;
         profilesReader.running = true;
         profilesDeadline.restart();
     }
@@ -332,6 +338,7 @@ Item {
         running: root.registered && (!root.profilesMissing || root.killReady || root.killStep?.reason === "units-failed")
         onTriggered: {
             root.readProfiles();
+            portalSignIn.profilePolled();
             // One poll of grace after a write: a read this poll starts ends it.
             if (root.killSettling) root.killSettlePoll = true;
             root.readKillSwitch();
@@ -348,6 +355,7 @@ Item {
         id: profilesReader
         property var completion: null
         property bool again: false
+        property int linkRevision: -1
         command: Logic.PROFILE_LIST_ARGV
         clearEnvironment: true
         environment: root.nmcliEnvironment
@@ -370,6 +378,7 @@ Item {
             // The same read holds the saved networks Connect automatically
             // decides over, set before the list that decides.
             root.networks = Logic.networkList(code, profilesText.text);
+            portalSignIn.profileLinkRevision = linkRevision;
             root.listed(next);
             if (again) { again = false; root.readProfiles(); }
         }
@@ -1040,6 +1049,7 @@ Item {
             const queued = root.actionNext;
             root.actionNext = null;
             if (queued !== null && code === 0) {
+                portalSignIn.autoconnectWritten(root.profileAction.uuid);
                 root.launch(queued.argv, null);
                 return;
             }

@@ -474,7 +474,8 @@ function suite(logic, service = serviceSource) {
         const messages = [];
         return { messages, log(message) { messages.push(["log", message]); }, warn(message) { messages.push(["warn", message]); } };
     };
-    const completeList = new Function("running", "completion", "root", "Logic", "profilesText", "profilesDeadline", "again", "console", bodyOf("profilesReader", "list"));
+    const completeList = new Function("running", "completion", "root", "Logic", "profilesText", "profilesDeadline", "again", "console",
+        "portalSignIn", "linkRevision", bodyOf("profilesReader", "list"));
     for (const [code, output, state, level, kind] of [
         [1, "/home/fixture/x.conf", "no-answer", "log", "failed"],
         [8, "/home/fixture/x.conf", "not-running", "log", "failed"],
@@ -486,7 +487,9 @@ function suite(logic, service = serviceSource) {
         const console = logs();
         const owner = Object.assign(helpers(), { listed(next) { owner.listing = plain(next); owner.networksAtList = owner.networks; } });
         let stopped = false;
-        completeList(false, code === -1 ? null : { code, status: 0 }, owner, logic, { text: output }, { stop() { stopped = true; } }, false, console);
+        const portalSignIn = {};
+        completeList(false, code === -1 ? null : { code, status: 0 }, owner, logic, { text: output }, { stop() { stopped = true; } }, false, console, portalSignIn, 3);
+        assert.equal(portalSignIn.profileLinkRevision, 3);
         assert.equal(owner.listing.state, state);
         // The same read's networks are in place before the list decides.
         assert.equal(owner.networksAtList.state, state === "available" ? "available" : "unreadable");
@@ -557,7 +560,8 @@ function suite(logic, service = serviceSource) {
     }
     // The action completion records the failure kind on the uuid, clears it
     // on success, leaves a problem line, and logs no nmcli text.
-    const completeAction = new Function("running", "completion", "root", "Logic", "actorText", "actorErrors", "profileActionDeadline", "console", bodyOf("profileActor", "action"));
+    const completeAction = new Function("running", "completion", "root", "Logic", "actorText", "actorErrors", "profileActionDeadline", "console",
+        "portalSignIn", bodyOf("profileActor", "action"));
     for (const [kind, uuid, code, output, failure, problem, password] of [
         ["profile-up", TRAVEL, 4, text("up-failed.txt"), "password-tried", true, true],
         ["profile-up", TRAVEL, 4, text("up-secrets-multiple.txt"), "sign-in", true, true],
@@ -616,6 +620,15 @@ function suite(logic, service = serviceSource) {
         completeAction(false, { code: 1, status: 0 }, owner, logic, { text: "" }, { text: "" }, { stop() {} }, console);
         assert.deepEqual([owner.actionNext, owner.failures[LAB].kind, owner.profileProblem.uuid, owner.profileProblem.kind], [null, "failed", LAB, "profile-up"]);
         assert.deepEqual(console.messages, [["warn", "vpn: operation=profile-autoconnect completion=failed code=1"]]);
+    }
+    // The queued write confirms autoconnect before the activation begins.
+    {
+        const events = [];
+        const owner = Object.assign(helpers(), { profileAction: { kind: "profile-up", uuid: HOME },
+            actionNext: { argv: ["nmcli", "connection", "up", "uuid", HOME] }, launch() { events.push("up"); } });
+        const portalSignIn = { autoconnectWritten(uuid) { events.push(uuid); } };
+        completeAction(false, { code: 0, status: 0 }, owner, logic, {}, {}, { stop() {} }, logs(), portalSignIn);
+        assert.deepEqual(events, [HOME, "up"]);
     }
 
     // A password connect: connectWithPassword plans it and startAction runs
@@ -881,7 +894,8 @@ function suite(logic, service = serviceSource) {
     assert.equal(logic.line("a<b>\u0007c\n"), "ab>c");
     const publishBody = /function publish\(\) \{([\s\S]*?)\n    \}\n    onConnectionChanged/.exec(service);
     assert.ok(publishBody);
-    const publish = new Function("shell", "connection", "profiles", "Logic", "killSwitch", "killSetup", publishBody[1]);
+    const publish = new Function("shell", "connection", "profiles", "Logic", "killSwitch", "killSetup", "portalSignIn", publishBody[1]);
+    const idlePortal = { portal: "idle", problem: "" };
     const wide = Array.from({ length: 100 }, (_, i) => "界".repeat(80) + i + ":" + String(i).padStart(8, "0") + "-0000-4000-8000-000000000000:vpn:activated").join("\n");
     const wideListing = logic.list(0, wide);
     const wideDetails = {};
@@ -897,7 +911,7 @@ function suite(logic, service = serviceSource) {
     } } };
     for (const payload of [profiles, crowded, plain(logic.compose(logic.emptyProfiles("missing"), {}, {}, {}, null, ""))]) {
         const original = JSON.stringify(payload);
-        publish(shell, logic.connection(payload), payload, logic, logic.killSwitchState(undefined, { kind: "reading" }, null, false, ""), undefined);
+        publish(shell, logic.connection(payload), payload, logic, logic.killSwitchState(undefined, { kind: "reading" }, null, false, ""), undefined, idlePortal);
         assert.equal(JSON.stringify(payload), original);
         assert.equal(values.profiles.count, payload.count);
         assert.equal(values.profiles.activeCount, payload.activeCount);
@@ -909,6 +923,21 @@ function suite(logic, service = serviceSource) {
             assert.ok(Buffer.byteLength(JSON.stringify(values.profiles)) <= logic.STATUS_DATA_BYTES);
         }
     }
+    // Only the sign-in owner can warn while the list and local profile
+    // operations have no usable rows. Read the actual Callout binding.
+    const unavailable = logic.compose(logic.list(1, ""), {}, {}, {}, null, "profile error");
+    const view = { localProblem: "local profile error" };
+    bindProperty(bodySource, view, "answering");
+    bindProperty(bodySource, view, "calloutProblem");
+    const callout = /objectName: "vpn-problem"[\s\S]*?visible: ([^\n]+)[\s\S]*?text: ([^\n]+)/.exec(bodySource);
+    assert.ok(callout);
+    const displayed = new Function("root", "const text = " + callout[2] + "; return (" + callout[1] + ") ? text : '';");
+    for (const portal of ["reconnect-failed", "unconfirmed", "idle"]) {
+        const problem = logic.nordPortalProblem(portal);
+        publish(shell, logic.connection(unavailable), unavailable, logic, logic.killSwitchState(undefined, { kind: "reading" }, null, false, ""), undefined, { portal, problem });
+        view.profiles = values.profiles;
+        assert.equal(displayed(view), problem, portal + " with an unavailable profile list");
+    }
     // The kill switch's entries publish through the same callback, the
     // Setup entry only once the step's first probe answered.
     // Each entry as [tone, action offered, available], or undefined.
@@ -918,7 +947,7 @@ function suite(logic, service = serviceSource) {
         values = {};
         const state = logic.killSwitchState(step, { kind: "valid", meantOn: HOME, mode: "block-lan", portalUntil: "0" },
             logic.killStatus(0, "state=passing reason=tunnel-up blocked=7 tunnel=wg0 profile=" + HOME + " peers=\n"), false, "");
-        publish(shell, logic.connection(profiles), profiles, logic, state, logic.killSwitchSetup(step));
+        publish(shell, logic.connection(profiles), profiles, logic, state, logic.killSwitchSetup(step), idlePortal);
         assert.deepEqual(values.killSwitchState, plain(state));
         const entry = values.killSwitch;
         assert.deepEqual(entry === undefined ? undefined : [entry.tone, entry.action === true, entry.available !== false], setup, JSON.stringify(step));
@@ -2741,20 +2770,36 @@ function killRuleWarningSuite(logic) {
     }
 }
 
+function portalTimer() {
+    return { running: false, start() { this.running = true; }, stop() { this.running = false; }, restart() { this.running = true; } };
+}
+
+function portalMethods(owner, logic, source, names) {
+    owner.warnings = [];
+    for (const name of names) {
+        const part = new RegExp("function " + name + "\\(([^)]*)\\) \\{([\\s\\S]*?)\\n    \\}").exec(source);
+        assert.ok(part, name);
+        owner[name] = new Function("Logic", "Date", "Qt", "console", "owner", ...part[1].split(/, */).filter(Boolean),
+            "with (owner) {" + part[2] + "}").bind(null, logic, { now: () => owner.time * 1000 }, { callLater() {} },
+                { warn(message) { owner.warnings.push(message); } }, owner);
+    }
+}
+
 function portalLifetimeSuite(logic, source = portalSource) {
     const captive = "wlan0:hotel", nextHotel = "wlan0:other";
     const held = logic.killStatus(0, "state=holding reason=tunnel-down blocked=2 tunnel=wg-home profile=" + HOME + " peers=");
     const open = Object.assign({}, held, { reason: "portal-open" });
     function fixture(fields) {
-        const makeTimer = () => ({ running: false, start() { this.running = true; }, stop() { this.running = false; } });
         const owner = Object.assign({
             file: { kind: "valid", mode: "block", meantOn: HOME, portalUntil: "1300" },
-            session: { link: captive, uuid: HOME, until: "1300", phase: "open" },
+            session: { provider: "wireguard", link: captive, uuid: HOME, until: "1300", phase: "open" },
             ready: true, busy: false, connectivity: "portal", outerKey: captive, status: open,
-            time: 1000, requests: 0, patches: [], commands: [], expiry: makeTimer(), statusRetry: makeTimer()
+            time: 1000, requests: 0, reads: 0, patches: [], commands: [], expiry: portalTimer(), statusRetry: portalTimer(),
+            nordNotice: "idle", managedResumeFailure: null, observeJoin() {}, startNord() {}
         }, fields);
         owner.controller = {
-            killBusy: false, profiles: { state: "available", rows: [{ uuid: HOME, type: "wireguard" }] },
+            killBusy: false, networks: {}, profiles: { state: "available", rows: [{ uuid: HOME, type: "wireguard", name: "Home tunnel" }] },
+            readProfiles() {},
             writeState(patch, done) {
                 const change = patch(owner.file);
                 owner.patches.push(plain(change));
@@ -2764,13 +2809,10 @@ function portalLifetimeSuite(logic, source = portalSource) {
             }
         };
         owner.requestRead = () => { owner.requests++; };
-        owner.run = kind => { owner.commands.push(kind); };
-        for (const name of ["advance", "phase", "startExpiry", "waitForClosed"]) {
-            const part = new RegExp("function " + name + "\\(([^)]*)\\) \\{([\\s\\S]*?)\\n    \\}").exec(source);
-            assert.ok(part, name);
-            owner[name] = new Function("Logic", "Date", "Qt", "owner", ...part[1].split(",").filter(Boolean),
-                "with (owner) {" + part[2] + "}").bind(null, logic, { now: () => owner.time * 1000 }, { callLater() {} }, owner);
-        }
+        owner.run = kind => { owner.commandKind = kind; owner.commands.push(kind); };
+        owner.commandDeadline = portalTimer();
+        portalMethods(owner, logic, source, ["advance", "advanceManaged", "phase", "startExpiry", "waitForClosed", "ended",
+            "autoconnectWritten", "clearManagedFailure"]);
         return owner;
     }
 
@@ -2813,6 +2855,34 @@ function portalLifetimeSuite(logic, source = portalSource) {
     readonlyClose.advance();
     assert.deepEqual(readonlyClose.commands, ["enable"], "a fresh closed status authorizes restoring autoconnect after expiry");
 
+    // NetworkManager can list an activated tunnel even when the write
+    // restoring its automatic reconnect setting failed.
+    for (const kind of ["enable", "up"]) {
+        const owner = fixture({ status: held });
+        owner.file.portalUntil = "1";
+        owner.session.phase = "closed";
+        owner.advance();
+        if (kind === "up") owner.ended(0, "");
+        assert.equal(owner.commandKind, kind);
+        owner.ended(1, "");
+        assert.deepEqual([owner.managedResumeFailure.kind, owner.managedResumeFailure.name], [kind, "Home tunnel"]);
+        assert.equal(owner.commands.includes("up"), kind === "up", "a failed enable skips activation");
+        owner.controller.profiles.rows[0].state = "activated";
+        owner.advance();
+        assert.equal(owner.managedResumeFailure.kind, kind, "the list from before the failure proves no recovery");
+        owner.controller.networks = {};
+        owner.advance();
+        if (kind === "up") {
+            assert.equal(owner.managedResumeFailure, null, "a fresh activation clears the connection failure");
+        } else {
+            assert.equal(owner.managedResumeFailure.kind, "enable", "activation says nothing about autoconnect");
+            owner.autoconnectWritten(LAB);
+            assert.equal(owner.managedResumeFailure.kind, "enable", "a different profile's write proves nothing");
+            owner.autoconnectWritten(HOME);
+            assert.equal(owner.managedResumeFailure, null, "a successful write for this profile clears the warning");
+        }
+    }
+
     const readonlyReset = fixture({ connectivity: "full", refuse: true, status: held, time: 1300 });
     readonlyReset.session.phase = "done";
     readonlyReset.file.portalUntil = "1";
@@ -2822,9 +2892,259 @@ function portalLifetimeSuite(logic, source = portalSource) {
         "a failed reset gets no immediate retry");
 }
 
+function nordPortalSuite(logic, source = portalSource) {
+    const acknowledged = "Connection paused for 5m.\n";
+    const connected = "Status: Connected\n";
+    const disconnected = "Status: Disconnected\n";
+    const paused = "Status: Paused\nPause time left: 04:59\n";
+    for (const [output, expected] of [
+        ["", { state: "unreadable" }],
+        [connected + "Server: stand-in\n", { state: "connected" }],
+        [connected + disconnected, { state: "unreadable" }],
+        [paused, { state: "paused", remaining: 299 }],
+        [paused.replace("04:59", "01:02:03"), { state: "paused", remaining: 3723 }],
+        [paused.replace("04:59", "04:60"), { state: "unreadable" }],
+        [paused + "Pause time left: 04:59\n", { state: "unreadable" }],
+        [connected + "Pause time left: 04:59\n", { state: "unreadable" }],
+        ["Status: Paused\n", { state: "unreadable" }]
+    ]) assert.deepEqual(plain(logic.nordStatus(0, output)), expected, output);
+    assert.deepEqual(plain(logic.nordStatus(1, connected)), { state: "unreadable" });
+    assert.equal(logic.nordKillSwitch(0, "Kill Switch: disabled\nOther: disabled\n"), "disabled");
+    assert.equal(logic.nordKillSwitch(0, "Kill Switch: disabled\nKill Switch: enabled\n"), "unreadable");
+    assert.equal(logic.nordKillSwitch(1, "Kill Switch: disabled\n"), "unreadable");
+    assert.equal(logic.nordPauseAcknowledged(0, acknowledged), true);
+    assert.equal(logic.nordPauseAcknowledged(0, "Connection paused for 15m.\n"), false);
+    assert.equal(logic.nordPauseAcknowledged(1, acknowledged), false);
+
+    const lease = { acknowledged: 1000250, until: 1300000 };
+    for (const [name, status, start, end, owns] of [
+        ["the live acknowledgment interval", { state: "paused", remaining: 289 }, 1010000, 1010250, true],
+        ["a replacement pause", { state: "paused", remaining: 299 }, 1010000, 1010250, false],
+        ["status read completed at the proof deadline", { state: "paused", remaining: 1 }, 1298500, 1300000, false],
+        ["wall time advanced during sleep", { state: "paused", remaining: 280 }, 1310000, 1310120, false],
+        ["the clock went back during the read", { state: "paused", remaining: 289 }, 1010250, 1010000, false]
+    ]) assert.equal(logic.nordOwnsPause(lease, status, start, end), owns, name);
+
+    const wifi = '["wlan0","Hotel"]';
+    const empty = logic.networkList(0, "");
+    const hotel = logic.networkList(0, "Hotel:" + TRAVEL + ":802-11-wireless:activated\n");
+    const multiple = logic.networkList(0, "Hotel:" + TRAVEL + ":802-11-wireless:activated\nMobile:" + HOME + ":gsm:activated\n");
+    assert.equal(logic.nordJoin(null, [wifi], hotel).pending, false, "a shell restart on Wi-Fi does not start a pause");
+    assert.equal(logic.nordJoin(null, [], hotel), null, "the startup profile read sees Wi-Fi before its native object");
+    assert.equal(logic.nordJoin({ wifi: [wifi, "other"], generation: 4 }, [wifi], hotel).pending, false, "losing a second link is not a new join");
+    assert.equal(logic.nordLink({ wifi: [wifi], devices: 1 }, multiple, true), "", "a second uplink may not appear in the native Wi-Fi model");
+    assert.equal(logic.nordLink({ wifi: [wifi], devices: 1 }, hotel, false), null, "a list from before the link change cannot identify it");
+
+    function fixture() {
+        const owner = {
+            controller: { registered: true, nordMissing: false, leakCheckRunning: false, networks: empty,
+                profiles: { state: "available", rows: [], activeCount: 0 }, completionWord: code => code === 0 ? "invalid-reply" : "failed" },
+            linkObservation: { wifi: [], devices: 0 }, linkRevision: 1, profileLinkRevision: 1, join: null,
+            checks: true, ready: false, nordNotice: "idle", managedResumeFailure: null, nativeConnectivity: "other",
+            session: null, commandKind: "", time: 1000, reads: 0, expiry: portalTimer(), statusRetry: portalTimer(),
+            actor: { running: false, command: [] }, commandDeadline: portalTimer()
+        };
+        Object.defineProperties(owner, {
+            busy: { get: () => owner.commandKind !== "" },
+            nordLink: { get: () => logic.nordLink(owner.linkObservation, owner.controller.networks, owner.profileLinkRevision === owner.linkRevision) }
+        });
+        bindProperty(source, owner, "needsRecovery");
+        bindProperty(source, owner, "portal");
+        portalMethods(owner, logic, source, ["advance", "advanceManaged", "observeJoin", "startNord", "nordCheckCurrent", "managedTakesPriority",
+            "profilePolled", "advanceNord", "closeNord", "finishNord", "nordReadFailed", "endedNord", "waitForNord", "startExpiry", "phase", "run", "ended"]);
+        owner.advance();
+        owner.linkObservation = { wifi: [wifi], devices: 1 };
+        owner.controller.networks = hotel;
+        owner.profileLinkRevision = ++owner.linkRevision;
+        return owner;
+    }
+    const argv = (owner, expected) => assert.deepEqual(plain(owner.actor.command), expected);
+    const check = ["nmcli", "--wait", "10", "networking", "connectivity", "check"];
+    function pause(owner, settings = "Kill Switch: disabled\n", status = connected) {
+        owner.advance();
+        argv(owner, check);
+        owner.ended(0, "limited\n");
+        argv(owner, ["nordvpn", "settings"]);
+        owner.ended(0, settings);
+        argv(owner, ["nordvpn", "status"]);
+        owner.ended(0, status);
+    }
+    function open(owner) {
+        pause(owner);
+        argv(owner, ["nordvpn", "pause", "5m"]);
+        owner.ended(0, acknowledged);
+        argv(owner, check);
+        owner.ended(0, "portal\n");
+        assert.equal(owner.portal, "paused");
+        assert.equal(owner.expiry.interval, 300000);
+    }
+
+    // The fresh check decides while the native reading still says Limited.
+    for (const [code, answer, notice] of [
+        [0, "full\n", "idle"], [0, "none\n", "idle"], [0, "unknown\n", "idle"],
+        [1, "portal\n", "check-unavailable"], [0, "private output", "check-unavailable"]
+    ]) {
+        const owner = fixture();
+        owner.advance();
+        argv(owner, check);
+        owner.ended(code, answer);
+        assert.deepEqual([owner.session, owner.commandKind, owner.portal], [null, "", notice], "first check " + answer);
+        argv(owner, check);
+        owner.advance();
+        assert.equal(owner.commandKind, "", "a refusal consumes the join");
+        const completion = code === 0 ? "invalid-reply" : "failed";
+        assert.deepEqual(owner.warnings, notice === "idle" ? [] : ["vpn: operation=portal-nord-precheck completion=" + completion + " code=" + code]);
+    }
+    const current = fixture();
+    current.advance();
+    current.ended(0, "portal\n");
+    argv(current, ["nordvpn", "settings"]);
+
+    for (const kind of ["nord-settings", "nord-status", "nord-blocked-status", "nord-blocked-settings"]) {
+        const owner = fixture();
+        if (kind.startsWith("nord-blocked")) {
+            pause(owner, "Kill Switch: enabled\n");
+            owner.profilePolled();
+            if (kind === "nord-blocked-settings") owner.ended(0, connected);
+        } else {
+            owner.advance();
+            owner.ended(0, "limited\n");
+            if (kind === "nord-status") owner.ended(0, "Kill Switch: disabled\n");
+        }
+        assert.equal(owner.commandKind, kind);
+        owner.ended(1, "private output");
+        assert.deepEqual([owner.portal, owner.commandKind], ["check-unavailable", ""]);
+        assert.deepEqual(owner.warnings, ["vpn: operation=portal-" + kind + " completion=failed code=1"]);
+    }
+
+    const run = fixture();
+    open(run);
+    run.nativeConnectivity = "full";
+    run.time++;
+    run.advance();
+    argv(run, ["nordvpn", "status"]);
+    run.ended(0, paused);
+    argv(run, ["nordvpn", "connect"]);
+    run.ended(0, "");
+    argv(run, ["nordvpn", "status"]);
+    run.ended(0, connected);
+    assert.equal(run.portal, "idle");
+    run.nativeConnectivity = "other";
+    run.advance();
+    assert.equal(run.commandKind, "", "another Limited on the same join does not repeat the attempt");
+
+    for (const [name, code, answer] of [["repeated Limited", 0, "limited\n"], ["check failure", 1, "portal\n"], ["unknown", 0, "unknown\n"]]) {
+        const owner = fixture();
+        pause(owner);
+        owner.ended(0, acknowledged);
+        owner.ended(code, answer);
+        assert.equal(owner.commandKind, "nord-guard", name + " closes after the first fresh check");
+        if (code !== 0) {
+            owner.ended(0, paused);
+            argv(owner, ["nordvpn", "connect"]);
+            owner.ended(0, "");
+            owner.ended(0, connected);
+            assert.equal(owner.portal, "idle");
+            assert.deepEqual(owner.warnings, ["vpn: operation=portal-nord-postcheck completion=failed code=1"]);
+        }
+    }
+    const stale = fixture();
+    stale.advance();
+    stale.linkRevision++;
+    stale.ended(0, "portal\n");
+    assert.equal(stale.commandKind, "", "a result from a previous link observation never reaches NordVPN");
+    const stalePost = fixture();
+    pause(stalePost);
+    stalePost.ended(0, acknowledged);
+    stalePost.linkRevision++;
+    stalePost.ended(0, "portal\n");
+    assert.equal(stalePost.commandKind, "nord-guard", "a post-pause result from a previous link cannot retain the pause");
+
+    const alreadyFull = fixture();
+    alreadyFull.advance();
+    alreadyFull.ended(0, "limited\n");
+    alreadyFull.ended(0, "Kill Switch: disabled\n");
+    alreadyFull.nativeConnectivity = "full";
+    alreadyFull.ended(0, connected);
+    assert.equal(alreadyFull.commandKind, "", "Full arrived while reading the app and prevents a pause");
+
+    const uncertain = fixture();
+    pause(uncertain);
+    uncertain.ended(0, "");
+    assert.equal(uncertain.portal, "unconfirmed");
+    assert.equal(uncertain.commandKind, "", "an exit without acknowledgment gives no authority to reconnect");
+
+    const blocked = fixture();
+    pause(blocked, "Kill Switch: enabled\n");
+    assert.equal(blocked.portal, "kill-switch");
+    assert.equal(blocked.commandKind, "");
+    blocked.profilePolled();
+    blocked.ended(0, disconnected);
+    assert.equal(blocked.portal, "idle", "observed disconnect clears a kill switch notice");
+
+    for (const status of [disconnected, paused]) {
+        const owner = fixture();
+        pause(owner, "Kill Switch: disabled\n", status);
+        assert.equal(owner.commandKind, "", "a pre-existing disconnected or paused app is untouched");
+    }
+    const cancelled = fixture();
+    open(cancelled);
+    cancelled.profilePolled();
+    cancelled.ended(0, disconnected);
+    assert.equal(cancelled.portal, "idle", "owner cancellation clears the pause on the existing poll");
+    assert.equal(cancelled.commandKind, "");
+
+    const failed = fixture();
+    open(failed);
+    failed.linkObservation = { wifi: [], devices: 0 };
+    failed.time++;
+    failed.advance();
+    failed.ended(0, paused);
+    argv(failed, ["nordvpn", "connect"]);
+    failed.ended(1, "");
+    failed.ended(0, disconnected);
+    assert.equal(failed.portal, "reconnect-failed");
+    failed.linkObservation = { wifi: [wifi], devices: 1 };
+    failed.profileLinkRevision = ++failed.linkRevision;
+    pause(failed, "Kill Switch: disabled\n", disconnected);
+    assert.equal(failed.portal, "reconnect-failed", "a new join with no app connection keeps the warning");
+    failed.profilePolled();
+    argv(failed, ["nordvpn", "status"]);
+    failed.ended(1, connected);
+    assert.equal(failed.portal, "reconnect-failed", "a failed status read cannot prove recovery");
+    failed.profilePolled();
+    failed.ended(0, connected);
+    assert.equal(failed.portal, "idle");
+    failed.profilePolled();
+    assert.equal(failed.commandKind, "", "recovery stops the extra status reads");
+
+    const replacement = fixture();
+    open(replacement);
+    replacement.time += 10;
+    replacement.nativeConnectivity = "full";
+    replacement.advance();
+    assert.equal(replacement.commandKind, "nord-guard");
+    replacement.ended(0, paused);
+    assert.deepEqual([replacement.portal, replacement.commandKind], ["unconfirmed", ""], "a replacement pause never authorizes connect");
+    argv(replacement, ["nordvpn", "status"]);
+
+    const slept = fixture();
+    open(slept);
+    slept.time += 600;
+    slept.profilePolled();
+    argv(slept, ["nordvpn", "status"]);
+    slept.ended(0, paused);
+    assert.equal(slept.commandKind, "", "a paused result outside the proof deadline never authorizes connect");
+    assert.equal(slept.portal, "unconfirmed");
+    slept.profilePolled();
+    slept.ended(0, connected);
+    assert.equal(slept.portal, "idle", "the app's own reconnect clears the warning");
+}
+
 suite(load(file, commons));
 killRuleWarningSuite(load(file, commons));
 portalLifetimeSuite(load(file, commons));
+nordPortalSuite(load(file, commons));
 editorSuite(load(file, commons));
 leakCheckSuite(load(file, commons));
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "vpn-logic-"));
@@ -2835,6 +3155,21 @@ try {
     assert.throws(() => portalLifetimeSuite(load(file, commons), portalSource.replace(expiryTransition, 'phase("closing");')),
         { code: "ERR_ASSERTION" }, "control: returning a failed close to the writer retries it");
     console.log("vpn-logic: control=failed portal close retries itself red");
+    const freshPostCheck = 'post !== "portal"';
+    assert.equal(portalSource.split(freshPostCheck).length - 1, 1);
+    assert.throws(() => nordPortalSuite(load(file, commons), portalSource.replace(freshPostCheck, 'false')),
+        { code: "ERR_ASSERTION", message: /repeated Limited closes/ }, "control: keeping a pause on Limited fails the first fresh check");
+    console.log("vpn-logic: control=NordVPN pause retained without a portal red");
+    const freshPrecheck = 'fresh === ""';
+    assert.equal(portalSource.split(freshPrecheck).length - 1, 1);
+    assert.throws(() => nordPortalSuite(load(file, commons), portalSource.replace(freshPrecheck, "false")),
+        { code: "ERR_ASSERTION", message: /first check full/ }, "control: ignoring a fresh Full result starts an app command");
+    console.log("vpn-logic: control=NordVPN reaches settings on Full red");
+    const guard = "!Logic.nordOwnsPause(session, live, session.readStarted, now)";
+    assert.equal(portalSource.split(guard).length - 1, 1);
+    assert.throws(() => nordPortalSuite(load(file, commons), portalSource.replace(guard, 'kind === "nord-observe" && ' + guard)),
+        { code: "ERR_ASSERTION", message: /replacement pause never authorizes connect/ }, "control: accepting any paused status at reconnect");
+    console.log("vpn-logic: control=NordVPN reconnects a replacement pause red");
     const warnings = /    const warning = status !== null && Object\.prototype\.hasOwnProperty\.call\(KILL_RULE_WARNINGS, status\.reason\)\n        \? [^\n]+ : null;/;
     const mainWarnings = source.replace(warnings, "    const warning = null;");
     assert.notEqual(mainWarnings, source);

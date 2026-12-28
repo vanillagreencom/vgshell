@@ -31,6 +31,10 @@
 # Trusted networks row; its switch saves the network by its router, read
 # through the nmcli and ip stand-ins, and the cable connecting again
 # connects nothing with the same router and Lab tunnel with another.
+# The same Wi-Fi join drives NetworkManager's portal check and NordVPN's
+# timed pause over private stand-ins. A departure, completed sign-in or
+# failed portal check ends an owned pause. An owner's disconnect cancels
+# it, and the VPN section reports a reconnect failure.
 # Controls on a disposable installed copy reverse the toggle
 # route, remove on Cancel, remove without the confirmation, break the
 # Import callback, drop Import's availability guard and put the password
@@ -133,9 +137,10 @@ PY
 }
 # vpn_hold MARKER ARGV...: the planted nmcli reply for ARGV waits for
 # $devices_dir/MARKER, recording MARKER.waiting once the call arrives.
-vpn_hold() {
-  rm -f -- "${devices_dir:?}/$1" "${devices_dir:?}/$1.waiting"
-  python3 - "$devices_dir/replies/nmcli.json" "$@" <<'PY'
+vpn_hold() { vpn_hold_reply nmcli "$@"; }
+vpn_hold_reply() { # COMMAND MARKER ARGV...
+  rm -f -- "${devices_dir:?}/$2" "${devices_dir:?}/$2.waiting"
+  python3 - "$devices_dir/replies/$1.json" "${@:2}" <<'PY'
 import json, os, sys
 path, marker, argv = sys.argv[1], sys.argv[2], sys.argv[3:]
 rows = json.load(open(path))
@@ -531,6 +536,7 @@ vpn_editor_kept="$sandbox/vpn-editor-kept"
 vpn_wake_active=false
 vpn_kill_fixture_active=false
 vpn_portal_checks_active=false
+vpn_nord_stood=false
 vpn_copy="$home/.config/vgshell/plugins/vgs.vpn"
 vpn_installed_module=""
 
@@ -588,10 +594,20 @@ vpn_restore_plugin_files() {
 vpn_clear_inputs() {
   local status=0 hold
   device_reply_clear nmcli || status=1
-  for hold in vpn-up-hold vpn-delete-hold; do
+  device_reply_clear nordvpn || status=1
+  if [[ -f $sandbox/vpn-nordvpn-hidden ]]; then
+    mv -T -- "$sandbox/vpn-nordvpn-hidden" "$shim/nordvpn" || status=1
+  fi
+  if [[ $vpn_nord_stood == true ]]; then
+    if sentinel_restore "$shim/nordvpn"; then vpn_nord_stood=false; else status=1; fi
+  fi
+  if [[ -f $sandbox/vpn-wifi-profile ]]; then
+    vpn_mock_wifi clean >/dev/null || status=1
+  fi
+  for hold in vpn-up-hold vpn-delete-hold vpn-nord-pause vpn-nord-connect; do
     vpn_unhold "$hold" || status=1
   done
-  rm -f -- "${sandbox:?}"/vpn-{list,details}.txt || status=1
+  rm -f -- "${sandbox:?}"/vpn-{list,details}.txt "${devices_dir:?}/vpn-nord-clock" || status=1
   return "$status"
 }
 
@@ -929,7 +945,49 @@ rescan "the nmcli stand-in returns"
 # purpose stays off on the same network and comes up at the next change.
 vpn_hotel=7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d
 vpn_wifi=0f3e2d1c-4b5a-4968-8776-5a4b3c2d1e0f
-vpn_net_event() { python3 "$repo/scripts/smoke/fixtures/devices/network.py" "unix:path=$rt_dir/system-bus" "$1" 2>&1; } # wifi-up|wifi-down|wired|wired-up|wired-down|unwired
+
+# The Wi-Fi object and NetworkManager's active connection must agree.
+# The nmcli double holds the profile list, while Quickshell reads the
+# association on the private bus. Own only this profile and activation.
+vpn_mock_wifi() { # up|down|clean
+  python3 - "unix:path=$rt_dir/system-bus" "$sandbox" "$1" <<'PYVPNLINK'
+import pathlib
+import sys
+
+import dbus
+
+address, scratch, action = sys.argv[1:]
+joined = pathlib.Path(scratch) / "vpn-wifi-active"
+saved = pathlib.Path(scratch) / "vpn-wifi-profile"
+nm = "org.freedesktop.NetworkManager"
+mock = "org.freedesktop.DBus.Mock"
+manager = "/org/freedesktop/NetworkManager"
+device = manager + "/Devices/wlan0"
+profile = manager + "/Settings/vpn_fixture"
+active = manager + "/ActiveConnection/vpn_fixture"
+bus = dbus.bus.BusConnection(address)
+root = dbus.Interface(bus.get_object(nm, "/org/freedesktop"), mock)
+if joined.exists() and action in ("down", "clean"):
+    root.RemoveActiveConnection(device, active)
+    joined.unlink()
+if action == "clean":
+    dbus.Interface(bus.get_object(nm, profile), nm + ".Settings.Connection").Delete()
+    saved.unlink()
+if action == "up" and not joined.exists():
+    if not saved.exists():
+        profile = root.AddWiFiConnection(device, "vpn_fixture", "VGS Smoke Wi-Fi", "wpa-psk")
+        saved.touch()
+    root.AddActiveConnection([device], profile, manager + "/AccessPoint/ap0", "vpn_fixture", dbus.UInt32(2))
+    joined.touch()
+print("ok")
+PYVPNLINK
+}
+vpn_net_event() { # wifi-up|wifi-down|wired|wired-up|wired-down|unwired|portal|limited|full|checks-off
+  case $1 in
+    wifi-up|wifi-down) vpn_mock_wifi "${1#wifi-}" ;;
+    *) python3 "$repo/scripts/smoke/fixtures/devices/network.py" "unix:path=$rt_dir/system-bus" "$1" 2>&1 ;;
+  esac
+}
 # vpn_networks HOTEL FIXTURE LAB: list.txt with Hotel Wi-Fi added, Home
 # tunnel off and each named profile's state as nmcli prints it.
 vpn_networks() {
@@ -1252,6 +1310,152 @@ if [[ $vpn_kill_declared == true ]]; then
   expect_poll "the pane open reads the kill switch step not set up, with no rescan" false ipc smoke readInstance service vgs.vpn killReady
   rescan "the kill switch step's world is gone"
 fi
+
+# NordVPN owns its pause timer. Hold the command answers so a subsequent
+# status read sees the corresponding app state, irrespective of how fast
+# the QML process finishes.
+vpn_nord_calls() {
+  device_calls nordvpn | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)[int(sys.argv[1]):]))' "$1"
+}
+vpn_nord_actions() {
+  vpn_nord_calls "$1" | py_reply 'import json,sys; print(json.dumps([call for call in json.load(sys.stdin) if call not in (["status"], ["settings"], ["--version"], ["version"])]))'
+}
+vpn_nord_status_seen() { vpn_nord_calls "$1" | py_reply 'import json,sys; print(json.dumps(["status"] in json.load(sys.stdin)))'; }
+vpn_nord_count() { device_calls nordvpn | py_reply 'import json,sys; print(len(json.load(sys.stdin)))'; }
+vpn_nord_check_argv=(--wait 10 networking connectivity check)
+vpn_nord_join() { # LABEL
+  vpn_plant "$vpn_home=" "$vpn_wifi=" "$vpn_lab=" || return 1
+  expect "$1: the mock leaves Wi-Fi" ok vpn_net_event wifi-down
+  expect "$1: refresh the disconnected profile list" ok vpn_refresh
+  expect_poll "$1: no network is active" '[]' vpn_active
+  device_reply nmcli 0 limited "${vpn_nord_check_argv[@]}"
+  expect "$1: networking has no full connectivity" ok vpn_net_event limited
+  vpn_plant "$vpn_home=" "$vpn_wifi=activated" "$vpn_lab=" || return 1
+  expect "$1: the mock joins Wi-Fi" ok vpn_net_event wifi-up
+  expect "$1: refresh the joined profile list" ok vpn_refresh
+  expect_poll "$1: Wi-Fi is the only active network" "[\"$vpn_wifi\"]" vpn_active
+}
+
+vpn_nord_clock() {
+  # Use the common stand-in for every argv and reply. Only the countdown
+  # comes from the current time, as it does when the app samples a pause.
+  local saved
+  saved="$(sentinel_saved "$shim/nordvpn")" || return 1
+  {
+    printf '#!/usr/bin/env bash\nstand_in=%q\nclock=%q\n' "$saved" "$devices_dir/vpn-nord-clock"
+    cat <<'BASHVPNCLOCK'
+if [[ $# != 1 || $1 != status ]]; then exec "$stand_in" "$@"; fi
+answer="$("$stand_in" "$@")" || exit $?
+printf '%s\n' "$answer"
+if [[ $answer == 'Status: Paused' ]]; then
+  started="$(<"$clock")"
+  now="${EPOCHREALTIME/./}"
+  seconds=$(( (300000000 + started - now) / 1000000 ))
+  printf 'Pause time left: %02d:%02d\n' "$((seconds / 60))" "$((seconds % 60))"
+fi
+BASHVPNCLOCK
+  } | sentinel_stand_over "$shim/nordvpn" || return 1
+  vpn_nord_stood=true
+}
+
+vpn_nord_round() { # CLOSE: full|departure|no-portal|manual|failure
+  local scenario=$1 before post=portal wanted=idle connect_code=0
+  if [[ $scenario == no-portal ]]; then post=limited; fi
+  if [[ $scenario == failure ]]; then
+    wanted=reconnect-failed
+    connect_code=1
+    expected_errors+=('vpn: operation=portal-nord-connect completion=failed code=1$')
+  fi
+  read_count before "NordVPN: calls are unreadable" vpn_nord_count
+  device_reply nordvpn 0 'Status: Connected' status
+  device_reply nordvpn 0 'Kill Switch: disabled' settings
+  device_reply nordvpn 0 'Connection paused for 5m.' pause 5m
+  vpn_hold_reply nordvpn vpn-nord-pause pause 5m
+  device_reply nordvpn "$connect_code" "" connect
+  vpn_hold_reply nordvpn vpn-nord-connect connect
+  vpn_nord_join "NordVPN $scenario" || return
+  expect_poll "NordVPN $scenario: a joined Wi-Fi asks for the app's five-minute pause" 1 vpn_marker "$devices_dir/vpn-nord-pause.waiting"
+  device_reply nmcli 0 "$post" "${vpn_nord_check_argv[@]}"
+  printf '%s\n' "${EPOCHREALTIME/./}" >"$devices_dir/vpn-nord-clock"
+  device_reply nordvpn 0 'Status: Paused' status
+  expect "NordVPN $scenario: the private NetworkManager sees $post after pause" ok vpn_net_event "$post"
+  vpn_release vpn-nord-pause
+  if [[ $post == portal ]]; then
+    expect_poll "NordVPN $scenario: a confirmed portal keeps the app paused" '"paused"' vpn_profiles portal
+    expect_poll "NordVPN $scenario: the portal recheck ends" false ipc smoke readInstance service vgs.vpn changeBusy
+    expect_poll "NordVPN $scenario: the VPN section shows its pause line" true vpn_named window Callout vpn-problem visible
+    expect "NordVPN $scenario: the owned pause has not asked to reconnect" '[["pause", "5m"]]' vpn_nord_actions "$before"
+  fi
+  case $scenario in
+    departure)
+      expect "NordVPN: leaving the portal changes the link" ok vpn_net_event wifi-down
+      ;;
+    manual)
+      device_reply nordvpn 0 'Status: Disconnected' status
+      expect "NordVPN: the owner cancels the pause before sign-in finishes" ok vpn_net_event full
+      expect_poll "NordVPN: the manual disconnect releases the pause" '"idle"' vpn_profiles portal
+      expect "NordVPN: full connectivity never reconnects an app the owner disconnected" '[["pause", "5m"]]' vpn_nord_actions "$before"
+      return
+      ;;
+    no-portal) ;;
+    *) expect "NordVPN $scenario: NetworkManager reports full connectivity" ok vpn_net_event full ;;
+  esac
+  expect_poll "NordVPN $scenario: the owned pause asks to reconnect" 1 vpn_marker "$devices_dir/vpn-nord-connect.waiting"
+  if [[ $connect_code == 0 ]]; then
+    device_reply nordvpn 0 'Status: Connected' status
+  else
+    device_reply nordvpn 0 'Status: Disconnected' status
+  fi
+  vpn_release vpn-nord-connect
+  expect_poll "NordVPN $scenario: the VPN section reports the reconnect outcome" "\"$wanted\"" vpn_profiles portal
+  expect "NordVPN $scenario: the app received exactly one pause and one reconnect" '[["pause", "5m"], ["connect"]]' vpn_nord_actions "$before"
+  if [[ $scenario == failure ]]; then
+    expect_poll "NordVPN: the VPN section shows the reconnect failure" true vpn_named window Callout vpn-problem visible
+  fi
+}
+
+[[ $(command_placement nordvpn "$shim/nordvpn") == first ]] || {
+  fail "NordVPN: the sandbox shell does not resolve the private stand-in"
+  return 1
+}
+ok "NordVPN: the sandbox shell resolves only the private stand-in"
+device_reply nordvpn 0 'NordVPN Version 6.1.1 (outdated)' --version
+vpn_portal_checks_active=true
+expect "NordVPN: the section opens for network sign-in" ok ipc shell summon window vgs.system '{"pane":"vgs.vpn"}'
+mv -T -- "$shim/nordvpn" "$sandbox/vpn-nordvpn-hidden"
+rescan "NordVPN: the scan sees the app missing"
+expect "NordVPN: an absent stand-in has no host executable behind it" none shell_resolves nordvpn
+vpn_nord_join "NordVPN missing"
+expect "NordVPN: a Wi-Fi join without the app adds no problem line" '""' vpn_profiles problem
+expect "NordVPN: the missing app does not start a pause" '"idle"' vpn_profiles portal
+mv -T -- "$sandbox/vpn-nordvpn-hidden" "$shim/nordvpn"
+device_reply nordvpn 0 'Status: Disconnected' status
+device_reply nordvpn 0 'Kill Switch: disabled' settings
+rescan "NordVPN: the stand-in returns"
+read_count vpn_before "NordVPN: calls are unreadable" vpn_nord_count
+vpn_nord_join "NordVPN disconnected"
+expect_poll "NordVPN: the app's disconnected state was read" true vpn_nord_status_seen "$vpn_before"
+expect_poll "NordVPN: the disconnected app's status read ends" false ipc smoke readInstance service vgs.vpn changeBusy
+expect "NordVPN: a disconnected app adds no problem line" '""' vpn_profiles problem
+expect "NordVPN: an already disconnected app gets no action" '[]' vpn_nord_actions "$vpn_before"
+read_count vpn_before "NordVPN: calls are unreadable" vpn_nord_count
+device_reply nordvpn 0 'Status: Connected' status
+device_reply nordvpn 0 'Kill Switch: enabled' settings
+vpn_nord_join "NordVPN kill switch"
+expect_poll "NordVPN: the section explains why sign-in is blocked" '"kill-switch"' vpn_profiles portal
+expect "NordVPN: an enabled kill switch is never changed or paused" '[]' vpn_nord_actions "$vpn_before"
+vpn_nord_clock
+for vpn_nord_case in full departure no-portal manual failure; do
+  vpn_nord_round "$vpn_nord_case"
+done
+expect "NordVPN: restore the private connectivity configuration" ok vpn_net_event checks-off
+vpn_portal_checks_active=false
+expect "NordVPN: remove the private Wi-Fi activation and profile" ok vpn_mock_wifi clean
+sentinel_restore "$shim/nordvpn"
+vpn_nord_stood=false
+rm -f -- "${devices_dir:?}/vpn-nord-clock"
+device_reply_clear nordvpn
+expect "NordVPN: the VPN section closes" ok ipc shell hide window vgs.system
 
 # Publish a complete import fixture or control before the scanner sees it.
 vpn_stage_plugin() { # NAME

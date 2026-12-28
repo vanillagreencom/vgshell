@@ -597,6 +597,8 @@ function portalOpen(file, status, link, connectivity, now) {
         || status === null || status.profile !== uuid || !["tunnel-down", "tunnel-up"].includes(status.reason)) return null;
     return { uuid: uuid, until: String(now + PORTAL_SECONDS), link: link };
 }
+// The caller uses the lease's clock units: seconds for the kernel marker,
+// milliseconds for the app lease held in memory.
 function portalShouldClose(lease, link, connectivity, now) {
     return now >= Number(lease.until) || (link !== null && link !== lease.link) || connectivity === "full";
 }
@@ -610,6 +612,118 @@ function portalCommand(kind, uuid) {
         return autoconnectArgv(kind === "disable" ? "profile-down" : "profile-up", { uuid: uuid, type: "wireguard" }, true);
     }
     return ["nmcli", "connection", kind, "uuid", uuid];
+}
+
+// nmcli's `connectivity check` waits for a new NetworkManager result and
+// prints one enum (https://networkmanager.dev/docs/api/latest/nmcli.html#networking).
+// Only Limited and Portal can authorize a pause, and only Portal keeps it open.
+var NORD_PORTAL_ARGV = {
+    "nord-precheck": ["nmcli", "--wait", "10", "networking", "connectivity", "check"],
+    "nord-settings": ["nordvpn", "settings"],
+    "nord-status": ["nordvpn", "status"],
+    "nord-pause": ["nordvpn", "pause", "5m"],
+    "nord-connect": ["nordvpn", "connect"]
+};
+function nordPortalCheck(code, text) {
+    if (code !== 0) return "unreadable";
+    const result = text.trim();
+    if (result === "portal" || result === "limited") return result;
+    return ["full", "none", "unknown"].includes(result) ? "" : "unreadable";
+}
+
+// Seed the first known topology, including an already-connected startup.
+// Incomplete native Wi-Fi readings preserve the prior set. Losing one of
+// several links cannot turn a retained link into a new join.
+function nordJoin(previous, wifi, networks) {
+    if (wifi === null) return previous;
+    if (previous === null) {
+        if (networks.state !== "available" || (wifi.length === 0 && networks.activeWifi.length !== 0)) return null;
+        return { wifi: wifi, generation: 0, pending: false };
+    }
+    if (wifi.length === previous.wifi.length && wifi.every((key, index) => key === previous.wifi[index])) return previous;
+    return { wifi: wifi, generation: previous.generation + 1, pending: wifi.length === 1 && !previous.wifi.includes(wifi[0]) };
+}
+
+// null is unreadable or a list from before the last native link change;
+// "" is a known departure or ambiguous uplink. The profile list catches
+// active connection types outside Quickshell's Ethernet and Wi-Fi models.
+function nordLink(observation, networks, fresh) {
+    if (observation.devices > 1) return "";
+    if (observation.wifi === null) return null;
+    if (observation.wifi.length !== 1) return "";
+    if (!fresh || networks.state !== "available") return null;
+    if (networks.active.length !== 1 || networks.activeWifi.length !== 1) return "";
+    return JSON.stringify([observation.wifi[0], networks.activeWifi[0]]);
+}
+
+// NordVPN 6.1.1 prints these fields in cli/cli_settings.go and
+// cli/cli_status.go. Other lines can carry account or server details.
+// Only the uniquely named fields leave this reader.
+function nordField(text, name) {
+    const prefix = name + ":";
+    const values = text.split(/\r?\n/).filter(line => line.startsWith(prefix));
+    if (values.length === 0) return undefined;
+    if (values.length !== 1 || !values[0].startsWith(prefix + " ")) return null;
+    return values[0].slice(prefix.length + 1);
+}
+function nordKillSwitch(code, text) {
+    const value = code === 0 ? nordField(text, "Kill Switch") : null;
+    return value === "enabled" || value === "disabled" ? value : "unreadable";
+}
+function nordStatus(code, text) {
+    if (code !== 0) return { state: "unreadable" };
+    const state = nordField(text, "Status");
+    const time = nordField(text, "Pause time left");
+    if (state === "Paused" && typeof time === "string") {
+        // formatDuration prints MM:SS until the duration includes hours.
+        const parts = /^(?:([0-9]{2}):)?([0-5][0-9]):([0-5][0-9])$/.exec(time);
+        if (parts !== null && parts[1] !== "00") {
+            const remaining = Number(parts[1] || 0) * 3600 + Number(parts[2]) * 60 + Number(parts[3]);
+            if (remaining > 0 && remaining <= 24 * 3600) return { state: "paused", remaining: remaining };
+        }
+    } else if (time === undefined && ["Connected", "Disconnected", "Connecting"].includes(state)) {
+        return { state: state.toLowerCase() };
+    }
+    return { state: "unreadable" };
+}
+function nordPauseAcknowledged(code, text) {
+    // cli/cli_pause.go prints PauseSuccess only on CodeSuccess.
+    return code === 0 && /^Connection paused for 5m\.(?:\r?\n)?$/.test(text);
+}
+
+// REVISIT(D157): use a conditional resume if NordVPN exposes pause ownership.
+// 6.1.1's daemon/state/connection_info.go measures the pause with Go's
+// monotonic time and truncates its seconds. The pause started somewhere
+// between request and acknowledgment, and the status sampled within its
+// own read. A wall clock jump or sleep can make these observations disagree.
+// Without a matching interval before the earliest possible expiry, leave the
+// daemon's own reconnect in charge. The CLI check and connect are not atomic.
+function nordOwnsPause(lease, status, readStarted, readEnded) {
+    if (status.state !== "paused" || readStarted < lease.acknowledged || readEnded < readStarted || readEnded >= lease.until) return false;
+    // Date.now() and the CLI expose different clock resolutions.
+    const minimum = Math.floor((lease.until - readEnded) / 1000) - 1;
+    const maximum = Math.floor((lease.acknowledged + PORTAL_SECONDS * 1000 - readStarted) / 1000);
+    return status.remaining >= minimum && status.remaining <= maximum;
+}
+
+function nordPortalProblem(state) {
+    switch (state) {
+    case "idle": return "";
+    case "paused": return "NordVPN: " + PORTAL_PAUSED;
+    case "reconnecting": return "Reconnecting NordVPN…";
+    case "kill-switch": return "NordVPN’s kill switch blocks network sign-in.";
+    case "check-unavailable": return "VGS could not check whether NordVPN can pause for network sign-in.";
+    case "reconnect-failed": return "NordVPN did not reconnect. Open NordVPN to connect.";
+    case "unconfirmed": return "NordVPN’s connection could not be confirmed. Open NordVPN to check.";
+    }
+    throw new Error("vpn: unknown NordVPN portal state");
+}
+
+function managedResumeProblem(failure) {
+    if (failure === null) return "";
+    if (failure.kind === "enable") return "VGS could not restore automatic reconnection for " + failure.name + ".";
+    if (failure.kind === "up") return "VGS could not reconnect " + failure.name + ". Reconnect the profile.";
+    throw new Error("vpn: unknown managed resume operation");
 }
 
 // What a profile change KIND of UUID, of NetworkManager TYPE, writes
