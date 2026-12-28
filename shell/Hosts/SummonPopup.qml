@@ -78,7 +78,7 @@ PopupWindow {
         // Destruction already drops the host entry; it must not emit a
         // dismissal that queues another read of this dying popup.
         destroying = true;
-        unmap();
+        visible = false;
         shareGrab(false);
     }
     // QsWindow's backingWindowVisible follows the native QWindow hide,
@@ -89,14 +89,17 @@ PopupWindow {
     // (qtbase v6.11.0 src/plugins/platforms/wayland/qwaylandwindow.cpp).
     // https://quickshell.org/docs/v0.3.1/types/Quickshell/QsWindow/
     onBackingWindowVisibleChanged: {
-        if (!backingWindowVisible) PopupGrab.leave(popup);
-        else if (sharesGrab) PopupGrab.join(popup);
+        if (backingWindowVisible && sharesGrab) PopupGrab.join(popup);
         shareGrab(backingWindowVisible);
     }
     // Quickshell PopupWindow::onClosed sets the wanted visibility false
     // after the compositor closes the xdg_popup, so that path cannot commit
     // a closing frame.
     onVisibleChanged: {
+        // Before the unmap: Hyprland returns the keyboard to the window below
+        // only from a popup it still maps (v0.57.2 SeatManager.cpp setGrab
+        // finds the popup's layer through its view).
+        if (!visible) PopupGrab.leave(popup);
         if (!visible && !destroying) {
             // A separate modal layer ends the popup's grab. Keep the
             // plugin alive until the modal releases its hold; the same
@@ -180,16 +183,8 @@ PopupWindow {
 
     function finishDismiss() {
         slot.closeInstance();
-        if (visible) unmap();
+        if (visible) visible = false;
         else dismissed();
-    }
-
-    // The shared grab goes first: Hyprland returns the keyboard to the window
-    // below only from a popup it still maps (v0.57.2 SeatManager.cpp setGrab
-    // finds the popup's layer through its view).
-    function unmap() {
-        PopupGrab.leave(popup);
-        visible = false;
     }
 
     function closeFromHost() {
