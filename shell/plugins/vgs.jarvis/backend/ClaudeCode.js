@@ -14,6 +14,7 @@ const Harness = require("./HarnessProgram.js");
 const Policy = require("./Policy.js");
 const Private = require("./Private.js");
 const Tools = require("./Tools.js");
+const { IMAGE_BYTES, TURN_LIMIT } = require("./Vision.js");
 const { unlistedChoice } = require("../AccountProviders.js");
 
 const COMMAND = "claude";
@@ -24,9 +25,11 @@ const PREFIX = "mcp__" + SERVER + "__";
 // removes it. It ends the harness conversation and reads or changes nothing
 // (code.claude.com/docs/en/tools-reference, EndConversation tool behavior).
 const END_CONVERSATION = "EndConversation";
-// One stream-json line holds one assistant message; the turn bounds the reply.
-const LINE_BYTES = 1024 * 1024;
-const TURN_BYTES = 8 * 1024 * 1024;
+// Claude Code 2.1.358 echoes a screen picture twice on one line, in base64
+// (VGS-2930): message.content and tool_use_result. 1 MiB holds the rest.
+const LINE_BYTES = 1024 * 1024 + 2 * 4 * Math.ceil(IMAGE_BYTES / 3);
+// 8 MiB of reply beside the echoes of every picture one turn may take.
+const TURN_BYTES = 8 * 1024 * 1024 + TURN_LIMIT * LINE_BYTES;
 // The wire brains' request ceiling: the lowest documented provider limit.
 const REQUEST_BYTES = 20 * 1024 * 1024;
 const TOOLS = 64;

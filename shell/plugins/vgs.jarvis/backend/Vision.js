@@ -314,4 +314,4 @@ function install({ router, session, find, ...options }) {
     return { close() { lifetime = "closed"; vision.close(); } };
 }
 
-module.exports = { install };
+module.exports = { install, IMAGE_BYTES, TURN_LIMIT };

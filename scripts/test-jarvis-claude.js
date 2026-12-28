@@ -16,6 +16,11 @@ const harnessFile = path.join(backend, "ClaudeCode.js");
 const accountsFile = path.join(backend, "Accounts.js");
 const engineFile = path.join(backend, "ChainedEngine.js");
 const stub = path.join(tree, "scripts/fixtures/jarvis-claude/claude");
+const { IMAGE_BYTES, TURN_LIMIT } = require(path.join(backend, "Vision.js"));
+// The largest picture twice in base64 beside 1 MiB, and 8 MiB of reply beside
+// a turn's pictures.
+const LINE = 1024 * 1024 + 2 * Buffer.alloc(IMAGE_BYTES).toString("base64").length;
+const TURN = 8 * 1024 * 1024 + TURN_LIMIT * LINE;
 
 // The argv contract, pinned here and not derived from the adapter: built-in
 // tools off, only the bridge, its tools unprompted, no hooks, no user setting
@@ -480,22 +485,22 @@ world(async () => {
             assert.throws(() => w.harness.send({ kind: "tool-results", results: [] }), /brain=tool-results/);
         }],
         ["bounds", async folder => {
-            // One output line at 1 MiB passes; one byte more ends the conversation.
-            for (const [bytes, accepted] of [[1024 * 1024, true], [1024 * 1024 + 1, false]]) {
+            // One output line at the line bound passes; one byte more ends the conversation.
+            for (const [bytes, accepted] of [[LINE, true], [LINE + 1, false]]) {
                 const w = await make(folder, { turns: [[{ sized: bytes }]] });
                 const reply = w.say("big");
                 if (accepted) assert.equal((await w.read(reply)).texts[0].length > 1000000, true);
                 else await w.fails(reply, "harness-line-limit");
             }
             // A line that never ends fails once it passes the line bound.
-            const open = await make(folder, { turns: [[{ unterminated: 1024 * 1024 + 1 }]] });
+            const open = await make(folder, { turns: [[{ unterminated: LINE + 1 }]] });
             await open.fails(open.say("endless"), "harness-line-limit");
             // A turn's output, init, text lines and result with their newlines,
-            // at exactly 8 MiB passes; one byte more fails at the result.
-            for (const [bytes, accepted] of [[8 * 1024 * 1024, true], [8 * 1024 * 1024 + 1, false]]) {
+            // at exactly the turn bound passes; one byte more fails at the result.
+            for (const [bytes, accepted] of [[TURN, true], [TURN + 1, false]]) {
                 const w = await make(folder, { turns: [[{ fill: bytes }]] });
                 const reply = w.say("many");
-                if (accepted) assert.equal((await w.read(reply)).texts.length, 8);
+                if (accepted) assert.equal((await w.read(reply)).texts.length, Math.ceil(TURN / (1024 * 1024)));
                 else await w.fails(reply, "harness-turn-limit");
             }
             // Forty user turns pass; the forty-first refuses before it is sent.
@@ -524,6 +529,18 @@ world(async () => {
             assert.throws(() => fresh(null), { message: "jarvis: brain=harness-unwired" });
             // The bridge answers each call, so the engine has no result to record.
             assert.throws(() => fresh().record({ kind: "tool-results", results: [] }), { message: "jarvis: brain=record" });
+        }],
+        ["screen-echo", async folder => {
+            // Claude Code 2.1.358 stdout line 10 in the VGS-2930 reproduction.
+            const image = { type: "image", source: { type: "base64", media_type: "image/png",
+                data: Buffer.alloc(IMAGE_BYTES).toString("base64") } };
+            const content = [{ type: "text", text: "" }, image];
+            const echo = { type: "user", message: { role: "user", content: [{ type: "tool_result",
+                tool_use_id: "toolu_fixture", content }] }, parent_tool_use_id: null, tool_use_result: content };
+            const raw = JSON.stringify(echo);
+            // Every picture a turn may take, echoed at its largest.
+            const w = await make(folder, { turns: [[...Array(TURN_LIMIT).fill({ raw }), ...say("I see the screen.")]] });
+            assert.deepEqual(await w.read(w.say("look at my screen")), { texts: ["I see the screen."], reason: "stop" });
         }],
         ["close", async folder => {
             const w = await make(folder, { turns: [[...say("one")]] });
@@ -814,7 +831,7 @@ world(async () => {
         for (const [script, reason] of [[{ models: "silent", rawModels: { models: "none" } }, "harness-models"],
             [{ models: "silent", rawModels: { models: [{ value: 7, displayName: "Seven" }] } }, "harness-models"],
             // A whole answer line past the conversation's line bound.
-            [{ models: "silent", rawModels: { models: [], pad: "x".repeat(1024 * 1024) } }, "harness-line-limit"],
+            [{ models: "silent", rawModels: { models: [], pad: "x".repeat(LINE) } }, "harness-line-limit"],
             [{ models: [{ value: "bad" }] }, "harness-exit code=3"]])
             assert.equal(await bounded(read(account(script)), "refused list"), "jarvis: brain=" + reason);
         // A program that never answers: the bound ends the read and the program.
@@ -917,14 +934,16 @@ world(async () => {
             ["subagent", 'if (value.parent_tool_use_id !== null) fail("harness-subagent");', "", "results"],
             ["result-error", 'if (RESULT_ERRORS.includes(value.subtype)) return { kind: "result", outcome: value.subtype };',
                 'if (RESULT_ERRORS.includes(value.subtype)) return { kind: "result", outcome: "success" };', "results"],
-            ["line-raised", "const LINE_BYTES = 1024 * 1024;", "const LINE_BYTES = 1024 * 1024 + 1;", "bounds"],
-            ["line-lowered", "const LINE_BYTES = 1024 * 1024;", "const LINE_BYTES = 1024 * 1024 - 1;", "bounds"],
+            ["line-raised", "Math.ceil(IMAGE_BYTES / 3);", "Math.ceil(IMAGE_BYTES / 3) + 1;", "bounds"],
+            ["line-lowered", "Math.ceil(IMAGE_BYTES / 3);", "Math.ceil(IMAGE_BYTES / 3) - 1;", "bounds"],
+            ["old-screen-line", "2 * 4 * Math.ceil(IMAGE_BYTES / 3)", "0", "screen-echo"],
+            ["old-screen-turn", "8 * 1024 * 1024 + TURN_LIMIT * LINE_BYTES", "8 * 1024 * 1024", "screen-echo"],
             ["line-tail", 'if (Buffer.byteLength(tail) > LINE_BYTES) refuse(new Error("jarvis: brain=harness-line-limit"));', "", "bounds"],
             ["models-line", 'if (Buffer.byteLength(text) > LINE_BYTES) { refuse(new Error("jarvis: brain=harness-line-limit")); return; }', "", "models"],
             ["model-refused", 'if (value.error === "model_not_found") return { kind: "model-refused" };', "", "results"],
             ["model-refused-name", 'if (!modelFallback || retried || model === "") return fail("harness-model-refused model=" + model);', 'if (!modelFallback || retried || model === "") return fail("harness-model-refused");', "results"],
-            ["turn-raised", "const TURN_BYTES = 8 * 1024 * 1024;", "const TURN_BYTES = 8 * 1024 * 1024 + 1;", "bounds"],
-            ["turn-lowered", "const TURN_BYTES = 8 * 1024 * 1024;", "const TURN_BYTES = 8 * 1024 * 1024 - 1;", "bounds"],
+            ["turn-raised", "TURN_LIMIT * LINE_BYTES;", "TURN_LIMIT * LINE_BYTES + 1;", "bounds"],
+            ["turn-lowered", "TURN_LIMIT * LINE_BYTES;", "TURN_LIMIT * LINE_BYTES - 1;", "bounds"],
             ["context-bound", "const TURNS = 40;", "const TURNS = 41;", "bounds"],
             ["request-bound", "const REQUEST_BYTES = 20 * 1024 * 1024;", "const REQUEST_BYTES = 20 * 1024 * 1024 - 1;", "bounds"],
             ["tools-bound", "const TOOLS = 64;", "const TOOLS = 65;", "bounds"],
