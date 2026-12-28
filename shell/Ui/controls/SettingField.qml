@@ -363,12 +363,35 @@ Column {
             // `offer`), none beside an unavailable stored value.
             readonly property var offers: !dynamic || root.spec.preview !== true ? root.choices
                 : root.choices.map(choice => ({ label: choice.label, value: choice.value, offer: choice.offer, preview: choice.offer !== undefined }))
-            readonly property var rows: !dynamic ? root.spec.options
+            readonly property var candidates: !dynamic ? root.spec.options
                 : offers.concat(root.allowCustom ? [{ label: "Custom…", custom: true }] : [],
                     root.spec.addChoice === undefined ? [] : [{ label: root.spec.addChoice.label, add: true, icon: "plus" }])
+            // Settings rebuilds its rows on unrelated status writes. A
+            // searchable Select resets its cursor and scroll on each model
+            // replacement. Retain the same list while every offer and action
+            // still has the same meaning, including the order of the offers.
+            property var searchModel: []
+            readonly property var rows: searchable ? searchModel : candidates
+            function updateSearchModel() {
+                if (!searchable) {
+                    searchModel = [];
+                    return;
+                }
+                if (!Array.isArray(candidates)) return;
+                if (candidates.length === searchModel.length && candidates.every((row, index) => {
+                    const held = searchModel[index];
+                    return held.label === row.label && held.value === row.value && held.offer === row.offer
+                        && held.preview === row.preview && held.custom === row.custom && held.add === row.add && held.icon === row.icon;
+                })) return;
+                searchModel = candidates;
+            }
+            onCandidatesChanged: updateSearchModel()
+            onSearchableChanged: updateSearchModel()
+            Component.onCompleted: updateSearchModel()
             readonly property int configuredIndex: dynamic ? root.selectedOfferIndex : root.optionIndex
             readonly property int shownIndex: configuredIndex >= 0 ? configuredIndex : root.customVisible ? root.choices.length : -1
             model: rows
+            searchable: dynamic && root.spec.searchable === true
             textRole: "label"
             iconRole: "icon"
             actionRole: "preview"

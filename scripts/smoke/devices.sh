@@ -70,7 +70,8 @@ devices_fixtures="$repo/scripts/smoke/fixtures/devices"
 devices_env_words=(PIPEWIRE_RUNTIME_DIR="$rt_dir" VGS_DEV_ROOT="$devices_dev_root"
   VGS_SYSFS_ROOT="$devices_sysfs_root" VGS_HID_FAKE="$devices_hid_socket")
 device_stand_in_names=(rfkill tailscale ddcutil brightnessctl nmcli ip iw ufw dnsmasq nm-connection-editor pactl pw-play bluetoothctl systemctl udevadm modprobe xdg-open gum
-  chromium google-chrome-stable brave vivaldi-stable microsoft-edge-stable lpstat ipptool system-config-printer vgs-kill-switch)
+  chromium google-chrome-stable brave vivaldi-stable microsoft-edge-stable lpstat ipptool system-config-printer vgs-kill-switch
+  timedatectl locate)
 mkdir -p -- "$devices_dir/calls" "$devices_dir/replies"
 
 # The child-lifetime row needs the real sleep-watch protocol without a
@@ -110,14 +111,52 @@ devices_child_lifetime_restore() {
 # only read, such as the `gio mime` the launcher's open-with list runs, and
 # go to the host's gio.
 devices_write_stand_ins() {
-  local python name gio_bin
+  local python name gio_bin clock_match
   python="$(command -v python3)" || { printf 'qml-smoke: status=not-measured missing=python3\n'; exit 77; }
   cp -- "$devices_fixtures/rfkill.json" "$devices_dir/rfkill.json"
+  printf 'UTC\n' >"$devices_dir/timezone"
+  # Clock runs its Python helper by path. Substitute it in the disposable
+  # product tree before the scanner publishes plugin snapshots. Archived
+  # trees without time zone settings have no helper to replace.
+  if [[ -d $repo/shell/plugins/vgs.clock ]]; then
+    [[ $repo == "$sandbox/repo" && ! -L $repo ]] || return 1
+    "$python" - "$repo/shell/plugins/vgs.clock" "$devices_fixtures/stand-in.py" "$devices_dir" <<'PY' || return 1
+import json, pathlib, sys
+clock, fixture, state = map(pathlib.Path, sys.argv[1:])
+helper = clock / "locate.py"
+manifest = json.loads((clock / "manifest.json").read_text())
+if "timeZone" not in manifest["settings"] and not helper.exists():
+    sys.exit(0)
+if not helper.is_file() or helper.is_symlink() or not fixture.is_file():
+    sys.exit("devices: Clock location fixture or copied helper missing")
+script = f"""import os, runpy, sys
+if os.environ.get("VGS_TEST_RUN") != "1":
+    sys.exit("Clock location fixture outside test run")
+sys.argv[:1] = [{str(fixture)!r}, "locate", {str(state)!r}]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+replacement = helper.with_suffix(".fixture")
+with replacement.open("x") as out:
+    out.write(script)
+replacement.replace(helper)
+if helper.read_text() != script:
+    sys.exit("devices: Clock location fixture unavailable")
+PY
+  fi
   rm -f -- "${devices_dir:?}/cups.json"
   for name in "${device_stand_in_names[@]}"; do
     printf '#!/usr/bin/env bash\nexec %q %q %q %q "$@"\n' "$python" "$devices_fixtures/stand-in.py" "$name" "$devices_dir" >"$shim/$name"
     chmod 755 "$shim/$name"
   done
+  # Only Clock's timedated filter follows the fixture FIFO. Keep other
+  # monitors on the harness's filtered PATH for its private buses.
+  if command -v dbus-monitor >/dev/null; then
+    clock_match="type='signal',sender='org.freedesktop.timedate1',path='/org/freedesktop/timedate1',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',arg0='org.freedesktop.timedate1'"
+    mkfifo -- "$devices_dir/clock-events" || return 1
+    printf '#!/usr/bin/env bash\nif [[ $# == 2 && $1 == --system && $2 == %q ]]; then\n  exec %q %q clock-monitor %q "$@"\nfi\nexec %q "$@"\n' \
+      "$clock_match" "$python" "$devices_fixtures/stand-in.py" "$devices_dir" "$sandbox/host-path/dbus-monitor" >"$shim/dbus-monitor" || return 1
+    chmod 755 "$shim/dbus-monitor" || return 1
+  fi
   if gio_bin="$(command -v gio)"; then
     printf '#!/usr/bin/env bash\ncase ${1-} in open|launch) exec %q %q gio %q "$@" ;; esac\nexec %q "$@"\n' "$python" "$devices_fixtures/stand-in.py" "$devices_dir" "$gio_bin" >"$shim/gio"
     chmod 755 "$shim/gio"
@@ -582,7 +621,8 @@ def resolves(name):
             return candidate
     return "none"
 checks = [("system-bus", "DBUS_SYSTEM_BUS_ADDRESS", lambda v: v == f"unix:path={rt}/system-bus"),
-          ("pipewire-runtime", "PIPEWIRE_RUNTIME_DIR", lambda v: within(v, [rt]))]
+          ("pipewire-runtime", "PIPEWIRE_RUNTIME_DIR", lambda v: within(v, [rt])),
+          ("test-run", "VGS_TEST_RUN", lambda v: v == "1")]
 checks += [("hardware-root", var, lambda v: within(v, [sandbox, rt])) for var in ("VGS_DEV_ROOT", "VGS_SYSFS_ROOT", "VGS_HID_FAKE")]
 for rule, var, holds in checks:
     value = env.get(var)

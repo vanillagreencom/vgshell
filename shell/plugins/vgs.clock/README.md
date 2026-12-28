@@ -14,5 +14,14 @@ Clock shows the date and time on the bar. Click it to open the calendar.
 | Setting | What it changes |
 | --- | --- |
 | Clock format | How the clock shows the date and time. |
+| Time zone | Search for a city to change the system time zone, or choose Automatic when you travel. |
 | Calendar | The web calendar that opens for a day. Choose Google Calendar, Outlook or your own address with `{year}`, `{month}` and `{day}`. |
 | Open with | The browser or browser profile that opens your web calendar. |
+
+## Time zone
+
+Both choices need permission to change the system time zone. Clock keeps the current zone if the system refuses the change. The bar and calendar update when the system confirms a new zone.
+
+Automatic checks your location when you choose it, when VGS starts and when your network changes. Clock sends nearby Wi-Fi access point addresses to [BeaconDB](https://beacondb.net/privacy), which also sees your public IP. Clock uses the location from nearby access points and a local map from KDE. To get the map, open Clock in Settings and go to Optional tools on the Setup tab.
+
+Clock keeps the current zone when it cannot get a reliable location. Near a time zone boundary, choose the city yourself if the clock shows the wrong time.

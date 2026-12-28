@@ -6,7 +6,7 @@
 # shot's item box spans the bar band down to the calendar's bottom, so a
 # crop shows where the calendar hangs from the bar.
 
-scene_clock-calendar_ships() { ships_plugin vgs.bar vgs.clock; }
+scene_clock-calendar_ships() { ships_plugin vgs.bar vgs.clock vgs.settings; }
 
 clock_calendar_built() { ipc shell built | py_reply 'import json,sys; print(any(r["id"] == "vgs.clock" for r in json.load(sys.stdin).get("panel", [])))'; }
 
@@ -49,4 +49,10 @@ scene_clock-calendar() { # MODE
   record_item "$name" "$(clock_calendar_box "$bar" "$widget" "$calendar")"
   expect "the calendar hides after the $1 shot" ok ipc shell hide panel vgs.clock
   expect_poll "the calendar is gone after the $1 shot" False clock_calendar_built
+  settings_page_open vgs.clock
+  expect_poll "Clock Settings draws" drawn ipc smoke windowDrawn window vgs.settings
+  name="clock-settings-$1"
+  take "$name"
+  record_item "$name" "$(ipc smoke instanceGeometry window vgs.settings)"
+  settings_page_close vgs.clock
 }

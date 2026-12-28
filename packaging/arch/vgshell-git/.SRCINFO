@@ -1,6 +1,6 @@
 pkgbase = vgshell-git
 	pkgdesc = Desktop shell for Hyprland, built on Quickshell (development version)
-	pkgver = 0.1.4.r874.ga92d3b8
+	pkgver = 0.1.4.r1194.gf6051dc
 	pkgrel = 1
 	url = https://github.com/vanillagreencom/vgshell
 	install = vgshell-git.install
@@ -108,6 +108,7 @@ pkgbase = vgshell-git
 	optdepends = imv: opens a saved screenshot from its Capture notification
 	optdepends = satty: edits a saved screenshot from its Capture notification
 	optdepends = mpv: plays a saved recording from its Capture notification
+	optdepends = ki18n: finds your time zone when Clock uses Automatic
 	optdepends = google-chrome: opens a calendar day in a Google Chrome profile
 	optdepends = brave-bin: opens a calendar day in a Brave profile
 	optdepends = vivaldi: opens a calendar day in a Vivaldi profile

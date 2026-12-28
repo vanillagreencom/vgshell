@@ -25,24 +25,25 @@ Item {
 
     // Today, read apart so the month grid's cells change only at midnight,
     // not on every tick of the clock.
-    readonly property int todayYear: Time.now.getFullYear()
-    readonly property int todayMonth: Time.now.getMonth()
-    readonly property int todayDay: Time.now.getDate()
+    readonly property string zone: shell === null ? "" : shell.status.values.confirmedZone ?? ""
+    readonly property var localTime: zone === "" ? Time.now : new Date(Time.now.getTime())
+    readonly property int todayYear: localTime.getFullYear()
+    readonly property int todayMonth: localTime.getMonth()
+    readonly property int todayDay: localTime.getDate()
 
     // The month the calendar shows, as Qt's month grid counts it: January
     // is month 0.
-    property int shownYear: todayYear
-    property int shownMonth: todayMonth
+    property var browsed: null
+    readonly property int shownYear: browsed === null ? todayYear : browsed.year
+    readonly property int shownMonth: browsed === null ? todayMonth : browsed.month
 
     function open(payloadJson) {
-        shownYear = todayYear;
-        shownMonth = todayMonth;
+        browsed = null;
     }
     function close() {}
     function showMonth(delta) {
         const first = new Date(shownYear, shownMonth + delta, 1);
-        shownYear = first.getFullYear();
-        shownMonth = first.getMonth();
+        browsed = { year: first.getFullYear(), month: first.getMonth() };
     }
     // Today in this month, else the shown month's 1st.
     function openShownDay() {

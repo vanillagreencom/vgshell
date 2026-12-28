@@ -152,6 +152,7 @@ FIELDS = (
 # identifier, a path or a value no one reads as prose.
 EXEMPT = (
     ("schema", "*", "blockedBySetup"),
+    ("schema", "*", "searchable"),  # A choice field's search flag.
     ("status", "*", "folderProperty"),  # A row property identifier, never prose.
     ("glassMaterial",),  # A boolean compositor layer flag, not prose.
     ("schemaVersion",), ("id",), ("version",), ("license",), ("icon",), ("kinds",), ("entryPoints",),
@@ -168,6 +169,7 @@ EXEMPT = (
     ("status", "*", "sourceAction", "tui"), ("status", "*", "editor", "choices"),
     ("status", "*", "settings"), ("status", "*", "tab"), ("status", "*", "icon"), ("status", "*", "plain"),
     ("setupGuide", "readme"),
+    ("requirements", "*", "library"),  # A shared library filename.
     ("requirements", "*", "command"), ("requirements", "*", "drmDriver"), ("requirements", "*", "dbus", "bus"), ("requirements", "*", "dbus", "name"), ("requirements", "*", "nmVpn", "service"), ("requirements", "*", "packages"), ("requirements", "*", "optional"), ("requirements", "*", "requestOnly"), ("requirements", "*", "floor"), ("requirements", "*", "install"),
     ("tui", "*", "script"), ("tui", "*", "size"), ("tui", "*", "presentation"), ("tui", "*", "requires"), ("tui", "*", "args"), ("tui", "*", "entry", "icon"), ("tui", "*", "entry", "settings"),
     ("menu", "*", "icon"), ("menu", "*", "aliases"), ("menu", "*", "shortcut"), ("menu", "*", "tui"), ("menu", "*", "tuiGroup"), ("menu", "*", "provider"), ("menu", "*", "toggle", "setting"), ("menu", "*", "toggle", "icon"),

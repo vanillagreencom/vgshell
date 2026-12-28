@@ -848,6 +848,35 @@ Item {
             tryCompare(owner, "listOpen", false);
         }
 
+        function test_searchable_dynamic_choices_keep_the_original_value() {
+            const request = new XMLHttpRequest();
+            request.open("GET", Qt.resolvedUrl("../../shell/plugins/vgs.clock/manifest.json"), false);
+            request.send();
+            const spec = JSON.parse(request.responseText).schema.timeZone;
+            const made = createTemporaryObject(committingField, root, { schemaJson: JSON.stringify(spec), value: "" });
+            verify(made !== null);
+            const choices = [{ label: "UTC", value: "" }, { label: "Automatic", value: "automatic" },
+                { label: "Asia/Tokyo", value: "Asia/Tokyo" }, { label: "Asia/Seoul", value: "Asia/Seoul" }];
+            made.choices = choices;
+            const select = selectOf(made);
+            verify(select.searchable);
+            verify(!selectOf(plainFed).searchable);
+            select.openList();
+            select.searchText = "asia";
+            const list = selectList(select);
+            tryCompare(list, "count", 2);
+            list.highlightIndex = 1;
+            made.choices = JSON.parse(JSON.stringify(choices));
+            compare(list.highlightIndex, 1, "an equivalent model preserves the highlighted match");
+            compare(select.sourceIndex(list.highlightIndex), 3);
+            made.choices = choices.slice(0, 3);
+            tryCompare(list, "count", 1);
+            select.searchText = "tokyo";
+            tryCompare(selectList(select), "count", 1);
+            select.choose(select.sourceIndex(0));
+            compare(made.written, ["Asia/Tokyo"]);
+        }
+
         function test_unset_choice_reads_its_placeholder() {
             const select = selectOf(picked);
             verify(select !== undefined, "the choice Select exists");

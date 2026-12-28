@@ -5,7 +5,7 @@ Prints one JSON array. Each element names a plugin directory and carries
 either the manifest text with the source revision, or the read error.
 Validation is not done here: the shell's PluginLogic.js is the one judge of
 a manifest, and this script only reads bytes, probes PATH for command
-requirements, probes D-Bus names and reads NetworkManager VPN plugin files.
+requirements, probes D-Bus names, checks library filenames and reads NetworkManager VPN plugin files.
 Conditional command requirements also read the DRM cards' driver fields.
 
   vgshell-scan [--require-base] [--core FILE] [--snapshot-dir ROOT [--retain REVISION]...] BASE...
@@ -24,7 +24,9 @@ the scan does not find: a `command` not executable on PATH (or at its
 explicit path),
 or a `dbus` name that is not owned or activatable on its bus, or an `nmVpn`
 service no .name file declares under /usr/lib/NetworkManager/VPN or
-/etc/NetworkManager/VPN. An idle VPN plugin need not own its bus name. It is empty
+/etc/NetworkManager/VPN, or a `library` absent from the system library directories.
+The library probe checks file presence without loading code. An idle VPN plugin
+need not own its bus name. The list is empty
 when the text is not a JSON object with a `requirements` list. The scan
 indexes PATH once and probes each command and bus once, however many plugins
 declare them, and judges nothing: PluginLogic.js decides whether an entry is well
@@ -120,6 +122,7 @@ import os
 import socket
 import stat
 import sys
+import sysconfig
 import time
 
 # bin/lib/dbus_wire.py sits beside this script in every install. No
@@ -130,6 +133,9 @@ sys.dont_write_bytecode = True
 import dbus_wire  # noqa: E402
 
 NM_VPN_DIRECTORIES = ("/usr/lib/NetworkManager/VPN", "/etc/NetworkManager/VPN")
+LIBRARY_DIRECTORIES = ("/usr/lib", "/usr/lib64", "/run/current-system/sw/lib")
+if multiarch := sysconfig.get_config_var("MULTIARCH"):
+    LIBRARY_DIRECTORIES += (os.path.join("/usr/lib", multiarch),)
 DRM_DIRECTORY = "/sys/class/drm"
 
 
@@ -258,7 +264,7 @@ def dbus_names(bus):
 
 
 def requirement_entries(text, core=False):
-    """Each command, dbus or nmVpn requirement the manifest text declares, in order;
+    """Each command, dbus, nmVpn or library requirement the manifest text declares, in order;
     none when the text is no object with a `requirements` list. With CORE
     the text is the list itself. Malformed entries are ignored: the judge
     refuses them before the shell consumes the scan."""
@@ -285,6 +291,8 @@ def requirement_entries(text, core=False):
             out.append({"name": dbus["name"], "bus": dbus["bus"]})
         elif isinstance(nm_vpn, dict) and isinstance(nm_vpn.get("service"), str):
             out.append({"name": nm_vpn["service"], "bus": None, "nmVpn": True})
+        elif isinstance(entry.get("library"), str):
+            out.append({"name": entry["library"], "bus": None, "library": True})
     return out
 
 
@@ -333,6 +341,15 @@ def missing_requirements(text, probed, bus_cache, core=False):
             if ("nmVpn",) not in probed:
                 probed[("nmVpn",)] = nm_vpn_services()
             present = name in probed[("nmVpn",)]
+        elif entry.get("library"):
+            # Manifest bytes reach the scanner before the judge. Keep the
+            # probe inside the fixed directories even for a refused entry.
+            key = ("library", name)
+            if key not in probed:
+                probed[key] = (name not in ("", ".", "..") and os.sep not in name and "\0" not in name and any(
+                    os.path.isfile(os.path.join(directory, name)) for directory in LIBRARY_DIRECTORIES
+                ))
+            present = probed[key]
         elif bus is None:
             if name not in probed:
                 probed[name] = command_present(name, probed)

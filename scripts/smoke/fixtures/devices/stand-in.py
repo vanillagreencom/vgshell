@@ -41,9 +41,15 @@ from files a row plants under STATE.
   window.
 - lpstat and ipptool answer from the sandbox's CUPS world, STATE/cups.json,
   as cups.py beside this file sets out.
+- timedatectl lists synthetic zones and reads or changes STATE/timezone.
+  The sandbox's copy of Clock's locate.py runs the locate stand-in, which
+  reports unavailable Wi-Fi. Planted replies take precedence for both.
 - pactl --format=json subscribe follows STATE/pactl.events, a FIFO the
   Sound row plants. STATE/pactl.subscriber contains its PID while alive.
   It forwards each newline-delimited JSON event, never calls host pactl.
+- clock-monitor serves Clock's exact timedate1 dbus-monitor invocation.
+  It forwards lines from STATE/clock-events and writes its PID to
+  STATE/clock-events.ready once the FIFO is open.
 - Any other call answers from STATE/replies/NAME.json, a list of
   {"argv", "stdout", "stderr", "status"} rows, the row whose argv equals
   the call's. device_reply keeps one row per argv and replaces older rows.
@@ -209,6 +215,27 @@ def transcript(state, path):
     append(calls, {"eof": True})
 
 
+def clock(name, state, argv):
+    if name == "locate":
+        print("wifi")
+        sys.exit(1)
+    zones = ["UTC", "America/New_York", "America/Los_Angeles", "Europe/London", "Europe/Paris",
+             "Asia/Tokyo", "Australia/Sydney", "Pacific/Kiritimati", "Pacific/Pago_Pago"]
+    zones.extend(f"Test/City_{index:03}" for index in range(400))
+    path = os.path.join(state, "timezone")
+    if argv == ["list-timezones"]:
+        print("\n".join(sorted(zones)))
+    elif argv == ["show", "--property=Timezone", "--value"]:
+        with open(path) as source:
+            sys.stdout.write(source.read())
+    elif argv[:2] == ["--no-ask-password", "set-timezone"] and len(argv) == 3 and argv[2] in zones:
+        with open(path + ".next", "w") as out:
+            print(argv[2], file=out)
+        os.replace(path + ".next", path)
+    else:
+        refuse(name, "reply=none argv=" + json.dumps(argv))
+
+
 def replies(name, state, argv):
     path = os.path.join(state, "replies", name + ".json")
     rows = []
@@ -229,14 +256,16 @@ def replies(name, state, argv):
             sys.stdout.write(row.get("stdout", ""))
             sys.stderr.write(row.get("stderr", ""))
             sys.exit(row.get("status", 0))
+    if name in ("locate", "timedatectl"):
+        return clock(name, state, argv)
     refuse(name, "reply=none argv=" + json.dumps(argv))
 
 
-def pactl_subscribe(state):
-    events = os.path.join(state, "pactl.events")
-    marker = os.path.join(state, "pactl.subscriber")
+def event_stream(name, state, fifo, ready):
+    events = os.path.join(state, fifo)
+    marker = os.path.join(state, ready)
     if not os.path.exists(events):
-        refuse("pactl", "events=absent")
+        refuse(name, "events=absent")
     # O_RDWR lets the reader wait before the row opens the writer. The
     # owner stops this child with SIGTERM; remove only its own PID marker.
     fd = os.open(events, os.O_RDWR)
@@ -265,7 +294,10 @@ def main():
     name, state, argv = sys.argv[1], sys.argv[2], sys.argv[3:]
     append(os.path.join(state, "calls", name + ".calls"), argv)
     if name == "pactl" and argv == ["--format=json", "subscribe"]:
-        pactl_subscribe(state)
+        event_stream(name, state, "pactl.events", "pactl.subscriber")
+        return
+    if name == "clock-monitor":
+        event_stream(name, state, "clock-events", "clock-events.ready")
         return
     if name == "rfkill":
         rfkill(state, argv)

@@ -397,6 +397,7 @@ f share/vgshell/shell/plugins/vgs.clipboard/manifest.json
 f share/vgshell/shell/plugins/vgs.clock/Calendar.qml
 f share/vgshell/shell/plugins/vgs.clock/Service.qml
 f share/vgshell/shell/plugins/vgs.clock/Widget.qml
+f share/vgshell/shell/plugins/vgs.clock/locate.py
 f share/vgshell/shell/plugins/vgs.clock/manifest.json
 f share/vgshell/shell/plugins/vgs.devtools/Appearance.js
 f share/vgshell/shell/plugins/vgs.devtools/CatalogLogic.js

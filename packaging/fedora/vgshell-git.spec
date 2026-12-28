@@ -102,6 +102,7 @@ Recommends:     tmux
 Recommends:     ydotool
 Recommends:     imv
 Recommends:     mpv
+Recommends:     kf6-ki18n
 Recommends:     inotify-tools
 Recommends:     rsync
 Recommends:     unison

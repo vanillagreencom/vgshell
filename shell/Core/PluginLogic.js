@@ -67,7 +67,7 @@ var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "panes"];
 var SETTING_TYPES = ["string", "number", "boolean", "enum", "color", "list"];
 // The stored form of a `color` setting, the code the colour field writes.
 var COLOR_CODE = /^#[0-9a-fA-F]{6}$/;
-var SCHEMA_ENTRY_KEYS = ["type", "label", "description", "info", "tooltip", "link", "options", "optionsFrom", "presets", "separator", "allowCustom", "format", "unit", "min", "max", "step", "group", "shownWhen", "problem", "items", "defaults", "placeholder", "hideEmpty", "addChoice", "preview", "blockedBySetup"];
+var SCHEMA_ENTRY_KEYS = ["type", "label", "description", "info", "tooltip", "link", "options", "optionsFrom", "presets", "separator", "allowCustom", "format", "unit", "min", "max", "step", "group", "shownWhen", "problem", "items", "defaults", "placeholder", "hideEmpty", "addChoice", "preview", "blockedBySetup", "searchable"];
 // A status-fed select's last entry, which opens the plugin's own screen
 // that adds an offer, such as a key, and stores nothing itself.
 var ADD_CHOICE_KEYS = ["label", "tui", "handler"];
@@ -151,7 +151,7 @@ var IDLE_STAGE_WITH = { lock: "screensaver" };
 // saying what it is for, for a command the `floor`, the lowest version
 // the plugin works with, and `install`, how the package recipes carry its
 // package. The states a probed requirement is reported in.
-var REQUIREMENT_KEYS = ["command", "dbus", "nmVpn", "packages", "optional", "purpose", "floor", "install", "drmDriver", "requestOnly"];
+var REQUIREMENT_KEYS = ["command", "library", "dbus", "nmVpn", "packages", "optional", "purpose", "floor", "install", "drmDriver", "requestOnly"];
 // The one `install` value: the requirement stays required, and its package
 // is an optional dependency of every recipe, which its plugin's
 // Requirements section installs (scripts/check-packaging.js).
@@ -253,6 +253,9 @@ var STATUS_TOOLS_ACTION = "tools";
 // judged as an entry's (infoError), and an optional `secret`, the account of
 // the plugin's declared `secrets` the item is the presence of.
 var STATUS_LIST_MAX = 64;
+// A searchable Select can offer the full system time zone list. The
+// plugin-wide byte limit still applies to the complete published record.
+var SEARCHABLE_CHOICES_MAX = 768;
 var STATUS_LIST_ITEM_KEYS = ["label", "value", "hint", "info", "secret"];
 // Choice values are stable ids, not their display labels. Empty string is
 // reserved for a setting that follows the first offered value.
@@ -560,6 +563,8 @@ function schemaError(schema, settings, status, requirements) {
             if (!hasOwn(status, entry.optionsFrom) || status[entry.optionsFrom].type !== "choices")
                 return at + ".optionsFrom must name a choices status entry";
         }
+        if (entry.searchable !== undefined && (entry.optionsFrom === undefined || typeof entry.searchable !== "boolean"))
+            return at + ".searchable needs optionsFrom and a boolean";
         if (entry.placeholder !== undefined) {
             if (entry.optionsFrom === undefined)
                 return at + ".placeholder needs optionsFrom";
@@ -1311,9 +1316,10 @@ function sudoReport(completion, stdout, stderr) {
 }
 
 // The name a raw requirement entry, one requirementsError accepted, is
-// listed and named by: its command, D-Bus name or NetworkManager service.
+// listed and named by: its command, library, D-Bus name or NetworkManager service.
 function requirementName(requirement) {
     return requirement.command !== undefined ? requirement.command
+        : requirement.library !== undefined ? requirement.library
         : requirement.dbus !== undefined ? requirement.dbus.name : requirement.nmVpn.service;
 }
 
@@ -1499,7 +1505,7 @@ function isPlainJson(value) {
 // Unix epoch, from 0; `data` plain JSON; `choices` a bounded list of labeled,
 // distinct, non-empty string ids; `rows` a list statusRowFits admits row by
 // row, at most STATUS_LIST_MAX long, no id twice.
-function statusValueFits(type, value, folderProperty) {
+function statusValueFits(type, value, folderProperty, choiceLimit) {
     if (type === "presence") return typeof value === "string" && hasOwn(STATUS_PRESENCE_TONES, value);
     if (type === "presenceList") {
         if (!Array.isArray(value) || value.length > STATUS_LIST_MAX) return false;
@@ -1523,7 +1529,7 @@ function statusValueFits(type, value, folderProperty) {
         return true;
     }
     if (type === "choices") {
-        if (!Array.isArray(value) || value.length > STATUS_LIST_MAX) return false;
+        if (!Array.isArray(value) || value.length > (choiceLimit || STATUS_LIST_MAX)) return false;
         var seen = [];
         for (var c = 0; c < value.length; c++) {
             var choice = value[c];
@@ -1708,7 +1714,12 @@ function statusWrite(manifest, values, key, value, bytes) {
     if (typeof key !== "string" || !hasOwn(manifest.status, key))
         return refused("undeclared");
     var cleared = value === null && manifest.status[key].type !== "data";
-    if (!cleared && (!statusValueFits(manifest.status[key].type, value, manifest.status[key].folderProperty) || !statusDeclarationFits(manifest, manifest.status[key], value)))
+    var searchable = manifest.status[key].type === "choices" && Object.keys(manifest.schema || {}).some(function (field) {
+        var spec = manifest.schema[field];
+        return spec.optionsFrom === key && spec.searchable === true;
+    });
+    var choiceLimit = searchable ? SEARCHABLE_CHOICES_MAX : STATUS_LIST_MAX;
+    if (!cleared && (!statusValueFits(manifest.status[key].type, value, manifest.status[key].folderProperty, choiceLimit) || !statusDeclarationFits(manifest, manifest.status[key], value)))
         return refused("type");
     // null for a key the values lack, and for a value that clears its key.
     var held = hasOwn(values, key) ? JSON.stringify(values[key]) : null;
@@ -2773,10 +2784,19 @@ function dbusNameValid(name) {
 
 function requirementIdentity(requirement, at) {
     var hasCommand = hasOwn(requirement, "command");
+    var hasLibrary = hasOwn(requirement, "library");
     var hasDbus = hasOwn(requirement, "dbus");
     var hasNmVpn = hasOwn(requirement, "nmVpn");
-    if (Number(hasCommand) + Number(hasDbus) + Number(hasNmVpn) !== 1)
-        return { ok: false, error: at + " must name exactly one of command, dbus or nmVpn" };
+    if (Number(hasCommand) + Number(hasLibrary) + Number(hasDbus) + Number(hasNmVpn) !== 1)
+        return { ok: false, error: at + " must name exactly one of command, library, dbus or nmVpn" };
+    if (hasLibrary) {
+        var library = requirement.library;
+        if (typeof library !== "string" || library.length > 255 || !/^lib[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*\.so(?:\.[0-9]+)*$/.test(library))
+            return { ok: false, error: at + ".library must be a shared library name without a path or wildcard" };
+        if (requirement.optional !== true)
+            return { ok: false, error: at + ".library needs an optional entry" };
+        return { ok: true, at: at + ".library", name: library };
+    }
     if (hasCommand) {
         if (!PackageManagers.validCommand(requirement.command))
             return { ok: false, error: at + ".command must be a bare command name looked up on PATH, got " + JSON.stringify(requirement.command) };
@@ -2818,7 +2838,8 @@ function requirementIdentity(requirement, at) {
 // The first defect of a `requirements` list, or "": a manifest's key and
 // the core's own config/requirements.json both pass through here. Each
 // entry is an object of REQUIREMENT_KEYS and names exactly one identity:
-// `command`, a bare command name PackageManagers.validCommand accepts, or
+// `command`, a bare command name PackageManagers.validCommand accepts,
+// `library`, an optional shared library by filename alone, or
 // `dbus`, a well-known name on the system or session bus with the `label`
 // a page lists it by, one printable line of 1 to REQUIREMENT_LABEL_MAX
 // characters; or `nmVpn`, a NetworkManager VPN `service` with that same
@@ -2909,7 +2930,7 @@ function requirementsError(requirements) {
 // false, `drmDriver` null and `requestOnly` false when absent.
 function normalRequirements(requirements) {
     return requirements.map(function (entry) {
-        var title = entry.command !== undefined ? entry.command : entry.dbus !== undefined ? entry.dbus.label : entry.nmVpn.label;
+        var title = entry.dbus !== undefined ? entry.dbus.label : entry.nmVpn !== undefined ? entry.nmVpn.label : requirementName(entry);
         return { name: requirementName(entry), title: title, bus: entry.dbus === undefined ? null : entry.dbus.bus, packages: entry.packages === undefined ? {} : clone(entry.packages), optional: entry.optional === true, purpose: entry.purpose, floor: entry.floor === undefined ? null : entry.floor, onRequest: entry.install === REQUIREMENT_ON_REQUEST, drmDriver: entry.drmDriver === undefined ? null : entry.drmDriver, requestOnly: entry.requestOnly === true };
     });
 }

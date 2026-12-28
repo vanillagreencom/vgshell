@@ -19,7 +19,7 @@ A small core limits the effect of feature changes. Hosts and capabilities let pl
 - Put a new surface or service in its own plugin directory and manifest. Review holds this boundary.
 - Import only modules `scripts/check-plugin-boundary.py` permits and files inside the plugin. Never import another plugin or a core file, create a surface, instantiate a lent object or call `Hyprland.dispatch`. That checker enforces these boundaries.
 - Judge status replies through `shell.status.isOk` before a literal comparison. `scripts/check-plugin-boundary.py` checks direct comparisons and local `const` or `let` bindings; review holds replies that leave that binding.
-- Declare no plugin dependency and name no plugin in requirements. `PluginLogic.validateManifest` and `requirementsError` refuse them. A NetworkManager VPN requirement names the service from its installed `.name` file; it need not hold a live bus name while idle.
+- Declare no plugin dependency and name no plugin in requirements. `PluginLogic.validateManifest` and `requirementsError` refuse them. A NetworkManager VPN requirement names the service from its installed `.name` file; it need not hold a live bus name while idle. A library requirement names one shared library by filename. `bin/vgshell-scan` checks for the file without loading it.
 - Declare requests to the core as manifest data, never Lua, code or command strings ([D011](../decisions/D011-native-manifest-no-cross-shell-compatibility.md)). `bin/lib/check-manifests.js` judges bundled manifests; review catches code inside string values.
 
 ### Core

@@ -517,6 +517,39 @@ function systemValueActions(ctx, check) {
     check("system action after a failed report is refused", ctx.systemActionRequest(["apply", "power-key"], ctx.systemUnknown("probe-failed")).ok, false);
 }
 
+function searchableChoices(ctx, check) {
+    const status = { cities: { type: "choices", label: "Cities" } };
+    const spec = { type: "string", label: "City", optionsFrom: "cities" };
+    for (const [field, accepted] of [
+        [{ ...spec, searchable: true }, true],
+        [{ ...spec, searchable: "yes" }, false],
+        [{ type: "string", label: "City", presets: [{ value: "a" }], searchable: true }, false]
+    ]) check("searchable: declaration " + JSON.stringify(field), ctx.schemaError({ city: field }, { city: "" }, status) === "", accepted);
+    for (const [searchable, count, accepted] of [[false, 65, false], [true, 768, true], [true, 769, false]]) {
+        const manifest = { status, schema: { city: { ...spec, searchable } } };
+        const choices = Array.from({ length: count }, (_, i) => ({ label: "City " + i, value: String(i) }));
+        check("searchable: " + searchable + " with " + count + " cities", ctx.statusWrite(manifest, {}, "cities", choices).ok, accepted);
+    }
+    const large = Array.from({ length: 400 }, (_, i) => ({ label: "City", value: "a".repeat(180) + i }));
+    const manifest = { status, schema: { city: { ...spec, searchable: true } } };
+    check("searchable: the byte ceiling holds", ctx.statusWrite(manifest, {}, "cities", large).ok, false);
+}
+
+function libraryRequirements(ctx, check) {
+    const library = "libKF6I18nLocaleData.so.6";
+    const entry = { library, optional: true, packages: { pacman: "ki18n" }, purpose: "Maps a location to a time zone" };
+    for (const [name, patch] of [
+        ["path", { library: "/usr/lib/" + library }], ["wildcard", { library: "lib*.so.6" }],
+        ["required", { optional: false }], ["version probe", { floor: "1.0.0" }],
+        ["command too", { command: "clock" }], ["question mark", { library: "lib?.so" }]
+    ]) check("library: rejects " + name, ctx.requirementsError([{ ...entry, ...patch }]) !== "", true);
+    check("library: accepts the optional library", ctx.requirementsError([entry]), "");
+    const manifest = { requirements: ctx.normalRequirements([entry]) };
+    check("library: uses the normal package offer", ctx.noticeView(manifest, [library], {}, { commands: [library], required: [] },
+        { primary: { id: "pacman", binary: "pacman" }, overlays: [], sources: [] }).rows.map(row => [row.name, row.package]),
+        [[library, { manager: "pacman", name: "ki18n" }]]);
+}
+
 function suite(ctx, configLogic, check) {
     const currentVersion = configLogic.CONFIG_VERSION;
     systemValueActions(ctx, check);
@@ -528,6 +561,8 @@ function suite(ctx, configLogic, check) {
     stayAwakeMigration(configLogic, check);
     unplacedMounts(ctx, check);
     nmVpnRequirements(ctx, check);
+    libraryRequirements(ctx, check);
+    searchableChoices(ctx, check);
     drmDriverRequirements(ctx, check);
     infoLines(ctx, check);
     // Published state and key-list hints use the same visible words as their
@@ -1055,9 +1090,9 @@ function suite(ctx, configLogic, check) {
         ["requirements not a list", { requirements: { command: "gum" } }, "requirements must be a list"],
         ["a requirement that is a plugin id string", { requirements: ["vgs.settings"] }, "requirements.0 must be an object"],
         ["a requirement with an unknown key", { requirements: [{ command: "gum", purpose: "p", plugin: "vgs.settings" }] }, "requirements.0 has unknown key \"plugin\""],
-        ["a requirement with command and dbus", { requirements: [{ command: "gum", dbus: { bus: "system", name: "org.freedesktop.UPower.PowerProfiles" }, purpose: "p" }] }, "requirements.0 must name exactly one of command, dbus or nmVpn"],
+        ["a requirement with command and dbus", { requirements: [{ command: "gum", dbus: { bus: "system", name: "org.freedesktop.UPower.PowerProfiles" }, purpose: "p" }] }, "requirements.0 must name exactly one of command, library, dbus or nmVpn"],
         ["a requirement command that is a path", { requirements: [{ command: "/usr/bin/gum", purpose: "p" }] }, "requirements.0.command must be a bare command name looked up on PATH, got \"/usr/bin/gum\""],
-        ["a requirement without an identity", { requirements: [{ purpose: "p" }] }, "requirements.0 must name exactly one of command, dbus or nmVpn"],
+        ["a requirement without an identity", { requirements: [{ purpose: "p" }] }, "requirements.0 must name exactly one of command, library, dbus or nmVpn"],
         ["a requirement command spelt as a plugin id", { requirements: [{ command: "vgs.settings", purpose: "p" }] }, "requirements.0.command \"vgs.settings\" is spelt as a plugin id: a requirement names a command or D-Bus name, never a plugin (D005)"],
         ["a requirement dbus bus outside the table", { requirements: [{ dbus: { bus: "starter", name: "org.freedesktop.UPower.PowerProfiles" }, purpose: "p" }] }, "requirements.0.dbus.bus must be one of system, session"],
         ["a requirement dbus name with one element", { requirements: [{ dbus: { bus: "system", name: "org" }, purpose: "p" }] }, "requirements.0.dbus.name must be a well-known D-Bus name"],
@@ -3899,7 +3934,7 @@ function clockMigration(logic, configLogic, check, bundled, shipped, onlyMoved =
             [result.config === input, result.migrated, typeof result.error], [true, false, "string"]);
     }
     const effective = configLogic.effectiveConfig(shipped, moved.config);
-    check("Clock migration: Clock reads its migrated settings", logic.settingsFor(effective, clock), settings);
+    check("Clock migration: Clock reads its migrated settings", logic.settingsFor(effective, clock), { clockFormat: settings.clockFormat, timeZone: "", calendarUrl: settings.calendarUrl, openWith: settings.openWith });
     check("Clock migration: Bar reads its remaining setting", logic.settingsFor(effective, bar), { hidden: true });
 
     const customKeys = [
@@ -4342,7 +4377,7 @@ const CONTROLS = [
     ["requirements is a list", "if (!Array.isArray(requirements))\n        return \"requirements must be a list\";", "if (false)\n        return \"requirements must be a list\";"],
     ["a requirement is an object", "if (!isPlainObject(requirement))", "if (false)"],
     ["a requirement carries known keys", "if (REQUIREMENT_KEYS.indexOf(keys[k]) === -1)", "if (false)"],
-    ["a requirement names one identity", "if (Number(hasCommand) + Number(hasDbus) + Number(hasNmVpn) !== 1)", "if (false)"],
+    ["a requirement names one identity", "if (Number(hasCommand) + Number(hasLibrary) + Number(hasDbus) + Number(hasNmVpn) !== 1)", "if (false)"],
     ["a NetworkManager VPN service needs its namespace", "service.indexOf(NM_VPN_SERVICE_PREFIX) !== 0", "false", "nmVpn:"],
     ["a requirement command is a bare command name", "if (!PackageManagers.validCommand(requirement.command))", "if (false)"],
     ["a requirement command is never a plugin id", "if (ConfigLogic.PLUGIN_ID_PATTERN.test(requirement.command))", "if (false)"],

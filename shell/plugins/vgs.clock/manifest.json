@@ -14,15 +14,20 @@
     "panel": "Calendar.qml",
     "service": "Service.qml"
   },
-  "capabilities": ["run", "requirements", "status", "surfaces"],
+  "capabilities": ["configure", "run", "requirements", "status", "surfaces"],
   "capabilityKinds": {
+    "configure": ["service"],
     "run": ["panel"],
     "requirements": ["service"],
-    "status": ["service"],
     "surfaces": ["bar-widget", "panel"]
   },
   "defaultSection": "center",
   "requirements": [
+    {"command": "timedatectl", "packages": {"pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd"}, "optional": true, "purpose": "Reads and changes the system time zone"},
+    {"command": "dbus-monitor", "packages": {"pacman": "dbus", "apt": "dbus-bin", "dnf": "dbus-tools", "nix": "dbus"}, "optional": true, "purpose": "Detects time zone changes made outside Clock"},
+    {"command": "python3", "packages": {"pacman": "python", "apt": "python3", "dnf": "python3", "nix": "python3"}, "optional": true, "purpose": "Looks up the time zone for Automatic"},
+    {"dbus": {"bus": "system", "name": "org.freedesktop.NetworkManager", "label": "NetworkManager"}, "packages": {"pacman": "networkmanager", "apt": "network-manager", "dnf": "NetworkManager", "nix": "networkmanager"}, "optional": true, "purpose": "Reads nearby Wi-Fi access points for Automatic"},
+    {"library": "libKF6I18nLocaleData.so.6", "packages": {"pacman": "ki18n", "apt": "libkf6i18nlocaledata6", "dnf": "kf6-ki18n", "nix": "kdePackages.ki18n"}, "optional": true, "purpose": "Maps your location to a time zone for Automatic"},
     {"command": "gio", "packages": {"pacman": "glib2", "apt": "libglib2.0-bin", "dnf": "glib2", "nix": "glib"}, "optional": false, "purpose": "Opens a calendar day in the default browser"},
     {"command": "chromium", "packages": {"pacman": "chromium", "apt": "chromium", "nix": "chromium"}, "optional": true, "purpose": "Opens a calendar day in a Chromium profile"},
     {"command": "google-chrome-stable", "packages": {"aur": "google-chrome", "nix": "google-chrome"}, "optional": true, "purpose": "Opens a calendar day in a Google Chrome profile"},
@@ -32,6 +37,7 @@
   ],
   "settings": {
     "clockFormat": "ddd d MMM  HH:mm",
+    "timeZone": "",
     "calendarUrl": "https://calendar.google.com/calendar/r/day/{year}/{month}/{day}",
     "openWith": ""
   },
@@ -53,6 +59,15 @@
         { "value": "ddd d MMM" }
       ]
     },
+    "timeZone": {
+      "type": "string",
+      "label": "Time zone",
+      "group": "Clock",
+      "description": "Changes need system permission. Automatic sends nearby Wi-Fi access point addresses to BeaconDB, which also sees your public IP.",
+      "optionsFrom": "timeZones",
+      "searchable": true,
+      "problem": "timeZoneProblem"
+    },
     "calendarUrl": {
       "type": "string",
       "label": "Calendar",
@@ -72,6 +87,9 @@
     }
   },
   "status": {
+    "timeZones": { "type": "choices", "label": "Time zones", "hidden": true },
+    "confirmedZone": { "type": "text", "label": "System time zone", "hidden": true },
+    "timeZoneProblem": { "type": "text", "label": "Time zone problem", "hidden": true },
     "browserProfiles": { "type": "choices", "label": "Browser profiles", "hidden": true }
   }
 }

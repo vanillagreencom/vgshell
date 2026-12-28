@@ -10,6 +10,9 @@ manifest and one listing per PATH directory shared by the core and plugins.
 The probe rows read each plugin's `missing` list with a stub PATH. The D-Bus rows
 run it against a private dbus-daemon and read owned, activatable and absent
 names; their controls answer every name present and ignore activatable names.
+The library rows use private directories and an inert shared library file.
+Clock's location rows exercise the helper on synthetic APs, replies and map
+results without a bus, network, installed library or system clock change.
 The command probe control runs rows against a copy of the scanner that finds every command. The core
 rows probe a --core requirements file beside a plugin; their control reads
 that file as a manifest. The version rows run --versions with a PATH of
@@ -54,6 +57,7 @@ import shlex
 import signal
 import shutil
 import subprocess
+import struct
 import sys
 import tempfile
 import time
@@ -344,6 +348,184 @@ def nm_vpn_rows(script=SCAN, quiet=False):
             entry = one_entry(scan(os.path.join(tmp, "plugins"), script=target))
             good = entry is not None and entry["missing"] == ([] if present else [service])
             results.append(good if quiet else report("nmVpn: " + name, good, str(entry)))
+    return results
+
+
+def library_rows(script=SCAN, quiet=False):
+    """A regular file establishes presence even when it cannot be loaded.
+    A refused manifest reaches the scanner before the judge rejects it."""
+    library = "libVGSFixture.so.6"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        module = scanner_module(script)
+        module.LIBRARY_DIRECTORIES = (str(root / "private"),)
+        plant(tmp, {"private/" + library: "inert", "outside/" + library: "outside",
+                    "private/libDirectory.so.6/entry": ""})
+        rows = [
+            ("regular file", library, []),
+            ("missing version", "libVGSFixture.so.5", ["libVGSFixture.so.5"]),
+            ("directory", "libDirectory.so.6", ["libDirectory.so.6"]),
+            ("relative path", "../outside/" + library, ["../outside/" + library]),
+            ("absolute path", str(root / "outside" / library), [str(root / "outside" / library)]),
+            ("wildcard", "libVGS*.so.6", ["libVGS*.so.6"]),
+            ("embedded NUL", library + "\0", [library + "\0"]),
+        ]
+        results = []
+        for name, key, expected in rows:
+            text = json.dumps({"requirements": [{"library": key, "optional": True, "purpose": "Map"}]})
+            got = module.missing_requirements(text, {}, {})
+            good = got == expected
+            results.append(good if quiet else report("library: " + name, good, str(got)))
+        return results
+
+
+def clock_location_rows():
+    """Feed Clock the documented D-Bus property layout and BeaconDB JSON.
+    No live transport is needed to exercise the disclosure and accuracy rules."""
+    path = pathlib.Path(SCAN).resolve().parents[1] / "shell/plugins/vgs.clock/locate.py"
+    with mock.patch.object(sys, "dont_write_bytecode", True):
+        helper = scanner_module(str(path))
+    results = []
+
+    def point(mac, name=b"visible", seen=999):
+        return {"HwAddress": (b"s", mac), "Ssid": (b"ay", name), "LastSeen": (b"i", seen)}
+
+    first, second = "00:11:22:33:44:55", "04:AA:BB:CC:DD:EE"
+    # a{sv} with an ay, y, s and signed i, including inter-entry padding.
+    entries = bytearray()
+    for key, kind, data in [
+        (b"Ssid", b"ay", struct.pack("<I", 7) + b"visible"),
+        (b"Strength", b"y", b"\x39"),
+        (b"HwAddress", b"s", struct.pack("<I", 17) + first.encode() + b"\0"),
+        (b"LastSeen", b"i", struct.pack("<i", 999)),
+    ]:
+        entries.extend(bytes(-len(entries) % 8))
+        entries.extend(struct.pack("<I", len(key)) + key + b"\0" + bytes([len(kind)]) + kind + b"\0")
+        if kind != b"y":
+            entries.extend(bytes(-len(entries) % 4))
+        entries.extend(data)
+    ap_body = struct.pack("<I", len(entries)) + bytes(4) + entries
+    wire = scanner_module(SCAN).dbus_wire
+    # One ethernet adapter, one Wi-Fi adapter, one cached AP. Keep the
+    # production body packing and parsing and replace the socket boundary.
+    def paths(*values):
+        data = bytearray()
+        for value in values:
+            data.extend(bytes(-len(data) % 4))
+            data.extend(wire.pack_string(value))
+        return struct.pack("<I", len(data)) + data
+
+    with mock.patch.object(wire, "connect") as connect, mock.patch.object(wire, "call") as call:
+        call.side_effect = [paths("/eth", "/wifi"), b"\x01u\0\0\x01\0\0\0",
+                            b"\x01u\0\0\x02\0\0\0", paths("/ap"), ap_body]
+        decoded = helper.access_points(wire)
+        results.append(report("Clock reads cached Wi-Fi access points on the system bus",
+                              connect.call_args.args[0] == "system"
+                              and [item.args[2] for item in call.call_args_list]
+                              == ["GetDevices", "Get", "Get", "GetAccessPoints", "GetAll"]
+                              and call.call_args_list[-2].args[7] == "/wifi"
+                              and call.call_args_list[-1].args[7] == "/ap"))
+    points = decoded + [point(second), point(second.lower()), point("02:11:22:33:44:55"),
+              point("01:11:22:33:44:55"), point("00:00:00:00:00:00"), point("invalid"),
+              point("08:11:22:33:44:55", b""), point("0c:11:22:33:44:55", b"x_nomap"),
+              point("10:11:22:33:44:55", seen=-1), point("14:11:22:33:44:55", seen=879),
+              point("18:11:22:33:44:55", seen=1001)]
+    request = helper.request_body(points, 1000)
+    body = json.loads(request)
+    results.append(report("Clock sends only distinct eligible addresses with IP fallback disabled", body == {
+        "wifiAccessPoints": [{"macAddress": first}, {"macAddress": second.lower()}],
+        "considerIp": False, "fallbacks": {"ipf": False},
+    }))
+    try:
+        helper.request_body(points + [point(second, b"private_nomap")], 1000)
+    except helper.Unavailable as exc:
+        results.append(report("Clock refuses a single eligible address", str(exc) == "wifi"))
+    else:
+        results.append(report("Clock refuses a single eligible address", False))
+
+    valid = {"location": {"lat": 40, "lng": -73}, "accuracy": 1000}
+    with mock.patch.object(helper.http.client, "HTTPSConnection") as transport:
+        connection = transport.return_value
+        reply = connection.getresponse.return_value.__enter__.return_value
+        reply.status = 200
+        reply.length = 0
+        reply.getheader.return_value = "application/json"
+        reply.read.return_value = json.dumps(valid).encode()
+        got = helper.locate(request, "0.1.4")
+        args = connection.request.call_args.args
+        results.append(report("Clock posts once to BeaconDB with its version", got == (40, -73, 1000)
+                              and transport.call_args.args == ("api.beacondb.net",)
+                              and connection.request.call_count == 1
+                              and args[:3] == ("POST", "/v1/geolocate", request)
+                              and args[3]["User-Agent"] == "VGS/0.1.4"))
+        for status, data in [(302, reply.read.return_value), (200, b" " * 4096 + reply.read.return_value)]:
+            reply.status = status
+            reply.read.return_value = data
+            try:
+                helper.locate(request, "0.1.4")
+            except helper.Unavailable as exc:
+                good = str(exc) == "unknown"
+            else:
+                good = False
+            results.append(report("Clock rejects redirect or oversized reply " + str(status), good))
+    results.append(report("Clock accepts a Wi-Fi fix at 1 km",
+                          helper.position(json.dumps(valid).encode()) == (40, -73, 1000)))
+    for name, reply in [
+        ("fallback", dict(valid, fallback="ipf")), ("missing accuracy", {"location": valid["location"]}),
+        ("poor accuracy", dict(valid, accuracy=1001)), ("zero accuracy", dict(valid, accuracy=0)),
+        ("boolean", dict(valid, accuracy=True)), ("nonfinite", dict(valid, accuracy=float("nan"))),
+        ("longitude", dict(valid, location={"lat": 40, "lng": 181})),
+        ("latitude", dict(valid, location={"lat": -91, "lng": -73})), ("malformed", []),
+    ]:
+        try:
+            helper.position(json.dumps(reply).encode())
+        except helper.Unavailable as exc:
+            results.append(report("Clock rejects " + name, str(exc) == "unknown"))
+        else:
+            results.append(report("Clock rejects " + name, False))
+    lookup = mock.Mock(return_value=b"America/New_York")
+    results.append(report("Clock samples the accuracy circle",
+                          helper.zone_at(lookup, 40, -73, 1000) == "America/New_York"
+                          and lookup.call_count == 9))
+    lookup.side_effect = [b"America/New_York", b"America/Chicago"]
+    try:
+        helper.zone_at(lookup, 40, -73, 1000)
+    except helper.Unavailable as exc:
+        results.append(report("Clock refuses a zone boundary", str(exc) == "ambiguous"))
+    else:
+        results.append(report("Clock refuses a zone boundary", False))
+    with mock.patch.object(helper, "load_map", side_effect=AssertionError("live lookup")), \
+            mock.patch.object(helper.signal, "alarm"), mock.patch.object(sys, "argv", ["locate.py", "/lib", "0.1.4"]):
+        for env in [{"VGS_TEST_RUN": "1"}, {"VGS_TEST_RUN": ""}, {"VGSHELL_WORLD_ROOT": "/world"}]:
+            with mock.patch.dict(os.environ, env, clear=True):
+                try:
+                    helper.main()
+                except helper.Unavailable as exc:
+                    good = str(exc) == "scan"
+                else:
+                    good = False
+                results.append(report("Clock refuses a missing sandbox fixture " + str(env), good))
+
+    # Replace both transports before clearing the test marker. Exercise the
+    # helper's stage-specific errors without connecting to a bus or server.
+    with mock.patch.dict(os.environ, {}, clear=True), mock.patch.dict(sys.modules, {"dbus_wire": wire}), \
+            mock.patch.object(sys, "argv", ["locate.py", "/lib", "0.1.4"]), \
+            mock.patch.object(sys, "path", sys.path.copy()), mock.patch.object(sys, "dont_write_bytecode", True), \
+            mock.patch.object(helper.signal, "alarm"), mock.patch.object(helper.signal, "signal") as install, \
+            mock.patch.object(helper, "load_map", return_value=lookup), \
+            mock.patch.object(wire, "connect") as connect, mock.patch.object(helper, "locate") as post:
+        def timeout(*args):
+            install.call_args.args[1](helper.signal.SIGALRM, None)
+
+        for name, failure in [("unavailable", OSError()), ("timeout", timeout)]:
+            connect.side_effect = failure
+            try:
+                helper.main()
+            except helper.Unavailable as exc:
+                good = str(exc) == "scan" and not post.called
+            else:
+                good = False
+            results.append(report("Clock distinguishes a NetworkManager " + name + " from insufficient points", good))
     return results
 
 
@@ -1461,6 +1643,10 @@ def main():
     results.append(mutant_control("the DRM rows reject the original scan without driver facts",
                                   'return {"nvidia": probed[key]}', 'return {}', drm_driver_rows))
     results += nm_vpn_rows()
+    results += library_rows()
+    results.append(mutant_control("the library rows reject treating a missing file as present",
+                                  "present = probed[key]", "present = True", library_rows))
+    results += clock_location_rows()
     results.append(mutant_control("the VPN rows reject treating a missing plugin as present",
                                   'present = name in probed[("nmVpn",)]', 'present = True', nm_vpn_rows))
     results += dbus_rows()
