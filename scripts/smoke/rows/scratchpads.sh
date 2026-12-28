@@ -28,7 +28,9 @@
 # nested output; a focus move to a window on the nested output hides it. A
 # press beside the shown pad hides it. With special fallthrough on or off,
 # one Plugins bar click raises the window behind the pad and dismisses
-# the pad; the next click hides Plugins. A pad whose app maps no window ends
+# the pad; the next click hides Plugins. With it on or off, the pad's key
+# typed as soon as the Plugins window maps shows the pad, and the pad stays
+# shown. A pad whose app maps no window ends
 # in exactly one notification. A start with the pad set to start at login starts
 # its app once, hidden, and a shell started again takes that window and
 # starts nothing. Turning Scratchpads off and Remove each bring the pad's
@@ -48,7 +50,8 @@
 # row puts the harness hyprland.lua
 # back at its end.
 # No latency is measured; each reading polls every 200 ms for up to 5 s,
-# the notification reading every 200 ms for up to 25 s.
+# the notification reading every 200 ms for up to 25 s, and the wait for
+# the Plugins window's map event every 10 ms.
 # loads: bin/lib/qml-library.js -- a load past a process the row runs, or a copy
 # loads: shell/Core/HyprlandLayer.qml shell/Hosts/BackgroundHost.qml -- a startup file the row observes
 # loads: shell/Hosts/SummonHost.qml -- a startup file the row observes
@@ -426,10 +429,13 @@ rest_pointer
 # pad's window.active hook closes it instead. In either case the next
 # bar click can hide the same Plugins window.
 sp_fallthrough() { hypr -j getoption input:special_fallthrough | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["bool"]))'; }
+sp_fallthrough_set() { # WANTED
+  expect "the nested compositor applies special_fallthrough=$1" ok hypr eval "hl.config({ input = { special_fallthrough = $1 } })"
+  expect "Hyprland reads back special_fallthrough=$1" "$1" sp_fallthrough
+}
 sp_bar_toggle() {
   local wanted="$1" key="bar:$sp_monitor_name" raise hide address
-  expect "the nested compositor applies special_fallthrough=$wanted" ok hypr eval "hl.config({ input = { special_fallthrough = $wanted } })"
-  expect "Hyprland reads back special_fallthrough=$wanted" "$wanted" sp_fallthrough
+  sp_fallthrough_set "$wanted"
   expect "the Plugins window opens before the pad" ok ipc shell summon window vgs.settings '{}'
   expect_poll "Plugins holds the keyboard before the pad" true window_keyboard vgs.settings
   address="$(window_address Plugins)" || return 1
@@ -457,11 +463,52 @@ sp_bar_toggle() {
     expect_poll "the pad is hidden after the bar check" hidden sp_state
   fi
 }
+# sp_plugins_mapped LINE: whether the event log holds a map of the Plugins
+# window after line LINE.
+sp_plugins_mapped() { awk -F, -v from="$1" -v class="$shell_class" 'NR > from && $1 ~ /^openwindow>>/ && $3 == class && $4 == "Plugins" { found = 1 } END { exit !found }' "$sp_events"; }
+# sp_open_press WANTED: the pad's key typed as soon as the Plugins window
+# maps, while the shell still reads that window's address to activate it.
+# The summon runs in the background, so its reply delays no press. No step
+# returns early: the pad and Plugins are hidden again after a failure too.
+sp_open_press() { # WANTED
+  local lines summon_pid mapped=false reply="$sandbox/scratchpads-open-press.reply"
+  local when="as Plugins opens with special_fallthrough=$1"
+  sp_fallthrough_set "$1"
+  rest_pointer || fail "resting the pointer before the press $when failed"
+  expect_poll "Plugins is hidden before the press $when" 0 window_count Plugins
+  expect_poll "the pad is hidden before the press $when" hidden sp_state
+  expect "the pad's window runs before the press $when" 1 sp_windows
+  lines="$(sp_event_lines)"
+  ipc shell summon window vgs.settings '{}' >"$reply" &
+  summon_pid=$!
+  smoke_poll_tries 10
+  for _ in $(seq 1 "$smoke_poll_n"); do
+    if sp_plugins_mapped "$lines"; then mapped=true; break; fi
+    sleep 0.01
+  done
+  if [[ $mapped == true ]]; then
+    sp_press || fail "typing the pad's key $when failed"
+    expect_poll "a press $when shows the pad" shown sp_state
+    expect "the pad stays shown after a press $when" held sp_holds shown
+  else
+    fail "no Plugins window mapped for the press $when"
+  fi
+  wait "$summon_pid" || fail "the summon for the press $when failed"
+  expect "the summon for the press $when is accepted" ok cat -- "$reply"
+  if [[ $(sp_state) != hidden ]]; then
+    sp_press || fail "typing the pad's key to hide after the press $when failed"
+    expect_poll "the key hides the pad after the press $when" hidden sp_state
+  fi
+  expect "Plugins is hidden after the press $when" ok ipc shell hide window vgs.settings
+  expect_poll "the Plugins window is gone after the press $when" 0 window_count Plugins
+}
 sp_fallthrough_before="$(sp_fallthrough)"
 expect "the Plugins plug can be placed for pad toggling" ok ipc shell setPluginPlaced vgs.settings true
 expect_poll "the Plugins plug is built for pad toggling" '"vgs.settings"' ipc smoke readInstance "bar:$sp_monitor_name" vgs.settings moduleName
 sp_bar_toggle false
 sp_bar_toggle true
+sp_open_press false
+sp_open_press true
 expect "the nested compositor restores special_fallthrough" ok hypr eval "hl.config({ input = { special_fallthrough = $sp_fallthrough_before } })"
 expect "the Plugins plug is taken off after pad toggling" ok ipc shell setPluginPlaced vgs.settings false
 rest_pointer

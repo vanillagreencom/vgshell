@@ -166,16 +166,19 @@ Singleton {
         if (appWindows.indexOf(record) === -1) return;
         appWindows = appWindows.filter(other => other !== record);
         record.state = { phase: "failed", error: "refused: window-map=unmapped" };
-        if (record.window !== null && activationWindow === record.window) {
-            ++activationEpoch;
-            activationWindow = null;
-        }
+        if (record.window !== null && activationWindow === record.window) dropActivation();
         record.destroy();
     }
 
     function forgetWindow(window) {
         const record = windowRecord(window);
         if (record !== null) forgetAppWindow(record);
+    }
+
+    // The new epoch makes an in-flight read and a queued dispatch inert.
+    function dropActivation() {
+        ++activationEpoch;
+        activationWindow = null;
     }
 
     function activateWindow(window) {
@@ -435,13 +438,21 @@ Singleton {
     // request ran. A DONE judges the answer, as the layer's `vgs-pad=<key>`
     // refusals are answers a plugin acts on, so only a toggle without one
     // logs a refusal.
+    // An accepted toggle drops the window activation that still waits. A
+    // window that just opened is activated only after hyprctl reads, and
+    // focus on a regular window closes a shown pad, so that late focus would
+    // close the pad the user just asked for. The queue runs in order: an
+    // activation already sent lands before the toggle, and one asked for
+    // later stands, since the user then went to that window.
     function togglePad(name, screen, done) {
         const r = Dispatch.padRequest(name, screen, Hyprland.usingLua);
         if (!r.ok) {
             console.error("compositor: " + r.error);
             return r.error;
         }
-        return enqueue(r.argv, done, typeof done === "function");
+        const queued = enqueue(r.argv, done, typeof done === "function");
+        if (queued === "ok") dropActivation();
+        return queued;
     }
 
     // Size and place a floating window in one request
