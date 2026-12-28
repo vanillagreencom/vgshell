@@ -86,7 +86,7 @@ function reviewed(name,{id=name,baseline=null,agent="codex",status={},chosen=age
  assert.deepEqual(savedAfter,settings,id+": the saved review choice is unchanged");
  if(chosen===null){
   assert.equal(fs.existsSync(evidence),false,id+": no reviewer started");
-  assert.deepEqual(offers.at(-1)?.offered,["Install without review","Skip AUR packages"],id+": no account chooser");
+  assert.deepEqual(offers.at(-1)?.offered,["Sign in to "+(agent==="codex"?"Codex":"Claude Code"),"Install without review","Skip AUR packages"],id+": the sign-in is the next step, with no account chooser");
   if(timeout){
    assert.match(result.stdout,/vgshell: review-diagnostic: account-verification=command-timeout/);
    assert.match(result.stdout,/vgshell: package-review: Review account verification was unavailable:/);
@@ -95,7 +95,9 @@ function reviewed(name,{id=name,baseline=null,agent="codex",status={},chosen=age
    try{stat=fs.readFileSync("/proc/"+worker+"/stat","utf8");}
    catch(error){if(error.code!=="ENOENT")throw error;}
    assert.ok(stat===undefined||stat.slice(stat.lastIndexOf(")")+2).startsWith("Z "),id+": deadline stops the status worker");
-  }else if(!reason)assert.match(result.stdout,/vgshell: package-review: No signed-in review account could be found;/);
+  }else if(!reason){
+   assert.ok(result.stdout.includes("vgshell: package-review: "+(agent==="codex"?"Codex":"Claude Code")+" is not signed in on the account in ~/."+agent+"."),id+": one line says which account is signed out");
+  }
   return meta;
  }
 

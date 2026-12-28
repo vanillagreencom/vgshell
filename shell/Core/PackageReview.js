@@ -6,6 +6,11 @@ function hasOwn(object, key) { return Object.prototype.hasOwnProperty.call(objec
 function isPlainObject(value) { return value !== null && typeof value === "object" && !Array.isArray(value); }
 function sameJson(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
 
+// The word that has Codex write its final message as the verdict, and what
+// the prompt then adds: the shared prompt asks for a written file.
+var VERDICT_REPLY = "--output-last-message=verdict";
+var VERDICT_REPLY_PROMPT = "\n## Your final message\n\nYou cannot write a file in this review. Do not write `verdict`. In place of step 4's message, make your final message exactly the text step 3 describes for `verdict`, with no other text and no code fence.\n";
+
 // Every review agent, shipped or saved, starts in its own review's evidence
 // folder, unless its row sets startsInHome (reviewCommand): then it starts
 // in the stable agent home. The package owner keeps verdict state and
@@ -43,22 +48,36 @@ var REVIEW_AGENTS = [
     // https://code.claude.com/docs/en/tools-reference, https://code.claude.com/docs/en/chrome,
     // https://code.claude.com/docs/en/security
     { id: "claude", label: "Claude Code", command: ["claude", "-p", "--model", "opus", "--effort", "medium", "--tools", "Read,Glob,Grep,Write",
-        "--strict-mcp-config", "--permission-mode", "dontAsk", "--no-chrome"], access: ["--add-dir={evidence}", "--allowedTools=Edit(/{evidence}/verdict)"], startsInHome: true },
-    // workspace-write lets Codex's shell write only in its working directory,
-    // /tmp and $TMPDIR (`codex debug prompt-input`, codex-cli 0.167.0), and
-    // that directory is one review's evidence folder, so no other review,
-    // verdict state or build folder is writable.
-    // Started in the agent home with -C naming that folder, 0.167.0 refused
-    // to start a turn: "the selected permission profile cannot be safely
-    // represented by the legacy app-server sandbox policy" (VGS-2469).
-    // With never, a hostile recipe cannot ask the owner to approve an
-    // escalated command. Measured with never (codex-cli 0.167.0,
-    // 2026-11-11, VGS-2476): the turn started, the sandbox refused writes
-    // outside the evidence folder and the verdict was written.
-    // Codex 0.167.0's turn_permissions_overrides rejects lossy legacy sandbox
-    // projection (codex-rs/tui/src/app_server_session.rs). Selecting the built-in
-    // workspace profile by name retains its sandbox without that round-trip.
-    { id: "codex", label: "Codex", command: ["codex", "-m", "gpt-6.1-sol", "-c", "model_reasoning_effort=medium", "-c", "default_permissions=:workspace", "--ask-for-approval", "never"] }
+        "--strict-mcp-config", "--permission-mode", "dontAsk", "--no-chrome"], access: ["--add-dir={evidence}", "--allowedTools=Edit(/{evidence}/verdict)"],
+        signIn: ["claude", "auth", "login"], startsInHome: true },
+    // codex exec is Codex's documented run without its screen: it reads
+    // saved sign-ins, asks nothing and ends with a failed status when it
+    // cannot run. The evidence folder is no Git repository, which it
+    // otherwise refuses.
+    // https://learn.chatgpt.com/docs/non-interactive-mode
+    // The read-only sandbox lets Codex's shell write nothing, the verdict
+    // included: Codex itself writes its final message to `verdict` in its
+    // working directory, this review's evidence folder, once the turn ends.
+    // It leaves an existing file as it was when it cannot start (codex-cli
+    // 0.180.0, signed out), so each attempt needs a folder with no verdict.
+    // approval_policy=never denies a hostile recipe's escalated command
+    // whatever the user's configuration says. --ask-for-approval before exec
+    // is accepted and then ignored (codex-rs/cli/src/main.rs, rust-v0.180.0).
+    // --ignore-rules: a command an allow rule of the account matches runs
+    // outside the sandbox and asks nothing
+    // (https://learn.chatgpt.com/docs/agent-configuration/rules).
+    // The hooks, plugins and notify words keep the account's hook commands,
+    // plugin MCP servers and notifier from starting, also outside the
+    // sandbox. An MCP server its config.toml names still starts there: only
+    // --ignore-user-config stops it, and that drops a custom model provider
+    // too. Each seen on codex-cli 0.180.0 over a stand-in model server.
+    // The apps word keeps a ChatGPT account's connected apps, on by default,
+    // out of the review
+    // (https://learn.chatgpt.com/docs/config-file/config-reference).
+    // --json, which a saved command does not gain, types each event, so
+    // agentMessages tells Codex's own errors from the recipe text it reads.
+    { id: "codex", label: "Codex", command: ["codex", "exec", "-m", "gpt-6.1-sol", "--effort", "medium", "-c", "approval_policy=never", "--sandbox", "read-only",
+        "--ignore-rules", "--disable", "hooks", "--disable", "plugins", "--disable", "apps", "-c", "notify=[]", "--skip-git-repo-check", "--ephemeral", VERDICT_REPLY], access: ["--json"], signIn: ["codex", "login"] }
 ];
 
 // The `key = value` lines of a .SRCINFO, each { key, value } in file order;
@@ -156,7 +175,8 @@ function reviewPlan(settings, found) {
         label: row === null ? chosen : row.label, command: row === null ? null : row.command.slice() };
 }
 
-// How PLAN runs on one review: { argv, before its prompt, and cwd }. REVIEW
+// How PLAN runs on one review: { argv, before its prompt, cwd, and
+// promptEnd, what its prompt adds }. REVIEW
 // holds the stable agent home and that review's absolute evidence folder.
 // A shipped agent with access words gains them for that folder; a saved
 // command runs as written. Either starts in the home when the row its first
@@ -167,7 +187,8 @@ function reviewCommand(plan, review) {
     var row = reviewAgentRow(plan.agent);
     var argv = plan.state === "agent" && row !== null && hasOwn(row, "access")
         ? plan.command.concat(row.access.map(function (word) { return word.split("{evidence}").join(review.evidence); })) : plan.command.slice();
-    return { argv: argv, cwd: row !== null && row.startsInHome === true ? review.home : review.evidence };
+    return { argv: argv, cwd: row !== null && row.startsInHome === true ? review.home : review.evidence,
+        promptEnd: argv.indexOf(VERDICT_REPLY) >= 0 ? VERDICT_REPLY_PROMPT : "" };
 }
 
 // The account folder AGENT's review runs on, from SAVED, the review
@@ -361,12 +382,12 @@ var FAILURE_INTERVAL_MAX = 16 * 1024 * 1024;
 function transcriptLines(text) {
     var plain = String(text)
         .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, "")
-        .replace(/\u001b\[[0-?]*[ -\/]*[@-~]/g, "")
+        .replace(/(?:\u001b\[|\u009b)[0-?]*[ -\/]*[@-~]/g, "")
         .replace(/\u001b[ -\/]*[0-~]/g, "");
     return plain.split("\n").map(function (line) {
         line = line.replace(/\r+$/, "");
         var cut = line.lastIndexOf("\r");
-        return (cut === -1 ? line : line.slice(cut + 1)).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "");
+        return (cut === -1 ? line : line.slice(cut + 1)).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
     });
 }
 
@@ -523,12 +544,46 @@ var FAILURE_SECRETS = [
 // FAILURE_LINE_MAX characters with an ellipsis. Masking and cutting a
 // line it answered changes nothing, which failureLinesValid reads.
 function failureLines(text) {
-    var lines = transcriptLines(text).map(function (line) {
+    return maskedLines(text, FAILURE_LINE_MAX).slice(-FAILURE_LINES_MAX);
+}
+function maskedLines(text, max) {
+    return transcriptLines(text).map(function (line) {
         var masked = FAILURE_SECRETS.reduce(function (shown, secret) { return shown.replace(secret.pattern, secret.mask); }, line.replace(/\s+$/, ""));
         var chars = Array.from(masked);
-        return chars.length > FAILURE_LINE_MAX ? chars.slice(0, FAILURE_LINE_MAX - 1).join("") + "\u2026" : masked;
+        return chars.length > max ? chars.slice(0, max - 1).join("") + "\u2026" : masked;
     }).filter(function (line) { return line.trim() !== ""; });
-    return lines.slice(-FAILURE_LINES_MAX);
+}
+
+// The most characters of one line agentMessages keeps: a whole sign-in
+// warning, which FAILURE_LINE_MAX would cut before what to do about it.
+var MESSAGE_LINE_MAX = 400;
+
+// The errors and warnings in STDOUT, `codex exec --json`'s events, one per
+// line. Command output, which can quote a recipe, is another item type.
+// https://learn.chatgpt.com/docs/non-interactive-mode
+function eventErrors(stdout) {
+    var out = [];
+    String(stdout).split("\n").forEach(function (line) {
+        var event;
+        try { event = JSON.parse(line); } catch (_) { return; }
+        if (!isPlainObject(event)) return;
+        var error = event.type === "error" ? event : event.type === "turn.failed" ? event.error
+            : event.type === "item.completed" && isPlainObject(event.item) && event.item.type === "error" ? event.item : null;
+        if (isPlainObject(error) && typeof error.message === "string") out.push((error.severity === "warning" ? "Warning: " : "Error: ") + error.message);
+    });
+    return out.join("\n");
+}
+
+// What AGENT's shipped command says to the owner, from its held STDOUT and
+// STDERR: the last distinct lines when the review FAILED, which hold why,
+// else its warning and error lines alone. A log line reads as its message.
+function agentMessages(agent, stdout, stderr, failed) {
+    var said = maskedLines(stderr + "\n" + (agent === "codex" ? eventErrors(stdout) : stdout), MESSAGE_LINE_MAX).map(function (line) {
+        return line.replace(/^\d{4}-\d\d-\d\dT\S+ +(ERROR|WARN) +[\w:]+: /, function (_, level) { return level === "WARN" ? "Warning: " : "Error: "; });
+    });
+    return said.filter(function (line, at) {
+        return said.lastIndexOf(line) === at && (failed || /^(?:warning|error)\b/i.test(line));
+    }).slice(-FAILURE_LINES_MAX);
 }
 
 // Whether LINES is a tail failureLines answered: 1 to FAILURE_LINES_MAX

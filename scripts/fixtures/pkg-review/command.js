@@ -217,7 +217,8 @@ if(name==="makepkg"){
  log("mutation",{cwd:process.cwd()});const status=build();if(status===0)fs.symlinkSync(fs.realpathSync(__filename),path.join(root,"tools/paru"));process.exit(status);
 }
 if(name==="claude"||name==="codex"){
- if(require("./status-command.js").handleStatus(name,args))return;
+ const vendor=require("./status-command.js");
+ if(vendor.handleStatus(name,args)||vendor.handleSignIn(name,args,log))return;
  const reviewDir=/The review directory is `([^`]+)`/.exec(args.at(-1))?.[1],listed=reviewDir&&path.join(reviewDir,"packages.txt");
  // Each harness's account variable as the agent received it, null when unset.
  const harnesses=require("../../../bin/lib/qml-library.js").load(path.resolve(__dirname,"../../../shell/Commons/AccountDirectories.js")).HARNESSES;
@@ -233,6 +234,8 @@ if(name==="claude"||name==="codex"){
   const snapshots=path.join(root,"agent-evidence");fs.mkdirSync(snapshots,{recursive:true});
   fs.cpSync(reviewDir,path.join(snapshots,String(fs.readdirSync(snapshots).length)),{recursive:true,verbatimSymlinks:true});
  }
+ // The out-of-memory killer ends the agent, not the owner.
+ if(fs.existsSync(path.join(root,"agent-killed")))process.kill(process.pid,"SIGKILL");
 
  const refusal=require("./agent-argv.js").agentArgvRefusal(name,args,process.cwd());
  if(refusal!==null){process.stderr.write(refusal+"\n");process.exit(5);}
@@ -252,7 +255,17 @@ if(name==="claude"||name==="codex"){
   setTimeout(()=>{log("agent-unsignalled");process.exit(0);},20000);
   return;
  }
- if(fs.existsSync(path.join(root,"agent-failed-once"))&&name==="claude"||fs.existsSync(path.join(root,"agent-fails-all"))){
+ // agent-fails-accounts names the account folders, "default" for an unset
+ // variable, whose agent fails. agent-reply.json is a run's verdict text and
+ // status. agent-edits-settings changes the user's settings meanwhile.
+ const folder=accounts[name==="claude"?"CLAUDE_CONFIG_DIR":"CODEX_HOME"],failing=path.join(root,"agent-fails-accounts"),reply=path.join(root,"agent-reply.json");
+ if(fs.existsSync(path.join(root,"agent-edits-settings")))fs.appendFileSync(path.join(process.env.XDG_CONFIG_HOME,"vgshell/shell.json")," ");
+ if(fs.existsSync(reply)){
+  const {text,status}=JSON.parse(fs.readFileSync(reply));
+  fs.writeFileSync(path.join(reviewDir,"verdict"),text,{mode:0o600});process.exit(status);
+ }
+ if(fs.existsSync(path.join(root,"agent-failed-once"))&&name==="claude"||fs.existsSync(path.join(root,"agent-fails-all"))
+  ||fs.existsSync(failing)&&JSON.parse(fs.readFileSync(failing)).includes(name+"/"+(folder?path.basename(folder):"default"))){
   if(fs.existsSync(path.join(root,"agent-mutates"))){
    const base=fs.readdirSync(path.join(reviewDir,"build"))[0];
    fs.appendFileSync(path.join(reviewDir,"build",base,"PKGBUILD"),"\nAGENT_MUTATION\n");
@@ -262,13 +275,17 @@ if(name==="claude"||name==="codex"){
  }
  const prompt=args.at(-1),match=/The review directory is `([^`]+)`/.exec(prompt);
  if(!match)throw new Error("fixture missing review directory");
- console.log("Reading AUR build recipes as your user.");
+ // Codex's events (codex-rs/exec/src/exec_events.rs, rust-v0.180.0): what a
+ // command printed, here a recipe's own line, and Codex's own warning.
+ if(name==="codex")for(const item of [{type:"command_execution",aggregated_output:"warning: line from a recipe"},{type:"error",message:"fixture codex warning",severity:"warning"}])
+  console.log(JSON.stringify({type:"item.completed",item}));
+ else{console.error("Warning: fixture sign-in ends soon.");console.log("Reading AUR build recipes as your user.");}
  if(!fs.existsSync(path.join(root,"agent-no-verdict"))){
   const first=fs.readFileSync(path.join(match[1],"packages.txt"),"utf8").split("\n").find(line=>line.startsWith("aur "))?.split(" ")[1];
   const flaggedName=dependencies.flagOnRepeat&&Number(fs.readFileSync(path.join(root,"hook-count"),"utf8"))>1?first:dependencies.flag;
   fs.writeFileSync(path.join(match[1],"verdict"),flaggedName?"verdict flagged\nflag "+flaggedName+" Further verification required.\n":"verdict clean\n",{mode:0o600});
   if(fs.existsSync(path.join(root,"agent-unsafe")))fs.chmodSync(path.join(match[1],"verdict"),0o644);
-  console.log("The review is done. Exit the agent to see the summary and installation choices.");
+  if(name==="claude")console.log("The review is done.");
  }
  process.exit(0);
 }
