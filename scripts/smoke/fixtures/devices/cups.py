@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""The sandbox's CUPS: one world file, the lpstat and ipptool stand-ins that
-read it, and a cups-pk-helper stand-in on the sandbox system bus that
-changes it and sends CUPS's D-Bus notifications.
+"""The sandbox's CUPS: one world file, the lpstat, ipptool and ippfind
+stand-ins that read it, and a cups-pk-helper stand-in on the sandbox system
+bus that changes it and sends CUPS's D-Bus notifications.
 
 Usage: cups.py helper STATE                 serve org.opensuse.CupsPkHelper.Mechanism
        cups.py signal STATE MEMBER PRINTER  send one org.cups.cupsd.Notifier signal
@@ -14,19 +14,26 @@ commands its service and pane read, so a scan reads printing not
 installed while the sandbox's lpstat stand-in stays where it is; the
 host's lpstat is never reached. It prints `copy=written`.
 
-stand-in.py runs lpstat(STATE, ARGV) and ipptool(STATE, ARGV) for the
+stand-in.py runs lpstat, ipptool and ippfind, each (STATE, ARGV), for the
 stand-ins of those names, after it recorded the call. No part of this file
-reaches the host's CUPS, its socket, its helper or polkit: the bus is the
-one DBUS_SYSTEM_BUS_ADDRESS names, the sandbox's, and every answer comes
-from STATE/cups.json.
+reaches the host's CUPS, its socket, its helper, polkit, the network or a
+printer: the bus is the one DBUS_SYSTEM_BUS_ADDRESS names, the sandbox's,
+and every answer comes from STATE/cups.json.
 
 The world, STATE/cups.json; an absent file is a running scheduler with no
-printer, no device and no subscription:
+printer and no subscription on a network where nothing announces itself:
   {"down": false,             the scheduler is not running
-   "printers": [{"name", "uri", "state": "idle"|"printing"|"stopped",
-                 "message", "jobs", "accepting"}],
+   "printers": [{"name", "info", "uri", "state": "idle"|"printing"|"stopped",
+                 "message", "reasons", "accepting",
+                 "jobs": [{"id", "name", "owner", "kb"}],  "" for a name and
+                              an owner CUPS hides
+                 "settings": {"media": {"supported": [...], "default": "",
+                              "own": ""}}}],  what ipp/settings.test asks,
+                              `own` the queue's default over its driver's
    "default": "",             the default destination's name
-   "devices": [{"class", "info", "make", "uri"}],  what DevicesGet finds
+   "unreachable": [],         the printer addresses that do not answer
+   "found": [{"name", "uri", "pdl"}],  the services that announce themselves
+   "searchFailed": false,     ippfind ends as when one did not resolve
    "refuse": false,           every helper method answers NotPrivileged,
                               as polkit does for a refused or dismissed
                               prompt, and changes nothing
@@ -35,19 +42,28 @@ printer, no device and no subscription:
    "subscriptions": {"next": 1, "live": [], "cancelled": [],
                      "owners": {"<id>": "<user>"}}}
 
-lpstat prints, for -r, -d, -p, -o and -v in the order given, the lines
-lpstat.c writes in the C locale; with "down" the later options print
-`lpstat: Scheduler is not running.` on stderr and exit 1. ipptool takes
-the plugin's ipp/default.test, subscribe.test, renew.test and cancel.test
-by name, with their -d variables, and prints the CUPS test report (-t)
-lines ipptool.c writes: the world's default, a subscription's id from
-"next", a renewal of a live id, and a cancel that moves a live id to
-"cancelled"; any other id fails. A subscription's owner is the caller when
-its test file sends requesting-user-name $user, else "anonymous", as
-cupsd records it, and a renewal or cancel passes only for its owner over
-the domain socket, where cupsd authenticates the peer by PeerCred: the
-stock policy's `Require user @OWNER @SYSTEM`. With "down" it fails as a
-refused connection.
+lpstat takes `-r` alone and prints lpstat.c's line for the scheduler.
+ipptool takes the plugin's ipp/ test files by name, with their -d variables,
+and prints what ipptool.c writes: the CUPS test report under -t, and under
+-c a header row and one row per printer or job. ipp/list.test is the world's
+printers, default and jobs, where no printer and no default are an answer
+with no row. ipp/settings.test is a printer's settings; a paper size or
+two-sided default of the queue's own comes before the driver's under the same
+name, which ipptool reports as a failure and prints whole. ipp/online.test
+goes to a printer, which answers unless it is unreachable. The others are a
+subscription's id from "next", a renewal of a live id, and a cancel that
+moves a live id to "cancelled"; any other id fails. A subscription's owner
+is the caller when its test file sends requesting-user-name $user, else
+"anonymous", as cupsd records it, and a renewal or cancel passes only for
+its owner over the domain socket, where cupsd authenticates the peer by
+PeerCred: the stock policy's `Require user @OWNER @SYSTEM`. With "down" a
+request to the scheduler fails as a refused connection.
+
+ippfind takes the plugin's one search, `TYPE... -T SECONDS --exec PROGRAM
+ARG... ;`, and runs PROGRAM for each announced service of a TYPE with
+{service_name}, {service_uri} and {txt_pdl} filled in. It ends at once where
+the real one listens for SECONDS, with 0 for a match, 1 for none and 2 for a
+failed search.
 
 The helper records each call as one JSON line, {"method", "args"}, in
 STATE/calls/cups-pk-helper.calls, and prints `helper=ready` once it owns
@@ -61,12 +77,12 @@ printer URI, printer name, printer state, reasons, accepting.
 import getpass
 import json
 import os
+import subprocess
 import sys
 
 HELPER = "org.opensuse.CupsPkHelper.Mechanism"
 NOTIFIER_PATH = "/org/cups/cupsd/Notifier"
 NOTIFIER = "org.cups.cupsd.Notifier"
-SINCE = "Sat 11 Oct 2026 09:00:00 AM UTC"
 STATES = {"idle": 3, "printing": 4, "stopped": 5}
 MISSING = "The printer or class does not exist."
 
@@ -81,7 +97,9 @@ def load(state):
     doc.setdefault("down", False)
     doc.setdefault("printers", [])
     doc.setdefault("default", "")
-    doc.setdefault("devices", [])
+    doc.setdefault("unreachable", [])
+    doc.setdefault("found", [])
+    doc.setdefault("searchFailed", False)
     doc.setdefault("refuse", False)
     doc.setdefault("quiet", False)
     doc.setdefault("subscriptions", {"next": 1, "live": [], "cancelled": []})
@@ -104,41 +122,28 @@ def append(path, value):
 # ---------------------------------------------------------------- lpstat
 
 def lpstat(state, argv):
+    if argv != ["-r"]:
+        print(f"stand-in: name=lpstat argv={json.dumps(argv)} reason=unsupported", file=sys.stderr)
+        sys.exit(1)
+    print("scheduler is not running" if load(state)["down"] else "scheduler is running")
+
+
+# ---------------------------------------------------------------- ippfind
+
+SERVICES = {"ipp": "_ipp._tcp", "ipps": "_ipps._tcp", "lpd": "_printer._tcp"}
+
+
+def ippfind(state, argv):
+    at = argv.index("-T") if "-T" in argv else 0
+    if at == 0 or argv[at + 2:at + 3] != ["--exec"] or argv[-1] != ";":
+        print(f"stand-in: name=ippfind argv={json.dumps(argv)} reason=unsupported", file=sys.stderr)
+        sys.exit(3)
     doc = load(state)
-    printers = sorted(doc["printers"], key=lambda p: p["name"].lower())
-    for option in argv:
-        if option not in ("-r", "-d", "-p", "-o", "-v"):
-            print(f"stand-in: name=lpstat option={option} reason=unsupported", file=sys.stderr)
-            sys.exit(1)
-    for option in argv:
-        if option == "-r":
-            print("scheduler is not running" if doc["down"] else "scheduler is running")
-            continue
-        if doc["down"]:
-            sys.stdout.flush()
-            print("lpstat: Scheduler is not running.", file=sys.stderr)
-            sys.exit(1)
-        if option == "-d":
-            print(f"system default destination: {doc['default']}" if doc["default"] else "no system default destination")
-        elif option == "-p":
-            for p in printers:
-                if p["state"] == "idle":
-                    print(f"printer {p['name']} is idle.  enabled since {SINCE}")
-                elif p["state"] == "printing":
-                    print(f"printer {p['name']} now printing {p['name']}-100.  enabled since {SINCE}")
-                else:
-                    print(f"printer {p['name']} disabled since {SINCE} -")
-                    if not p.get("message"):
-                        print("\treason unknown")
-                if p.get("message"):
-                    print("\t" + p["message"])
-        elif option == "-o":
-            for p in printers:
-                for n in range(p.get("jobs", 0)):
-                    print("%-23s %-13s %8.0f   %s" % (f"{p['name']}-{100 + n}", "smoke", 1024.0, SINCE))
-        elif option == "-v":
-            for p in printers:
-                print(f"device for {p['name']}: {p['uri']}")
+    announced = [s for s in doc["found"] if SERVICES[s["uri"].split(":")[0]] in argv[:at]]
+    for service in announced:
+        fields = {"{service_name}": service["name"], "{service_uri}": service["uri"], "{txt_pdl}": service.get("pdl", "")}
+        subprocess.run([fields.get(word, word) for word in argv[at + 3:-1]], check=True)
+    sys.exit(2 if doc["searchFailed"] else 0 if announced else 1)
 
 
 # ---------------------------------------------------------------- ipptool
@@ -152,7 +157,7 @@ def ipptool(state, argv):
             names[key] = value
         elif word == "-T" and rest:
             rest.pop(0)
-        elif word == "-t":
+        elif word in ("-t", "-c"):
             continue
         else:
             positional.append(word)
@@ -160,20 +165,24 @@ def ipptool(state, argv):
         print("stand-in: name=ipptool usage=URI FILE", file=sys.stderr)
         sys.exit(1)
     doc = load(state)
+    test = os.path.basename(positional[1])
+    if test == "online.test":
+        online(doc, positional[0])
+        return
     if doc["down"]:
         print('ipptool: Unable to connect to "localhost" on port 631 - Connection refused', file=sys.stderr)
         sys.exit(1)
-    test = os.path.basename(positional[1])
+    if test == "list.test":
+        list_tables(doc)
+        return
     print(f'"{test}":')
     subs = doc["subscriptions"]
     owners = subs.setdefault("owners", {})
     # cupsd authenticates a peer by PeerCred only on its domain socket; a
     # TCP client is no user the owner rule admits.
     peer = getpass.getuser() if positional[0].lower().startswith(("ipp://%2f", "ipp:///")) else ""
-    if test == "default.test":
-        report("Get the default printer", True)
-        if doc["default"]:
-            print(f"        printer-name (nameWithoutLanguage) = {doc['default']}")
+    if test == "settings.test":
+        printer_settings(doc, names.get("printer", ""))
         return
     if test == "subscribe.test":
         if names.get("recipient") != "dbus://":
@@ -207,6 +216,71 @@ def ipptool(state, argv):
         return
     print(f"stand-in: name=ipptool test={test} reason=unknown", file=sys.stderr)
     sys.exit(1)
+
+
+def attribute_text(value):
+    """VALUE as ippAttributeString writes a text value."""
+    return "".join("\\" + c if c in '\\"[' else c for c in value)
+
+
+def csv_row(values):
+    """VALUES as print_csv writes a row."""
+    cells = [v if not any(c in v for c in ',"\\') else '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"' for v in values]
+    print(",".join(cells))
+
+
+def target(printer):
+    return f"ipp://localhost/printers/{printer['name']}"
+
+
+def list_tables(doc):
+    printers = sorted(doc["printers"], key=lambda p: p["name"].lower())
+    csv_row(["printer-name", "printer-info", "printer-state", "printer-state-reasons", "printer-state-message",
+             "printer-is-accepting-jobs", "printer-uri-supported", "printer-dns-sd-name", "device-uri"])
+    for p in printers:
+        paused = ["paused"] if p["state"] == "stopped" else []
+        csv_row([p["name"], attribute_text(p.get("info", "")), {"printing": "processing"}.get(p["state"], p["state"]),
+                 ",".join(p.get("reasons", []) + paused or ["none"]), attribute_text(p.get("message", "")),
+                 "true" if p.get("accepting", True) else "false", target(p), "no-value", attribute_text(p["uri"])])
+    csv_row(["printer-name"])
+    if doc["default"]:
+        csv_row([doc["default"]])
+    csv_row(["job-id", "job-name", "job-originating-user-name", "job-printer-uri", "job-state", "job-k-octets"])
+    for p in printers:
+        for job in p.get("jobs", []):
+            csv_row([str(job["id"]), attribute_text(job["name"]), attribute_text(job["owner"]), target(p), "pending", str(job["kb"])])
+
+
+def online(doc, uri):
+    if uri in doc["unreachable"]:
+        print(f'ipptool: Unable to connect to "{uri}" on port 631 - No route to host', file=sys.stderr)
+        sys.exit(1)
+    print('"online.test":')
+    report("Ask the printer", True)
+    print("        printer-state (enum) = idle")
+
+
+def printer_settings(doc, uri):
+    printer = next((p for p in doc["printers"] if target(p) == uri), None)
+    if printer is None:
+        report("Get the printer's settings", False)
+    settings = printer.get("settings", {})
+    # print-color-mode and print-quality have one default, the queue's own
+    # where it has one (printers.c, cupsdSetPrinterAttrs).
+    repeated = [o for o in ("media", "sides") if settings.get(o, {}).get("own")]
+    print("    %-68.68s [%s]" % ("Get the printer's settings", "FAIL" if repeated else "PASS"))
+    if repeated:
+        print("        RECEIVED: 4096 bytes in response\n        status-code = successful-ok (successful-ok)")
+        for option in repeated:
+            print(f'        Duplicate "{option}-default" attribute in printer-attributes-tag group')
+    for option, setting in settings.items():
+        if setting.get("own"):
+            print(f"        {option}-default (keyword) = {setting['own']}")
+    for option, setting in settings.items():
+        if option in repeated or not setting.get("own"):
+            print(f"        {option}-default (keyword) = {setting['default']}")
+        print(f"        {option}-supported (1setOf keyword) = {','.join(setting['supported'])}")
+    sys.exit(1 if repeated else 0)
 
 
 def report(name, passed):
@@ -277,7 +351,7 @@ def helper(state):
                 found["uri"] = str(uri)
                 self.changed(doc, "PrinterModified", found["name"], f'Printer "{name}" modified.')
                 return ""
-            doc["printers"].append({"name": str(name), "uri": str(uri), "state": "stopped", "message": "", "jobs": 0, "accepting": False})
+            doc["printers"].append({"name": str(name), "info": str(info), "uri": str(uri), "state": "stopped", "message": "", "jobs": [], "accepting": False})
             self.changed(doc, "PrinterAdded", str(name), f'New printer "{name}" added.')
             return ""
 
@@ -321,15 +395,25 @@ def helper(state):
             self.changed(doc, "PrinterDeleted", str(name), f'Printer "{name}" deleted.')
             return ""
 
-        @dbus.service.method(HELPER, in_signature="iiasas", out_signature="sa{ss}")
-        def DevicesGet(self, timeout, limit, include_schemes, exclude_schemes):
-            doc = self.begin("DevicesGet", int(timeout), int(limit), list(include_schemes), list(exclude_schemes))
-            out = {}
-            for n, device in enumerate(doc["devices"][: limit if limit > 0 else None]):
-                for field, key in (("class", "device-class"), ("info", "device-info"), ("make", "device-make-and-model"), ("uri", "device-uri")):
-                    if device.get(field):
-                        out[f"{key}:{n}"] = device[field]
-            return "", dbus.Dictionary(out, signature="ss")
+        @dbus.service.method(HELPER, in_signature="ssas", out_signature="s")
+        def PrinterAddOptionDefault(self, name, option, values):
+            doc = self.begin("PrinterAddOptionDefault", str(name), str(option), [str(v) for v in values])
+            found = next((p for p in doc["printers"] if p["name"] == name), None)
+            if found is None:
+                return MISSING
+            found["settings"][str(option)]["own"] = str(values[0])
+            self.changed(doc, "PrinterModified", found["name"], f'Printer "{name}" modified.')
+            return ""
+
+        @dbus.service.method(HELPER, in_signature="ib", out_signature="s")
+        def JobCancelPurge(self, job, purge):
+            doc = self.begin("JobCancelPurge", int(job), bool(purge))
+            found = next((p for p in doc["printers"] if any(j["id"] == job for j in p.get("jobs", []))), None)
+            if found is None:
+                return f"Job #{int(job)} does not exist."
+            found["jobs"] = [j for j in found["jobs"] if j["id"] != job]
+            self.changed(doc, "JobCompleted", found["name"], "Job canceled.")
+            return ""
 
     name = dbus.service.BusName(HELPER, bus, do_not_queue=True)
     Mechanism(bus, "/")
@@ -354,7 +438,7 @@ def uninstalled(source, dest):
         json.dump(manifest, manifest_file, indent=2)
         manifest_file.write("\n")
     for name, old, new in [
-        ("PrintersLogic.js", 'var CUPS_COMMANDS = ["lpstat", "ipptool"];', 'var CUPS_COMMANDS = ["vgs-smoke-lpstat", "ipptool"];'),
+        ("PrintersLogic.js", 'var CUPS_COMMANDS = ["lpstat", "ipptool", "ippfind"];', 'var CUPS_COMMANDS = ["vgs-smoke-lpstat", "ipptool", "ippfind"];'),
     ]:
         path = os.path.join(dest, name)
         text = open(path).read()

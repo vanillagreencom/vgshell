@@ -1,168 +1,234 @@
 .pragma library
 
-// Pure decisions for vgs.printers: what `lpstat` reports, what the CUPS
-// D-Bus helper (cups-pk-helper) answers, which found device takes Add, the
-// queue name a new printer gets, the address the IPP field accepts, the
-// helper calls each change makes and the rows and lines the pane draws.
-// Service.qml owns the processes and runs the calls these plan.
-//
-// Every helper call is argv for `gdbus call --system`, each string
-// argument written as a GVariant text literal: gdbus parses an argument as
-// GVariant text first and takes the raw text only when that fails, so an
-// unquoted name or address that parses, such as one in quotes, would
-// reach the helper changed (gdbus-tool.c, handle_call).
+// Pure decisions for vgs.printers: what CUPS's own commands report, which
+// found printer VGS can add, the queue name a new printer gets, the address
+// the field accepts, and the rows, settings and lines the pane draws.
+// Service.qml runs the processes these plan.
 
-// The CUPS D-Bus helper's bus name, object interface and the requirement
-// the manifest declares for it.
+// The CUPS D-Bus helper bin/printers-change calls, by the bus name the
+// manifest requires.
 var HELPER = "org.opensuse.CupsPkHelper.Mechanism";
-// The requirements CUPS brings: without either the list cannot be read.
-var CUPS_COMMANDS = ["lpstat", "ipptool"];
-// lpstat's options, in the order it prints their answers: the scheduler,
-// the printers, the queued jobs, the device URIs. The service runs it under
-// LC_ALL=C, so each line is the C locale's. Its `-d` is left out: it names
-// the user's own lpoptions default first, which Set as default does not
-// change (cups/dest.c, cupsGetNamedDest), so the default is the
-// scheduler's, read with CUPS_URI and ipp/default.test.
-var LPSTAT_ARGV = ["lpstat", "-r", "-p", "-o", "-v"];
-// cupsd's local domain socket, CUPS's own default server, as an ipp URI:
-// ipptool decodes the host (httpSeparateURI with HTTP_URI_CODING_ALL) and
-// connects to a host that starts with `/` as a domain socket
-// (httpAddrGetList). There cupsd authenticates the peer by PeerCred, so
-// the subscription's owner may renew and cancel it under the stock
-// `Require user @OWNER @SYSTEM` policy, which refuses an unauthenticated
-// TCP client; the same socket starts a socket-activated cupsd.
+// The requirements CUPS brings: without one of them VGS reads or finds no
+// printer.
+var CUPS_COMMANDS = ["lpstat", "ipptool", "ippfind"];
+// cupsd's local domain socket, CUPS's own default server: every read asks
+// this computer's service, whatever server the user's environment names.
+var CUPS_SOCKET = "/run/cups/cups.sock";
+// The socket as an ipp URI: ipptool decodes the host (httpSeparateURI with
+// HTTP_URI_CODING_ALL) and connects to a host that starts with `/` as a
+// domain socket (httpAddrGetList). There cupsd authenticates the peer by
+// PeerCred, so the subscription's owner may renew and cancel it under the
+// stock `Require user @OWNER @SYSTEM` policy, which refuses an
+// unauthenticated TCP client; the same socket starts a socket-activated
+// cupsd.
 var CUPS_URI = "ipp://%2Frun%2Fcups%2Fcups.sock/";
-// How long one ipptool request may take, in seconds.
+// How long one ipptool request to CUPS may take, in seconds.
 var IPP_TIMEOUT_S = 10;
-// How long a helper call may take, in seconds: polkit holds the call while
-// the session's agent asks the user, so it covers a person reading the
-// prompt.
-var CALL_TIMEOUT_S = 120;
-// DevicesGet's own wait for CUPS's backends, in seconds, and the most
-// devices it lists.
-var FIND_WAIT_S = 10;
-var FIND_LIMIT = 32;
-// The driverless model PrinterAdd takes as its PPD name: IPP Everywhere,
-// lpadmin's `-m everywhere`.
-var DRIVERLESS_MODEL = "everywhere";
+// How long a printer may take to answer before it reads Offline, and how
+// long ippfind listens for printers, in seconds.
+var ONLINE_TIMEOUT_S = 3;
+var FIND_TIMEOUT_S = 5;
+// ippfind's search for printers of every kind, each found service printed
+// as its name, address and document formats. A name can hold any character
+// but NUL, so NUL ends each field.
+var FIND_ARGV = ["ippfind", "_ipp._tcp", "_ipps._tcp", "_printer._tcp", "-T", String(FIND_TIMEOUT_S),
+    "--exec", "printf", "%s\\0%s\\0%s\\0", "{service_name}", "{service_uri}", "{txt_pdl}", ";"];
+// The document formats of IPP Everywhere and AirPrint: CUPS drives a
+// printer that takes one of them with no driver.
+var DRIVERLESS_FORMATS = ["application/pdf", "image/pwg-raster", "image/urf"];
 // CUPS refuses a queue name longer than 127 bytes (lpadmin.c,
 // validate_name); a suffix for a taken name needs room under it.
 var NAME_ROOM = 100;
+// The core refuses a plugin's status values over 65536 bytes of JSON
+// together (PluginLogic.STATUS_MAX_BYTES) and keeps the old ones, which
+// stops the pane. So each list that CUPS or the network can make long
+// publishes only the first entries that fit its share, in bytes. A printer
+// has one `media` and three `setting` lists. The shares leave 5120 bytes
+// for the rest: names, the current choices and the `printing` step.
+var SHARE = { printers: 26624, jobs: 8192, found: 12288, media: 10240, setting: 1024 };
 // The path IPP Everywhere printers serve, for an address given without one.
 var DEFAULT_PATH = "/ipp/print";
 
-// The user's sentence for each failure key a change can end with.
+// The user's sentence for each failure key a change ends with, as
+// bin/printers-change names them, or the address field refuses with.
 var PROBLEM_TEXT = {
     "refused": "You did not give permission. Nothing changed.",
     "helper-missing": "Install the printer helper to add or change printers.",
     "timeout": "The printer helper did not answer in time. Try again.",
     "cups": "Printing could not make this change.",
+    "no-printer": "No printer answered at that address. Check the address and make sure the printer is on.",
     "failed": "VGS could not reach the printer helper.",
     "address": "Enter a printer address, such as printer.local.",
     "scheme": "Enter an IPP address, such as ipp://printer.local.",
-    "driver": "This printer needs a driver. Add it in Print Settings.",
     "installed": "This printer is already added.",
-    "added-stopped": "The printer was added, but it is stopped and does not take jobs. Turn it on in Print Settings."
+    "added-stopped": "The printer was added, but it is paused. Open it and press Resume.",
+    "resumed-refusing": "The printer started again, but it does not take new jobs. Press Resume to try again."
 };
 
-// gdbus's failure text, one pattern per kind, read from its stderr. The
-// examples are in scripts/test-printers-logic.js. Any other failure is
-// `failed`.
-var HELPER_FAILURES = [
-    { kind: "refused", pattern: /GDBus\.Error:org\.opensuse\.CupsPkHelper\.Mechanism\.NotPrivileged:/ },
-    { kind: "helper-missing", pattern: /GDBus\.Error:org\.freedesktop\.DBus\.Error\.(ServiceUnknown|NameHasNoOwner):/ },
-    { kind: "timeout", pattern: /^Error: Timeout was reached$/m }
+// The settings a printer's page offers, by IPP attribute. `names` holds the
+// words for the values VGS knows, and `numbers` the value CUPS stores for a
+// name it prints (ipp-support.c, ipp_print_qualities).
+var SETTINGS = [
+    { option: "media", label: "Paper size" },
+    { option: "sides", label: "Two-sided", names: { "one-sided": "Off", "two-sided-long-edge": "Flip on the long edge", "two-sided-short-edge": "Flip on the short edge" } },
+    { option: "print-color-mode", label: "Color", names: { "auto": "Automatic", "color": "Color", "monochrome": "Black and white" } },
+    { option: "print-quality", label: "Quality", names: { "3": "Draft", "4": "Normal", "5": "High" }, numbers: { "draft": "3", "normal": "4", "high": "5" } }
 ];
+// Paper sizes people know by name, by the PWG name's start (PWG 5101.1).
+var PAPER_NAMES = { "na_letter": "US Letter", "na_legal": "US Legal", "na_ledger": "US Tabloid", "na_executive": "US Executive", "na_invoice": "US Statement",
+    "na_number-10": "Envelope #10", "na_monarch": "Envelope Monarch", "iso_dl": "Envelope DL", "iso_c5": "Envelope C5", "jpn_hagaki": "Hagaki postcard" };
 
-// --- lpstat -------------------------------------------------------------
+// --- reads --------------------------------------------------------------
 
-// What `lpstat -r -p -o -v` printed, CODE its exit status and STDOUT its
-// output, as lpstat.c writes each line:
-//   { state: "down" }                       the scheduler is not running
-//   { state: "failed", reason }             a line or an exit it does not know
-//   { state: "read", printers, default }    printers in lpstat's order, each
-//                                           { name, state, message, jobs,
-//                                           isDefault, uri }; `state` is
-//                                           idle, holding (idle, holding new
-//                                           jobs), printing or stopped;
-//                                           `default` "" until withDefault
-// A scheduler that is not running makes the later options fail, so the
-// first line alone decides `down`. A `Name/instance` line is an lpoptions
-// instance of a printer already listed, so it and its message lines add
-// nothing.
-function lpstatReading(code, stdout) {
-    var lines = String(stdout).split("\n");
-    if (lines[0] === "scheduler is not running") return { state: "down" };
-    if (lines[0] !== "scheduler is running") return { state: "failed", reason: "scheduler-line" };
-    if (code !== 0) return { state: "failed", reason: "exit=" + code };
-    var printers = [];
-    var jobs = {};
-    var uris = {};
-    var last = null;
-    var instance = false;
-    for (var i = 1; i < lines.length; i++) {
-        var line = lines[i];
-        if (line === "") continue;
-        var m;
-        if ((m = /^printer (\S+) (is idle|is holding new jobs|now printing \S+|disabled since .* -)(\.  enabled since .*)?$/.exec(line)) !== null) {
-            var state = m[2] === "is idle" ? "idle" : m[2] === "is holding new jobs" ? "holding" : m[2].indexOf("now printing") === 0 ? "printing" : "stopped";
-            if ((state === "stopped") !== (m[3] === undefined)) return { state: "failed", reason: "printer-line" };
-            instance = m[1].indexOf("/") !== -1;
-            last = instance ? null : { name: m[1], state: state, message: "", jobs: 0, isDefault: false, uri: "" };
-            if (!instance) printers.push(last);
-        } else if ((m = /^\t(.*)$/.exec(line)) !== null) {
-            if (instance) continue;
-            if (last === null) return { state: "failed", reason: "message-line" };
-            // lpstat's own words for a stopped printer with no message.
-            if (last.message === "" && m[1].trim() !== "reason unknown") last.message = m[1].trim();
-        } else if ((m = /^device for (\S+): (\S+)$/.exec(line)) !== null) {
-            if (m[1].indexOf("/") === -1) uris[m[1]] = m[2];
-            last = null;
-            instance = false;
-        } else if ((m = /^(\S+)-[0-9]+ +\S+ +[0-9]+ /.exec(line)) !== null) {
-            jobs[m[1]] = (jobs[m[1]] || 0) + 1;
-            last = null;
-            instance = false;
-        } else {
-            return { state: "failed", reason: "line" };
-        }
-    }
-    for (var p = 0; p < printers.length; p++) {
-        printers[p].jobs = jobs[printers[p].name] || 0;
-        printers[p].uri = uris[printers[p].name] || "";
-    }
-    return { state: "read", printers: printers, "default": "" };
-}
-
-// The scheduler's default destination from `ipptool -t` over
-// ipp/default.test, CODE its exit status: { ok: true, name }, name "" when
-// CUPS has none, or { ok: false, reason }. The test accepts CUPS's
-// not-found answer, and displays printer-name otherwise.
-function defaultReading(code, stdout) {
-    if (code !== 0) return { ok: false, reason: "exit=" + code };
-    var m = /^ +printer-name \([^)]*\) = (\S+)$/m.exec(String(stdout));
-    return { ok: true, name: m === null ? "" : m[1] };
-}
-
-// READING, lpstatReading's answer, with NAME the default; any other
-// reading unchanged.
-function withDefault(reading, name) {
-    if (reading.state !== "read") return reading;
-    return {
-        state: "read",
-        "default": name,
-        printers: reading.printers.map(function (p) {
-            return { name: p.name, state: p.state, message: p.message, jobs: p.jobs, isDefault: p.name === name, uri: p.uri };
-        })
-    };
-}
-
-// The argv of one ipptool request to the scheduler: TEST, an ipp/ test
-// file's path, with each of VARIABLES as `-d name=value`.
-function ippArgv(test, variables) {
-    var argv = ["ipptool", "-T", String(IPP_TIMEOUT_S), "-t"];
+// The argv of one ipptool request to CUPS: TEST, an ipp/ test file's path,
+// printed in MODE, `-c` or `-t`, with each of VARIABLES as `-d name=value`.
+function ippArgv(mode, test, variables) {
+    var argv = ["ipptool", "-T", String(IPP_TIMEOUT_S), mode];
     for (var name in variables) argv.push("-d", name + "=" + variables[name]);
     return argv.concat([CUPS_URI, test]);
+}
+
+// The rows of `ipptool -c` output as one list per header row of HEADS, in
+// their order, or null for a row cut short or one before the first header.
+// Inside quotes a backslash escapes the next character. ipptool quotes a
+// value for `,`, `"` or `\` and never for a line break alone (ipptool.c,
+// print_csv), and CUPS admits one in a description, a message and a job's
+// name. So a comma ends each column but the last, and a line break only the
+// last, which never holds one.
+function csvTables(text, heads) {
+    var tables = [], at = 0;
+    while (at < text.length) {
+        var head = tables.length === heads.length ? null : heads[tables.length].join() + "\n";
+        if (head !== null && text.substr(at, head.length) === head) {
+            tables.push([]);
+            at += head.length;
+            continue;
+        }
+        if (tables.length === 0) return null;
+        var row = [], cell = "", quoted = false, width = heads[tables.length - 1].length;
+        for (; row.length < width; at++) {
+            if (at >= text.length) return null;
+            var c = text.charAt(at);
+            if (quoted && c === "\\") cell += text.charAt(++at);
+            else if (c === "\"") quoted = !quoted;
+            else if (quoted || c !== (row.length === width - 1 ? "\n" : ",")) cell += c;
+            else {
+                row.push(cell);
+                cell = "";
+            }
+        }
+        tables[tables.length - 1].push(row);
+    }
+    return tables;
+}
+
+// An attribute's text as CUPS holds it: ippAttributeString escapes `\`,
+// `"` and `[` with a backslash, and an open `[` starts the language it adds.
+function ippText(value) {
+    var out = "";
+    for (var i = 0; i < value.length && value.charAt(i) !== "["; i++) out += value.charAt(value.charAt(i) === "\\" ? ++i : i);
+    return out;
+}
+
+// The tables of ipp/list.test, each by its header row, in order.
+var LIST_TABLES = [
+    ["printer-name", "printer-info", "printer-state", "printer-state-reasons", "printer-state-message", "printer-is-accepting-jobs", "printer-uri-supported", "printer-dns-sd-name", "device-uri"],
+    ["printer-name"],
+    ["job-id", "job-name", "job-originating-user-name", "job-printer-uri", "job-state", "job-k-octets"]
+];
+var PRINTER_STATES = { "idle": "idle", "processing": "printing", "stopped": "stopped" };
+
+// What `lpstat -r` printed: { state: "running" }, { state: "down" }, or a
+// failed reading for any other line.
+function schedulerReading(stdout) {
+    var line = String(stdout).split("\n")[0];
+    return line === "scheduler is running" ? { state: "running" } : line === "scheduler is not running" ? { state: "down" }
+        : { state: "failed", running: false, reason: "scheduler-line" };
+}
+
+// The printers from `ipptool -c` over ipp/list.test, CODE its exit status:
+//   { state: "read", printers }   in CUPS's order, each { name, title, state,
+//                                 reasons, message, accepting, target, shared,
+//                                 uri, isDefault, jobs }: `target` its queue's
+//                                 URI, `shared` the name CUPS announces it
+//                                 under, a job { id, title, owner, held, kb }
+//   { state: "failed", running: true, reason }   an exit or a row VGS does
+//                                 not know from a service that runs
+function listReading(code, stdout) {
+    function failed(reason) { return { state: "failed", running: true, reason: reason }; }
+    if (code !== 0) return failed("exit=" + code);
+    var tables = csvTables(String(stdout), LIST_TABLES);
+    if (tables === null) return failed("cut");
+    tables = tables.map(function (rows) { return rows.map(function (row) { return row.map(ippText); }); });
+    if (tables.length !== LIST_TABLES.length) return failed("tables=" + tables.length);
+    if (tables[0].some(function (r) { return r[0] === "" || PRINTER_STATES[r[2]] === undefined; })) return failed("printer");
+    var defaultName = tables[1].length === 0 ? "" : tables[1][0][0];
+    return { state: "read", printers: tables[0].map(function (r) {
+        return {
+            name: r[0], title: printable(r[1]) || r[0], state: PRINTER_STATES[r[2]], reasons: r[3].split(","), message: printable(r[4]), accepting: r[5] === "true",
+            target: r[6], shared: r[7], uri: r[8], isDefault: r[0] === defaultName,
+            jobs: tables[2].filter(function (j) { return j[3] === r[6]; })
+                .map(function (j) { return { id: Number(j[0]), title: printable(j[1]), owner: printable(j[2]), held: j[4] === "pending-held", kb: Number(j[5]) }; })
+        };
+    }) };
+}
+
+// The settings of one printer from `ipptool -t` over ipp/settings.test, or
+// null when CUPS did not answer them. Each is { option, label, value,
+// choices }, a choice { value, text }; one with no choice to make is left
+// out. CUPS sends a queue's own default before its driver's (ipp.c,
+// copy_printer_attrs), so the first line of a name counts. ipptool fails an
+// answer that repeats a name, yet prints it whole with its status. CUPS
+// sends each value as a keyword or a name it made from the driver's; one of
+// another shape is dropped, since a Select's open list reads markup.
+function settingsReading(code, stdout) {
+    if (code !== 0 && !/^ +status-code = successful-ok\b/m.test(stdout)) return null;
+    var found = {};
+    String(stdout).split("\n").forEach(function (line) {
+        var m = /^ +([a-z-]+) \([^)]*\) = (.*)$/.exec(line);
+        if (m !== null && found[m[1]] === undefined) found[m[1]] = ippText(m[2]);
+    });
+    return SETTINGS.map(function (s) {
+        function stored(value) { return s.numbers !== undefined && s.numbers[value] || value; }
+        function valid(value) { return /^[A-Za-z0-9._-]{1,255}$/.test(value); }
+        var chosen = found[s.option + "-default"] || "";
+        return {
+            option: s.option, label: s.label, value: valid(chosen) ? stored(chosen) : "",
+            choices: within((found[s.option + "-supported"] || "").split(",")
+                .filter(function (value) { return valid(value) && !/^custom_(min|max)_/.test(value); })
+                .map(function (value) { return { value: stored(value), text: choiceText(s, stored(value)) }; }), s.option === "media" ? SHARE.media : SHARE.setting)
+        };
+    }).filter(function (s) { return s.choices.length > 1; });
+}
+// The status ipptool's report STDOUT gives, for the log.
+function statusLine(stdout) { return (/^ +status-code = .*$/m.exec(stdout) || [""])[0].trim(); }
+
+// The words for VALUE of the setting S. A paper size VGS does not know by
+// name reads with its size.
+function choiceText(s, value) {
+    if (s.names !== undefined) return s.names[value] || words(value);
+    var m = /^([a-z]+_([a-z0-9.-]+))_([0-9.]+)x([0-9.]+)(mm|in)(.*)$/.exec(value);
+    if (m === null) return words(value);
+    var size = m[3] + " × " + m[4] + " " + m[5];
+    var name = PAPER_NAMES[m[1]] || (/^iso_[ab][0-9]+$/.test(m[1]) ? m[2].toUpperCase()
+        : /^[0-9.]+x[0-9.]+$/.test(m[2]) ? size : words(m[2]) + " (" + size + ")");
+    return m[6] === "" ? name : name + ", " + words(m[6]).toLowerCase();
+}
+function words(value) {
+    var text = String(value).replace(/[_-]+/g, " ").trim();
+    return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+// The argv that asks the printer at URI whether it is there. ipptool tries
+// to connect for 30 seconds and then waits for an answer with no limit
+// (ipptool.c, do_tests), and its TERM handler only sets a flag that neither
+// wait reads. So timeout ends it with KILL.
+function onlineArgv(uri, test) { return ["timeout", "--foreground", "-s", "KILL", String(ONLINE_TIMEOUT_S), "ipptool", "-t", uri, test]; }
+// Whether that printed an answer, a refusal included.
+function answered(stdout) { return /^ +(printer-state \([^)]*\) = |status-code = client-error-)/m.test(stdout); }
+// The addresses of PRINTERS that take the question, each once.
+function askable(printers) {
+    return printers.map(function (p) { return p.uri; }).filter(function (uri, at, all) { return /^ipps?:\/\//.test(uri) && all.indexOf(uri) === at; });
 }
 
 // --- the watcher --------------------------------------------------------
@@ -196,229 +262,67 @@ function viewEnd(state, id) {
     return { state: { leases: leases, next: state.next }, known: true };
 }
 
-// --- GVariant text ------------------------------------------------------
-
-// The value of TEXT, gdbus's print of a reply: a tuple or an array as a
-// list, a dictionary as an object, a string, a boolean or a whole number,
-// with `@type` annotations skipped. null for anything else, or for text
-// left over.
-function parseGVariant(text) {
-    var at = 0;
-    var s = String(text);
-    function space() { while (at < s.length && /\s/.test(s[at])) at++; }
-    function fail() { throw new Error("gvariant"); }
-    function word() {
-        var m = /^[A-Za-z0-9_+-]+/.exec(s.slice(at));
-        if (m === null) fail();
-        at += m[0].length;
-        return m[0];
-    }
-    function string() {
-        var quote = s[at++];
-        var out = "";
-        while (at < s.length && s[at] !== quote) {
-            var c = s[at++];
-            if (c !== "\\") { out += c; continue; }
-            var e = s[at++];
-            var simple = { "n": "\n", "t": "\t", "r": "\r", "f": "\f", "v": "\v", "a": "\x07", "b": "\b", "\\": "\\", "'": "'", "\"": "\"" };
-            if (simple[e] !== undefined) out += simple[e];
-            else if (e === "u" || e === "U") {
-                var digits = s.slice(at, at + (e === "u" ? 4 : 8));
-                if (!/^[0-9A-Fa-f]+$/.test(digits) || digits.length !== (e === "u" ? 4 : 8)) fail();
-                out += String.fromCodePoint(parseInt(digits, 16));
-                at += digits.length;
-            } else fail();
-        }
-        if (at >= s.length) fail();
-        at++;
-        return out;
-    }
-    function list(close) {
-        var out = [];
-        at++;
-        space();
-        while (s[at] !== close) {
-            out.push(value());
-            space();
-            if (s[at] === ",") { at++; space(); } else if (s[at] !== close) fail();
-        }
-        at++;
-        return out;
-    }
-    function dict() {
-        var out = {};
-        at++;
-        space();
-        while (s[at] !== "}") {
-            var key = value();
-            space();
-            if (s[at++] !== ":") fail();
-            space();
-            out[String(key)] = value();
-            space();
-            if (s[at] === ",") { at++; space(); } else if (s[at] !== "}") fail();
-        }
-        at++;
-        return out;
-    }
-    function value() {
-        space();
-        if (s[at] === "@") {
-            at++;
-            while (at < s.length && !/\s/.test(s[at])) at++;
-            space();
-        }
-        var c = s[at];
-        if (c === "(") return list(")");
-        if (c === "[") return list("]");
-        if (c === "{") return dict();
-        if (c === "'" || c === "\"") return string();
-        var w = word();
-        if (w === "true") return true;
-        if (w === "false") return false;
-        if (/^-?[0-9]+$/.test(w)) return Number(w);
-        // A typed number, such as `uint32 5`.
-        if (/^(byte|int16|uint16|int32|uint32|int64|uint64)$/.test(w)) return value();
-        fail();
-    }
-    try {
-        var out = value();
-        space();
-        return at === s.length ? out : null;
-    } catch (e) {
-        return null;
-    }
-}
-
-// --- the helper ---------------------------------------------------------
-
-// S as a GVariant text string literal.
-function quoted(s) { return "'" + String(s).replace(/\\/g, "\\\\").replace(/'/g, "\\'") + "'"; }
-
-// The argv of one helper call: METHOD of the helper's interface with
-// ARGS, each already GVariant text.
-function helperArgv(method, args) {
-    return ["gdbus", "call", "--system", "--dest", HELPER, "--object-path", "/", "--timeout", String(CALL_TIMEOUT_S),
-        "--method", HELPER + "." + method].concat(args);
-}
-
-// The calls each change makes, in order. A new queue starts stopped and
-// refuses jobs until it is enabled and accepts them, as lpadmin -E does.
-function addSteps(name, uri, info) {
-    return [
-        helperArgv("PrinterAdd", [quoted(name), quoted(uri), quoted(DRIVERLESS_MODEL), quoted(info), quoted("")]),
-        helperArgv("PrinterSetEnabled", [quoted(name), "true"]),
-        helperArgv("PrinterSetAcceptJobs", [quoted(name), "true", quoted("")])
-    ];
-}
-function defaultSteps(name) { return [helperArgv("PrinterSetDefault", [quoted(name)])]; }
-function removeSteps(name) { return [helperArgv("PrinterDelete", [quoted(name)])]; }
-function findSteps() { return [helperArgv("DevicesGet", [String(FIND_WAIT_S), String(FIND_LIMIT), "@as []", "@as []"])]; }
-
-// One helper call's end, CODE gdbus's exit status: { ok: true, value },
-// value the reply as parseGVariant reads it, or { ok: false, problem,
-// detail }, problem a PROBLEM_TEXT key and detail what the log keeps. The
-// helper answers a refused CUPS request with its error text as the
-// reply's first string.
-function helperReply(code, stdout, stderr) {
-    if (code !== 0) {
-        var text = String(stderr);
-        for (var i = 0; i < HELPER_FAILURES.length; i++)
-            if (HELPER_FAILURES[i].pattern.test(text)) return { ok: false, problem: HELPER_FAILURES[i].kind, detail: firstLine(text) };
-        return { ok: false, problem: "failed", detail: "exit=" + code + " " + firstLine(text) };
-    }
-    var value = parseGVariant(String(stdout).trim());
-    if (!Array.isArray(value) || typeof value[0] !== "string") return { ok: false, problem: "failed", detail: "reply=unparsable" };
-    if (value[0] !== "") return { ok: false, problem: "cups", detail: value[0] };
-    return { ok: true, value: value };
-}
-
-function firstLine(text) { return String(text).split("\n")[0].trim(); }
-
 // --- changes ------------------------------------------------------------
 
-// A change: { kind, target, steps, index, phase, problem }, `kind` add,
-// default, remove or find, `phase` running, done or failed, `problem` a
-// PROBLEM_TEXT key once failed. `index` is the step that runs.
-function opIdle() { return { kind: "", target: "", steps: [], index: 0, phase: "idle", problem: "" }; }
-function opBegin(kind, target, steps) { return { kind: kind, target: target, steps: steps, index: 0, phase: "running", problem: "" }; }
-
-// OP after its running step ended with REPLY, helperReply's answer. A
-// failed step ends the change, so a refusal at the first call changes
-// nothing.
-function opAdvance(op, reply) {
-    if (op.phase !== "running") throw new Error("printers: a step ended while the change is " + op.phase);
-    var next = { kind: op.kind, target: op.target, steps: op.steps, index: op.index + 1, phase: "running", problem: "" };
-    if (!reply.ok) {
-        next.index = op.index;
-        next.phase = "failed";
-        // Past PrinterAdd the queue exists; only enabling it failed.
-        next.problem = op.kind === "add" && op.index > 0 ? "added-stopped" : reply.problem;
-    } else if (next.index >= op.steps.length) {
-        next.phase = "done";
-    }
-    return next;
+// A change: { kind, target, phase, problem }, `kind` add, default, remove,
+// resume, option or cancel, `phase` idle, running, done or failed, `problem`
+// a PROBLEM_TEXT key once failed.
+function opIdle() { return { kind: "", target: "", phase: "idle", problem: "" }; }
+function opBegin(kind, target) { return { kind: kind, target: target, phase: "running", problem: "" }; }
+// OP after bin/printers-change ended and printed STDOUT.
+function opEnd(op, stdout) {
+    var m = /^change=(?:done|failed problem=([a-z-]+))/.exec(stdout);
+    var problem = m === null ? "failed" : m[1] || "";
+    return { kind: op.kind, target: op.target, phase: problem === "" ? "done" : "failed", problem: problem };
 }
-
-// What the status publishes of OP.
-function opView(op) { return { kind: op.kind, target: op.target, phase: op.phase, problem: op.problem }; }
 
 // The sentence for a failure KEY, "" for none.
 function problemText(key) { return key === "" ? "" : PROBLEM_TEXT[key] || PROBLEM_TEXT.failed; }
 
-// --- found devices ------------------------------------------------------
+// --- found printers -----------------------------------------------------
 
-// Whether URI names a printer IPP Everywhere drives with no driver: an
-// ipp or ipps address, or a DNS-SD service of type _ipp or _ipps.
-function driverless(uri) {
-    var m = /^([a-z][a-z0-9+.-]*):\/\/([^/?]*)/i.exec(uri);
-    if (m === null) return false;
-    var scheme = m[1].toLowerCase();
-    if (scheme === "ipp" || scheme === "ipps") return true;
-    if (scheme !== "dnssd") return false;
-    var host = decodeURIComponent(m[2]);
-    return /\._ipps?\._tcp(\.|$)/.test(host);
+// Where URI's printer listens, "" for no network address. The port counts:
+// ipp-usb serves every USB printer at one host name and path.
+function endpoint(uri) {
+    var m = /^(?:ipps?|lpd):\/\/(\[[^\]]*\]|[^:\/?]+)(?::([0-9]+))?(\/[^?]*)?/i.exec(uri);
+    return m === null ? "" : m[1].toLowerCase().replace(/\.$/, "") + ":" + (m[2] || "631") + (m[3] || "/");
 }
 
-// The found DEVICES no printer of PRINTERS already uses, by URI.
-function foundShown(devices, printers) {
-    return devices.filter(function (d) { return !printers.some(function (p) { return p.uri === d.uri; }); });
+// Whether PRINTERS hold the printer at one of URIS, or the one that
+// announces itself as NAME: a queue's dnssd address holds that name, and
+// CUPS announces a queue this computer shares under its own.
+function alreadyAdded(printers, uris, name) {
+    return printers.some(function (p) {
+        var service = /^dnssd:\/\/(.*?)\._[a-z-]+\._tcp/.exec(p.uri);
+        return name !== "" && (p.shared === name || service !== null && decodeURIComponent(service[1]) === name)
+            || uris.some(function (uri) { return endpoint(uri) === endpoint(p.uri); });
+    });
 }
 
-// The devices of DEVICES, DevicesGet's dictionary of `device-<field>:<n>`
-// keys, in CUPS's order: { key, uri, info, make, driverless }. A backend's
-// own entry, a URI with no `:`, is no device, and a URI an installed
-// printer of PRINTERS already uses is left out.
-function foundDevices(devices, printers) {
-    var byIndex = {};
-    var order = [];
-    for (var key in devices) {
-        var m = /^device-(class|id|info|make-and-model|uri|location):([0-9]+)$/.exec(key);
-        if (m === null) continue;
-        if (byIndex[m[2]] === undefined) {
-            byIndex[m[2]] = {};
-            order.push(Number(m[2]));
-        }
-        byIndex[m[2]][m[1]] = String(devices[key]);
+// What FIND_ARGV printed, CODE its exit status: { state: "found"|"failed",
+// printers }, each { name, uri, uris }: `uri` the address VGS adds it at,
+// plain ipp before ipps, "" for one that needs its maker's driver. A
+// printer that announces itself more than once is one entry. Exit 0 and 1
+// are a finished search and 2 a failed one, which can still have found some.
+function foundReading(code, stdout) {
+    var fields = String(stdout).split("\0");
+    if (code < 0 || code > 2 || fields.length % 3 !== 1) return { state: "failed", printers: [] };
+    var printers = [];
+    for (var i = 0; i + 3 < fields.length; i += 3) {
+        var name = printable(fields[i]), uri = fields[i + 1], formats = fields[i + 2].toLowerCase().split(",");
+        if (name === "" || endpoint(uri) === "") continue;
+        var entry = printers.find(function (p) { return p.name === name; });
+        if (entry === undefined) printers.push(entry = { name: name, uri: "", uris: [] });
+        entry.uris.push(uri);
+        var driverless = /^ipps?:/.test(uri) && DRIVERLESS_FORMATS.some(function (f) { return formats.indexOf(f) !== -1; });
+        if (driverless && (entry.uri === "" || /^ipp:/.test(uri))) entry.uri = uri;
     }
-    order.sort(function (a, b) { return a - b; });
-    var installed = printers.map(function (p) { return p.uri; });
-    var out = [];
-    var seen = {};
-    for (var i = 0; i < order.length; i++) {
-        var d = byIndex[String(order[i])];
-        var uri = d.uri || "";
-        if (uri.indexOf(":") === -1 || installed.indexOf(uri) !== -1) continue;
-        // CUPS can report one URI with different device info. Keep its
-        // first entry, the same identity Service.addFound selects.
-        if (Object.prototype.hasOwnProperty.call(seen, uri)) continue;
-        seen[uri] = true;
-        var info = d.info || d["make-and-model"] || uri;
-        out.push({ key: uri, uri: uri, info: printable(info), make: printable(d["make-and-model"] || ""), driverless: driverless(uri) });
-    }
-    return out;
+    return { state: code === 2 && printers.length === 0 ? "failed" : "found", printers: printers };
 }
+// The printers of FOUND that PRINTERS do not hold.
+function newPrinters(found, printers) { return found.filter(function (f) { return !alreadyAdded(printers, f.uris, f.name); }); }
 
+// Outside text as one line, no longer than CUPS lets a description be.
 function printable(text) { return String(text).replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 127); }
 
 // A queue name for a printer called TEXT that no name of TAKEN holds:
@@ -457,83 +361,114 @@ function addressDevice(text) {
     return { ok: true, uri: scheme + "://" + authority + path, host: hm[1] };
 }
 
-// --- what the screens draw ----------------------------------------------
+// --- what the service publishes -----------------------------------------
 
-// The status `printing`, the Setup step, from READING, lpstatReading's
-// answer or { state: "unread" }, CUPSMISSING, whether the scan found a
-// command of CUPS_COMMANDS missing, and STEP, the service-cups system
-// step's state, or "" while it has no reading, before the core's first
-// probe ends. Printing that is off with no step reading is null, which
-// clears the entry, so Setup reads Checking. Printing that is not
-// installed names the one install action (`action: "tools"`,
-// PluginLogic.STATUS_TOOLS_ACTION), so the step reads To do with Review
-// on its own row, which installs the optional CUPS commands. Printing
-// that is off offers Turn on printing
-// (`action`) while the step applies. Where the user cannot act, the value
-// is `available: false` with a hint that says why: an administrator
-// masked cups.service (step denied), the step could not be checked, or
-// the printers could not be read.
-function printingView(reading, cupsMissing, step) {
-    if (cupsMissing) return { tone: "warning", text: "Printing is not installed.", action: "tools", hint: "Install printing to use printers" };
-    switch (reading.state) {
-    case "unread": return { tone: "info", text: "Reading printers" };
-    case "down":
-        if (step === "") return null;
-        if (step === "needed" || step === "nixos") return { tone: "warning", text: "Printing is off.", action: true };
-        if (step === "denied") return { tone: "warning", text: "Turned off", available: false,
-            hint: "An administrator turned printing off on this computer. It stays off until they turn it back on." };
-        return { tone: "warning", text: "Printing is off.", available: false,
-            hint: "VGS could not check printing. Turn Printers off and on to check again." };
-    case "failed": return { tone: "danger", text: "Reading printers failed.", available: false,
-        hint: "VGS could not read your printers. Turn Printers off and on to try again." };
-    case "read":
-        var count = reading.printers.length;
-        return { tone: "ok", text: count === 0 ? "No printers" : count === 1 ? "1 printer" : count + " printers" };
-    default:
-        throw new Error("printers: reading state " + JSON.stringify(reading.state) + " is not one of unread, down, failed, read");
+// The first entries of LIST whose JSON fits BYTES, each character beyond
+// ASCII counted at UTF-8's most, three bytes.
+function within(list, bytes) {
+    for (var at = 0; at < list.length; at++) {
+        var json = JSON.stringify(list[at]);
+        bytes -= json.length + 2 * json.replace(/[\x00-\x7f]/g, "").length + 1;
+        if (bytes < 0) return list.slice(0, at);
     }
+    return list;
 }
 
-// One DeviceList row per printer of PRINTERS: its name, its state and
-// queued jobs, in the danger tone for a stopped printer, an icon that marks
-// a stopped printer and a Default badge.
+// The status `printers` from the service's own values M: what the pane
+// draws and nothing else, so no address. Only the printer whose settings
+// are open has a page, so `jobs` are its first waiting ones; `waiting`
+// counts all of each printer's.
+function printersView(m) {
+    var open = m.printers.find(function (p) { return p.name === m.settings.name; });
+    return {
+        cups: m.cups, helper: m.helper, watch: m.watch, op: m.op, asking: m.asking, settings: m.settings,
+        printers: within(m.printers.map(function (p) {
+            var state = printerState(p, m.unreached);
+            return { name: p.name, title: p.title, state: state.text, tone: state.tone, resume: state.resume, isDefault: p.isDefault, waiting: p.jobs.length };
+        }), SHARE.printers),
+        jobs: open === undefined ? [] : within(open.jobs, SHARE.jobs),
+        found: { state: m.found.state, printers: within(newPrinters(m.found.printers, m.printers).map(function (f) { return { name: f.name, addable: f.uri !== "" }; }), SHARE.found) }
+    };
+}
+
+// --- what the screens draw ----------------------------------------------
+
+// The status `printing`, the Setup step. CUPSMISSING says the scan found a
+// command of CUPS_COMMANDS missing, READING is the last read, and STEP the
+// service-cups system step's state, "" before the core's first probe ends.
+// A service that answered beats a step read earlier, one that did not beats
+// a step that says it runs, and a list VGS could not read says nothing
+// about the service. Printing that is not installed names the one install
+// action (`action: "tools"`, PluginLogic.STATUS_TOOLS_ACTION).
+function printingView(reading, cupsMissing, step) {
+    if (cupsMissing) return { tone: "warning", text: "Printing is not installed.", action: "tools", hint: "Install printing to use printers" };
+    if (reading.state === "read") {
+        var count = reading.printers.length;
+        return { tone: "ok", text: count === 0 ? "No printers" : count === 1 ? "1 printer" : count + " printers" };
+    }
+    if (reading.running === true) return { tone: "ok", text: "Printing is on." };
+    if (step === "ready" && reading.state === "unread") return { tone: "ok", text: "Printing is on." };
+    switch (step) {
+    case "": return { tone: "info", text: "Checking printing", pending: true };
+    case "needed":
+    case "nixos": return { tone: "warning", text: "Printing is off.", action: true };
+    case "denied": return { tone: "warning", text: "Turned off", available: false,
+        hint: "An administrator turned printing off on this computer. It stays off until they turn it back on." };
+    case "absent": return { tone: "warning", text: "Printing is off.", available: false, hint: "VGS found no printing service on this computer that it can turn on." };
+    }
+    return { tone: "warning", text: reading.state === "down" ? "Printing is off." : "VGS could not check printing.", available: false, hint: "Turn Printers off and on to check again." };
+}
+
+// What the printer P does now: { text, tone, resume }, `tone` "" where all
+// is well and `resume` whether Resume helps. UNREACHED lists the addresses
+// that did not answer. CUPS's message for a printer a person paused is
+// "Paused" (ipp.c, stop_printer).
+function printerState(p, unreached) {
+    if (p.state === "stopped" && p.message !== "" && p.message !== "Paused") return { text: "Stopped: " + p.message, tone: "danger", resume: true };
+    if (p.state === "stopped" || !p.accepting) return { text: "Paused", tone: "warning", resume: true };
+    if (unreached.indexOf(p.uri) !== -1 || p.reasons.indexOf("offline-report") !== -1) return { text: "Offline", tone: "warning", resume: false };
+    return { text: p.state === "printing" ? "Printing" : p.reasons.indexOf("hold-new-jobs") !== -1 ? "Holding new jobs" : "Ready", tone: "", resume: false };
+}
+function jobCount(n) { return n === 1 ? "1 job" : n + " jobs"; }
+// The line after the listed jobs for N more, "" for none.
+function moreJobs(n) { return n < 1 ? "" : n + (n === 1 ? " more job waiting" : " more jobs waiting"); }
+
+// One DeviceList row per published printer, which opens its page; `state`,
+// `tone` and `waiting` are the page's. A printer that shares its
+// description with another reads with its queue name too.
 function printerRows(printers) {
     return printers.map(function (p) {
-        var state = p.state === "printing" ? "Printing" : p.state === "holding" ? "Holding new jobs"
-            : p.state === "stopped" ? (p.message === "" ? "Stopped" : "Stopped: " + p.message) : "Ready";
-        var jobs = p.jobs === 0 ? "" : p.jobs === 1 ? " · 1 job" : " · " + p.jobs + " jobs";
+        var shared = p.title !== p.name && printers.some(function (other) { return other.name !== p.name && other.title === p.title; });
         return {
-            key: p.name,
-            text: p.name,
-            secondary: state + jobs,
-            secondaryTone: p.state === "stopped" ? "danger" : "",
-            iconName: p.state === "stopped" ? "printer-x" : "printer",
-            badge: p.isDefault ? "Default" : "",
-            badgeTone: "accent",
-            isDefault: p.isDefault
+            key: p.name, text: shared ? p.title + " (" + p.name + ")" : p.title, opens: true, state: p.state, tone: p.tone, waiting: p.waiting,
+            secondary: p.state + (p.waiting === 0 ? "" : " · " + jobCount(p.waiting)),
+            secondaryTone: p.tone === "danger" ? "danger" : "", iconName: p.tone === "" ? "printer" : "printer-x",
+            badge: p.isDefault ? "Default" : "", badgeTone: "accent", isDefault: p.isDefault, resume: p.resume
         };
     });
 }
-
-// Whether the pane offers Print Settings while the scheduler reads CUPS,
-// the pane's `cups`: system-config-printer needs CUPS, so not while
-// printing is not installed.
-function settingsOffered(cups) { return cups !== "missing"; }
-
-// A printer row's action and its menu.
-function printerAction(row) { return row.isDefault ? null : { text: "Set as default" }; }
 function printerMenu(row) {
-    var out = [];
-    if (!row.isDefault) out.push({ key: "default", text: "Set as default", iconName: "printer-check" });
-    out.push({ key: "remove", text: "Remove", iconName: "trash" });
-    return out;
+    return (row.resume ? [{ key: "resume", text: "Resume", iconName: "play" }] : [])
+        .concat(row.isDefault ? [] : [{ key: "default", text: "Set as default", iconName: "printer-check" }], [{ key: "remove", text: "Remove", iconName: "trash" }]);
 }
 
-// One DeviceList row per found device: Add for a driverless printer,
-// Print Settings for one that needs a driver.
-function foundRows(devices) {
-    return devices.map(function (d) {
-        return { key: d.uri, text: d.info, secondary: d.driverless ? d.uri : "Needs a driver", iconName: "printer", driverless: d.driverless };
+// A waiting job's name and its line. CUPS hides the title and the owner of
+// another person's job.
+function jobTitle(job) { return job.owner === "" ? "Another person's job" : job.title || "Untitled"; }
+function jobDetail(job) {
+    var size = !(job.kb > 0) ? "" : job.kb < 1024 ? job.kb + " KB" : (job.kb / 1024).toFixed(1) + " MB";
+    return [job.owner, size, job.held ? "On hold" : ""].filter(function (part) { return part !== ""; }).join(" · ");
+}
+
+// One DeviceList row per found printer.
+function foundRows(found) {
+    return found.map(function (f) {
+        return { key: f.name, text: f.name, iconName: "printer", addable: f.addable, secondary: f.addable ? "" : "Needs its maker's driver, so VGS cannot add it" };
     });
 }
-function foundAction(row) { return { text: row.driverless ? "Add" : "Print Settings" }; }
+// The line beside the search, STATE the search's and COUNT the rows shown.
+function searchLine(state, count) {
+    if (state === "finding") return "Searching your network";
+    if (state === "failed") return "VGS could not search your network.";
+    return state === "found" && count === 0 ? "No new printers answered in " + FIND_TIMEOUT_S + " seconds." : "";
+}

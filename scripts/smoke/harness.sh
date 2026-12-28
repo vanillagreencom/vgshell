@@ -1440,8 +1440,8 @@ PY
 # hides (shell_hidden_commands), starts no daemon and logs
 # dictation_absent_errors; vgs.webapps lists its own icons
 # under the sandbox HOME and asks xdg-mime for the https default;
-# vgs.printers's lpstat and ipptool reach their stand-ins, which answer
-# from the sandbox's CUPS world, and its dbus-monitor listens on the
+# vgs.printers's lpstat, ipptool and ippfind reach their stand-ins, which
+# answer from the sandbox's CUPS world, and its dbus-monitor listens on the
 # sandbox's system bus; vgs.local-sync reads no unit and follows an
 # empty manager journal through local_sync_stand_ins over WORLD/local-sync.
 default_set_world_paths=("$shim/mise" "$shim/docker" "$shim/podman" "$shim/pacman" "$dev_state" "$home/.local/state/vgshell/updates/status.json")

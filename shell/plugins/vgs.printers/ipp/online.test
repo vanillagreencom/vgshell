@@ -1,0 +1,19 @@
+# Whether the printer at the given address answers. The service reads the
+# answer's lines, never the verdict: ipptool also fails an answer for the
+# IPP version or a repeated attribute.
+#
+#   ipptool -t ipp://printer.local/ipp/print online.test
+{
+	NAME "Ask the printer"
+	OPERATION Get-Printer-Attributes
+
+	GROUP operation-attributes-tag
+	ATTR charset attributes-charset utf-8
+	ATTR language attributes-natural-language en
+	ATTR uri printer-uri $uri
+	ATTR name requesting-user-name $user
+	ATTR keyword requested-attributes printer-state
+
+	STATUS successful-ok
+	DISPLAY printer-state
+}

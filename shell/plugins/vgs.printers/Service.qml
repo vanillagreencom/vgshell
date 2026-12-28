@@ -3,46 +3,53 @@ import Quickshell
 import Quickshell.Io
 import "PrintersLogic.js" as Logic
 
-// The Printers service: the one owner of the `lpstat` reads, the change
-// watcher bin/printers-watch and the calls to the CUPS D-Bus helper
-// (PrintersLogic.js decides; this runs the processes). The pane asks it
-// through the plugin's own IPC, which `vgshell ipc call vgs.printers
-// invoke <name> <arg>` reaches too:
+// The Printers service: the one owner of the reads of CUPS, the change
+// watcher bin/printers-watch, the network search and the changes
+// bin/printers-change makes (PrintersLogic.js decides; this runs the
+// processes). The pane asks it through the plugin's own IPC, which
+// `vgshell ipc call vgs.printers invoke <name> <arg>` reaches too:
 //   default NAME    make printer NAME the default
 //   remove NAME     remove printer NAME
-//   add URI         add the found device URI, driverless only
+//   resume NAME     start printer NAME again and let it take jobs
+//   option JSON     {"name", "option", "value"}, a default of a printer
+//   cancel ID       cancel the waiting job ID
+//   add KEY         add the found printer KEY
 //   address TEXT    add the printer at the address TEXT
-//   find            ask CUPS for the devices it can reach
-//   retry           read the printers again, and start the watcher again
+//   find            search the network for printers
+//   settings NAME   printer NAME's page opened: publish its waiting jobs
+//                   and read its settings; "" once the page closed
+//   retry           read everything again, and start the watcher again
 //                   after it ended
 //   view begin      the pane opened; answers `lease=<id>`
 //   view end ID     the pane with lease ID closed; answers `ok`
 // Each other answers `ok`, `busy` while a change runs, or a refusal; a
 // change's end is published, never answered.
 //
-// It publishes the status `printing`, the Settings page's line, with the
-// service-cups step's Turn on printing action while CUPS is not running
-// and the step applies, and `printers`, the data the pane draws: the
-// scheduler's state, the printers, the watcher, the change and the found
-// devices.
+// It publishes the status `printing`, the Setup step, which reads the tool
+// scan and the core's service-cups step and so needs no open pane, and
+// `printers`, the data the pane draws.
 //
 // Only the pane shows live printer state, so the watcher, and with it the
 // CUPS subscription and dbus-monitor, runs only while a pane holds a view
 // lease (Pane.qml takes one when it opens and ends it when it closes or is
-// destroyed). With no lease open the service holds no process and no
-// subscription; the last lease's end stops the watcher, whose own trap
+// destroyed). With no lease open the service holds no subscription and no
+// process but one that ends by itself; the last lease's end stops the watcher, whose own trap
 // cancels the subscription.
 //
-// A read is lpstat for the printers, their jobs and devices, then ipptool
-// over ipp/default.test for the scheduler's default, the one Set as
-// default changes. The list is never polled. The service reads once when a view
-// opens, when the Settings page shows the plugin (`status.viewed`), which
-// draws the `printing` line, after the watcher's `ready` and each CUPS
-// notification it prints, after each of its own changes ends, and on
-// `retry`; a read that comes while one runs reads once more after it.
-// While a view or the Settings page is shown and the printers are unread,
-// a requirement scan or a system step run that leaves the step ready reads
-// them again too.
+// A read is `lpstat -r` for whether the service runs, then ipptool over
+// ipp/list.test for the printers, the default one and the waiting jobs. The
+// list is never polled. The service reads once when a view opens, when the
+// Settings page shows the plugin (`status.viewed`), after the watcher's
+// `ready` and each CUPS notification it prints, after each change ends, and
+// on `retry`; a read that comes while one runs reads once more after it.
+// While a view or the Settings page is shown and the printers are unread, a
+// requirement scan or a change of the core's step reads them again too.
+// Each reading of the list reads the open page's settings again, and closes
+// the page of a printer that went.
+//
+// CUPS learns that a printer is off only when it sends it a job, so the
+// first read of a view, and of a `retry`, is followed by one question to
+// each network printer, one after another.
 Item {
     id: root
 
@@ -51,7 +58,7 @@ Item {
     // Whether the IPC handlers are registered, so a settings change that
     // hands over a new object registers nothing twice.
     property bool registered: false
-    // Set while the service is destroyed, so the watcher's end it causes
+    // Set while the service is destroyed, so the end of a process it causes
     // is not taken for a failure.
     property bool closing: false
     // The pane's open views, PrintersLogic.viewIdle() and on.
@@ -62,7 +69,7 @@ Item {
     readonly property var missing: shell === null ? [] : shell.requirements.missing
     readonly property bool cupsMissing: Logic.CUPS_COMMANDS.some(command => missing.indexOf(command) !== -1)
     readonly property bool watchMissing: missing.indexOf("dbus-monitor") !== -1
-    readonly property bool helperMissing: missing.indexOf("gdbus") !== -1 || missing.indexOf(Logic.HELPER) !== -1
+    readonly property bool helperMissing: missing.indexOf(Logic.HELPER) !== -1
     readonly property int scans: shell === null ? 0 : shell.requirements.revision
     readonly property string step: {
         if (shell === null) return "";
@@ -70,34 +77,49 @@ Item {
         return found === undefined ? "" : found.state;
     }
 
-    // lpstat's last reading: { state: "unread" }, or lpstatReading's answer.
+    // The last read: { state: "unread" }, or one of PrintersLogic's.
     property var reading: ({ state: "unread" })
     // The watcher: off, starting, ready, stopping once the last view
     // closed, or ended once it exited on its own.
     property string watch: "off"
     property var op: Logic.opIdle()
-    // The last find: { state: idle|finding|found|failed, devices }.
-    property var found: ({ state: "idle", devices: [] })
+    // The last search: { state: idle|finding|found|failed, printers }.
+    property var found: ({ state: "idle", printers: [] })
+    // The settings of the printer whose page is open: { name, state:
+    // idle|reading|read|failed, list }, `name` "" with no page open.
+    readonly property var noSettings: ({ name: "", state: "idle", list: [] })
+    property var settings: noSettings
+    // The addresses that did not answer their last question, those still to
+    // ask, and whether the next read is followed by the questions.
+    property var unreached: []
+    property var asking: []
+    property bool askDue: false
 
     readonly property var printers: reading.state === "read" ? reading.printers : []
     readonly property var printing: Logic.printingView(reading, cupsMissing, step)
-    readonly property var view: ({
+    readonly property var view: Logic.printersView({
         cups: cupsMissing ? "missing" : reading.state,
         printers: printers,
+        unreached: unreached,
+        asking: asker.running,
         watch: watch,
-        op: Logic.opView(op),
-        found: { state: found.state, devices: Logic.foundShown(found.devices, printers) },
+        op: op,
+        found: found,
+        settings: settings,
         helper: helperMissing ? "missing" : "present"
     })
 
     onShellChanged: {
         if (shell === null || registered) return;
         registered = true;
-        shell.ipc.handle("default", arg => root.change("default", arg));
-        shell.ipc.handle("remove", arg => root.change("remove", arg));
+        for (const kind of ["default", "remove", "resume"])
+            shell.ipc.handle(kind, arg => root.printerNamed(arg) === undefined ? root.unknown("printer", arg) : root.begin(kind, arg, [arg]));
+        shell.ipc.handle("option", arg => root.setOption(JSON.parse(arg)));
+        shell.ipc.handle("cancel", arg => root.printers.some(p => p.jobs.some(job => String(job.id) === arg)) ? root.begin("cancel", arg, [arg]) : root.unknown("job", arg));
         shell.ipc.handle("add", arg => root.addFound(arg));
         shell.ipc.handle("address", arg => root.addAddress(arg));
-        shell.ipc.handle("find", () => root.begin("find", "", Logic.findSteps()));
+        shell.ipc.handle("find", () => root.find());
+        shell.ipc.handle("settings", arg => root.openSettings(arg));
         shell.ipc.handle("retry", () => root.retry());
         shell.ipc.handle("view", arg => root.viewCall(arg));
         publish();
@@ -107,14 +129,24 @@ Item {
     onShownChanged: {
         if (shown) {
             if (watch === "ended") watch = "off";
+            forgetProblem();
+            askDue = true;
+            checkStep();
             read();
         } else {
+            asking = [];
+            settings = noSettings;
             stopWatch();
         }
     }
     onViewedChanged: if (viewed) read()
     onScansChanged: if ((shown || viewed) && reading.state !== "read") read()
-    onStepChanged: if ((shown || viewed) && step === "ready" && reading.state === "down") read()
+    // A step that changed is newer than the last read: one that disagrees
+    // is read again, and one nobody looks at is dropped.
+    onStepChanged: {
+        if (!shown && !viewed) reading = { state: "unread" };
+        else if ((step === "ready") === (reading.state === "down")) read();
+    }
     Component.onDestruction: closing = true
 
     function publish() {
@@ -125,18 +157,51 @@ Item {
         if (!shell.status.isOk(data)) console.error("printers: status printers " + data);
     }
 
+    // The core probes the step at its own times, and a service can stop
+    // after one.
+    function checkStep() {
+        const reply = shell.system.refresh();
+        if (reply !== "ok") console.warn("printers: step " + reply);
+    }
+
     function read() {
         if (shell === null || cupsMissing) return;
-        if (reader.running || defaults.running) {
-            reader.again = true;
+        if (scheduler.running || lister.running) {
+            scheduler.again = true;
             return;
         }
-        reader.completion = null;
-        reader.running = true;
+        scheduler.begin(["lpstat", "-r"]);
+    }
+
+    function readEnded(next) {
+        reading = next;
+        if (next.state === "failed") console.warn("printers: read reason=" + next.reason);
+        if (next.state === "down") checkStep();
+        if (next.state === "read") readSettings();
+        if (shown && next.state === "read") {
+            if (watch === "off" && !watchMissing) startWatch();
+            if (askDue) {
+                askDue = false;
+                asking = Logic.askable(next.printers);
+                askNext();
+            }
+        }
+        if (scheduler.again) {
+            scheduler.again = false;
+            read();
+        }
+    }
+
+    function askNext() {
+        if (asker.running || asking.length === 0) return;
+        asker.uri = asking[0];
+        asking = asking.slice(1);
+        asker.begin(Logic.onlineArgv(asker.uri, file("ipp/online.test")));
     }
 
     function retry() {
         if (!watcher.running) watch = "off";
+        askDue = true;
         read();
         return "ok";
     }
@@ -174,127 +239,156 @@ Item {
         return "ok";
     }
 
-    // ipp/ test file NAME's path.
-    function ippTest(name) { return String(Qt.resolvedUrl("ipp/" + name)).replace(/^file:\/\//, ""); }
-
-    // The end of one read, READING with the default applied.
-    function readEnded(reading) {
-        root.reading = reading;
-        if (shown && reading.state === "read" && watch === "off" && !watchMissing) startWatch();
-        if (reader.again) {
-            reader.again = false;
-            read();
-        }
-    }
-
+    // The path of the plugin's own file PATH.
+    function file(path) { return String(Qt.resolvedUrl(path)).replace(/^file:\/\//, ""); }
+    function unknown(what, value) { return "refused: " + what + "=" + JSON.stringify(value) + " reason=unknown"; }
     // NAME's printer of the last reading, or undefined.
     function printerNamed(name) { return printers.find(p => p.name === name); }
 
-    function change(kind, name) {
-        if (printerNamed(name) === undefined) return "refused: printer=" + JSON.stringify(name) + " reason=unknown";
-        return begin(kind, name, kind === "default" ? Logic.defaultSteps(name) : Logic.removeSteps(name));
+    function find() {
+        forgetProblem();
+        if (finder.running) return "ok";
+        found = { state: "finding", printers: found.printers };
+        finder.begin(Logic.FIND_ARGV);
+        return "ok";
     }
 
-    // A press of Add again, after a change that left the queue, must not add
-    // a second queue for one device.
-    function addFound(uri) {
-        const device = found.devices.find(d => d.uri === uri);
-        if (device === undefined) return "refused: device=" + JSON.stringify(uri) + " reason=unknown";
-        if (!device.driverless) return "refused: device=" + JSON.stringify(uri) + " reason=driver";
-        if (printers.some(p => p.uri === uri)) return "refused: device=" + JSON.stringify(uri) + " reason=installed";
-        const name = Logic.queueName(device.info, printers.map(p => p.name));
-        return begin("add", name, Logic.addSteps(name, device.uri, device.info));
+    function openSettings(name) {
+        if (name === "") {
+            settings = noSettings;
+            return "ok";
+        }
+        if (printerNamed(name) === undefined) return unknown("printer", name);
+        forgetProblem();
+        settings = { name: name, state: "reading", list: [] };
+        readSettings();
+        return "ok";
+    }
+    function readSettings() {
+        if (settings.name === "") return;
+        const printer = printerNamed(settings.name);
+        if (printer === undefined) settings = noSettings;
+        else if (settler.running) settler.again = true;
+        else settler.begin(Logic.ippArgv("-t", file("ipp/settings.test"), { printer: printer.target }));
+    }
+
+    function setOption(request) {
+        const setting = settings.name === request.name ? settings.list.find(s => s.option === request.option) : undefined;
+        if (setting === undefined || !setting.choices.some(choice => choice.value === request.value)) return unknown("option", request);
+        return begin("option", request.name, [request.name, request.option, request.value]);
+    }
+
+    function addFound(key) {
+        const printer = found.printers.find(f => f.name === key);
+        if (printer === undefined) return unknown("found", key);
+        if (printer.uri === "") return "refused: found=" + JSON.stringify(key) + " reason=driver";
+        if (Logic.alreadyAdded(printers, printer.uris, key)) return "refused: found=" + JSON.stringify(key) + " reason=installed";
+        return add(printer.name, printer.uri);
     }
 
     function addAddress(text) {
         const device = Logic.addressDevice(text);
         if (!device.ok) return "refused: address=" + device.problem;
-        if (printers.some(p => p.uri === device.uri)) return "refused: address=installed";
-        const name = Logic.queueName(device.host, printers.map(p => p.name));
-        return begin("add", name, Logic.addSteps(name, device.uri, device.host));
+        if (Logic.alreadyAdded(printers, [device.uri], "")) return "refused: address=installed";
+        return add(device.host, device.uri);
     }
 
-    // Start a change of KIND on TARGET that makes the helper calls STEPS.
-    function begin(kind, target, steps) {
+    function add(title, uri) {
+        const name = Logic.queueName(title, printers.map(p => p.name));
+        return begin("add", name, [name, uri, title]);
+    }
+
+    // Start the change KIND on TARGET with bin/printers-change's ARGS.
+    function begin(kind, target, args) {
         if (op.phase === "running") return "busy";
         if (helperMissing) return "refused: helper=missing";
-        op = Logic.opBegin(kind, target, steps);
-        if (kind === "find") found = { state: "finding", devices: found.devices };
-        runStep();
+        op = Logic.opBegin(kind, target);
+        changer.begin([file("bin/printers-change"), "--tree", Quickshell.shellDir + "/..", kind].concat(args));
         return "ok";
     }
+    // An ended change's problem is about the view it was asked in.
+    function forgetProblem() { if (op.phase !== "running") op = Logic.opIdle(); }
 
-    function runStep() {
-        helper.completion = null;
-        helper.command = op.steps[op.index];
-        helper.running = true;
-    }
-
-    function stepEnded(code) {
-        const reply = Logic.helperReply(code, helperOutput.text, helperErrors.text);
-        if (!reply.ok) console.warn("printers: " + op.kind + " " + JSON.stringify(op.target) + " problem=" + reply.problem + " " + reply.detail);
-        op = Logic.opAdvance(op, reply);
-        if (op.phase === "running") {
-            runStep();
-            return;
-        }
-        if (op.kind === "find")
-            found = op.phase === "done" ? { state: "found", devices: Logic.foundDevices(reply.value[1], printers) } : { state: "failed", devices: [] };
-        else
-            read();
-    }
-
-    // Each child gets PATH, HOME, which holds the user's lpoptions, CUPS's
-    // own server variable and the system bus address, with the C locale, so
-    // lpstat prints the lines lpstatReading reads. Under clearEnvironment a
-    // null value passes the shell's own value through (Quickshell 0.3.1,
+    // One command at a time: `begin` runs ARGV, and `ended` gives its exit
+    // status, -1 for a command that never started, and what it printed. A
+    // failed start emits only runningChanged, so the end is read there, and
+    // it leaves the last run's text in the collector.
+    // Each child gets PATH, HOME, which holds the CUPS server certificates
+    // ipptool trusts, and the system bus address, with the C locale, whose
+    // lines PrintersLogic reads. Under clearEnvironment a null value passes
+    // the shell's own value through (Quickshell 0.3.1,
     // Process.clearEnvironment).
-    readonly property var childEnvironment: ({ PATH: null, HOME: null, CUPS_SERVER: null, DBUS_SYSTEM_BUS_ADDRESS: null, LC_ALL: "C" })
-
-    // A command that fails to start emits only runningChanged, so each end
-    // is read there: no exit recorded is a failed start.
-    Process {
-        id: reader
-        property var completion: null
+    component Command: Process {
+        id: child
+        property int code: -1
         property bool again: false
-        command: Logic.LPSTAT_ARGV
+        signal ended(int code, string output)
+        function begin(argv) {
+            code = -1;
+            command = argv;
+            running = true;
+        }
         clearEnvironment: true
-        environment: root.childEnvironment
-        stdout: StdioCollector { id: readOutput }
-        stderr: StdioCollector { id: readErrors }
-        onExited: (code, status) => { reader.completion = { code: code }; }
+        environment: ({ PATH: null, HOME: null, CUPS_SERVER: Logic.CUPS_SOCKET, DBUS_SYSTEM_BUS_ADDRESS: null, LC_ALL: "C" })
+        stdout: StdioCollector { id: output }
+        stderr: StdioCollector { id: errors }
+        onExited: (code, status) => { child.code = code; }
         onRunningChanged: {
-            if (running) return;
-            const code = reader.completion === null ? -1 : reader.completion.code;
-            const reading = Logic.lpstatReading(code, readOutput.text);
-            if (reading.state === "failed") console.warn("printers: lpstat reason=" + reading.reason + " " + readErrors.text.trim());
-            if (reading.state !== "read") {
-                root.readEnded(reading);
+            if (running || root.closing) return;
+            if (child.code !== -1 && errors.text.trim() !== "") console.warn("printers: " + command[0].replace(/^.*\//, "") + " exit=" + child.code + " " + errors.text.trim().split("\n")[0]);
+            ended(child.code, child.code === -1 ? "" : output.text);
+        }
+    }
+
+    Command {
+        id: scheduler
+        onEnded: (code, output) => {
+            const answer = Logic.schedulerReading(output);
+            if (answer.state === "running") lister.begin(Logic.ippArgv("-c", root.file("ipp/list.test"), {}));
+            else root.readEnded(answer);
+        }
+    }
+    Command {
+        id: lister
+        onEnded: (code, output) => root.readEnded(Logic.listReading(code, output))
+    }
+    Command {
+        id: settler
+        onEnded: (code, output) => {
+            if (again) {
+                again = false;
+                root.readSettings();
                 return;
             }
-            defaults.listed = reading;
-            defaults.completion = null;
-            defaults.running = true;
+            if (root.settings.name === "") return;
+            const list = Logic.settingsReading(code, output);
+            if (list === null) console.warn("printers: settings " + JSON.stringify(root.settings.name) + " exit=" + code + " " + Logic.statusLine(output));
+            root.settings = { name: root.settings.name, state: list === null ? "failed" : "read", list: list === null ? [] : list };
         }
     }
-
-    // The scheduler's own default, which Set as default changes, read after
-    // the list it marks.
-    Process {
-        id: defaults
-        property var completion: null
-        property var listed: null
-        command: Logic.ippArgv(root.ippTest("default.test"), {})
-        clearEnvironment: true
-        environment: root.childEnvironment
-        stdout: StdioCollector { id: defaultOutput }
-        stderr: StdioCollector { id: defaultErrors }
-        onExited: (code, status) => { defaults.completion = { code: code }; }
-        onRunningChanged: {
-            if (running) return;
-            const found = Logic.defaultReading(defaults.completion === null ? -1 : defaults.completion.code, defaultOutput.text);
-            if (!found.ok) console.warn("printers: default reason=" + found.reason + " " + defaultErrors.text.trim().split("\n")[0]);
-            root.readEnded(Logic.withDefault(defaults.listed, found.ok ? found.name : ""));
+    Command {
+        id: asker
+        property string uri: ""
+        onEnded: (code, output) => {
+            const others = root.unreached.filter(address => address !== asker.uri);
+            root.unreached = Logic.answered(output) ? others : others.concat([asker.uri]);
+            root.askNext();
+        }
+    }
+    Command {
+        id: finder
+        // Exit 0 and 1 are a finished search (PrintersLogic.foundReading).
+        onEnded: (code, output) => {
+            if (code !== 0 && code !== 1) console.warn("printers: search exit=" + code);
+            root.found = Logic.foundReading(code, output);
+        }
+    }
+    Command {
+        id: changer
+        onEnded: (code, output) => {
+            root.op = Logic.opEnd(root.op, output);
+            if (root.op.phase === "failed") console.warn("printers: " + root.op.kind + " " + JSON.stringify(root.op.target) + " " + output.trim());
+            root.read();
         }
     }
 
@@ -305,9 +399,9 @@ Item {
         id: watcher
         property var completion: null
         stdinEnabled: true
-        command: [String(Qt.resolvedUrl("bin/printers-watch")).replace(/^file:\/\//, ""), Logic.CUPS_URI]
+        command: [root.file("bin/printers-watch"), Logic.CUPS_URI]
         clearEnvironment: true
-        environment: root.childEnvironment
+        environment: scheduler.environment
         stdout: SplitParser {
             onRead: line => {
                 const event = Logic.watchLine(line);
@@ -338,20 +432,6 @@ Item {
             console.warn("printers: watcher ended exit=" + code + " " + watchErrors.text.trim().split("\n")[0]);
             root.watch = "ended";
             root.read();
-        }
-    }
-
-    Process {
-        id: helper
-        property var completion: null
-        clearEnvironment: true
-        environment: root.childEnvironment
-        stdout: StdioCollector { id: helperOutput }
-        stderr: StdioCollector { id: helperErrors }
-        onExited: (code, status) => { helper.completion = { code: code }; }
-        onRunningChanged: {
-            if (running || root.closing) return;
-            root.stepEnded(helper.completion === null ? -1 : helper.completion.code);
         }
     }
 }
