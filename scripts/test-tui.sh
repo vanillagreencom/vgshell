@@ -930,7 +930,7 @@ transcript_row() { # LIB_PATH
 }
 check "a logged run reads its unchanged output in a private transcript, removed at its end" transcript_row "$LIB"
 check "the clean log leaves the private OSC out" test "$(grep -c 8913 "$tmp/transcript.log")" == 0
-copy_with kept-transcript "$lib" "trap 'rm -f -- \"\${_vgs_tui_transcript:?}\"' EXIT" ':'
+copy_with kept-transcript "$lib" "trap 'rm -f -- \"\${_vgs_tui_transcript:?}\" " "trap ': "
 check "the kept-transcript mutant fails the transcript row" test "$(transcript_row "$copy" && echo green || echo red)" == red
 copy_with unwritten-transcript "$lib" 'run+=(--log-out "$_vgs_tui_transcript" -c "$cmd")' 'run+=(-c "$cmd")'
 check "the unwritten-transcript mutant fails the transcript row" test "$(transcript_row "$copy" && echo green || echo red)" == red
@@ -969,6 +969,103 @@ forward_row() { # LIB_PATH
 check "a TERM sent to the outer run reaches the command script(1) runs" forward_row "$LIB"
 copy_with unforwarded-signal "$lib" 'kill -s $_vgs_tui_signal \"\$_vgs_tui_child\"' ': \"\$_vgs_tui_child\"'
 check "the unforwarded-signal mutant fails the forward row" test "$(forward_row "$copy" && echo green || echo red)" == red
+
+# A command outside the recorder, on a pseudo-terminal whose other end types
+# an invented code at its prompt, which the terminal echoes and the command
+# repeats. The code reaches that terminal and no file under the runtime
+# folder, nor the log, whatever ends the run:
+#   answered    the command ends by itself; the recorded script gets its
+#               status and the keys typed next
+#   nested      the same under a second recorder, started because the first
+#               one's transcript was gone
+#   interrupted a Ctrl-C ends pkg-review.sh's sign-in alone
+#   terminated  a TERM reaches the run's outer process
+#   killed      a KILL ends that process, which leaves its transcript behind
+cat >"$tmp/unrecorded.sh" <<'SH'
+source "$LIB"
+if [[ $1 != again ]]; then
+  vgs_tui_log "$LOG_FILE" "$@"
+  if [[ $1 == nested ]]; then rm -f -- "${VGS_TUI_TRANSCRIPT:?}"; exec "$BASH" "$0" again; fi
+else
+  vgs_tui_transcript "$@"
+fi
+echo RECORDED
+status=0
+vgs_tui_unrecorded "$BASH" "$SIGN_IN" sign-in 'Sign in' "$BASH" -c 'printf "Paste the code: "; IFS= read -r code; echo "used $code"; read -r _; exit 3' || status=$?
+echo "ENDED=$status"
+IFS= read -r typed
+echo "TYPED=$typed"
+SH
+cat >"$tmp/unrecorded.py" <<'PY'
+import os, pathlib, pty, select, signal, sys, time
+
+bash, script, mode, runtime, log = sys.argv[1:]
+code, out = b"VGS-CODE-7Q4X", b""
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(bash, [bash, script, mode])
+deadline = time.monotonic() + 15
+
+def until(text):
+    global out
+    while text not in out:
+        if time.monotonic() > deadline:
+            sys.exit("unrecorded: mode=%s missing=%r output=%r" % (mode, text, out))
+        if select.select([fd], [], [], 0.05)[0]:
+            try:
+                out += os.read(fd, 4096)
+            except OSError:
+                sys.exit("unrecorded: mode=%s closed before=%r output=%r" % (mode, text, out))
+
+until(b"Paste the code: ")
+os.write(fd, code + b"\n")
+until(b"used " + code)
+children = [int(child) for child in pathlib.Path(f"/proc/{pid}/task/{pid}/children").read_text().split()]
+if mode in ("terminated", "killed"):
+    os.kill(pid, signal.SIGTERM if mode == "terminated" else signal.SIGKILL)
+else:
+    os.write(fd, b"\x03" if mode == "interrupted" else b"\n")
+    until(b"ENDED=130" if mode == "interrupted" else b"ENDED=3")
+    os.write(fd, b"next\n")
+    until(b"TYPED=next")
+status = None
+while status is None and time.monotonic() < deadline:
+    if select.select([fd], [], [], 0.05)[0]:
+        try:
+            out += os.read(fd, 4096)
+        except OSError:
+            pass
+    done, ended = os.waitpid(pid, os.WNOHANG)
+    if done:
+        status = os.waitstatus_to_exitcode(ended)
+files = {file: file.read_bytes() for file in [pathlib.Path(log), *pathlib.Path(runtime).rglob("*")] if file.is_file()}
+kept = [data for file, data in files.items() if file.parent == pathlib.Path(runtime) and data]
+if mode == "killed":
+    # The stopped script(1) outlives a KILL of its parent. Its own end hangs
+    # up the script it runs.
+    for child in children:
+        try:
+            os.kill(child, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+problems = [f"recorded={file}" for file, data in files.items() if code in data]
+if status != {"terminated": 143, "killed": -9}.get(mode, 0):
+    problems.append(f"status={status}")
+if b"RECORDED" not in files[pathlib.Path(log)]:
+    problems.append("log=unwritten")
+if mode == "killed" and not any(b"RECORDED" in data for data in kept) or mode != "killed" and kept:
+    problems.append(f"kept={kept}")
+sys.exit(f"unrecorded: mode={mode} " + " ".join(problems) if problems else 0)
+PY
+unrecorded_row() { # MODE LIB_PATH
+  local runtime
+  runtime="$(mktemp -d "$tmp/unrecorded.XXXXXX")" || return 1
+  "${lib_env[@]}" LIB="$2" XDG_RUNTIME_DIR="$runtime" LOG_FILE="$tmp/unrecorded.log" SIGN_IN="$repo/bin/lib/pkg-review.sh" \
+    timeout 30 python3 "$tmp/unrecorded.py" "$BASH" "$tmp/unrecorded.sh" "$1" "$runtime" "$tmp/unrecorded.log" </dev/null >"$tmp/out" 2>&1 || { cat -- "$tmp/out" >&2; return 1; }
+}
+for mode in answered nested interrupted terminated killed; do
+  check "a command outside the recorder leaves its code in no file: $mode" unrecorded_row "$mode" "$LIB"
+done
 
 # An interval: a script that keeps only a transcript cuts one command's
 # output between the marks, byte for byte as the terminal got it, and the
