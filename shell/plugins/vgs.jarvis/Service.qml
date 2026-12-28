@@ -82,8 +82,10 @@ Item {
     // (WidgetView.replyCard) until `replyCard.duration` after its answer
     // settles, held while the pointer is on it (`reply-hover`). The service
     // owns it, so the card's click and the console shortcut open the
-    // console at the same answer (summonConsole).
-    readonly property var replyWanted: shell === null || sessionState === null ? null
+    // console at the same answer (summonConsole). It shows only while the
+    // orb is hidden: the orb's own card shows Jarvis's words otherwise, and
+    // each text shows once.
+    readonly property var replyWanted: shell === null || sessionState === null || sessionState.visibility.kind !== "hidden" ? null
         : View.replyCard(conversationLog, sessionState, childSerial + ":" + sessionState.history.epoch,
             replyCaption, Providers.cloudVoice(shell.settings.voiceProvider))
     // The caption the transcript status holds, kept here so the card's
@@ -257,6 +259,15 @@ Item {
     readonly property var requirementsRevision: shell === null ? -1 : shell.requirements.revision
     readonly property bool locked: lockObservation()
     readonly property var effectiveKeys: shell === null ? null : shell.shortcut.keys
+    // Skydive's screen task, the one place the overlay reads it: null, or
+    // { name, phase, sharedWith } from the `screenTask` status, a task with
+    // no name reading as none and a missing receiver as "".
+    readonly property var screenTask: {
+        const task = shell === null ? undefined : shell.status.values.screenTask;
+        if (task === null || typeof task !== "object" || typeof task.name !== "string" || task.name.trim() === "") return null;
+        return { name: task.name.trim(), phase: typeof task.phase === "string" ? task.phase : "",
+            sharedWith: typeof task.sharedWith === "string" ? task.sharedWith.trim() : "" };
+    }
     readonly property var spelledTalk: View.spelledKeys(effectiveKeys, ShortcutLabels.shortcutText).talk
     // Display names resolve independently of the daemon and raw bindings.
     // Qt.callLater coalesces calls to the same function after bindings settle:
@@ -811,12 +822,6 @@ Item {
     function confirmApproval(hold, source) {
         if (hold === null || lifetime.kind !== "ready" || cause !== "" || !child.running) return;
         send({ type: "intent", intent: "confirm", gen: hold.gen, id: hold.id, digest: hold.digest, source: source });
-    }
-
-    // An error card's View log: the newest Jarvis lines of the shell's log.
-    function viewLog() {
-        const reply = shell.tui.run("log", []);
-        if (reply !== "ok") console.warn("jarvis: view-log " + reply);
     }
 
     // Agent Debug's Diagnose receiver, the Send to agent of an error card

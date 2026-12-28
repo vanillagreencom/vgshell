@@ -6,36 +6,37 @@ import "Appearance.js" as Appearance
 import "Session.js" as Session
 import "WidgetView.js" as View
 import "AccountProviders.js" as Providers
+import "History.js" as History
 
-// Jarvis's overlay at the bottom centre of the focused screen: the orb in
-// the style the Orb style setting names and the look of the Session's
-// phase, its icon row beside the orb, a fault or the microphone's mute
-// under it, the held request in place of that line, and Jarvis's words
-// above the orb while its voice is muted. The orb alone shows the state:
-// no state name stands under it, and its name shows only on a deliberate
-// hover over the orb's middle, on a capsule over the orb that takes no
-// room. Opening moves the overlay once, up into its place, and closing
-// once, back down, drawn whole, before it hides. It draws in the plugin's
-// own look (Appearance.js). Nothing stands behind the orb: each style
-// draws its own disc. The icon row stands on a capsule beside it, and the
-// words and the line or the held request each on a card that hugs its
-// lines. Each is a plate of the shared glass (the Glass page's Jarvis row), its
-// edge light paced, since a fault can stay up all day. No plate's box
-// enters another's:
-// the look's `plate.gap` parts them, so each draws as glass
-// (GlassSurface.overContent). A passive layer takes clicks only on
-// `inputItems` (D026).
+// Jarvis's overlay on the focused screen: the orb in the style the Orb
+// style setting names and the look of the Session's phase, at the place
+// the Orb place setting names, bottom middle or top middle, and one card
+// of text on the orb's free side, above it at the bottom and below it at
+// the top. The orb's centre follows only the screen, the setting and
+// Minimize: no text, control, request or console moves it. The card holds
+// a status line nearest the orb, small and dim, and a body farther away:
+// the user's words, Jarvis's words while its voice is muted, a held
+// request or a fault's action. It grows away from the orb only. Opening
+// moves the overlay once, up into its place, and closing once, back down,
+// drawn whole, before it hides. It draws in the plugin's own look
+// (Appearance.js). Nothing stands behind the orb: each style draws its own
+// disc. Stop and More stand on a capsule beside the orb on its right, at
+// its middle height. The card and the capsule are plates of the shared
+// glass (the Glass page's Jarvis row), their edge light paced, since a
+// fault can stay up all day; the look's `plate.gap` parts them, so each
+// draws as glass (GlassSurface.overContent). A passive layer takes clicks
+// only on `inputItems` (D026).
 //
 // While the overlay is active (listening, thinking, acting, speaking, a
 // held request or a fault) the orb takes the pointer on the look's hit
-// square over its centre, and each line of text and answer while it
-// shows. The icon row shows only while the pointer rests there, fading
-// over the look's `icon.fade`; the bridge, one rectangle from inside the
-// hit square to the capsule's far edge, and the look's `icon.hold` keep it
-// shown on the way to an icon, and a menu opened while it shows keeps it
-// until the menu closes. A right click on any of them opens the
-// size and visibility menu at the click. A conversation at rest keeps its icon row
-// reachable. An unavailable service takes no pointer.
+// square over its centre, and each line of text while it shows. Stop
+// shows while work can be stopped. More shows while the pointer rests on
+// the orb, fading over the look's `icon.fade`; the bridge, one rectangle
+// from inside the hit square to the capsule's near edge, and the look's
+// `icon.hold` keep it shown on the way to it, and a menu opened while it
+// shows keeps it until the menu closes. A press on the orb, or a right
+// click on it or on the card, opens the Jarvis menu at the press. An
+// unavailable service takes no pointer.
 Item {
     id: root
     property var screen: null
@@ -45,9 +46,28 @@ Item {
     // The Orb style setting, the name of the orb's shader; "" before the
     // service has a shell, when the overlay is not shown.
     readonly property string orbStyle: service === null || service.shell === null ? "" : service.shell.settings.orbStyle
+    // The Orb place setting: the orb at the top middle, or at the bottom
+    // middle, the manifest's default.
+    readonly property bool atTop: service !== null && service.shell !== null && service.shell.settings.orbPlace === "top"
     readonly property var state: service === null ? null : service.sessionState
     readonly property string phase: state === null ? "down" : Session.phaseOf(state)
-    readonly property real orbSize: state !== null && state.orbSize.kind === "small" ? look.orb.smallSize : look.orb.size
+    // The orb's place: its size under Minimize, and the drawn height of an
+    // orb that size, which draws nothing in the outer `orb.reach` of its
+    // canvas. The orb's centre stands half that height from the layer's
+    // margin, whatever the orb draws at.
+    readonly property real slotSize: state !== null && state.orbSize.kind === "small" ? look.orb.smallSize : look.orb.size
+    function drawnExtent(size) { return size - 2 * Math.round((1 - look.orb.reach) * size / 2); }
+    readonly property real slotExtent: drawnExtent(slotSize)
+    // The console's box covers the orb's place: the console is the text
+    // place then, and the orb draws at Minimize's size around the same
+    // centre. Both boxes are in this layer's coordinates (Service.consoleBox).
+    readonly property var consoleBox: service === null ? null : service.consoleBox
+    readonly property bool consoleCovers: consoleBox !== null && screen !== null
+        && consoleBox.output === screen.name
+        && consoleBox.x < (width + slotExtent) / 2 && consoleBox.x + consoleBox.width > (width - slotExtent) / 2
+        && (atTop ? consoleBox.y < look.layout.margin + slotExtent && consoleBox.y + consoleBox.height > look.layout.margin
+            : consoleBox.y < height - look.layout.bottom && consoleBox.y + consoleBox.height > height - look.layout.bottom - slotExtent)
+    readonly property real orbSize: consoleCovers ? look.orb.smallSize : slotSize
     readonly property bool hidden: state !== null && state.visibility.kind === "hidden"
     // The service wants the overlay on this screen. The menu holds it: qs.Ui's
     // Menu closes when the item it opened from hides.
@@ -131,6 +151,9 @@ Item {
         lastPlacement = null;
         polishedPlacement = null;
         synchronizedPlacement = null;
+        statusTimer.stop();
+        statusShown = "";
+        statusDrawn = "";
     }
     readonly property bool overlayFits: overlay.width > 0 && overlay.height > 0 && overlay.x >= 0 && overlay.y >= 0
         && overlay.width <= width && overlay.height + look.layout.bottom <= height
@@ -149,62 +172,19 @@ Item {
     }
     // A capture shows only on an orb a pointer can use: one at least as
     // wide as one of its own icon buttons.
-    readonly property bool orbFits: orb.width >= voice.width
+    readonly property bool orbFits: orb.width >= more.width
     // LayerHost samples draw eligibility at polish, before presentation
     // has been acknowledged for the frame.
     readonly property bool captureIndicatorDrawn: wanted && visible && overlayFits && !hidden && orb.visible && orbFits
     readonly property bool capturePresented: presented && !hidden && orb.visible && orbFits
     readonly property var liveHold: state !== null && state.approval.kind === "held" ? state.approval : null
-    // A new card can arrive while an orb already stands beside the console.
-    // Keep that orb in place until the card's own geometry is known. A card
-    // replacing another card never borrows its predecessor's presentation.
+    // A new card can arrive while the overlay already stands in its place.
+    // Keep that overlay as it stood until the card's own placement read
+    // answers. A card replacing another card never borrows its
+    // predecessor's presentation.
     readonly property var waitingPlacement: wanted && !placed && liveHold !== null
         && lastPlacement !== null && !lastPlacement.held && lastPlacement.gen === state.gen ? lastPlacement : null
     readonly property var hold: waitingPlacement === null ? liveHold : null
-    // Judge the centred bottom box, not the fitted box: moving beside the
-    // Console or wrapping a line there must not change this decision.
-    // Both boxes are in this layer's coordinates (Service.consoleBox).
-    readonly property real bottomWidth: Math.min(look.layout.width, Math.max(0, width - 2 * look.layout.margin))
-    readonly property real bottomInset: Math.round((1 - look.orb.reach) * orbSize / 2)
-    readonly property real bottomRowTop: words.count > 0 ? words.y + words.height + look.plate.card.paddingY + look.plate.gap : 0
-    readonly property real bottomRowEnd: bottomRowTop + Math.max(orbSize - 2 * bottomInset, iconPill.height)
-    readonly property real bottomBelow: hidden ? look.plate.card.paddingY
-        : bottomRowEnd + look.plate.gap + look.plate.card.paddingY
-    readonly property real bottomHeight: hold !== null ? overlay.height
-        : Math.max(hidden ? 0 : bottomRowEnd, stateShown ? bottomBelow + bottomMeasure.height + look.plate.card.paddingY : 0)
-    // A card's side inset on a side BOX_WIDTH wide whose widest word is
-    // WIDEST: the look's padding where that word fits inside it, so the
-    // lines break only at spaces; on a narrower side, as much less as the
-    // word needs, down to the glass's rim plus what the rounded corner
-    // takes from the first line's edge, past which the text would meet the
-    // rim (design-system.md § Glass plates over wallpaper).
-    readonly property real cardInsetFloor: {
-        const r = look.plate.card.radius, rise = Math.max(0, r - look.plate.card.paddingY);
-        return Math.ceil(wordsCard.rimWidth + r - Math.sqrt(r * r - rise * rise));
-    }
-    function cardInset(boxWidth, widest) {
-        return Math.max(cardInsetFloor, Math.min(look.plate.card.paddingX, Math.floor((boxWidth - widest) / 2)));
-    }
-    readonly property real stateWidest: Math.max(stateWidestWord.implicitWidth, bodyWidestWord.implicitWidth)
-    readonly property var consoleBox: service === null ? null : service.consoleBox
-    readonly property bool overConsole: consoleBox !== null && screen !== null
-        && consoleBox.output === screen.name
-        && consoleBox.y + consoleBox.height > height - look.layout.bottom - bottomHeight
-        && consoleBox.y < height - look.layout.bottom
-        && consoleBox.x < (width + bottomWidth) / 2 && consoleBox.x + consoleBox.width > (width - bottomWidth) / 2
-    // The roomier side needs a margin at the console and both overlay
-    // margins before it can hold an orb as wide as its button. A held
-    // request or a console that leaves less room uses the centred top.
-    readonly property real leftRoom: overConsole ? Math.max(0, Math.min(width, consoleBox.x)) : 0
-    readonly property real rightRoom: overConsole ? Math.max(0, Math.min(width, width - consoleBox.x - consoleBox.width)) : 0
-    readonly property bool besideConsole: hold === null && overConsole
-        && Math.max(leftRoom, rightRoom) >= voice.width + 3 * look.layout.margin
-    readonly property rect placementRoom: {
-        if (!besideConsole) return Qt.rect(0, 0, width, height);
-        return leftRoom >= rightRoom
-            ? Qt.rect(0, 0, leftRoom - look.layout.margin, height)
-            : Qt.rect(width - rightRoom + look.layout.margin, 0, rightRoom - look.layout.margin, height);
-    }
     // The current hold's placement is known: the service's last finished
     // read answers this hold. Until then the request neither draws nor
     // acknowledges a frame, so its first drawn frame is the placed one.
@@ -234,9 +214,12 @@ Item {
     readonly property string unavailableReason: "Jarvis cannot make sure that the screen shows this request, so you cannot accept it."
     // The held request's column laid out whole inside the layer: it draws
     // every line it acknowledges, a payload past the room the layer leaves
-    // in its scrolled region, which the pointer reaches.
+    // in its scrolled region, which the pointer reaches. The card draws
+    // whole at once while a request holds (textCard's opacity), so no
+    // frame of a fade acknowledges it.
     readonly property bool approvalWhole: hold !== null && approvalText.text === hold.text
         && approvalText.height >= approvalText.implicitHeight
+        && textCard.opacity === 1
         && overlay.x + approvalText.x >= 0 && overlay.x + approvalText.x + approvalText.width <= width
         && overlay.y + approvalText.y >= 0 && overlay.y + approvalText.y + approvalText.height <= height
         // A cropped plate window can still have its previous size at
@@ -248,6 +231,14 @@ Item {
     onHoldChanged: {
         if (hold === null || displayedHold === null || hold.id !== displayedHold.id
                 || hold.gen !== displayedHold.gen || hold.op !== displayedHold.op || hold.digest !== displayedHold.digest) displayedHold = null;
+        if (hold === null) {
+            holdTime.stop();
+            holdShare = 1;
+        } else if (hold.id !== holdTimed) {
+            holdTimed = hold.id;
+            holdShare = 1;
+            holdTime.restart();
+        }
     }
     // A request is shown only when the compositor presents a frame that
     // drew it. Qt's frameSwapped means only that a frame was queued for
@@ -340,6 +331,22 @@ Item {
         function onFeedbackPresented(serial) { root.approvalShown(serial); }
         function onFeedbackDiscarded(serial) { root.approvalDiscarded(serial); }
     }
+    // The share of the held request's time still left, 1 to 0, which the
+    // card's thin bar draws. The daemon's deadline is on its own monotonic
+    // clock (jarvisd.js, performance.now), which this process cannot read,
+    // so the bar runs Session's APPROVAL_TIMEOUT_MS from the request's
+    // first arrival here; the state message's transit is all it lags by.
+    property real holdShare: 1
+    property var holdTimed: null
+    NumberAnimation {
+        id: holdTime
+        target: root
+        property: "holdShare"
+        from: 1
+        to: 0
+        duration: Session.APPROVAL_TIMEOUT_MS
+    }
+
     readonly property var microphoneMute: service === null ? null : View.microphoneMuted(service.microphoneMute)
     readonly property bool micMuted: microphoneMute === true
     readonly property bool voiceMuted: state !== null && state.voiceMute.kind === "on"
@@ -348,59 +355,196 @@ Item {
     readonly property var fault: phase === "error" ? View.faultText(state.fault, state.engine.kind,
         service.shell === null ? null : Providers.cloudVoice(service.shell.settings.voiceProvider))
         : state === null || hidden ? null : View.restartLine(state.restart, state.conversation.kind !== "ended")
-    // The line under the orb: what keeps Jarvis from hearing or answering,
-    // never the state's name.
-    readonly property string stateText: state === null ? "" : !hidden && state.forwardWait.kind === "waiting" ? View.FORWARD_WAIT_TEXT
-        : hidden && fault !== null ? fault.title : micMuted ? "Microphone muted"
-        : fault !== null ? fault.title : ""
     readonly property var levels: service === null || service.shell === null ? {}
         : service.shell.status.values.level || {}
     readonly property var caption: service === null || service.shell === null ? null
         : service.shell.status.values.transcript || null
+    // Skydive's screen task (Service.screenTask): null, or { name, phase,
+    // sharedWith }, sharedWith "" when the task named no one.
+    readonly property var screenTask: service === null ? null : service.screenTask
+    // The running action's name, History's plain words for its tool, or
+    // "Working" for a tool History has no words for.
+    readonly property string taskName: state === null || state.action.kind !== "running" ? ""
+        : History.operation({ tool: state.action.tool, effect: "" }) === History.operation({ tool: "", effect: "" }) ? "Working"
+        : History.operation({ tool: state.action.tool, effect: "" })
+
     // Jarvis's words for this conversation, shown only while its voice is
-    // muted. The caption is the conversation's latest line, the user's or
-    // Jarvis's; only Jarvis's draws, so the user's words clear it. The
-    // status keeps an ended conversation's caption until the next one.
-    // A held request shows its own question in their place.
-    readonly property string words: state === null || hidden || !voiceMuted || root.hold !== null ? ""
+    // muted and no request holds. The caption is the conversation's latest
+    // line, the user's or Jarvis's. The status keeps an ended
+    // conversation's caption until the next one.
+    readonly property string answerText: state === null || hidden || !voiceMuted || hold !== null ? ""
         : caption !== null && caption.role === "assistant" && caption.gen === state.gen ? caption.text : ""
+    // The owner's table: Jarvis's words fade 3 s after the answer ends,
+    // and Done stands 3 s after a task that ends with no answer.
+    readonly property int answerLinger: 3000
+    readonly property int doneLinger: 3000
+    readonly property bool answerOver: answerText !== "" && state !== null && View.turnSettled(state) && words.settled
+    onAnswerOverChanged: if (answerOver) answerHold.restart(); else answerHold.stop()
+    // The answer whose words have had their time.
+    property string answerGone: ""
+    readonly property bool answerShown: answerText !== "" && answerText !== answerGone
+    Timer {
+        id: answerHold
+        interval: root.answerLinger
+        onTriggered: root.answerGone = root.answerText
+    }
+    // The user's words of this turn, until the answer starts. `heardClosed`
+    // holds once the turn moved past them: a task, an answer, a held
+    // request, or a turn that went back to listening; new words open it.
+    readonly property string heardKey: state !== null && caption !== null && caption.role === "user" && caption.gen === state.gen
+        ? caption.gen + ":" + caption.text : ""
+    property bool heardClosed: false
+    onHeardKeyChanged: if (heardKey !== "") {
+        heardClosed = false;
+        doneShown = false;
+    }
+    readonly property string heardText: heardKey === "" || heardClosed || hidden || hold !== null
+        || phase !== "listening" && phase !== "thinking" ? "" : caption.text
+    // Done: a task ran in this turn and no answer followed it.
+    property bool taskOpen: false
+    property bool doneShown: false
+    property string lastPhase: "down"
+    onPhaseChanged: {
+        if (phase === "acting" || phase === "speaking" || phase === "confirming"
+                || phase === "listening" && lastPhase === "thinking") heardClosed = true;
+        if (phase === "acting") {
+            taskOpen = true;
+            doneShown = false;
+            doneHold.stop();
+        } else if (phase === "speaking" || phase === "error" || phase === "down") {
+            taskOpen = false;
+        } else if (taskOpen && (phase === "listening" || phase === "idle")) {
+            taskOpen = false;
+            doneShown = true;
+            doneHold.restart();
+        }
+        lastPhase = phase;
+    }
+    onAnswerTextChanged: if (answerText !== "" && phase !== "acting") taskOpen = false
+    Timer {
+        id: doneHold
+        interval: root.doneLinger
+        onTriggered: root.doneShown = false
+    }
+
+    // The status line the state asks for. A held request and a fault come
+    // first; a hidden orb shows nothing else.
+    readonly property string statusWanted: {
+        if (state === null) return "";
+        if (hold !== null) return "Permission needed";
+        if (fault !== null) return fault.title;
+        if (hidden) return "";
+        if (state.forwardWait.kind === "waiting") return View.FORWARD_WAIT_TEXT;
+        if (micMuted) return "Microphone muted";
+        if (screenTask !== null) return screenTask.name;
+        if (phase === "acting") return taskName;
+        if (phase === "thinking") return "Thinking";
+        if (phase === "speaking") return "Speaking";
+        if (doneShown && (phase === "listening" || phase === "idle")) return "Done";
+        if (phase === "listening") return "Listening";
+        return "";
+    }
+    // A status that lasts less than about a third of a second never shows:
+    // a turn passes through brief phases, such as idle between listening
+    // and thinking, and each would close and open the card or swap its
+    // words. No look token holds this pace (Appearance.js). A held request
+    // and a fault show at once.
+    readonly property int statusSettle: 330
+    readonly property bool statusUrgent: hold !== null || fault !== null
+    property string statusShown: ""
+    // The words the status line draws: the shown status, kept while the
+    // card fades out after its last status went.
+    property string statusDrawn: ""
+    onStatusWantedChanged: settleStatus()
+    // A request or a fault that comes or goes changes the card at once.
+    onStatusUrgentChanged: {
+        statusTimer.stop();
+        showStatus();
+    }
+    function settleStatus() {
+        if (!statusUrgent) {
+            statusTimer.restart();
+            return;
+        }
+        statusTimer.stop();
+        showStatus();
+    }
+    function showStatus() {
+        statusShown = statusWanted;
+        if (statusShown !== "" || cardWanted) statusDrawn = statusShown;
+    }
+    Timer {
+        id: statusTimer
+        interval: root.statusSettle
+        onTriggered: root.showStatus()
+    }
+    // Skydive's mark after its task's name: the screen's receiver, shown
+    // only for a task in a phase Skydive names with a receiver named.
+    readonly property bool skydiveMarked: screenTask !== null && statusDrawn === screenTask.name
+        && ["starting", "working", "ending"].indexOf(screenTask.phase) !== -1 && screenTask.sharedWith !== ""
+    // What the body holds, farther from the orb than the status line.
+    readonly property string bodyKind: hold !== null ? "hold" : fault !== null ? "fault" : hidden ? ""
+        : silenceLine.text !== "" ? "silence" : answerShown ? "answer" : heardText !== "" ? "heard" : ""
+    // The card shows while it has words, except where the console covers
+    // the orb's place: the console shows them there. A held request stays
+    // answerable over the console.
+    readonly property bool cardWanted: hold !== null || !consoleCovers && (statusShown !== "" || bodyKind !== "")
+    property real cardFade: cardWanted ? 1 : 0
+    Behavior on cardFade { NumberAnimation { duration: root.look.name.fade } }
+    readonly property bool cardShown: textCard.opacity > 0
+    onCardShownChanged: if (!cardShown) {
+        cardWidthHeld = 0;
+        statusDrawn = statusShown;
+    }
+    // The card's width grows and never narrows while it shows, so a new
+    // word or a shorter status never moves its sides.
+    property real cardWidthHeld: 0
+    readonly property real cardNeed: !cardWanted ? 0 : bodyKind !== "" ? overlay.promptWidth + 2 * overlay.card.paddingX
+        : Math.min(overlay.promptWidth, statusLine.implicitWidth
+            + (skydiveMarked ? statusRow.spacing + look.always.check + skydiveMark.spacing + markWord.implicitWidth : 0)) + 2 * overlay.card.paddingX
+    onCardNeedChanged: if (cardNeed > cardWidthHeld) cardWidthHeld = cardNeed
+
     readonly property var shortcutKeys: service === null ? null : service.effectiveKeys
+    // Each Jarvis key as people read it, null for one with no key.
+    readonly property var spelledKeys: View.spelledKeys(shortcutKeys, ShortcutLabels.shortcutText)
     readonly property string orbPhase: micMuted ? "muting" : phase
     readonly property bool active: Session.canClose(state)
-    // The pointer rests on the shown name, the orb, the bridge, the icon capsule or an icon;
-    // the icons stay `icon.hold` after it leaves them all. Qt delivers a
+    // Stop shows while work can be stopped, and while Skydive works.
+    readonly property bool stopShown: !hidden && active && (Session.canStop(state) || screenTask !== null)
+    // The pointer rests on the orb, the bridge, the icon capsule or an icon;
+    // More stays `icon.hold` after it leaves them all. Qt delivers a
     // hover only to the topmost item with a HoverHandler under the
     // pointer: a handler on an item stacked over a sibling takes the
     // hover from the sibling's, whatever its `blocking`, while one on a
     // child leaves its parent's hovered (qmltestrunner run, Qt 6.12.0).
-    // So the orb's middle is a child of its hit square, each sibling laid
-    // over the square, the name and the bridge, counts here itself, and
-    // the shown name stands over the bridge, which its ends reach.
-    readonly property bool pointerOver: plateHover.hovered || orbHover.hovered || bridgeHover.hovered || pillHover.hovered
-        || mic.hovered || voice.hovered || stop.hovered || closeButton.hovered || more.hovered
+    readonly property bool pointerOver: orbHover.hovered || bridgeHover.hovered || pillHover.hovered
+        || stop.hovered || more.hovered
     onPointerOverChanged: if (pointerOver) iconHold.stop(); else iconHold.restart()
-    // Whether the icon row stood when the menu opened. The menu's own window
-    // takes the pointer from all of them, so the open menu keeps the row it
-    // opened beside; one opened on a card alone brings no row.
+    // Whether More stood when the menu opened. The menu's own window takes
+    // the pointer from all of them, so the open menu keeps the More it
+    // opened beside; one opened on the card alone brings none.
     property bool menuHoldsIcons: false
     readonly property bool iconsWanted: !hidden && active && (pointerOver || iconHold.running || menuOpened && menuHoldsIcons)
     property real iconOpacity: iconsWanted ? 1 : 0
     Behavior on iconOpacity { NumberAnimation { duration: root.look.icon.fade; easing.type: root.look.icon.easing } }
     readonly property bool iconsShown: !hidden && iconOpacity > 0
+    readonly property bool pillShown: stopShown || iconsShown
     readonly property var muteEntries: View.muteEntries(microphoneMute, voiceMuted)
-    readonly property var menuEntries: View.presentationEntries(state)
+    // The menu holds what the capsule does not: both mutes, Close, the
+    // orb's size and its visibility.
+    readonly property var menuEntries: muteEntries.concat(active ? [View.CLOSE] : [], View.presentationEntries(state))
     readonly property bool menuOpened: menuUi.item !== null && menuUi.item.opened
     // The open menu's entries, which scripts/smoke/rows/jarvis-bubble.sh
     // reads, [] while it is closed.
     readonly property var menuTexts: menuUi.item === null ? [] : menuUi.item.texts
-    readonly property var textItems: [words, stateLine, silenceLine, faultAction, viewLog, sendFault, question, fullPath, payloadArea]
+    readonly property var textItems: [heard, words, statusLine, skydiveMark, silenceLine, faultAction, sendFault, question, fullPath, payloadArea]
     // The input items in this layer, and those on the plates, which the
     // host lends the plate layer (LayerHost.qml); while the plates still
     // draw in this layer, its input holds theirs too.
     readonly property var inputItems: (!wanted || !visible ? [] : (active && !hidden ? [orbHit] : [])
         .concat(active && iconsShown ? [bridge] : []))
         .concat(plateRoot.parent === root ? plateInputItems : [])
-    readonly property var plateInputItems: !wanted || !visible ? [] : (active && iconsShown ? [iconPill] : [])
+    readonly property var plateInputItems: !wanted || !visible ? [] : (active && pillShown ? [iconPill] : [])
         .concat(active ? textItems.filter(item => root.drawn(item)) : [])
         .concat(hold === null || !approvalText.visible ? [] : [cancel, confirm].concat(alwaysRow.visible ? [alwaysRow] : []))
         // A fault behind the muted microphone's look keeps its link.
@@ -410,10 +554,8 @@ Item {
     // Item.visible reads effective visibility (QQuickItem::isVisible) and
     // Quickshell hides the parent content item along with its window.
     readonly property Item plateLayer: plateRoot
-    readonly property bool stateShown: hold === null && (!hidden || fault !== null)
-        && (stateText !== "" || silenceLine.text !== "" || faultAction.text !== "")
     readonly property bool plateMenuRequested: menuUi.active && menuUi.parent === plateBox
-    readonly property bool platesShown: words.count > 0 || iconsShown || hold !== null || stateShown || plateMenuRequested
+    readonly property bool platesShown: cardShown || pillShown || plateMenuRequested
     // Count each row and the gap that follows it. A whole column drops the
     // last gap, and the payload budget uses it for the inserted payload.
     // Qt 6.12.1 can defer its polish when child visibility changes
@@ -430,26 +572,24 @@ Item {
     }
     property point plateMenuPoint: Qt.point(0, 0)
     readonly property rect plateBounds: {
-        const cards = [];
-        const cardShown = hold !== null || stateShown;
-        if (words.count > 0) cards.push(wordsCard);
-        // While a card stands under an orb the pointer can use, the window
-        // keeps the hidden capsule's place. The capsule stands higher than the
-        // card, so adding it on a hover would move the window's origin: the
-        // host shifts the plates inside the window at once, but the window
-        // takes its new size only on the compositor's later configure
-        // (Quickshell 0.3.1 wlr_layershell/surface.cpp, LayerSurface::commit
-        // and zwlr_layer_surface_v1_configure), and the card jumps between.
-        // A hidden orb or a closed conversation shows no capsule on a hover,
-        // so there the window holds the card alone.
-        if (iconsShown || active && !hidden && cardShown) cards.push(iconPill);
-        if (cardShown) cards.push(textCard);
+        const boxes = [];
+        if (cardShown) boxes.push(Qt.rect(textCard.x, textCard.y, textCard.width, textCard.height));
+        // While the card shows beside an orb the pointer can use, the window
+        // keeps the capsule's whole place, Stop and More, so More's hover
+        // never moves the window's origin: the host shifts the plates
+        // inside the window at once, but the window takes its new size only
+        // on the compositor's later configure (Quickshell 0.3.1
+        // wlr_layershell/surface.cpp, LayerSurface::commit and
+        // zwlr_layer_surface_v1_configure), and the card would jump between.
+        if (pillShown || active && !hidden && cardShown)
+            boxes.push(Qt.rect(iconPill.x, overlay.orbCentre - iconPill.fullHeight / 2, iconPill.width, iconPill.fullHeight));
         let x = Infinity, y = Infinity, right = -Infinity, bottom = -Infinity;
-        for (const card of cards) {
-            x = Math.min(x, card.x - card.paintOutset);
-            y = Math.min(y, card.y - card.paintOutset);
-            right = Math.max(right, card.x + card.width + card.paintOutset);
-            bottom = Math.max(bottom, card.y + card.height + card.paintOutset);
+        const outset = textCard.paintOutset;
+        for (const box of boxes) {
+            x = Math.min(x, box.x - outset);
+            y = Math.min(y, box.y - outset);
+            right = Math.max(right, box.x + box.width + outset);
+            bottom = Math.max(bottom, box.y + box.height + outset);
         }
         // A popup can outlive the capsule's hover and keeps its anchor
         // point inside this window until the popup closes.
@@ -458,12 +598,6 @@ Item {
             y = Math.min(y, plateMenuPoint.y);
             right = Math.max(right, plateMenuPoint.x + 1);
             bottom = Math.max(bottom, plateMenuPoint.y + 1);
-        }
-        if (overlay.clip) {
-            x = Math.max(0, x);
-            y = Math.max(0, y);
-            right = Math.min(overlay.width, right);
-            bottom = Math.min(overlay.height, bottom);
         }
         x = Math.max(0, Math.floor(overlay.x + x));
         y = Math.max(0, Math.floor(overlay.y + y));
@@ -493,44 +627,11 @@ Item {
         menuUi.active = true;
         menuUi.item.openAt(point.x, point.y);
     }
-    // The state's name on a deliberate hover over the orb's middle: one of
-    // the four names of the approved design (VGS-2593), acting reading as
-    // thinking. Another look shows a line of its own, a fault, the
-    // microphone's mute or a held request, or nothing.
-    readonly property var stateNames: ({ idle: "Ready", listening: "Listening", thinking: "Thinking", acting: "Thinking", speaking: "Speaking" })
-    readonly property string stateName: stateNames[orbPhase] || ""
-    // The pointer is on the orb's middle, or on the shown name, which it
-    // may move onto without the name going (WCAG 2.2 SC 1.4.13); a hidden
-    // capsule takes no hover.
-    readonly property bool nameHovered: middleHover.hovered || plateHover.hovered
-    // The pointer rested the look's `name.delay` there since it came and
-    // since the overlay last opened or closed.
-    property bool nameRested: false
-    onNameHoveredChanged: {
-        if (!nameHovered) {
-            nameRested = false;
-            nameDelay.stop();
-        } else if (!nameRested) {
-            nameDelay.restart();
-        }
-    }
-    onWantedChanged: {
-        nameRested = false;
-        nameDelay.stop();
-        if (!wanted && menuUi.item !== null) menuUi.item.close();
-    }
-    // Where the name may stand: the overlay at rest, not hidden, in a
-    // state with a name. Outside it the shown name goes at once, with no
-    // fade, so an open or a close starts with no label and the capsule
-    // never draws a name the person did not rest on (VGS-2593 design).
-    readonly property bool nameAllowed: wanted && rest === 1 && !hidden && stateName !== ""
-    readonly property bool nameWanted: nameAllowed && nameHovered && nameRested
-    property real nameOpacity: nameWanted ? 1 : 0
-    Behavior on nameOpacity { NumberAnimation { duration: root.look.name.fade } }
+    onWantedChanged: if (!wanted && menuUi.item !== null) menuUi.item.close()
 
-    // One button of the icon row: the look's glyph and ring colours, and
+    // One button of the capsule: the look's glyph and ring colours, and
     // its Jarvis menu entry, whose intent it sends and whose label it
-    // reads, with the effective key, or the label alone with none. An
+    // reads, with the key people read, or the label alone with none. An
     // inline component does not share this file's scope
     // (https://doc.qt.io/qt-6/qtqml-documents-definetypes.html#inline-components),
     // so each takes the look and the keys. Its instances read
@@ -573,68 +674,6 @@ Item {
 
     visible: shown && (closing ? lastPlacement !== null : hold === null || placed)
     Component.onCompleted: if (service !== null) service.attachBubble(root)
-
-    // Text implicit sizes measure the un-fitted bottom column without
-    // depending on the side's width (Quickshell 0.3.1 size and position:
-    // https://quickshell.org/docs/v0.3.1/guide/size-position/).
-    // The drawn controls still own their text and typography.
-    Item {
-        id: bottomMeasure
-        visible: false
-        width: Math.min(root.look.layout.line, Math.max(0, root.bottomWidth - 2 * root.cardInset(root.bottomWidth, root.stateWidest)))
-        height: bottomTitle.implicitHeight
-            + (stateBox.silenceShown ? root.look.layout.gap + bottomSilence.implicitHeight : 0)
-            + (stateBox.actionShown ? root.look.layout.gap + bottomAction.implicitHeight : 0)
-            + (stateBox.linksShown ? root.look.layout.gap + faultLinks.heightAt(width) : 0)
-        Label {
-            id: bottomTitle
-            width: parent.width
-            role: stateLine.role
-            color: stateLine.color
-            text: stateLine.text
-            wrapMode: stateLine.wrapMode
-        }
-        LinkText {
-            id: bottomSilence
-            width: parent.width
-            role: silenceLine.role
-            color: silenceLine.color
-            linkColor: silenceLine.linkColor
-            text: silenceLine.text
-            wrapMode: silenceLine.wrapMode
-        }
-        // Each card's words one to a line and never wrapped, so each label
-        // is as wide as its widest word.
-        Label {
-            id: stateWidestWord
-            role: stateLine.role
-            textFormat: Text.PlainText
-            text: root.stateText.trim().split(/\s+/).join("\n")
-        }
-        Label {
-            id: bodyWidestWord
-            role: "body"
-            textFormat: Text.PlainText
-            text: root.stateShown ? ((stateBox.silenceShown ? silenceLine.plain : "") + " "
-                + (stateBox.actionShown ? faultAction.plain : "")).trim().split(/\s+/).join("\n") : ""
-        }
-        Label {
-            id: wordsWidestWord
-            role: "body"
-            textFormat: Text.PlainText
-            text: root.words.trim().split(/\s+/).join("\n")
-        }
-        LinkText {
-            id: bottomAction
-            width: parent.width
-            role: faultAction.role
-            color: faultAction.color
-            linkColor: faultAction.linkColor
-            text: faultAction.text
-            wrapMode: faultAction.wrapMode
-        }
-    }
-
     Component.onDestruction: if (service !== null) service.detachBubble(root)
 
     Item {
@@ -642,65 +681,27 @@ Item {
         // The box scripts/smoke/rows/jarvis-bubble.sh places.
         objectName: "overlay"
         readonly property real centre: width / 2
-        readonly property real orbMiddle: orb.x + orb.width / 2
-        readonly property real orbCentre: orb.y + orb.height / 2
+        // The orb's place in this box: its middle across, and its centre
+        // down, half the place's drawn height from the edge the place
+        // holds, whatever size the orb draws at. A hidden orb keeps no
+        // place, so the card stands at that edge.
+        readonly property real slot: root.hidden ? 0 : root.slotExtent
+        readonly property real orbMiddle: centre
+        readonly property real orbCentre: root.atTop ? slot / 2 : height - slot / 2
         // The plates' layout and glass-off standard surface; the glass
         // itself is the shared material's.
         readonly property var card: root.look.plate.card
-        // Where what the orb draws starts: the top, or the plates' gap under
-        // the words' card.
-        readonly property real rowTop: words.count > 0 ? words.y + words.height + card.paddingY + root.look.plate.gap : 0
-        // The whole group stacked with the capsule under an orb fitted to
-        // the full side: the orb's drawn height, the capsule and the state
-        // card. It reads only sizes this box's width sets, never this box's
-        // height or the chosen orb, which both follow the choice.
-        readonly property real belowOrb: Math.min(root.orbSize, width)
-        readonly property real belowExtent: rowTop + belowOrb - 2 * Math.round((1 - root.look.orb.reach) * belowOrb / 2)
-            + root.look.plate.gap + iconPill.height
-            + (root.stateShown ? root.look.plate.gap + 2 * card.paddingY + stateBox.measuredHeight : 0)
-        // The height `presented` lets this box take above the layer's margin.
-        readonly property real layerRoom: root.height - root.look.layout.bottom
-        readonly property real rowRoom: width - iconPill.width - root.look.plate.gap
-        // Choose the group arrangement before assigning any box. A row that
-        // leaves the orb's normal hover target stays a row. A tighter side
-        // stacks the capsule under the orb when the whole stack fits the
-        // layer, or when the row would leave the orb narrower than one of
-        // its icon buttons; otherwise the smaller row keeps the orb and the
-        // cards on the output. A stack that then overflows the layer is not
-        // presented. Hidden icons keep the same geometry, so entering the
-        // orb cannot move it out from under the pointer.
-        readonly property bool capsuleBelow: root.besideConsole
-            && width < root.look.layout.hit + iconPill.width + root.look.plate.gap
-            && (rowRoom < voice.width || belowExtent <= layerRoom)
-        readonly property real orbRoom: root.besideConsole && !capsuleBelow ? rowRoom : width
         // The orb draws nothing in the outer `orbInset` of its canvas, a
         // whole number of pixels, so the plates stand that far inside it.
         readonly property real orbInset: Math.round((1 - root.look.orb.reach) * orb.width / 2)
-        readonly property real orbEnd: orb.y + orb.height - orbInset
-        readonly property real rowEnd: Math.max(orbEnd, iconPill.y + iconPill.height)
-        // A taller capsule beside the orb reserves room above and below the
-        // fitted orb so neither it nor the next card is clipped.
-        readonly property real orbTop: rowTop - orbInset
-            + (capsuleBelow ? 0 : Math.max(0, (iconPill.height - orb.height + 2 * orbInset) / 2))
-        // The first line under the orb row: inside its card, the plates'
-        // gap under both the orb and its capsule.
-        readonly property real below: root.hidden ? card.paddingY
-            : rowEnd + root.look.plate.gap + card.paddingY
+        // The card's room: the card and the gap that parts it from the orb.
+        readonly property real cardRoom: root.cardShown ? textCard.height + (root.hidden ? 0 : root.look.plate.gap) : 0
         // The prompt's width, held inside this overlay's, which the layer
         // bounds, so a narrow screen reflows it.
         readonly property real promptWidth: Math.min(root.look.layout.prompt, Math.max(0, width - 2 * card.paddingX))
-        // The state card's and the words card's side insets on this side.
-        readonly property real stateInset: root.cardInset(width, root.stateWidest)
-        readonly property real wordsInset: root.cardInset(width, wordsWidestWord.implicitWidth)
-        width: root.retainedPlacement !== null ? root.retainedPlacement.width : Math.min(root.look.layout.width, Math.max(0, root.placementRoom.width - 2 * root.look.layout.margin))
-        height: root.retainedPlacement !== null ? root.retainedPlacement.height : Math.max(root.hidden ? 0 : rowEnd,
-            root.hold !== null ? approvalText.y + approvalText.measuredHeight + card.paddingY
-            : root.stateShown ? stateBox.y + stateBox.measuredHeight + card.paddingY : 0)
-        x: root.retainedPlacement !== null ? root.retainedPlacement.x : root.placementRoom.x + (root.placementRoom.width - width) / 2
-        // Qt Quick clips descendants to this box, including overwide
-        // words on a side too narrow for their natural size.
-        // https://doc.qt.io/qt-6/qml-qtquick-item.html#clip-prop
-        clip: root.besideConsole
+        width: root.retainedPlacement !== null ? root.retainedPlacement.width : Math.min(root.look.layout.width, Math.max(0, root.width - 2 * root.look.layout.margin))
+        height: root.retainedPlacement !== null ? root.retainedPlacement.height : slot + cardRoom
+        x: root.retainedPlacement !== null ? root.retainedPlacement.x : (root.width - width) / 2
         // The open's and the close's one move, in the margin of whichever
         // edge holds the box: a change of its y, which the layer's input
         // mask follows (OverlaySurface's regions watch each item's x, y,
@@ -714,7 +715,7 @@ Item {
         // overlay: https://doc.qt.io/qt-6/qml-qtquick-anchorchanges.html
         states: State {
             name: "top"
-            when: root.retainedPlacement !== null ? root.retainedPlacement.top : root.overConsole && !root.besideConsole
+            when: root.retainedPlacement !== null ? root.retainedPlacement.top : root.atTop
             AnchorChanges { target: overlay; anchors.bottom: undefined; anchors.top: root.top }
         }
 
@@ -723,9 +724,9 @@ Item {
             id: orb
             look: root.look
             // On whole pixels, so each point draws on the pixel grid.
-            x: root.retainedPlacement !== null ? root.retainedPlacement.orbX : Math.round((root.besideConsole ? overlay.orbRoom : overlay.width) / 2 - width / 2)
-            y: root.retainedPlacement !== null ? root.retainedPlacement.orbY : overlay.orbTop
-            width: root.retainedPlacement !== null ? root.retainedPlacement.orbSize : root.besideConsole ? Math.min(root.orbSize, overlay.orbRoom) : root.orbSize
+            x: root.retainedPlacement !== null ? root.retainedPlacement.orbX : Math.round(overlay.orbMiddle - width / 2)
+            y: root.retainedPlacement !== null ? root.retainedPlacement.orbY : Math.round(overlay.orbCentre - height / 2)
+            width: root.retainedPlacement !== null ? root.retainedPlacement.orbSize : root.orbSize
             height: width
             phase: root.orbPhase
             style: root.orbStyle
@@ -735,91 +736,41 @@ Item {
             active: root.shown && visible
         }
 
-
-        // The orb's input square while the overlay is active.
+        // The orb's input square while the overlay is active. A press on it
+        // opens the Jarvis menu, the way a touch or a pen reaches More.
         Item {
             id: orbHit
             objectName: "orbHit"
             visible: root.active && !root.hidden
-            width: root.besideConsole ? Math.min(root.look.layout.hit, overlay.orbRoom) : root.look.layout.hit
+            width: Math.min(root.look.layout.hit, orb.width)
             height: width
-            x: overlay.orbMiddle - width / 2
-            y: overlay.orbCentre - height / 2
+            x: orb.x + orb.width / 2 - width / 2
+            y: orb.y + orb.height / 2 - height / 2
             HoverHandler { id: orbHover }
-
-            // The orb's middle: a pointer that rests there the look's
-            // `name.delay` shows the state's name. As a child it leaves
-            // the square's hover, and so the icon row, to the orb.
-            Item {
-                id: orbMiddle
-                objectName: "orbMiddle"
-                width: Math.min(root.look.name.middle, orbHit.width)
-                height: width
-                anchors.centerIn: parent
-                HoverHandler { id: middleHover }
+            PointerCursor {}
+            // keyboard-path: the More button's menu holds the same entries, and voice mute, Stop and Close have shortcuts
+            TapHandler {
+                acceptedButtons: Qt.LeftButton
+                onTapped: eventPoint => root.openMenu(overlay, orbHit.mapToItem(overlay, eventPoint.position))
             }
         }
 
-        Timer {
-            id: nameDelay
-            interval: root.look.name.delay
-            onTriggered: root.nameRested = true
-        }
-
-        // The state's name on a capsule of the plates' glass over the orb,
-        // centred across it and standing below the middle square,
-        // so the pointer resting on the middle, whose arrow hangs below its
-        // tip, does not cover it. It takes no layout space. The orb draws
-        // under it in this window, so the capsule must draw solid: the
-        // compositor cannot blur the orb through a translucent capsule.
-        GlassSurface {
-            id: namePlate
-            objectName: "stateName"
-            // Over the bridge, so the pointer on the name's ends keeps it.
-            z: 1
-            x: Math.round(overlay.orbMiddle - width / 2)
-            y: Math.round(overlay.orbCentre + orbMiddle.height / 2)
-            width: nameLine.implicitWidth + 2 * root.look.name.paddingX
-            height: nameLine.implicitHeight + 2 * root.look.name.paddingY
-            visible: root.nameAllowed && root.nameOpacity > 0
-            opacity: root.nameOpacity
-            surface: "jarvis"
-            solidOnly: true
-            standard: ({ background: overlay.card.base, border: overlay.card.border, radius: root.look.plate.full })
-            HoverHandler { id: plateHover }
-            Label {
-                id: nameLine
-                x: root.look.name.paddingX
-                y: root.look.name.paddingY
-                role: "label"
-                color: root.look.ink.name
-                text: root.stateName
-                textFormat: Text.PlainText
-            }
-        }
-
-        // The bridge follows the chosen edge from inside the hit square
-        // to the capsule's near edge, where the capsule takes the pointer in
-        // the plate layer, so the two layers' input regions never overlap.
-        // Both arrangements keep one connected pointer route, including when
-        // the hit square fits a narrow side.
+        // The bridge runs from inside the hit square to the capsule's near
+        // edge, where the capsule takes the pointer in the plate layer, so
+        // the two layers' input regions never overlap.
         Item {
             id: bridge
             objectName: "iconBridge"
             opacity: root.iconOpacity
             visible: root.active && root.iconsShown
-            x: overlay.capsuleBelow ? iconPill.x
-                : overlay.orbMiddle + root.look.layout.bridge * orbHit.width / root.look.layout.hit
-            y: overlay.capsuleBelow ? overlay.orbCentre + root.look.layout.bridge * orbHit.height / root.look.layout.hit
-                : iconPill.y
-            width: overlay.capsuleBelow ? iconPill.width : Math.max(0, iconPill.x - x)
-            height: overlay.capsuleBelow ? Math.max(0, iconPill.y - y) : iconPill.height
+            x: orbHit.x + orbHit.width / 2 + root.look.layout.bridge * orbHit.width / root.look.layout.hit
+            y: iconPill.y
+            width: Math.max(0, iconPill.x - x)
+            height: iconPill.height
             HoverHandler { id: bridgeHover }
         }
 
         Timer { id: iconHold; interval: root.look.icon.hold }
-
-
 
         // TapHandler's default DragThreshold policy takes a passive grab
         // (Qt Quick TapHandler gesturePolicy reference), and the answers and
@@ -833,8 +784,8 @@ Item {
             onTapped: eventPoint => root.openMenu(overlay, eventPoint.position)
         }
 
-        // The menu is built on the first right click and released once
-        // closed, so an overlay at rest holds none.
+        // The menu is built on the first open and released once closed, so
+        // an overlay at rest holds none.
         Loader {
             id: menuUi
 
@@ -902,195 +853,205 @@ Item {
             y: overlay.y
             width: overlay.width
             height: overlay.height
-            clip: overlay.clip
 
-            // The words' card is as wide as the caption's column, so no word
-            // moves its sides, and as tall as the lines shown, the newest at
-            // its bottom: it follows a new line up as that line lifts the
-            // others.
+            // The one card: the status line nearest the orb and the body
+            // beyond it. At the bottom the card's foot stands one gap over the
+            // orb's place and it grows up; at the top its head stands one gap
+            // under the place and it grows down. It fades in and out over the
+            // look's `name.fade`, instant at motion scale zero, and draws whole
+            // at once while a request holds (approvalWhole).
             GlassSurface {
-                id: wordsCard
-                objectName: "wordsCard"
-                visible: words.count > 0
+                id: textCard
+                objectName: "textCard"
+                readonly property real padY: overlay.card.paddingY
+                readonly property real statusHeight: statusRow.visible ? statusRow.height : 0
+                readonly property real bodyHeight: {
+                    switch (root.bodyKind) {
+                    case "hold": return approvalText.measuredHeight;
+                    case "fault": return faultBox.measuredHeight;
+                    case "silence": return silenceLine.height;
+                    default: return Math.max(root.wordsExtent(heard), root.wordsExtent(words));
+                    }
+                }
+                readonly property real between: statusHeight > 0 && bodyHeight > 0 ? root.look.layout.gap : 0
+                // The edge nearest the orb and where each part starts.
+                readonly property real edge: root.atTop ? overlay.slot + (root.hidden ? 0 : root.look.plate.gap) : 0
+                readonly property real statusTop: root.atTop ? edge + padY : edge + padY + bodyHeight + between
+                readonly property real bodyTop: root.atTop ? edge + padY + statusHeight + between : edge + padY
+                // The full room the layer leaves the card on the orb's free side.
+                readonly property real room: root.height - root.look.layout.bottom - root.look.layout.margin
+                    - overlay.slot - (root.hidden ? 0 : root.look.plate.gap)
+                visible: opacity > 0
+                opacity: root.hold !== null ? 1 : root.cardFade
                 x: Math.round(overlay.centre - width / 2)
-                y: words.y + words.height - words.shownHeight
-                    + (words.lineCount <= words.window ? words.lift : 0) - overlay.card.paddingY
-                width: words.width + 2 * overlay.wordsInset
-                height: words.y + words.height + overlay.card.paddingY - y
+                y: edge
+                width: root.hold !== null ? overlay.promptWidth + 2 * overlay.card.paddingX : root.cardWidthHeld
+                height: 2 * padY + statusHeight + between + bodyHeight
                 surface: "jarvis"
                 paced: true
                 standard: ({ background: overlay.card.base, border: overlay.card.border, radius: overlay.card.radius })
             }
 
+            // The held request's time left: a thin bar at the card's edge
+            // nearest the orb, inside its padding, so the card does not grow.
+            Item {
+                id: timeLeft
+                objectName: "timeLeft"
+                visible: root.hold !== null && textCard.visible
+                x: textCard.x + overlay.card.radius
+                width: Math.max(0, textCard.width - 2 * overlay.card.radius)
+                height: root.look.always.line
+                y: root.atTop ? textCard.y + Math.round((textCard.padY - height) / 2)
+                    : textCard.y + textCard.height - Math.round((textCard.padY + height) / 2)
+                Rectangle {
+                    width: parent.width
+                    height: parent.height
+                    color: root.look.answer.quiet.fill
+                }
+                Rectangle {
+                    width: parent.width * root.holdShare
+                    height: parent.height
+                    color: root.look.palette.accent
+                }
+            }
+
+            // The status line, centred, and Skydive's mark after its name.
+            Row {
+                id: statusRow
+                objectName: "statusRow"
+                visible: root.statusDrawn !== "" && textCard.visible
+                x: Math.round(overlay.centre - width / 2)
+                y: textCard.statusTop
+                spacing: root.look.always.gap
+                Label {
+                    id: statusLine
+                    objectName: "statusLine"
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.min(implicitWidth, overlay.promptWidth - (skydiveMark.visible ? skydiveMark.width + statusRow.spacing : 0))
+                    role: "label"
+                    color: root.fault !== null && root.hold === null ? root.look.ink.title : root.look.ink.name
+                    opacity: root.fault !== null && root.hold === null ? 1 : root.look.words.oldest
+                    text: root.statusDrawn
+                    textFormat: Text.PlainText
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                }
+                Row {
+                    id: skydiveMark
+                    objectName: "skydiveMark"
+                    visible: root.skydiveMarked
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: root.look.always.gap
+                    opacity: root.look.words.oldest
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: "Your screen is shared with " + markWord.text
+                    Icon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "screen-share"
+                        size: root.look.always.check
+                        color: root.look.ink.name
+                    }
+                    Label {
+                        id: markWord
+                        anchors.verticalCenter: parent.verticalCenter
+                        role: "label"
+                        color: root.look.ink.name
+                        text: root.screenTask === null ? "" : root.screenTask.sharedWith
+                        textFormat: Text.PlainText
+                    }
+                    HoverHandler {}
+                    Tooltip { text: skydiveMark.Accessible.name }
+                }
+            }
+
+            // The user's words, dim, until the answer starts; the answer's
+            // words take their place in one cross-fade.
+            Words {
+                id: heard
+                objectName: "heardWords"
+                window: root.look.words.lines
+                stepDuration: root.look.words.step / root.wordsPace
+                fadeDuration: root.look.words.fade
+                liftDuration: root.atTop ? 0 : root.look.words.lift
+                newestInk: root.look.ink.words
+                olderInk: root.look.ink.words
+                newestOpacity: root.look.words.oldest
+                middleOpacity: root.look.words.oldest
+                oldestOpacity: root.look.words.oldest
+                x: overlay.centre - width / 2
+                y: textCard.bodyTop + root.wordsExtent(heard) - height
+                width: overlay.promptWidth
+                height: implicitHeight
+                text: root.heardText
+                opacity: root.bodyKind === "heard" ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: root.look.name.fade } }
+            }
+
+            // Jarvis's words while its voice is muted, the newest line
+            // nearest the orb, at the owner's pace: three times the look's.
             Words {
                 id: words
+                objectName: "answerWords"
                 window: root.look.words.lines
-                stepDuration: root.look.words.step
+                stepDuration: root.look.words.step / root.wordsPace
                 fadeDuration: root.look.words.fade
-                liftDuration: root.look.words.lift
+                liftDuration: root.atTop ? 0 : root.look.words.lift
                 newestInk: root.look.ink.words
                 olderInk: root.look.ink.words
                 newestOpacity: root.look.words.newest
                 middleOpacity: root.look.words.middle
                 oldestOpacity: root.look.words.oldest
                 x: overlay.centre - width / 2
-                y: overlay.card.paddingY
-                width: Math.min(root.look.layout.prompt, Math.max(0, overlay.width - 2 * overlay.wordsInset))
-                height: count > 0 ? implicitHeight : 0
-                text: root.words
+                y: textCard.bodyTop + root.wordsExtent(words) - height
+                width: overlay.promptWidth
+                height: implicitHeight
+                text: root.answerText
+                opacity: root.bodyKind === "answer" ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: root.look.name.fade } }
             }
 
-            // The capsule follows the group's chosen edge and fades with its icons.
-            GlassSurface {
-                id: iconPill
-                objectName: "iconPill"
-                readonly property var pad: root.look.plate.pill
-                readonly property real rest: orb.x + orb.width - overlay.orbInset + root.look.plate.gap
-                x: overlay.capsuleBelow ? Math.round(overlay.centre - width / 2) : rest
-                y: overlay.capsuleBelow ? overlay.orbEnd + root.look.plate.gap : Math.round(overlay.orbCentre - height / 2)
-                width: voice.width + 2 * pad.paddingX
-                height: icons.measuredHeight + 2 * pad.paddingY
-                visible: root.iconsShown
-                opacity: root.iconOpacity
-                surface: "jarvis"
-                paced: true
-                standard: ({ background: overlay.card.base, border: overlay.card.border, radius: root.look.plate.full })
-                // The pointer between two icons still rests on the row.
-                HoverHandler { id: pillHover }
-            }
-
-            Column {
-                id: icons
-                readonly property bool stopShown: Session.canStop(root.state)
-                readonly property bool closeShown: Session.canClose(root.state)
-                readonly property real measuredHeight: root.columnExtent([voice, mic, stopShown ? stop : null, closeShown ? closeButton : null, more], spacing)
-                x: iconPill.x + iconPill.pad.paddingX
-                y: iconPill.y + iconPill.pad.paddingY
-                opacity: root.iconOpacity
-                visible: root.iconsShown
-                RowButton {
-                    id: voice
-                    look: root.look
-                    keys: root.shortcutKeys
-                    entry: root.muteEntries[0]
-                    iconName: root.voiceMuted ? "volume-x" : "volume-2"
-                    checked: root.voiceMuted
-                    onClicked: root.runEntry(entry)
-                }
-                RowButton {
-                    id: mic
-                    look: root.look
-                    keys: root.shortcutKeys
-                    entry: root.muteEntries[1]
-                    iconName: root.micMuted ? "mic-off" : "mic"
-                    checked: root.micMuted
-                    onClicked: root.runEntry(entry)
-                }
-                RowButton {
-                    id: stop
-                    visible: icons.stopShown
-                    look: root.look
-                    keys: root.shortcutKeys
-                    entry: View.STOP
-                    iconName: entry.icon
-                    onClicked: root.runEntry(entry)
-                }
-                RowButton {
-                    id: closeButton
-                    objectName: "closeJarvis"
-                    visible: icons.closeShown
-                    look: root.look
-                    keys: root.shortcutKeys
-                    entry: View.CLOSE
-                    iconName: entry.icon
-                    onClicked: root.runEntry(entry)
-                }
-                RowButton {
-                    id: more
-                    objectName: "orbMore"
-                    look: root.look
-                    keys: null
-                    entry: View.MORE
-                    iconName: entry.icon
-                    onClicked: {
-                        const anchor = more.mapToItem(plateBox, more.width, more.height);
-                        root.openMenu(plateBox, anchor);
-                    }
-                }
-            }
-
-            // The card under the orb hugs the state line, the fault's lines
-            // or the held request's column. A link's wrapped width is its
-            // column's.
-            GlassSurface {
-                id: textCard
-                objectName: "textCard"
-                readonly property Item column: root.hold !== null ? approvalText : stateBox
-                readonly property real lines: root.hold !== null ? approvalText.width
-                    : Math.min(stateBox.width, Math.max(stateLine.contentWidth,
-                        stateBox.silenceShown ? silenceLine.implicitWidth : 0, stateBox.actionShown ? faultAction.implicitWidth : 0,
-                        stateBox.linksShown ? faultLinks.width : 0))
-                visible: root.hold !== null || root.stateShown
-                x: Math.round(overlay.centre - width / 2)
-                y: column.y - overlay.card.paddingY
-                width: 2 * Math.ceil(lines / 2) + 2 * (root.hold !== null ? overlay.card.paddingX : overlay.stateInset)
-                height: column.measuredHeight + 2 * overlay.card.paddingY
-                surface: "jarvis"
-                paced: true
-                standard: ({ background: overlay.card.base, border: overlay.card.border, radius: overlay.card.radius })
-            }
-
-            Column {
-                id: stateBox
-                readonly property bool silenceShown: silenceLine.text !== ""
-                readonly property bool actionShown: root.fault !== null
-                readonly property bool linksShown: root.phase === "error" && root.fault !== null
-                readonly property real measuredHeight: Math.max(0, root.columnExtent([
-                    root.stateText !== "" ? stateLine : null, silenceShown ? silenceLine : null,
-                    actionShown ? faultAction : null, linksShown ? faultLinks : null
-                ], spacing) - spacing)
+            // What keeps the microphone from hearing, with its link to Sound.
+            LinkText {
+                id: silenceLine
                 x: overlay.centre - width / 2
-                y: overlay.below
-                width: Math.min(root.look.layout.line, Math.max(0, overlay.width - 2 * overlay.stateInset))
-                visible: root.stateShown
+                y: textCard.bodyTop
+                width: overlay.promptWidth
+                visible: root.bodyKind === "silence" && textCard.visible
+                role: "body"
+                color: root.look.ink.action
+                linkColor: root.look.ink.link
+                text: !root.hidden && root.state !== null && !root.micMuted && root.hold === null && root.fault === null
+                    ? View.inputLine(root.state.sound, root.state.engine.kind === "dictation") : ""
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                onPageActivated: (page, tab) => {
+                    if (root.service === null || root.service.shell === null) return;
+                    const shell = root.service.shell;
+                    if (page === "vgs.sound") {
+                        // System Settings owns the device controls. openPage opens plugin settings.
+                        const reply = shell.run.detached(["vgshell", "ipc", "call", "shell", "summon", "window", "vgs.system",
+                            '{"pane":"vgs.sound"}']);
+                        if (reply !== "ok") console.warn("jarvis: open Sound " + reply);
+                    } else shell.surfaces.openPage(page, tab);
+                }
+            }
+
+            // A fault's action, its page reference drawn as a link that opens
+            // the page (design-system.md § Copy), and an error's one more
+            // route: Send to agent, which hands the error to Agent Debug's
+            // chosen agent as a draft to diagnose.
+            Column {
+                id: faultBox
+                readonly property bool sendShown: root.phase === "error" && root.fault !== null
+                readonly property real measuredHeight: Math.max(0, root.columnExtent([faultAction, sendShown ? sendFault : null], spacing) - spacing)
+                x: overlay.centre - width / 2
+                y: textCard.bodyTop
+                width: overlay.promptWidth
+                visible: root.bodyKind === "fault" && textCard.visible
                 spacing: root.look.layout.gap
-                Label {
-                    id: stateLine
-                    visible: text !== ""
-                    width: parent.width
-                    role: root.fault !== null ? "bodyStrong" : "label"
-                    color: root.fault !== null ? root.look.ink.title : root.look.ink.state
-                    text: root.stateText
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                }
-                LinkText {
-                    id: silenceLine
-                    width: parent.width
-                    visible: stateBox.silenceShown
-                    role: "body"
-                    color: root.look.ink.action
-                    linkColor: root.look.ink.link
-                    text: !root.hidden && root.state !== null && !root.micMuted ? View.inputLine(root.state.sound, root.state.engine.kind === "dictation") : ""
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                    onPageActivated: (page, tab) => {
-                        if (root.service === null || root.service.shell === null) return;
-                        const shell = root.service.shell;
-                        if (page === "vgs.sound") {
-                            // System Settings owns the device controls. openPage opens plugin settings.
-                            const reply = shell.run.detached(["vgshell", "ipc", "call", "shell", "summon", "window", "vgs.system",
-                                '{"pane":"vgs.sound"}']);
-                            if (reply !== "ok") console.warn("jarvis: open Sound " + reply);
-                        } else shell.surfaces.openPage(page, tab);
-                    }
-                }
-                // The fault's action, its page reference drawn as a link that
-                // opens the page (design-system.md § Copy).
                 LinkText {
                     id: faultAction
                     width: parent.width
-                    visible: stateBox.actionShown
                     role: "body"
                     color: root.look.ink.action
                     linkColor: root.look.ink.link
@@ -1101,46 +1062,19 @@ Item {
                         if (root.service !== null && root.service.shell !== null) root.service.shell.surfaces.openPage(page, tab);
                     }
                 }
-                // An error's View log and Send to agent, the actions Local Sync
-                // gives a failed job: the log's Jarvis lines, and the error as
-                // a draft Agent Debug's chosen agent diagnoses.
-                // Grid centres each link in its column when the side needs
-                // two rows. https://doc.qt.io/qt-6/qml-qtquick-grid.html
-                Grid {
-                    id: faultLinks
-                    readonly property real rowWidth: viewLog.implicitWidth + spacing + sendFault.implicitWidth
-                    function heightAt(available) {
-                        return rowWidth <= available ? viewLog.lineBox : viewLog.lineBox + spacing + sendFault.lineBox;
-                    }
-                    columns: rowWidth <= parent.width ? 2 : 1
-                    horizontalItemAlignment: Grid.AlignHCenter
+                LinkText {
+                    id: sendFault
                     x: (parent.width - width) / 2
-                    visible: stateBox.linksShown
-                    spacing: root.look.layout.actions
-                    LinkText {
-                        id: viewLog
-                        width: Math.min(implicitWidth, stateBox.width)
-                        wrapMode: Text.Wrap
-                        horizontalAlignment: Text.AlignHCenter
-                        role: "body"
-                        color: root.look.ink.action
-                        linkColor: root.look.ink.link
-                        text: "View log"
-                        link: text
-                        onActivated: if (root.service !== null) root.service.viewLog()
-                    }
-                    LinkText {
-                        id: sendFault
-                        width: Math.min(implicitWidth, stateBox.width)
-                        wrapMode: Text.Wrap
-                        horizontalAlignment: Text.AlignHCenter
-                        role: "body"
-                        color: root.look.ink.action
-                        linkColor: root.look.ink.link
-                        text: "Send to agent"
-                        link: text
-                        onActivated: if (root.service !== null) root.service.sendFault(root.state.fault, root.fault.title)
-                    }
+                    width: Math.min(implicitWidth, parent.width)
+                    visible: faultBox.sendShown
+                    wrapMode: Text.Wrap
+                    horizontalAlignment: Text.AlignHCenter
+                    role: "body"
+                    color: root.look.ink.action
+                    linkColor: root.look.ink.link
+                    text: "Send to agent"
+                    link: text
+                    onActivated: if (root.service !== null) root.service.sendFault(root.state.fault, root.fault.title)
                 }
             }
 
@@ -1150,12 +1084,14 @@ Item {
                 readonly property bool payloadShown: payload.text !== ""
                 readonly property bool alwaysShown: root.hold !== null && root.hold.grantable === true
                 readonly property bool noteShown: root.approvalUnavailable || root.hold !== null && root.hold.pressNeeded === true
+                readonly property bool keysShown: answerKeys.cancelKey !== "" || answerKeys.confirmKey !== ""
                 readonly property var leading: [question, pathShown ? fullPath : null]
-                readonly property var trailing: [alwaysShown ? alwaysRow : null, answerButtons, noteShown ? unavailableLine : null]
+                readonly property var trailing: [alwaysShown ? alwaysRow : null, answerButtons, keysShown ? answerKeys : null,
+                    noteShown ? unavailableLine : null]
                 readonly property real measuredHeight: Math.max(0, root.columnExtent(leading.concat(
                     [payloadShown ? payloadArea : null], trailing), spacing) - spacing)
                 x: overlay.centre - width / 2
-                y: overlay.below
+                y: textCard.bodyTop
                 width: overlay.promptWidth
                 visible: root.hold !== null
                 spacing: root.look.layout.gap
@@ -1186,23 +1122,21 @@ Item {
                     wrapMode: Text.Wrap
                 }
                 // The payload, whole while it fits the room the layer leaves it
-                // under the orb, beside the column's other lines and the answers,
-                // so a keyboard user, whom this passive layer gives no keys
-                // (D026), reads every line Confirm confirms. A payload past that
-                // room scrolls in the larger of the room and the look's
+                // on the orb's free side, beside the column's other lines and
+                // the answers, so a keyboard user, whom this passive layer gives
+                // no keys (D026), reads every line Confirm confirms. A payload
+                // past that room scrolls in the larger of the room and the look's
                 // `layout.payload`, keeping the answers on the screen; it takes
                 // the wheel and a touchpad swipe while the overlay takes the
                 // pointer. On a layer shorter than that floor the column leaves
                 // the layer, and `approvalWhole` holds the request unanswered.
                 ScrollArea {
                     id: payloadArea
-                    // The column's other lines and gaps: Column lays out only an
+                    // The card's other lines and gaps: Column lays out only an
                     // item that is visible and whose width and height are not 0, with
                     // one spacing between each two it lays out
-                    // (https://doc.qt.io/qt-6/qml-qtquick-column.html). The
-                    // overlay keeps the margin to the layer's edge at its bottom,
-                    // or at its top over the console.
-                    readonly property real room: root.height - root.look.layout.bottom - overlay.below - overlay.card.paddingY
+                    // (https://doc.qt.io/qt-6/qml-qtquick-column.html).
+                    readonly property real room: textCard.room - 2 * textCard.padY - textCard.statusHeight - root.look.layout.gap
                         - root.columnExtent(approvalText.leading.concat(approvalText.trailing), approvalText.spacing)
                     width: parent.width
                     height: Math.min(payload.implicitHeight, Math.max(root.look.layout.payload, Math.floor(room)))
@@ -1304,6 +1238,35 @@ Item {
                         onClicked: if (root.service !== null) root.service.confirmApproval(root.displayedHold, "button")
                     }
                 }
+                // Each answer's key under its button: Deny's, or Stop's, which
+                // also cancels a held request, and Confirm's.
+                Row {
+                    id: answerKeys
+                    objectName: "answerKeys"
+                    readonly property string cancelKey: root.spelledKeys.deny || root.spelledKeys.stop || ""
+                    readonly property string confirmKey: root.spelledKeys.confirm || ""
+                    width: parent.width
+                    visible: approvalText.keysShown
+                    spacing: root.look.answer.gap
+                    Label {
+                        width: (answerKeys.width - answerKeys.spacing) / 2
+                        role: "hint"
+                        color: root.look.always.ink
+                        text: answerKeys.cancelKey
+                        textFormat: Text.PlainText
+                        horizontalAlignment: Text.AlignHCenter
+                        elide: Text.ElideRight
+                    }
+                    Label {
+                        width: (answerKeys.width - answerKeys.spacing) / 2
+                        role: "hint"
+                        color: root.look.always.ink
+                        text: answerKeys.confirmKey
+                        textFormat: Text.PlainText
+                        horizontalAlignment: Text.AlignHCenter
+                        elide: Text.ElideRight
+                    }
+                }
                 Label {
                     id: unavailableLine
                     width: parent.width
@@ -1317,6 +1280,63 @@ Item {
                 }
             }
 
+            // The capsule beside the orb on its right, at the orb's middle
+            // height: Stop while work can be stopped, More while the pointer
+            // rests on the orb. It never moves the card.
+            GlassSurface {
+                id: iconPill
+                objectName: "iconPill"
+                readonly property var pad: root.look.plate.pill
+                // The capsule's height with both buttons, the place the plate
+                // window keeps for it (plateBounds).
+                readonly property real fullHeight: stop.height + icons.spacing + more.height + 2 * pad.paddingY
+                x: orb.x + orb.width - overlay.orbInset + root.look.plate.gap
+                y: Math.round(overlay.orbCentre - height / 2)
+                width: more.width + 2 * pad.paddingX
+                height: icons.measuredHeight + 2 * pad.paddingY
+                visible: root.pillShown
+                opacity: root.stopShown ? 1 : root.iconOpacity
+                surface: "jarvis"
+                paced: true
+                standard: ({ background: overlay.card.base, border: overlay.card.border, radius: root.look.plate.full })
+                // The pointer between two icons still rests on the row.
+                HoverHandler { id: pillHover }
+            }
+
+            Column {
+                id: icons
+                readonly property real measuredHeight: root.columnExtent([root.stopShown ? stop : null, root.iconsShown ? more : null], spacing)
+                    - (root.stopShown || root.iconsShown ? spacing : 0)
+                x: iconPill.x + iconPill.pad.paddingX
+                y: iconPill.y + iconPill.pad.paddingY
+                visible: root.pillShown
+                RowButton {
+                    id: stop
+                    objectName: "orbStop"
+                    visible: root.stopShown
+                    look: root.look
+                    keys: root.spelledKeys
+                    entry: View.STOP
+                    iconName: entry.icon
+                    onClicked: root.runEntry(entry)
+                }
+                RowButton {
+                    id: more
+                    objectName: "orbMore"
+                    visible: root.iconsShown
+                    // The capsule fades with More while Stop is away.
+                    opacity: root.stopShown ? root.iconOpacity : 1
+                    look: root.look
+                    keys: null
+                    entry: View.MORE
+                    iconName: entry.icon
+                    onClicked: {
+                        const anchor = more.mapToItem(plateBox, more.width, more.height);
+                        root.openMenu(plateBox, anchor);
+                    }
+                }
+            }
+
             // A right click on a plate opens the Jarvis menu, as one on the
             // orb does; the box shares the overlay's coordinates.
             // pointer-cursor-exempt: a right click on Jarvis's text, which shows no control
@@ -1327,5 +1347,14 @@ Item {
                 onTapped: eventPoint => root.openMenu(plateBox, eventPoint.position)
             }
         }
+    }
+    // The owner's pace for the card's words: three times the look's step.
+    readonly property int wordsPace: 3
+    // The height a words body takes in the card: the lines it shows, less
+    // the lift still to come at the bottom place, so the card's far edge
+    // follows a new line up as it lifts the others.
+    function wordsExtent(item) {
+        if (item.count === 0 || item.opacity === 0) return 0;
+        return item.shownHeight - (item.lineCount <= item.window ? item.lift : 0);
     }
 }
