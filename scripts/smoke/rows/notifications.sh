@@ -211,8 +211,21 @@ notifications_restore_keys_control() {
   release_plugin_control vgs.settings "$note_keys_control" || return
   note_keys_control=""
 }
+notifications_failure_log() {
+  cp -- "$instance_log" "$smoke_log_dir/notifications-failed-shell.log"
+}
+notifications_failure_log_control() (
+  local smoke_log_dir="$sandbox/notifications-log-control" shell_log="$sandbox/notifications-runner.log"
+  local instance_log="$sandbox/notifications-current.log"
+  mkdir -- "$smoke_log_dir"
+  printf '%s\n' buffered >"$shell_log"
+  printf '%s\n' current >"$instance_log"
+  notifications_failure_log
+  cmp -- "$instance_log" "$smoke_log_dir/notifications-failed-shell.log"
+)
 notifications_abandon() {
   local status=0 reply
+  notifications_failure_log || status=1
   notifications_restore_image_gate || status=1
   notifications_restore_control || status=1
   notifications_restore_keys_control || status=1
@@ -243,6 +256,7 @@ notifications_abandon() {
 }
 source "$repo/scripts/fixtures/notifications/hold-native.sh"
 smoke_row_abandon=(notifications_abandon)
+notifications_failure_log_control
 # The sound rule is not loaded in the sandbox's WirePlumber until the
 # row's app sound part restarts it, so a mute that outlasts the grace
 # says so; the app sound part kills the pw-cli writer on purpose.
@@ -5564,6 +5578,84 @@ function check(logic) {
     }
 }
 check(logic);
+// Stand in for pw-dump at the shipped line parser. Drive the actual
+// timer binding and callbacks, including the turn after Supervised ends.
+const source = require('node:fs').readFileSync(dir + '/SoundRule.qml', 'utf8');
+function recovery(repair, outcome) {
+    const timer = source.match(/    Timer \{\n        id: rebind\n([\s\S]*?)\n    \}/);
+    const watch = { pending: '', metadataId: 0, running: true, wanted: true, retryId: 0 };
+    const context = { Logic: logic, metadataWatch: watch, observed: '', held: [], step: 'installed',
+        problem: '', Pipewire: { ready: true }, console, Qt: { callLater(fn) { context.resume = fn; } } };
+    context.rule = context;
+    vm.createContext(context);
+    const resume = source.match(/function resume\(\) \{([\s\S]*?)\n        \}/);
+    if (resume) watch.resume = vm.runInContext('(function() {' + resume[1] + '})', context);
+    for (const key of ['pending', 'metadataId', 'ending', 'wanted'])
+        Object.defineProperty(context, key, { get: () => watch[key], set: value => { watch[key] = value; } });
+    vm.runInContext('function deliver(text) {' + dumpBody + '\n}', context);
+    const send = objects => {
+        for (const line of JSON.stringify(objects, null, 2).split('\n')) context.deliver(line);
+    };
+    const metadata = entries => [{ id: 40, type: 'PipeWire:Interface:Metadata',
+        props: { 'metadata.name': 'vgs-notification-sounds' }, metadata: entries }];
+    const due = () => repair && timer && vm.runInContext(timer[1].match(/running: (.*)/)[1], context);
+    context.version = 'current';
+    const property = name => vm.runInContext(source.match(new RegExp('readonly property (?:bool|string) ' + name + ': (.*)'))[1], context);
+    Object.defineProperty(context, 'running', { get: () => property('running') });
+    const phase = () => property('phase');
+    const tick = () => {
+        if (!due()) return;
+        vm.runInContext(timer[1].match(/onTriggered: \{([\s\S]*?)\n        \}/)[1], context);
+        assert.equal(watch.wanted, false);
+        watch.running = false;
+        const ended = source.match(/onEnded: \{([^\n]*)\}/)[1];
+        vm.runInContext(ended, context);
+        assert.equal(phase(), 'installed');
+        assert.equal(context.problem, '');
+        context.resume();
+        assert.equal(watch.wanted, true);
+        watch.running = true;
+        vm.runInContext(source.match(/onStarted: \{([^\n]*)\}/)[1], context);
+        starts++;
+        send(metadata(outcome === 'ready' ? [
+            { subject: 0, key: 'version', value: 'current' },
+            { subject: 0, key: 'held', value: ['42'] }
+        ] : []));
+    };
+    let starts = 1;
+    send(metadata([]));
+    if (outcome === 'removed') send([{ id: 40, info: null }]);
+    if (outcome === 'offline') context.Pipewire.ready = false;
+    tick();
+    tick();
+    assert.equal(phase(), outcome === 'ready' ? 'running' : 'installed');
+    assert.equal(starts, ['removed', 'offline'].includes(outcome) ? 1 : 2);
+    if (outcome === 'absent') {
+        // An ordinary crash keeps the spent ID. A new server can reuse it.
+        watch.running = false;
+        context.resume = null;
+        vm.runInContext(source.match(/onEnded: \{([^\n]*)\}/)[1], context);
+        assert.equal(context.resume, null);
+        watch.running = true;
+        send(metadata([]));
+        assert.equal(due(), false);
+        context.Pipewire.ready = false;
+        vm.runInContext(source.match(/function onReadyChanged\(\) \{([\s\S]*?)\n        \}/)[1], context);
+        context.Pipewire.ready = true;
+        assert.equal(due(), true);
+        tick();
+        assert.equal(starts, 3);
+        assert.equal(due(), false);
+    }
+    if (outcome === 'ready') {
+        assert.equal(context.held[0], '42');
+        send(metadata([{ subject: 0, key: 'held', value: ['43'] }]));
+        assert.deepEqual(JSON.parse(JSON.stringify(context.held)), ['43']);
+    }
+}
+for (const outcome of ['ready', 'absent', 'removed', 'offline']) recovery(true, outcome);
+assert.throws(() => recovery(false, 'ready'), assert.AssertionError);
+console.log('notifications: rebind=pass control=installed absent=one removed=none offline=none');
 const mutantLogic = load(mutant, modules);
 assert.throws(() => check(mutantLogic), assert.AssertionError, 'control: missing replacement version must fail');
 console.log('notifications: metadata-order=pass control=missed-replacement-rejected');
@@ -6646,4 +6738,5 @@ expect "the images directory holds only what the stored entries own" '[]' orphan
 # too, while the shared AUR fixture remains.
 notifications_restore_standins
 notifications_restore_rebuild_readme
+if (( failures > smoke_row_failures )); then notifications_failure_log; fi
 notification_audio_restore

@@ -40,6 +40,7 @@ Item {
     readonly property string phase: running ? "running" : step
     property string version: ""
     property string observed: ""
+    onObservedChanged: if (observed !== "") metadataWatch.retryId = 0
     // Actual rule-held object.serial values, forwarded to AppSounds by Service.
     property var held: []
     readonly property bool running: version !== "" && observed === version
@@ -257,22 +258,45 @@ Item {
     Connections {
         target: Pipewire
         function onReadyChanged() {
+            if (!Pipewire.ready) metadataWatch.retryId = 0;
             if (Pipewire.ready && rule.step === "reading" && !reader.running && !readRetry.running) rule.readRule();
+        }
+    }
+
+    // PipeWire 1.6.12 module-metadata/metadata.c metadata_property can
+    // skip established listeners during another bind. A fresh bind gets
+    // the whole set. Remove this retry when delivery survives that overlap.
+    Timer {
+        id: rebind
+        interval: 1000
+        running: Pipewire.ready && metadataWatch.running && metadataWatch.wanted && metadataWatch.metadataId !== 0 && metadataWatch.retryId !== metadataWatch.metadataId && rule.observed === ""
+        onTriggered: {
+            metadataWatch.retryId = metadataWatch.metadataId;
+            metadataWatch.wanted = false;
         }
     }
 
     Supervised {
         id: metadataWatch
+        property int retryId: 0
+        onMetadataIdChanged: if (running && wanted && metadataId === 0) retryId = 0
+
+        // Supervised checks wanted after ended() returns. Resume on the
+        // next turn so the requested stop bypasses its crash backoff.
+        function resume() {
+            if (!ending) wanted = true;
+        }
         property string pending: ""
         property int metadataId: 0
         label: "sound rule: metadata watch"
         argv: ["pw-dump", "-m", "-N", Logic.SOUND_RULE_METADATA]
         onLine: text => rule.dumpLine(text)
-        onStarted: { pending = ""; metadataId = 0; rule.observed = ""; rule.held = []; }
-        onEnded: { pending = ""; metadataId = 0; rule.observed = ""; rule.held = []; }
+        onStarted: { pending = ""; metadataId = 0; rule.observed = ""; rule.held = []; if (metadataWatch.retryId) console.info("notifications: sound rule: metadata watcher restarted"); }
+        onEnded: { pending = ""; metadataId = 0; rule.observed = ""; rule.held = []; if (metadataWatch.wanted === false) Qt.callLater(metadataWatch.resume); }
     }
 
     Component.onDestruction: {
+        metadataWatch.ending = true;
         // Reload and wait before judging disablement: FileView otherwise
         // retains the configuration read when this instance was built.
         userConfig.reload();
