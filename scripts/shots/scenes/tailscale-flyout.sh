@@ -42,6 +42,27 @@ tailscale_flyout_view() { ipc smoke readInstance panel vgs.tailscale view; }
 
 tailscale_flyout_named() { ipc smoke readMatchingDescendant panel vgs.tailscale "$1" objectName "$2" "$3"; }
 
+# From Network devices, go back through the inbound disclosure and its
+# Install action when the sockets tool is missing. The copy icon itself
+# takes no focus: Return on this device's row copies its address.
+tailscale_flyout_back_to_self() {
+  local install
+  expect_poll "the incoming connections row is shown" true tailscale_flyout_named Disclosure tailscale-inbound visible
+  install="$(ipc smoke scopedWindowGeometry panel vgs.tailscale Disclosure "Connected to this device" RowAction Install)" ||
+    { fail "the incoming connections action is unreadable"; return 1; }
+  if [[ $install == \[* ]]; then
+    type_keys -M shift -k Tab -m shift || { fail "Shift+Tab to Install failed"; return 1; }
+    expect_poll "the keys reach the incoming connections action" '["RowAction","Install"]' tailscale_flyout_focus
+  elif [[ $install != absent ]]; then
+    fail "the incoming connections action is unreadable: $install"
+    return 1
+  fi
+  type_keys -M shift -k Tab -m shift || { fail "Shift+Tab to incoming connections failed"; return 1; }
+  expect_poll "the keys reach who is connected" "[\"$disclosure_row\",\"Connected to this device\"]" tailscale_flyout_focus
+  type_keys -M shift -k Tab -m shift || { fail "Shift+Tab to this device failed"; return 1; }
+  expect_poll "the keys reach this device" '["DeviceRow","desk"]' tailscale_flyout_focus
+}
+
 # The live reading a shot's tailscale-states.tsv line records.
 tailscale_flyout_reading() {
   local values view focus icon spinning
@@ -72,7 +93,7 @@ tailscale_flyout_take() { # NAME [posed]
 tailscale_flyout_shots() { # MODE DIR
   local mode="$1" dir="$2"
   # The bar icon, v2-bar-icons' Tailscale strip.
-  tailscale_flyout_bar_shot "$mode" exit-node '"earth-lock"' false || return 0
+  tailscale_flyout_bar_shot "$mode" exit-node '"earth"' false || return 0
   expect "Tailscale reads the tailnet with no exit node" ok tailscale_flyout_status Running none
   expect_poll "Tailscale publishes Connected" '["running", "Connected"]' tailscale_flyout_published
   tailscale_flyout_bar_shot "$mode" connected '"route"' false || return 0
@@ -123,20 +144,10 @@ tailscale_flyout_shots() { # MODE DIR
   tailscale_flyout_tab_to "[\"$disclosure_row\",\"Network devices\"]" || return 0
   type_keys -k space || fail "Space on the network devices row failed"
   expect_poll "the network devices row opens" true tailscale_flyout_named Disclosure tailscale-network-devices expanded
-  # This device's row, the Tab stop before the network devices row, copies
-  # on Return, as its copy icon does on a click.
-  type_keys -M shift -k Tab -m shift || fail "Shift+Tab to this device failed"
-  # A tree that draws who is connected to this device holds that row
-  # between the two.
-  local inbound
-  inbound="$(tailscale_flyout_named Disclosure tailscale-inbound visible)" || { fail "the flyout's Connected to this device row is unreadable"; return 0; }
-  if [[ $inbound == true ]]; then
-    expect_poll "the keys reach who is connected" "[\"$disclosure_row\",\"Connected to this device\"]" tailscale_flyout_focus
-    type_keys -M shift -k Tab -m shift || fail "Shift+Tab past who is connected failed"
-  fi
-  expect_poll "the keys reach this device" '["DeviceRow","desk"]' tailscale_flyout_focus
+  tailscale_flyout_back_to_self || return 0
   type_keys -k Return || fail "Return on this device failed"
   expect_poll "Copy reads Copied" true ipc smoke readDescendant panel vgs.tailscale CopyText confirming
+  expect_poll "this device's copy reads Copied" '"Copied"' tailscale_flyout_named IconButton tailscale-self-copy label
   tailscale_flyout_take "tailscale-flyout-$mode-account-devices-copied" posed
 
   # The device rows (VGS-2109): this device's copy icon, Connect in
@@ -170,8 +181,7 @@ tailscale_flyout_shots() { # MODE DIR
   tailscale_flyout_take "tailscale-flyout-$mode-connect-tooltip" posed
   # Copied under the pointer: the copy runs from the row's Return, since a
   # press on the icon closes its tooltip until the pointer leaves.
-  type_keys -M shift -k Tab -m shift || fail "Shift+Tab to this device failed"
-  expect_poll "the keys reach this device for Copied" '["DeviceRow","desk"]' tailscale_flyout_focus
+  tailscale_flyout_back_to_self || return 0
   tailscale_flyout_icon_tip "Copy" "this device's copy before Copied" || return 0
   type_keys -k Return || fail "Return on this device failed"
   expect_poll "this device's copy reads Copied" '"Copied"' tailscale_flyout_named IconButton tailscale-self-copy label
@@ -242,7 +252,7 @@ tailscale_flyout_shots() { # MODE DIR
   tailscale_flyout_take "tailscale-flyout-$mode-approval"
   device_reply tailscale 1 "" status --json
   expect "Tailscale reads a daemon that does not answer" ok ipc vgs.tailscale invoke refresh ""
-  expect_poll "Tailscale publishes Not answering" '["unavailable", "Not answering"]' tailscale_flyout_published
+  expect_poll "Tailscale reports that it did not answer" '["unavailable", "Tailscale did not answer."]' tailscale_flyout_published
   tailscale_flyout_open "the not answering shot" || return 0
   tailscale_flyout_take "tailscale-flyout-$mode-not-answering"
   device_reply tailscale 0 "" get operator

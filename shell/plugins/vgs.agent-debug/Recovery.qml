@@ -15,7 +15,7 @@ FocusScope {
     property string mode: ""
     readonly property Item initialFocus: shown.item === null ? null : shown.item.initialFocus
     // Why the saved message target could not open, on the recovery choice;
-    // "" on the draft. The agent-debug smoke row reads it from the window.
+    // "" on the draft.
     readonly property string reason: mode === "choice" && shown.item !== null ? shown.item.reason : ""
     implicitWidth: Theme.size.panel.lg
     implicitHeight: shown.item === null ? 0 : shown.item.implicitHeight

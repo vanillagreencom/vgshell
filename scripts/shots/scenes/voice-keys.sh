@@ -5,9 +5,7 @@ scene_voice-keys_ships() { [[ $manager_scene == settings ]] && ships_plugin vgs.
 scene_voice-keys_init() {
   # Voice's Keys section on its Settings page, with Voice on so each row
   # reads the description its shortcut registered; voxtype stays absent, so
-  # nothing records. Then the pointer on the first key's info icon, on a
-  # tree whose Keys rows draw one: a form row's info icon opens no tooltip,
-  # and an older tree's has the tooltip delay to open in.
+  # nothing records. The first key's underlined label opens its help dialog.
   voice_keys_first="Start or stop dictation"
   return 0
 }
@@ -21,7 +19,7 @@ voice_key_shown() {
 }
 
 scene_voice-keys() { # MODE
-  local section start x y
+  local section start
   expect "enabling vgs.voice for its keys is allowed" ok ipc shell setPluginEnabled vgs.voice true
   expect_poll "vgs.voice is built for its keys" True record_exists vgs.voice
   for _ in $(seq 1 10); do [[ $(notice_shown) != null ]] && break; sleep 0.2; done
@@ -38,17 +36,13 @@ scene_voice-keys() { # MODE
   else
     fail "Voice's Keys section is unreadable: $section"
   fi
-  # The icon draws no text, so hover_on's text reading cannot find it; the
-  # pointer goes to its centre.
-  if [[ $(ipc smoke windowGeometry "$settings_kind" vgs.settings InfoButton "About $voice_keys_first") == \[* ]]; then
-    if read -r x y < <(window_point "$settings_surface" "$settings_kind" vgs.settings InfoButton "About $voice_keys_first") && hover "$((x - 4))" "$y" && hover "$x" "$y"; then
-      for _ in $(seq 1 10); do [[ $(shot_chrome_read) == tooltip ]] && break; sleep 0.2; done
-      take_posed "voice-keys-$1-info"
-    else
-      fail "the pointer could not reach the first key's info icon"
-    fi
+  if settings_press --type SemanticLabel "$voice_keys_first" KeyField "$voice_keys_first"; then
+    shots_baseline_safety expect_poll "the first key's help opens" shown info_dialog_shown "$voice_keys_first"
+    take "voice-keys-$1-info"
+    info_close_click "$voice_keys_first" || fail "the first key's help Close failed"
+    shots_baseline_safety expect_poll "the first key's help closes" absent info_dialog_shown "$voice_keys_first"
   else
-    ok "the tree draws no info icon on Voice's keys"
+    fail "the first key's help label could not be pressed"
   fi
   park_pointer
   settings_close
