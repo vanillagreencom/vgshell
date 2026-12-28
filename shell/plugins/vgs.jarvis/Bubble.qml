@@ -568,10 +568,11 @@ Item {
     readonly property rect plateBounds: {
         const boxes = [];
         // The card's whole width, so its width's move at a change of state
-        // never resizes the window.
+        // never resizes the window; a screen task's line, which may run
+        // wider, for that task.
         if (cardShown) {
             const reach = Math.max(textCard.height, cardReach);
-            const wide = overlay.promptWidth + 2 * overlay.card.paddingX;
+            const wide = Math.max(overlay.promptWidth + 2 * overlay.card.paddingX, textCard.width);
             boxes.push(Qt.rect(Math.round(overlay.centre - wide / 2), atTop ? textCard.y : textCard.y + textCard.height - reach, wide, reach));
         }
         if (pillShown || capsuleAllowed && cardShown)
@@ -699,6 +700,9 @@ Item {
         // The card's text column: the look's prompt width, held inside the
         // layer, so a narrow screen reflows it.
         readonly property real promptWidth: Math.min(root.look.layout.prompt, Math.max(0, width - 2 * card.paddingX))
+        // A screen task's line: as wide as the layer leaves inside its
+        // margin, so a larger text size widens it before its name gives way.
+        readonly property real lineWidth: Math.max(promptWidth, root.width - 2 * root.look.layout.margin - 2 * card.paddingX)
         width: Math.min(root.look.layout.width, Math.max(0, root.width - 2 * root.look.layout.margin))
         height: 2 * root.orbRadius
         x: (root.width - width) / 2
@@ -872,6 +876,7 @@ Item {
                 open: root.cardShown
                 atTop: root.atTop
                 maxWidth: overlay.promptWidth
+                lineMaxWidth: overlay.lineWidth
                 // From the box's near edge to the layer's far margin.
                 room: root.atTop ? root.height - root.look.layout.margin - (overlay.y + overlay.cardEdge)
                     : overlay.y + overlay.cardEdge - root.look.layout.margin

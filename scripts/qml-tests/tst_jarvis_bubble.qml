@@ -442,6 +442,41 @@ Item {
             verify(answers.indexOf("Cancel") !== -1 && answers.indexOf("Delete") !== -1, "a held request's answers take the pointer: " + JSON.stringify(answers));
         }
 
+        // A larger text size widens the Skydive line up to the layer's
+        // margin before its name gives way, since its receiver and Stop key
+        // grow with it: a short name stays whole on a 1440 and a 3008 wide
+        // layer, and a long one gives way before the mark and Stop.
+        function test_a_larger_text_keeps_a_short_task_name_whole_data() {
+            const rows = [];
+            for (const width of [1440, 3008])
+                for (const size of [15, 24])
+                    rows.push({ tag: width + " at " + size, width: width, size: size });
+            return rows;
+        }
+        function test_a_larger_text_keeps_a_short_task_name_whole(data) {
+            compare(UnitTheme.override({ font: { size: data.size }, motion: { scale: 0 } }), "ok");
+            QsWindow.window = presentedHost;
+            root.width = data.width;
+            root.height = 900;
+            service.effectiveKeys = { stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y" };
+            service.sessionState = conversation({ turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 },
+                action: { kind: "running", gen: 0, op: 7, tool: "browser", brain: 4, limit: { kind: "expired" }, cancellation: { kind: "available" } } });
+            service.screenTask = { name: "Fill in the expense form", phase: "working", sharedWith: "OpenAI" };
+            tryVerify(() => bubble.card.kind === "screen", 2000, "the card holds the task's line");
+            verify(renderedFrame(bubble));
+            const name = findChild(bubble, "statusLine");
+            verify(!name.truncated, "the short name stays whole: " + name.width + " of " + name.implicitWidth);
+            service.screenTask = { name: "Reconcile every expense report since January ".repeat(8).trim(), phase: "working", sharedWith: "OpenAI" };
+            verify(renderedFrame(bubble));
+            verify(name.truncated, "a long name gives way");
+            const card = findChild(bubble, "textCard");
+            const stop = findChild(bubble, "stopHint");
+            verify(stop.visible && findChild(bubble, "skydiveMark").visible, "the mark and Stop stay");
+            const right = stop.mapToItem(card, stop.width, 0).x;
+            verify(right <= card.width, "Stop stays on the card: " + right + " of " + card.width);
+            verify(card.mapToItem(bubble, 0, 0).x >= 0 && card.mapToItem(bubble, card.width, 0).x <= root.width, "the line stays on the layer");
+        }
+
         // The open and the close each move the overlay once, one way, the
         // close keeping it drawn while it moves, presenting nothing and
         // taking no pointer, and then hiding it. Both draw the orb whole on

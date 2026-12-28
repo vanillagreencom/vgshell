@@ -32,6 +32,10 @@ Item {
     // nearest the orb is the box's top one.
     property bool atTop: false
     property real maxWidth: look.layout.prompt
+    // A screen task's one line may grow past `maxWidth`, up to this, as its
+    // text grows with the theme's size: its receiver and Stop key grow with
+    // it, and its name gives way only past here.
+    property real lineMaxWidth: maxWidth
     // The height the layer leaves the box on the orb's free side, which a
     // long payload scrolls within.
     property real room: 0
@@ -141,7 +145,7 @@ Item {
     readonly property real bodyTop: atTop ? padding + statusHeight + between : padding
     // The text's width: its widest line, a streaming answer's as its words
     // come, at most `maxWidth`, held while the box shows.
-    readonly property real contentNatural: Math.min(maxWidth, Math.ceil(Math.max(
+    readonly property real contentNatural: Math.min(content.kind === "screen" ? lineMaxWidth : maxWidth, Math.ceil(Math.max(
         content.status !== "" ? statusRow.implicitWidth : 0,
         content.body.kind === "heard" ? Math.min(heardLine.implicitWidth, heardFit.atWide) : 0,
         content.body.kind === "answer" ? Math.min(answerMetrics.advanceWidth, answerFit.atWide) : 0,
@@ -287,7 +291,8 @@ Item {
             id: statusLine
             objectName: "statusLine"
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(implicitWidth, box.maxWidth - (box.markShown ? markRow.implicitWidth + statusRow.spacing : 0))
+            width: Math.min(implicitWidth, (statusRow.screen ? box.lineMaxWidth : box.maxWidth)
+                - (box.markShown ? markRow.implicitWidth + statusRow.spacing : 0))
             role: "value"
             color: box.look.ink.state
             text: box.content.status
