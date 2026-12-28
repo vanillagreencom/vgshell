@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The second of two quick clicks on a row in a device list, such as Bluetooth devices, printers and Tailscale devices, now counts. Before, a click right after another one did nothing, for example when you disconnected a device and clicked it again at once.
+
 - Tray icons in the bar take one colour, so they match your other bar icons. Plugins > Tray > Icon tint is Theme by default, the colour of the other bar icons, and follows theme changes. Custom uses a colour you pick, and Off keeps each app's own colours. A full-colour icon keeps its shape and inner detail in the tint. Settings has a colour picker for colour settings: a hue and shade area, a hue strip, a hex code field and a preview of the old and new colour, and the colour changes only when you press Done.
 
 - Jarvis's Setup tab lists every provider key under Providers and keys, each with its name, its provider where the name does not say it, the features that use it and its status: Not checked yet, Working (checked on its date), Check failed with the reason, or Check unavailable for this provider. Each key has Edit, Check and Remove, and Check and Remove ask first. Add API key opens a form on the same page with Provider, Key name and a masked API key field, and no terminal; only its Open key page link opens the browser. Choosing a cloud voice with no key continues into that form, and Cancel keeps the voice you had. Apps and local models lists the signed-in apps and local servers apart from the keys, with Find apps and local models. On Settings, Voice provider is Provider, Voice key is API key, and the AI model's Account is Provider and key, and a key reads by its name alone.
