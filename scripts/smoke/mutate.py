@@ -1740,8 +1740,10 @@ MUTATIONS = {
     "summon-popup-no-escape": Binding(
         "shell/Hosts/SummonPopup.qml", "PluginSlot", "Keys.onEscapePressed", None, "slot",
     ),
-    "summon-popup-no-grab": Binding(
-        "shell/Hosts/SummonPopup.qml", "PopupWindow", "grabFocus", "false", "popup",
+    # Neither the xdg_popup grab nor the bars' shared one.
+    "summon-popup-no-grab": (
+        Binding("shell/Hosts/SummonPopup.qml", "PopupWindow", "grabFocus", "false", "popup"),
+        Binding("shell/Hosts/SummonPopup.qml", "PopupWindow", "sharesGrab", "false", "popup"),
     ),
     "summon-popup-item-mask": Binding(
         "shell/Hosts/SummonPopup.qml", "PopupWindow", "mask", "Region { item: sized }", "popup",

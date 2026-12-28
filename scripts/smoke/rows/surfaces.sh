@@ -1334,9 +1334,10 @@ expect_poll "the original flyout motion duration returns after the motion check"
 # compositor's virtual pointer. The first click lands on the widget itself,
 # as a user's would before its menu opens.
 #
-# Control: a SummonPopup copy without the grab, written beside the shipped
-# file and built under the same widget as the host builds an anchored
-# panel, stays open through the click that closes the menu. The shell
+# Control: a SummonPopup copy that takes no grab and joins none (PopupGrab),
+# written beside the shipped file and built under the same widget as the
+# host builds an anchored panel, stays open as the menu joins the shared
+# grab and through the click that closes it. The shell
 # reads both popups' events on one connection in order, so once the menu
 # has closed the copy has had any dismissal the same click brought.
 expect "the probe builds the SummonPopup copy without Escape" ok ipc smoke popupLoad summon-noescape "$summon_noescape" "bar:$screen_name" acme.surfaces '{"pluginId":"acme.surfaces","kind":"panel","request":{"anchor":"@instance","anchored":true,"payloadJson":"{}"}}'
