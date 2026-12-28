@@ -395,6 +395,9 @@ Item {
     // What keeps the microphone from hearing, with its link to Sound.
     LinkText {
         id: silenceLine
+        // The overlay takes no keys (D026), so its link draws no ring and
+        // keeps no gap before its words (LinkText `ringless`).
+        activeFocusOnTab: false
         x: box.width / 2 - width / 2
         y: box.bodyTop
         width: Math.min(box.contentWidth, silenceFit.atNarrow)
@@ -413,6 +416,9 @@ Item {
     // the page (design-system.md § Copy): the card's one action.
     LinkText {
         id: faultAction
+        // The overlay takes no keys (D026), so its link draws no ring and
+        // keeps no gap before its words (LinkText `ringless`).
+        activeFocusOnTab: false
         x: box.width / 2 - width / 2
         y: box.bodyTop
         width: Math.min(box.contentWidth, faultFit.atNarrow)

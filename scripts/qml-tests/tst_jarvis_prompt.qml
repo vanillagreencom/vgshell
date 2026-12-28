@@ -204,12 +204,17 @@ Item {
             verify(layer.inputItems.indexOf(findChild(layer, "alwaysAllow")) !== -1, "the box takes the pointer");
         }
 
-        // An error card holds its step alone: no second route.
+        // An error card holds its step alone: no second route, and its link
+        // stands a plain space from the words before it.
         function test_an_error_card_holds_its_step_alone() {
             put(root.session({ fault: { kind: "error", reason: "device-lost target=null from=default microphones=0[]", category: "other" } }));
             for (const words of ["View log", "Send to agent"])
                 compare(displayedTextItems(bubble).filter(item => displayedText(item) === words && shown(item)).length, 0, "no " + words);
-            verify(displayedTextItems(bubble).some(item => item instanceof LinkText && item.linked && shown(item)), "the step's link draws");
+            const step = displayedTextItems(bubble).filter(item => item instanceof LinkText && item.linked && shown(item));
+            compare(step.length, 1, "the step's link draws");
+            // The passive overlay draws no focus ring, so no gap stands
+            // before the link's words.
+            compare(step[0].drawn, step[0].plain, "the step draws as written");
         }
 
         function test_main_text_is_body_strong_data() {
