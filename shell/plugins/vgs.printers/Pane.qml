@@ -9,19 +9,17 @@ import "PrintersLogic.js" as Logic
 // and asks the service for every change through the plugin's IPC, so a
 // change outlives the pane.
 //
-// From the top: a line while printing is not installed, is off, could not
-// be read or the list stopped following CUPS, with Install printing, the
-// plugin's own offer of CUPS's commands, or the `printing` entry's Turn on
-// printing as the core's status rows offer it, and Try again; the printers,
-// each with its state, its queued jobs and a Default badge, whose action
-// and menu set the default, whose menu and Delete remove it; the last
-// change's problem; Add a printer: Find printers, the devices CUPS found,
-// each with Add, or Print Settings for one that needs a driver, and one
-// field for a printer's address; then Print Settings, which opens
-// system-config-printer for drivers, paper, two-sided printing and quality,
-// in every state but printing not installed, since it needs CUPS.
-// While the printer helper is missing, every change button offers its
-// install instead.
+// Over everything stands one notice while printing is not installed, is
+// off, could not be read or the list stopped following CUPS, then the last
+// change's problem and the missing printer helper's. Under them stands one
+// of three views: the list, or its empty state; Add printer
+// (AddPrinter.qml); or one printer's page (PrinterPage.qml). A view opened
+// over the list takes the keyboard and its Back gives it back to the row or
+// the button that opened it; Escape leaves the section, as in every other.
+// A printer that goes while its page is open returns to the list.
+//
+// While the printer helper is missing, every change offers its install
+// instead. Remove asks first, from the menu, the page and the Delete key.
 //
 // The pane holds the service's view lease from open() until close() or
 // its destruction, whichever comes first, so the service watches CUPS
@@ -38,42 +36,36 @@ FocusScope {
     readonly property var values: shell === null ? ({}) : shell.status.values
     readonly property var view: values.printers === undefined ? null : values.printers
     readonly property string cups: view === null ? "unread" : view.cups
-    readonly property var printers: view === null ? [] : view.printers
-    readonly property var rows: Logic.printerRows(printers)
-    readonly property var found: view === null ? ({ state: "idle", devices: [] }) : view.found
-    readonly property var foundList: Logic.foundRows(found.devices)
-    readonly property var op: view === null ? Logic.opView(Logic.opIdle()) : view.op
-    readonly property bool busy: op.phase === "running"
+    readonly property var rows: view === null ? [] : Logic.printerRows(view.printers, view.unreached)
+    readonly property var op: view === null ? Logic.opIdle() : view.op
+    readonly property string busyReason: op.phase === "running" ? "Another printer change is still running." : ""
     readonly property bool helperMissing: view !== null && view.helper === "missing"
-    readonly property bool settingsMissing: shell !== null && shell.requirements.missing.indexOf("system-config-printer") !== -1
-    // The line's step, { label }, else null: Install printing while CUPS
-    // is missing, else the `printing` entry's action while the core offers
-    // it.
-    readonly property var printingAction: {
-        if (shell === null) return null;
-        if (cups === "missing") return { label: "Install printing" };
-        const row = shell.status.rows.find(r => r.key === "printing");
-        return row === undefined || row.action === null || !row.action.offered ? null : { label: row.action.label };
-    }
-    // The line over the list, "" for none.
-    readonly property string stateLine: {
-        if (cups === "down") return "Printing is off.";
-        if (cups === "missing") return "Printing is not installed.";
-        if (cups === "failed") return "VGS could not read the printers.";
-        if (cups === "read" && view.watch === "ended") return "The list does not update by itself now.";
-        return "";
-    }
+
+    // The view over the list: "" for none, "add", or "printer" for the page
+    // of the printer `pageRow` holds, its last row of the list.
+    property string place: ""
+    property var pageRow: null
+    // The printer Remove asks about, "" for none.
+    property string removing: ""
+    readonly property var removingRow: rows.find(row => row.key === removing) || null
     readonly property string problem: op.phase === "failed" ? Logic.problemText(op.problem) : ""
-    // The address field's refusal, "" for none.
-    property string addressProblem: ""
-    // The list while it holds a printer, else the address field while Add a
-    // printer is shown and takes input, else the state line's action, else
-    // the body: never a hidden or disabled item.
-    readonly property Item initialFocus: rows.length > 0 ? printerList
-        : cups === "read" && !busy ? address
-        : stateAction.visible ? stateAction
-        : retryAction.visible ? retryAction
-        : root
+
+    // The notice over the views, null for none: `action` its first link,
+    // the plugin's own offer of CUPS's commands or the `printing` entry's
+    // Turn on printing while the core offers it.
+    readonly property var notice: {
+        if (cups === "missing") return { tone: "warning", text: "Printing is not installed.", action: "Install printing", retry: false };
+        if (cups === "down" && view.denied) return { tone: "warning", text: "An administrator turned printing off on this computer.", action: "", retry: false };
+        if (cups === "down") {
+            const row = shell.status.rows.find(r => r.key === "printing");
+            const offered = row !== undefined && row.action !== null && row.action.offered;
+            return { tone: "warning", text: "Printing is off.", action: offered ? row.action.label : "", retry: true };
+        }
+        if (cups === "failed") return { tone: "danger", text: "VGS could not read the printers.", action: "", retry: true };
+        if (cups === "read" && view.watch === "ended") return { tone: "info", text: "The list does not update by itself now.", action: "", retry: true };
+        return null;
+    }
+    readonly property Item initialFocus: place === "" && rows.length > 0 ? printerList : root
 
     implicitWidth: Theme.size.window.width
     implicitHeight: content.implicitHeight
@@ -86,6 +78,7 @@ FocusScope {
 
     function open(payloadJson) {
         opened = true;
+        place = "";
         syncView();
     }
     function close() {
@@ -112,48 +105,96 @@ FocusScope {
         }
     }
 
-    // Each answers the service's reply, or `offered` when the press
-    // offered the printer helper's install instead.
+    // A page follows its printer and closes with it, and Add printer closes
+    // once the printer it added is listed.
+    onRowsChanged: {
+        if (view === null || view.cups !== "read") return;
+        if (removing !== "" && !rows.some(row => row.key === removing)) removing = "";
+        if (place === "printer") {
+            const row = rows.find(row => row.key === pageRow.key);
+            if (row === undefined) showList(pageRow.key);
+            else pageRow = row;
+        } else if (place === "add" && view.op.kind === "add" && view.op.phase === "done" && rows.some(row => row.key === view.op.target)) {
+            showList(view.op.target);
+        }
+    }
+
+    function openAdd() {
+        find();
+        place = "add";
+        Qt.callLater(() => { if (addView.item !== null) addView.item.takeFocus(); });
+    }
+    function openPrinter(name) {
+        pageRow = rows.find(row => row.key === name);
+        call("settings", name);
+        place = "printer";
+        Qt.callLater(() => { if (pageView.item !== null) pageView.item.takeFocus(); });
+    }
+    // Closes the view over the list. The keyboard, where the section holds
+    // it, goes to printer NAME's row, or to Add printer for "".
+    function showList(name) {
+        const held = activeFocus;
+        place = "";
+        if (!held) return;
+        Qt.callLater(() => {
+            if (root.place !== "" || !listView.visible) return;
+            const index = root.rows.findIndex(row => row.key === name);
+            if (index !== -1) printerList.current = index;
+            if (name !== "" && root.rows.length > 0) printerList.focusCurrent(Qt.TabFocusReason);
+            else (addButton.visible ? addButton : empty.nextItemInFocusChain(true)).forceActiveFocus(Qt.TabFocusReason);
+        });
+    }
+
+    // Answers the service's reply.
     function call(name, arg) {
         const reply = shell.ipc.call(name, arg);
         if (reply !== "ok") console.warn("printers: " + name + " " + reply);
         return reply;
     }
+    // A change: `offered` when the press offered the printer helper's
+    // install instead.
+    function change(name, arg) { return helperMissing ? offerHelper() : call(name, arg); }
     function offerHelper() {
         const reply = shell.requirements.offer([Logic.HELPER]);
         if (reply !== "ok" && reply !== "satisfied") console.warn("printers: requirements " + reply);
         return "offered";
     }
-    function setDefault(name) { return helperMissing ? offerHelper() : call("default", name); }
-    function remove(name) { return helperMissing ? offerHelper() : call("remove", name); }
-    function find() { return helperMissing ? offerHelper() : call("find", ""); }
-    function addFound(uri) {
-        const device = found.devices.find(d => d.uri === uri);
-        if (device !== undefined && !device.driverless) return openSettings();
-        return helperMissing ? offerHelper() : call("add", uri);
-    }
+    function find() { return call("find", ""); }
     function addAddress(text) {
-        if (helperMissing) return offerHelper();
-        const reply = call("address", text);
+        const reply = change("address", text);
         const refused = /^refused: address=([a-z-]+)$/.exec(reply);
-        addressProblem = refused === null ? "" : Logic.problemText(refused[1]);
-        if (reply === "ok") address.text = "";
+        if (addView.item !== null) addView.item.addressProblem = refused === null ? "" : Logic.problemText(refused[1]);
         return reply;
     }
-    function openSettings() {
-        if (settingsMissing) {
-            const offered = shell.requirements.offer(["system-config-printer"]);
-            if (offered !== "ok" && offered !== "satisfied") console.warn("printers: requirements " + offered);
-            return "offered";
+    // ENTRY of printer NAME's menu, PrintersLogic.printerMenu's.
+    function choose(name, entry) {
+        if (entry !== "remove") return change(entry, name);
+        if (busyReason !== "") return "busy";
+        if (helperMissing) return offerHelper();
+        removing = name;
+        return "ok";
+    }
+    function runNotice(index) {
+        if (notice.action === "" || index > 0) {
+            call("retry", "");
+            return;
         }
-        const reply = shell.run.detached(["system-config-printer"]);
-        if (reply !== "ok") console.warn("printers: print settings " + reply);
-        return reply;
-    }
-    function runPrintingAction() {
         const reply = cups === "missing" ? shell.requirements.offer(Logic.CUPS_COMMANDS) : shell.status.act("printing");
         if (reply !== "ok") console.warn("printers: printing step " + reply);
-        return reply;
+    }
+
+    ModalDialog {
+        objectName: "printers-remove"
+        shown: root.opened && root.removingRow !== null
+        title: root.removingRow === null ? "" : "Remove " + root.removingRow.text + "?"
+        message: root.removingRow === null || root.removingRow.printer.jobs.length === 0 ? "" : "This also cancels " + Logic.jobCount(root.removingRow.printer.jobs.length) + " waiting to print."
+        actions: [{ label: "Cancel", role: "cancel", focused: true }, { label: "Remove", role: "accept", variant: "danger" }]
+        onAccepted: {
+            const name = root.removing;
+            root.removing = "";
+            root.change("remove", name);
+        }
+        onRejected: root.removing = ""
     }
 
     Column {
@@ -161,168 +202,102 @@ FocusScope {
         width: root.width
         spacing: Theme.stack.group
 
-        Column {
+        Callout {
+            objectName: "printers-notice"
             width: parent.width
-            visible: root.stateLine !== ""
-            spacing: Theme.stack.row
-
-            Label {
-                width: parent.width
-                role: "body"
-                text: root.stateLine
-                color: root.cups === "failed" ? Theme.color.danger : Theme.color.text
-                wrapMode: Text.Wrap
-            }
-            RowActions {
-                RowAction {
-                    id: stateAction
-                    visible: root.printingAction !== null
-                    text: root.printingAction === null ? "" : root.printingAction.label
-                    onClicked: root.runPrintingAction()
-                }
-                RowAction {
-                    id: retryAction
-                    visible: root.cups !== "missing"
-                    text: "Try again"
-                    onClicked: root.call("retry", "")
-                }
-            }
+            visible: root.notice !== null
+            tone: root.notice === null ? "info" : root.notice.tone
+            text: root.notice === null ? "" : root.notice.text
+            links: root.notice === null ? [] : (root.notice.action === "" ? [] : [root.notice.action]).concat(root.notice.retry ? ["Try again"] : [])
+            onActionActivated: index => root.runNotice(index)
+        }
+        Callout {
+            objectName: "printers-problem"
+            width: parent.width
+            visible: root.problem !== ""
+            tone: root.op.problem === "refused" ? "info" : "danger"
+            text: root.problem
+        }
+        Callout {
+            objectName: "printers-helper"
+            width: parent.width
+            visible: root.cups === "read" && root.helperMissing
+            tone: "warning"
+            text: "VGS needs the printer helper to add or change printers."
+            links: ["Install printer helper"]
+            onActionActivated: root.offerHelper()
         }
 
-        Section {
-            title: "Printers"
+        Column {
+            id: listView
             width: parent.width
-            visible: root.cups === "read"
+            visible: root.cups === "read" && root.place === ""
+            spacing: Theme.stack.group
 
             DeviceList {
                 id: printerList
                 objectName: "printers-list"
                 width: parent.width
+                visible: root.rows.length > 0
                 rows: root.rows
                 removable: true
-                actionOf: row => Logic.printerAction(row)
+                disabledReason: root.busyReason
                 menuOf: row => Logic.printerMenu(row)
-                onActed: key => {
-                    const row = root.rows.find(r => r.key === key);
-                    if (row !== undefined && !row.isDefault) root.setDefault(key);
-                }
-                onChose: (key, entry) => {
-                    if (entry === "default") root.setDefault(key);
-                    else if (entry === "remove") root.remove(key);
-                    else throw new Error("printers: printer menu key " + JSON.stringify(entry) + " is not one of default, remove");
-                }
-                onRemoved: key => root.remove(key)
+                onActed: key => root.openPrinter(key)
+                onChose: (key, entry) => root.choose(key, entry)
+                onRemoved: key => root.choose(key, "remove")
             }
-            Label {
+            EmptyState {
+                id: empty
+                objectName: "printers-empty"
                 width: parent.width
                 visible: root.rows.length === 0
-                role: "hint"
-                text: "No printers yet"
+                iconName: "printer"
+                text: "No printers added"
+                actionText: "Add printer"
+                onActivated: root.openAdd()
+            }
+            Button {
+                id: addButton
+                objectName: "printers-add"
+                visible: root.rows.length > 0
+                text: "Add printer"
+                variant: "secondary"
+                iconName: "plus"
+                onClicked: root.openAdd()
             }
         }
-
-        Label {
-            objectName: "printers-problem"
+        Loader {
+            id: addView
             width: parent.width
-            visible: text !== ""
-            role: "body"
-            text: root.problem
-            color: Theme.color.danger
-            wrapMode: Text.Wrap
+            active: root.cups === "read" && root.place === "add"
+            visible: active
+            sourceComponent: AddPrinter {
+                found: root.view.found
+                busyReason: root.busyReason
+                adding: root.busyReason !== "" && root.op.kind === "add"
+                onBackRequested: root.showList("")
+                onSearchRequested: root.find()
+                onAddRequested: key => root.change("add", key)
+                onAddressRequested: text => root.addAddress(text)
+            }
         }
-
-        Column {
+        Loader {
+            id: pageView
             width: parent.width
-            visible: root.helperMissing
-            spacing: Theme.stack.row
-
-            Label {
-                width: parent.width
-                role: "hint"
-                text: "Required to add or remove printers or set a default printer."
-                wrapMode: Text.Wrap
+            active: root.cups === "read" && root.place === "printer"
+            visible: active
+            sourceComponent: PrinterPage {
+                row: root.pageRow
+                settings: root.view.settings
+                asking: root.view.asking
+                busyReason: root.busyReason
+                onBackRequested: root.showList(root.pageRow.key)
+                onChose: entry => root.choose(root.pageRow.key, entry)
+                onRetryRequested: root.call("retry", "")
+                onCancelRequested: job => root.change("cancel", job)
+                onOptionRequested: (option, value) => root.change("option", JSON.stringify({ name: root.pageRow.key, option: option, value: value }))
             }
-            RowAction {
-                text: "Install printer helper"
-                onClicked: root.offerHelper()
-            }
-        }
-
-        Section {
-            title: "Add a printer"
-            width: parent.width
-            visible: root.cups === "read"
-            rowSpacing: Theme.stack.group
-
-            Row {
-                spacing: Theme.control.gap
-
-                Button {
-                    text: "Find printers"
-                    variant: "secondary"
-                    iconName: "search"
-                    enabled: !root.busy
-                    onClicked: root.find()
-                }
-                Spinner {
-                    anchors.verticalCenter: parent.verticalCenter
-                    running: root.found.state === "finding"
-                    visible: running
-                }
-                Label {
-                    anchors.verticalCenter: parent.verticalCenter
-                    role: "hint"
-                    visible: text !== ""
-                    text: root.found.state === "finding" ? "Looking for printers"
-                        : root.found.state === "found" && root.foundList.length === 0 ? "No new printers found"
-                        : root.found.state === "failed" ? "The search did not finish" : ""
-                }
-            }
-
-            DeviceList {
-                objectName: "printers-found"
-                width: parent.width
-                visible: root.foundList.length > 0
-                rows: root.foundList
-                actionOf: row => Logic.foundAction(row)
-                onActed: key => root.addFound(key)
-            }
-
-            Field {
-                width: parent.width
-                inline: true
-                label: "Printer address"
-                hint: "A network printer's name or IP address."
-                error: root.addressProblem
-
-                TextField {
-                    id: address
-                    objectName: "printers-address"
-                    placeholderText: "printer.local"
-                    error: root.addressProblem !== ""
-                    enabled: !root.busy
-                    onTextChanged: root.addressProblem = ""
-                    onAccepted: if (text !== "") root.addAddress(text)
-                    actions: [
-                        IconButton {
-                            iconName: "plus"
-                            label: "Add printer"
-                            size: "sm"
-                            enabled: address.text !== "" && !root.busy
-                            onClicked: root.addAddress(address.text)
-                        }
-                    ]
-                }
-            }
-        }
-
-        Button {
-            objectName: "printers-settings"
-            visible: Logic.settingsOffered(root.cups)
-            text: "Print Settings"
-            variant: "secondary"
-            iconName: "settings"
-            onClicked: root.openSettings()
         }
     }
 }

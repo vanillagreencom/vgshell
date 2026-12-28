@@ -36,11 +36,9 @@ from files a row plants under STATE.
   the agent's answer completes bonding; past the last step it records
   stdin until EOF.
 - pw-play, the core's sound player, exits 0 after its record: it plays
-  nothing, and its caller reads no answer but its exit. So does
-  system-config-printer, which vgs.printers starts detached and opens no
-  window.
-- lpstat and ipptool answer from the sandbox's CUPS world, STATE/cups.json,
-  as cups.py beside this file sets out.
+  nothing, and its caller reads no answer but its exit.
+- lpstat, ipptool and ippfind answer from the sandbox's CUPS world,
+  STATE/cups.json, as cups.py beside this file sets out.
 - pactl --format=json subscribe follows STATE/pactl.events, a FIFO the
   Sound row plants. STATE/pactl.subscriber contains its PID while alive.
   It forwards each newline-delimited JSON event, never calls host pactl.
@@ -270,9 +268,9 @@ def main():
     if name == "rfkill":
         rfkill(state, argv)
         return
-    if name in ("pw-play", "system-config-printer"):
+    if name == "pw-play":
         return
-    if name in ("lpstat", "ipptool"):
+    if name in ("lpstat", "ipptool", "ippfind"):
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import cups
         getattr(cups, name)(state, argv)

@@ -93,10 +93,10 @@ Recommends:     tailscale
 Recommends:     openssh-clients
 Recommends:     nm-connection-editor
 Recommends:     NetworkManager-openvpn
-Recommends:     cups-client
+Recommends:     cups
 Recommends:     cups-ipptool
 Recommends:     cups-pk-helper
-Recommends:     system-config-printer
+Recommends:     ipp-usb
 Recommends:     xorg-x11-xinit
 Recommends:     tmux
 Recommends:     ydotool

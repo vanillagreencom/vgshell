@@ -23,9 +23,9 @@
 #   it was asked to play and exits 0, so no row sounds a speaker.
 #   The Chromium-family browsers stand in too, so a link a row opens in a
 #   browser profile starts no browser (shell/Commons/DesktopLaunch.js).
-#   lpstat and ipptool answer from the sandbox's CUPS world and
-#   system-config-printer exits 0 after its record, so no shell reaches
-#   the host's CUPS (scripts/smoke/fixtures/devices/cups.py).
+#   lpstat, ipptool and ippfind answer from the sandbox's CUPS world, so
+#   no shell reaches the host's CUPS, the network's printers or a printer
+#   (scripts/smoke/fixtures/devices/cups.py).
 # - bluez drives the planted adapter as BlueZ would, bluez_follow makes
 #   the rfkill stand-in move it as bluetoothd follows rfkill, and
 #   rfkill_hard moves a hardware switch, for a Bluetooth row.
@@ -70,7 +70,7 @@ devices_fixtures="$repo/scripts/smoke/fixtures/devices"
 devices_env_words=(PIPEWIRE_RUNTIME_DIR="$rt_dir" VGS_DEV_ROOT="$devices_dev_root"
   VGS_SYSFS_ROOT="$devices_sysfs_root" VGS_HID_FAKE="$devices_hid_socket")
 device_stand_in_names=(rfkill tailscale ddcutil brightnessctl nmcli ip iw ufw dnsmasq nm-connection-editor pactl pw-play bluetoothctl systemctl udevadm modprobe xdg-open gum
-  chromium google-chrome-stable brave vivaldi-stable microsoft-edge-stable lpstat ipptool system-config-printer vgs-kill-switch)
+  chromium google-chrome-stable brave vivaldi-stable microsoft-edge-stable lpstat ipptool ippfind vgs-kill-switch)
 mkdir -p -- "$devices_dir/calls" "$devices_dir/replies"
 
 # The child-lifetime row needs the real sleep-watch protocol without a

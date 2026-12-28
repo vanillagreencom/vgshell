@@ -1,0 +1,25 @@
+# The settings of the printer at $printer: what it offers and its defaults.
+# CUPS sends the queue's own default before the driver's, under one name.
+#
+#   ipptool -t -d printer=ipp://localhost/printers/NAME ipp://%2Frun%2Fcups%2Fcups.sock/ settings.test
+{
+	NAME "Get the printer's settings"
+	OPERATION Get-Printer-Attributes
+
+	GROUP operation-attributes-tag
+	ATTR charset attributes-charset utf-8
+	ATTR language attributes-natural-language en
+	ATTR uri printer-uri $printer
+	ATTR name requesting-user-name $user
+	ATTR keyword requested-attributes media-default,media-supported,sides-default,sides-supported,print-color-mode-default,print-color-mode-supported,print-quality-default,print-quality-supported
+
+	STATUS successful-ok
+	DISPLAY media-default
+	DISPLAY media-supported
+	DISPLAY sides-default
+	DISPLAY sides-supported
+	DISPLAY print-color-mode-default
+	DISPLAY print-color-mode-supported
+	DISPLAY print-quality-default
+	DISPLAY print-quality-supported
+}

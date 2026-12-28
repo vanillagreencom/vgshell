@@ -1,125 +1,108 @@
 #!/usr/bin/env node
-// vgs.printers's decisions under the same loader as QML: what lpstat
-// prints, the watcher's lines, gdbus's replies and failures, the helper
-// calls each change makes, the change's steps, which found device takes
-// Add, the queue name, the address field and the lines and rows the
-// screens draw. The lpstat lines are the host's own (cups 2.4.19, C locale)
-// less its -d line, and lpstat.c's formats; the default.test lines are
-// ipptool.c's -t print of a printer-name; the gdbus replies and errors are gdbus 2.88's
-// prints of scripts/smoke/fixtures/devices/cups.py on a private bus. Each
-// control below plants one defect in a copy of the logic; the suite must
-// turn red on every one.
+// vgs.printers's decisions under the same loader as QML, and the program
+// that makes its changes. The inputs are the shapes CUPS 2.4.20's own
+// commands print: ipptool.c's print_csv for the list, print_attr and the
+// failed-test report for a printer's settings, and ippfind.c's exec_program
+// for the search, over the text ippAttributeString writes. bin/printers-change
+// runs against a bus this test serves. Each control below plants one defect
+// in a copy of the logic; the suite must turn red on every one.
 "use strict";
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const assert = require("node:assert/strict");
+const { spawn, spawnSync } = require("child_process");
 const { load } = require("../bin/lib/qml-library.js");
-const file = path.join(__dirname, "../shell/plugins/vgs.printers/PrintersLogic.js");
+const repo = path.join(__dirname, "..");
+const plugin = path.join(repo, "shell/plugins/vgs.printers");
+const file = path.join(plugin, "PrintersLogic.js");
 const pluginLogic = load(path.join(__dirname, "../shell/Core/PluginLogic.js"));
 const setup = load(path.join(__dirname, "../shell/Commons/SetupState.js"));
 const steps = load(path.join(__dirname, "../shell/plugins/vgs.settings/Steps.js"), { "qs.Commons 1.0": { SetupState: setup } });
 const running = { enabled: true, startState: "running" };
-const judged = pluginLogic.validateManifest(JSON.parse(fs.readFileSync(path.join(path.dirname(file), "manifest.json"), "utf8")), path.dirname(file));
+const judged = pluginLogic.validateManifest(JSON.parse(fs.readFileSync(path.join(plugin, "manifest.json"), "utf8")), plugin);
 assert.ok(judged.ok, `the Printers manifest is accepted: ${judged.error}`);
 const plain = value => JSON.parse(JSON.stringify(value));
 
-const SINCE = "Sat Oct 10 17:32:40 2026";
-const host = [
-    "scheduler is running",
-    `printer Brother is idle.  enabled since ${SINCE}`,
-    "\tWaiting for job to complete.",
-    "device for Brother: ipp://BRWF4289DE3354F.local:631/ipp/print",
-    ""
-].join("\n");
-const busy = [
-    "scheduler is running",
-    `printer Lab disabled since ${SINCE} -`,
-    "\treason unknown",
-    `printer Office now printing Office-100.  enabled since ${SINCE}`,
-    `printer Office-2 disabled since ${SINCE} -`,
-    "\tPaper jam",
-    `printer Office-2/duplex disabled since ${SINCE} -`,
-    "\tPaper jam",
-    `printer Spare is holding new jobs.  enabled since ${SINCE}`,
-    "Office-100              smoke                 1024   " + SINCE,
-    "Office-101              smoke                 1024   " + SINCE,
-    "Office-2-7              smoke                 1024   " + SINCE,
-    "device for Lab: ipp://lab.local/ipp/print",
-    "device for Office: socket://192.0.2.9",
-    "device for Office-2: usb://Brother/HL",
-    "device for Office-2/duplex: usb://Brother/HL",
-    "device for Spare: ipp://spare.local/ipp/print",
-    ""
-].join("\n");
-const devices = "('', {'device-class:0': 'network', 'device-info:0': 'Lab Printer', 'device-make-and-model:0': 'HP LaserJet', 'device-uri:0': 'ipp://lab.local:631/ipp/print', 'device-class:1': 'direct', 'device-info:1': 'Brother HL-L2350DW', 'device-make-and-model:1': 'Brother HL-L2350DW', 'device-uri:1': 'usb://Brother/HL-L2350DW?serial=E7', 'device-class:2': 'network', 'device-info:2': \"It's \\\"quoted\\\"\", 'device-uri:2': 'socket://192.0.2.9'})\n";
+const HEADS = [
+    "printer-name,printer-info,printer-state,printer-state-reasons,printer-state-message,printer-is-accepting-jobs,printer-uri-supported,printer-dns-sd-name,device-uri",
+    "printer-name",
+    "job-id,job-name,job-originating-user-name,job-printer-uri,job-state,job-k-octets"
+];
+const list = (printers, fallback, jobs) => [HEADS[0], ...printers, HEADS[1], ...fallback, HEADS[2], ...jobs, ""].join("\n");
+const HALL = 'Hall,"Hall \\\\\\"big\\\\\\", 2nd floor",idle,none,Waiting for job to complete.,true,ipp://localhost/printers/Hall,no-value,"ipp://\\\\[2001:db8::7]:631/ipp/print"';
+const busy = list([
+    HALL,
+    'Lab,,stopped,"media-jam-error,paused",Paper jam,true,ipp://localhost/printers/Lab,no-value,usb://Brother/HL',
+    "Office,Office Printer,processing,none,,true,ipp://localhost/printers/Office,Office @ desk,ipp://office.local/ipp/print"
+], ["Office"], [
+    '100,"Report, final",ana,ipp://localhost/printers/Office,processing,2048',
+    "101,,,ipp://localhost/printers/Office,pending-held,12"
+]);
+const hall = { name: "Hall", title: 'Hall "big", 2nd floor', state: "idle", reasons: ["none"], message: "Waiting for job to complete.", accepting: true,
+    target: "ipp://localhost/printers/Hall", shared: "no-value", uri: "ipp://[2001:db8::7]:631/ipp/print", isDefault: false, jobs: [] };
 
-function verifyFoundIdentity(logic) {
-    // cups-deviced retains one URI with different device-info or class.
-    // Its numeric CUPS index, rather than dictionary insertion order,
-    // determines which payload owns that URI.
-    const cases = [
-        ["different info", "ipp://shared.local/ipp/print", [[0, "network", "First", "First model"], [1, "network", "Later", "Later model"]], true],
-        ["different class in reversed dictionary order", "ipp://shared.local/ipp/print", [[10, "direct", "Later", "Later model"], [2, "network", "First", "First model"]], true],
-        ["a device needing a driver", "socket://192.0.2.10", [[0, "direct", "First", "First model"], [1, "network", "Later", "Later model"]], false],
-    ];
-    for (const [label, uri, entries, driverless] of cases) {
-        const dictionary = {};
-        for (const [index, kind, info, make] of entries) {
-            dictionary["device-class:" + index] = kind;
-            dictionary["device-info:" + index] = info;
-            dictionary["device-make-and-model:" + index] = make;
-            dictionary["device-uri:" + index] = uri;
-        }
-        const found = logic.foundDevices(dictionary, []);
-        const want = { key: uri, uri, info: "First", make: "First model", driverless };
-        assert.deepEqual(plain(found), [want], "first URI payload: " + label);
-        const rows = logic.foundRows(found);
-        assert.deepEqual(plain(rows.map(row => [row.key, row.text, row.driverless])),
-            [[uri, "First", driverless]], "first URI displayed payload: " + label);
-        // This is the native first-URI lookup used by Service.addFound and
-        // Pane.addFound. The pure test does not execute either QML handler.
-        for (const row of rows) {
-            const selected = found.find(device => device.uri === row.key);
-            assert.deepEqual(plain(selected), want, "first URI action lookup: " + label);
-            assert.equal(row.text, selected.info, "first URI display and action agree: " + label);
-            assert.equal(row.driverless, selected.driverless, "first URI action kind agrees: " + label);
-        }
-    }
-}
+// ipptool -t over ipp/settings.test: as it prints a driver's defaults, and
+// after the queue got its own media and sides, whose names then repeat.
+const offered = [
+    "        media-default (keyword) = iso_a4_210x297mm",
+    "        media-supported (1setOf keyword) = na_letter_8.5x11in,iso_a4_210x297mm,om_small-photo_100x150mm,custom_min_10x10mm,custom_max_216x356mm",
+    "        sides-default (keyword) = one-sided",
+    "        sides-supported (1setOf keyword) = one-sided,two-sided-long-edge,two-sided-short-edge",
+    "        print-color-mode-default (keyword) = monochrome",
+    "        print-color-mode-supported (keyword) = monochrome",
+    "        print-quality-supported (1setOf enum) = draft,normal,high",
+    ""
+];
+const passed = ['"settings.test":', "    Get the printer's settings                                           [PASS]", "        print-quality-default (enum) = normal"].concat(offered).join("\n");
+const own = ['"settings.test":', "    Get the printer's settings                                           [FAIL]", "        RECEIVED: 4096 bytes in response",
+    "        status-code = successful-ok (successful-ok)", '        Duplicate "media-default" attribute in printer-attributes-tag group',
+    "        media-default (keyword) = na_letter_8.5x11in", "        sides-default (keyword) = two-sided-long-edge", "        print-quality-default (enum) = high"].concat(offered).join("\n");
+const refusedSettings = ['"settings.test":', "    Get the printer's settings                                           [FAIL]", "        RECEIVED: 120 bytes in response",
+    "        status-code = client-error-not-found (The printer or class does not exist.)", ""].join("\n");
+
+const found = services => services.map(service => service.join("\0") + "\0").join("");
 
 function suite(logic) {
-    verifyFoundIdentity(logic);
-    // lpstat, one row per output: the code, the text and the reading.
+    // The list, one row per output, no printer first.
     for (const [name, code, text, want] of [
-        ["the host's one idle printer", 0, host, { state: "read", default: "", printers: [{ name: "Brother", state: "idle", message: "Waiting for job to complete.", jobs: 0, isDefault: false, uri: "ipp://BRWF4289DE3354F.local:631/ipp/print" }] }],
-        ["no printer", 0, "scheduler is running\n", { state: "read", default: "", printers: [] }],
-        ["a busy printer with its jobs, stopped ones, an instance and one holding new jobs", 0, busy, { state: "read", default: "", printers: [
-            { name: "Lab", state: "stopped", message: "", jobs: 0, isDefault: false, uri: "ipp://lab.local/ipp/print" },
-            { name: "Office", state: "printing", message: "", jobs: 2, isDefault: false, uri: "socket://192.0.2.9" },
-            { name: "Office-2", state: "stopped", message: "Paper jam", jobs: 1, isDefault: false, uri: "usb://Brother/HL" },
-            { name: "Spare", state: "holding", message: "", jobs: 0, isDefault: false, uri: "ipp://spare.local/ipp/print" }] }],
-        ["an instance's message adds nothing to its printer", 0, "scheduler is running\n" + `printer Lab is idle.  enabled since ${SINCE}\nprinter Lab/duplex disabled since ${SINCE} -\n\treason unknown\n`, { state: "read", default: "", printers: [{ name: "Lab", state: "idle", message: "", jobs: 0, isDefault: false, uri: "" }] }],
-        ["a scheduler that is not running", 1, "scheduler is not running\n", { state: "down" }],
-        ["a failed read while running", 1, "scheduler is running\n", { state: "failed", reason: "exit=1" }],
-        ["no scheduler line", 0, "printer Lab is idle.  enabled since X\n", { state: "failed", reason: "scheduler-line" }],
-        ["a line lpstat does not print", 0, "scheduler is running\nsomething else\n", { state: "failed", reason: "line" }],
-        ["a message before any printer", 0, "scheduler is running\n\tPaper jam\n", { state: "failed", reason: "message-line" }],
-        ["an idle line without its date", 0, "scheduler is running\nprinter Lab is idle\n", { state: "failed", reason: "printer-line" }],
-        ["a stopped line with an enabled date", 0, `scheduler is running\nprinter Lab disabled since ${SINCE} -.  enabled since ${SINCE}\n`, { state: "failed", reason: "printer-line" }]
-    ]) assert.deepEqual(plain(logic.lpstatReading(code, text)), want, name);
+        ["no printer, no default and no job is an empty list", 0, list([], [], []), { state: "read", printers: [] }],
+        ["escaped, quoted, hidden and empty values", 0, busy, { state: "read", printers: [hall,
+            { name: "Lab", title: "Lab", state: "stopped", reasons: ["media-jam-error", "paused"], message: "Paper jam", accepting: true,
+                target: "ipp://localhost/printers/Lab", shared: "no-value", uri: "usb://Brother/HL", isDefault: false, jobs: [] },
+            { name: "Office", title: "Office Printer", state: "printing", reasons: ["none"], message: "", accepting: true,
+                target: "ipp://localhost/printers/Office", shared: "Office @ desk", uri: "ipp://office.local/ipp/print", isDefault: true, jobs: [
+                    { id: 100, title: "Report, final", owner: "ana", held: false, kb: 2048 }, { id: 101, title: "", owner: "", held: true, kb: 12 }] }] }],
+        ["a failed request", 1, "", { state: "failed", running: true, reason: "exit=1" }],
+        ["a command that never started", -1, "", { state: "failed", running: true, reason: "exit=-1" }],
+        ["a table missing", 0, HEADS[0] + "\n" + HEADS[1] + "\n", { state: "failed", running: true, reason: "tables=2" }],
+        ["a row cut short", 0, HEADS[0] + '\nHall,"Hall', { state: "failed", running: true, reason: "cut" }],
+        ["a row of another width", 0, list(["Hall,idle"], [], []), { state: "failed", running: true, reason: "row=1" }],
+        ["a state CUPS does not name", 0, list([HALL.replace(",idle,", ",7,")], [], []), { state: "failed", running: true, reason: "printer" }]
+    ]) assert.deepEqual(plain(logic.listReading(code, text)), want, name);
+    for (const [line, want] of [["scheduler is running\n", "running"], ["scheduler is not running\n", "down"], ["", "failed"], ["lpstat: other\n", "failed"]])
+        assert.equal(logic.schedulerReading(line).state, want, JSON.stringify(line));
 
-    // The scheduler's default, and the reading that marks it.
-    for (const [name, code, text, want] of [
-        ["a default", 0, '"default.test":\n    Get the default printer                                              [PASS]\n        printer-name (nameWithoutLanguage) = Lab\n', { ok: true, name: "Lab" }],
-        ["none", 0, '"default.test":\n    Get the default printer                                              [PASS]\n', { ok: true, name: "" }],
-        ["a failed request", 1, 'ipptool: Unable to connect to "/run/cups/cups.sock" on port 631 - Connection refused\n', { ok: false, reason: "exit=1" }]
-    ]) assert.deepEqual(plain(logic.defaultReading(code, text)), want, name);
-    assert.deepEqual(plain(logic.withDefault(logic.lpstatReading(0, busy), "Office").printers.map(p => [p.name, p.isDefault])),
-        [["Lab", false], ["Office", true], ["Office-2", false], ["Spare", false]]);
-    assert.equal(logic.withDefault(logic.lpstatReading(0, busy), "Office").default, "Office");
-    assert.deepEqual(plain(logic.withDefault({ state: "down" }, "Office")), { state: "down" });
-    assert.deepEqual(plain(logic.ippArgv("/p/ipp/default.test", { id: "4" })), ["ipptool", "-T", "10", "-t", "-d", "id=4", "ipp://%2Frun%2Fcups%2Fcups.sock/", "/p/ipp/default.test"]);
+    // A printer's settings.
+    const settings = logic.settingsReading(0, passed);
+    assert.deepEqual(plain(settings.map(s => [s.option, s.value])), [["media", "iso_a4_210x297mm"], ["sides", "one-sided"], ["print-quality", "4"]], "a setting with one choice is left out");
+    assert.deepEqual(plain(settings[0].choices.map(c => c.text)), ["US Letter", "A4", "Small photo (100 × 150 mm)"]);
+    assert.deepEqual(plain(settings[2].choices), [{ value: "3", text: "Draft" }, { value: "4", text: "Normal" }, { value: "5", text: "High" }]);
+    assert.deepEqual(plain((logic.settingsReading(1, own) || []).map(s => s.value)), ["na_letter_8.5x11in", "two-sided-long-edge", "5"], "the queue's own default comes before its driver's");
+    assert.equal(logic.settingsReading(1, refusedSettings), null, "a refusal is no reading");
+    assert.equal(logic.settingsReading(-1, ""), null, "no answer is no reading");
+    for (const [value, want] of [["na_5x7_5x7in", "5 × 7 in"], ["jis_b5_182x257mm", "B5 (182 × 257 mm)"], ["iso_a4_210x297mm_borderless", "A4, borderless"], ["A4", "A4"]])
+        assert.equal(logic.choiceText(logic.SETTINGS[0], value), want, value);
+
+    // Whether a printer answers.
+    for (const [name, text, want] of [
+        ["an answer", "    Ask the printer  [PASS]\n        printer-state (enum) = idle\n", true],
+        ["an answer ipptool fails for its version", "    Ask the printer  [FAIL]\n        status-code = successful-ok (successful-ok)\n        printer-state (enum) = idle\n", true],
+        ["a printer that asks for a sign-in", "    Ask the printer  [FAIL]\n        status-code = client-error-not-authenticated (Unauthorized)\n", true],
+        ["no answer in time", "    Ask the printer  [FAIL]\n        status-code = server-error-service-unavailable (Connection timed out)\n", false],
+        ["no connection", "", false]
+    ]) assert.equal(logic.answered(text), want, name);
+    assert.deepEqual(plain(logic.askable([{ uri: "ipp://a/" }, { uri: "usb://b" }, { uri: "ipps://c/" }, { uri: "ipp://a/" }])), ["ipp://a/", "ipps://c/"]);
 
     for (const [line, want] of [
         ["ready subscription=7", { kind: "ready" }],
@@ -128,67 +111,11 @@ function suite(logic) {
         ["ready", { kind: "unknown" }]
     ]) assert.deepEqual(plain(logic.watchLine(line)), want, line);
 
-    // gdbus's prints.
-    for (const [name, text, want] of [
-        ["a string reply", "('',)", [""]],
-        ["a CUPS refusal", "('The printer or class does not exist.',)", ["The printer or class does not exist."]],
-        ["an empty dictionary", "('', @a{ss} {})", ["", {}]],
-        ["DevicesGet", devices.trim(), ["", {
-            "device-class:0": "network", "device-info:0": "Lab Printer", "device-make-and-model:0": "HP LaserJet", "device-uri:0": "ipp://lab.local:631/ipp/print",
-            "device-class:1": "direct", "device-info:1": "Brother HL-L2350DW", "device-make-and-model:1": "Brother HL-L2350DW", "device-uri:1": "usb://Brother/HL-L2350DW?serial=E7",
-            "device-class:2": "network", "device-info:2": "It's \"quoted\"", "device-uri:2": "socket://192.0.2.9" }]],
-        ["escapes", "('a\\nb\\u00e9\\\\', [true, false], uint32 5, -3)", ["a\nbé\\", [true, false], 5, -3]],
-        ["text left over", "('',) x", null],
-        ["an open string", "('abc", null],
-        ["an unknown word", "(objectpath '/a',)", null]
-    ]) assert.deepEqual(plain(logic.parseGVariant(text)), want, name);
-    for (const value of ["plain", "it's", "back\\slash", "\\'", "Büro \"2\""])
-        assert.equal(logic.parseGVariant(logic.quoted(value)), value, "quoted round trip " + JSON.stringify(value));
-
-    // gdbus's ends.
-    for (const [name, code, stdout, stderr, want] of [
-        ["success", 0, "('',)\n", "", { ok: true, value: [""] }],
-        ["CUPS refused the request", 0, "('The printer or class does not exist.',)\n", "", { ok: false, problem: "cups", detail: "The printer or class does not exist." }],
-        ["polkit refused", 1, "", "Error: GDBus.Error:org.opensuse.CupsPkHelper.Mechanism.NotPrivileged: Not Authorized for action: org.opensuse.cupspkhelper.mechanism.printeraddremove\n", { ok: false, problem: "refused", detail: "Error: GDBus.Error:org.opensuse.CupsPkHelper.Mechanism.NotPrivileged: Not Authorized for action: org.opensuse.cupspkhelper.mechanism.printeraddremove" }],
-        ["the helper is not installed", 1, "", "Error: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The name org.opensuse.CupsPkHelper.Mechanism was not provided by any .service files\n", { ok: false, problem: "helper-missing", detail: "Error: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The name org.opensuse.CupsPkHelper.Mechanism was not provided by any .service files" }],
-        ["no answer in time", 1, "", "Error: Timeout was reached\n", { ok: false, problem: "timeout", detail: "Error: Timeout was reached" }],
-        ["no bus", 1, "", "Error connecting: Could not connect: No such file or directory\n", { ok: false, problem: "failed", detail: "exit=1 Error connecting: Could not connect: No such file or directory" }],
-        ["a failed start", -1, "", "", { ok: false, problem: "failed", detail: "exit=-1 " }],
-        ["an unreadable reply", 0, "garbage\n", "", { ok: false, problem: "failed", detail: "reply=unparsable" }]
-    ]) assert.deepEqual(plain(logic.helperReply(code, stdout, stderr)), want, name);
-
-    // The calls, as argv.
-    const call = (method, args) => ["gdbus", "call", "--system", "--dest", "org.opensuse.CupsPkHelper.Mechanism", "--object-path", "/", "--timeout", "120",
-        "--method", "org.opensuse.CupsPkHelper.Mechanism." + method].concat(args);
-    assert.deepEqual(plain(logic.addSteps("Lab", "ipp://lab.local/ipp/print", "Lab's printer")), [
-        call("PrinterAdd", ["'Lab'", "'ipp://lab.local/ipp/print'", "'everywhere'", "'Lab\\'s printer'", "''"]),
-        call("PrinterSetEnabled", ["'Lab'", "true"]),
-        call("PrinterSetAcceptJobs", ["'Lab'", "true", "''"])]);
-    assert.deepEqual(plain(logic.defaultSteps("Office")), [call("PrinterSetDefault", ["'Office'"])]);
-    assert.deepEqual(plain(logic.removeSteps("Office")), [call("PrinterDelete", ["'Office'"])]);
-    assert.deepEqual(plain(logic.findSteps()), [call("DevicesGet", ["10", "32", "@as []", "@as []"])]);
-
-    // A change: every step in order; a failure ends it where it failed.
-    const ok = { ok: true, value: [""] };
-    let op = logic.opBegin("add", "Lab", logic.addSteps("Lab", "ipp://lab.local/ipp/print", "Lab"));
-    assert.equal(op.phase, "running");
-    op = logic.opAdvance(op, ok);
-    assert.deepEqual([op.phase, op.index], ["running", 1]);
-    op = logic.opAdvance(op, ok);
-    op = logic.opAdvance(op, ok);
-    assert.deepEqual([op.phase, op.problem], ["done", ""]);
-    assert.throws(() => logic.opAdvance(op, ok), /a step ended while the change is done/);
-    // A refusal past PrinterAdd leaves the queue: the change says so.
-    const added = logic.opAdvance(logic.opAdvance(logic.opBegin("add", "Lab", logic.addSteps("Lab", "ipp://lab.local/ipp/print", "Lab")), ok), { ok: false, problem: "refused", detail: "" });
-    assert.deepEqual([added.phase, added.problem], ["failed", "added-stopped"]);
-    const atAdd = logic.opAdvance(logic.opBegin("add", "Lab", logic.addSteps("Lab", "ipp://lab.local/ipp/print", "Lab")), { ok: false, problem: "refused", detail: "" });
-    assert.deepEqual([atAdd.phase, atAdd.problem], ["failed", "refused"]);
-    const refused = logic.opAdvance(logic.opBegin("default", "Lab", logic.defaultSteps("Lab")), { ok: false, problem: "refused", detail: "" });
-    assert.deepEqual([refused.phase, refused.problem, refused.index], ["failed", "refused", 0]);
-    assert.deepEqual(plain(logic.opView(refused)), { kind: "default", target: "Lab", phase: "failed", problem: "refused" });
-    for (const key of Object.keys(logic.PROBLEM_TEXT)) assert.notEqual(logic.problemText(key), "", "a sentence for " + key);
-    assert.equal(logic.problemText(""), "");
-    assert.equal(logic.problemText("unheard-of"), logic.PROBLEM_TEXT.failed);
+    // A change's end.
+    const begun = logic.opBegin("add", "Lab");
+    assert.equal(begun.phase, "running");
+    for (const [text, phase, problem] of [["change=done\n", "done", ""], ["change=failed problem=added-stopped call=PrinterSetEnabled detail=x\n", "failed", "added-stopped"], ["", "failed", "failed"]])
+        assert.deepEqual(plain(logic.opEnd(begun, text)), { kind: "add", target: "Lab", phase, problem }, JSON.stringify(text));
 
     // The pane's view leases: each end closes its own lease once.
     let views = logic.viewIdle();
@@ -203,29 +130,29 @@ function suite(logic) {
     assert.deepEqual(plain(logic.viewEnd(ended.state, 2).state.leases), []);
     assert.equal(logic.viewBegin(logic.viewEnd(ended.state, 2).state).id, 3);
 
-    // Driverless addresses.
-    for (const [uri, want] of [
-        ["ipp://lab.local:631/ipp/print", true],
-        ["IPPS://lab.local/ipp/print", true],
-        ["dnssd://Brother%20HL._ipp._tcp.local/?uuid=1", true],
-        ["dnssd://Brother%20HL._ipps._tcp.local/?uuid=1", true],
-        ["dnssd://Brother%20HL._pdl-datastream._tcp.local/", false],
-        ["usb://Brother/HL-L2350DW?serial=E7", false],
-        ["socket://192.0.2.9", false],
-        ["ipp", false]
-    ]) assert.equal(logic.driverless(uri), want, uri);
-
-    // Found devices: CUPS's order, no backend entry, no installed URI.
-    const dictionary = logic.parseGVariant(devices.trim())[1];
-    dictionary["device-class:3"] = "network";
-    dictionary["device-info:3"] = "Internet Printing Protocol (ipp)";
-    dictionary["device-uri:3"] = "ipp";
-    assert.deepEqual(plain(logic.foundDevices(dictionary, [{ uri: "socket://192.0.2.9" }])), [
-        { key: "ipp://lab.local:631/ipp/print", uri: "ipp://lab.local:631/ipp/print", info: "Lab Printer", make: "HP LaserJet", driverless: true },
-        { key: "usb://Brother/HL-L2350DW?serial=E7", uri: "usb://Brother/HL-L2350DW?serial=E7", info: "Brother HL-L2350DW", make: "Brother HL-L2350DW", driverless: false }]);
-    assert.deepEqual(plain(logic.foundDevices({ "device-uri:0": "ipp://a/ipp/print", "device-info:0": "Line\none" }, [])).map(d => d.info), ["Line one"]);
-    const shown = logic.foundShown(logic.foundDevices(dictionary, []), [{ uri: "ipp://lab.local:631/ipp/print" }]);
-    assert.deepEqual(plain(shown.map(d => d.uri)), ["usb://Brother/HL-L2350DW?serial=E7", "socket://192.0.2.9"]);
+    // The search: one entry per printer, plain ipp first, addable by format.
+    const ipp = "ipp://hall.local:631/ipp/print", ipps = "ipps://hall.local:443/ipp/print", pdf = "application/postscript,application/pdf";
+    const entry = (name, uri, uris) => ({ key: name, title: name, uri, uris });
+    for (const [name, code, services, state, want] of [
+        ["nothing announced", 1, [], "found", []],
+        ["a failed search", 2, [], "failed", []],
+        ["a printer found before the search failed", 2, [["Hall", ipp, pdf]], "found", [entry("Hall", ipp, [ipp])]],
+        ["one printer, three announcements", 0, [["Hall", ipps, pdf], ["Hall", ipp, "IMAGE/URF"], ["Hall", "lpd://hall.local:515/", ""]], "found", [entry("Hall", ipp, [ipps, ipp, "lpd://hall.local:515/"])]],
+        ["a printer that needs its maker's driver", 0, [["Old", "lpd://old.local:515/", pdf], ["Older", "ipp://older.local/", "application/postscript"]], "found",
+            [entry("Old", "", ["lpd://old.local:515/"]), entry("Older", "", ["ipp://older.local/"])]],
+        ["a name with line breaks and quotes", 0, [["Lab\n\"x\"", ipp, pdf]], "found", [{ key: "Lab\n\"x\"", title: "Lab \"x\"", uri: ipp, uris: [ipp] }]]
+    ]) assert.deepEqual(plain(logic.foundReading(code, found(services))), { state, printers: want }, name);
+    for (const [name, code, text] of [["a record cut short", 0, "Hall\0" + ipp], ["a refused argument", 3, ""], ["a failed start", -1, ""]])
+        assert.equal(logic.foundReading(code, text).state, "failed", name);
+    // Already added, by address or by the name a dnssd address or CUPS's own
+    // announcement holds; two USB printers differ by port alone.
+    for (const [name, printer, want] of [
+        ["the same host and path over ipps", { uri: "ipps://HALL.local./ipp/print", shared: "no-value" }, true],
+        ["its service name", { uri: "dnssd://Hall%20%C3%A9._ipp._tcp.local/?uuid=1", shared: "no-value" }, true],
+        ["this computer's own shared printer", { uri: "usb://Hall", shared: "Hall é" }, true],
+        ["another port of the host", { uri: "ipp://hall.local:60001/ipp/print", shared: "no-value" }, false],
+        ["another printer", { uri: "usb://Hall", shared: "no-value" }, false]
+    ]) assert.equal(logic.newPrinters([entry("Hall é", ipp, [ipp])], [printer]).length === 0, want, name);
 
     for (const [text, taken, want] of [
         ["Lab Printer", [], "Lab_Printer"],
@@ -255,120 +182,165 @@ function suite(logic) {
         ["printer.local/a\tb", { ok: false, problem: "address" }]
     ]) assert.deepEqual(plain(logic.addressDevice(text)), want, JSON.stringify(text));
 
-    // The Setup step `printing`: To do with Turn on printing while the step
-    // applies, To do naming the one install action while CUPS, an optional
-    // requirement, is missing, and Not available (`available: false`)
-    // wherever the user cannot act, each with its own hint, which the
-    // status judge requires (PluginLogic.statusDeclarationFits).
-    const read = n => ({ state: "read", printers: Array.from({ length: n }, (_, i) => ({ name: "P" + i })) });
-    for (const [name, reading, step, want] of [
-        ["no printer", read(0), "ready", { tone: "ok", text: "No printers" }],
-        ["one printer", read(1), "ready", { tone: "ok", text: "1 printer" }],
-        ["two printers", read(2), "ready", { tone: "ok", text: "2 printers" }]
-    ]) assert.deepEqual(plain(logic.printingView(reading, false, step)), want, name);
-    const shape = value => ({
-        available: value.available !== false,
-        tone: value.tone,
-        action: value.action === undefined ? "none" : value.action === true ? "declared" : value.action === pluginLogic.STATUS_TOOLS_ACTION ? "tools" : "other",
-        link: (/\]\((page:[^)]*)\)/.exec(value.hint ?? "") ?? [null, null])[1]
-    });
-    const todo = (tone, action, link) => ({ available: true, tone, action, link });
-    const unavailable = (tone, link) => ({ available: false, tone, action: "none", link: link ?? null });
-    const down = { state: "down" };
-    const failed = { state: "failed", reason: "line" };
-    for (const [name, reading, missing, step, want] of [
-        ["unread", { state: "unread" }, false, "", todo("info", "none", null)],
-        ["read", read(1), false, "ready", todo("ok", "none", null)],
-        ["not installed names the install", { state: "unread" }, true, "needed", todo("warning", "tools", null)],
-        ["not installed, printing off", down, true, "denied", todo("warning", "tools", null)],
-        ["off, step needed", down, false, "needed", todo("warning", "declared", null)],
-        ["off, on NixOS", down, false, "nixos", todo("warning", "declared", null)],
-        ["off, step denied", down, false, "denied", unavailable("warning")],
-        ["off, step unknown", down, false, "unknown", unavailable("warning")],
-        ["off, step absent", down, false, "absent", unavailable("warning")],
-        ["off, step ready", down, false, "ready", unavailable("warning")],
-        ["failed", failed, false, "needed", unavailable("danger")]
+    // The Setup step against Settings' own judge: every state of the core's
+    // step, with no pane open and nothing read.
+    const unread = { state: "unread" }, down = { state: "down" }, read = n => ({ state: "read", printers: Array(n).fill({}) }), failed = { state: "failed", running: true, reason: "row" };
+    const cupsMissing = pluginLogic.requirementRows(judged.manifest, logic.CUPS_COMMANDS, {});
+    for (const [name, reading, missing, step, shown, button, needed] of [
+        ["not installed", unread, true, "absent", "todo", "tools", true],
+        ["the first check still open", unread, false, "", "checking", null, false],
+        ["on, with no pane open", unread, false, "ready", "done", null, false],
+        ["off", unread, false, "needed", "todo", "status", true],
+        ["off on NixOS", unread, false, "nixos", "todo", "status", true],
+        ["turned off by an administrator", unread, false, "denied", "unavailable", null, false],
+        ["no service", unread, false, "absent", "unavailable", null, false],
+        ["a check that failed", unread, false, "unknown", "unavailable", null, false],
+        ["a read that finds it off", down, false, "needed", "todo", "status", true],
+        ["no printer is no fault", read(0), false, "ready", "done", null, false],
+        ["an answer beats an older step", read(2), false, "needed", "done", null, false],
+        ["a list VGS could not read is no setup step", failed, false, "ready", "done", null, false],
+        ["a list VGS could not read proves the service runs", failed, false, "needed", "done", null, false]
     ]) {
         const value = plain(logic.printingView(reading, missing, step));
-        assert.deepEqual(shape(value), want, name);
-        if (value.available === false) assert.ok(typeof value.hint === "string" && value.hint !== "", name + " says why");
+        const written = pluginLogic.statusWrite(judged.manifest, {}, "printing", value);
+        assert.equal(written.ok, true, name + ": the status judge admits the value " + JSON.stringify(written));
+        const entryRow = pluginLogic.statusRows(judged.manifest, { printing: value }).find(row => row.key === "printing");
+        const requirements = missing ? cupsMissing : [];
+        const drawn = steps.stepButton(entryRow, requirements);
+        assert.deepEqual([setup.stepReading(entryRow, running, requirements), setup.setupNeeds([entryRow], requirements, running), drawn === null ? null : drawn.kind],
+            [shown, needed, button], name);
     }
-    assert.throws(() => logic.printingView({ state: "other" }, false, ""), /reading state "other"/);
-    // Without CUPS the shipped manifest's step reads To do, its own row
-    // offers Review, the one install action, and the plugin shows Setup
-    // needed, while the CUPS commands are missing.
-    const notInstalled = plain(logic.printingView({ state: "unread" }, true, "needed"));
-    assert.equal(pluginLogic.statusWrite(judged.manifest, {}, "printing", notInstalled).ok, true, "not installed: the status judge admits the value");
-    const printingRow = pluginLogic.statusRows(judged.manifest, { printing: notInstalled }).find(entry => entry.key === "printing");
-    const cupsMissing = pluginLogic.requirementRows(judged.manifest, logic.CUPS_COMMANDS, {});
-    assert.deepEqual(plain([setup.stepReading(printingRow, running, cupsMissing), (steps.stepButton(printingRow, cupsMissing) || {}).kind, setup.setupNeeds([printingRow], cupsMissing, running)]),
-        ["todo", "tools", true], "not installed: To do with Review on the step's row, and Setup needed");
-    // Before the core's first probe the step has no reading (""): printing
-    // that is off publishes nothing, so Setup reads Checking, never the
-    // failed check's Not available.
-    assert.equal(logic.printingView(down, false, ""), null, "off with no step reading publishes nothing");
 
-    const rows = logic.printerRows(logic.withDefault(logic.lpstatReading(0, busy), "Lab").printers);
-    assert.deepEqual(plain(rows.map(r => [r.key, r.secondary, r.iconName, r.badge])), [
-        ["Lab", "Stopped", "printer-x", "Default"],
-        ["Office", "Printing · 2 jobs", "printer", ""],
-        ["Office-2", "Stopped: Paper jam · 1 job", "printer-x", ""],
-        ["Spare", "Holding new jobs", "printer", ""]]);
-    assert.deepEqual(plain(rows.map(r => r.secondaryTone)), ["danger", "", "danger", ""]);
-    for (const [cups, want] of [["missing", false], ["read", true], ["down", true], ["failed", true], ["unread", true]])
-        assert.equal(logic.settingsOffered(cups), want, "Print Settings offered while " + cups);
-    assert.equal(logic.printerAction(rows[0]), null);
-    assert.deepEqual(plain(logic.printerAction(rows[1])), { text: "Set as default" });
-    assert.deepEqual(plain(logic.printerMenu(rows[0]).map(e => e.key)), ["remove"]);
-    assert.deepEqual(plain(logic.printerMenu(rows[1]).map(e => e.key)), ["default", "remove"]);
-    const foundRows = logic.foundRows(logic.foundDevices(dictionary, []));
-    assert.deepEqual(plain(foundRows.map(r => logic.foundAction(r).text)), ["Add", "Print Settings", "Print Settings"]);
+    // The rows and the words.
+    const printers = logic.listReading(0, busy).printers;
+    const rows = logic.printerRows(printers, ["ipp://[2001:db8::7]:631/ipp/print"]);
+    assert.deepEqual(plain(rows.map(r => [r.key, r.secondary, r.secondaryTone, r.badge, r.opens])), [
+        ["Hall", "Offline", "", "", true], ["Lab", "Stopped: Paper jam", "danger", "", true], ["Office", "Printing · 2 jobs", "", "Default", true]]);
+    assert.deepEqual(plain(rows.map(row => logic.printerMenu(row).map(item => item.key))), [["default", "remove"], ["resume", "default", "remove"], ["remove"]]);
+    const state = change => { const s = logic.printerState(Object.assign({}, hall, change), []); return [s.text, s.resume]; };
+    for (const [name, change, want] of [
+        ["ready", {}, ["Ready", false]],
+        ["paused by a person", { state: "stopped", message: "Paused" }, ["Paused", true]],
+        ["enabled but refusing jobs", { accepting: false, message: "Rejecting Jobs" }, ["Paused", true]],
+        ["offline by CUPS's own report", { reasons: ["offline-report"] }, ["Offline", false]],
+        ["holding new jobs", { reasons: ["hold-new-jobs"] }, ["Holding new jobs", false]]
+    ]) assert.deepEqual(plain(state(change)), want, name);
+    assert.deepEqual(plain(printers[2].jobs.map(job => [logic.jobTitle(job), logic.jobDetail(job)])), [["Report, final", "ana · 2.0 MB"], ["Another person's job", "12 KB · On hold"]]);
+    for (const key of Object.keys(logic.PROBLEM_TEXT)) assert.notEqual(logic.problemText(key), "", "a sentence for " + key);
+    assert.equal(logic.problemText(""), "");
+    assert.equal(logic.problemText("unheard-of"), logic.PROBLEM_TEXT.failed);
+}
+
+// The program that makes a change, against a bus in SCRATCH that answers
+// call N with ANSWERS[N]: "" for done, text for CUPS's refusal, "!NAME" for
+// a D-Bus error. It gives the calls, whether a second connection came, and
+// what the program printed.
+const BUS = `
+import json, socket, sys, time
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import dbus_wire as wire
+server = socket.socket(socket.AF_UNIX)
+server.bind(sys.argv[2])
+server.listen()
+print("listening", flush=True)
+sock, _ = server.accept()
+until, answers, calls = time.monotonic() + 20, json.loads(sys.argv[3]), []
+wire.read_exact(sock, 1, until)
+wire.read_auth_line(sock, until)
+wire.send(sock, b"OK 0\\r\\n", until)
+wire.read_auth_line(sock, until)
+while True:
+    try:
+        _, _, serial, fields, body = wire.read_message(sock, until)
+    except OSError:
+        break
+    if fields[wire.MEMBER] == "Hello":
+        wire.send(sock, wire.method_return(1, serial, ":1.1", "s", wire.pack_string(":1.1")), until)
+        continue
+    calls.append([fields[wire.MEMBER], fields[wire.SIGNATURE], body.hex()])
+    answer = answers.pop(0)
+    wire.send(sock, wire.error(9, serial, ":1.1", answer[1:], "text") if answer.startswith("!") else wire.method_return(9, serial, ":1.1", "s", wire.pack_string(answer)), until)
+sys.stdin.read()
+server.setblocking(False)
+try:
+    server.accept()
+    more = True
+except BlockingIOError:
+    more = False
+print(json.dumps({"calls": calls, "more": more}))
+`;
+const text = value => Buffer.concat([Buffer.from(Uint32Array.of(Buffer.byteLength(value)).buffer), Buffer.from(value + "\0")]);
+const aligned = parts => parts.reduce((all, part) => Buffer.concat([all, Buffer.alloc((4 - all.length % 4) % 4), part]), Buffer.alloc(0)).toString("hex");
+const word = value => Buffer.from(Uint32Array.of(value).buffer);
+
+async function changes(scratch) {
+    const program = path.join(plugin, "bin/printers-change");
+    const helper = "!org.opensuse.CupsPkHelper.Mechanism.NotPrivileged";
+    const addCalls = [["PrinterAdd", "sssss", aligned(["Lab", "ipp://lab.local/", "everywhere", "Lab é", ""].map(text))],
+        ["PrinterSetEnabled", "sb", aligned([text("Lab"), word(1)])], ["PrinterSetAcceptJobs", "sbs", aligned([text("Lab"), word(1), text("")])]];
+    let n = 0;
+    for (const [name, args, answers, calls, printed] of [
+        ["add makes its three calls", ["add", "Lab", "ipp://lab.local/", "Lab é"], ["", "", ""], addCalls, /^change=done\n$/],
+        ["a refused prompt ends the change", ["add", "Lab", "ipp://lab.local/", "Lab é"], [helper], addCalls.slice(0, 1), /^change=failed problem=refused call=PrinterAdd /],
+        ["a printer added and left paused", ["add", "Lab", "ipp://lab.local/", "Lab é"], ["", helper], addCalls.slice(0, 2), /^change=failed problem=added-stopped call=PrinterSetEnabled /],
+        ["CUPS's refusal", ["default", "Lab"], ["The printer or class\ndoes not exist."], [["PrinterSetDefault", "s", aligned([text("Lab")])]], /^change=failed problem=cups call=PrinterSetDefault detail=The printer or class does not exist\.\n$/],
+        ["no helper", ["remove", "Lab"], ["!org.freedesktop.DBus.Error.ServiceUnknown"], [["PrinterDelete", "s", aligned([text("Lab")])]], /^change=failed problem=helper-missing /],
+        ["no answer from the helper", ["resume", "Lab"], ["!org.freedesktop.DBus.Error.NoReply"], addCalls.slice(1, 2), /^change=failed problem=timeout /],
+        ["another failure", ["cancel", "7"], ["!org.freedesktop.DBus.Error.AccessDenied"], [["JobCancelPurge", "ib", aligned([word(7), word(0)])]], /^change=failed problem=failed /],
+        // An array is its length in bytes, then its strings.
+        ["a setting goes as an array of one", ["option", "Lab", "sides", "one-sided"], [""], [["PrinterAddOptionDefault", "ssas", aligned([text("Lab"), text("sides"), word(14), text("one-sided")])]], /^change=done\n$/]
+    ]) {
+        // Relative to SCRATCH: a socket's path holds 107 bytes at most.
+        const socket = "bus-" + n++;
+        const bus = spawn("python3", ["-c", BUS, path.join(repo, "bin/lib"), socket, JSON.stringify(answers)], { cwd: scratch, stdio: ["pipe", "pipe", "inherit"] });
+        let said = "";
+        const closed = new Promise(resolve => bus.on("close", resolve));
+        await new Promise(resolve => bus.stdout.on("data", data => { said += data; resolve(); }));
+        const run = spawnSync(program, ["--tree", repo, ...args], { env: { PATH: process.env.PATH, LC_ALL: "C", DBUS_SYSTEM_BUS_ADDRESS: "unix:path=" + socket }, cwd: scratch, encoding: "utf8", timeout: 30000 });
+        bus.stdin.end();
+        await closed;
+        const seen = JSON.parse(said.split("\n")[1]);
+        assert.match(run.stdout, printed, name + ": " + run.stderr);
+        assert.deepEqual(seen.calls, calls, name + ": the calls");
+        assert.equal(seen.more, false, name + ": one connection, so polkit asks once");
+    }
+    const none = spawnSync(program, ["--tree", repo, "remove", "Lab"], { env: { PATH: process.env.PATH, DBUS_SYSTEM_BUS_ADDRESS: "unix:path=none" }, cwd: scratch, encoding: "utf8" });
+    assert.match(none.stdout, /^change=failed problem=failed call=connect /, "no bus");
+}
+
+// The plugin opens no printer program: it can start none, and names none.
+assert.equal(judged.manifest.capabilities.includes("run"), false, "the plugin holds no capability that starts a program");
+for (const name of fs.readdirSync(plugin, { recursive: true })) {
+    const at = path.join(plugin, name);
+    if (fs.statSync(at).isFile()) assert.equal(fs.readFileSync(at, "utf8").includes("system-config-printer"), false, name + " names a separate printer program");
 }
 
 suite(load(file));
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "printers-logic-"));
-try {
+changes(scratch).then(() => {
     const source = fs.readFileSync(file, "utf8");
-    for (const [name, needle, replacement, check = suite, message] of [
-        ["duplicate URIs keep the first payload", "if (Object.prototype.hasOwnProperty.call(seen, uri)) continue;", "if (false && Object.prototype.hasOwnProperty.call(seen, uri)) continue;", verifyFoundIdentity, "first URI payload"],
-        ["CUPS index chooses the first URI payload", "order.sort(function (a, b) { return a - b; });", "order.sort(function (a, b) { return b - a; });", verifyFoundIdentity, "first URI payload"],
-        ["the scheduler line is not read", 'if (lines[0] === "scheduler is not running") return { state: "down" };', ""],
-        ["a job counts for no printer", "jobs[m[1]] = (jobs[m[1]] || 0) + 1;", ""],
-        ["lpstat's own no-message line is a message", 'if (last.message === "" && m[1].trim() !== "reason unknown")', 'if (last.message === "")'],
-        ["a printer holding new jobs fails the reading", "is idle|is holding new jobs|", "is idle|"],
-        ["an instance line adds a printer", 'instance = m[1].indexOf("/") !== -1;', "instance = false;"],
-        ["the default's line is not read", "return { ok: true, name: m === null ? \"\" : m[1] };", "return { ok: true, name: \"\" };"],
-        ["the default marks no printer", "isDefault: p.name === name,", "isDefault: false,"],
-        ["a refusal past PrinterAdd says nothing changed", 'next.problem = op.kind === "add" && op.index > 0 ? "added-stopped" : reply.problem;', "next.problem = reply.problem;"],
-        ["a found device a printer uses is shown", "return devices.filter(function (d) { return !printers.some(function (p) { return p.uri === d.uri; }); });", "return devices;"],
-        ["printing that is not installed reads as such", "    if (cupsMissing) return", "    if (false) return"],
-        ["printing an administrator turned off reads To do", 'text: "Turned off", available: false,', 'text: "Turned off",'],
-        ["a step that is not available gives no reason", 'available: false,\n        hint: "VGS could not read your printers. Turn Printers off and on to try again." };', "available: false };"],
-        ["a refused prompt reads as a plain failure", '{ kind: "refused", pattern:', '{ kind: "failed", pattern:'],
-        ["a string argument goes unquoted", "function quoted(s) { return \"'\" +", "function quoted(s) { return \"\" + String(s); return \"'\" +"],
-        ["a new queue is left stopped", '        helperArgv("PrinterSetEnabled", [quoted(name), "true"]),\n', ""],
-        ["the change runs on past a failure", "        next.index = op.index;\n        next.phase = \"failed\";", "        next.index = op.index;\n        next.phase = \"running\";"],
-        ["a DNS-SD printer of any type is driverless", "return /\\._ipps?\\._tcp(\\.|$)/.test(host);", "return true;"],
-        ["an installed printer is found again", "installed.indexOf(uri) !== -1", "false"],
-        ["a taken name is taken again", "lower.indexOf(name.toLowerCase()) !== -1", "false"],
+    for (const [name, needle, replacement] of [
+        ["no printer reads as a failure", "    if (tables.length !== LIST_TABLES.length) return", "    if (tables.length !== LIST_TABLES.length || tables[0].length === 0) return"],
+        ["a comma in quotes parts a value", "else if (quoted || (c !== \",\" && c !== \"\\n\")) cell += c;", "else if (c !== \",\" && c !== \"\\n\") cell += c;"],
+        ["a repeated name keeps its last value", "if (m !== null && found[m[1]] === undefined)", "if (m !== null)"],
+        ["an answer ipptool failed is dropped", "if (code !== 0 && !/^ +status-code = successful-ok\\b/m.test(stdout)) return null;", "if (code !== 0) return null;"],
+        ["an ipps address wins over ipp", "(entry.uri === \"\" || /^ipp:/.test(uri))", "(entry.uri === \"\" || /^ipps:/.test(uri))"],
+        ["a printer that needs a driver is offered", "return formats.indexOf(f) !== -1;", "return true;"],
+        ["an added printer is offered again", "return endpoint(uri) === endpoint(p.uri);", "return false;"],
+        ["an empty search reads as a failed one", "state: code === 2 && printers.length === 0", "state: code !== 0 && printers.length === 0"],
+        ["the first check raises Setup needed", "case \"\": return { tone: \"info\", text: \"Checking printing\", pending: true };", "case \"\": return { tone: \"info\", text: \"Checking printing\" };"],
+        ["a failed list raises Setup needed", "if (reading.running === true) return", "if (false) return"],
+        ["a printer that refuses jobs reads Ready", "p.state === \"stopped\" || !p.accepting", "p.state === \"stopped\""],
+        ["a printer that does not answer reads Ready", "unreached.indexOf(p.uri) !== -1 || ", ""],
         ["another scheme passes the field", 'if (scheme !== "ipp" && scheme !== "ipps") return { ok: false, problem: "scheme" };', ""],
-        ["an address keeps no default path", 'if (path === "" || path === "/") path = DEFAULT_PATH;', ""],
-        ["Turn on printing offered while the step is ready", 'if (step === "needed" || step === "nixos") return', "if (true) return"],
-        ["a step with no reading reads as a failed check", '        if (step === "") return null;\n', ""],
-        ["a view's end closes another lease", "leases.splice(at, 1);", "leases.splice(0, 1);"],
-        ["a view's end of an unknown lease closes one", "if (at === -1) return { state: state, known: false };", "if (at === -1) at = 0;"],
-        ["a stopped printer's state draws in the plain tone", 'secondaryTone: p.state === "stopped" ? "danger" : "",', 'secondaryTone: "",'],
-        ["Print Settings offered without CUPS", 'function settingsOffered(cups) { return cups !== "missing"; }', "function settingsOffered(cups) { return true; }"],
-        ["the default printer loses its badge", 'badge: p.isDefault ? "Default" : "",', 'badge: "",']
+        ["a view's end closes another lease", "leases.splice(at, 1);", "leases.splice(0, 1);"]
     ]) {
         assert.equal(source.split(needle).length - 1, 1, name + " mutation must match once");
         const mutant = path.join(scratch, "PrintersLogic.js");
-        const changed = source.replace(needle, replacement);
-        assert.notEqual(changed, source, "control changes the source: " + name);
-        fs.writeFileSync(mutant, changed);
-        assert.throws(() => check(load(mutant)), error => error instanceof assert.AssertionError
-            && (message === undefined || error.message.includes(message)), "control: " + name);
+        fs.writeFileSync(mutant, source.replace(needle, () => replacement));
+        assert.throws(() => suite(load(mutant)), assert.AssertionError, "control: " + name);
         console.log("printers-logic: control=" + name + " red");
     }
-} finally { fs.rmSync(scratch, { recursive: true, force: true }); }
-console.log("printers-logic: passed");
+    console.log("printers-logic: passed");
+}).finally(() => fs.rmSync(scratch, { recursive: true, force: true }));

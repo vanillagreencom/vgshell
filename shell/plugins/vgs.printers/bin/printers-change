@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""printers-change: one change to this computer's printers, through the CUPS
+D-Bus helper, cups-pk-helper.
+
+Usage: printers-change --tree TREE add NAME URI INFO   a driverless printer
+                                   default NAME
+                                   remove NAME
+                                   resume NAME
+                                   option NAME OPTION VALUE   its default for OPTION
+                                   cancel JOB
+
+TREE holds bin/lib/dbus_wire.py. The helper asks polkit, and polkit keeps a
+permission for the process that asked, so every call of a change runs from
+this one process on one connection and the person is asked once. The first
+call that fails ends the change. It prints one line:
+
+  change=done
+  change=failed problem=KIND call=METHOD detail=TEXT
+
+KIND is refused (polkit gave no permission), helper-missing, timeout, cups
+(CUPS refused; TEXT is its message), added-stopped (the printer was added
+and a later call failed) or failed. Exit 0 with either line, 1 for an
+argument it does not know.
+"""
+import os
+import sys
+import time
+
+if len(sys.argv) < 4 or sys.argv[1] != "--tree":
+    sys.exit("printers-change: refused: usage=--tree TREE VERB ARG...")
+sys.path.insert(0, os.path.join(sys.argv[2], "bin", "lib"))
+sys.dont_write_bytecode = True
+import dbus_wire as wire  # noqa: E402
+
+HELPER = "org.opensuse.CupsPkHelper.Mechanism"
+# polkit holds a call while the person reads the prompt.
+CALL_TIMEOUT_S = 120
+# The bus's and the helper's error names; any other is `failed`.
+PROBLEMS = {HELPER + ".NotPrivileged": "refused",
+            "org.freedesktop.DBus.Error.ServiceUnknown": "helper-missing",
+            "org.freedesktop.DBus.Error.NameHasNoOwner": "helper-missing",
+            "org.freedesktop.DBus.Error.NoReply": "timeout",
+            "org.freedesktop.DBus.Error.TimedOut": "timeout"}
+
+
+def resume(name):
+    return [("PrinterSetEnabled", "sb", "sb", [name, True]),
+            ("PrinterSetAcceptJobs", "sbs", "sbs", [name, True, ""])]
+
+
+# Each verb's calls: method, D-Bus signature, the codes pack_body packs it
+# with, values. An int32 job id is the same bytes as a uint32, and an array
+# of one string is its length in bytes, then the string. CUPS makes a queue
+# stopped and refusing jobs, so add resumes it; `everywhere` is lpadmin's
+# driverless model.
+CHANGES = {
+    "add": lambda name, uri, info: [("PrinterAdd", "sssss", "sssss", [name, uri, "everywhere", info, ""])] + resume(name),
+    "default": lambda name: [("PrinterSetDefault", "s", "s", [name])],
+    "remove": lambda name: [("PrinterDelete", "s", "s", [name])],
+    "resume": resume,
+    "option": lambda name, option, value: [("PrinterAddOptionDefault", "ssas", "ssus", [name, option, len(value.encode()) + 5, value])],
+    "cancel": lambda job: [("JobCancelPurge", "ib", "ub", [int(job), False])],
+}
+
+
+def run(calls):
+    """None, or the failure as (problem, method, detail)."""
+    method = "connect"
+    try:
+        with wire.connect("system", time.monotonic() + 10) as sock:
+            for serial, (method, signature, codes, values) in enumerate(calls, 2):
+                body = wire.call(sock, serial, method, time.monotonic() + CALL_TIMEOUT_S, signature,
+                                 wire.pack_body(codes, values), HELPER, "/", HELPER)
+                reply = wire.parse_strings(body, 1)[0]
+                if reply:
+                    return "cups", method, reply
+    except TimeoutError:
+        return "timeout", method, "no-answer"
+    except OSError as error:
+        return PROBLEMS.get(str(error).removeprefix("method error "), "failed"), method, str(error)
+    return None
+
+
+verb, args = sys.argv[3], sys.argv[4:]
+try:
+    planned = CHANGES[verb](*args)
+except (KeyError, TypeError, ValueError):
+    sys.exit("printers-change: refused: verb=" + verb + " args=" + str(len(args)))
+failure = run(planned)
+if failure is None:
+    print("change=done")
+else:
+    problem, failed_at, detail = failure
+    if verb == "add" and failed_at not in ("connect", "PrinterAdd"):
+        problem = "added-stopped"
+    print("change=failed problem=" + problem + " call=" + failed_at + " detail=" + " ".join(detail.split()))

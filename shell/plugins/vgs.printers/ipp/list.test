@@ -1,0 +1,60 @@
+# The printers, the default one and the waiting jobs, one table each in
+# this order: a header row, then one row per printer or job. CUPS answers
+# not-found for no printer and for no default.
+#
+#   ipptool -c ipp://%2Frun%2Fcups%2Fcups.sock/ list.test
+{
+	NAME "List the printers"
+	OPERATION CUPS-Get-Printers
+
+	GROUP operation-attributes-tag
+	ATTR charset attributes-charset utf-8
+	ATTR language attributes-natural-language en
+	ATTR name requesting-user-name $user
+	ATTR keyword requested-attributes printer-name,printer-info,printer-state,printer-state-reasons,printer-state-message,printer-is-accepting-jobs,printer-uri-supported,printer-dns-sd-name,device-uri
+
+	STATUS successful-ok
+	STATUS client-error-not-found
+	DISPLAY printer-name
+	DISPLAY printer-info
+	DISPLAY printer-state
+	DISPLAY printer-state-reasons
+	DISPLAY printer-state-message
+	DISPLAY printer-is-accepting-jobs
+	DISPLAY printer-uri-supported
+	DISPLAY printer-dns-sd-name
+	DISPLAY device-uri
+}
+{
+	NAME "Get the default printer"
+	OPERATION CUPS-Get-Default
+
+	GROUP operation-attributes-tag
+	ATTR charset attributes-charset utf-8
+	ATTR language attributes-natural-language en
+	ATTR name requesting-user-name $user
+	ATTR keyword requested-attributes printer-name
+
+	STATUS successful-ok
+	STATUS client-error-not-found
+	DISPLAY printer-name
+}
+{
+	NAME "List the waiting jobs"
+	OPERATION Get-Jobs
+
+	GROUP operation-attributes-tag
+	ATTR charset attributes-charset utf-8
+	ATTR language attributes-natural-language en
+	ATTR uri printer-uri $uri
+	ATTR name requesting-user-name $user
+	ATTR keyword requested-attributes job-id,job-name,job-originating-user-name,job-printer-uri,job-state,job-k-octets
+
+	STATUS successful-ok
+	DISPLAY job-id
+	DISPLAY job-name
+	DISPLAY job-originating-user-name
+	DISPLAY job-printer-uri
+	DISPLAY job-state
+	DISPLAY job-k-octets
+}
