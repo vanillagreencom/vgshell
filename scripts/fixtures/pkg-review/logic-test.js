@@ -112,7 +112,7 @@ function verify(logic) {
   // Claude runs in print mode, -p, which asks no workspace trust question.
   const claudeWords=["claude","-p","--model","opus","--effort","medium","--tools","Read,Glob,Grep,Write","--strict-mcp-config","--permission-mode","dontAsk","--no-chrome"];
   same(logic.reviewPlan({agent:"claude"},["claude"]).command,claudeWords,"claude command line");
-  const codexWords=["codex","exec","-m","gpt-6.1-sol","--effort","medium","-c","approval_policy=never","--sandbox","read-only","--skip-git-repo-check","--ephemeral","--output-last-message=verdict"];
+  const codexWords=["codex","exec","-m","gpt-6.1-sol","--effort","medium","-c","approval_policy=never","--sandbox","read-only","--ignore-rules","--disable","hooks","--disable","plugins","-c","notify=[]","--skip-git-repo-check","--ephemeral","--output-last-message=verdict"];
   same(logic.reviewPlan({agent:"codex"},["codex"]).command,codexWords);
   // [settings, found, the launch of the review whose evidence folder is
   // /run/work/review-a/evidence beside the agent home /run/work/agent]:

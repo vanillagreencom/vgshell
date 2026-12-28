@@ -24,6 +24,7 @@ Process arguments, IPC, status and configuration expose values beyond the operat
 - Check both clipboard secret marks before reading data. Refuse a missing `CLIPBOARD_STATE`. `scripts/test-clipboard.py` checks these conditions.
 - Never include copied data in logs or IPC refusals; report length alone. Review holds this rule; no check reads those outputs for copied data.
 - Mask credentials in package failure output through `PackageReview.failureLines`, and never echo prompt passwords in the producing step. `scripts/fixtures/pkg-review/failure-test.js` checks recognized forms. Arbitrary passwords have no general masking pattern; review holds that limit.
+- Run a command that can show a secret, such as an agent's sign-in, through `vgs_tui_unrecorded` in `bin/lib/tui.sh`. A package step and an update record their terminal, and a sign-in shows the code a user pastes. Never remove the code afterwards: a killed run leaves its raw transcript behind. When the recorder cannot be reached, the command does not start. `scripts/test-tui.sh` checks the log and the transcript, a killed run included, and `scripts/fixtures/pkg-review/runtime-test.js` the review's sign-in.
 - Never log Bluetooth codes, passkeys, PINs or answers. Mask digit runs in unknown prompts. `scripts/test-bluetooth-agent.js` checks this boundary.
 - Never run real PAM, polkit, sudo or keyring actions in tests. The sole exception is the stored key read by the [Jarvis self-test](validation.md#jarvis-self-test). `scripts/smoke/rows/auth-sentinel.sh` checks isolation.
 

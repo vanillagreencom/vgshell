@@ -75,12 +75,17 @@ case "$kind" in
   messages) # HEADING LINES
     vgs_tui_step "$1" >&2
     vgs_tui_warn "$2" >&2 ;;
-  agent-failed) # WHY NO_AGENT [OFFER...]
+  agent-failed) # WHY NO_AGENT SIGN_IN_NOTE SELECTED [OFFER...]
     vgs_tui_step 'Review result' >&2
     vgs_tui_warn "$1" >&2
     [[ -z $2 ]] || vgs_tui_warn "$2" >&2
-    shift 2
-    vgs_pkg_review_choose 'Review AUR packages' --selected "${1:-Skip AUR packages}" -- "$@" 'Install without review' 'Skip AUR packages' ;;
+    [[ -z $3 ]] || vgs_tui_text "$3" >&2
+    selected="$4"
+    shift 4
+    vgs_pkg_review_choose 'Review AUR packages' --selected "$selected" -- "$@" 'Install without review' 'Skip AUR packages' ;;
+  # A sign-in can show a code the user pastes, so no log may keep it.
+  unrecorded) # COMMAND...
+    vgs_tui_unrecorded "$@" ;;
   # A job of its own, in the terminal's foreground, so a Ctrl-C ends the
   # sign-in alone: paru shares this script's group and ends the AUR step on
   # one (src/exec.rs command_status, v2.2.0). It ends with this script.

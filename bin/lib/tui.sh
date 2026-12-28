@@ -68,6 +68,11 @@
 #                                    run COMMAND, which keeps the terminal, so INT, HUP
 #                                    and TERM sent to this shell alone reach it;
 #                                    vgs_tui_forwarded_status is its status
+#   vgs_tui_unrecorded COMMAND [ARG...]
+#                                    run COMMAND, which can show a secret, on the
+#                                    window's own terminal while script(1) stands
+#                                    still, so no log or transcript gets a byte of
+#                                    it; with no recorder, here; COMMAND's status
 #   vgs_tui_logged FILE COMMAND [ARG...]
 #                                    run COMMAND with its stderr added to FILE, so its
 #                                    keyed causes reach the log and not the screen;
@@ -640,7 +645,7 @@ _vgs_tui_log_clean() {
 # output from it. -f flushes each write to both logs. The file is removed
 # when this process exits, which a hangup or TERM makes it do; these
 # traps replace the caller's.
-_vgs_tui_transcript=""
+_vgs_tui_transcript="" _vgs_tui_cooked=""
 vgs_tui_log() { # [--build-progress FULL_LOG] FILE [ARG...]
   [[ ${VGS_TUI_LOGGED:-} == 1 ]] && return 0
   local _vgs_tui_build_log=""
@@ -741,21 +746,107 @@ vgs_tui_transcript() { # [ARG...]
 # lib/pty-session.c ul_pty_proxy_master, term-utils/script.c main), so its
 # own status no longer says how the command ended. The three signals are at
 # their default handling afterwards; a caller that traps one sets it again.
+# USR1 is vgs_tui_unrecorded's request, served between waits; a signal that
+# comes meanwhile reaches the request's command too.
 vgs_tui_forwarded() { # COMMAND [ARG...]
-  local _vgs_tui_child="" _vgs_tui_pending="" _vgs_tui_last="" _vgs_tui_signal
+  local _vgs_tui_child="" _vgs_tui_beside="" _vgs_tui_asked="" _vgs_tui_pending="" _vgs_tui_last="" _vgs_tui_signal
   for _vgs_tui_signal in INT HUP TERM; do
     # shellcheck disable=SC2064 # each trap names its own signal now
-    trap "_vgs_tui_pending=1 _vgs_tui_last=$_vgs_tui_signal; [[ -z \$_vgs_tui_child ]] || kill -s $_vgs_tui_signal \"\$_vgs_tui_child\" 2>/dev/null || :" "$_vgs_tui_signal"
+    trap "_vgs_tui_pending=1 _vgs_tui_last=$_vgs_tui_signal; [[ -z \$_vgs_tui_beside ]] || kill -s $_vgs_tui_signal \"\$_vgs_tui_beside\" 2>/dev/null || :; [[ -z \$_vgs_tui_child ]] || kill -s $_vgs_tui_signal \"\$_vgs_tui_child\" 2>/dev/null || :" "$_vgs_tui_signal"
   done
+  trap '_vgs_tui_pending=1 _vgs_tui_asked=1' USR1
   ( trap - INT QUIT; exec "$@" ) <&0 &
   _vgs_tui_child=$!
   while :; do
     _vgs_tui_pending="" vgs_tui_forwarded_status=0
     wait "$_vgs_tui_child" || vgs_tui_forwarded_status=$?
+    if [[ -n $_vgs_tui_asked ]]; then
+      _vgs_tui_asked=""
+      _vgs_tui_serve
+      continue
+    fi
     [[ -n $_vgs_tui_pending ]] || break
   done
-  trap - INT HUP TERM
+  trap - INT HUP TERM USR1
   [[ -z $_vgs_tui_last ]] || vgs_tui_forwarded_status=$((128 + $(kill -l "$_vgs_tui_last")))
+}
+
+# script(1) records every byte its terminal gets, and has no pause. So a
+# command that can show a secret, such as a sign-in that echoes a pasted
+# code, runs under the process that started script(1), on the terminal
+# script(1) itself was given. VGS_TUI_RECORDER is that process and the file
+# its request goes in, `PID FILE`. The process number is used only while it
+# names an ancestor, which is alive and so is no other process.
+_vgs_tui_recorder_pid="" _vgs_tui_recorder_file=""
+_vgs_tui_recorder() {
+  local at=$$ line
+  read -r _vgs_tui_recorder_pid _vgs_tui_recorder_file <<<"${VGS_TUI_RECORDER:-}"
+  [[ $_vgs_tui_recorder_pid =~ ^$_vgs_tui_digits$ && -n $_vgs_tui_recorder_file ]] || return 1
+  while (( at > 1 )); do
+    # proc_pid_stat(5): the parent is the second field after the name.
+    { IFS= read -r line <"/proc/$at/stat"; } 2>/dev/null || return 1
+    read -r _ at _ <<<"${line##*) }"
+    (( at != _vgs_tui_recorder_pid )) || return 0
+  done
+  return 1
+}
+
+# Under a recorder, COMMAND starts in the environment and directory of the
+# process that started it. When this cannot reach that process it runs
+# nothing, since the output would be recorded. The answer comes through a
+# FIFO this shell holds open both ways, so neither side waits for the other
+# to open it.
+vgs_tui_unrecorded() { # COMMAND [ARG...]
+  local status=1 fd
+  if [[ -z ${VGS_TUI_RECORDER:-}${VGS_TUI_TRANSCRIPT:-} ]]; then "$@" || return; return 0; fi
+  _vgs_tui_recorder || _vgs_tui_refuse 1 "unrecorded=recorder-unreachable" "VGS cannot keep this step out of its log, so the step did not start." || return
+  # The terminal answers once it has drawn what came before, so none of it
+  # is held back while script(1) stands still.
+  [[ -z ${VGS_TUI_MARK:-} ]] || _vgs_tui_cursor >/dev/null || :
+  ( umask 077
+    rm -f -- "${_vgs_tui_recorder_file:?}.status"
+    mkfifo -- "$_vgs_tui_recorder_file.status" && printf '%s\0' "$@" >"$_vgs_tui_recorder_file" ) ||
+    _vgs_tui_refuse 1 "unrecorded=request-failed" "VGS cannot start this step. Check free space and access to your temporary folder, then try again." || return
+  exec {fd}<>"$_vgs_tui_recorder_file.status"
+  if kill -s USR1 "$_vgs_tui_recorder_pid"; then IFS= read -r status <&"$fd"; fi
+  exec {fd}>&-
+  rm -f -- "${_vgs_tui_recorder_file:?}" "${_vgs_tui_recorder_file:?}.status"
+  return "$status"
+}
+
+# Answers one request, for vgs_tui_forwarded, whose script(1) child it
+# stops. The command starts only once the kernel shows that child stopped:
+# a running one would take the keys typed for the command and record their
+# echo. A command that must end alone on a Ctrl-C starts a job of its own,
+# as pkg-review.sh's sign-in does. script(1) gets WINCH since a resize
+# meanwhile went to that job alone.
+_vgs_tui_serve() {
+  local words=() raw line status=1
+  mapfile -d '' -t words 2>/dev/null <"$_vgs_tui_recorder_file" || :
+  if [[ ${#words[@]} -gt 0 && -n $_vgs_tui_cooked ]] && raw="$(stty -g </dev/tty 2>/dev/null)"; then
+    kill -s STOP "$_vgs_tui_child" 2>/dev/null || :
+    while { IFS= read -r line <"/proc/$_vgs_tui_child/stat"; } 2>/dev/null; do
+      case "${line##*) }" in
+        T*)
+          stty "$_vgs_tui_cooked" </dev/tty || break
+          ( trap - INT QUIT; exec "${words[@]}" ) </dev/tty >/dev/tty 2>&1 &
+          _vgs_tui_beside=$!
+          while :; do
+            _vgs_tui_pending="" status=0
+            wait "$_vgs_tui_beside" || status=$?
+            [[ -n $_vgs_tui_pending ]] || break
+          done
+          _vgs_tui_beside=""
+          stty "$raw" </dev/tty || :
+          break
+          ;;
+        [ZX]*) break ;;
+      esac
+    done
+    kill -s WINCH "$_vgs_tui_child" 2>/dev/null || :
+    kill -s CONT "$_vgs_tui_child" 2>/dev/null || :
+  fi
+  [[ ! -p $_vgs_tui_recorder_file.status ]] || printf '%s\n' "$status" 1<>"$_vgs_tui_recorder_file.status"
 }
 
 # Runs this script again under script(1), through vgs_tui_forwarded, and
@@ -766,7 +857,7 @@ _vgs_tui_rerun() { # LOG_FD [ARG...]
   cmd="$(printf '%q ' "$BASH" "$0" "$@")"
   _vgs_tui_transcript="$(mktemp -p "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" vgs-tui-transcript.XXXXXXXX)" ||
     _vgs_tui_refuse 1 "transcript=unmade" "VGS cannot save this task's output. Check free space and access to your temporary folder, then try again." || return
-  trap 'rm -f -- "${_vgs_tui_transcript:?}"' EXIT
+  trap 'rm -f -- "${_vgs_tui_transcript:?}" "${_vgs_tui_transcript:?}.request" "${_vgs_tui_transcript:?}.request.status"' EXIT
   trap 'exit 129' HUP
   trap 'exit 143' TERM
   if [[ -n ${_vgs_tui_build_log:-} ]]; then
@@ -781,6 +872,12 @@ _vgs_tui_rerun() { # LOG_FD [ARG...]
     exec {fd}>&-
     run+=(VGS_TUI_LOGGED=1)
   fi
+  # Under another recorder, whose terminal is recorded too, that one serves.
+  if ! _vgs_tui_recorder; then
+    _vgs_tui_recorder_file="$_vgs_tui_transcript.request"
+    run+=(VGS_TUI_RECORDER="$$ $_vgs_tui_recorder_file")
+  fi
+  _vgs_tui_cooked="$(stty -g </dev/tty 2>/dev/null)" || _vgs_tui_cooked=""
   run+=(VGS_TUI_TRANSCRIPT="$_vgs_tui_transcript" SHELL="$BASH" script -qef)
   [[ -z $clean_fd ]] || run+=(--log-out "/dev/fd/$clean_fd")
   run+=(--log-out "$_vgs_tui_transcript" -c "$cmd")

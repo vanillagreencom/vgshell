@@ -63,8 +63,9 @@ for (const tool of ["gum", "claude", "makepkg"]) {
     fs.copyFileSync(path.join(scene, tool), path.join(tools, tool));
     fs.chmodSync(path.join(tools, tool), 0o755);
 }
-// The views read the terminal's own width and cursor through stty.
-fs.symlinkSync("/usr/bin/stty", path.join(tools, "stty"));
+// The views read the terminal's own width and cursor through stty, which an
+// older tree's world lacks.
+if (!fs.existsSync(path.join(tools, "stty"))) fs.symlinkSync("/usr/bin/stty", path.join(tools, "stty"));
 // The presenter's own colours and block mark, over the world's environment.
 const shown = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(?:VGS_TUI_|GUM_|COLORTERM$|TERMINAL_SHOT_READY$)/.test(key)));
 const step = cp.spawnSync(world.owner, ["run", "install", "--manager", "aur", "widget"], { stdio: "inherit",

@@ -63,10 +63,18 @@ var REVIEW_AGENTS = [
     // approval_policy=never denies a hostile recipe's escalated command
     // whatever the user's configuration says. --ask-for-approval before exec
     // is accepted and then ignored (codex-rs/cli/src/main.rs, rust-v0.180.0).
+    // --ignore-rules: a command an allow rule of the account matches runs
+    // outside the sandbox and asks nothing
+    // (https://learn.chatgpt.com/docs/agent-configuration/rules).
+    // The hooks, plugins and notify words keep the account's hook commands,
+    // plugin MCP servers and notifier from starting, also outside the
+    // sandbox. An MCP server its config.toml names still starts there: only
+    // --ignore-user-config stops it, and that drops a custom model provider
+    // too. Each seen on codex-cli 0.180.0 over a stand-in model server.
     // --json, which a saved command does not gain, types each event, so
     // agentMessages tells Codex's own errors from the recipe text it reads.
     { id: "codex", label: "Codex", command: ["codex", "exec", "-m", "gpt-6.1-sol", "--effort", "medium", "-c", "approval_policy=never", "--sandbox", "read-only",
-        "--skip-git-repo-check", "--ephemeral", VERDICT_REPLY], access: ["--json"], signIn: ["codex", "login"] }
+        "--ignore-rules", "--disable", "hooks", "--disable", "plugins", "-c", "notify=[]", "--skip-git-repo-check", "--ephemeral", VERDICT_REPLY], access: ["--json"], signIn: ["codex", "login"] }
 ];
 
 // The `key = value` lines of a .SRCINFO, each { key, value } in file order;

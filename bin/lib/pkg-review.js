@@ -16,11 +16,11 @@ const MAX_DATA = 1024 * 1024;
 const home = () => process.env.HOME || os.homedir();
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const object = v => v !== null && typeof v === "object" && !Array.isArray(v);
-function privateFile(file, bounded = true) {
+function privateFile(file) {
     const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     try {
         const stat = fs.fstatSync(fd);
-        if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid() || (stat.mode & 0o077) || (bounded && stat.size > MAX_DATA)) refuse("review=file-unsafe");
+        if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid() || (stat.mode & 0o077) || stat.size > MAX_DATA) refuse("review=file-unsafe");
         return fs.readFileSync(fd, "utf8");
     } finally { fs.closeSync(fd); }
 }
@@ -245,9 +245,10 @@ function terminalChild(argv, cwd, { stderr, env } = {}) {
 // Foreground interactive children keep the user's terminal and, unless
 // OPTIONS.env names one, this process's environment. OPTIONS.streams, two
 // open files, take stdout and stderr in the terminal's place: a file, not a
-// pipe, so a process the child leaves behind cannot hold this wait. The recorded signal
-// cancels the phase; a signal is never converted into a successful review
-// decision, even if the child exits zero.
+// pipe, so a process the child leaves behind cannot hold this wait. SIGNAL
+// is the one this process recorded, INTERRUPTED, else the one that ended the
+// child. A signal is never converted into a successful review decision, even
+// if the child exits zero.
 function interactive(argv, options = {}) {
     return new Promise(resolve => {
         let stdout = "", failed = null;
@@ -260,7 +261,7 @@ function interactive(argv, options = {}) {
         child.on("error", error => { failed = error.code; });
         child.on("close", (status, signal) => {
             releaseForeground(slot);
-            resolve({ status, signal: slot.interrupted || signal, stdout, error: failed });
+            resolve({ status, interrupted: slot.interrupted, signal: slot.interrupted || signal, stdout, error: failed });
         });
     });
 }
@@ -839,6 +840,19 @@ async function reviewOffers(tried) {
     return { offers: accounts.concat(installed.filter(row => !wasTried(row))
         .map(row => ({ label: "Use " + row.label, plan: judge.reviewPlan({ agent: row.id }, foundAgents({})), directory: "" }))) };
 }
+// Why a sign-in could not be read, by the reason of an unavailable status or
+// a partial discovery, in words that finish a sentence.
+const UNREAD_CAUSES = {
+    "command-timeout": "a sign-in check timed out",
+    "entry-limit": "account discovery reached its limit",
+    "parent-unreadable": "an account search folder could not be read",
+    "folder-unreadable": "an account folder could not be read",
+    "command-missing": "a sign-in check command was not found",
+    "command-failed": "a sign-in check failed",
+    "status-reply": "a sign-in check returned an unreadable reply",
+    "status-identity": "a sign-in check returned unreadable account information"
+};
+function signedOutSentence(plan, account) { return plan.label + " is not signed in on the account in " + shownFolder(account.directory) + "."; }
 function accountsUnread(reason) { process.stderr.write("vgshell: review-diagnostic: account-verification=" + reason + "\n"); }
 function accountLabel(plan, account) { return plan.label + " account " + shownFolder(account.directory); }
 // Whether a folder's name can be shown: a control character in it would act
@@ -852,23 +866,38 @@ function printable(text) { return !/[\u0000-\u001f\u007f-\u009f]/.test(text); }
 function signInHelps(account, status) {
     return account.state === "account" && status.kind !== "unchecked" && (status.kind !== "missing" || account.source === "default");
 }
-// Run the agent's own sign-in on ACCOUNT in this terminal, as the review
-// starts the agent: { signedIn }, or { cancelled, status } when a signal
-// reached this process. pkg-review.sh gives the sign-in its own Ctrl-C, so
-// leaving it is only a sign-in that did not work. It worked when it ended
-// well and the harness then reports the account signed in.
+// Run the agent's own sign-in on ACCOUNT in this window, outside its
+// recorder, as the review starts the agent: { well, login }, whether it
+// ended well and accountStatus' answer after it, or { cancelled, status }
+// when a signal reached this process. pkg-review.sh gives the sign-in its
+// own Ctrl-C, so leaving it is only a sign-in that did not work. One that
+// did not can still have ended the account's earlier sign-in: Codex clears
+// that first (codex-rs/cli/src/login.rs, rust-v0.180.0).
 async function signIn(plan, account) {
     dropReviewAuthorizations();
-    const ended = await interactive([commandFile("bash"), path.join(__dirname, "pkg-review.sh"), "sign-in", signInLabel(plan), ...judge.reviewAgentRow(plan.agent).signIn],
-        { env: agentEnvironment(plan.agent, account, process.env) });
-    if (ended.signal) return { cancelled: true, status: 128 + os.constants.signals[ended.signal] };
-    if (ended.error || ended.status !== 0) return { signedIn: false };
+    const ended = await interactive([commandFile("bash"), path.join(__dirname, "pkg-review.sh"), "unrecorded",
+        process.execPath, "-e", "require(process.argv[1]).signInHere(...process.argv.slice(2))", __filename, plan.agent, JSON.stringify(account)]);
+    if (ended.interrupted) return { cancelled: true, status: 128 + os.constants.signals[ended.interrupted] };
     const status = await accountStatus(plan, account, performance.now() + ACCOUNT_SCAN_MS);
     if (status.kind === "cancelled") return { cancelled: true, status: status.status };
     if (status.kind === "unavailable") accountsUnread(status.reason);
-    return { signedIn: status.kind === "signed-in" };
+    return { well: !ended.error && ended.status === 0, login: status };
 }
-function signInLabel(plan) { return "Sign in to " + plan.label; }
+// signIn's own process, on the terminal vgs_tui_unrecorded gives it. That
+// can be another terminal than the review's, and sudo keeps an authorization
+// per terminal, so this one's is ended too.
+async function signInHere(agent, account) {
+    const row = judge.reviewAgentRow(agent);
+    let ended = { status: 1 };
+    try {
+        dropReviewAuthorizations();
+        ended = await interactive([commandFile("bash"), path.join(__dirname, "pkg-review.sh"), "sign-in", signInLabel(row), ...row.signIn],
+            { env: agentEnvironment(agent, JSON.parse(account), process.env) });
+    } catch (error) { process.stderr.write(error.message + "\n"); }
+    process.exitCode = ended.error || ended.signal ? 1 : ended.status;
+}
+const SIGN_IN_REPLACES = "Signing in again replaces the present sign-in. If you stop before it finishes, the account can be left signed out.";
+function signInLabel(row) { return "Sign in to " + row.label; }
 // Offer to save ACCOUNT, which the owner chose and the review just ran on,
 // in the review settings read as SNAPSHOT, unless they already choose it,
 // as after a sign-in to it. settingsWrite refuses when they changed since;
@@ -914,9 +943,13 @@ function shownFolder(dir) {
 }
 // The one sentence for an agent that gave no verdict: why, on which
 // account, and the next step. KIND is "unrun", the agent could not run or
-// ended with a failed status, or "no-verdict", an exit 0 with no verdict,
-// as an interactive agent the owner quits after its sign-in fails ends.
+// ended with a failed status, or "no-verdict", an exit 0 with no verdict. A
+// shipped agent that is signed out ends with a failed status, so its sign-in
+// is no cause of the second. A saved command can be an interactive agent the
+// owner quits after its sign-in fails, which ends that way too.
 function failureSentence(plan, account, kind) {
+    if (plan.state === "agent" && kind === "no-verdict")
+        return plan.label + " ran on the account in " + shownFolder(account.directory) + " but gave no verdict VGS can use. Choose another account or agent in the review settings.";
     const what = kind === "unrun" ? " could not run" : " gave no review verdict";
     if (account.state === "none") return plan.label + what + ". Check the review command in the review settings.";
     if (account.directory === null) return plan.label + " has no account VGS can find. Choose an account in the review settings.";
@@ -926,9 +959,18 @@ function failureSentence(plan, account, kind) {
 }
 // The sentence when no review agent is left to offer.
 const NO_AGENT = "No review agent could run.";
-// The statuses of an agent that handled Ctrl-C, a hangup or TERM and then
-// ended with 128 plus the signal's number.
-const STOP_STATUSES = new Set(["SIGINT", "SIGHUP", "SIGTERM"].map(name => 128 + os.constants.signals[name]));
+// The signals that stop a review: Ctrl-C, a hangup and TERM. Any other that
+// ends an agent, such as the out-of-memory killer's or its own crash's, is a
+// run that failed.
+const STOP_SIGNALS = ["SIGINT", "SIGHUP", "SIGTERM"];
+// The status of an agent ENDED, interactive's answer, that a stop signal
+// ended, this process recorded, or the agent handled and then reported as 128
+// plus its number; null for any other end.
+function stoppedStatus(ended) {
+    const signal = ended.interrupted || ended.signal, statuses = STOP_SIGNALS.map(name => 128 + os.constants.signals[name]);
+    const status = signal ? 128 + os.constants.signals[signal] : ended.status;
+    return ended.interrupted || statuses.includes(status) ? status : null;
+}
 // A prior paru step can leave an authorization this user's later
 // processes reuse. Neither the status probe nor the reviewer runs while
 // one is live. A failed drop passes only when its check finds none held.
@@ -975,8 +1017,8 @@ async function agentAttempt(run, pristine, plan, names, account) {
         const shown = await ui("show", "Reviewing AUR build files as your user" + (account.state === "account" ? ", on the account in " + shownFolder(account.directory) : ""), ...launch.argv);
         if (shown.cancelled) return shown;
         const ended = await interactive([...launch.argv, prompt + launch.promptEnd], { cwd: launch.cwd, env, streams: held.length ? streams : undefined });
-        if (ended.signal) return { cancelled: true, status: 128 + (os.constants.signals[ended.signal] || 2) };
-        if (STOP_STATUSES.has(ended.status)) return { cancelled: true, status: ended.status };
+        const stopped = stoppedStatus(ended);
+        if (stopped !== null) return { cancelled: true, status: stopped };
         const unrun = Boolean(ended.error) || ended.status !== 0;
         const verdict = unrun ? null : readVerdict(path.join(evidence, "verdict"), names);
         const messages = held.length ? judge.agentMessages(plan.agent, ...held.map(file => fs.readFileSync(file, "utf8")), !verdict?.ok) : [];
@@ -985,7 +1027,7 @@ async function agentAttempt(run, pristine, plan, names, account) {
             if (told.cancelled) return told;
         }
         if (verdict?.ok) return { verdict };
-        if (!unrun || !messages.length) diagnostic(unrun ? "status=" + (ended.error ? "unstarted error=" + ended.error : ended.status) : "verdict=" + JSON.stringify(verdict.problem));
+        if (!unrun || !messages.length) diagnostic(unrun ? "status=" + (ended.error ? "unstarted error=" + ended.error : ended.status ?? ended.signal) : "verdict=" + JSON.stringify(verdict.problem));
         return { failure: failureSentence(plan, account, unrun ? "unrun" : "no-verdict"), unrun };
     } finally {
         fs.rmSync(evidence, { recursive: true, force: true });
@@ -1063,7 +1105,9 @@ async function reviewFiles(run, view, config, bootstrapClone = null) {
         const tried = [];
         let picked = null;
         for (;;) {
-            let failure, account = null, signInTo = null, noSignedIn = false;
+            // SIGNINTO is the account a sign-in is offered for, and LOGIN the
+            // last known kind of its sign-in, as accountStatus names it.
+            let failure, account = null, signInTo = null, login = null, noSignedIn = false;
             if (["agent", "command"].includes(plan.state)) {
                 const discovery = discoveredFolders();
                 account = judge.reviewAccount(plan.agent, saved, discovery.folders);
@@ -1083,23 +1127,14 @@ async function reviewFiles(run, view, config, bootstrapClone = null) {
                     tried.push(current);
                     ({ plan, account } = fallback.found[0]);
                 }
-                if (signInHelps(account, moved ? { kind: "signed-in" } : status)) signInTo = account;
+                login = moved ? "signed-in" : status.kind;
+                if (signInHelps(account, { kind: login })) signInTo = account;
                 if (status.kind === "found" && fallback.kind === "unavailable") {
                     noSignedIn = true;
-                    const cause = {
-                        "command-timeout": "a sign-in check timed out",
-                        "entry-limit": "account discovery reached its limit",
-                        "parent-unreadable": "an account search folder could not be read",
-                        "folder-unreadable": "an account folder could not be read",
-                        "command-missing": "a sign-in check command was not found",
-                        "command-failed": "a sign-in check failed",
-                        "status-reply": "a sign-in check returned an unreadable reply",
-                        "status-identity": "a sign-in check returned unreadable account information"
-                    }[fallback.reason];
-                    failure = "Review account verification was unavailable: " + cause + ".";
+                    failure = "Review account verification was unavailable: " + UNREAD_CAUSES[fallback.reason] + ".";
                 } else if (status.kind === "found" && !moved) {
                     noSignedIn = true;
-                    failure = plan.label + " is not signed in on the account in " + shownFolder(account.directory) + ".";
+                    failure = signedOutSentence(plan, account);
                 } else if (status.kind === "missing" && !moved) {
                     account = { ...account, state: "missing" };
                 }
@@ -1130,15 +1165,26 @@ async function reviewFiles(run, view, config, bootstrapClone = null) {
                 const none = offers.length === 0 && plan.state !== "none" ? NO_AGENT : "";
                 exhausted = noSignedIn ? "" : none;
                 // The first row is the best next step: signing in when the
-                // account is signed out, else another account or agent.
+                // account is signed out, else another account or agent. A
+                // sign-in that can end one the account has now is never the
+                // selected row, and the menu says what it does.
                 const choices = offers.map(offer => offer.label);
-                if (signInTo !== null) choices.splice(noSignedIn ? 0 : choices.length, 0, signInLabel(plan));
-                answer = await ui("agent-failed", failure, exhausted, ...choices);
+                if (signInTo !== null) choices.splice(login === "found" ? 0 : choices.length, 0, signInLabel(plan));
+                const replaces = signInTo !== null && !["found", "missing"].includes(login);
+                answer = await ui("agent-failed", failure, exhausted, replaces ? SIGN_IN_REPLACES : "",
+                    choices.length > (replaces ? 1 : 0) ? choices[0] : "Skip AUR packages", ...choices);
                 if (answer.cancelled) return cancelled(run, answer.status);
                 if (signInTo === null || answer.value !== signInLabel(plan)) break;
                 const ended = await signIn(plan, signInTo);
                 if (ended.cancelled) return cancelled(run, ended.status);
-                if (!ended.signedIn) continue;
+                // One that ended badly still worked on an account that was
+                // signed out before it.
+                if (ended.login.kind !== "signed-in" || (!ended.well && login !== "found")) {
+                    login = ended.login.kind;
+                    if (login === "found") failure = signedOutSentence(plan, signInTo);
+                    if (login === "unavailable") failure = "VGS could not confirm the sign-in to " + plan.label + " on the account in " + shownFolder(signInTo.directory) + ": " + UNREAD_CAUSES[ended.login.reason] + ".";
+                    continue;
+                }
                 // The agent stays tried, and its account does not.
                 for (const entry of tried) if (entry.agent === plan.agent && entry.directory === signInTo.directory) entry.directory = null;
                 offers.unshift({ label: "Use " + accountLabel(plan, signInTo), plan, directory: signInTo.directory });
@@ -1495,4 +1541,4 @@ async function bootstrap(tree) {
     } finally { fs.rmSync(run, { recursive: true, force: true }); }
 }
 module.exports = { accountChoices, available, savedAccount, bootstrap, buildRoot, customMode, judge, settingsRead, settingsWrite, createRun, withReview, reviewFiles, reviewBuild,
-    refuseFileManagerFlags, resultLine, runOwnedQuery, terminalChild, workRoot, ownedDirectory, privateFile, ui, orphanInfo, unavailableCustom };
+    refuseFileManagerFlags, resultLine, runOwnedQuery, signInHere, terminalChild, workRoot, ownedDirectory, privateFile, ui, orphanInfo, unavailableCustom };

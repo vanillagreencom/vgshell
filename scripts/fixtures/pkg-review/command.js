@@ -234,6 +234,8 @@ if(name==="claude"||name==="codex"){
   const snapshots=path.join(root,"agent-evidence");fs.mkdirSync(snapshots,{recursive:true});
   fs.cpSync(reviewDir,path.join(snapshots,String(fs.readdirSync(snapshots).length)),{recursive:true,verbatimSymlinks:true});
  }
+ // The out-of-memory killer ends the agent, not the owner.
+ if(fs.existsSync(path.join(root,"agent-killed")))process.kill(process.pid,"SIGKILL");
 
  const refusal=require("./agent-argv.js").agentArgvRefusal(name,args,process.cwd());
  if(refusal!==null){process.stderr.write(refusal+"\n");process.exit(5);}
