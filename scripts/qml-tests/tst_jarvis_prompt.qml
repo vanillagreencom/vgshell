@@ -10,8 +10,8 @@ import "../../shell/plugins/vgs.jarvis/Appearance.js" as Appearance
 import "../../shell/plugins/vgs.jarvis/Session.js" as Session
 
 // Jarvis's approval prompt and fault line as the overlay draws them: the
-// question and the fault's title in the shared bodyStrong role, the state
-// line in label; each line and answer in the mode's ink; and the answers
+// question's first line in the shared bodyStrong role, the fault's title
+// and every other status line in value, in sentence case; each line and answer in the mode's ink; and the answers
 // as two capsules of equal width at the look's height. Cancel leads and
 // uses the quiet form. The confirmation names its action and uses the
 // danger form for destructive actions. The held request's frame
@@ -46,8 +46,6 @@ Item {
         function confirmApproval(hold, how) { confirmed = hold; }
         property var always: null
         function alwaysApproval(hold, checked) { always = { hold: hold, checked: checked }; }
-        property int logs: 0
-        function viewLog() { logs++; }
         property var sent: null
         function sendFault(fault, title) { sent = { reason: fault.reason, title: title }; }
     }
@@ -146,7 +144,6 @@ Item {
             service.acknowledged = [];
             service.confirmed = null;
             service.always = null;
-            service.logs = 0;
             service.sent = null;
             service.microphoneMute = { kind: "ready", muted: false };
             presentedHost.presentationAvailable = true;
@@ -190,8 +187,8 @@ Item {
             put(grantable(root.asked));
             verify(box.visible, "a request a key can cover shows the box");
             verify(!box.checked, "it starts unchecked");
-            verify(displayedTextItems(bubble).some(item => displayedText(item).indexOf("Send the summary to Dana") !== -1 && bubble.drawn(item)),
-                "the box names what the key covers");
+            verify(displayedTextItems(bubble).some(item => displayedText(item).indexOf("Always allow: Send the summary to Dana") !== -1 && bubble.drawn(item)),
+                "a request whose lines do not name its key: the box names what the key covers");
             mouseClick(box);
             verify(service.always !== null && service.always.checked === true, "a click checks the box for this hold");
             const checked = grantable(root.asked);
@@ -205,14 +202,12 @@ Item {
             verify(layer.inputItems.indexOf(findChild(layer, "alwaysAllow")) !== -1, "the box takes the pointer");
         }
 
-        // An error card offers View log and Send to agent, which reach the
-        // service with the fault the card shows.
-        function test_an_error_card_offers_its_log_and_an_agent() {
+        // An error card offers one route past its action, Send to agent,
+        // which reaches the service with the fault the card shows.
+        function test_an_error_card_offers_an_agent() {
             put(root.session({ fault: { kind: "error", reason: "speech=dictation-idle", category: "other" } }));
-            const log = labelOf("View log");
+            compare(displayedTextItems(bubble).filter(item => displayedText(item) === "View log" && shown(item)).length, 0, "one route, no log");
             const agent = labelOf("Send to agent");
-            mouseClick(log);
-            compare(service.logs, 1);
             mouseClick(agent);
             compare(service.sent.reason, "speech=dictation-idle");
             compare(service.sent.title, bubble.fault.title);
@@ -221,8 +216,8 @@ Item {
         function test_main_text_is_body_strong_data() {
             return [
                 { tag: "the approval question", state: root.held, text: "Delete draft.txt?", role: "bodyStrong" },
-                { tag: "the fault title", state: root.session({ fault: { kind: "error", reason: "device-lost", category: "other" } }), title: true, role: "bodyStrong" },
-                { tag: "the microphone's line", state: root.session({ conversation: { kind: "active", purpose: "conversation" } }), muted: true, text: "Microphone muted", role: "label" }
+                { tag: "the fault title", state: root.session({ fault: { kind: "error", reason: "device-lost", category: "other" } }), title: true, role: "value" },
+                { tag: "the microphone's line", state: root.session({ conversation: { kind: "active", purpose: "conversation" } }), muted: true, text: "Microphone muted", role: "value" }
             ];
         }
 
@@ -231,6 +226,8 @@ Item {
             service.sessionState = data.state;
             const text = data.title ? bubble.fault.title : data.text;
             verify(text !== "", "the line has words");
+            // A status line shows once its state settles (the look's lines.settle).
+            tryVerify(() => displayedTextItems(bubble).some(item => displayedText(item) === text && shown(item)), 2000, "the line shows");
             compare(labelOf(text).role, data.role);
         }
 

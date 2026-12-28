@@ -12,7 +12,7 @@ import "../../shell/plugins/vgs.jarvis/Session.js" as Session
 // behind the orb. In each state and both modes every plate draws the glass
 // pass, whole and clear of the others and of what the orb draws by the
 // look's gap, and holds its content inside its padding, which is no less
-// than its rim; the words' card follows the lines shown; without glass each
+// than its rim; the card follows the words' lines shown; without glass each
 // plate draws the look's own solid. The drawn bubble is read over white and
 // over black under scripts/qml-unit.sh's software OpenGL, which draws the
 // shaders: a plate's body is the style's fill over the wallpaper, above the
@@ -140,7 +140,7 @@ Item {
         // Service publishes the existing asynchronous console answer after
         // the hold arrives. Pixels from the window must stay empty until
         // then; this file's software OpenGL paints the real shadow layers.
-        // Only a successful reading with no visible console places it at bottom centre.
+        // A console over the orb's place moves neither the orb nor the card.
         function test_a_late_console_answer_gates_the_first_painted_frame_data() {
             const rows = [];
             for (const light of [false, true])
@@ -170,9 +170,8 @@ Item {
             service.consoleKey = service.placementKey;
             verify(renderedFrame(root), "the first ready frame paints");
             verify(!grabImage(root).equals(empty), "the answered hold paints its prompt");
-            const top = () => fuzzyCompare(overlay.y, root.look.layout.margin, 0.5);
-            const bottom = () => fuzzyCompare(overlay.y + overlay.height, root.height - root.look.layout.bottom, 0.5);
-            if (data.result === "over-console") top(); else bottom();
+            const placed = [overlay.x, overlay.y];
+            const still = () => compare([overlay.x, overlay.y], placed, "the orb's box stays where it first painted");
             tryVerify(() => service.acknowledged.some(hold => hold.id === "a"), 2000, "the placed frame acknowledges the hold");
 
             // A later window event retains this hold's consoleKey, so its
@@ -182,7 +181,7 @@ Item {
             service.consoleBox = data.result === "over-console" ? null : over;
             verify(renderedFrame(root));
             verify(!grabImage(root).equals(empty), "a moved console does not hide the card");
-            if (data.result === "over-console") bottom(); else top();
+            still();
 
             service.placementKey = "1:b";
             const next = root.held("Delete notes.txt?\n/home/fixture/notes.txt", true);
@@ -194,10 +193,10 @@ Item {
 
         function test_each_swapped_frame_keeps_its_placement_data() {
             return [
-                { tag: "preview", path: ["hidden", "side", "hidden"] },
-                { tag: "Talk", path: ["hidden", "side", "top", "side", "centre", "side", "hidden"] },
-                { tag: "minimized held call", path: ["hidden", "side", "top", "hidden"] },
-                { tag: "open and close Chat while thinking", path: ["hidden", "centre", "side", "centre", "hidden"] }
+                { tag: "preview", path: ["hidden", "centre", "hidden"] },
+                { tag: "Talk", path: ["hidden", "centre", "hidden"] },
+                { tag: "minimized held call", path: ["hidden", "centre", "hidden"] },
+                { tag: "open and close Chat while thinking", path: ["hidden", "centre", "hidden"] }
             ];
         }
         function test_each_swapped_frame_keeps_its_placement(data) {
@@ -222,7 +221,7 @@ Item {
             // and swap so assertions include intermediate animation frames.
             const polish = () => {
                 const pos = disc.mapToItem(root, disc.width / 2, disc.height / 2);
-                const location = pos.x < root.width / 2 - 1 ? "side" : pos.y < root.height / 2 ? "top" : "centre";
+                const location = Math.abs(pos.x - root.width / 2) > 0.5 ? "side" : pos.y < root.height / 2 ? "top" : "centre";
                 const place = !bubble.visible ? "hidden" : heldExit && disc.width !== root.look.orb.smallSize ? "wrong-size" : location;
                 polished = { place: place, x: pos.x };
             };
@@ -276,8 +275,7 @@ Item {
                 }, 1000, "the final open position reaches a swapped frame");
                 const saved = bubble.lastPlacement;
                 verify(saved !== null, "the layer records an open frame");
-                fuzzyCompare(saved.x + saved.orbX + saved.orbSize / 2, exitX, 0.5,
-                    "the saved placement belongs to the final swapped frame");
+                compare(saved.orbSize, disc.width, "the saved placement keeps the final swapped frame's orb");
                 // End the call and clear its live inputs in the same event.
                 service.bubbleWanted = false;
                 service.callPlaced = false;
@@ -306,12 +304,12 @@ Item {
             const widest = "Move 3 files to Documents?\n~/Downloads/invoices-october/\ninvoice-1031.pdf, invoice-1017.pdf, invoice-1003.pdf";
             return [
                 { tag: "words", caption: caption, state: root.session(Object.assign({ playback: { kind: "playing" }, voiceMute: { kind: "on" } }, open)),
-                  plates: ["wordsCard"] },
+                  plates: ["textCard"] },
                 { tag: "one line of words under the pointer", caption: "Done.", hover: true,
                   state: root.session(Object.assign({ playback: { kind: "playing" }, voiceMute: { kind: "on" } }, open)),
-                  plates: ["iconPill", "wordsCard"] },
+                  plates: ["iconPill", "textCard"] },
                 { tag: "listening under the pointer", hover: true, state: root.session(Object.assign({ capture: { kind: "open", gen: 1, op: 2, mode: "hold" } }, open)),
-                  plates: ["iconPill"] },
+                  plates: ["iconPill", "textCard"] },
                 { tag: "a fault", state: root.session({ fault: { kind: "error", reason: "brain=stream-error", category: "other" } }), plates: ["textCard"] },
                 { tag: "a held request under the pointer", hover: true, state: root.held(widest, true), plates: ["iconPill", "textCard"] }
             ];
@@ -330,9 +328,8 @@ Item {
             service.sessionState = data.state;
             if (data.hover) {
                 verify(renderedFrame(root), "the orb lays out");
-                // On the orb but off its middle, where a resting pointer
-                // would show the state's name over the orb.
-                const away = (root.look.layout.hit + root.look.name.middle) / 4;
+                // On the orb, off its centre.
+                const away = root.look.layout.hit / 4;
                 const point = orb().mapToItem(root, orb().width / 2 + away, orb().height / 2);
                 mouseMove(root, point.x, point.y);
                 tryCompare(bubble, "iconOpacity", 1, 500);
@@ -341,6 +338,8 @@ Item {
                 // left the orb in an earlier pose.
                 tryCompare(bubble, "iconOpacity", 0, root.look.icon.hold + 500);
             }
+            // The card's shape settles before it shows (the look's lines.settle).
+            tryVerify(() => bubble.card === bubble.cardLive, 2000, "the card settles");
             verify(renderedFrame(root), "the overlay lays out");
         }
         // The shown plates by name, each with its box in the root.
@@ -392,8 +391,8 @@ Item {
                 compare(plate.item.surface, "jarvis", name + " is the Glass page's Jarvis row");
                 compare(plate.item.opacity, 1, name + " shows whole");
                 verify(apart(plate.box, orbBox()) >= root.look.plate.gap, name + " stands " + apart(plate.box, orbBox()) + " from what the orb draws");
-                verify(plate.box.x >= overlay.x && plate.box.x + plate.box.width <= overlay.x + overlay.width
-                    && plate.box.y >= overlay.y && plate.box.y + plate.box.height <= overlay.y + overlay.height, name + " stands inside the overlay's box");
+                verify(plate.box.x >= 0 && plate.box.x + plate.box.width <= root.width
+                    && plate.box.y >= 0 && plate.box.y + plate.box.height <= root.height, name + " stands inside the layer");
                 for (const edge of [plate.box.x, plate.box.y, plate.box.width, plate.box.height]) compare(edge, Math.round(edge), name + " stands on whole pixels");
                 for (const other in shown) {
                     if (other <= name) continue;
@@ -445,7 +444,7 @@ Item {
                     plate.y = -bounds.y;
                     verify(renderedFrame(root), "the cropped status card draws");
                     compare(pass.mapToItem(root, 0, 0, pass.width, pass.height), paint, "cropping keeps the card at its original position");
-                    const line = bubble.plateInputItems.find(item => item.text === bubble.stateText);
+                    const line = bubble.plateInputItems.find(item => item.text === bubble.card.status);
                     verify(line !== undefined, "the status line remains in the plate input mask");
                 } finally {
                     plate.parent = bubble;
@@ -492,26 +491,23 @@ Item {
             const shown = plates();
             const card = root.look.plate.card;
             const lines = bubble.textItems.filter(item => bubble.drawn(item) && item.height > 0);
-            if (data.plates.indexOf("textCard") !== -1 || data.plates.indexOf("wordsCard") !== -1)
-                verify(lines.length >= 1, "the overlay draws its lines");
-            else
-                compare(lines.length, 0, "the listening orb needs no text card");
+            verify(lines.length >= 1, "the overlay draws its lines");
             for (const item of lines) {
                 const words = item.shownHeight !== undefined;
                 // The words draw their shown lines at the bottom of their item.
                 const box = words ? item.mapToItem(root, 0, item.height - item.shownHeight, item.width, item.shownHeight) : painted(item);
-                holds(shown[words ? "wordsCard" : "textCard"], box, card.paddingX, card.paddingY, words ? "the words" : String(item.text).slice(0, 24));
+                holds(shown.textCard, box, card.paddingX, card.paddingY, words ? "the words" : String(item.text).slice(0, 24));
             }
             for (const answer of all(bubble, []).filter(item => item.quiet !== undefined && item.form !== undefined && bubble.drawn(item)))
                 holds(shown.textCard, answer.mapToItem(root, 0, 0, answer.width, answer.height), card.paddingX, card.paddingY, "the answer " + answer.text);
-            if (bubble.iconsShown)
+            if (bubble.pillShown)
                 for (const icon of all(bubble, []).filter(item => item.entry !== undefined && item.visible))
-                    holds(shown.iconPill, icon.mapToItem(root, 0, 0, icon.width, icon.height), root.look.plate.pill.paddingX, root.look.plate.pill.paddingY, "the icon " + icon.entry.intent);
+                    holds(shown.iconPill, icon.mapToItem(root, 0, 0, icon.width, icon.height), root.look.plate.pill.padding, root.look.plate.pill.padding, "the icon " + icon.entry.intent);
             // No content stands on the rim.
             for (const name in shown) {
-                const pad = name === "iconPill" ? root.look.plate.pill : card;
                 const rim = shown[name].item.rim;
-                verify(rim > 0 && Math.min(pad.paddingX, pad.paddingY) >= rim, name + " pads its content past its rim of " + rim);
+                const pad = name === "iconPill" ? root.look.plate.pill.padding : Math.min(card.paddingX, card.paddingY);
+                verify(rim > 0 && pad >= rim, name + " pads its content past its rim of " + rim);
             }
             // Nothing stands behind the orb. The box the plates keep clear
             // holds every state's outermost strand, 1.095 of the state's
@@ -750,8 +746,8 @@ Item {
             }
         }
 
-        // The words' card is as tall as the lines shown and as wide as
-        // the caption's column, whatever the words.
+        // The card is as tall as the words' lines shown with its status line,
+        // and one fixed width, whatever the words.
         function test_the_words_card_follows_the_lines_shown_data() {
             return [{ tag: "one line", caption: "Done.", lines: 1 }, { tag: "three lines", caption: caption, lines: 3 }];
         }
@@ -759,10 +755,11 @@ Item {
             put(Object.assign({}, poses()[0], { caption: data.caption }));
             const words = bubble.textItems.find(item => item.shownHeight !== undefined);
             tryCompare(words, "shownLines", data.lines);
-            const card = plates().wordsCard.item;
+            const card = plates().textCard.item;
             const pad = root.look.plate.card;
-            tryCompare(card, "height", data.lines * words.lineBox + 2 * pad.paddingY);
-            compare(card.y + card.height, words.y + words.height + pad.paddingY, "the newest line stands at the card's bottom");
+            const status = named("statusRow");
+            tryCompare(card, "height", data.lines * words.lineBox + 2 * pad.paddingY + status.height + root.look.layout.gap);
+            compare(words.y + words.height, status.y - root.look.layout.gap, "the newest line stands next to the status line");
             compare(card.width, words.width + 2 * pad.paddingX);
         }
 

@@ -92,39 +92,42 @@ Item {
                     tool: "files.delete", physical: true, verb: "Delete", destructive: true,
                     text: "Delete draft.txt?\n/home/fixture/draft.txt" } }]
             ]) {
-                for (const [name, x, width, side] of [
-                    ["full", 0, 1280, ""], ["inset", 22, 1236, ""],
-                    ["left half", 22, 606, "right"], ["right half", 652, 606, "left"]
+                for (const [name, x, width] of [
+                    ["full", 0, 1280], ["inset", 22, 1236], ["left half", 22, 606], ["right half", 652, 606]
                 ]) {
                     rows.push({ tag: phase + " " + name, state: state,
-                        box: { output: "unit", x: x, y: 22, width: width, height: 724 },
-                        side: phase === "held" ? "" : side });
+                        box: { output: "unit", x: x, y: 22, width: width, height: 724 } });
                 }
             }
             return rows;
         }
 
+        // A tiled console over the orb's place never moves the orb: it draws
+        // at Minimize's size around the same centre, still presents a
+        // capture, and the console holds the text but a held request, which
+        // stays answerable over it.
         function test_console_placement(data) {
             compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
-            fixtureService.consoleBox = data.box;
             fixtureService.sessionState = Object.assign(JSON.parse(JSON.stringify(Session.initial())),
                 { gen: 1, gate: { kind: "up" }, conversation: { kind: "active", purpose: "conversation" } }, data.state);
             fixtureService.bubbleWanted = true;
-            const overlay = findChild(layer, "overlay");
             const hit = findChild(layer, "orbHit");
-            verify(layer.overConsole);
+            const drawnOrb = layer.children.length > 0 ? findChild(layer, "overlay").children.find(item => item.phase !== undefined) : null;
+            verify(drawnOrb !== null && drawnOrb !== undefined, "the overlay draws its orb");
+            const centre = () => drawnOrb.mapToItem(layer, drawnOrb.width / 2, drawnOrb.height / 2);
+            tryCompare(layer, "capturePresented", true);
+            const free = centre();
+            fixtureService.consoleBox = data.box;
+            verify(layer.covered, "the console covers the orb's place");
             tryCompare(layer, "capturePresented", true);
             verify(layer.captureIndicatorDrawn && hit.width > 0 && hit.height > 0);
-            if (data.side === "") {
-                fuzzyCompare(overlay.x + overlay.width / 2, layer.width / 2, 0.5);
-                fuzzyCompare(overlay.y, layer.look.layout.margin, 0.5);
-            } else {
-                fuzzyCompare(overlay.y + overlay.height, layer.height - layer.look.layout.bottom, 0.5);
-                verify(data.side === "left" ? overlay.x + overlay.width <= data.box.x
-                    : overlay.x >= data.box.x + data.box.width);
+            compare([centre().x, centre().y], [free.x, free.y], "the orb keeps its centre over the console");
+            compare(drawnOrb.width, layer.look.orb.smallSize, "the orb draws small over the console");
+            if (data.state.forwardWait) tryCompare(findChild(layer, "textCard"), "visible", false, 2000);
+            if (data.state.approval) {
+                verify(findChild(layer, "textCard").visible, "a held request stays over the console");
+                tryCompare(layer, "approvalWhole", true);
             }
-            if (data.state.forwardWait) verify(findChild(layer, "textCard").visible);
-            if (data.state.approval) tryCompare(layer, "approvalWhole", true);
         }
 
         // The motion model's table (docs/architecture/jarvis.md § Overlay
