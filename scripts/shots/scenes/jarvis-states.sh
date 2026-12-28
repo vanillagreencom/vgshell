@@ -23,7 +23,7 @@ scene_jarvis-states() { # MODE
   local boxes="$SHOT_DIR/jarvis-orb-boxes-$1.txt"
   local question="What is on my calendar today?"
   local answer="You have three things today. The design review is at ten, lunch with Sam is at noon, and the dentist is at half past four."
-  local screen_task='{"name":"Filling the expense form","phase":"working","sharedWith":"OpenAI"}'
+  local screen_task='{"name":"Fill in the expense form","phase":"working","sharedWith":"OpenAI"}'
   tree_has shell/plugins/vgs.jarvis/WidgetView.js '"Hide Jarvis"' && hide_show=true
   if tree_has shell/plugins/vgs.jarvis/manifest.json '"orbPlace"'; then placed=true; places=(bottom top); fi
   # PluginStatus refuses an undeclared key, so Skydive's task can pose only

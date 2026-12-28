@@ -136,7 +136,7 @@ function ports(root, engine, state, input = () => {}) {
                     const asksScreen = purpose === "action" && fs.existsSync(screenTask);
                     if (asksScreen) fs.unlinkSync(screenTask);
                     const asked = asksScreen
-                        ? { id: "screen.task", args: { task: "Fill in this week's expense form in the open browser tab with the taxi receipt from Monday.", name: "Filling the expense form" } }
+                        ? { id: "screen.task", args: { task: "Fill in this week's expense form in the open browser tab with the taxi receipt from Monday.", name: "Fill in the expense form" } }
                         : { id: idOfTool, args: { path: fileOfTool } };
                     const call = purpose === "action" ? require("./Tools.js").refine(asked).call : null;
                     // Execute the existing summary and canonical owners in this private fixture.
