@@ -839,7 +839,7 @@ const words = require(path.join(path.dirname(file), "AccountStatus.js"));
 function keyRowControls(judged) {
     const row = { id: "keyring:a", label: "OpenAI", secondary: "Used by AI model", state: { tone: "info", text: "Not checked yet" },
         actions: ["edit", "check", "remove"], choice: "openai",
-        confirm: { check: "Jarvis sends one short request to OpenAI with gpt-4.1-nano. It can cost a small amount.", remove: "The key is deleted from your keyring." } };
+        confirm: { check: "Jarvis asks OpenAI for its model list, then sends one short request. It can cost a small amount.", remove: "The key is deleted from your keyring." } };
     const entry = Array.from(judge.statusRows(judged, { providerKeys: [row] })).find(item => item.key === "providerKeys");
     const view = settings.rowsView(entry, jarvisOn).rows[0];
     const shape = button => [button.text, button.confirm, button.confirm ? button.title : ""];

@@ -848,7 +848,7 @@ world(async () => {
         ["backend/Accounts.js", "local-catalog-http", 'if (!response.response.ok) fail("models=http");', "", "http"],
         ["backend/Accounts.js", "local-catalog-shape", 'if (!Array.isArray(value?.data) || value.data.some(model => typeof model?.id !== "string")) fail("models=shape");',
             'if (!Array.isArray(value?.data) || value.data.some(model => typeof model?.id !== "string")) { offers = []; return true; }', "shape"],
-        ["backend/Accounts.js", "local-catalog-bound", "if (size > MAX_BYTES)", "if (false)", "size"],
+        ["backend/Accounts.js", "local-catalog-bound", "if (size > bound)", "if (false)", "size"],
         ["backend/Accounts.js", "local-catalog-deadline", "        for (const signal of [stop, deadline]) {", "        for (const signal of [stop]) {", "timeout"],
         ["AccountProviders.js", "local-explicit-model", 'if (local && settings.model === "") return', "if (false) return", "missing"]
     ]) {
@@ -1489,7 +1489,7 @@ world(async () => {
         const Words = require(path.join(folder, "AccountStatus.js"));
         const id = "keyring:openai";
         const key = over => ({ id, label: "OpenAI", name: "OpenAI", provider: "openai", providerLabel: "OpenAI", own: true,
-            presence: "present", model: "gpt-4.1-nano", checkable: true, check: { kind: "none" }, ...over });
+            presence: "present", checkable: true, check: { kind: "none" }, ...over });
         const base = { brain: "", fallbacks: [], voiceAccount: "", voiceProvider: "realtime" };
         const noon = new Date(2026, 10, 23, 12).getTime();
         const table = [
@@ -1508,11 +1508,16 @@ world(async () => {
                 ["OpenAI", "Not in use", "ok", "Working (checked 23 Nov 2026)", ["edit", "check", "remove"]]],
             ["a key the provider refused", key({ check: { kind: "failed", reason: "http-401", at: noon } }), {}, "",
                 ["OpenAI", "Not in use", "danger", "Check failed: the provider refused the key", ["edit", "check", "remove"]]],
+            // http-404 is also what a Check saved before the family existed.
+            ...["http-404", "model-unavailable"].map(reason => ["a key whose test model is gone: " + reason, key({ check: { kind: "failed", reason, at: noon } }), {}, "",
+                ["OpenAI", "Not in use", "danger", "Check failed: the test model is not available", ["edit", "check", "remove"]]]),
+            ["a key whose provider gave no model list", key({ check: { kind: "failed", reason: "list-http-404", at: noon } }), {}, "",
+                ["OpenAI", "Not in use", "danger", "Check failed: the provider did not list its models", ["edit", "check", "remove"]]],
             ["a key the Check could not reach", key({ check: { kind: "failed", reason: "network-timeout", at: noon } }), {}, "",
                 ["OpenAI", "Not in use", "danger", "Check failed: Jarvis could not reach the provider", ["edit", "check", "remove"]]],
             ["a key whose Check runs", key(), {}, id,
                 ["OpenAI", "Not in use", "info", "Checking", []]],
-            ["a speech key no Check can answer", key({ id, label: "ElevenLabs", name: "ElevenLabs", provider: "elevenlabs", providerLabel: "ElevenLabs", model: "", checkable: false }),
+            ["a speech key no Check can answer", key({ id, label: "ElevenLabs", name: "ElevenLabs", provider: "elevenlabs", providerLabel: "ElevenLabs", checkable: false }),
                 { voiceAccount: id, voiceProvider: "elevenlabs" }, "",
                 ["ElevenLabs", "Used by Voice", "info", "Check unavailable for this provider", ["edit", "remove"]]],
             ["a key another app stored", key({ own: false }), {}, "",
@@ -1531,7 +1536,7 @@ world(async () => {
             // Each question the row asks says what it stops, and only an
             // action that asks carries one.
             assert.deepEqual(Object.keys(drawn.confirm).sort(), drawn.actions.filter(action => action !== "edit").sort(), name + ": questions");
-            if (drawn.confirm.check !== undefined) assert.ok(drawn.confirm.check.includes(row.model) && drawn.confirm.check.includes(row.providerLabel), name + ": the Check names its request");
+            if (drawn.confirm.check !== undefined) assert.ok(drawn.confirm.check.includes(row.providerLabel), name + ": the Check names its provider");
             const uses = Words.usedBy(row.id, merged, cloudVoice(merged.voiceProvider));
             for (const action of ["remove", "forget"]) if (drawn.confirm[action] !== undefined)
                 assert.equal(uses.every(feature => drawn.confirm[action].includes(feature)), true, name + ": the removal names what it stops");

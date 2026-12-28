@@ -38,7 +38,7 @@ Item {
                 // evaluation under qmltestrunner reads a root property of
                 // the file as undefined.
                 property var keyList: [{ id: "key-a", label: "OpenAI", name: "OpenAI", provider: "openai", providerLabel: "OpenAI", own: true,
-                    presence: "present", model: "gpt-4.1-nano", checkable: true, check: { kind: "none" } }]
+                    presence: "present", checkable: true, check: { kind: "none" } }]
                 property bool voiceCleared: false
                 function keysChanged() { host.rereads += 1; }
             }

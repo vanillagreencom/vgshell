@@ -8,6 +8,20 @@ const plugin = path.join(tree, "shell/plugins/vgs.jarvis");
 const privateKey = "fixture-secret-private";
 const chat = { choices: [{ message: { role: "assistant", content: "OK" }, finish_reason: "length" }],
     usage: { prompt_tokens: 12, completion_tokens: 1, total_tokens: 13 } };
+// Each key row's model list, in the ids its provider documents, and the member
+// its Check asks: none holds the row's fixed engine model, and each holds a
+// variant or an older member the Check must pass over.
+const LISTS = {
+    openai: [["gpt-realtime-2.1-mini", "gpt-5.4-nano-2026-03-17", "gpt-5.4-nano", "gpt-6-luna", "gpt-6-luna-pro", "gpt-5.6-luna"], "gpt-6-luna"],
+    anthropic: [["claude-opus-5-6", "claude-haiku-4-5-20251001", "claude-haiku-5-5"], "claude-haiku-5-5"],
+    openrouter: [["google/gemini-nano-banana-3", "openai/gpt-5.9-luna", "openai/gpt-5.10-luna", "openai/gpt-5.10-luna:batch"], "openai/gpt-5.10-luna"],
+    groq: [["whisper-large-v3", "openai/gpt-oss-safeguard-20b", "openai/gpt-oss-20b"], "openai/gpt-oss-20b"],
+    cerebras: [["qwen-3.8-27b", "gpt-oss-120b"], "gpt-oss-120b"],
+    mistral: [["voxtral-mini-latest", "mistral-small-2603", "mistral-embed"], "mistral-small-2603"],
+    gemini: [["models/gemini-3.8-flash-lite-tts", "models/gemini-3.1-flash-lite", "models/gemini-3.5-flash-lite", "models/gemini-3.6-flash"], "gemini-3.5-flash-lite"]
+};
+// Past the 64 KiB reply bound, as OpenRouter's list is.
+const catalog = provider => ({ object: "list", data: LISTS[provider][0].map(id => ({ id, object: "model", created: 0 })), padding: "x".repeat(65537) });
 const messages = { type: "message", role: "assistant", content: [{ type: "text", text: "OK" }], usage: { output_tokens: 1 } };
 
 world(async () => {
@@ -16,7 +30,8 @@ world(async () => {
     const { Secrets } = require(path.join(plugin, "backend/Secrets.js"));
     const store = new Secrets(directory, env);
     const originalFetch = global.fetch;
-    let calls = [], attempts = 0, payload = chat, httpStatus = 200;
+    const { PROVIDERS } = require(path.join(plugin, "AccountProviders.js"));
+    let calls = [], lists = [], attempts = 0, payload = chat, httpStatus = 200, listed = catalog("openai"), listStatus = 200;
     const callLog = () => fs.existsSync(path.join(env.XDG_STATE_HOME, "secret-calls"))
         ? fs.readFileSync(path.join(env.XDG_STATE_HOME, "secret-calls"), "utf8").trim().split("\n").filter(Boolean).map(JSON.parse) : [];
     const standin = async (url, options) => {
@@ -27,8 +42,13 @@ world(async () => {
         assert.equal(audit.at(-1).outcome, "pending");
         assert.equal(audit.at(-1).decision, "send");
         const headers = new Headers(options.headers);
-        calls.push({ url, method: options.method, body: JSON.parse(options.body), headers });
         assert.equal(options.redirect, "manual", "the network door owns redirect refusal");
+        if (options.method === "GET") {
+            assert.equal(options.body, undefined);
+            lists.push({ url, headers });
+            return new Response(JSON.stringify(listed), { status: listStatus });
+        }
+        calls.push({ url, method: options.method, body: JSON.parse(options.body), headers });
         return new Response(typeof payload === "string" ? payload : JSON.stringify(payload), { status: httpStatus });
     };
     global.fetch = standin;
@@ -48,11 +68,12 @@ world(async () => {
     }
     async function verified(folder, provider = "openai", origin = "https://api.openai.com", model = "") {
         const { judge, id } = account(folder, provider, origin);
-        const before = calls.length;
+        const before = calls.length, listsBefore = lists.length;
         const usage = () => require(path.join(plugin, "backend/Audit.js")).readUsage({ state: directory }).rows;
         const usageBefore = usage().length;
         assert.deepEqual(await judge.verify(id, "user", undefined, model), { kind: "verified" });
         assert.equal(calls.length, before + 1, "one inference request");
+        assert.equal(lists.length, listsBefore + (model === "" ? 1 : 0), "a requested model reads no list");
         assert.equal(judge.accounts.find(item => item.id === id).state.kind, "verified");
         assert.equal(JSON.stringify(judge.status()).includes(privateKey), false);
         assert.equal(usage().length, usageBefore + (provider === "openai" ? 1 : 0));
@@ -64,22 +85,31 @@ world(async () => {
         // noStore: the fields each provider documents for keeping the exchange
         // unstored, beyond the chat body itself.
         const chatRows = [
-            ["openai", "/v1/chat/completions", "", "max_completion_tokens", { store: false }],
-            ["openrouter", "/api/v1/chat/completions", "", "max_tokens", { provider: { data_collection: "deny" } }],
-            ["groq", "/openai/v1/chat/completions", "", "max_tokens", {}],
-            ["cerebras", "/v1/chat/completions", "fixture-model", "max_completion_tokens", {}],
-            ["mistral", "/v1/chat/completions", "", "max_tokens", {}],
-            ["gemini", "/v1beta/openai/chat/completions", "", "max_tokens", {}]
+            ["openai", "/v1/chat/completions", "", "max_completion_tokens", { store: false }, "/v1/models"],
+            ["openrouter", "/api/v1/chat/completions", "", "max_tokens", { provider: { data_collection: "deny" } }, "/api/v1/models"],
+            ["groq", "/openai/v1/chat/completions", "", "max_tokens", {}, "/openai/v1/models"],
+            ["cerebras", "/v1/chat/completions", "", "max_completion_tokens", {}, "/v1/models"],
+            ["mistral", "/v1/chat/completions", "", "max_tokens", {}, "/v1/models"],
+            ["gemini", "/v1beta/openai/chat/completions", "", "max_tokens", {}, "/v1beta/openai/models"],
+            ["cerebras", "/v1/chat/completions", "fixture-model", "max_completion_tokens", {}]
         ];
+        assert.deepEqual(Object.keys(LISTS).sort(), PROVIDERS.filter(row => row.kind === "key").map(row => row.id).sort(), "every key row has a list here");
+        for (const row of PROVIDERS.filter(item => item.kind === "key"))
+            assert.equal(LISTS[row.id][0].some(id => id.replace("models/", "") === row.probe.model), false, row.id + " lists no fixed model");
         const chatBodies = async (folder, rows) => {
-            for (const [provider, route, model, limit, noStore] of rows) {
+            for (const [provider, route, model, limit, noStore, listRoute] of rows) {
                 payload = chat;
+                listed = catalog(provider);
                 const request = await verified(folder, provider, "https://fixture.invalid", model);
                 assert.equal(request.url, "https://fixture.invalid" + route);
                 const { model: sent, messages: asked, stream, [limit]: tokens, ...extra } = request.body;
-                assert.equal(typeof sent, "string");
+                assert.equal(sent, model || LISTS[provider][1]);
+                if (model === "") {
+                    assert.equal(lists.at(-1).url, "https://fixture.invalid" + listRoute);
+                    assert.equal(lists.at(-1).headers.get("authorization"), "Bearer " + privateKey);
+                }
                 assert.deepEqual(asked, [{ role: "user", content: "Reply OK." }]);
-                assert.equal(tokens, 1);
+                assert.ok(tokens >= 16, "OpenRouter documents 16 as the least some providers take");
                 assert.equal(stream, false);
                 assert.deepEqual(extra, noStore, provider + " no-store fields");
                 assert.equal(request.headers.get("authorization"), "Bearer " + privateKey);
@@ -89,21 +119,28 @@ world(async () => {
         await chatBodies(plugin, chatRows);
         await mutant("backend/Accounts.js", "verify-no-store", "Object.assign(body, Providers.select(row.id).noStore);",
             "void Providers;", folder => chatBodies(folder, chatRows.slice(0, 2)));
-        controls++;
+        await mutant("backend/Accounts.js", "verify-fixed-model", "await this.testModel(account, row, signal)", "row.probe.model",
+            folder => chatBodies(folder, chatRows.slice(0, 1)));
+        controls += 2;
         payload = messages;
+        listed = catalog("anthropic");
         const anthropic = await verified(plugin, "anthropic", "https://fixture.invalid");
         assert.equal(anthropic.url, "https://fixture.invalid/v1/messages");
-        assert.equal(anthropic.body.max_tokens, 1);
+        assert.equal(anthropic.body.model, LISTS.anthropic[1]);
+        assert.equal(lists.at(-1).url, "https://fixture.invalid/v1/models?limit=1000");
+        assert.equal(lists.at(-1).headers.get("x-api-key"), privateKey);
+        assert.equal(lists.at(-1).headers.get("anthropic-version"), "2023-06-01");
         assert.equal(anthropic.headers.get("x-api-key"), privateKey);
         assert.equal(anthropic.headers.get("anthropic-version"), "2023-06-01");
         cases++;
         payload = chat;
+        listed = catalog("openai");
 
         for (const [value, status, reason] of [
             [{ models: ["fixture"] }, 200, "no-inference"],
             [{ choices: [{ message: { role: "assistant", content: "" } }] }, 200, "no-inference"],
             ["not-json", 200, "reply-json"], [{ ...chat, padding: "x".repeat(65537) }, 200, "reply-limit"],
-            [chat, 401, "http-401"], [chat, 302, "network-redirect"]
+            [chat, 401, "http-401"], [chat, 404, "http-404"], [chat, 302, "network-redirect"]
         ]) {
             payload = value; httpStatus = status;
             const { judge, id } = account(plugin);
@@ -111,10 +148,27 @@ world(async () => {
             cases++;
         }
         payload = chat; httpStatus = 200;
+        // The list's own failures: no test request follows one.
+        for (const [value, status, reason] of [
+            [{ data: [{ id: "gpt-realtime-2.1" }] }, 200, "model-unavailable"], [{ models: [] }, 200, "list-shape"],
+            [{ data: [], padding: "x".repeat(4 * 1024 * 1024) }, 200, "reply-limit"],
+            [catalog("openai"), 401, "http-401"], [catalog("openai"), 404, "list-http-404"]
+        ]) {
+            listed = value; listStatus = status;
+            const { judge, id } = account(plugin);
+            const before = calls.length;
+            assert.deepEqual(await judge.verify(id, "user"), { kind: "unavailable", reason });
+            assert.equal(calls.length, before);
+            cases++;
+        }
+        listed = catalog("openai"); listStatus = 200;
         const neededModel = async folder => {
-            const pair = account(folder, "cerebras");
+            const { judge } = account(folder);
+            const row = PROVIDERS.find(item => item.id === "ollama");
+            const local = judge.account(row, "local", { kind: "found" }, { kind: "local", origin: row.origin });
+            judge.accounts = [local];
             const count = attempts;
-            assert.deepEqual(await pair.judge.verify(pair.id, "user"), { kind: "unavailable", reason: "model-required" });
+            assert.deepEqual(await judge.verify(local.id, "user"), { kind: "unavailable", reason: "model-required" });
             assert.equal(attempts, count);
         };
         await neededModel(plugin);
@@ -147,17 +201,22 @@ world(async () => {
             const net = require(path.join(folder, "backend/net.js"));
             const create = net.create;
             let used = 0;
+            const signals = new Set();
             net.create = selected => {
                 const door = create(selected);
-                return { ...door, request(...args) { used++; return door.request(...args); } };
+                return { ...door, request(...args) { used++; signals.add(args[1].signal); return door.request(...args); } };
             };
-            try { await verified(folder); assert.equal(used, 1, "verification must use the network door"); }
+            try {
+                await verified(folder);
+                assert.equal(used, 2, "both requests must use the network door");
+                assert.equal(signals.size, 1, "both requests share one deadline");
+            }
             finally { net.create = create; }
         };
         await doorUse(plugin);
-        const requestLine = "response = await start(() => door.request(item, { url: target.url, headers, key, signal }, grants));";
+        const requestLine = "response = await start(() => door.request(item, { url: target.url, method, headers, key, signal }, grants));";
         await mutant("backend/Accounts.js", "verify-door-bypass", requestLine,
-            'response = await start(() => fetch(target.url, { method: "POST", headers: { ...headers, [key.header]: key.prefix + key.value }, body: item.content, redirect: "manual", signal }).then(response => ({ kind: "response", response, close() {} })));',
+            'response = await start(() => fetch(target.url, { method, headers: { ...headers, [key.header]: key.prefix + key.value }, body: method === "GET" ? undefined : item.content, redirect: "manual", signal }).then(response => ({ kind: "response", response, close() {} })));',
             doorUse);
         controls++;
 
@@ -203,16 +262,17 @@ world(async () => {
             } finally { payload = chat; }
         };
         await replyLimit(plugin);
-        await mutant("backend/Accounts.js", "verify-reply-bound", "if (size > MAX_BYTES)",
+        await mutant("backend/Accounts.js", "verify-reply-bound", "if (size > bound)",
             "if (false)", replyLimit);
         controls++;
         const clearedKey = async folder => {
             const pair = account(folder);
             const lookup = pair.judge.secrets.lookup.bind(pair.judge.secrets);
-            let bytes;
-            pair.judge.secrets.lookup = ref => { bytes = lookup(ref); return bytes; };
+            const read = [];
+            pair.judge.secrets.lookup = ref => { read.push(lookup(ref)); return read.at(-1); };
             assert.deepEqual(await pair.judge.verify(pair.id, "user"), { kind: "verified" });
-            assert.ok(bytes.every(value => value === 0), "the retrieved key Buffer is cleared");
+            assert.equal(read.length, 2);
+            assert.ok(read.every(bytes => bytes.every(value => value === 0)), "each retrieved key Buffer is cleared");
         };
         await clearedKey(plugin);
         await mutant("backend/Accounts.js", "verify-clear-key", "keyBytes?.fill(0);",
@@ -220,10 +280,10 @@ world(async () => {
         controls++;
 
         const noDiscoveryRequest = async folder => {
-            const before = calls.length;
+            const before = attempts;
             account(folder);
             await new Promise(resolve => setImmediate(resolve)); // Complete any mistakenly started async request.
-            assert.equal(calls.length, before);
+            assert.equal(attempts, before);
         };
         await noDiscoveryRequest(plugin);
         await mutant("backend/Accounts.js", "verify-during-discovery", "this.accounts = result.slice(0, MAX_ROWS);\n        return this.accounts;",

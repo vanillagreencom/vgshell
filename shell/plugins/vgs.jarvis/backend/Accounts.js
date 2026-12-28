@@ -22,7 +22,16 @@ const MAX_ROWS = 32; // The core's presenceList and choices ceiling.
 // The sign-in programs whose own model list the Jarvis page offers.
 const MODEL_LISTS = { claude: ClaudeCode, codex: CodexHarness, copilot: CopilotHarness, pi: PiHarness };
 const MAX_BYTES = 64 * 1024;
+// A key's model list: OpenRouter's was 1,001,147 bytes for 496 models
+// (GET https://openrouter.ai/api/v1/models, 2026-12-27).
+const MAX_LIST_BYTES = 4 * 1024 * 1024;
 const PROBE_TEXT = "Reply OK.";
+// The output limit of a key's Check. OpenAI documents only a positive limit
+// that counts reasoning, and OpenRouter that some providers refuse one under
+// 16 (their chat completion references, 2026-12-27). A family member can
+// reason by default, so this leaves it room; an answer the limit cuts off
+// still counts its output tokens as proof.
+const PROBE_TOKENS = 256;
 // Every Verify route and local catalog's bound on a stalled provider or
 // program, not a latency budget.
 const PROBE_MS = 30000;
@@ -558,8 +567,9 @@ class Accounts {
         }
     }
 
-    // One bound for the server metadata and Verify replies this owner reads.
-    async reply(response, area) {
+    // The server metadata, model list and Verify replies this owner reads,
+    // each to BOUND bytes.
+    async reply(response, area, bound = MAX_BYTES) {
         if (response.body === null) fail(area + "=reply-empty");
         const reader = response.body.getReader();
         const chunks = [];
@@ -570,7 +580,7 @@ class Accounts {
                 try { part = await reader.read(); } catch { fail(area + "=reply-stream"); }
                 if (part.done) break;
                 size += part.value.byteLength;
-                if (size > MAX_BYTES) fail(area + "=reply-limit");
+                if (size > bound) fail(area + "=reply-limit");
                 chunks.push(Buffer.from(part.value));
             }
         } finally { reader.releaseLock(); }
@@ -665,7 +675,7 @@ class Accounts {
     /**
      * The saved Brain account id's account among keyring references, local
      * servers and subscription directories, with the model it names: its
-     * row's Verify probe model, "" for a row without one. A key whose row
+     * row's probe.model, "" for a row without one. A key whose row
      * lists its models and a subscription name none, "": the engine runs
      * the model and effort of the settings, "" for a program's own default.
      * Whether the engine runs it is accepted()'s. It runs no vendor command
@@ -773,7 +783,9 @@ class Accounts {
     /**
      * One minimal inference request, after the user's explicit Verify. An API
      * or local route sends one non-streaming HTTP request through the outbound
-     * door. A subscription never takes that route: its vendor program owns the
+     * door, a stored key with no REQUESTEDMODEL after reading its test model
+     * from the provider's list (testModel), both under one deadline. A
+     * subscription never takes that route: its vendor program owns the
      * login, so the mediated harness handoff runs it, and Claude Code and Codex each have
      * one. Every route passes the same pass the same release and pre-transfer audit record.
      */
@@ -811,16 +823,19 @@ class Accounts {
         }
         if (account.source.kind === "variable") fail("verify=key-reference-required");
         if (!row.probe) fail("verify=speech-inference-unavailable");
-        const model = modelOf(requestedModel) || row.probe.model;
+        const ref = account.source.kind === "keyring" ? account.source.reference : null;
+        const signal = AbortSignal.timeout(PROBE_MS);
+        const model = modelOf(requestedModel) || (ref === null ? "" : await this.testModel(account, row, signal));
+        const limit = ref === null ? 1 : PROBE_TOKENS;
         if (row.probe.driver !== "llama" && !model) fail("verify=model-required");
         let body;
         switch (row.probe.driver) {
         case "chat":
             body = { model, messages: [{ role: "user", content: PROBE_TEXT }], stream: false,
-                [row.probe.limit]: 1 };
+                [row.probe.limit]: limit };
             break;
         case "messages":
-            body = { model, max_tokens: 1, messages: [{ role: "user", content: PROBE_TEXT }], stream: false };
+            body = { model, max_tokens: limit, messages: [{ role: "user", content: PROBE_TEXT }], stream: false };
             break;
         case "ollama":
             body = { model, prompt: PROBE_TEXT, stream: false, options: { num_predict: 1 } };
@@ -833,27 +848,11 @@ class Accounts {
         }
         // The provider row's no-store fields, which every brain request carries too.
         Object.assign(body, Providers.select(row.id).noStore);
-        const ref = account.source.kind === "keyring" ? account.source.reference : null;
-        const origin = ref === null ? account.source.origin : ref.origin;
-        const target = Net.endpoint(origin + row.probe.path);
-        return this.released(account, row.id, target.origin, JSON.stringify(body), async ({ selected, item, grants, start, usage }) => {
-            const door = Net.create(selected);
-            let keyBytes, response, counted = false;
-            const signal = AbortSignal.timeout(PROBE_MS);
+        return this.exchange(account, row, row.probe.path, { method: "POST", signal }, JSON.stringify(body), async (response, usage) => {
+            let counted = false;
             try {
-                let key;
-                if (ref !== null) {
-                    Net.assertKeyTarget(target.url, ref.origin);
-                    keyBytes = this.secrets.lookup(ref);
-                    const value = keyBytes.toString("utf8");
-                    key = { origin: ref.origin, value, header: row.probe.header, prefix: row.probe.prefix };
-                }
-                const headers = { "content-type": "application/json" };
-                if (row.probe.driver === "messages") headers["anthropic-version"] = "2023-06-01";
-                response = await start(() => door.request(item, { url: target.url, headers, key, signal }, grants));
-                if (response.kind !== "response") fail("verify=release-refused");
-                if (!response.response.ok) fail("verify=http-" + response.response.status);
-                const result = await this.reply(response.response, "verify");
+                if (!response.ok) fail("verify=http-" + response.status);
+                const result = await this.reply(response, "verify");
                 if (row.id === "openai") {
                     counted = true;
                     usage({ call: "verify", model, account: ref?.account, tier: result.service_tier, usage: result.usage });
@@ -885,13 +884,62 @@ class Accounts {
                 }
                 return (typeof text === "string" && text.trim() !== "") || (Number.isSafeInteger(tokens) && tokens > 0);
             } finally {
-                try {
-                    if (row.id === "openai" && response?.kind === "response" && !counted) usage({ call: "verify", model, account: ref?.account });
-                } finally {
-                    response?.close();
-                    door.close();
-                    keyBytes?.fill(0);
+                if (row.id === "openai" && !counted) usage({ call: "verify", model, account: ref?.account });
+            }
+        });
+    }
+
+    /**
+     * The model a stored key's Check asks: the newest member of its row's
+     * test family among the models the provider lists for the key. The id
+     * alone orders them, since Cerebras documents created as 0.
+     */
+    async testModel(account, row, signal) {
+        let models;
+        await this.exchange(account, row, row.probe.list, { method: "GET", signal }, "", async response => {
+            // A list that is not there says nothing of the test model.
+            if (!response.ok) fail("verify=" + (response.status === 404 ? "list-http-" : "http-") + response.status);
+            const value = await this.reply(response, "verify", MAX_LIST_BYTES);
+            if (!Array.isArray(value?.data) || value.data.some(model => typeof model?.id !== "string")) fail("verify=list-shape");
+            // Gemini lists models/ID and documents ID for a request.
+            models = value.data.map(model => row.probe.family.exec(model.id.replace(/^models\//, ""))).filter(match => match !== null);
+            return true;
+        });
+        // Numeric collation puts 5.10 above 5.4, and latest above a number.
+        models.sort((left, right) => right[1].localeCompare(left[1], "en", { numeric: true }) || (left[0] < right[0] ? -1 : 1));
+        if (models.length === 0) fail("verify=model-unavailable");
+        return models[0][0];
+    }
+
+    /**
+     * One audited request of ACCOUNT's Verify to PATH at its own origin, a
+     * stored key attached to its stored origin alone. read(response, usage)
+     * judges the answer while the door is open; the door closes and the key
+     * bytes are cleared however it ends.
+     */
+    async exchange(account, row, path, { method, signal }, content, read) {
+        const ref = account.source.kind === "keyring" ? account.source.reference : null;
+        const target = Net.endpoint((ref === null ? account.source.origin : ref.origin) + path);
+        return this.released(account, row.id, target.origin, content, async ({ selected, item, grants, start, usage }) => {
+            const door = Net.create(selected);
+            let keyBytes, response;
+            try {
+                let key;
+                if (ref !== null) {
+                    Net.assertKeyTarget(target.url, ref.origin);
+                    keyBytes = this.secrets.lookup(ref);
+                    const value = keyBytes.toString("utf8");
+                    key = { origin: ref.origin, value, header: row.probe.header, prefix: row.probe.prefix };
                 }
+                const headers = { "content-type": "application/json" };
+                if (row.probe.driver === "messages") headers["anthropic-version"] = "2023-06-01";
+                response = await start(() => door.request(item, { url: target.url, method, headers, key, signal }, grants));
+                if (response.kind !== "response") fail("verify=release-refused");
+                return await read(response.response, usage);
+            } finally {
+                response?.close();
+                door.close();
+                keyBytes?.fill(0);
             }
         });
     }
@@ -1003,7 +1051,7 @@ class Accounts {
             const check = checks.kind !== "read" ? { kind: "unreadable" }
                 : checks.checks.get(this.secrets.identity(reference)) || { kind: "none" };
             return { id: item.id, label: labels.get(item), name: item.label, provider: item.provider, providerLabel: row.label, own: this.secrets.isOwn(reference),
-                presence, model: row.probe === undefined ? "" : row.probe.model, checkable: row.probe !== undefined && row.probe.model !== "", check };
+                presence, checkable: row.probe !== undefined && row.probe.model !== "", check };
         });
         const apps = this.accounts.map((item, index) => item.source.kind === "keyring" ? null : { ...accounts[index], id: item.id })
             .filter(item => item !== null);

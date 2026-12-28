@@ -5,6 +5,22 @@
 // row's keyPage is the vendor's page that creates an API key, which the
 // key editor offers beside its provider. A key row's models, where it has them,
 // are the models its account runs, as the Jarvis page offers them.
+//
+// A key row's probe.model is the model the conversation engine runs for that
+// key; "" is no AI model. The key's Check never reads it: it asks the newest
+// member of probe.family the provider lists at probe.list, so retiring one
+// model fails no working key. A family is the provider's small text model with
+// no version named, its one group the part that orders its members: a version,
+// or for gpt-oss a size. OpenAI's nano line ends in its Luna line. Each list
+// is {data: [{id}]}, whole in one reply: OpenAI gives 10,000 models and
+// Anthropic 20 unless a limit asks for up to 1000, OpenRouter gives all unless
+// one is asked, and Groq, Cerebras, Mistral and Gemini document no paging.
+// Read 2026-12-27:
+// developers.openai.com/api/reference/resources/models/methods/list and
+// /api/docs/deprecations, platform.claude.com/docs/en/api/models/list,
+// openrouter.ai/docs/api/api-reference/models/get-models,
+// console.groq.com/docs/models, inference-docs.cerebras.ai/api-reference/models/list-models,
+// docs.mistral.ai/api/endpoint/models, ai.google.dev/gemini-api/docs/openai.
 var PROVIDERS = [
     { id: "claude", label: "Claude Code", kind: "cli", origin: "https://api.anthropic.com", signIn: ["claude", "auth", "login"] },
     { id: "codex", label: "Codex", kind: "cli", signIn: ["codex", "login"] },
@@ -22,27 +38,27 @@ var PROVIDERS = [
     { id: "pi", label: "Pi", kind: "cli", signIn: ["pi", "--no-session", "--no-extensions", "--no-skills",
         "--no-prompt-templates", "--no-themes", "--no-context-files", "--no-approve", "--no-tools", "--no-mcp"] },
     { id: "openai", label: "OpenAI", kind: "key", variable: "OPENAI_API_KEY", origin: "https://api.openai.com", keyPage: "https://platform.openai.com/api-keys",
-        probe: { driver: "chat", path: "/v1/chat/completions", model: "gpt-4.1-nano", limit: "max_completion_tokens", header: "authorization", prefix: "Bearer " } },
+        probe: { driver: "chat", path: "/v1/chat/completions", model: "gpt-4.1-nano", list: "/v1/models", family: /^gpt-([0-9.]+)-(?:nano|luna)$/, limit: "max_completion_tokens", header: "authorization", prefix: "Bearer " } },
     { id: "anthropic", label: "Anthropic", kind: "key", variable: "ANTHROPIC_API_KEY", origin: "https://api.anthropic.com", keyPage: "https://console.anthropic.com/settings/keys",
-        probe: { driver: "messages", path: "/v1/messages", model: "claude-haiku-4-5", header: "x-api-key", prefix: "" },
+        probe: { driver: "messages", path: "/v1/messages", model: "claude-haiku-4-5", list: "/v1/models?limit=1000", family: /^claude-haiku-([0-9]{1,2}(?:-[0-9]{1,2})?)(?:-[0-9]{8})?$/, header: "x-api-key", prefix: "" },
         // A fixed list (2026-10-10): the models backend/AnthropicMessages.js
         // runs, each with the effort levels the Messages API takes for it
-        // and the API's own default. Reading the vendor's Models API would
-        // be a new outbound path that carries the key.
+        // and the API's own default. The page reads no Models API for it:
+        // only a Check the user asks for sends the key there.
         models: [
             { value: "claude-opus-5-5", label: "Claude Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"], effort: "medium", own: false },
             { value: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", efforts: ["low", "medium", "high", "xhigh", "max"], effort: "high", own: false },
             { value: "claude-haiku-4-5", label: "Claude Haiku 4.5", efforts: [], effort: "", own: false }] },
     { id: "openrouter", label: "OpenRouter", kind: "key", variable: "OPENROUTER_API_KEY", origin: "https://openrouter.ai", keyPage: "https://openrouter.ai/keys",
-        probe: { driver: "chat", path: "/api/v1/chat/completions", model: "openai/gpt-4.1-nano", limit: "max_tokens", header: "authorization", prefix: "Bearer " } },
+        probe: { driver: "chat", path: "/api/v1/chat/completions", model: "openai/gpt-4.1-nano", list: "/api/v1/models", family: /^openai\/gpt-([0-9.]+)-(?:nano|luna)$/, limit: "max_tokens", header: "authorization", prefix: "Bearer " } },
     { id: "groq", label: "Groq", kind: "key", variable: "GROQ_API_KEY", origin: "https://api.groq.com", keyPage: "https://console.groq.com/keys",
-        probe: { driver: "chat", path: "/openai/v1/chat/completions", model: "llama-3.1-8b-instant", limit: "max_tokens", header: "authorization", prefix: "Bearer " } },
+        probe: { driver: "chat", path: "/openai/v1/chat/completions", model: "llama-3.1-8b-instant", list: "/openai/v1/models", family: /^openai\/gpt-oss-([0-9]+)b$/, limit: "max_tokens", header: "authorization", prefix: "Bearer " } },
     { id: "cerebras", label: "Cerebras", kind: "key", variable: "CEREBRAS_API_KEY", origin: "https://api.cerebras.ai",
-        probe: { driver: "chat", path: "/v1/chat/completions", model: "", limit: "max_completion_tokens", header: "authorization", prefix: "Bearer " } },
+        probe: { driver: "chat", path: "/v1/chat/completions", model: "", list: "/v1/models", family: /^gpt-oss-([0-9]+)b$/, limit: "max_completion_tokens", header: "authorization", prefix: "Bearer " } },
     { id: "mistral", label: "Mistral", kind: "key", variable: "MISTRAL_API_KEY", origin: "https://api.mistral.ai", keyPage: "https://console.mistral.ai/api-keys",
-        probe: { driver: "chat", path: "/v1/chat/completions", model: "mistral-small-latest", limit: "max_tokens", header: "authorization", prefix: "Bearer " } },
+        probe: { driver: "chat", path: "/v1/chat/completions", model: "mistral-small-latest", list: "/v1/models", family: /^mistral-small-([0-9]{4}|latest)$/, limit: "max_tokens", header: "authorization", prefix: "Bearer " } },
     { id: "gemini", label: "Gemini", kind: "key", variable: "GEMINI_API_KEY", origin: "https://generativelanguage.googleapis.com", keyPage: "https://aistudio.google.com/apikey",
-        probe: { driver: "chat", path: "/v1beta/openai/chat/completions", model: "gemini-2.5-flash-lite", limit: "max_tokens", header: "authorization", prefix: "Bearer " } },
+        probe: { driver: "chat", path: "/v1beta/openai/chat/completions", model: "gemini-2.5-flash-lite", list: "/v1beta/openai/models", family: /^gemini-([0-9.]+)-flash-lite$/, limit: "max_tokens", header: "authorization", prefix: "Bearer " } },
     // A speech key: it serves the ElevenLabs voice, never an AI model.
     { id: "elevenlabs", label: "ElevenLabs", kind: "speech-key", variable: "ELEVENLABS_API_KEY", origin: "https://api.elevenlabs.io",
         keyPage: "https://elevenlabs.io/app/settings/api-keys" },
