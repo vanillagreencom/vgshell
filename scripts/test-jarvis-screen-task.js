@@ -358,8 +358,8 @@ async function main() {
                     assert.equal(routed.kind, "held", profile);
                     const card = w.runner.state.approval;
                     assert.deepEqual([card.grantable, card.label], [false, ""], profile + ": no Always allow");
-                    assert.deepEqual([card.text.split("\n")[0], card.text.includes(TASK), card.details, card.verb], [CALL.name, false, TASK, "Start"],
-                        "the card names the task and leaves its words to details");
+                    assert.deepEqual([card.text.split("\n")[0], card.text.includes(TASK), card.details, card.verb], [CALL.name + "?", false, TASK, "Start"],
+                        "the card asks the task's name and leaves its words to details");
                     assert.equal(Session.validate(w.runner.state), true, "details cross the state wire");
                     assert.deepEqual([w.published, told("client")], [[], []], "nothing starts before the Yes");
                     w.yes();

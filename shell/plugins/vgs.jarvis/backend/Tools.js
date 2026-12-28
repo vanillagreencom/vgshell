@@ -60,7 +60,7 @@ const screenTask = { type: "string", minLength: 1, maxLength: 300, pattern: "^[^
     + " When no background way is offered or it fails, say so and ask whether to use the screen; never take it unasked." };
 // Two to six words with no control or separator character, at most 60 characters.
 const screenTaskName = { type: "string", minLength: 1, maxLength: 60, pattern: "^[^\\s\\u0000-\\u001f\\u007f-\\u009f]+(?: [^\\s\\u0000-\\u001f\\u007f-\\u009f]+){1,5}$(?![\\s\\S])",
-    description: "The act and its target in two to six words, for example \"Fill in the expense form\". The user sees it on the permission card and while the task runs." };
+    description: "The task as a request in two to six words, for example \"Fill in the expense form\". The permission card asks it as a question and the running task shows it as written." };
 const sha256 = { type: "string", pattern: "^[0-9a-f]{64}$(?![\\s\\S])" };
 
 // Each row owns its argument shape, effect, executor, requirement and output
@@ -145,7 +145,7 @@ const TABLE = {
     // OpenAI's Skydive model does the task on the focused display through
     // the freefall client (ScreenTask.js). Its answer is labelled screen only
     // where it carries Skydive's own words.
-    "screen.task": { sentence: "{name}\nOpenAI sees this screen. Skydive clicks and types until it is done or you press Stop.", effect: "external", executor: "screen-task", command: null, schema: { task: screenTask, name: screenTaskName }, source: "desktop", labelled: true },
+    "screen.task": { sentence: "{name}?\nOpenAI sees this screen. Skydive clicks and types until it is done or you stop it.", effect: "external", executor: "screen-task", command: null, schema: { task: screenTask, name: screenTaskName }, source: "desktop", labelled: true },
     "task.start": { sentence: "Start task {goal} in {cwd}, agent {agent}, account {account}", effect: "exec", executor: "task", command: null, schema: { goal: text, cwd: absolute, agent: text, account: text }, optional: ["agent", "account"], paths: [["cwd", "workspace"]], source: "agent" },
     "browser": { sentence: "Browser {command} with {args}", executor: "browser", command: "agent-browser", schema: { command: text, args: objectValue } },
     // Proposed by a harness brain's own program through its approval
