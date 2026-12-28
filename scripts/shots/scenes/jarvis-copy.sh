@@ -443,11 +443,13 @@ old = '"/home/fixture/draft.txt"'
 assert text.count(old) == 1, old
 open(path, "w").write(text.replace(old, json.dumps(long_path)))
 PYPATH
-  printf '%s\n' "$long_answer" >"$gates/reply-text"
   tree_rescan "the Jarvis copy fixtures and sheet are scanned"
   expect "Jarvis enables for copy images" ok ipc shell setPluginEnabled vgs.jarvis true
   expect "Jarvis is placed for copy images" ok ipc shell setPluginPlaced vgs.jarvis true
   expect_poll "the Jarvis copy daemon answers" ready jarvis_started
+  # The scripted brain answers with these words (scripted.js reply-text);
+  # the daemon makes the gate folder as it starts.
+  printf '%s\n' "$long_answer" >"$gates/reply-text"
   close_notices
   jarvis_asks_ready
   jarvis_asks_control --seed 0
