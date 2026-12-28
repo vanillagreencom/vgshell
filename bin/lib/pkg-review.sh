@@ -30,20 +30,6 @@ vgs_pkg_review_command() { # HEADING WORD...
 kind="${1:-}"
 shift
 case "$kind" in
-  agent-run) # OUTPUT COMMAND ARG...
-    vgs_tui_transcript "$kind" "$@"
-    capture=$1
-    shift
-    vgs_tui_interval_open
-    # The package owner signals this wrapper, not the agent.
-    vgs_tui_forwarded "$@"
-    status=$vgs_tui_forwarded_status
-    # The owner reads a missing capture as output it could not read.
-    if ! vgs_tui_interval_cut "$capture"; then
-      rm -f -- "${capture:?}"
-      printf 'vgshell: review-diagnostic: agent-output=unread reason=%s\n' "$vgs_tui_unread" >&2
-    fi
-    exit "$status" ;;
   settings-open)
     # A desktop caller opens the page, including from its own terminal.
     # The runner judges transport errors; this caller requires the page's ok.
@@ -85,15 +71,20 @@ case "$kind" in
     vgs_tui_step 'Review result' >&2
     vgs_tui_text "$1" >&2
     vgs_pkg_review_choose 'Continue without a review?' --selected No -- No Yes ;;
-  agent-failed) # WHY OTHER_LABEL [NO_AGENT]
+  # A review program's own warnings and errors, or a save that failed.
+  messages) # HEADING LINES
+    vgs_tui_step "$1" >&2
+    vgs_tui_warn "$2" >&2 ;;
+  agent-failed) # WHY NO_AGENT SIGN_IN_COMMAND [OFFER...]
     vgs_tui_step 'Review result' >&2
     vgs_tui_warn "$1" >&2
-    [[ -z ${3:-} ]] || vgs_tui_warn "$3" >&2
-    if [[ -n ${2:-} ]]; then
-      vgs_pkg_review_choose 'Review AUR packages' --selected "Use $2" -- "Use $2" 'Install without review' 'Skip AUR packages'
-    else
-      vgs_pkg_review_choose 'Review AUR packages' --selected 'Skip AUR packages' -- 'Install without review' 'Skip AUR packages'
-    fi ;;
+    [[ -z $2 ]] || vgs_tui_warn "$2" >&2
+    # Not wrapped by VGS: the terminal's own wrap copies back as one line.
+    [[ -z $3 ]] || printf '%*sTo sign in, run: %s\n' "$_vgs_tui_edge" '' "$3" >&2
+    shift 3
+    vgs_pkg_review_choose 'Review AUR packages' --selected "${1:-Skip AUR packages}" -- "$@" 'Install without review' 'Skip AUR packages' ;;
+  save-account) # ACCOUNT
+    vgs_pkg_review_choose "Use $1 for later reviews?" --selected No -- No Yes ;;
   flagged) # NAMES CONCERNS
     vgs_tui_step 'Review result' >&2
     vgs_tui_warn "$2" >&2

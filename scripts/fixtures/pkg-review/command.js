@@ -252,7 +252,17 @@ if(name==="claude"||name==="codex"){
   setTimeout(()=>{log("agent-unsignalled");process.exit(0);},20000);
   return;
  }
- if(fs.existsSync(path.join(root,"agent-failed-once"))&&name==="claude"||fs.existsSync(path.join(root,"agent-fails-all"))){
+ // agent-fails-accounts names the account folders, "default" for an unset
+ // variable, whose agent fails. agent-reply.json is a run's verdict text and
+ // status. agent-edits-settings changes the user's settings meanwhile.
+ const folder=accounts[name==="claude"?"CLAUDE_CONFIG_DIR":"CODEX_HOME"],failing=path.join(root,"agent-fails-accounts"),reply=path.join(root,"agent-reply.json");
+ if(fs.existsSync(path.join(root,"agent-edits-settings")))fs.appendFileSync(path.join(process.env.XDG_CONFIG_HOME,"vgshell/shell.json")," ");
+ if(fs.existsSync(reply)){
+  const {text,status}=JSON.parse(fs.readFileSync(reply));
+  fs.writeFileSync(path.join(reviewDir,"verdict"),text,{mode:0o600});process.exit(status);
+ }
+ if(fs.existsSync(path.join(root,"agent-failed-once"))&&name==="claude"||fs.existsSync(path.join(root,"agent-fails-all"))
+  ||fs.existsSync(failing)&&JSON.parse(fs.readFileSync(failing)).includes(name+"/"+(folder?path.basename(folder):"default"))){
   if(fs.existsSync(path.join(root,"agent-mutates"))){
    const base=fs.readdirSync(path.join(reviewDir,"build"))[0];
    fs.appendFileSync(path.join(reviewDir,"build",base,"PKGBUILD"),"\nAGENT_MUTATION\n");
@@ -262,13 +272,17 @@ if(name==="claude"||name==="codex"){
  }
  const prompt=args.at(-1),match=/The review directory is `([^`]+)`/.exec(prompt);
  if(!match)throw new Error("fixture missing review directory");
- console.log("Reading AUR build recipes as your user.");
+ // Codex's events (codex-rs/exec/src/exec_events.rs, rust-v0.180.0): what a
+ // command printed, here a recipe's own line, and Codex's own warning.
+ if(name==="codex")for(const item of [{type:"command_execution",aggregated_output:"warning: line from a recipe"},{type:"error",message:"fixture codex warning",severity:"warning"}])
+  console.log(JSON.stringify({type:"item.completed",item}));
+ else{console.error("Warning: fixture sign-in ends soon.");console.log("Reading AUR build recipes as your user.");}
  if(!fs.existsSync(path.join(root,"agent-no-verdict"))){
   const first=fs.readFileSync(path.join(match[1],"packages.txt"),"utf8").split("\n").find(line=>line.startsWith("aur "))?.split(" ")[1];
   const flaggedName=dependencies.flagOnRepeat&&Number(fs.readFileSync(path.join(root,"hook-count"),"utf8"))>1?first:dependencies.flag;
   fs.writeFileSync(path.join(match[1],"verdict"),flaggedName?"verdict flagged\nflag "+flaggedName+" Further verification required.\n":"verdict clean\n",{mode:0o600});
   if(fs.existsSync(path.join(root,"agent-unsafe")))fs.chmodSync(path.join(match[1],"verdict"),0o644);
-  console.log("The review is done. Exit the agent to see the summary and installation choices.");
+  if(name==="claude")console.log("The review is done.");
  }
  process.exit(0);
 }

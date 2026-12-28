@@ -2,9 +2,10 @@
 // (PackageReview.reviewCommand), judged for the claude and codex stand-ins:
 // Claude adds this review's evidence folder as its one working directory
 // beside its start folder, and its one rule names that review's verdict in
-// the absolute //path form; Codex starts in this review's evidence folder, its one
-// writable root, and no -C/--cd moves its root and no --add-dir adds
-// another. ARGS end with the prompt, which names the review directory.
+// the absolute //path form; Codex runs without its screen in this review's
+// evidence folder, its shell read-only, no escalation approved, its verdict
+// its final message and its events typed, and no -C/--cd moves its root and
+// no --add-dir adds a writable one. ARGS end with the prompt, which names the review directory.
 // Returns null when the launch carries the limit, else the refusal line.
 "use strict";
 const fs = require("node:fs"), path = require("node:path");
@@ -19,7 +20,9 @@ function agentArgvRefusal(name, args, cwd) {
         return "fixture: claude review access rules=" + JSON.stringify(rules) + " added=" + JSON.stringify(added) + " cwd=" + cwd + " review=" + reviewDir;
     }
     const roots = words.filter(arg => /^(-C|--cd|--add-dir)/.test(arg));
-    if (!roots.length && reviewDir && sameFolder(cwd, reviewDir)) return null;
-    return "fixture: codex working root cwd=" + cwd + " roots=" + JSON.stringify(roots) + " review=" + reviewDir;
+    const limits = words[0] === "exec" && words[words.indexOf("--sandbox") + 1] === "read-only" && words[words.indexOf("-c") + 1] === "approval_policy=never"
+        && ["--skip-git-repo-check", "--output-last-message=verdict", "--json"].every(word => words.includes(word));
+    if (limits && !roots.length && reviewDir && sameFolder(cwd, reviewDir)) return null;
+    return "fixture: codex limits=" + limits + " cwd=" + cwd + " roots=" + JSON.stringify(roots) + " review=" + reviewDir;
 }
 module.exports = { agentArgvRefusal };

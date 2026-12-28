@@ -95,7 +95,10 @@ function reviewed(name,{id=name,baseline=null,agent="codex",status={},chosen=age
    try{stat=fs.readFileSync("/proc/"+worker+"/stat","utf8");}
    catch(error){if(error.code!=="ENOENT")throw error;}
    assert.ok(stat===undefined||stat.slice(stat.lastIndexOf(")")+2).startsWith("Z "),id+": deadline stops the status worker");
-  }else if(!reason)assert.match(result.stdout,/vgshell: package-review: No signed-in review account could be found;/);
+  }else if(!reason){
+   assert.match(result.stdout,/vgshell: package-review: No signed-in review account could be found;/);
+   assert.ok(result.stdout.includes(agent==="codex"?"codex login":"claude auth login"),id+": the way to sign in is shown");
+  }
   return meta;
  }
 

@@ -343,8 +343,8 @@ esac
  }
  // Agent failures choose the other installed agent first, and never offer
  // an agent this review already tried. Each failure is one sentence that
- // names the agent, its account and the next step; the agent's raw last
- // line is on its review-diagnostic line alone. Skipping the AUR skips the
+ // names the agent, its account and the next step; what the agent said is
+ // in a block of its own above it, masked. Skipping the AUR skips the
  // step, status 0, as a Skip of every named package does. A missing agent
  // or account is never started, and a signal during the agent cancels the
  // step with no further question. OWNER, when given, is a control's copy
@@ -377,7 +377,7 @@ esac
  function agentFailure([name,marker,choices,expected,offerCount,status,built,options],folder=name,owner=undefined){
   const world=create(path.join(scratch,folder),{choices,...options});
   if(owner!==undefined)world.owner=owner;
-  for(const file of [].concat(marker??[]))write(world,file,"");
+  for(const file of [].concat(marker??[]))write(world,...[].concat(typeof file==="string"?[file,""]:[file.file,file.value]));
   if(name==="other-agent")write(world,"agent-mutates","");
   // The review settings choose a second Claude account, one whose folder is
   // gone, or the default one while the terminal names another. Automatic
@@ -399,12 +399,15 @@ esac
   const reviewed=Array.from(keyed(result,"package-review"),line=>line.slice("vgshell: package-review: ".length));
   if(name==="missing-agent")assert.deepEqual(offers(world)[1].offered,["Install without review","Skip AUR packages"],name+": no other agent to offer");
   if(name==="other-agent"){
-   const ended=lines.findIndex(line=>line.includes(agentLine));
-   assert.ok(ended>=0,name+": the agent's own output reaches the terminal");
-   const after=lines.slice(ended+1),shown=after.filter(line=>!line.startsWith("vgshell: review-diagnostic: ")).join(" ").replace(/\s+/g," ");
+   assert.ok(!result.stdout.includes(agentLine),name+": the agent's raw output stays off the terminal");
+   const said=lines.indexOf("   "+shownLine),heading=lines.indexOf("   Messages from Claude Code");
+   assert.ok(heading>=0&&said===heading+1,name+": the agent's masked line stands in its own block");
+   assert.equal(lines.filter(line=>line.includes("agent limit")).length,1,name+": the agent's line is shown once");
+   const shown=lines.slice(said+1).join(" ").replace(/\s+/g," ");
    assert.ok(shown.includes(unrun("Claude Code","~/.claude")),name+": one sentence names the agent, its account and the next step");
-   assert.ok(!shown.includes("agent limit"),name+": the agent's raw last line stays in the log");
-   assert.ok(keyed(result,"review-diagnostic").some(line=>line.startsWith("vgshell: review-diagnostic: agent=claude status=4 ")&&line.includes(shownLine)),name+": the log holds the agent's masked last line");
+   assert.ok(shown.includes("claude auth login"),name+": the sign-in command follows the sentence");
+   assert.ok(shown.includes("Messages from Codex")&&shown.includes("fixture codex warning"),name+": a warning beside a verdict is still shown");
+   assert.ok(!delivered.includes("line from a recipe"),name+": recipe text Codex printed is not its message");
    assert.deepEqual(agents(world).map(call=>call.accounts),[accountsWith(world),accountsWith(world)],name+": each agent's default account starts with its variable unset");
   }
   if(name==="all-failed"){
@@ -415,7 +418,7 @@ esac
   if(name==="skip-aur")assert.deepEqual(reviewed,[unrun("Claude Code","~/.claude")+skipped],name+": the skip keeps the agent's sentence");
   if(name==="no-verdict"){
    assert.deepEqual(reviewed,[unanswered("Claude Code","~/.claude")+skipped],name+": the sentence names the agent, its account and the next step");
-   assert.ok(keyed(result,"review-diagnostic").some(line=>line.startsWith('vgshell: review-diagnostic: agent=claude verdict="is missing" ')),name+": the verdict's problem is on the log line");
+   assert.ok(keyed(result,"review-diagnostic").some(line=>line==='vgshell: review-diagnostic: agent=claude verdict="is missing"'),name+": the verdict's problem is on the log line");
   }
   if(name==="account"){
    assert.deepEqual(agents(world)[0].accounts,accountsWith(world,"CLAUDE_CONFIG_DIR",".claude-work"),name+": the agent starts on the chosen account alone");
@@ -462,6 +465,9 @@ esac
   ["skip-aur","agent-failed-once",["Review","Skip AUR packages"],1,2,0,0,{}],
   noVerdict,
   ["unsafe-verdict","agent-unsafe",["Review","Skip AUR packages"],1,2,0,0,{}],
+  // Only a run that ended well with a verdict passes.
+  ["empty-verdict",{file:"agent-reply.json",value:{text:"",status:0}},["Review","Skip AUR packages"],1,2,0,0,{}],
+  ["verdict-then-failure",{file:"agent-reply.json",value:{text:"verdict clean\n",status:4}},["Review","Skip AUR packages"],1,2,0,0,{}],
   ["missing-agent",null,["Review","Skip AUR packages"],0,2,0,0,{agents:false}],
   ["agent-interrupted","agent-interrupted",["Review"],1,1,130,0,{}],
   ["owner-terminated","agent-terminates-owner",["Review"],1,1,143,0,{}],
@@ -469,6 +475,41 @@ esac
   ["drop-no-session-authorized",["pkcheck-no-session","pkcheck-authorized"],["Review"],0,1,1,0,{}],
   ["drop-failed","pkcheck-failed",["Review"],0,1,1,0,{}]
  ])agentFailure(row);
+ // After a failure the menu offers the same agent's other signed-in
+ // accounts, never a signed-out or tried one. A choice starts that account
+ // alone, and only the owner's Yes saves it, over unchanged settings. An
+ // agent the owner chose does not move to another agent.
+ const work="Use Claude Code account ~/.claude-work",rest=["Install without review","Skip AUR packages"];
+ const pickSaved=["pick-saved",["Review",work,"Yes"],{},[[work,"Use Codex",...rest],["No","Yes"]],["claude/default","claude/.claude-work"],".claude-work",1];
+ const pickFails=["pick-fails",["Review",work,"Use Codex","Skip AUR packages"],{failing:["claude/default","claude/.claude-work"]},
+  [[work,"Use Codex",...rest],["Use Codex",...rest],rest],["claude/default","claude/.claude-work"],null,0];
+ const pickChanged=["pick-settings-changed",["Review",work,"Yes"],{edits:true},[[work,"Use Codex",...rest],["No","Yes"]],["claude/default","claude/.claude-work"],null,1];
+ function accountPick([name,choices,{failing=["claude/default"],edits=false,command=""},offered,started,savedFolder,built],folder=name,owner=undefined){
+  const world=create(path.join(scratch,folder),{choices,settings:{agent:"claude",command}}),home=world.env.HOME,file=path.join(world.root,"config/vgshell/shell.json");
+  if(owner!==undefined)world.owner=owner;
+  for(const account of [".claude",".claude-work",".claude-old"])fs.mkdirSync(path.join(home,account));
+  write(world,"agent-fails-accounts",failing);
+  if(edits)write(world,"agent-edits-settings","");
+  const before=fs.readFileSync(file,"utf8");
+  const result=tty(world,["run","install","--manager","aur","widget"],{REVIEW_STATUS:JSON.stringify({"claude/default":true,"claude/.claude-work":true,"claude/.claude-old":false,"codex/default":false})});
+  assert.equal(result.status,0,name+": "+result.stdout+result.stderr);
+  assert.deepEqual(offers(world).slice(1).map(call=>call.offered),offered,name+": the accounts and agents offered");
+  assert.deepEqual(agents(world).map(call=>{const used=call.accounts[call.name==="claude"?"CLAUDE_CONFIG_DIR":"CODEX_HOME"];return call.name+"/"+(used?path.basename(used):"default");}),started,name+": the accounts started");
+  const after=fs.readFileSync(file,"utf8");
+  if(savedFolder)assert.deepEqual(JSON.parse(after).packages.review,{agent:"claude",command:"",account:path.join(home,savedFolder)},name+": the chosen account is saved");
+  else assert.equal(after.trimEnd(),before.trimEnd(),name+": the settings are left as they were");
+  if(name==="pick-fails"){
+   const shown=judge.transcriptLines(result.stdout).join("").replace(/\s+/g,"");
+   assert.ok(shown.includes("envCLAUDE_CONFIG_DIR="+path.join(home,".claude-work")+"claudeauthlogin"),name+": the sign-in command names the chosen folder");
+   assert.ok(shown.includes("codexlogin"),name+": a signed-out Codex says how to sign in");
+  }
+  assert.equal(builds(world).length,built,name);
+ }
+ for(const row of [pickSaved,pickFails,pickChanged,
+  ["pick-not-saved",["Review",work,"No"],{},[[work,"Use Codex",...rest],["No","Yes"]],["claude/default","claude/.claude-work"],null,1],
+  // The stand-in refuses a saved command without the review's limits.
+  ["pick-after-command",["Review",work],{command:"claude --verbose"},[[work,"Use Codex",...rest]],["claude/default","claude/.claude-work"],null,1]
+ ])accountPick(row);
  // Paru's leading flags and untrusted tracked metadata cannot widen the
  // file-manager path or installed-script lookup before review.
  for(const [name,scenario] of [
@@ -630,7 +671,6 @@ esac
   // helperReviewCovered's named-target branch, which reinstall takes.
   ["reinstall-reviewed","let targets = names;","let targets = [];",owner=>bypass(publisherReinstall,"control-reinstall-reviewed",owner),/^publisher-reinstall: (?:agent count|review questions|helper review choice)$/],
   ["unnamed-account",'" on the account in " + shownFolder(account.directory)','""',owner=>agentFailure(otherAgent,"control-unnamed-account",owner),/^other-agent: one sentence names the agent, its account and the next step$/],
-  ["raw-line-shown",'return { failure: failureSentence(plan, account, unrun ? "unrun" : "no-verdict") };','return { failure: failureSentence(plan, account, unrun ? "unrun" : "no-verdict") + " Its last line: " + last };',owner=>agentFailure(otherAgent,"control-raw-line-shown",owner),/^other-agent: the agent's raw last line stays in the log$/],
   ["account-variable","else out[row.variable] = account.directory;","else delete out[row.variable];",owner=>agentFailure(accountRow,"control-account-variable",owner),/^account: the agent starts on the chosen account alone$/],
   ["outranking-kept","for (const name of (account.chosen ? row.outranks : row.strays) || []) delete out[name];","void row;",owner=>agentFailure(accountRow,"control-outranking-kept",owner),/^account: no inherited credential outranks the chosen account$/],
   ["automatic-strips-provider","(account.chosen ? row.outranks : row.strays)","row.outranks",owner=>agentFailure(automaticRow,"control-automatic-strips-provider",owner),/^automatic-provider: automatic keeps the harness's own provider switch and drops stray credentials$/],
@@ -640,8 +680,8 @@ esac
   ["skip-one-line",'"\\nYou chose to skip the AUR packages."','" You chose to skip the AUR packages."',owner=>agentFailure(noVerdict,"control-skip-one-line",owner),/^no-verdict: the sentence names the agent, its account and the next step$/],
   ["editor-own-change","judge.reviewChange(JSON.parse(args[0]), args[1], JSON.parse(args[2]))","{ ...JSON.parse(args[0]), [args[1]]: JSON.parse(args[2]) }",owner=>editorVerbs("control-editor-own-change",owner),/^review settings change: another agent drops the account$/,"bin/vgshell-pkg"],
   ["editor-other-agent-not-found",'account.state === "account" && account.directory === saved ?','account.state === "account" ?',owner=>editorVerbs("control-editor-other-agent-not-found",owner),/^review settings account: another agent's folder$/],
-  ["failed-offered-again","!tried.includes(agent.id) && available(agent.id)","agent.id !== plan.agent && available(agent.id)",owner=>agentFailure(allFailed,"control-failed-offered-again",owner),/^all-failed: an agent that failed is not offered again$/],
-  ["no-agent-sentence",'const none = other === undefined && plan.state !== "none" ? NO_AGENT : "";','const none = "";',owner=>agentFailure(allFailed,"control-no-agent-sentence",owner),/^all-failed: one sentence says no review agent could run$/],
+  ["failed-offered-again","entry => entry.agent === row.id);","(entry, at) => at === tried.length - 1 && entry.agent === row.id);",owner=>agentFailure(allFailed,"control-failed-offered-again",owner),/^all-failed: an agent that failed is not offered again$/],
+  ["no-agent-sentence",'const none = offers.length === 0 && plan.state !== "none" ? NO_AGENT : "";','const none = "";',owner=>agentFailure(allFailed,"control-no-agent-sentence",owner),/^all-failed: one sentence says no review agent could run$/],
   ["upgrade-unclassified",'["install", "reinstall", "update", "upgrade", "engine-rebuild"].includes(r.plan.action)','["install", "reinstall", "update", "engine-rebuild"].includes(r.plan.action)',owner=>upgradeRetry("control-upgrade-unclassified",owner),/^upgrade retry: /,"bin/vgshell-pkg"],
   ["tracking-error-unread",'if (status !== 0 || review.judge.transcriptLines(stderr).some(line => line.startsWith("error:")))','if (status !== 0)',owner=>devel(develError,"control-tracking-error-unread",owner),/^devel-error: the tracking error is one result line$/,"bin/vgshell-pkg"]
  ]){
