@@ -405,18 +405,19 @@ esac
    assert.equal(lines.filter(line=>line.includes("agent limit")).length,1,name+": the agent's line is shown once");
    const shown=lines.slice(said+1).join(" ").replace(/\s+/g," ");
    assert.ok(shown.includes(unrun("Claude Code","~/.claude")),name+": one sentence names the agent, its account and the next step");
-   assert.ok(shown.includes("claude auth login"),name+": the sign-in command follows the sentence");
+   assert.deepEqual(offers(world)[1].offered,["Use Codex","Sign in to Claude Code","Install without review","Skip AUR packages"],name+": an agent that could not run offers its sign-in");
    assert.ok(shown.includes("Messages from Codex")&&shown.includes("fixture codex warning"),name+": a warning beside a verdict is still shown");
    assert.ok(!delivered.includes("line from a recipe"),name+": recipe text Codex printed is not its message");
    assert.deepEqual(agents(world).map(call=>call.accounts),[accountsWith(world),accountsWith(world)],name+": each agent's default account starts with its variable unset");
   }
   if(name==="all-failed"){
-   assert.deepEqual(offers(world)[2].offered,["Install without review","Skip AUR packages"],name+": an agent that failed is not offered again");
+   assert.deepEqual(offers(world)[2].offered,["Sign in to Codex","Install without review","Skip AUR packages"],name+": an agent that failed is not offered again");
    assert.ok(delivered.includes(unrun("Codex","~/.codex")),name+": the second agent's sentence names its account");
    assert.deepEqual(reviewed,["No review agent could run."+skipped],name+": one sentence says no review agent could run");
   }
   if(name==="skip-aur")assert.deepEqual(reviewed,[unrun("Claude Code","~/.claude")+skipped],name+": the skip keeps the agent's sentence");
   if(name==="no-verdict"){
+   assert.deepEqual(offers(world)[1].offered,["Use Codex","Install without review","Skip AUR packages"],name+": an agent that ran offers no sign-in");
    assert.deepEqual(reviewed,[unanswered("Claude Code","~/.claude")+skipped],name+": the sentence names the agent, its account and the next step");
    assert.ok(keyed(result,"review-diagnostic").some(line=>line==='vgshell: review-diagnostic: agent=claude verdict="is missing"'),name+": the verdict's problem is on the log line");
   }
@@ -432,7 +433,7 @@ esac
   if(name==="automatic-provider")assert.deepEqual(agents(world)[0].inherited,{CLAUDE_CODE_USE_BEDROCK:true,ANTHROPIC_API_KEY:false,CLAUDE_CODE_OAUTH_TOKEN:false,VGS_TEST_UNRELATED:true},
    name+": automatic keeps the harness's own provider switch and drops stray credentials");
   if(name==="account-gone"){
-   assert.ok(offers(world)[1].offered.includes("Use Codex"),name+": the other agent is offered");
+   assert.deepEqual(offers(world)[1].offered,["Use Codex","Install without review","Skip AUR packages"],name+": the other agent is offered, and no sign-in to a folder that is gone");
    assert.deepEqual(reviewed,[unrun("Claude Code","~/.claude-gone")+skipped],name+": the sentence names the chosen account");
    assert.ok(keyed(result,"review-diagnostic").includes("vgshell: review-diagnostic: agent=claude account=missing"),name+": the missing account is on the log line");
   }
@@ -479,11 +480,11 @@ esac
  // accounts, never a signed-out or tried one. A choice starts that account
  // alone, and only the owner's Yes saves it, over unchanged settings. An
  // agent the owner chose does not move to another agent.
- const work="Use Claude Code account ~/.claude-work",rest=["Install without review","Skip AUR packages"];
- const pickSaved=["pick-saved",["Review",work,"Yes"],{},[[work,"Use Codex",...rest],["No","Yes"]],["claude/default","claude/.claude-work"],".claude-work",1];
+ const work="Use Claude Code account ~/.claude-work",claudeIn="Sign in to Claude Code",codexIn="Sign in to Codex",rest=["Install without review","Skip AUR packages"];
+ const pickSaved=["pick-saved",["Review",work,"Yes"],{},[[work,"Use Codex",claudeIn,...rest],["No","Yes"]],["claude/default","claude/.claude-work"],".claude-work",1];
  const pickFails=["pick-fails",["Review",work,"Use Codex","Skip AUR packages"],{failing:["claude/default","claude/.claude-work"]},
-  [[work,"Use Codex",...rest],["Use Codex",...rest],rest],["claude/default","claude/.claude-work"],null,0];
- const pickChanged=["pick-settings-changed",["Review",work,"Yes"],{edits:true},[[work,"Use Codex",...rest],["No","Yes"]],["claude/default","claude/.claude-work"],null,1];
+  [[work,"Use Codex",claudeIn,...rest],["Use Codex",claudeIn,...rest],[codexIn,...rest]],["claude/default","claude/.claude-work"],null,0];
+ const pickChanged=["pick-settings-changed",["Review",work,"Yes"],{edits:true},[[work,"Use Codex",claudeIn,...rest],["No","Yes"]],["claude/default","claude/.claude-work"],null,1];
  function accountPick([name,choices,{failing=["claude/default"],edits=false,command=""},offered,started,savedFolder,built],folder=name,owner=undefined){
   const world=create(path.join(scratch,folder),{choices,settings:{agent:"claude",command}}),home=world.env.HOME,file=path.join(world.root,"config/vgshell/shell.json");
   if(owner!==undefined)world.owner=owner;
@@ -498,18 +499,48 @@ esac
   const after=fs.readFileSync(file,"utf8");
   if(savedFolder)assert.deepEqual(JSON.parse(after).packages.review,{agent:"claude",command:"",account:path.join(home,savedFolder)},name+": the chosen account is saved");
   else assert.equal(after.trimEnd(),before.trimEnd(),name+": the settings are left as they were");
-  if(name==="pick-fails"){
-   const shown=judge.transcriptLines(result.stdout).join("").replace(/\s+/g,"");
-   assert.ok(shown.includes("envCLAUDE_CONFIG_DIR="+path.join(home,".claude-work")+"claudeauthlogin"),name+": the sign-in command names the chosen folder");
-   assert.ok(shown.includes("codexlogin"),name+": a signed-out Codex says how to sign in");
-  }
   assert.equal(builds(world).length,built,name);
  }
  for(const row of [pickSaved,pickFails,pickChanged,
-  ["pick-not-saved",["Review",work,"No"],{},[[work,"Use Codex",...rest],["No","Yes"]],["claude/default","claude/.claude-work"],null,1],
-  // The stand-in refuses a saved command without the review's limits.
+  ["pick-not-saved",["Review",work,"No"],{},[[work,"Use Codex",claudeIn,...rest],["No","Yes"]],["claude/default","claude/.claude-work"],null,1],
+  // The stand-in refuses a saved command without the review's limits. VGS
+  // does not know that command's sign-in, so it offers none.
   ["pick-after-command",["Review",work],{command:"claude --verbose"},[[work,"Use Codex",...rest]],["claude/default","claude/.claude-work"],null,1]
  ])accountPick(row);
+ // The sign-in runs in the terminal's foreground on the account the review
+ // tried, with no live authorization, and comes back to the menu however it
+ // ends. Only one that ended well, on an account its harness then reports
+ // signed in, has that account offered again. A sign-in is never a review,
+ // and the settings' own account is not asked about again.
+ const again="Use Codex account ~/.codex";
+ function signIns([name,choices,agent,status,failing,outcomes,offered,accounts,started,built]){
+  const world=create(path.join(scratch,name),{choices,settings:{agent,command:""}}),home=world.env.HOME,file=path.join(world.root,"config/vgshell/shell.json");
+  for(const account of [".claude",".claude-work"])fs.mkdirSync(path.join(home,account));
+  write(world,"agent-fails-accounts",failing);write(world,"sign-ins.json",outcomes);
+  const before=fs.readFileSync(file,"utf8"),result=tty(world,["run","install","--manager","aur","widget"],{REVIEW_STATUS:JSON.stringify(status)});
+  assert.equal(result.status,0,name+": "+result.stdout+result.stderr);
+  const calls=world.calls(),signs=calls.filter(call=>call.kind==="sign-in");
+  assert.deepEqual(offers(world).slice(1).map(call=>call.offered),offered,name+": the menu after each step");
+  assert.deepEqual(signs.map(call=>call.account),accounts,name+": the accounts signed in to");
+  assert.ok(signs.every(call=>call.foreground),name+": the sign-in has the terminal");
+  for(const sign of signs){
+   const at=calls.indexOf(sign),asked=calls.slice(0,at).map(call=>call.kind).lastIndexOf("offer");
+   for(const command of ["sudo","pkcheck"])assert.ok(calls.slice(asked,at).some(call=>call.kind==="credential"&&call.name===command),name+": "+command+" drops before the sign-in");
+  }
+  assert.deepEqual(agents(world).map(call=>{const used=call.accounts[call.name==="claude"?"CLAUDE_CONFIG_DIR":"CODEX_HOME"];return call.name+"/"+(used?path.basename(used):"default");}),started,name+": the accounts reviewed on");
+  assert.equal(fs.readFileSync(file,"utf8").trimEnd(),before.trimEnd(),name+": the settings are left as they were");
+  assert.equal(builds(world).length,built,name);
+  if(built===0)assert.deepEqual(Array.from(keyed(result,"package-review"),line=>line.slice("vgshell: package-review: ".length)),["Codex is not signed in on the account in ~/.codex."+skipped],name+": no sign-in reads as a review");
+ }
+ const signedOut={"claude/default":false,"claude/.claude-work":false,"codex/default":false};
+ for(const row of [
+  ["sign-in-works",["Review",codexIn,again],"codex",signedOut,[],["works"],[[codexIn,...rest],[again,...rest]],["codex/default"],["codex/default"],1],
+  ["sign-in-left",["Review",codexIn,codexIn,codexIn,"Skip AUR packages"],"codex",signedOut,[],["interrupt","fails","unconfirmed"],
+   [[codexIn,...rest],[codexIn,...rest],[codexIn,...rest],[codexIn,...rest]],["codex/default","codex/default","codex/default"],[],0],
+  ["sign-in-chosen",["Review",work,claudeIn,claudeIn,"Use Codex",work,"No"],"claude",{"claude/default":true,"claude/.claude-work":true},["claude/default","claude/.claude-work","codex/default"],["fails","works"],
+   [[work,"Use Codex",claudeIn,...rest],["Use Codex",claudeIn,...rest],["Use Codex",claudeIn,...rest],[work,"Use Codex",...rest],[work,codexIn,...rest],["No","Yes"]],
+   ["claude/.claude-work","claude/.claude-work"],["claude/default","claude/.claude-work","codex/default","claude/.claude-work"],1]
+ ])signIns(row);
  // Paru's leading flags and untrusted tracked metadata cannot widen the
  // file-manager path or installed-script lookup before review.
  for(const [name,scenario] of [
