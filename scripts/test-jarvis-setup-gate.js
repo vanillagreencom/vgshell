@@ -19,7 +19,10 @@ const cp = require("node:child_process");
 const { load: loadLibrary } = require("../bin/lib/qml-library.js");
 const pageReference = loadLibrary(path.join(__dirname, "..", "shell", "Commons", "PageReference.js"));
 const setupState = loadLibrary(path.join(__dirname, "..", "shell", "Commons", "SetupState.js"));
-const load = file => loadLibrary(file, { "qs.Commons 1.0": { PageReference: pageReference, SetupState: setupState } });
+const timestamp = loadLibrary(path.join(__dirname, "..", "shell", "Commons", "Timestamp.js"));
+// Node has no Qt; the suite reads a 24-hour locale.
+timestamp.Qt = { locale: () => ({ timeFormat: () => "HH:mm" }) };
+const load = file => loadLibrary(file, { "qs.Commons 1.0": { PageReference: pageReference, SetupState: setupState, Timestamp: timestamp } });
 const judge = load(path.join(__dirname, "..", "shell", "Core", "PluginLogic.js"));
 const settings = load(path.join(__dirname, "..", "shell", "plugins", "vgs.settings", "Steps.js"));
 // Required Setup projection and Details action decisions from Steps.js.

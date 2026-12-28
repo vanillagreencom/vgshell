@@ -43,13 +43,8 @@ Column {
     readonly property string emptyText: query.trim() !== "" ? "Nothing matches your search"
         : ({ all: "Nothing in history yet", conversation: "No conversations yet", task: "No coding tasks", problem: "No recent failures" })[kind]
 
-    // Qt reads the locale's time format from LC_TIME; "ap" in it is am or pm
-    // (https://doc.qt.io/qt-6/qml-qtqml-locale.html#timeFormat-method).
-    readonly property bool twelveHour: /ap/i.test(Qt.locale().timeFormat(Locale.ShortFormat))
-    // Timestamp's words for AT, its clock on 12 hours where the locale's is.
     function when(at) {
-        const words = Timestamp.text(at, Time.now.getTime());
-        return twelveHour ? words.replace(/\d\d:\d\d$/, Qt.formatTime(new Date(at), "h:mm AP")) : words;
+        return Timestamp.text(at, Time.now.getTime());
     }
 
     function taskState(row) {

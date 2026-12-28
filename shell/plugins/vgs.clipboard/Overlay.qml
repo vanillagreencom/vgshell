@@ -99,7 +99,8 @@ FocusScope {
     }
 
     function stamp(seconds) {
-        return Qt.formatDateTime(new Date(seconds * 1000), "d MMM, HH:mm");
+        const ms = seconds * 1000;
+        return Qt.formatDateTime(new Date(ms), "d MMM, ") + Timestamp.clock(ms);
     }
 
     // The search field has the keyboard, so it keeps the caret keys; a

@@ -127,7 +127,7 @@ FocusScope {
     readonly property string taskSection: ownerTasks.shown ? ownerTasks.section : "open"
     onTaskSectionChanged: if (shell !== null) shell.ipc.call("owner-asks-section", taskSection)
 
-    // A problem's link: its Settings page, or Ask Jarvis again, which takes
+    // A problem's button: its Settings page, or Ask Jarvis again, which takes
     // the person to the live conversation's message box.
     function problemAction(row) {
         if (row.settings) { root.shell.surfaces.openPage("vgs.jarvis", "Settings"); return; }

@@ -69,8 +69,7 @@ FocusScope {
     readonly property var devices: values.devices ? values.devices : Logic.devices([], [])
     readonly property var starred: Logic.starredList(shell === null ? [] : shell.settings.starred)
     readonly property var exitNodes: values.exitNodes ? values.exitNodes : Logic.emptySnapshot("checking").exitNodes
-    // Since times read as the bar clock does.
-    readonly property var inbound: Logic.inboundView(values.inbound, ms => Qt.formatTime(new Date(ms), "HH:mm"))
+    readonly property var inbound: Logic.inboundView(values.inbound, Timestamp.clock)
     readonly property var inboundBadge: Logic.inboundBadge(values.inbound)
     readonly property bool busy: tailscale.action !== ""
     readonly property bool switchable: ["running", "starting", "stopped"].indexOf(tailscale.state) !== -1

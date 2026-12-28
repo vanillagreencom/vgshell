@@ -1166,12 +1166,9 @@ var SESSION_ROWS = {
 };
 // The setting's two session choices; the first is what the unset value means.
 var SESSION_MODES = [{ label: "Resume the last session", value: "resume" }, { label: "Start a new session", value: "new" }];
-// "HH:MM", the local time of ISO, an ISO 8601 time session-control.js
-// accepted, as the lock screen's clock writes it.
+// The clock of ISO, an ISO 8601 time session-control.js accepted.
 function sessionClock(iso) {
-    var at = new Date(iso);
-    var two = function (n) { return (n < 10 ? "0" : "") + n; };
-    return two(at.getHours()) + ":" + two(at.getMinutes());
+    return Commons.Timestamp.clock(Date.parse(iso));
 }
 
 // The model and start time the running session's row shows:

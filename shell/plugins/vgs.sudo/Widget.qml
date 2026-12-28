@@ -35,7 +35,7 @@ BarWidget {
     }
 
     function timeOf(iso) {
-        return Qt.formatTime(new Date(iso), "HH:mm");
+        return Timestamp.clock(Date.parse(iso));
     }
 
     // Turns the grant on or off; answers the core's shown answer.

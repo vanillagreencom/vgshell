@@ -35,6 +35,8 @@ const file = path.join(__dirname, "..", "shell", "plugins", "vgs.google-drive", 
 const MANIFEST = path.join(__dirname, "..", "shell", "plugins", "vgs.google-drive", "manifest.json");
 const Core = load(path.join(__dirname, "..", "shell", "Core", "PluginLogic.js"));
 const Timestamp = load(path.join(__dirname, "..", "shell", "Commons", "Timestamp.js"));
+// Node has no Qt; the table reads a 24-hour locale.
+Timestamp.Qt = { locale: () => ({ timeFormat: () => "HH:mm" }) };
 const modules = { "qs.Commons 1.0": { TextList: load(path.join(__dirname, "..", "shell", "Commons", "TextList.js")) } };
 const same = (got, want, message) => assert.deepEqual(JSON.parse(JSON.stringify(got)), JSON.parse(JSON.stringify(want)), message || "");
 

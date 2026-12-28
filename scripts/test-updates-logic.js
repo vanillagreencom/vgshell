@@ -20,6 +20,8 @@ const commons = { "qs.Commons 1.0": { PageReference: load(path.join(__dirname, "
 // The shell's one wording of a past moment, which the widget and the window
 // hand the checked line.
 const Timestamp = load(path.join(__dirname, "..", "shell", "Commons", "Timestamp.js"));
+// Node has no Qt; the table reads a 24-hour locale.
+Timestamp.Qt = { locale: () => ({ timeFormat: () => "HH:mm" }) };
 const same = (got, want, message) => assert.deepEqual(JSON.parse(JSON.stringify(got)), JSON.parse(JSON.stringify(want)), message || "");
 const settingsRefreshPath = /\bOpen\b.*\bUpdates\b.*\bRefresh\b/;
 
