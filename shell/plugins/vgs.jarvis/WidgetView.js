@@ -593,9 +593,10 @@ function overlayCard(input) {
         return { kind: kind, status: status, mark: mark, body: { kind: body, text: text },
             key: String(state.gen), settled: turnSettled(state) };
     };
-    // A request's own text names a screen task, its receiver and Stop
-    // (VGS-2948), so its card carries no second mark.
-    if (input.held) return Object.assign(card("hold", "Permission needed", "question", ""), { mark: "" });
+    // A request's card is its question and answers alone: a status line
+    // would say what the card says, and a screen task's request names the
+    // task, its receiver and Stop in its own text (VGS-2948).
+    if (input.held) return Object.assign(card("hold", "", "question", ""), { mark: "" });
     if (input.fault !== null && !input.consoleOpen) return card("fault", input.fault.title, "action", input.fault.action);
     // While Skydive works the card holds its task's line alone.
     if (task !== null) return card("screen", task.name, "none", "");

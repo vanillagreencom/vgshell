@@ -571,6 +571,10 @@ FocusScope {
     Pane {
         id: layout
         anchors.fill: parent
+        // The strip the Jarvis orb takes at this console's edge while it
+        // stands over it (Service's `orbStrip`) stays free of the console.
+        anchors.topMargin: root.values.orbStrip && root.values.orbStrip.edge === "top" ? root.values.orbStrip.height : 0
+        anchors.bottomMargin: root.values.orbStrip && root.values.orbStrip.edge === "bottom" ? root.values.orbStrip.height : 0
         container: "window"
         // Memory cards and a long transcript scroll inside the console, so
         // the window keeps its own height. The bubble places itself.

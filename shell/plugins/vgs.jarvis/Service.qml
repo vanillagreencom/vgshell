@@ -237,6 +237,19 @@ Item {
     // width, height } in the logical pixels of a passive layer there, which
     // covers the output less the edges Hyprland reserves; null otherwise.
     property var consoleBox: null
+    // The strip the orb takes from the edge of the console it covers, which
+    // the console keeps free (Console.qml): { edge, height } in the
+    // console's logical pixels, or null.
+    readonly property var orbStrip: {
+        const item = bubbles.find(found => found !== null && found.consoleStrip > 0);
+        return item === undefined ? null : { edge: item.atTop ? "top" : "bottom", height: item.consoleStrip };
+    }
+    readonly property string orbStripKey: JSON.stringify(orbStrip)
+    onOrbStripKeyChanged: {
+        if (shell === null) return;
+        const reply = StatusPublication.write(shell.status, "orbStrip", orbStrip);
+        if (!shell.status.isOk(reply)) throw new Error("jarvis: " + reply);
+    }
     // Each opening/output and each held card needs its own successful read.
     // An empty success means there is no visible console. An unanswered read
     // has no authority to present a card or admit capture.

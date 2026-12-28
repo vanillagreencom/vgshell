@@ -274,9 +274,10 @@ var TOKENS = {
         track: color("alpha(#ffffff, 0.18)"),
         fill: color("{palette.accent}")
     },
-    // Skydive's mark after its task's name: an icon `icon` wide, `gap`
-    // from the name and from its word.
+    // Skydive's mark after its task's name: `lead` from the name, so the
+    // two read apart, then an icon `icon` wide, `gap` from its word.
     mark: {
+        lead: length(16),
         icon: length(12),
         gap: length(6)
     },
@@ -386,11 +387,11 @@ var TOKENS = {
             paddingX: length(18),
             paddingY: length(14)
         },
-        // The capsule of the card's fill behind the icon row, which
-        // stands beside the orb, top to bottom.
+        // The capsule of the card's fill behind Stop and More, which stands
+        // beside the orb, top to bottom: one padding on every side, so Stop
+        // alone stands on a circle.
         pill: {
-            paddingX: length(9),
-            paddingY: length(12)
+            padding: length(9)
         }
     },
     // Jarvis's words while its voice is muted: one more word each step

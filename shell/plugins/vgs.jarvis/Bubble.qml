@@ -84,6 +84,13 @@ Item {
     // and the voice.
     readonly property var screenTask: service === null ? null : service.screenTask
     readonly property bool skydiving: screenTask !== null
+    // How far the small orb over the console, with the plates' gap, reaches
+    // into the console's box from the edge it covers: the strip the console
+    // keeps free (Service's `orbStrip`), so the orb never touches its
+    // message box.
+    readonly property real consoleStrip: !wanted || !covered || hidden ? 0 : Math.max(0, Math.ceil(atTop
+        ? restCentre + drawnRadius(look.orb.smallSize) + look.plate.gap - consoleBox.y
+        : consoleBox.y + consoleBox.height - (restCentre - drawnRadius(look.orb.smallSize) - look.plate.gap)))
     // The orb's diameter: Minimize's, the console covering its place, or
     // Skydive at work draw the small orb around the same centre.
     readonly property real orbSize: covered || skydiving || state !== null && state.orbSize.kind === "small" ? look.orb.smallSize : look.orb.size
@@ -518,7 +525,8 @@ Item {
     // console, whose own Stop serves there.
     readonly property bool capsuleAllowed: active && !hidden && !covered
     // Stop shows while work can be stopped, and while Skydive works.
-    readonly property bool stopShown: capsuleAllowed && !skydiving && Session.canStop(state)
+    // A held request's Cancel answers what Stop would, so Stop steps aside.
+    readonly property bool stopShown: capsuleAllowed && !skydiving && hold === null && Session.canStop(state)
     // The pointer rests on the orb, the bridge, the icon capsule or an icon;
     // More stays `icon.hold` after it leaves them all. Qt delivers a
     // hover only to the topmost item with a HoverHandler under the
@@ -939,7 +947,7 @@ Item {
                 opacity: root.lineFade
                 x: Math.round(overlay.centre - width / 2)
                 y: textCard.statusTop
-                spacing: root.look.mark.gap
+                spacing: root.look.mark.lead
                 Label {
                     id: statusLine
                     objectName: "statusLine"
@@ -1222,16 +1230,15 @@ Item {
                         wrapMode: Text.Wrap
                     }
                 }
-                // Always allow, with what it covers: checked with a Yes, the
-                // daemon saves the request's key, and that kind of request asks
-                // no more in any turn: a physical step, a tainted turn's
-                // request, an external one and a release alike (D139). A hold
-                // without a savable key shows no box.
+                // Always allow: checked with a Yes, the daemon saves the
+                // request's key, and that kind of request asks no more in any
+                // turn: a physical step, a tainted turn's request, an external
+                // one and a release alike (D139). The question and path above
+                // say what it covers. A hold without a savable key shows no box.
                 Item {
                     id: alwaysRow
                     objectName: "alwaysAllow"
                     readonly property bool checked: root.hold !== null && root.hold.always === true
-                    readonly property bool forwarding: root.hold !== null && root.hold.tool === "fleet.forward"
                     width: parent.width
                     height: alwaysContent.height
                     visible: approvalText.alwaysShown
@@ -1260,12 +1267,9 @@ Item {
                             width: Math.min(implicitWidth, alwaysRow.width - root.look.always.box - alwaysContent.spacing)
                             role: "hint"
                             color: root.look.always.ink
-                            text: root.hold === null || root.hold.label === undefined || root.hold.label === "" ? "Always allow"
-                                : "Always allow: " + root.hold.label
+                            text: "Always allow"
                             textFormat: Text.PlainText
-                            // Text.Wrap can break a long destination at the label's width.
-                            wrapMode: alwaysRow.forwarding ? Text.Wrap : Text.NoWrap
-                            elide: alwaysRow.forwarding ? Text.ElideNone : Text.ElideRight
+                            elide: Text.ElideRight
                         }
                     }
                     PointerCursor {}
@@ -1352,11 +1356,11 @@ Item {
                 readonly property var pad: root.look.plate.pill
                 // The capsule's height with both buttons, the place the card
                 // and the plate window keep for it.
-                readonly property real fullHeight: stop.height + icons.spacing + more.height + 2 * pad.paddingY
+                readonly property real fullHeight: stop.height + icons.spacing + more.height + 2 * pad.padding
                 x: orb.x + orb.width - overlay.orbInset + root.look.plate.gap
                 y: Math.round(overlay.orbCentre - height / 2)
-                width: more.width + 2 * pad.paddingX
-                height: icons.measuredHeight + 2 * pad.paddingY
+                width: more.width + 2 * pad.padding
+                height: icons.measuredHeight + 2 * pad.padding
                 visible: root.pillShown
                 surface: "jarvis"
                 paced: true
@@ -1368,8 +1372,8 @@ Item {
             Column {
                 id: icons
                 readonly property real measuredHeight: Math.max(0, root.columnExtent([root.stopShown ? stop : null, root.iconsShown ? more : null], spacing) - spacing)
-                x: iconPill.x + iconPill.pad.paddingX
-                y: iconPill.y + iconPill.pad.paddingY
+                x: iconPill.x + iconPill.pad.padding
+                y: iconPill.y + iconPill.pad.padding
                 visible: root.pillShown
                 RowButton {
                     id: stop
