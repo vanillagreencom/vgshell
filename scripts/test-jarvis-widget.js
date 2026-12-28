@@ -303,6 +303,17 @@ function verifyBalancedWidth(view) {
         assert.deepEqual(after.map(paragraph => paragraph.length), before.map(paragraph => paragraph.length), label + ": as many lines");
         assert.ok(after.every(paragraph => paragraph.length === 1 || paragraph.at(-1).split(" ").length > 1), label + ": no last line holds one word");
     }
+    // His words past three lines keep their last lines, led by an ellipsis:
+    // the most words that fit, the newest word last.
+    const words = Array.from({ length: 30 }, (_, n) => "word" + n).join(" ");
+    const tail = view.tailText(words, 200, 3, rows);
+    assert.ok(tail.startsWith("\u2026 ") && tail.endsWith("word29"), "the newest words stay, led by an ellipsis: " + tail);
+    assert.ok(LineBreak.atSpaces(tail, 200, metrics).split("\n").length <= 3, "the tail fits three lines");
+    const kept = tail.slice(2).split(" ");
+    const longer = "\u2026 " + words.split(" ").slice(30 - kept.length - 1).join(" ");
+    assert.ok(LineBreak.atSpaces(longer, 200, metrics).split("\n").length > 3, "one more word would not fit");
+    for (const [label, text] of [["fits", "word0 word1 word2"], ["empty", ""]])
+        assert.equal(view.tailText(text, 200, 3, rows), text, label + ": the words stay whole");
     for (const [label, text, width, maxRows] of [
         ["empty", "", 200, 0], ["one line", "one two", 200, 0], ["even lines", "one two three four", 100, 0],
         ["elided", "the dentist is at half past four", 260, 1], ["a wide word", "go /home/sam/Documents/report.txt", 120, 0]

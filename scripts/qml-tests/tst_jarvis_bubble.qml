@@ -265,6 +265,22 @@ Item {
             tryVerify(() => findChild(bubble, "textCard").visible, 2000, "a held request stays answerable over the console");
         }
 
+        // His words past the box's three lines show their last lines, the
+        // cut at the start: while he speaks he checks his newest words.
+        function test_his_long_words_show_their_last_lines() {
+            QsWindow.window = presentedHost;
+            const text = "Can you look at my calendar for today and tell me what is on it, and also whether I have time to go to the gym "
+                + "before the dentist, and if not, move the gym to tomorrow morning and tell Sam I will be late for lunch";
+            service.values = { transcript: { role: "user", gen: 0, text: text } };
+            service.sessionState = conversation({ turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 } });
+            const words = findChild(bubble, "heardLine");
+            tryVerify(() => words.visible && words.text !== "", 2000, "his words show");
+            verify(renderedFrame(bubble));
+            verify(words.text.startsWith("\u2026 "), "the cut stands at the start: " + words.text);
+            verify(text.endsWith(words.text.slice(2)), "his newest words stand whole at the end: " + words.text);
+            verify(words.lineCount <= bubble.look.words.lines && !words.truncated, "the last lines fit: " + words.lineCount);
+        }
+
         // A held request takes the card's body at once: his words, which
         // fade out over the look's line fade, are gone on the first frame
         // that draws the question.

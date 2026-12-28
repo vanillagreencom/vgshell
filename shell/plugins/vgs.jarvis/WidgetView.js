@@ -330,6 +330,28 @@ function balancedWidth(text, width, maxRows, rows, measure) {
     return high;
 }
 
+// The user's words as the card shows them past MAXROWS lines: their last
+// lines, each starting at a word, led by an ellipsis where the earlier
+// words give way, since while he speaks he checks his newest words. TEXT
+// whole while it fits MAXROWS rows at WIDTH, or with no width yet. ROWS is
+// the label's break into rows, qs.Ui's LineBreak.rows.
+var ELLIPSIS = "\u2026";
+function tailText(text, width, maxRows, rows) {
+    if (!(width > 0) || text === "") return text;
+    var words = text.split(" ");
+    if (rows(words, width).length <= maxRows) return text;
+    var fits = function (from) { return rows([ELLIPSIS].concat(words.slice(from)), width).length <= maxRows; };
+    // The fewest words that give way: dropping more leaves fewer rows.
+    var low = 0;
+    var high = words.length - 1;
+    while (high - low > 1) {
+        var middle = Math.floor((low + high) / 2);
+        if (fits(middle)) high = middle;
+        else low = middle;
+    }
+    return ELLIPSIS + " " + words.slice(high).join(" ");
+}
+
 // Whether required step STEP offers its action: true for the voice step,
 // the name of the one that applies for the AI model step, whose manifest
 // entry declares named actions (SetupGate.readiness).

@@ -218,9 +218,30 @@ Item {
         font: heardLine.font
         wide: box.maxWidth
     }
+    // His words past the box's lines: their last lines, led by an
+    // ellipsis (WidgetView.tailText), set from handlers as Fit's widths are.
+    Item {
+        id: heardTail
+        property string shown: ""
+        readonly property string whole: heardLine.whole
+        readonly property real limit: heardLine.width
+        readonly property int lines: box.look.words.lines
+        function refit() {
+            shown = View.tailText(whole, limit, lines, (words, at) => LineBreak.rows(words, at, tailMetrics));
+        }
+        onWholeChanged: refit()
+        onLimitChanged: refit()
+        onLinesChanged: refit()
+        Component.onCompleted: refit()
+        TextMetrics {
+            id: tailMetrics
+            font: heardLine.font
+            onFontChanged: heardTail.refit()
+        }
+    }
     Fit {
         id: heardFit
-        text: heardLine.text
+        text: heardLine.whole
         font: heardLine.font
         wide: box.maxWidth
         narrow: box.contentWidth
@@ -356,15 +377,19 @@ Item {
         width: Math.min(box.contentWidth, heardFit.atNarrow)
         role: "body"
         color: box.look.ink.words
-        text: box.content.body.kind === "heard" ? box.content.body.text : heldText
+        // His words whole; the label draws their last lines (heardTail).
+        readonly property string whole: box.content.body.kind === "heard" ? box.content.body.text : heldText
         // The words that fade out, kept while they go.
         property string heldText: ""
-        onTextChanged: if (box.content.body.kind === "heard") heldText = text
+        onWholeChanged: if (box.content.body.kind === "heard") heldText = whole
+        text: heardTail.shown
         textFormat: Text.PlainText
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
-        // Past its lines the last one ends in an ellipsis: wrapped text
-        // elides only at its right, under maximumLineCount
+        // The tail breaks at spaces as LineBreak.rows does, and Qt's wrap
+        // fills a line at least as far, so it takes at most these lines;
+        // a word wider than the box, which Qt breaks within, ends in an
+        // ellipsis rather than run past them
         // (https://doc.qt.io/qt-6/qml-qtquick-text.html#elide-prop).
         maximumLineCount: box.look.words.lines
         elide: Text.ElideRight
