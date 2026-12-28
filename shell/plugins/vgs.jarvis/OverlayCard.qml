@@ -55,7 +55,12 @@ Item {
     signal inputPageActivated(string page, string tab)
 
     readonly property real padding: look.plate.card.paddingY
-    readonly property real statusHeight: statusRow.visible ? statusRow.height : 0
+    // A screen task's line: its receiver's mark and the Stop key follow the
+    // name, which alone gives way. Each reads the content, never another
+    // item's visible, which reads false under a hidden parent.
+    readonly property bool stopShown: content.kind === "screen" && stopKey !== ""
+    readonly property bool markShown: content.mark !== "" || stopShown
+    readonly property real statusHeight: open && content.status !== "" ? statusRow.height : 0
     readonly property real bodyHeight: {
         switch (content.body.kind) {
         case "question": return approvalText.measuredHeight;
@@ -94,7 +99,7 @@ Item {
     width: (hold !== null ? approvalText.width : contentWidth) + 2 * look.plate.card.paddingX
     height: 2 * padding + statusHeight + between + bodyHeight
     Accessible.role: Accessible.StaticText
-    Accessible.name: [content.status, content.mark === "" ? "" : skydiveMark.Accessible.name, stopHint.visible ? stopHint.text : "",
+    Accessible.name: [content.status, content.mark === "" ? "" : skydiveMark.Accessible.name, stopShown ? stopHint.text : "",
         content.body.kind === "question" ? approvalText.text : content.body.text].filter(part => part !== "").join(". ")
 
     // Count each row and the gap that follows it. A whole column drops the
@@ -185,7 +190,7 @@ Item {
             id: statusLine
             objectName: "statusLine"
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(implicitWidth, box.maxWidth - (markRow.visible ? markRow.width + statusRow.spacing : 0))
+            width: Math.min(implicitWidth, box.maxWidth - (markShown ? markRow.implicitWidth + statusRow.spacing : 0))
             role: "value"
             color: box.look.ink.state
             text: box.content.status
@@ -198,7 +203,7 @@ Item {
             id: markRow
             objectName: "markRow"
             anchors.verticalCenter: parent.verticalCenter
-            visible: skydiveMark.visible || stopHint.visible
+            visible: box.markShown
             spacing: box.look.mark.lead
             Row {
                 id: skydiveMark
@@ -229,7 +234,7 @@ Item {
             Label {
                 id: stopHint
                 objectName: "stopHint"
-                visible: statusRow.screen && box.stopKey !== ""
+                visible: box.stopShown
                 anchors.verticalCenter: parent.verticalCenter
                 role: "value"
                 color: box.look.ink.state
@@ -328,7 +333,9 @@ Item {
         readonly property bool alwaysShown: box.hold !== null && box.hold.grantable === true
         // What the yes covers where the question and its line do not
         // say it, as a release's recipients: the key's line (D139).
-        readonly property string scope: box.hold === null || prompt === null || prompt.filePrompt || questionMore.visible
+        // The question runs past its first line, as a screen task's does.
+        readonly property bool hasMore: prompt !== null && prompt.question.indexOf("\n") !== -1
+        readonly property string scope: box.hold === null || prompt === null || prompt.filePrompt || approvalText.hasMore
             || typeof box.hold.label !== "string" || box.hold.label === ""
             || prompt.question.indexOf(box.hold.label) !== -1 ? "" : box.hold.label
         // A screen task's whole text, which More opens under the
@@ -337,14 +344,14 @@ Item {
         readonly property string details: box.hold === null || typeof box.hold.details !== "string" ? "" : box.hold.details
         property var detailsOpenFor: null
         readonly property bool detailsOpen: details !== "" && box.hold !== null && detailsOpenFor === box.hold.id
-        readonly property var leading: [question, questionMore.visible ? questionMore : null, pathShown ? fullPath : null,
+        readonly property var leading: [question, approvalText.hasMore ? questionMore : null, pathShown ? fullPath : null,
             scope !== "" ? scopeLine : null, details !== "" ? detailsToggle : null, detailsOpen ? detailsText : null]
         readonly property var trailing: [alwaysShown ? alwaysRow : null, answerButtons]
         // The column's own width: its widest line, at least both
         // answers side by side, at most the look's prompt width.
         readonly property real natural: Math.min(box.maxWidth, Math.max(
             2 * Math.max(cancel.implicitWidth, confirm.implicitWidth) + answerButtons.spacing,
-            question.implicitWidth, questionMore.visible ? questionMore.implicitWidth : 0,
+            question.implicitWidth, approvalText.hasMore ? questionMore.implicitWidth : 0,
             pathShown ? fullPath.implicitWidth : 0, scope !== "" ? scopeLine.implicitWidth : 0,
             payloadShown ? payload.implicitWidth + payloadArea.rightInset * 2 : 0,
             detailsOpen ? detailsText.implicitWidth : 0, alwaysShown ? alwaysContent.implicitWidth : 0))
@@ -359,7 +366,7 @@ Item {
         // Recombine the actual drawn labels for the existing frame
         // identity check; a missing path or detail cannot acknowledge.
         readonly property string text: height < measuredHeight ? "" : question.text
-            + (questionMore.visible ? "\n" + questionMore.text : "") + (prompt !== null && prompt.filePrompt ? "\n" + (fullPath.visible ? fullPath.text : "")
+            + (approvalText.hasMore ? "\n" + questionMore.text : "") + (prompt !== null && prompt.filePrompt ? "\n" + (fullPath.visible ? fullPath.text : "")
             + (prompt.detail ? "\n" + (payload.visible ? payload.text : "") : "") : "")
         // The question's first line is the card's title; at most one
         // muted line follows: its further lines, as a screen task's
@@ -377,7 +384,7 @@ Item {
         Label {
             id: questionMore
             width: parent.width
-            visible: approvalText.prompt !== null && approvalText.prompt.question.indexOf("\n") !== -1
+            visible: approvalText.hasMore
             role: "hint"
             color: box.look.ink.question
             text: approvalText.prompt === null ? "" : approvalText.prompt.question.split("\n").slice(1).join("\n")
