@@ -7,7 +7,7 @@ import qs.Unit
 // The bars' shared grab (PopupGrab) and the part DismissScope takes in it.
 // The stand-in HyprlandFocusGrab records the windows of each commit; what
 // Hyprland does with them is the nested sandbox's to prove. The members are
-// records with the few parts of a PopupWindow the grab reads.
+// objects with the few parts of a PopupWindow the grab reads.
 Item {
     id: root
     width: 200
@@ -21,13 +21,33 @@ Item {
     Bar { id: second; name: "second" }
     Bar { id: app; name: "app" }
 
+    // Shows in Quickshell's order: `visible` is told first, while
+    // backingWindowVisible already reads true and no surface exists. The
+    // surface follows, and then backingWindowVisible's own signal
+    // (PopupGrab.qml names the sources). Nothing reads that property of a
+    // hidden popup, so it is true throughout.
     component Popup: QtObject {
         property string name
+        property var pluginId
         property bool visible: false
-        property bool backingWindowVisible: visible
+        property bool surface: false
+        readonly property bool backingWindowVisible: true
         property bool sharesGrab: true
         property var anchor: ({ item: owner })
+        property bool closing: false
+        property int asked: 0
+        property var requestDismiss
+        function reachSurface() {
+            surface = true;
+            backingWindowVisibleChanged();
+        }
+        function show() {
+            visible = true;
+            reachSurface();
+        }
+        onVisibleChanged: if (!visible) surface = false
     }
+    Component { id: popupComponent; Popup {} }
     Item {
         id: owner
         width: 40
@@ -53,16 +73,15 @@ Item {
             return { QsWindow: { window: window }, contains: p => p.x >= x && p.x < x + 10, mapFromItem: (from, px, py) => ({ x: px, y: py }) };
         }
         function popup(name, window, x) {
-            const made = { name: name, pluginId: name, sharesGrab: true, anchor: { item: item(window, x) }, closing: false, shown: true, asked: 0 };
-            Object.defineProperty(made, "visible", { get: () => made.shown, set: on => { made.shown = on; if (!on) PopupGrab.leave(made); } });
+            const made = menu(name, window, x);
+            made.pluginId = name;
             made.requestDismiss = () => { made.asked += 1; made.closing = true; };
             return made;
         }
         // A menu closes by its `visible` alone.
         function menu(name, window, x) {
-            const made = popup(name, window, x);
-            made.requestDismiss = undefined;
-            made.pluginId = undefined;
+            const made = popupComponent.createObject(root, { name: name, anchor: { item: item(window, x) } });
+            PopupGrab.enroll(made);
             return made;
         }
 
@@ -74,7 +93,7 @@ Item {
             commits = [];
         }
         function cleanup() {
-            for (const member of PopupGrab.members.slice()) PopupGrab.leave(member);
+            for (const record of PopupGrab.enrolled.slice()) PopupGrab.forget(record.target);
             if (PopupGrab.pressedBar !== null) PopupGrab.barReleased(PopupGrab.pressedBar);
             compare(PopupGrab.grab, null, "no grab outlives its popups");
             PopupGrab.removeBar(first);
@@ -92,12 +111,58 @@ Item {
             verify(!PopupGrab.shares(null));
         }
 
+        // The bars alone in the grab would give a bar the keyboard. A panel
+        // enrolls itself, and a DismissScope enrolls the popup it is in.
+        function test_the_first_commit_is_the_popup_alone_data() {
+            return [{ tag: "a panel", scoped: false }, { tag: "a popup of DismissScope", scoped: true }];
+        }
+        function test_the_first_commit_is_the_popup_alone(data) {
+            QsWindow.window = first;
+            const made = data.scoped ? list : popup("list", first, 0);
+            list.sharesGrab = true;
+            const host = createTemporaryQmlObject("import QtQuick\nLoader {}", root);
+            if (data.scoped) host.setSource(UnitPaths.UI_DIR + "/overlay/DismissScope.qml", { popup: list, anchor: owner });
+            made.visible = true;
+            compare(PopupGrab.grab, null, "no grab before the popup's surface");
+            made.reachSurface();
+            compare(taken(), ["list", "list,first,second"]);
+            made.visible = false;
+            compare(PopupGrab.grab, null);
+            made.show();
+            commits = [];
+            compare(taken(), ["list", "list,first,second"], "a second show");
+        }
+
+        function test_a_join_asked_too_early_waits_for_the_surface() {
+            const panel = popup("panel", first, 0), child = menu("child", panel, 0);
+            panel.visible = true;
+            PopupGrab.join(panel);
+            compare(PopupGrab.grab, null);
+            panel.reachSurface();
+            taken();
+            child.visible = true;
+            PopupGrab.join(child);
+            compare(taken(), [], "the open panel keeps the grab");
+            child.reachSurface();
+            compare(taken(), ["child", "child,panel,first,second"]);
+        }
+
+        function test_a_replaced_panel_that_opens_again_takes_the_grab_back() {
+            const panel = popup("panel", first, 0), next = popup("next", first, 50);
+            panel.show();
+            next.show();
+            taken();
+            PopupGrab.join(panel);
+            compare(taken(), ["panel", "panel,first,second"]);
+            compare(next.asked, 1);
+        }
+
         // The keyboard goes to the top because it is committed alone.
         function test_a_new_top_is_committed_alone_before_the_rest() {
             const panel = popup("panel", first, 0), child = menu("child", panel, 0);
-            PopupGrab.join(panel);
+            panel.show();
             compare(taken(), ["panel", "panel,first,second"]);
-            PopupGrab.join(child);
+            child.show();
             compare(taken(), ["child", "child,panel,first,second"]);
             compare(panel.asked, 0, "a child leaves its panel open");
             child.visible = false;
@@ -110,10 +175,10 @@ Item {
 
         function test_a_second_panel_replaces_the_open_chain() {
             const panel = popup("panel", first, 0), child = menu("child", panel, 0), next = popup("next", second, 50);
-            PopupGrab.join(panel);
-            PopupGrab.join(child);
+            panel.show();
+            child.show();
             taken();
-            PopupGrab.join(next);
+            next.show();
             compare(taken(), ["next", "next,first,second"]);
             compare(panel.asked, 1);
             compare(child.visible, false);
@@ -123,8 +188,8 @@ Item {
 
         function test_a_press_beside_the_anchor_closes_the_chain_and_holds_the_bars_until_the_release() {
             const panel = popup("panel", first, 0), child = menu("child", panel, 0);
-            PopupGrab.join(panel);
-            PopupGrab.join(child);
+            panel.show();
+            child.show();
             taken();
             PopupGrab.barPressed(first, Qt.point(50, 5), "next");
             compare(child.visible, false);
@@ -137,7 +202,7 @@ Item {
 
         function test_the_same_plugin_on_the_other_bar_goes_before_its_click() {
             const panel = popup("panel", first, 0);
-            PopupGrab.join(panel);
+            panel.show();
             PopupGrab.barPressed(second, Qt.point(5, 5), "panel");
             compare(panel.visible, false);
             compare(panel.asked, 0);
@@ -149,15 +214,15 @@ Item {
             return [
                 { tag: "a toggle", root: "panel", click: panel => panel.requestDismiss(), asked: 1 },
                 { tag: "a click that opens it again", root: "menu", click: () => {}, open: false },
-                { tag: "a click that opens another surface", root: "menu", click: () => PopupGrab.join(popup("other", first, 0)), open: false, top: "other" },
+                { tag: "a click that opens another surface", root: "menu", click: () => popup("other", first, 0).show(), open: false, top: "other" },
                 { tag: "a click that reopens a closing panel", root: "panel", closing: true, click: panel => { panel.closing = false; }, asked: 0, open: true }
             ];
         }
         function test_the_own_icon_closes_a_root_its_click_leaves_open(data) {
             const made = data.root === "panel" ? popup("own", first, 0) : menu("own", first, 0);
             const child = menu("child", made, 0);
-            PopupGrab.join(made);
-            PopupGrab.join(child);
+            made.show();
+            child.show();
             made.closing = data.closing === true;
             PopupGrab.barPressed(first, Qt.point(5, 5), "own");
             compare(child.visible, false, "the list over the root closes with the press");
@@ -174,8 +239,8 @@ Item {
         // A lock ends the grab during a press, and its release never comes.
         function test_an_ended_grab_closes_the_chain_and_forgets_the_press() {
             const panel = popup("panel", first, 0), child = menu("child", panel, 0);
-            PopupGrab.join(panel);
-            PopupGrab.join(child);
+            panel.show();
+            child.show();
             PopupGrab.barPressed(first, Qt.point(5, 5), "panel");
             PopupGrab.grab.cleared();
             compare(panel.visible, false);
@@ -183,7 +248,7 @@ Item {
             compare(PopupGrab.grab, null);
             compare(PopupGrab.pressedBar, null);
             const next = popup("next", first, 0);
-            PopupGrab.join(next);
+            next.show();
             next.visible = false;
             compare(PopupGrab.grab, null, "a later chain leaves no grab");
         }
@@ -193,7 +258,7 @@ Item {
         }
         function test_a_hold_with_no_release_ends(data) {
             const panel = popup("panel", first, 0);
-            PopupGrab.join(panel);
+            panel.show();
             PopupGrab.barPressed(second, Qt.point(50, 5), "next");
             panel.visible = false;
             verify(PopupGrab.grab !== null, "the bars stay for the release");
@@ -217,12 +282,12 @@ Item {
             const host = createTemporaryQmlObject("import QtQuick\nLoader { property var scope: item }", root);
             host.setSource(UnitPaths.UI_DIR + "/overlay/DismissScope.qml", { popup: list, anchor: owner });
             verify(host.scope !== null);
-            list.visible = true;
+            list.show();
             compare(PopupGrab.members.length, data.shares ? 1 : 0);
             compare(host.scope.catcher !== null, data.native, "the catcher");
             list.visible = false;
             compare(PopupGrab.members.length, 0);
-            list.visible = true;
+            list.show();
             host.destroy();
             tryVerify(() => PopupGrab.members.length === 0, 1000, "a popup destroyed while open leaves");
         }

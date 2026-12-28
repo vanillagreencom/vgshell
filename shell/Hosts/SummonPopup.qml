@@ -71,7 +71,10 @@ PopupWindow {
     // frame rather than following the translated card.
     // Region's box is whole pixels; the card's height is fractional.
     mask: Region { x: sized.x; y: sized.y; width: Math.ceil(sized.width); height: Math.ceil(sized.height) }
-    Component.onCompleted: Qt.callLater(() => setMotion(1, false))
+    Component.onCompleted: {
+        PopupGrab.enroll(popup);
+        Qt.callLater(() => setMotion(1, false));
+    }
     Component.onDestruction: {
         // Disable/unload can destroy the host without an animated hide.
         // Unmap before releasing its count, not after QObject teardown.
@@ -79,6 +82,7 @@ PopupWindow {
         // dismissal that queues another read of this dying popup.
         destroying = true;
         visible = false;
+        PopupGrab.forget(popup);
         shareGrab(false);
     }
     // QsWindow's backingWindowVisible follows the native QWindow hide,
@@ -88,18 +92,11 @@ PopupWindow {
     // the popup role and commits a null buffer before returning
     // (qtbase v6.11.0 src/plugins/platforms/wayland/qwaylandwindow.cpp).
     // https://quickshell.org/docs/v0.3.1/types/Quickshell/QsWindow/
-    onBackingWindowVisibleChanged: {
-        if (backingWindowVisible && sharesGrab) PopupGrab.join(popup);
-        shareGrab(backingWindowVisible);
-    }
+    onBackingWindowVisibleChanged: shareGrab(backingWindowVisible)
     // Quickshell PopupWindow::onClosed sets the wanted visibility false
     // after the compositor closes the xdg_popup, so that path cannot commit
     // a closing frame.
     onVisibleChanged: {
-        // Before the unmap: Hyprland returns the keyboard to the window below
-        // only from a popup it still maps (v0.57.2 SeatManager.cpp setGrab
-        // finds the popup's layer through its view).
-        if (!visible) PopupGrab.leave(popup);
         if (!visible && !destroying) {
             // A separate modal layer ends the popup's grab. Keep the
             // plugin alive until the modal releases its hold; the same
@@ -196,7 +193,7 @@ PopupWindow {
         closing = false;
         visible = true;
         // Another panel can have taken the grab during the close motion.
-        if (backingWindowVisible && sharesGrab) PopupGrab.join(popup);
+        PopupGrab.join(popup);
         setMotion(1, false);
     }
 
