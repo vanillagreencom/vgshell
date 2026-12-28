@@ -14,8 +14,8 @@ import qs.Ui
 // its mask empty, until the last grab ends. Hyprland 0.56.2
 // LayerSurface.cpp CLayerSurface::onUnmap gives keyboard focus to
 // focusState()->surface() when the unmapping layer had neither keyboard nor
-// pointer focus, ignoring the xdg_popup grab: the popup stays open and its
-// keys go to the main window. Remove when a Hyprland release that VGS
+// pointer focus, ignoring the popup's grab, its own or the bars' shared one
+// (PopupGrab): the popup stays open and its keys go to the main window. Remove when a Hyprland release that VGS
 // requires stops returning keyboard focus to the main window when an
 // on-screen display closes while a popup holds it, checked against
 // Hyprland's own changelog or code. The content hides when its plugin says;
