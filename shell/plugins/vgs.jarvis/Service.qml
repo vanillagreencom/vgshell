@@ -237,9 +237,10 @@ Item {
     // width, height } in the logical pixels of a passive layer there, which
     // covers the output less the edges Hyprland reserves; null otherwise.
     property var consoleBox: null
-    // How far the console's message box reaches up from its window's bottom
-    // edge, which the console reports (Console.qml reportFooter): a held
-    // question's card over the console stands above it.
+    // How far the console's message box reaches up from the bottom edge of
+    // the console's frame, over the orb's strip, which the console reports
+    // (Console.qml reportFooter): a held question's card over the console
+    // stands above it.
     property real consoleFooter: 0
     // The strip the orb takes from the edge of the console it covers, which
     // the console keeps free (Console.qml): { edge, height } in the

@@ -138,6 +138,9 @@ FocusScope {
     readonly property var auditRows: Array.isArray(values.auditFailures) ? values.auditFailures.slice().reverse() : []
     property bool composerRegistered: false
     onShellChanged: {
+        // A shell that comes after the console's layout still hears where
+        // its message box stands.
+        Qt.callLater(reportFooter);
         if (shell === null || composerRegistered) return;
         composerRegistered = true;
         shell.ipc.handle("compose-draft", text => JSON.stringify(acceptDraft(text)));
@@ -540,14 +543,17 @@ FocusScope {
     }
 
     onTranscriptRowsChanged: Qt.callLater(() => root.keepPlace("rows"))
-    // How far the message box and what stands over it reach up from this
-    // window's bottom edge, which the Jarvis orb's card stands above while a
-    // question holds over this console (Service's `consoleFooter`).
+    // How far the message box and what stands over it reach up from the
+    // bottom edge of this console's frame, which the Jarvis orb's card
+    // stands above while a question holds over this console (Service's
+    // `consoleFooter`). The frame's edge stands over the orb's strip, which
+    // the orb owns and adds, so a strip that comes or goes leaves the
+    // report true; the message box moves only with its own rows.
     function reportFooter() {
         if (shell === null || !composer.visible) return;
-        shell.ipc.call("console-footer", String(Math.ceil(root.height - composer.mapToItem(root, 0, 0).y)));
+        shell.ipc.call("console-footer", String(Math.ceil(layout.height - composer.mapToItem(layout, 0, 0).y)));
     }
-    onHeightChanged: Qt.callLater(reportFooter)
+    Component.onCompleted: Qt.callLater(reportFooter)
     Connections {
         target: composer
         function onYChanged() { Qt.callLater(root.reportFooter); }

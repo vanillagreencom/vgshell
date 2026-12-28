@@ -683,13 +683,14 @@ Item {
         // The card's edge nearest the orb stands a gap past the normal
         // orb's drawn radius or half the capsule with both its buttons,
         // whichever is more, so More's hover never reaches the card.
-        // While Skydive works the orb stays small and shows no capsule, so
-        // its line stands a gap past the small orb, put for the whole task.
-        readonly property real cardGap: (root.skydiving ? root.drawnRadius(root.look.orb.smallSize)
+        // While Skydive works or the console covers the orb's place, the
+        // orb stays small and shows no capsule, so the card or the line
+        // stands the same gap past the small orb that is drawn.
+        readonly property real cardGap: (root.skydiving || root.covered ? root.drawnRadius(root.look.orb.smallSize)
             : Math.max(root.orbRadius, iconPill.fullHeight / 2)) + root.look.plate.gap
         readonly property real cardEdge: root.atTop ? orbCentre + cardGap
             : root.overMessageBox ? Math.min(orbCentre - cardGap,
-                root.consoleBox.y + root.consoleBox.height - root.service.consoleFooter - root.look.plate.gap - y)
+                root.consoleBox.y + root.consoleBox.height - root.consoleStrip - root.service.consoleFooter - root.look.plate.gap - y)
             : orbCentre - cardGap
         // The card's text column: the look's prompt width, held inside the
         // layer, so a narrow screen reflows it.

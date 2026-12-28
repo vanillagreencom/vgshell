@@ -58,6 +58,9 @@ Item {
         property string focusedOutput: "SMOKE-1"
         property bool callPlaced: true
         property var consoleBox: null
+        // How far the console's message box reaches up from its frame's
+        // bottom edge, over the orb's strip (Console.qml reportFooter).
+        property real consoleFooter: 0
         property var consoleKey: null
         property var placementKey: null
         property var effectiveKeys: null
@@ -102,6 +105,7 @@ Item {
             service.sessionState = null;
             service.microphoneMute = { kind: "ready", muted: false };
             service.consoleBox = null;
+            service.consoleFooter = 0;
             service.screenTask = null;
             service.effectiveKeys = null;
             service.conversationLog = [];
@@ -259,6 +263,53 @@ Item {
             verify(bubble.consoleStrip > 0, "the console keeps the orb's strip free");
             service.sessionState = held("Delete old-notes.txt?\n/home/sam/Documents/old-notes.txt");
             tryVerify(() => findChild(bubble, "textCard").visible, 2000, "a held request stays answerable over the console");
+        }
+
+        // A held question over the console stands clear of what he types:
+        // at the bottom wholly above the message box and its Stop, which
+        // stand over the orb's strip and do not move, the list giving way
+        // by the card so its last lines stay above it; at the top inside
+        // the strip the console keeps free under its header. At both, on a
+        // wide and an upright layer, the card stands the plates' gap past
+        // the small orb that is drawn, as Skydive's line does.
+        function test_a_question_over_the_console_clears_the_message_box_data() {
+            const rows = [];
+            for (const place of ["bottom", "top"])
+                for (const size of [[600, 600], [1440, 2560]])
+                    rows.push({ tag: place + " " + size.join("x"), place: place, width: size[0], height: size[1] });
+            return rows;
+        }
+        function test_a_question_over_the_console_clears_the_message_box(data) {
+            QsWindow.window = presentedHost;
+            root.width = data.width;
+            root.height = data.height;
+            service.orbPlace = data.place;
+            const footer = 120;
+            service.consoleFooter = footer;
+            const frame = data.place === "top"
+                ? { output: "SMOKE-1", x: 0, y: 0, width: root.width, height: root.height / 2 }
+                : { output: "SMOKE-1", x: 0, y: root.height / 2, width: root.width, height: root.height / 2 };
+            service.consoleBox = frame;
+            service.sessionState = held("Delete old-notes.txt?\n/home/sam/Documents/old-notes.txt");
+            tryVerify(() => findChild(bubble, "textCard").visible, 2000, "the question shows over the console");
+            verify(renderedFrame(bubble));
+            verify(bubble.covered && bubble.consoleStrip > 0, "the console covers the orb and keeps its strip");
+            const card = findChild(bubble, "textCard");
+            const box = card.mapToItem(bubble, 0, 0, card.width, card.height);
+            const gap = bubble.look.plate.gap;
+            const centre = centreOf(orbOf());
+            const reach = bubble.drawnRadius(bubble.look.orb.smallSize);
+            if (data.place === "bottom") {
+                const messageTop = frame.y + frame.height - bubble.consoleStrip - footer;
+                verify(box.y + box.height <= messageTop - gap + 0.5,
+                    "the card stands above the message box and its Stop: " + JSON.stringify({ bottom: box.y + box.height, messageTop: messageTop }));
+                verify(bubble.questionReach >= box.height + gap, "the list gives way by the card, so its last lines stand above it");
+                verify(box.y >= frame.y, "the card stays on the console");
+            } else {
+                fuzzyCompare(box.y - (centre.y + reach), gap, 1, "the card stands the gap past the small drawn orb");
+                verify(box.y + box.height + gap <= frame.y + bubble.consoleStrip + 0.5,
+                    "the card stands inside the strip under the header: " + JSON.stringify({ bottom: box.y + box.height, strip: bubble.consoleStrip }));
+            }
         }
 
         // Reduced motion: the still orb's state is named on the card, which
