@@ -326,10 +326,7 @@ FocusScope {
                                 id: unit
                                 model: ["minutes", "hours"]
                                 currentIndex: page.timeoutUnitIndex
-                                onActivated: index => {
-                                    currentIndex = Qt.binding(() => page.timeoutUnitIndex);
-                                    page.change("timeoutSeconds", View.timeoutSeconds(Number(parent.children[0].text), model[index]));
-                                }
+                                onActivated: index => page.change("timeoutSeconds", View.timeoutSeconds(Number(parent.children[0].text), model[index]))
                             }
                         }
                     }

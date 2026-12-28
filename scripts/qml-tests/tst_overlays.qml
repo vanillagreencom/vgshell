@@ -163,7 +163,10 @@ Item {
     }
     property int chosen: 4
     Select { id: select; y: 40; model: ["one", "two", "three"] }
-    Select { id: roled; y: 80; textRole: "name"; model: [{ name: "alpha" }, { name: "beta" }] }
+    Component {
+        id: roledSelect
+        Select { y: 80; textRole: "name"; model: [{ name: "alpha" }, { name: "beta" }] }
+    }
     Select {
         id: searchable
         x: 150
@@ -193,7 +196,7 @@ Item {
     property int triggered: -1
     property int reached: 0
     MouseArea { id: under; x: 250; width: 50; height: 30; onPressed: root.reached += 1 }
-    SignalSpy { id: activations; target: roled; signalName: "activated" }
+    SignalSpy { id: activations; signalName: "activated" }
     SignalSpy { id: settingsLines; target: settingsEntry.contentItem.children[1]; signalName: "lineCountChanged" }
     TextField { id: field; visible: false }
     ContentRow { id: listRow; visible: false; text: "Row"; secondary: "Detail" }
@@ -1637,6 +1640,7 @@ Item {
             compare(select.currentText, "three");
             select.choose(7);
             compare(select.currentIndex, 2);
+            const roled = createTemporaryObject(roledSelect, root);
             compare(roled.currentText, "alpha");
             roled.choose(1);
             compare(roled.currentText, "beta");
@@ -1649,8 +1653,8 @@ Item {
         }
 
         function test_select_activation_is_a_user_choice_only() {
-            roled.model = [{ name: "alpha" }, { name: "beta" }];
-            roled.currentIndex = 0;
+            const roled = createTemporaryObject(roledSelect, root);
+            activations.target = roled;
             activations.clear();
             roled.choose(1);
             compare(activations.count, 1);
@@ -1663,17 +1667,16 @@ Item {
             roled.model = [{ name: "new alpha" }, { name: "new beta" }];
             roled.currentIndex = 0;
             compare(activations.count, 2, "model and index updates do not activate");
-            roled.model = [{ name: "alpha" }, { name: "beta" }];
         }
 
-        function test_choosing_the_current_entry_keeps_the_index_binding() {
+        function test_choosing_an_entry_keeps_the_index_binding() {
             root.wanted = 0;
             bound.choose(0);
             root.wanted = 2;
             compare(bound.currentIndex, 2);
             bound.choose(1);
             root.wanted = 0;
-            compare(bound.currentIndex, 1);
+            compare(bound.currentIndex, 0);
         }
 
         function test_enter_opens_the_closed_select() {

@@ -554,11 +554,6 @@ MUTATIONS = {
         *SETTINGS_CHOICE_OBSERVATION,
         CallArgument(SETTINGS_CHOICE_FIELD, "Select", "onActivated", "root.apply", "row.label", parent_id="choice"),
     ),
-    "settings-choice-loose-index": (
-        *SETTINGS_CHOICE_OBSERVATION,
-        AssignmentStatement(SETTINGS_CHOICE_FIELD, "Select", "onActivated", "currentIndex", None,
-                            in_binding=True, parent_id="choice"),
-    ),
     "settings-tab-and-info-control": (
         *SETTINGS_CONTROL_IMPORT,
         CallArgument(SETTINGS_WINDOW, "FocusScope", "open", "show", None, "root",

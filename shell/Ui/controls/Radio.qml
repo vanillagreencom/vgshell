@@ -29,7 +29,7 @@ T.RadioButton {
 
     // The content's left padding already holds the indicator and the gap.
     implicitWidth: text !== "" ? implicitContentWidth : implicitIndicatorWidth
-    implicitHeight: Math.max(Theme.size.control.sm, implicitIndicatorHeight, implicitContentHeight)
+    implicitHeight: Math.max(Theme.size.control.sm, implicitIndicatorHeight, label.contentHeight)
     spacing: Theme.radio.gap
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
@@ -74,5 +74,5 @@ T.RadioButton {
         FocusRing { target: root; outside: true }
     }
 
-    contentItem: IndicatorLabel { control: root }
+    contentItem: IndicatorLabel { id: label; control: root }
 }

@@ -64,6 +64,27 @@ Item {
             compare(one.width, one.contentItem.implicitWidth);
         }
 
+        function test_tall_label_fits_data() {
+            return [{tag: "radio", type: "Radio"}, {tag: "switch", type: "Switch"}];
+        }
+
+        function test_tall_label_fits(data) {
+            const holder = createTemporaryQmlObject("import QtQuick; Item { width: 120; height: 100 }", root);
+            const source = "import QtQuick; import qs.Ui; " + data.type + " { text: 'Show snoozed' }";
+            const normal = createTemporaryQmlObject(source, holder);
+            compare(normal.height, Theme.size.control.sm);
+
+            compare(UnitTheme.override({ font: { size: 20 } }), "ok");
+            const control = createTemporaryQmlObject(source, holder);
+            const label = control.contentItem;
+            verify(label.lineBox > Theme.size.control.sm);
+            verify(label.lineTop >= 0 && label.lineTop + label.lineBox <= control.height);
+            verify(control.indicator.y >= 0 && control.indicator.y + control.indicator.height <= control.height);
+
+            UnitTheme.reset();
+            compare(control.height, Theme.size.control.sm);
+        }
+
         function test_switch_sizes_set_track_and_knob_travel() {
             compare(sw.indicator.width, Theme.toggle.size.md.width);
             compare(sw.indicator.height, Theme.toggle.size.md.height);

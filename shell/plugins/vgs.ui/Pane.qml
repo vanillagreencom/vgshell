@@ -81,7 +81,6 @@ FocusScope {
                     currentIndex: root.shapes.findIndex(choice => choice.value === root.shape)
                     onActivated: index => {
                         const wanted = root.shapes[index].value;
-                        currentIndex = Qt.binding(() => root.shapes.findIndex(choice => choice.value === root.shape));
                         root.answer(root.shell.appearance.set("cardShape", wanted));
                     }
                 }

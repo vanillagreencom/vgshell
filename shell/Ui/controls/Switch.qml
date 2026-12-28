@@ -56,7 +56,7 @@ T.Switch {
     // the right padding holds the unlock mark.
     implicitWidth: (text !== "" ? implicitContentWidth : implicitIndicatorWidth) + rightPadding
     rightPadding: mark.room
-    implicitHeight: Math.max(Theme.size.control.sm, implicitIndicatorHeight, implicitContentHeight)
+    implicitHeight: Math.max(Theme.size.control.sm, implicitIndicatorHeight, label.contentHeight)
 
     readonly property real inkBelow: {
         const text = root.text === "" ? 0 : contentItem.y + contentItem.height - Theme.inkBelow(contentItem);
@@ -102,7 +102,7 @@ T.Switch {
         FocusRing { target: root; outside: true }
     }
 
-    contentItem: IndicatorLabel { control: root; opacity: root.disabled ? Theme.opacity.disabled : 1 }
+    contentItem: IndicatorLabel { id: label; control: root; opacity: root.disabled ? Theme.opacity.disabled : 1 }
 
     DisabledReason { id: lockState; control: root }
     UnlockMark { id: mark; control: root; bodyEnd: root.inkEnd - mark.room; centreY: root.indicator.y + root.indicator.height / 2 }

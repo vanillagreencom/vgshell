@@ -12,6 +12,7 @@ FocusScope {
     property var shell: null
     property string interfaceName: ""
     property var target: null
+    property int securityIndex: 0
     property string owner: String(root)
     property bool pending: false
     property var result: ({ kind: "idle" })
@@ -76,7 +77,17 @@ FocusScope {
         Field {
             width: parent.width
             label: "Security"
-            Select { id: security; objectName: "network-join-security"; model: ["WPA/WPA2 Personal", "WPA Enterprise"]; currentIndex: root.target === null ? 0 : 1; enabled: !root.pending && root.target === null; onActivated: password.text = "" }
+            Select {
+                id: security
+                objectName: "network-join-security"
+                model: ["WPA/WPA2 Personal", "WPA Enterprise"]
+                currentIndex: root.target === null ? root.securityIndex : 1
+                enabled: !root.pending && root.target === null
+                onActivated: index => {
+                    root.securityIndex = index;
+                    password.text = "";
+                }
+            }
         }
         Field {
             width: parent.width

@@ -844,7 +844,6 @@ FocusScope {
                     placeholderText: root.dns.kind === "pending" ? "Being read" : root.dns.kind === "unavailable" ? "Not available" : root.dns.kind === "partial" ? "Partly applied" : "Set outside VGS"
                     disabledReason: root.dns.disabledReason
                     onActivated: index => {
-                        currentIndex = Qt.binding(() => root.dnsChoices.findIndex(choice => choice.value === root.dns.provider));
                         // Select also emits on closed-list arrow navigation. Only
                         // a confirmed menu choice may start a system change.
                         if (listOpen) root.chooseDns(root.dnsChoices[index].value);

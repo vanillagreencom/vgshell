@@ -99,6 +99,9 @@ FocusScope {
         for (let i = 0; i < days.count; i++) days.itemAt(i).place(days.itemAt(i).group);
     }
 
+    onFilterOptionsChanged: {
+        if (!filterOptions.some(option => option.id === filterId)) filterId = "";
+    }
     onGroupsChanged: placeDays()
     onFlatRowsChanged: { plate.rebuilt(); current = Math.max(0, Math.min(current, flatRows.length - 1)); }
     Component.onCompleted: placeDays()
@@ -138,7 +141,7 @@ FocusScope {
                 model: page.filterOptions
                 textRole: "label"
                 currentIndex: page.filterIndex()
-                onCurrentIndexChanged: page.filterId = page.filterOptions[currentIndex].id
+                onActivated: index => page.filterId = page.filterOptions[index].id
             }
         }
 

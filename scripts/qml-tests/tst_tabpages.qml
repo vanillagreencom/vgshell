@@ -30,7 +30,7 @@ Item {
             id: first
             Button { id: save; text: "Save" }
             TextField { id: field; width: parent.width }
-            Select { id: choice; model: ["one", "two", "three"]; currentIndex: 1 }
+            Select { id: choice; model: ["one", "two", "three"]; Component.onCompleted: choose(1) }
             SegmentedControl { id: segments; model: ["a", "b", "c"]; currentIndex: 1 }
             Slider { id: level; from: 0; to: 100; value: 50; width: parent.width }
         }

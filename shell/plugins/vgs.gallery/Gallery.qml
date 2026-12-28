@@ -589,7 +589,6 @@ Item {
                         property bool focusPreview: true
                         accessibleLabel: "Filter example results"
                         model: ["All types", "Conversations", "Tasks", "Problems"]
-                        currentIndex: 0
                     }
                     Tabs {
                         width: parent.width

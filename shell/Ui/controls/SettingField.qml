@@ -406,7 +406,6 @@ Column {
             onOpened: if (dynamic) root.choicesWanted()
             onActivated: index => {
                 const row = rows[index];
-                currentIndex = Qt.binding(() => shownIndex);
                 if (dynamic && row.custom === true) {
                     root.chooseCustom();
                     return;
@@ -478,7 +477,6 @@ Column {
             enabled: root.editable
             onActivated: index => {
                 const chosen = root.presetModel[index];
-                currentIndex = Qt.binding(() => root.selectedOfferIndex >= 0 ? root.selectedOfferIndex : root.allowCustom ? root.presetModel.length - 1 : -1);
                 if (chosen.custom === true) {
                     root.chooseCustom();
                     return;

@@ -760,7 +760,6 @@ FocusScope {
                     onActivated: index => {
                         const reply = root.shell.configure.set("pollSeconds", root.pollChoices[index]);
                         root.localProblem = reply === "ok" ? "" : "VGS could not save this setting.";
-                        currentIndex = Qt.binding(() => root.shell === null ? 1 : root.pollChoices.indexOf(root.shell.settings.pollSeconds));
                     }
                 }
             }

@@ -81,10 +81,7 @@ Column {
                 model: root.audio.outputs
                 textRole: "label"
                 currentIndex: chosen
-                onActivated: index => {
-                    currentIndex = Qt.binding(() => chosen);
-                    root.choose("output", root.audio.outputs[index].name);
-                }
+                onActivated: index => root.choose("output", root.audio.outputs[index].name)
             }
         }
         FormRow {
@@ -123,7 +120,6 @@ Column {
                 emptyText: defaultText !== "" ? defaultText : "No input device"
                 onOpened: root.refreshInputs()
                 onActivated: index => {
-                    currentIndex = Qt.binding(() => chosen);
                     const choice = root.audio.inputs[index];
                     if (choice !== undefined) root.choose("input", choice.name);
                 }

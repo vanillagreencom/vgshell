@@ -83,10 +83,7 @@ Column {
             Select {
                 model: ["Adaptive", "Flat"]
                 currentIndex: root.shell === null ? 0 : Logic.profileIndex(accelProfileSource.shownValue)
-                onActivated: index => {
-                    root.setValue("accelProfile", Logic.profileAt(index));
-                    currentIndex = Qt.binding(() => root.shell === null ? 0 : Logic.profileIndex(accelProfileSource.shownValue));
-                }
+                onActivated: index => root.setValue("accelProfile", Logic.profileAt(index))
             }
         }
 

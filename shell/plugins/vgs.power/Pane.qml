@@ -346,10 +346,7 @@ FocusScope {
                                 if (field.entry.optionsFrom !== undefined)
                                     root.shell.manager.refreshChoices(root.shell.manifest.id, field.entry.optionsFrom);
                             }
-                            onActivated: index => {
-                                root.configure(field.modelData, field.choices[index].value);
-                                currentIndex = Qt.binding(() => field.current);
-                            }
+                            onActivated: index => root.configure(field.modelData, field.choices[index].value)
                         }
                     }
                 }

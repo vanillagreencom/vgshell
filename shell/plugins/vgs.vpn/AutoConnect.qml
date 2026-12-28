@@ -62,10 +62,7 @@ Column {
                 currentIndex: root.chosenIndex
                 // A saved profile no longer listed; the error line says so.
                 placeholderText: "Profile unavailable"
-                onActivated: index => {
-                    currentIndex = Qt.binding(() => root.chosenIndex);
-                    root.save("autoConnect", index === 0 ? "" : root.choices[index].value);
-                }
+                onActivated: index => root.save("autoConnect", index === 0 ? "" : root.choices[index].value)
             }
         }
     }

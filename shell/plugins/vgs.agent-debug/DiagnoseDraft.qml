@@ -131,12 +131,7 @@ FocusScope {
                     emptyText: "None found yet"
                     currentIndex: saved
                     Accessible.name: root.setting === null ? "" : root.setting.label
-                    onActivated: index => {
-                        // A choice breaks the binding, and a refused one
-                        // must show the saved agent again.
-                        currentIndex = Qt.binding(() => saved);
-                        root.choose(root.choices[index].value);
-                    }
+                    onActivated: index => root.choose(root.choices[index].value)
                 }
             }
         }

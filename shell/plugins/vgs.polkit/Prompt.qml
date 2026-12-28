@@ -107,12 +107,7 @@ Item {
                 width: parent.width
                 model: root.view === null ? [] : root.view.identities
                 currentIndex: root.view === null ? 0 : Math.max(0, root.view.identityIndex)
-                // A choice writes the flow, then the control follows the
-                // flow's selected identity again.
-                onCurrentIndexChanged: {
-                    root.selectIdentity(currentIndex);
-                    currentIndex = Qt.binding(() => root.view === null ? 0 : Math.max(0, root.view.identityIndex));
-                }
+                onActivated: index => root.selectIdentity(index)
             }
         }
 

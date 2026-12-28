@@ -70,7 +70,8 @@ T.AbstractButton {
     InputWidth { target: root }
 
     property var model: []
-    property int currentIndex: 0
+    // A caller that binds currentIndex updates its state in activated.
+    property int currentIndex: selection.index
     property string textRole: ""
     property bool searchable: false
     property string disabledReason: ""
@@ -98,6 +99,11 @@ T.AbstractButton {
     signal opened()
     // The button of the entry at INDEX was pressed (entryAction).
     signal entryActionActivated(int index)
+
+    QtObject {
+        id: selection
+        property int index: 0
+    }
 
     function share(open) {
         if (open === counted) return;
@@ -151,11 +157,9 @@ T.AbstractButton {
         return String(entry);
     }
 
-    // Choose the entry at `index` and close the list. Choosing the current
-    // entry assigns nothing, so a binding on `currentIndex` survives it.
     function choose(index) {
         if (index < 0 || index >= count) return;
-        if (index !== currentIndex) currentIndex = index;
+        selection.index = index;
         activated(index);
         list.visible = false;
     }

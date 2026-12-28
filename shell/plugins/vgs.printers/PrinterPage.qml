@@ -139,10 +139,8 @@ Column {
                     disabledReason: root.busyReason
                     // The control keeps the value CUPS holds until a read
                     // brings the new one, so a refused prompt changes
-                    // nothing here. Select assigns currentIndex when an
-                    // entry is chosen, which ends the binding.
+                    // nothing here.
                     onActivated: index => {
-                        currentIndex = Qt.binding(() => field.saved);
                         if (index !== field.saved) root.optionRequested(field.modelData, field.setting.choices[index].value);
                     }
                 }

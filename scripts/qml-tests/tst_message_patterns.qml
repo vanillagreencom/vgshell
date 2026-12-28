@@ -29,7 +29,7 @@ Item {
     Badge { id: count; y: 400; variant: "unread"; text: "3" }
     Badge { id: largeCount; x: 40; y: 400; variant: "unread"; text: "120" }
     Tabs { id: tabs; y: 450; width: 540; model: ["Current", "Waiting"]; unreadCounts: ({ Waiting: "3" }) }
-    ResultsFilter { id: filter; y: 510; accessibleLabel: "Records"; model: ["Every type", "Messages", "Tasks", "Problems"]; currentIndex: 0 }
+    ResultsFilter { id: filter; y: 510; accessibleLabel: "Records"; model: ["Every type", "Messages", "Tasks", "Problems"] }
     SignalSpy { id: actionSpy; target: message; signalName: "actionTriggered" }
     SignalSpy { id: linkSpy; target: message; signalName: "sourceActivated" }
     SignalSpy { id: filterSpy; target: filter; signalName: "activated" }
@@ -44,8 +44,8 @@ Item {
             message.bodyText = "First idea.\nSecond idea.";
             message.actions = [{ id: "reply", label: "Reply" }, { id: "done", label: "Done" },
                 { id: "later", label: "Later", disabledReason: "Choose a date first." }];
+            filter.choose(0);
             actionSpy.clear(); linkSpy.clear(); filterSpy.clear();
-            filter.currentIndex = 0;
             tabs.currentIndex = 0;
             tabs.unreadCounts = ({ Waiting: "3" });
         }

@@ -238,10 +238,7 @@ FocusScope {
                     objectName: "packageReviewChoice"
                     model: ["Review with an agent", "Install without review", "Automatic (review when an agent is available)"]
                     currentIndex: root.review.enabled === true ? 0 : root.review.enabled === false ? 1 : 2
-                    onActivated: index => {
-                        currentIndex = Qt.binding(() => root.review.enabled === true ? 0 : root.review.enabled === false ? 1 : 2);
-                        root.changeReview("enabled", index === 2 ? null : index === 0);
-                    }
+                    onActivated: index => root.changeReview("enabled", index === 2 ? null : index === 0)
                 }
             }
 
@@ -255,10 +252,7 @@ FocusScope {
                     model: root.agentChoices
                     textRole: "label"
                     currentIndex: root.agentChoices.findIndex(choice => choice.value === (root.review.agent || ""))
-                    onActivated: index => {
-                        currentIndex = Qt.binding(() => root.agentChoices.findIndex(choice => choice.value === (root.review.agent || "")));
-                        root.changeReview("agent", root.agentChoices[index].value);
-                    }
+                    onActivated: index => root.changeReview("agent", root.agentChoices[index].value)
                 }
             }
 
@@ -273,10 +267,7 @@ FocusScope {
                     model: root.accountChoices
                     textRole: "label"
                     currentIndex: root.accountChoices.findIndex(choice => choice.value === root.accountValue)
-                    onActivated: index => {
-                        currentIndex = Qt.binding(() => root.accountChoices.findIndex(choice => choice.value === root.accountValue));
-                        root.changeReview("account", root.accountChoices[index].value);
-                    }
+                    onActivated: index => root.changeReview("account", root.accountChoices[index].value)
                 }
             }
 

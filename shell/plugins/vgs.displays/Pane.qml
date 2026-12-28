@@ -326,10 +326,7 @@ FocusScope {
                     placeholderText: root.primaryOutput === "" ? "Automatic" : root.primaryOutput + " (unavailable)"
                     disabledReason: root.trialState.phase !== "idle" || root.outputDirty ? "Keep or discard the display changes first." : ""
                     Accessible.name: "Primary display"
-                    onActivated: index => {
-                        root.setPrimaryOutput(index === 0 ? "" : root.primaryChoices[index].value);
-                        currentIndex = Qt.binding(() => root.primaryIndex);
-                    }
+                    onActivated: index => root.setPrimaryOutput(index === 0 ? "" : root.primaryChoices[index].value)
                 }
             }
 
@@ -345,10 +342,7 @@ FocusScope {
                         textRole: "label"
                         currentIndex: Logic.indexByValue(root.displayChoices, root.selectedOutput)
                         Accessible.name: "Display"
-                        onActivated: index => {
-                            root.selectedOutput = root.displayChoices[index].value;
-                            currentIndex = Qt.binding(() => Logic.indexByValue(root.displayChoices, root.selectedOutput));
-                        }
+                        onActivated: index => root.selectedOutput = root.displayChoices[index].value
                     }
                 }
             }
@@ -397,7 +391,6 @@ FocusScope {
                         Accessible.name: "Mirror"
                         onActivated: index => {
                             root.setOutputDraft({ mirror: root.mirrorChoices[index].value });
-                            currentIndex = Qt.binding(() => root.selectedRule === null ? 0 : Logic.mirrorIndex(root.mirrorChoices, root.selectedRule.mirror));
                         }
                     }
                 }
@@ -419,7 +412,6 @@ FocusScope {
                     Accessible.name: "Resolution"
                     onActivated: index => {
                         root.setOutputDraft({ mode: choices[index].mode });
-                        currentIndex = Qt.binding(() => root.selectedRule === null ? 0 : Logic.indexByValue(choices, Logic.modeKey(root.selectedRule.mode)));
                     }
                 }
             }
@@ -441,7 +433,6 @@ FocusScope {
                     Accessible.name: "Refresh rate"
                     onActivated: index => {
                         root.setOutputDraft({ mode: choices[index].mode });
-                        currentIndex = Qt.binding(() => root.selectedRule === null ? 0 : Logic.indexByValue(choices, root.selectedRule.mode.refresh));
                     }
                 }
             }
@@ -459,10 +450,7 @@ FocusScope {
                     textRole: "label"
                     currentIndex: Logic.indexByValue(root.vrrChoices, root.vrr)
                     Accessible.name: "Variable refresh rate"
-                    onActivated: index => {
-                        root.setVrr(root.vrrChoices[index].value);
-                        currentIndex = Qt.binding(() => Logic.indexByValue(root.vrrChoices, root.vrr));
-                    }
+                    onActivated: index => root.setVrr(root.vrrChoices[index].value)
                 }
             }
 
@@ -480,7 +468,6 @@ FocusScope {
                     Accessible.name: "Scale"
                     onActivated: index => {
                         root.setOutputDraft({ scale: choices[index].value });
-                        currentIndex = Qt.binding(() => root.selectedRule === null ? 0 : Logic.indexByValue(choices, root.selectedRule.scale));
                     }
                 }
             }
@@ -497,7 +484,6 @@ FocusScope {
                     Accessible.name: "Orientation"
                     onActivated: index => {
                         root.setOutputDraft({ transform: model[index].value });
-                        currentIndex = Qt.binding(() => root.selectedRule === null ? 0 : Logic.indexByValue(model, root.selectedRule.transform));
                     }
                 }
             }
@@ -516,7 +502,6 @@ FocusScope {
                         Accessible.name: "Colour mode"
                         onActivated: index => {
                             root.setOutputDraft({ cm: choices[index].value });
-                            currentIndex = Qt.binding(() => root.selectedColour === null ? 0 : Logic.indexByValue(choices, root.selectedColour.cm));
                         }
                     }
                 }
@@ -562,7 +547,6 @@ FocusScope {
                         Accessible.name: "Colour depth"
                         onActivated: index => {
                             root.setOutputDraft({ bitdepth: model[index].value });
-                            currentIndex = Qt.binding(() => root.selectedColour === null ? 0 : Logic.indexByValue(model, root.selectedColour.bitdepth));
                         }
                     }
                 }
@@ -645,13 +629,9 @@ FocusScope {
                                     textRole: "label"
                                     currentIndex: root.choiceIndex(chosen)
                                     Accessible.name: "Screen for " + entry.modelData.label
-                                    // A new choice assigns currentIndex; the
-                                    // binding comes back, so the choice the
-                                    // service applies is the one shown.
                                     onActivated: index => {
                                         const output = root.screenChoices[index].value;
                                         if (output !== screenSelect.chosen) root.assign(entry.modelData.device, output);
-                                        currentIndex = Qt.binding(() => root.choiceIndex(screenSelect.chosen));
                                     }
                                 }
                                 Item {
@@ -731,12 +711,9 @@ FocusScope {
                     textRole: "label"
                     currentIndex: dimColumn.indexOf(dimColumn.afterChoices, dimColumn.after)
                     Accessible.name: dimColumn.schema.dimAfterSeconds === undefined ? "" : dimColumn.schema.dimAfterSeconds.label
-                    // The binding comes back after a choice, so the value
-                    // the configuration holds is the one shown.
                     onActivated: index => {
                         const value = dimColumn.afterChoices[index].value;
                         if (value !== dimColumn.after) root.configure("dimAfterSeconds", value);
-                        currentIndex = Qt.binding(() => dimColumn.indexOf(dimColumn.afterChoices, dimColumn.after));
                     }
                 }
             }
@@ -754,7 +731,6 @@ FocusScope {
                     onActivated: index => {
                         const value = dimColumn.percentChoices[index].value;
                         if (value !== dimColumn.percent) root.configure("dimPercent", value);
-                        currentIndex = Qt.binding(() => dimColumn.indexOf(dimColumn.percentChoices, dimColumn.percent));
                     }
                 }
             }

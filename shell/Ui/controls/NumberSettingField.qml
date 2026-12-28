@@ -293,7 +293,6 @@ Column {
             disabledReason: root.disabledReason
             onActivated: index => {
                 const chosen = root.presetModel[index];
-                currentIndex = Qt.binding(() => shownIndex);
                 if (chosen.custom === true) {
                     root.chooseCustom();
                     return;

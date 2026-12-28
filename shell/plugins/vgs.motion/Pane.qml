@@ -96,10 +96,7 @@ FocusScope {
                 Select {
                     model: root.styles.map(style => root.styleNames[style] || style)
                     currentIndex: root.styles.indexOf(styleRow.shownValue)
-                    onActivated: index => {
-                        root.answer(root.shell.appearance.set("motionStyle", root.styles[index]));
-                        currentIndex = Qt.binding(() => root.styles.indexOf(styleRow.shownValue));
-                    }
+                    onActivated: index => root.answer(root.shell.appearance.set("motionStyle", root.styles[index]))
                 }
             }
 

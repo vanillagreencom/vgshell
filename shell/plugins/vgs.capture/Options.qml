@@ -180,10 +180,7 @@ Item {
                             model: root.processingChoices
                             textRole: "label"
                             currentIndex: root.choiceIndex(root.processingChoices, root.setting("processing", "save-copy"))
-                            onActivated: index => {
-                                root.save("processing", root.processingChoices[index].value);
-                                currentIndex = Qt.binding(() => root.choiceIndex(root.processingChoices, root.setting("processing", "save-copy")));
-                            }
+                            onActivated: index => root.save("processing", root.processingChoices[index].value)
                         }
                     }
                     FormRow {
@@ -195,7 +192,6 @@ Item {
                             currentIndex: root.choiceIndex(root.delayChoices, root.setting("delay", 0))
                             onActivated: index => {
                                 root.save("delay", root.delayChoices[index].value);
-                                currentIndex = Qt.binding(() => root.choiceIndex(root.delayChoices, root.setting("delay", 0)));
                             }
                         }
                     }
@@ -235,10 +231,7 @@ Item {
                             model: root.audioChoices
                             textRole: "label"
                             currentIndex: root.choiceIndex(root.audioChoices, root.setting("audio", "desktop"))
-                            onActivated: index => {
-                                root.save("audio", root.audioChoices[index].value);
-                                currentIndex = Qt.binding(() => root.choiceIndex(root.audioChoices, root.setting("audio", "desktop")));
-                            }
+                            onActivated: index => root.save("audio", root.audioChoices[index].value)
                         }
                     }
                     FormRow {
@@ -248,10 +241,7 @@ Item {
                             model: root.qualityChoices
                             textRole: "label"
                             currentIndex: root.choiceIndex(root.qualityChoices, root.setting("quality", "very_high"))
-                            onActivated: index => {
-                                root.save("quality", root.qualityChoices[index].value);
-                                currentIndex = Qt.binding(() => root.choiceIndex(root.qualityChoices, root.setting("quality", "very_high")));
-                            }
+                            onActivated: index => root.save("quality", root.qualityChoices[index].value)
                         }
                     }
                     FormRow {
@@ -281,10 +271,7 @@ Item {
                             model: root.languageChoices
                             textRole: "label"
                             currentIndex: root.choiceIndex(root.languageChoices, root.setting("ocrLanguages", ""))
-                            onActivated: index => {
-                                root.save("ocrLanguages", root.languageChoices[index].value);
-                                currentIndex = Qt.binding(() => root.choiceIndex(root.languageChoices, root.setting("ocrLanguages", "")));
-                            }
+                            onActivated: index => root.save("ocrLanguages", root.languageChoices[index].value)
                         }
                     }
                     Label {

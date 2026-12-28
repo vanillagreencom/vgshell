@@ -1650,7 +1650,7 @@ choice_revision_before="$(choice_source_revision)" || fail "the Settings source 
 # loads: shell/Ui/controls/SettingField.qml -- the private choice controls start from the shipped field
 settings_create_source_controls "$choice_plugin" smoke-choices shell/Ui/controls/SettingField.qml \
   ChoicesGood:settings-choice-observe ChoicesNoModel:settings-choice-no-model \
-  ChoicesWriteLabel:settings-choice-applies-label ChoicesNoBinding:settings-choice-loose-index ||
+  ChoicesWriteLabel:settings-choice-applies-label ||
   { fail "the choice controls could not be written"; return 1; }
 choice_props='{"spec":{"type":"string","label":"Device","optionsFrom":"devices"},"value":"","choices":[{"label":"Alpha","value":""},{"label":"Beta","value":"b"}]}'
 for control in "${settings_source_names[@]}"; do
@@ -1663,8 +1663,6 @@ expect "the unchanged copy applies the stable value" '"b"' ipc smoke popupRead C
 expect "the unchanged copy restores the configured index after an unsaved choice" 0 ipc smoke popupRead ChoicesGood smokeIndex
 expect "the label-writing control chooses the same item" ok ipc smoke popupCall ChoicesWriteLabel smokeChoose
 expect "the label-writing control breaks stable-value readback" '"Beta"' ipc smoke popupRead ChoicesWriteLabel smokeApplied
-expect "the no-binding control chooses the same item" ok ipc smoke popupCall ChoicesNoBinding smokeChoose
-expect "the no-binding control leaves an unsaved index selected" 1 ipc smoke popupRead ChoicesNoBinding smokeIndex
 choice_revision_with_controls="$(choice_source_revision)" || fail "the Settings source revision is unreadable with the controls"
 if [[ $choice_revision_with_controls != "$choice_revision_before" ]]; then
   ok "control: leaving generated copies changes the Settings source revision"

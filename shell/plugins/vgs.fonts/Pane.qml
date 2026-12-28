@@ -113,7 +113,6 @@ FocusScope {
                     currentIndex: model.indexOf(interfaceRow.shownValue)
                     onActivated: index => {
                         const wanted = model[index];
-                        currentIndex = Qt.binding(() => model.indexOf(interfaceRow.shownValue));
                         root.answer(root.shell.appearance.set("interfaceFont", wanted));
                     }
                 }
@@ -139,7 +138,6 @@ FocusScope {
                     currentIndex: model.indexOf(terminalRow.shownValue)
                     onActivated: index => {
                         const wanted = model[index];
-                        currentIndex = Qt.binding(() => model.indexOf(terminalRow.shownValue));
                         root.answer(root.shell.appearance.set("terminalFont", wanted));
                     }
                 }

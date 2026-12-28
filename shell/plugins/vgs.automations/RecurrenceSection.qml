@@ -62,10 +62,7 @@ Section {
             model: root.presets
             textRole: "label"
             currentIndex: root.chosenPresetIndex
-            onActivated: index => {
-                currentIndex = Qt.binding(() => root.chosenPresetIndex);
-                root.change("preset", root.presets[index].key);
-            }
+            onActivated: index => root.change("preset", root.presets[index].key)
         }
     }
 
@@ -101,10 +98,7 @@ Section {
                     model: root.zoneChoices
                     textRole: "label"
                     currentIndex: root.chosenZoneIndex
-                    onActivated: index => {
-                        currentIndex = Qt.binding(() => root.chosenZoneIndex);
-                        root.change("zone", model[index].value);
-                    }
+                    onActivated: index => root.change("zone", model[index].value)
                 }
             }
         }
@@ -120,10 +114,7 @@ Section {
             model: root.zoneChoices
             textRole: "label"
             currentIndex: root.chosenZoneIndex
-            onActivated: index => {
-                currentIndex = Qt.binding(() => root.chosenZoneIndex);
-                root.change("zone", model[index].value);
-            }
+            onActivated: index => root.change("zone", model[index].value)
         }
     }
 
@@ -156,17 +147,13 @@ Section {
                     model: root.stepChoices
                     textRole: "label"
                     currentIndex: root.chosenStepIndex
-                    onActivated: index => {
-                        currentIndex = Qt.binding(() => root.chosenStepIndex);
-                        root.change("interval", model[index].value);
-                    }
+                    onActivated: index => root.change("interval", model[index].value)
                 }
                 Select {
                     model: root.frequencyChoices
                     textRole: "label"
                     currentIndex: root.chosenFrequencyIndex
                     onActivated: index => {
-                        currentIndex = Qt.binding(() => root.chosenFrequencyIndex);
                         for (const pair of View.frequencyChanges(root.draft, model[index].value, Engine)) root.change(pair[0], pair[1]);
                     }
                 }
@@ -227,10 +214,7 @@ Section {
                         model: root.weekChoices
                         textRole: "label"
                         currentIndex: root.chosenMonthlyWeekIndex
-                        onActivated: index => {
-                            currentIndex = Qt.binding(() => root.chosenMonthlyWeekIndex);
-                            root.change("monthlyWeek", model[index].value);
-                        }
+                        onActivated: index => root.change("monthlyWeek", model[index].value)
                     }
                     WeekdayChipGroup {
                         selected: [root.draft.monthlyWeekday]
@@ -252,10 +236,7 @@ Section {
                     model: root.monthChoices
                     textRole: "label"
                     currentIndex: root.chosenYearlyMonthIndex
-                    onActivated: index => {
-                        currentIndex = Qt.binding(() => root.chosenYearlyMonthIndex);
-                        root.change("yearlyMonth", model[index].value);
-                    }
+                    onActivated: index => root.change("yearlyMonth", model[index].value)
                 }
                 TextField {
                     text: String(root.draft.yearlyDay)

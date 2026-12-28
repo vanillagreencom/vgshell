@@ -119,11 +119,8 @@ FocusScope {
                             placeholderText: "Not available"
                             enabled: eventRow.chosen !== -1
                             Accessible.name: eventRow.label
-                            // The binding comes back after a choice, so
-                            // the saved value is what shows.
                             onActivated: index => {
                                 const offer = eventRow.modelData.offers[index];
-                                currentIndex = Qt.binding(() => eventRow.chosen);
                                 root.choose(eventRow.modelData, offer);
                             }
                             Component.onCompleted: if (section.index === 0 && eventRow.index === 0) root.firstPicker = picker

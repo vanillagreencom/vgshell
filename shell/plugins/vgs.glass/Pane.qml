@@ -164,7 +164,6 @@ FocusScope {
                     currentIndex: root.styles.findIndex(style => style.value === root.styleShown)
                     onActivated: index => {
                         const wanted = root.styles[index].value;
-                        currentIndex = Qt.binding(() => root.styles.findIndex(style => style.value === root.styleShown));
                         root.answer(root.write("glassStyle", wanted === "auto" ? undefined : wanted));
                     }
                 }

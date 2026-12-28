@@ -9,6 +9,7 @@ Column {
     id: root
 
     required property OwnerTasks tasks
+    property int returnTimeIndex: 0
     readonly property bool replying: tasks.editing !== null && tasks.editing.action === "reply"
     readonly property string task: tasks.editing === null ? "" : tasks.editing.id
     // The page's first control.
@@ -32,7 +33,7 @@ Column {
         const tomorrow = new Date();
         tomorrow.setDate(tomorrow.getDate() + 1);
         laterDate.date = laterDate.stamp(tomorrow.getFullYear(), tomorrow.getMonth() + 1, tomorrow.getDate());
-        laterTime.currentIndex = 0;
+        returnTimeIndex = 0;
     }
     function laterInstant() {
         const date = laterDate.parse(laterDate.displayText);
@@ -117,7 +118,13 @@ Column {
             width: parent.width
             spacing: Theme.stack.inline
             DateField { id: laterDate }
-            ResultsFilter { id: laterTime; accessibleLabel: "Return time"; model: ["9:00 am", "Noon", "5:00 pm"] }
+            ResultsFilter {
+                id: laterTime
+                accessibleLabel: "Return time"
+                model: ["9:00 am", "Noon", "5:00 pm"]
+                currentIndex: root.returnTimeIndex
+                onActivated: index => root.returnTimeIndex = index
+            }
         }
     }
     Button {

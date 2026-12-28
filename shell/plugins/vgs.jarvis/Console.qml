@@ -786,14 +786,8 @@ FocusScope {
                     FontMetrics { id: filterMetrics; font: historyFilter.contentItem.font }
                     width: Math.max(minimumWidth, Math.ceil(Math.max(...model.map(label => filterMetrics.advanceWidth(label))))
                         + leftPadding + rightPadding + Theme.stack.inline)
-                    // Choosing another entry assigns currentIndex
-                    // (Select.choose), which ends this binding, so the
-                    // filter binds again; openProblems sets the type too.
                     currentIndex: root.historyType
-                    onActivated: index => {
-                        root.historyType = index;
-                        currentIndex = Qt.binding(() => root.historyType);
-                    }
+                    onActivated: index => root.historyType = index
                 }
             }
         }
@@ -1107,10 +1101,7 @@ FocusScope {
                                 model: root.modelChoices
                                 currentIndex: root.choiceIndex("model", root.modelChoices)
                                 Accessible.name: "AI model: " + currentText
-                                onActivated: index => {
-                                    currentIndex = Qt.binding(() => root.choiceIndex("model", root.modelChoices));
-                                    root.askChoice("model", root.modelChoices, index, modelSelect);
-                                }
+                                onActivated: index => root.askChoice("model", root.modelChoices, index, modelSelect)
                             }
                             Select {
                                 id: effortSelect
@@ -1123,10 +1114,7 @@ FocusScope {
                                 model: root.effortChoices
                                 currentIndex: root.choiceIndex("effort", root.effortChoices)
                                 Accessible.name: "Effort: " + currentText
-                                onActivated: index => {
-                                    currentIndex = Qt.binding(() => root.choiceIndex("effort", root.effortChoices));
-                                    root.askChoice("effort", root.effortChoices, index, effortSelect);
-                                }
+                                onActivated: index => root.askChoice("effort", root.effortChoices, index, effortSelect)
                             }
                         }
                         IconButton {
