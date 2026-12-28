@@ -897,8 +897,9 @@ class Accounts {
     async testModel(account, row, signal) {
         let models;
         await this.exchange(account, row, row.probe.list, { method: "GET", signal }, "", async response => {
-            // A list that is not there says nothing of the test model.
-            if (!response.ok) fail("verify=" + (response.status === 404 ? "list-http-" : "http-") + response.status);
+            // A 404 here says nothing of the test model, and a 403 nothing of
+            // the key's other calls: a restricted key can lack the list alone.
+            if (!response.ok) fail("verify=" + ([403, 404].includes(response.status) ? "list-http-" : "http-") + response.status);
             const value = await this.reply(response, "verify", MAX_LIST_BYTES);
             if (!Array.isArray(value?.data) || value.data.some(model => typeof model?.id !== "string")) fail("verify=list-shape");
             // Gemini lists models/ID and documents ID for a request.

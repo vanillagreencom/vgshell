@@ -152,7 +152,7 @@ world(async () => {
         for (const [value, status, reason] of [
             [{ data: [{ id: "gpt-realtime-2.1" }] }, 200, "model-unavailable"], [{ models: [] }, 200, "list-shape"],
             [{ data: [], padding: "x".repeat(4 * 1024 * 1024) }, 200, "reply-limit"],
-            [catalog("openai"), 401, "http-401"], [catalog("openai"), 404, "list-http-404"]
+            [catalog("openai"), 401, "http-401"], [catalog("openai"), 403, "list-http-403"], [catalog("openai"), 404, "list-http-404"]
         ]) {
             listed = value; listStatus = status;
             const { judge, id } = account(plugin);
