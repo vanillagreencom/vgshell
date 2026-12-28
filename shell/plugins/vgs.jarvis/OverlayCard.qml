@@ -47,6 +47,32 @@ Item {
     // The Stop key a screen task's line names, "" for none.
     property string stopKey: ""
 
+    // Each approval answer draws as a shared button with the look's form.
+    // A destructive answer also has its own fill and danger icon.
+    component Answer: Button {
+        required property var look
+        property bool quiet: false
+        // The answer's key and any note, on hover and keyboard focus: the
+        // shared button draws no key inside it. A locked answer shows its
+        // reason instead (Button's disabledReason).
+        property string shortcut: ""
+        property string note: ""
+        readonly property string hint: [note, shortcut === "" ? "" : "Shortcut: " + shortcut].filter(part => part !== "").join(" ")
+        Tooltip { text: parent.disabledReason === "" ? parent.hint : "" }
+        readonly property var form: quiet ? look.answer.quiet : variant === "danger" ? look.answer.danger : look.answer.tinted
+        size: "sm"
+        controlHeight: look.answer.height
+        paddingX: look.answer.paddingX
+        centerContent: true
+        radius: look.answer.radius
+        restFill: form.fill
+        hoverFill: form.hoverFill
+        pressedFill: form.pressedFill
+        borderColor: look.answer.clear
+        textColor: form.ink
+        ringColor: look.icon.ring
+    }
+
     signal cancelled()
     signal confirmed()
     signal alwaysToggled(bool checked)
@@ -190,7 +216,7 @@ Item {
             id: statusLine
             objectName: "statusLine"
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(implicitWidth, box.maxWidth - (markShown ? markRow.implicitWidth + statusRow.spacing : 0))
+            width: Math.min(implicitWidth, box.maxWidth - (box.markShown ? markRow.implicitWidth + statusRow.spacing : 0))
             role: "value"
             color: box.look.ink.state
             text: box.content.status
