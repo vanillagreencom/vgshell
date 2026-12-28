@@ -223,10 +223,6 @@ source = "kendex"
 source = "kendex"
 enabled = true
 
-[skills.bot-instructions]
-source = "kendex"
-enabled = true
-
 [skills.github-repository-settings]
 source = "kendex"
 enabled = true
