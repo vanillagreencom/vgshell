@@ -155,6 +155,7 @@ EXEMPT = (
     ("schema", "*", "searchable"),  # A choice field's search flag.
     ("status", "*", "folderProperty"),  # A row property identifier, never prose.
     ("glassMaterial",),  # A boolean compositor layer flag, not prose.
+    ("windowMode",),  # Window placement enum: tiled or floating.
     ("schemaVersion",), ("id",), ("version",), ("license",), ("icon",), ("kinds",), ("entryPoints",),
     ("capabilities",), ("capabilityKinds",), ("systemSteps",), ("settings",), ("defaultSection",), ("unplacedSection",), ("pane", "order"), ("appearance",), ("alwaysOn",), ("formerIds",), ("splitFrom",), ("idleStages",), ("idleSettingRows",),
     ("schema", "*", "type"), ("schema", "*", "optionsFrom"), ("schema", "*", "link", "url"), ("schema", "*", "defaults"), ("schema", "*", "presets", "*", "value"), ("schema", "*", "separator"), ("schema", "*", "allowCustom"), ("schema", "*", "hideEmpty"), ("schema", "*", "shownWhen"), ("schema", "*", "addChoice", "tui"), ("schema", "*", "addChoice", "handler"), ("schema", "*", "preview"), ("schema", "*", "problem"), ("schema", "*", "format"), ("schema", "*", "unit"), ("schema", "*", "min"), ("schema", "*", "max"), ("schema", "*", "step"),

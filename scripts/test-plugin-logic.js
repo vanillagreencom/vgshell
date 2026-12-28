@@ -1039,6 +1039,8 @@ function suite(ctx, configLogic, check) {
     // same fixture does not pass for it.
     const manifestRows = [
         ["valid bar manifest", {}, null],
+        ["windowMode needs a window", { windowMode: "tiled" }, "windowMode needs kind window"],
+        ["windowMode refuses a different mode", { kinds: ["window"], entryPoints: { window: "Window.qml" }, windowMode: "tile" }, "windowMode must be floating or tiled"],
         ["valid cover manifest", { kinds: ["cover"], entryPoints: { cover: "Cover.qml" } }, null],
         ["valid pane manifest", { kinds: ["pane"], entryPoints: { pane: "Pane.qml" }, pane: { group: "System", order: 10 } }, null],
         ["kind pane without pane key", { kinds: ["pane"], entryPoints: { pane: "Pane.qml" } }, "kind pane needs a pane declaration"],

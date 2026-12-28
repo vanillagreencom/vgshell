@@ -110,8 +110,8 @@ var TUI_PADDING = { columns: 2, rows: 1 };
 // toplevel the shell maps carries the process's one app-id, which
 // shell.qml's `//@ pragma AppId` line sets and Quickshell 0.3.1 gives no
 // window its own, so the class is the shell's and the title names the
-// window. The layer writes one window rule, named `rule`, that floats the
-// shell's windows, centred across and with their top at the theme's
+// window. One rule floats windows except those with a tiled title. It
+// centres floating windows across the output with their top at the theme's
 // `size.window.topShare` of the output's height; each keeps the size it
 // asks for. While window glass is written, a second, named `glassRule`,
 // holds their opacity at 1 (appWindowLines).
@@ -973,6 +973,14 @@ function windowTopShare(value) {
     return String(value);
 }
 
+// Quote one title for RE2. Hex escapes keep control bytes out of the Lua
+// source and the string Hyprland reads, including a possible NUL.
+function windowTitlePattern(title) {
+    return title.replace(/[.+*?^$()|[\]{}\\]/g, "\\$&").replace(/[\x00-\x1f\x7f]/g, function (ch) {
+        return "\\x" + ("0" + ch.charCodeAt(0).toString(16)).slice(-2);
+    });
+}
+
 // GLASS is whether the window glass group is written (theme.groups.glass).
 // The shell's windows draw their own glass, AppWindow.qml's glass fill as
 // their colour, and the surfaces in them draw the solid glass, which must
@@ -983,16 +991,26 @@ function windowTopShare(value) {
 // inactive window's (Hyprland 0.56.2 WindowRule.cpp parseOpacityRule; the
 // wiki's window-rules page, `opacity`). It stands at the top level, before
 // the user's lines, so a user's own later opacity rule for the class wins.
-function appWindowLines(glass, top) {
-    var match = "match = { class = " + classLiteral(APP_WINDOW.appId) + " }";
+function appWindowLines(glass, top, sections) {
+    // Hyprland 0.57.2 snapshots initial_title before reading static rules
+    // (Window.cpp, WindowMetadata.cpp). RegexMatchEngine.cpp negates the
+    // full match for negative:. Quote the resulting pattern for Lua last.
+    var titles = sections.filter(function (section) { return section.tiledTitle !== undefined; })
+        .map(function (section) { return windowTitlePattern(section.tiledTitle); });
+    var match = "match = { class = " + classLiteral(APP_WINDOW.appId);
+    var placement = match;
+    if (titles.length > 0) {
+        var pattern = "negative:^(" + titles.join("|") + ")$";
+        placement += ', initial_title = "' + pattern.replace(/["\\]/g, "\\$&") + '"';
+    }
     var lines = [
-        "-- Application windows: the shell's windows float at the size they ask, centred across, their top at a share of the output's height.",
-        "hl.window_rule({ name = \"" + APP_WINDOW.rule + "\", " + match + ", float = true, move = { \"rint((monitor_w-window_w)/2)\", \"rint(monitor_h*" + windowTopShare(top) + ")\" } })"
+        "-- Application windows: floating windows keep their requested size and sit centred across the output at the theme's top share.",
+        "hl.window_rule({ name = \"" + APP_WINDOW.rule + "\", " + placement + " }, float = true, move = { \"rint((monitor_w-window_w)/2)\", \"rint(monitor_h*" + windowTopShare(top) + ")\" } })"
     ];
     if (glass)
         lines.push(
             "-- Window glass: the shell's windows draw their own glass, at Hyprland's full opacity.",
-            "hl.window_rule({ name = \"" + APP_WINDOW.glassRule + "\", " + match + ", opacity = \"1 override 1 override\" })"
+            "hl.window_rule({ name = \"" + APP_WINDOW.glassRule + "\", " + match + " }, opacity = \"1 override 1 override\" })"
         );
     return lines;
 }
@@ -2076,7 +2094,7 @@ function render(sections, theme, themeName, highestScale, touchpads, touchpadFai
     });
     if (switches.groups.noGaps.enabled) groups = groups.concat(noGapsLines());
     else groups.push(disabledGroupLine("noGaps", switches.groups.noGaps.setting));
-    var lines = [""].concat(groups, [""], tuiWindowLines(theme.tuiMargins, theme.tuiCell, theme.hyprland.border.size), [""], appWindowLines(theme.groups.glass, theme.windowTopShare));
+    var lines = [""].concat(groups, [""], tuiWindowLines(theme.tuiMargins, theme.tuiCell, theme.hyprland.border.size), [""], appWindowLines(theme.groups.glass, theme.windowTopShare, sections));
     if (shadows.kind === "custom") {
         applied = applied.concat(customShadowLines(shadows.values, theme));
         if (shadows.values.enabled)

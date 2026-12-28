@@ -161,6 +161,9 @@ while IFS=$'\t' read -r -u 3 window_id window_title; do
   expect "no requirement notice covers the $window_title window" null notice_shown
   expect_poll "the IPC opens the $window_title window" ok ipc shell summon window "$window_id" '{}'
   expect_poll "$window_title opens as one client of the shell's class" 1 window_count "$window_title"
+  if [[ $window_id == vgs.jarvis ]]; then
+    expect_poll "the Jarvis console opens tiled" '[false]' window_of "$window_title" floating
+  fi
   expect_poll "the $window_title window takes the focus" "[\"$shell_class\", \"$window_title\"]" active_window
   expect_poll "the shell reads the $window_title window holding the keyboard" true window_keyboard "$window_id"
   type_keys -k Escape || fail "typing Escape into the $window_title window failed"

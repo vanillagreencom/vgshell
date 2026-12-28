@@ -6,6 +6,7 @@ import qs.Ui
 import qs.Unit
 import "../../shell/plugins/vgs.jarvis"
 import "../../shell/plugins/vgs.jarvis/Appearance.js" as Appearance
+import "../../shell/plugins/vgs.jarvis/Session.js" as Session
 
 // Jarvis's orb moves in every state, at the state's own base rate, and the
 // driving level adds to that rate through one input curve that is
@@ -24,21 +25,107 @@ Item {
 
     ParticleOrb { id: orb; active: true; style: "glass-bead"; look: Theme.appearance(Appearance.TOKENS, Appearance.LIGHT) }
 
+    // The layer host has presented its first frame. The bubble still has
+    // to fit a usable orb before it can report capture to the service.
+    QtObject {
+        id: presentedHost
+        property bool visible: root.Window.window !== null && root.Window.window.visible
+        property bool presented: true
+        property bool presentationAvailable: true
+        signal feedbackSubmitted(int serial)
+        signal feedbackPresented(int serial)
+        signal feedbackDiscarded(int serial)
+    }
+    QtObject {
+        id: fixtureService
+        property var sessionState: null
+        property var microphoneMute: ({ kind: "ready", muted: false })
+        property bool bubbleWanted: false
+        property string focusedOutput: "unit"
+        property bool callPlaced: true
+        property var consoleBox: null
+        property string consoleKey: ""
+        property string placementKey: ""
+        property var effectiveKeys: null
+        property var shell: ({ settings: { voiceProvider: "local", orbStyle: "glass-bead" }, status: { values: {} } })
+        function attachBubble(item) {}
+        function detachBubble(item) {}
+        function shownApproval(item, hold) {}
+    }
+    Bubble {
+        id: layer
+        width: 1280
+        height: 768
+        visible: shown
+        screen: ({ name: "unit" })
+        service: fixtureService
+    }
+
     TestCase {
         name: "jarvis-orb"
         when: windowShown
 
         function init() {
             UnitTheme.reset();
-            QsWindow.window = root.Window.window;
+            QsWindow.window = presentedHost;
             orb.capture = 0;
             orb.playback = 0;
             orb.active = true;
             orb.style = "glass-bead";
         }
-        function cleanup() { QsWindow.window = null; }
+        function cleanup() {
+            fixtureService.bubbleWanted = false;
+            fixtureService.sessionState = null;
+            fixtureService.consoleBox = null;
+            QsWindow.window = null;
+        }
         function shader() { return orb.data.find(item => item.fragmentShader !== undefined); }
         function clock() { return orb.data.find(item => item.reset !== undefined && item.flow !== undefined); }
+
+        function test_console_placement_data() {
+            const rows = [];
+            for (const [phase, state] of [
+                ["listening", { capture: { kind: "open", gen: 1, op: 2, mode: "hold" } }],
+                ["speaking", { playback: { kind: "playing" } }],
+                ["state card", { forwardWait: { kind: "waiting" } }],
+                ["held", { approval: { kind: "held", id: "a", gen: 1, op: 2, digest: "d", purpose: "action",
+                    tool: "files.delete", physical: true, verb: "Delete", destructive: true,
+                    text: "Delete draft.txt?\n/home/fixture/draft.txt" } }]
+            ]) {
+                for (const [name, x, width, side] of [
+                    ["full", 0, 1280, ""], ["inset", 22, 1236, ""],
+                    ["left half", 22, 606, "right"], ["right half", 652, 606, "left"]
+                ]) {
+                    rows.push({ tag: phase + " " + name, state: state,
+                        box: { output: "unit", x: x, y: 22, width: width, height: 724 },
+                        side: phase === "held" ? "" : side });
+                }
+            }
+            return rows;
+        }
+
+        function test_console_placement(data) {
+            compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
+            fixtureService.consoleBox = data.box;
+            fixtureService.sessionState = Object.assign(JSON.parse(JSON.stringify(Session.initial())),
+                { gen: 1, gate: { kind: "up" }, conversation: { kind: "active", purpose: "conversation" } }, data.state);
+            fixtureService.bubbleWanted = true;
+            const overlay = findChild(layer, "overlay");
+            const hit = findChild(layer, "orbHit");
+            verify(layer.overConsole);
+            tryCompare(layer, "capturePresented", true);
+            verify(layer.captureIndicatorDrawn && hit.width > 0 && hit.height > 0);
+            if (data.side === "") {
+                fuzzyCompare(overlay.x + overlay.width / 2, layer.width / 2, 0.5);
+                fuzzyCompare(overlay.y, layer.look.layout.margin, 0.5);
+            } else {
+                fuzzyCompare(overlay.y + overlay.height, layer.height - layer.look.layout.bottom, 0.5);
+                verify(data.side === "left" ? overlay.x + overlay.width <= data.box.x
+                    : overlay.x >= data.box.x + data.box.width);
+            }
+            if (data.state.forwardWait) verify(findChild(layer, "textCard").visible);
+            if (data.state.approval) tryCompare(layer, "approvalWhole", true);
+        }
 
         // The motion model's table (docs/architecture/jarvis.md § Overlay
         // motion): each state's base flow, in noise units a second, and its

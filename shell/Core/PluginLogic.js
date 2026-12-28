@@ -129,7 +129,7 @@ var SOUNDS = [
 
 // Every key a manifest may carry. An unknown key is refused, so a misspelt
 // key fails loudly instead of being carried and ignored.
-var MANIFEST_KEYS = ["schemaVersion", "id", "formerIds", "splitFrom", "name", "version", "author", "description", "license", "icon", "kinds", "entryPoints", "capabilities", "capabilityKinds", "systemSteps", "settings", "schema", "idleStages", "idleSettingRows", "defaultSection", "pane", "appearance", "hyprland", "requirements", "status", "tui", "menu", "secrets", "sounds", "alwaysOn", "setupGuide", "unplacedSection", "handoffs", "glassMaterial"];
+var MANIFEST_KEYS = ["schemaVersion", "id", "formerIds", "splitFrom", "name", "version", "author", "description", "license", "icon", "kinds", "windowMode", "entryPoints", "capabilities", "capabilityKinds", "systemSteps", "settings", "schema", "idleStages", "idleSettingRows", "defaultSection", "pane", "appearance", "hyprland", "requirements", "status", "tui", "menu", "secrets", "sounds", "alwaysOn", "setupGuide", "unplacedSection", "handoffs", "glassMaterial"];
 
 // The stages of the idle path in the order they are meant to fire
 // (docs/architecture/power.md). A manifest's `idleStages` names each one the
@@ -5516,6 +5516,12 @@ function validateManifest(raw, sourceDir) {
         if (raw.kinds.indexOf(raw.kinds[k]) !== k)
             return { ok: false, error: "kind " + JSON.stringify(raw.kinds[k]) + " is declared twice" };
     }
+    if (raw.windowMode !== undefined) {
+        if (raw.kinds.indexOf("window") === -1)
+            return { ok: false, error: "windowMode needs kind window" };
+        if (raw.windowMode !== "floating" && raw.windowMode !== "tiled")
+            return { ok: false, error: "windowMode must be floating or tiled" };
+    }
     if (!isPlainObject(raw.entryPoints))
         return { ok: false, error: "entryPoints must be an object" };
     var entryKeys = Object.keys(raw.entryPoints);
@@ -5833,9 +5839,11 @@ function copyEntrySettings(target, entry, manifest, stored) {
 // validateManifest refuses a default setting under either name.
 var ENTRY_RESERVED_KEYS = ["id", "keys"];
 
-// What plugin MANIFEST asks of Hyprland under CONFIG: { id, version, binds,
-// layerRules, appearance, options, unknownKeys }. `binds` follows the manifest's
-// `hyprland.binds` in order, each { shortcut, key, hold?, tap?, info? }: each key
+// What plugin MANIFEST asks of Hyprland under CONFIG. The host sets the
+// window title to the manifest name (AppWindow.qml). Only a tiled window
+// contributes that name as the section's `tiledTitle`.
+// `binds` follows the manifest's `hyprland.binds` in order, each
+// { shortcut, key, hold?, tap?, info? }: each key
 // its plugins row's `keys` gives that shortcut, else each key of the
 // manifest's, becomes one bind, normalised; one bind with key null when the
 // row gives null (the user unbinds it) or the manifest gives none.
@@ -5852,8 +5860,8 @@ var ENTRY_RESERVED_KEYS = ["id", "keys"];
 // declared `deny` list and `enforce`, whether the `enforceWhen` setting
 // holds its value now.
 // `unknownKeys` lists, sorted, each name the row's `keys` gives that no bind
-// declares. A manifest without `hyprland` asks nothing: empty lists, no
-// appearance, and its row's names all unknown. CONFIG passed ConfigLogic.configError, so
+// declares. Without `hyprland` the lists are empty, no appearance applies
+// and its row's names are all unknown. CONFIG passed ConfigLogic.configError, so
 // every key it gives is well formed.
 function hyprlandSection(config, manifest, outputs) {
     var row = pluginRow(config, manifest.id);
@@ -5910,6 +5918,7 @@ function hyprlandSection(config, manifest, outputs) {
     return {
         id: manifest.id,
         version: manifest.version,
+        tiledTitle: manifest.windowMode === "tiled" ? manifest.name : undefined,
         chosenKeys: Object.keys(keys),
         binds: binds.concat(pads.binds),
         layerRules: clone(declared.layerRules),

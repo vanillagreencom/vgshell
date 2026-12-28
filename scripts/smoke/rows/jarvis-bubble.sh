@@ -47,6 +47,8 @@
 # once, so the reveal's restart cannot hide a user's line. The icon row
 # shows only while the pointer rests on the active orb, so a click on an
 # icon hovers the orb first.
+# The first call starts with the tiled console alone. Its listening orb
+# draws whole at the top, then beside the console as a second tile opens.
 # Hidden capture reads the core host's completed badge frames and the
 # Session observation at the scripted capture port's actual open call.
 # Widget removal, bar unmapping and a widget on only the unfocused output
@@ -533,6 +535,28 @@ jarvis_bubble_orb_diameter() {
   box="$(jarvis_bubble_required_box ParticleOrb active true)" || return 1
   python3 -c 'import json,sys; x,y,w,h=json.loads(sys.argv[1]); print(round(w) if w>0 and w==h else "invalid")' "$box"
 }
+# Use the compositor's current tile and the drawn orb, since the service's
+# console read can still describe the previous layout after a new client maps.
+jarvis_bubble_tiled_placement() {
+  local console layer orb size
+  console="$(one_window Jarvis)" && layer="$(surface_box vgs:layer)" &&
+    orb="$(jarvis_bubble_required_box ParticleOrb active true)" &&
+    size="$(jarvis_bubble_look_value orb.size)" || return 1
+  [[ $console == \[* && $layer == \[* ]] || return 1
+  python3 -c '
+import json,sys
+c,l,o,size=map(json.loads,sys.argv[1:])
+middle=l[0]+l[2]/2
+if o[2]!=size or o[3]!=size:
+    print("wrong-size",o)
+elif c[0]<middle<c[0]+c[2] and abs(o[0]+o[2]/2-middle)<=1 and o[1]+o[3]<=l[1]+l[3]/2:
+    print("top")
+elif (c[0]+c[2]<=middle or c[0]>=middle) and (o[0]+o[2]<=c[0] or o[0]>=c[0]+c[2]):
+    print("beside")
+else:
+    print("wrong-placement",c,o)
+' "$console" "$layer" "$orb" "$size"
+}
 # The open Jarvis menu's entries, [] while it is closed.
 jarvis_bubble_menu() {
   ipc smoke layerItems vgs.jarvis Bubble menuTexts | py_reply '
@@ -807,6 +831,10 @@ jarvis_bubble_console_hold() {
   local address x y
   expect "the Jarvis console summons over the bubble's client" ok ipc shell summon window vgs.jarvis '{}'
   expect_poll "the Jarvis console maps" 1 window_count Jarvis
+  # The drag needs a floating console. Read its geometry after the float.
+  address="$(window_address Jarvis)" || { fail "the console's address is readable"; return 0; }
+  expect "the console accepts the float request" ok probe dispatch "floatWindow $address set"
+  expect_poll "the console floats before the drag" '[true]' window_of Jarvis floating
   read -r address x y < <(jarvis_bubble_console_low) || { fail "the console's low position is readable"; return 0; }
   expect "the console moves into the bubble's bottom band" ok probe dispatch "moveWindow $address $x $y"
   geometry expect_poll "the console's low position is read back" "[[$x, $y]]" window_of Jarvis at
@@ -891,10 +919,16 @@ expect_poll "no requirement notice stands over the bubble's client" null notice_
 expect_poll "ready idle maps no bubble" 0 layer_count vgs:layer
 expect "the Jarvis widget unplaces without disabling its service" ok ipc shell setPluginPlaced vgs.jarvis false
 expect "the build contains no Jarvis bar widget" 0 jarvis_bubble_widgets
+expect "the console opens for the first call" ok ipc shell summon window vgs.jarvis '{}'
+expect_poll "the console maps tiled" '[false]' window_of Jarvis floating
+jarvis_bubble_begin
+geometry expect_poll "the whole listening orb stands at the top over the lone tile" top jarvis_bubble_tiled_placement
 if ! open_other "$sandbox/toplevel-jarvis-bubble.log"; then fail "the client below Jarvis maps"; return 1; fi
 jarvis_bubble_client="$other_pid"
 expect_poll "the client below Jarvis has keyboard focus" '["smoke.other", "Other window"]' active_window
-jarvis_bubble_begin
+geometry expect_poll "the whole listening orb moves beside the half-width console" beside jarvis_bubble_tiled_placement
+expect "the tile change keeps capture live" open jarvis_key_state capture
+jarvis_bubble_console_unmap
 geometry expect_poll "the bubble clears reserved space and sits at bottom centre" bottom-centre jarvis_bubble_geometry
 jarvis_bubble_look_drawn listening
 expect "the bubble takes no keyboard focus" '["smoke.other", "Other window"]' active_window

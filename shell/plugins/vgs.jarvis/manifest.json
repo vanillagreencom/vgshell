@@ -8,6 +8,7 @@
   "license": "MIT AND Apache-2.0",
   "icon": "vgs-letter-j",
   "kinds": ["bar-widget", "service", "window"],
+  "windowMode": "tiled",
   "entryPoints": { "bar-widget": "Widget.qml", "service": "Service.qml", "window": "Console.qml" },
   "capabilities": ["compositor", "configure", "handoff", "ipc", "requirements", "run", "session", "status", "notify", "tui", "shortcut", "layers", "hyprland", "surfaces", "screens", "sounds", "dictation"],
   "capabilityKinds": {"handoff": ["service"]},

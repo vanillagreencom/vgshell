@@ -192,16 +192,18 @@ Item {
         && consoleBox.y + consoleBox.height > height - look.layout.bottom - bottomHeight
         && consoleBox.y < height - look.layout.bottom
         && consoleBox.x < (width + bottomWidth) / 2 && consoleBox.x + consoleBox.width > (width - bottomWidth) / 2
-    // A held request retains its centred top placement and frame contract.
-    // Other states fit the roomier side, leaving the plates clear of Console.
+    // The roomier side needs a margin at the console and both overlay
+    // margins before it can hold an orb as wide as its button. A held
+    // request or a console that leaves less room uses the centred top.
+    readonly property real leftRoom: overConsole ? Math.max(0, Math.min(width, consoleBox.x)) : 0
+    readonly property real rightRoom: overConsole ? Math.max(0, Math.min(width, width - consoleBox.x - consoleBox.width)) : 0
     readonly property bool besideConsole: hold === null && overConsole
+        && Math.max(leftRoom, rightRoom) >= voice.width + 3 * look.layout.margin
     readonly property rect placementRoom: {
         if (!besideConsole) return Qt.rect(0, 0, width, height);
-        const left = Math.max(0, Math.min(width, consoleBox.x));
-        const right = Math.max(0, Math.min(width, width - consoleBox.x - consoleBox.width));
-        return left >= right
-            ? Qt.rect(0, 0, Math.max(0, left - look.layout.margin), height)
-            : Qt.rect(width - right + look.layout.margin, 0, Math.max(0, right - look.layout.margin), height);
+        return leftRoom >= rightRoom
+            ? Qt.rect(0, 0, leftRoom - look.layout.margin, height)
+            : Qt.rect(width - rightRoom + look.layout.margin, 0, rightRoom - look.layout.margin, height);
     }
     // The current hold's placement is known: the service's last finished
     // read answers this hold. Until then the request neither draws nor
@@ -712,7 +714,7 @@ Item {
         // overlay: https://doc.qt.io/qt-6/qml-qtquick-anchorchanges.html
         states: State {
             name: "top"
-            when: root.retainedPlacement !== null ? root.retainedPlacement.top : root.overConsole && root.hold !== null
+            when: root.retainedPlacement !== null ? root.retainedPlacement.top : root.overConsole && !root.besideConsole
             AnchorChanges { target: overlay; anchors.bottom: undefined; anchors.top: root.top }
         }
 

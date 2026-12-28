@@ -375,7 +375,7 @@ function verifyTuiGeometry(layer) {
 // window keeps the size it asks for, and a place, so each maps centred
 // across with its top at the theme's share of the output's height.
 const APP_SECTION = [
-    "-- Application windows: the shell's windows float at the size they ask, centred across, their top at a share of the output's height.",
+    "-- Application windows: floating windows keep their requested size and sit centred across the output at the theme's top share.",
     "hl.window_rule({ name = \"vgs:window\", match = { class = \"^org\\\\.vgs\\\\.shell$\" }, float = true, move = { \"rint((monitor_w-window_w)/2)\", \"rint(monitor_h*0.2)\" } })"
 ];
 // The place an application window rule's `move` expressions give a window
@@ -1325,6 +1325,19 @@ function verify(logic, configLogic, layer, shellText) {
     same(glassy.appearance, [{ id: "", setting: "borderWidth", path: "general.border_size", value: 4 }, { id: "", setting: "glassSurfaces", path: "decoration.active_opacity", value: 0.9 }], "a written glass group reports the active opacity it wrote");
     same(lines(glassy)[APPLIED_AT + 4], "    for _, path in ipairs({ \"general.border_size\", \"decoration.active_opacity\" }) do options.start[path] = hl.get_config(path) end", "the recorder reads the active opacity while window glass is written");
     assert.ok(!lines(glassy).includes(UNWRITTEN.glass), "written window glass leaves no comment");
+    const windows = [
+        ["acme.work", "Work", "tiled"],
+        ["acme.tool", 'A.*|"B\\C\n', "tiled"],
+        ["acme.panel", "Panel", "floating"]
+    ].map(([id, name, windowMode]) => logic.hyprlandSection({}, manifestOf(logic, {
+        id, name, windowMode, kinds: ["window"], entryPoints: { window: "Window.qml" }, capabilities: []
+    })));
+    const rules = lines(layer.render(windows, groupsOf(true, false, false, true), "vgs", 1))
+        .filter(line => line.startsWith('hl.window_rule({ name = "vgs:window'));
+    same(rules, [
+        String.raw`hl.window_rule({ name = "vgs:window", match = { class = "^org\\.vgs\\.shell$", initial_title = "negative:^(Work|A\\.\\*\\|\"B\\\\C\\x0a)$" }, float = true, move = { "rint((monitor_w-window_w)/2)", "rint(monitor_h*0.2)" } })`,
+        APP_GLASS_SECTION[1]
+    ], "only tiled titles are excluded from floating, with literal titles and class-wide glass");
     const glassyLines = lines(glassy);
     same(glassyLines.slice(glassyLines.indexOf(APP_SECTION[0]), glassyLines.indexOf(APP_SECTION[0]) + APP_SECTION.length + APP_GLASS_SECTION.length + 1), [...APP_SECTION, ...APP_GLASS_SECTION, ""], "written window glass holds the shell's windows at full opacity, after their window rule, at the top level, byte for byte");
     assert.ok(!bareLines.some(line => /vgs:window-glass|override/.test(line)), "unwritten window glass writes no opacity rule for the shell's windows");
@@ -2794,8 +2807,8 @@ const CONTROLS = [
     [layerFile, "zero gaps are a workspace rule", "\"hl.workspace_rule({ workspace = \\\"\\\", gaps_in = 0, gaps_out = 0 })\"", "\"hl.config({ general = { gaps_in = 0, gaps_out = 0 } })\""],
     [layerFile, "the gap rule matches every workspace", "workspace = \\\"\\\", gaps_in", "workspace = \\\"s[false]\\\", gaps_in"],
     [layerFile, "appearance owner sorted", "}).sort(function (a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; });", "});"],
-    [layerFile, "floating TUI rules written", "[\"\"], tuiWindowLines(theme.tuiMargins, theme.tuiCell, theme.hyprland.border.size), [\"\"], appWindowLines(theme.groups.glass, theme.windowTopShare));", "[\"\"], appWindowLines(theme.groups.glass, theme.windowTopShare));"],
-    [layerFile, "floating TUI rules after appearance", "var lines = [\"\"].concat(groups, [\"\"], tuiWindowLines(theme.tuiMargins, theme.tuiCell, theme.hyprland.border.size), [\"\"], appWindowLines(theme.groups.glass, theme.windowTopShare));", "var lines = [\"\"].concat(tuiWindowLines(theme.tuiMargins, theme.tuiCell, theme.hyprland.border.size), [\"\"], groups, [\"\"], appWindowLines(theme.groups.glass, theme.windowTopShare));"],
+    [layerFile, "floating TUI rules written", "[\"\"], tuiWindowLines(theme.tuiMargins, theme.tuiCell, theme.hyprland.border.size), [\"\"], appWindowLines(theme.groups.glass, theme.windowTopShare, sections));", "[\"\"], appWindowLines(theme.groups.glass, theme.windowTopShare, sections));"],
+    [layerFile, "floating TUI rules after appearance", "var lines = [\"\"].concat(groups, [\"\"], tuiWindowLines(theme.tuiMargins, theme.tuiCell, theme.hyprland.border.size), [\"\"], appWindowLines(theme.groups.glass, theme.windowTopShare, sections));", "var lines = [\"\"].concat(tuiWindowLines(theme.tuiMargins, theme.tuiCell, theme.hyprland.border.size), [\"\"], groups, [\"\"], appWindowLines(theme.groups.glass, theme.windowTopShare, sections));"],
     [layerFile, "floating TUI width keeps the gutter", "var across = luaNumber(2 * tuiMargin(margins, \"gutter\"));", "var across = luaNumber(0 * tuiMargin(margins, \"gutter\"));"],
     [layerFile, "floating TUI height keeps the bar", "var down = luaNumber(tuiMargin(margins, \"bar\") + 2 * tuiMargin(margins, \"gutter\"));", "var down = luaNumber(0 * tuiMargin(margins, \"bar\") + 2 * tuiMargin(margins, \"gutter\"));"],
     [layerFile, "floating TUI size is clamped", "return \"\\\"min(max(\" + axis + \"*\" + luaNumber(share) + \",\" + floor + \"),max(\" + axis + \"-\" + margin + \",min(\" + floor + \",\" + axis + \"-\" + hard + \")))\\\"\";", "return \"\\\"max(\" + axis + \"*\" + luaNumber(share) + \",\" + floor + \")\\\"\";"],
@@ -2820,8 +2833,8 @@ const CONTROLS = [
     [layerFile, "floating TUI class escapes each dot", ".join(\"\\\\\\\\.\")", ".join(\".\")"],
     [layerFile, "floating TUI class anchored", "return \"\\\"^\" + appId.split(\".\").join(\"\\\\\\\\.\") + \"$\\\"\";", "return \"\\\"\" + appId.split(\".\").join(\"\\\\\\\\.\") + \"\\\"\";"],
     [layerFile, "floating TUI refuses a client's maximize", "center = true, suppress_event = \\\"maximize\\\", size = { ", "center = true, size = { "],
-    [layerFile, "application window rule written", "tuiWindowLines(theme.tuiMargins, theme.tuiCell, theme.hyprland.border.size), [\"\"], appWindowLines(theme.groups.glass, theme.windowTopShare));", "tuiWindowLines(theme.tuiMargins, theme.tuiCell, theme.hyprland.border.size));"],
-    [layerFile, "application window rule after the TUIs", "tuiWindowLines(theme.tuiMargins, theme.tuiCell, theme.hyprland.border.size), [\"\"], appWindowLines(theme.groups.glass, theme.windowTopShare));", "appWindowLines(theme.groups.glass, theme.windowTopShare), [\"\"], tuiWindowLines(theme.tuiMargins, theme.tuiCell, theme.hyprland.border.size));"],
+    [layerFile, "application window rule written", "tuiWindowLines(theme.tuiMargins, theme.tuiCell, theme.hyprland.border.size), [\"\"], appWindowLines(theme.groups.glass, theme.windowTopShare, sections));", "tuiWindowLines(theme.tuiMargins, theme.tuiCell, theme.hyprland.border.size));"],
+    [layerFile, "application window rule after the TUIs", "tuiWindowLines(theme.tuiMargins, theme.tuiCell, theme.hyprland.border.size), [\"\"], appWindowLines(theme.groups.glass, theme.windowTopShare, sections));", "appWindowLines(theme.groups.glass, theme.windowTopShare, sections), [\"\"], tuiWindowLines(theme.tuiMargins, theme.tuiCell, theme.hyprland.border.size));"],
     [layerFile, "the screen freeze's layer rule written", "    lines = lines.concat([\"\"], freezeLines());\n", ""],
     [layerFile, "the screen freeze maps with no animation", " }, no_anim = true })\"", " })\""],
     [layerFile, "session lock restore written", "keyPassthroughLines(), [\"\"], sessionLockLines());", "keyPassthroughLines());"],
@@ -2851,7 +2864,7 @@ const CONTROLS = [
     [layerFile, "application windows' top is a whole pixel", "rint(monitor_h*\" + windowTopShare(top) + \")", "(monitor_h*\" + windowTopShare(top) + \")"],
     [layerFile, "application windows centre across", "rint((monitor_w-window_w)/2)", "0"],
     [layerFile, "an application window's top share is judged", "if (typeof value !== \"number\" || !isFinite(value) || value < 0 || value > 1)", "if (false)"],
-    [layerFile, "application window class is the shell's app-id", "match = { class = \" + classLiteral(APP_WINDOW.appId) + \" }", "match = { class = \" + classLiteral(\"org.quickshell\") + \" }"],
+    [layerFile, "application window class is the shell's app-id", "match = { class = \" + classLiteral(APP_WINDOW.appId)", "match = { class = \" + classLiteral(\"org.quickshell\")"],
     [shellFile, "shell.qml sets the shell's app-id", "//@ pragma AppId org.vgs.shell\n", ""],
     [shellFile, "shell.qml's app-id is the layer's", "//@ pragma AppId org.vgs.shell\n", "//@ pragma AppId org.vgs.other\n"],
     [shellFile, "the app-id pragma comes before the imports", "//@ pragma AppId org.vgs.shell\nimport QtQuick\n", "import QtQuick\n//@ pragma AppId org.vgs.shell\n"],
