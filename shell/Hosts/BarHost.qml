@@ -96,9 +96,11 @@ Item {
             }
             Component.onCompleted: {
                 observationHost = host.hostKey;
+                PopupGrab.addBar(barWindow);
                 widgetSetChanged();
             }
             Component.onDestruction: {
+                PopupGrab.removeBar(barWindow);
                 invalidateFrame();
                 Layers.setBarCovers(observationHost, []);
             }
@@ -258,15 +260,24 @@ Item {
             Item {
                 anchors.fill: parent
                 z: Number.MAX_VALUE
+                // One handler for the log and the popup grab: Qt gives a
+                // press to one PointHandler of an item (wantsEventPoint).
+                // Any button or touch closes an open panel. The click runs
+                // before this handler's release, since Qt delivers a release
+                // to the exclusive grabber first (deliverUpdatedPoints).
                 PointHandler {
-                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                    acceptedButtons: Qt.LeftButton
+                    acceptedButtons: Qt.AllButtons
                     onActiveChanged: {
-                        if (!active) return;
-                        // The owner can compare presses that reach the bar
+                        if (!active) {
+                            PopupGrab.barReleased(barWindow);
+                            return;
+                        }
+                        const plugin = barWindow.pluginAt(slot.instance, point.scenePosition) || "none";
+                        // The owner can compare left presses that reach the bar
                         // with summon host toggles. A drag, a workspace switch
                         // or a tray action can leave a press without a toggle.
-                        console.info("bar: press plugin=" + (barWindow.pluginAt(slot.instance, point.scenePosition) || "none"));
+                        if (point.pressedButtons & Qt.LeftButton) console.info("bar: press plugin=" + plugin);
+                        PopupGrab.barPressed(barWindow, point.scenePosition, plugin);
                     }
                 }
             }

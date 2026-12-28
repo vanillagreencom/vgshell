@@ -5,9 +5,11 @@ import qs.Commons
 import qs.Ui
 
 // The anchor's window owns the popup; the compositor adjusts its position
-// at screen edges. Every anchored surface takes the focus grab: it is what
+// at screen edges. Every anchored surface takes a focus grab: it is what
 // gives the popup keyboard focus under a bar whose layer takes none, and
-// what closes it on a click outside. Losing the anchor closes it too.
+// what closes it on a click outside. A popup opened from a bar shares one
+// grab with the bars (PopupGrab), so one click goes from panel to panel; any
+// other takes the xdg_popup grab. Losing the anchor closes it too.
 PopupWindow {
     id: popup
 
@@ -41,7 +43,10 @@ PopupWindow {
     anchor.edges: Edges.Bottom
     anchor.gravity: Edges.Bottom
     anchor.adjustment: PopupAdjustment.Flip | PopupAdjustment.Slide
-    grabFocus: true
+    // Quickshell reads grabFocus as it makes the backing window (0.3.1
+    // popupwindow.cpp completeWindow), after these bindings first settle.
+    readonly property bool sharesGrab: PopupGrab.shares(anchorItem)
+    grabFocus: !sharesGrab
     visible: anchorItem !== null
     // The room the output leaves, `size.window.gutter` in from each edge: a
     // plugin wider or taller than that is laid out at the room's size, since
@@ -73,7 +78,7 @@ PopupWindow {
         // Destruction already drops the host entry; it must not emit a
         // dismissal that queues another read of this dying popup.
         destroying = true;
-        visible = false;
+        unmap();
         shareGrab(false);
     }
     // QsWindow's backingWindowVisible follows the native QWindow hide,
@@ -83,13 +88,17 @@ PopupWindow {
     // the popup role and commits a null buffer before returning
     // (qtbase v6.11.0 src/plugins/platforms/wayland/qwaylandwindow.cpp).
     // https://quickshell.org/docs/v0.3.1/types/Quickshell/QsWindow/
-    onBackingWindowVisibleChanged: shareGrab(backingWindowVisible)
+    onBackingWindowVisibleChanged: {
+        if (!backingWindowVisible) PopupGrab.leave(popup);
+        else if (sharesGrab) PopupGrab.join(popup);
+        shareGrab(backingWindowVisible);
+    }
     // Quickshell PopupWindow::onClosed sets the wanted visibility false
     // after the compositor closes the xdg_popup, so that path cannot commit
     // a closing frame.
     onVisibleChanged: {
         if (!visible && !destroying) {
-            // A separate modal layer ends the native popup grab. Keep the
+            // A separate modal layer ends the popup's grab. Keep the
             // plugin alive until the modal releases its hold; the same
             // PopupWindow can then map again and take its grab back.
             // https://quickshell.org/docs/v0.3.1/types/Quickshell/PopupWindow/
@@ -171,8 +180,16 @@ PopupWindow {
 
     function finishDismiss() {
         slot.closeInstance();
-        if (visible) visible = false;
+        if (visible) unmap();
         else dismissed();
+    }
+
+    // The shared grab goes first: Hyprland returns the keyboard to the window
+    // below only from a popup it still maps (v0.57.2 SeatManager.cpp setGrab
+    // finds the popup's layer through its view).
+    function unmap() {
+        PopupGrab.leave(popup);
+        visible = false;
     }
 
     function closeFromHost() {
@@ -183,6 +200,8 @@ PopupWindow {
         slot.resetCloseState();
         closing = false;
         visible = true;
+        // Another panel can have taken the grab during the close motion.
+        if (backingWindowVisible && sharesGrab) PopupGrab.join(popup);
         setMotion(1, false);
     }
 
