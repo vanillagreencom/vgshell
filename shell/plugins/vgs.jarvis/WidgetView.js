@@ -287,6 +287,47 @@ function approvalPrompt(hold) {
         payload: filePrompt ? lines.slice(2).join("\n") : "", detail: filePrompt && lines.length > 2 };
 }
 
+// The width a wrapped text of the orb's card takes so no line of it ends
+// with one word alone: the narrowest whole pixel at most WIDTH at which
+// no paragraph of TEXT takes more lines than at WIDTH, so the words move
+// down until the lines carry even lengths. WIDTH itself where no
+// paragraph's last line holds one word, where the text takes more than
+// MAXROWS lines (an elided text; 0 for no limit), or where a word is
+// wider than WIDTH, which the label breaks within. ROWS(words, width) is
+// the label's break into rows, qs.Ui's LineBreak.rows, and MEASURE(text)
+// a line's drawn width; paragraphs part at line feeds, words at spaces.
+function balancedWidth(text, width, maxRows, rows, measure) {
+    if (!(width > 0) || text === "") return width;
+    var paragraphs = text.split("\n").map(function (line) { return line.split(" "); });
+    var counts = [];
+    var total = 0;
+    var lone = false;
+    var widest = 0;
+    for (var i = 0; i < paragraphs.length; i++) {
+        var laid = rows(paragraphs[i], width);
+        counts.push(laid.length);
+        total += laid.length;
+        var last = laid[laid.length - 1];
+        if (laid.length > 1 && last.to - last.from === 1) lone = true;
+        for (var j = 0; j < paragraphs[i].length; j++) widest = Math.max(widest, measure(paragraphs[i][j]));
+    }
+    if (!lone || (maxRows > 0 && total > maxRows) || widest > width) return width;
+    var fits = function (at) {
+        for (var k = 0; k < paragraphs.length; k++) if (rows(paragraphs[k], at).length > counts[k]) return false;
+        return true;
+    };
+    // No line is narrower than its widest word.
+    var low = Math.ceil(widest) - 1;
+    var high = Math.floor(width);
+    if (low >= high || !fits(high)) return width;
+    while (high - low > 1) {
+        var middle = Math.floor((low + high) / 2);
+        if (fits(middle)) high = middle;
+        else low = middle;
+    }
+    return high;
+}
+
 // Whether required step STEP offers its action: true for the voice step,
 // the name of the one that applies for the AI model step, whose manifest
 // entry declares named actions (SetupGate.readiness).

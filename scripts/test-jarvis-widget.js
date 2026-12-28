@@ -21,6 +21,7 @@ const dir = path.join(__dirname, "..", "shell/plugins/vgs.jarvis");
 const Session = load(path.join(dir, "Session.js"));
 const SetupGate = load(path.join(dir, "SetupGate.js"));
 const KeyNavLogic = load(path.join(__dirname, "..", "shell/Ui/foundation/KeyNavLogic.js"));
+const LineBreak = load(path.join(__dirname, "..", "shell/Ui/foundation/LineBreak.js"));
 const PluginLogic = load(path.join(__dirname, "..", "shell/Core/PluginLogic.js"));
 const keyNames = Object.assign(KeyNavLogic.symbolNames(PluginLogic.CAPTURE_KEY_NAMES), { "CODE:44": { keysym: "j", codepoint: 106 } });
 const ShortcutLabels = { shortcutText: key => KeyNavLogic.shortcutText(key, keyNames) };
@@ -271,12 +272,40 @@ function verify(view) {
     verifyVoiceFaults(Session, view);
     verifyReplyCard(view);
     verifyOverlayCard(view);
+    verifyBalancedWidth(view);
 }
 // The reply card under the J (VGS-2339): while Jarvis Voice is muted or the
 // orb is hidden, a fault in its plain words, or the newest row of the
 // current conversation when it is Jarvis's, as the words Jarvis speaks while
 // the voice speaks them; a new answer is a new key; the answer settles only
 // once the turn has finished, a running tool and a held request included.
+// A card's wrapped text ends no line with one word alone where a
+// narrower width keeps its line count, through the label's own break
+// (LineBreak.rows), measured here as ten pixels a character.
+function verifyBalancedWidth(view) {
+    const metrics = { text: "", get advanceWidth() { return this.text.length * 10; } };
+    const rows = (words, width) => LineBreak.rows(words, width, metrics);
+    const measure = text => text.length * 10;
+    const lines = (text, width) => text.split("\n").map(line => LineBreak.atSpaces(line, width, metrics).split("\n"));
+    const balanced = (text, width, maxRows = 0) => view.balancedWidth(text, width, maxRows, rows, measure);
+    for (const [label, text, width] of [
+        ["two lines", "one two three four five six", 240],
+        ["three lines", "the review is at ten, lunch is at noon and the dentist is at half past four", 360],
+        ["each paragraph", "short line\nthe dentist is at half past four", 270]
+    ]) {
+        const at = balanced(text, width);
+        assert.ok(at < width, label + ": a lone last word narrows the text");
+        const before = lines(text, width), after = lines(text, at);
+        assert.ok(before.some(paragraph => paragraph.length > 1 && paragraph.at(-1).split(" ").length === 1), label + ": the fixture ends a line on one word");
+        assert.deepEqual(after.map(paragraph => paragraph.length), before.map(paragraph => paragraph.length), label + ": as many lines");
+        assert.ok(after.every(paragraph => paragraph.length === 1 || paragraph.at(-1).split(" ").length > 1), label + ": no last line holds one word");
+    }
+    for (const [label, text, width, maxRows] of [
+        ["empty", "", 200, 0], ["one line", "one two", 200, 0], ["even lines", "one two three four", 100, 0],
+        ["elided", "the dentist is at half past four", 260, 1], ["a wide word", "go /home/sam/Documents/report.txt", 120, 0]
+    ]) assert.equal(balanced(text, width, maxRows), width, label + ": the text keeps its width");
+}
+
 // The orb's card: one tagged choice per state, the bubble only drawing and
 // pacing it. Each row is one situation of the owner's table (VGS-2949).
 function verifyOverlayCard(view) {

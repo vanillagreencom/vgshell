@@ -9,8 +9,9 @@ import "WidgetView.js" as View
 // corner are the look's (Appearance.js `plate.card`, `layout.gap`). Its
 // (0, 0) is its top-left corner and its size its own: the owner places it.
 // It takes its text's width, from both answers side by side for a held
-// request to `maxWidth`, where lines wrap; a streaming answer widens it as
-// its words come and it never narrows while `open` holds. The plate shows
+// request to `maxWidth`, where lines wrap, and a wrapped text no wider
+// than ends none of its lines with one word alone (Fit); a streaming answer
+// widens it as its words come and it never narrows while `open` holds. The plate shows
 // and goes with `open`, at once; only its lines fade, over the look's
 // `lines.fade`, at once at motion scale 0. It draws only: its answers and
 // links say what was pressed through its signals.
@@ -73,6 +74,43 @@ Item {
         ringColor: look.icon.ring
     }
 
+    // A wrapped text's widths with no line ending on one word alone
+    // (WidgetView.balancedWidth): `atWide` at the box's widest, which the
+    // box's width reads, and `atNarrow` at the width the box takes, which
+    // the text's own width reads, centred in the box. LineBreak.rows
+    // writes its metrics' text, so both are set from handlers, not bound.
+    component Fit: Item {
+        id: fit
+        property string text: ""
+        property font font
+        property real wide: 0
+        property real narrow: 0
+        // An elided text's lines, past which it keeps its width; 0 for none.
+        property int maxRows: 0
+        property real atWide: 0
+        property real atNarrow: 0
+        function balanced(width) {
+            return View.balancedWidth(text, width, maxRows, (words, at) => LineBreak.rows(words, at, fitMetrics), line => {
+                fitMetrics.text = line;
+                return fitMetrics.advanceWidth;
+            });
+        }
+        function refit() {
+            atWide = balanced(wide);
+            atNarrow = balanced(narrow);
+        }
+        onTextChanged: refit()
+        onWideChanged: atWide = balanced(wide)
+        onNarrowChanged: atNarrow = balanced(narrow)
+        onMaxRowsChanged: refit()
+        Component.onCompleted: refit()
+        TextMetrics {
+            id: fitMetrics
+            font: fit.font
+            onFontChanged: fit.refit()
+        }
+    }
+
     signal cancelled()
     signal confirmed()
     signal alwaysToggled(bool checked)
@@ -106,10 +144,10 @@ Item {
     // come, at most `maxWidth`, held while the box shows.
     readonly property real contentNatural: Math.min(maxWidth, Math.ceil(Math.max(
         content.status !== "" ? statusRow.implicitWidth : 0,
-        content.body.kind === "heard" ? heardLine.implicitWidth : 0,
-        content.body.kind === "answer" ? answerMetrics.advanceWidth : 0,
-        content.body.kind === "input" ? silenceLine.implicitWidth : 0,
-        content.body.kind === "action" ? faultAction.implicitWidth : 0)))
+        content.body.kind === "heard" ? Math.min(heardLine.implicitWidth, heardFit.atWide) : 0,
+        content.body.kind === "answer" ? Math.min(answerMetrics.advanceWidth, answerFit.atWide) : 0,
+        content.body.kind === "input" ? Math.min(silenceLine.implicitWidth, silenceFit.atWide) : 0,
+        content.body.kind === "action" ? Math.min(faultAction.implicitWidth, faultFit.atWide) : 0)))
     property real contentHeld: 0
     readonly property real contentWidth: Math.max(contentHeld, contentNatural)
     onContentNaturalChanged: if (open && contentNatural > contentHeld) contentHeld = contentNatural
@@ -168,6 +206,36 @@ Item {
         id: answerMetrics
         font: heardLine.font
         text: box.content.body.kind === "answer" ? box.answerText : ""
+    }
+    // The answer's lines break at its widest; while a caption grows the
+    // box only widens, so its lines never break again mid-answer.
+    Fit {
+        id: answerFit
+        text: answerMetrics.text.trim().split(/\s+/).join(" ")
+        font: heardLine.font
+        wide: box.maxWidth
+    }
+    Fit {
+        id: heardFit
+        text: heardLine.text
+        font: heardLine.font
+        wide: box.maxWidth
+        narrow: box.contentWidth
+        maxRows: box.look.words.lines
+    }
+    Fit {
+        id: silenceFit
+        text: box.content.body.kind === "input" ? silenceLine.drawn : ""
+        font: silenceLine.labelItem.font
+        wide: box.maxWidth
+        narrow: box.contentWidth
+    }
+    Fit {
+        id: faultFit
+        text: box.content.body.kind === "action" ? faultAction.drawn : ""
+        font: faultAction.labelItem.font
+        wide: box.maxWidth
+        narrow: box.contentWidth
     }
 
     // The plate, whole at once; its width moves over the look's
@@ -281,7 +349,7 @@ Item {
         objectName: "heardLine"
         x: box.width / 2 - width / 2
         y: box.atTop ? box.bodyTop : box.bodyTop + box.bodyHeight - height
-        width: box.contentWidth
+        width: Math.min(box.contentWidth, heardFit.atNarrow)
         role: "body"
         color: box.look.ink.words
         text: box.content.body.kind === "heard" ? box.content.body.text : heldText
@@ -329,7 +397,7 @@ Item {
         id: silenceLine
         x: box.width / 2 - width / 2
         y: box.bodyTop
-        width: box.contentWidth
+        width: Math.min(box.contentWidth, silenceFit.atNarrow)
         visible: box.open && box.content.body.kind === "input"
         opacity: box.lineFade
         role: "body"
@@ -347,7 +415,7 @@ Item {
         id: faultAction
         x: box.width / 2 - width / 2
         y: box.bodyTop
-        width: box.contentWidth
+        width: Math.min(box.contentWidth, faultFit.atNarrow)
         visible: box.open && box.content.body.kind === "action"
         opacity: box.lineFade
         role: "body"
@@ -359,6 +427,35 @@ Item {
         onPageActivated: (page, tab) => box.pageActivated(page, tab)
     }
 
+    // The held request's wrapped lines (Fit).
+    Fit {
+        id: questionFit
+        text: question.text
+        font: question.font
+        wide: box.maxWidth
+        narrow: approvalText.width
+    }
+    Fit {
+        id: moreFit
+        text: approvalText.hasMore ? questionMore.text : ""
+        font: questionMore.font
+        wide: box.maxWidth
+        narrow: approvalText.width
+    }
+    Fit {
+        id: scopeFit
+        text: scopeLine.text
+        font: scopeLine.font
+        wide: box.maxWidth
+        narrow: approvalText.width
+    }
+    Fit {
+        id: detailsFit
+        text: approvalText.detailsOpen ? detailsText.text : ""
+        font: detailsText.font
+        wide: box.maxWidth
+        narrow: approvalText.width
+    }
     Column {
         id: approvalText
         readonly property bool pathShown: fullPath.text !== ""
@@ -384,10 +481,10 @@ Item {
         // answers side by side, at most the look's prompt width.
         readonly property real natural: Math.min(box.maxWidth, Math.max(
             2 * Math.max(cancel.implicitWidth, confirm.implicitWidth) + answerButtons.spacing,
-            question.implicitWidth, approvalText.hasMore ? questionMore.implicitWidth : 0,
-            pathShown ? fullPath.implicitWidth : 0, scope !== "" ? scopeLine.implicitWidth : 0,
+            Math.min(question.implicitWidth, questionFit.atWide), approvalText.hasMore ? Math.min(questionMore.implicitWidth, moreFit.atWide) : 0,
+            pathShown ? fullPath.implicitWidth : 0, scope !== "" ? Math.min(scopeLine.implicitWidth, scopeFit.atWide) : 0,
             payloadShown ? payload.implicitWidth + payloadArea.rightInset * 2 : 0,
-            detailsOpen ? detailsText.implicitWidth : 0, alwaysShown ? alwaysContent.implicitWidth : 0))
+            detailsOpen ? Math.min(detailsText.implicitWidth, detailsFit.atWide) : 0, alwaysShown ? alwaysContent.implicitWidth : 0))
         readonly property real measuredHeight: Math.max(0, box.columnExtent(leading.concat(
             [payloadShown ? payloadArea : null], trailing), spacing) - spacing)
         x: box.width / 2 - width / 2
@@ -406,7 +503,8 @@ Item {
         // sentence, a file's path, or what the yes covers.
         Label {
             id: question
-            width: parent.width
+            x: (parent.width - width) / 2
+            width: Math.min(parent.width, questionFit.atNarrow)
             role: "bodyStrong"
             color: box.look.ink.question
             text: approvalText.prompt === null ? "" : approvalText.prompt.question.split("\n")[0]
@@ -416,7 +514,8 @@ Item {
         }
         Label {
             id: questionMore
-            width: parent.width
+            x: (parent.width - width) / 2
+            width: Math.min(parent.width, moreFit.atNarrow)
             visible: approvalText.hasMore
             role: "hint"
             color: box.look.ink.question
@@ -444,7 +543,8 @@ Item {
         Label {
             id: detailsText
             objectName: "requestDetails"
-            width: parent.width
+            x: (parent.width - width) / 2
+            width: Math.min(parent.width, detailsFit.atNarrow)
             visible: approvalText.detailsOpen
             role: "body"
             color: box.look.ink.payload
@@ -467,7 +567,8 @@ Item {
         Label {
             id: scopeLine
             objectName: "requestScope"
-            width: parent.width
+            x: (parent.width - width) / 2
+            width: Math.min(parent.width, scopeFit.atNarrow)
             visible: approvalText.scope !== ""
             role: "hint"
             color: box.look.ink.path
