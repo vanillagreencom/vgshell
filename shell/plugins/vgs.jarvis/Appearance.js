@@ -194,8 +194,6 @@ var TOKENS = {
         // that fits draws whole.
         payload: length(200),
         gap: length(8),
-        // The gap between an error's View log and Send to agent.
-        actions: length(16),
         // The square over the orb's centre that takes the pointer while
         // the overlay is active (D026): the right click that opens the
         // menu and the hover that shows the icon row. The orb's whole
