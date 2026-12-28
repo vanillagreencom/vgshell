@@ -254,6 +254,24 @@ Item {
                 return null;
             }
 
+            // A panel with no anchor, such as the notifications inbox, is a
+            // layer beside the bar and in no popup grab, so a click on the
+            // bar closes it here, but for its own icon's, which toggles it.
+            // It goes at the release: a layer that unmaps with the keyboard
+            // makes Hyprland release a held button (v0.57.2 LayerSurface.cpp
+            // onUnmap, InputManager.cpp refocusLastWindow).
+            function closeLayers(plugin) {
+                for (const kind of ["panel", "menu"]) {
+                    // A bar can show before the hosts have registered.
+                    if (!PluginLogic.hasOwn(Plugins.hosts, kind)) continue;
+                    const summoned = Plugins.hosts[kind];
+                    for (const id of summoned.openIds.slice()) {
+                        const request = summoned.requests[id];
+                        if (id !== plugin && PluginLogic.summonSurface(kind, request.anchored, request.presentation) === "layer") summoned.hide(id);
+                    }
+                }
+            }
+
             // Qt 6.12.1 QQuickDeliveryAgentPrivate::eventTargetsAppend visits
             // the high-z sibling first. QQuickPointHandler::handleEventPoint
             // takes a passive grab and leaves the press for the controls.
@@ -262,17 +280,20 @@ Item {
                 z: Number.MAX_VALUE
                 // One handler for the log and the popup grab: Qt gives a
                 // press to one PointHandler of an item (wantsEventPoint).
-                // Any button or touch closes an open panel. The click runs
-                // before this handler's release, since Qt delivers a release
-                // to the exclusive grabber first (deliverUpdatedPoints).
+                // Any button or touch closes an open panel. A button's click
+                // runs before this handler's release, since Qt delivers a
+                // release to the exclusive grabber first
+                // (deliverUpdatedPoints).
                 PointHandler {
+                    property string plugin: "none"
                     acceptedButtons: Qt.AllButtons
                     onActiveChanged: {
                         if (!active) {
                             PopupGrab.barReleased(barWindow);
+                            barWindow.closeLayers(plugin);
                             return;
                         }
-                        const plugin = barWindow.pluginAt(slot.instance, point.scenePosition) || "none";
+                        plugin = barWindow.pluginAt(slot.instance, point.scenePosition) || "none";
                         // The owner can compare left presses that reach the bar
                         // with summon host toggles. A drag, a workspace switch
                         // or a tray action can leave a press without a toggle.
