@@ -2,6 +2,7 @@
 // The package CLI through the production child owner; no provider or desktop.
 "use strict";
 const assert = require("node:assert/strict"), fs = require("node:fs"), os = require("node:os"), path = require("node:path"), cp = require("node:child_process");
+const { once } = require("node:events");
 const { load, closure } = require("../bin/lib/qml-library.js");
 const tree = path.resolve(__dirname, "..");
 require("../shell/plugins/vgs.jarvis/backend/Core.js").use(tree);
@@ -116,9 +117,9 @@ function client(extra = {}) {
 // The production daemon owner and the shipped service methods, joined by
 // the shipped wire judge: what the console and the bar read is `list` and
 // `counts`.
-function joined(run) {
+function joined(run, extra = {}) {
     const h = service();
-    const c = client({ publish: h.hear, publishPage: h.page, answer: h.answer, ...(run === undefined ? {} : { run }) });
+    const c = client({ publish: h.hear, publishPage: h.page, answer: h.answer, ...(run === undefined ? {} : { run }), ...extra });
     h.root.send = fields => {
         if (fields.intent === "owner-ask-action") h.work.push(c.owner.act(fields.request));
     };
@@ -128,7 +129,205 @@ function joined(run) {
 }
 const listCalls = folder => fs.readFileSync(path.join(folder, ".owner-asks-fixture-calls.jsonl"), "utf8").trim().split("\n").filter(Boolean)
     .map(JSON.parse).filter(call => call.argv[1] === "list");
+
+// Compare the actual watch target with the installed package, including
+// the canonical path through a linked parent that Home.hold accepts.
+function packageDirectory(folder, env) {
+    const result = cp.spawnSync("python3", ["-B", "-c", `
+from pathlib import Path
+import sys
+sys.path.insert(0, sys.argv[1])
+from home import home_state
+print(home_state(Path(sys.argv[2]).resolve(strict=True)))
+`, path.join(tree, ".agents/skills/jarvis/scripts/lib"), folder], { env, encoding: "utf8" });
+    assert.deepEqual([result.status, result.stderr], [0, ""]);
+    return result.stdout.trim();
+}
+
+// watch.py publishes one opaque revision by replacing the record.
+function replaceRecord(directory, revision, at = 1234567890) {
+    const record = path.join(directory, "owner-asks.changed");
+    fs.writeFileSync(record + ".next", `at=${at} revision=${revision}\n`);
+    fs.renameSync(record + ".next", record);
+}
+
+async function awaitProgress(done) {
+    let timeout;
+    try {
+        const hung = new Promise((_, reject) => {
+            timeout = setTimeout(() => reject(new Error("owner task operation hung")), 60000);
+        });
+        await Promise.race([done, hung]);
+    } finally {
+        clearTimeout(timeout);
+    }
+}
+
+// harness.sh cpu_some_us and host_cpu_some_us count microseconds in
+// which at least one runnable task waited for a CPU. Missing PSI is
+// unmeasured. The three-second target is evidence only.
+function pressure() {
+    function read(file, pattern) {
+        try { return pattern.exec(fs.readFileSync(file, "utf8"))?.[1]; }
+        catch { return undefined; }
+    }
+    const group = read("/proc/self/cgroup", /^0::(\/.*)$/m);
+    const total = file => Number(read(file, /^some .*\btotal=(\d+)$/m));
+    return {
+        world: group === undefined ? NaN : total(path.join("/sys/fs/cgroup", group, "cpu.pressure")),
+        host: total("/proc/pressure/cpu"),
+        load: read("/proc/loadavg", /^(\S+)/) ?? "unmeasured"
+    };
+}
+
+function reportLatency(start, before) {
+    const ms = performance.now() - start;
+    const after = pressure();
+    const percent = key => {
+        const waited = after[key] - before[key];
+        return waited >= 0 && ms > 0 ? (waited / ms / 10).toFixed(1) : "unmeasured";
+    };
+    console.log(`owner-tasks resolution_ms=${ms.toFixed(1)} target_ms=3000 cpu_some_pct=${percent("world")} host_cpu_some_pct=${percent("host")} load=${after.load}`);
+}
+
+// A resolution on the package side must reach both status values without
+// advancing the periodic clock. The timer-only control holds the old
+// status until that clock fires.
+async function resolution(folder, env, timerOnly) {
+    const directory = packageDirectory(folder, env);
+    fs.mkdirSync(directory, { recursive: true });
+    const handles = [];
+    const j = joined(undefined, { environment: env, watch(target, options, callback) {
+        assert.equal(target, directory);
+        if (timerOnly) throw Object.assign(new Error("watch unavailable"), { code: "ENOSPC" });
+        const handle = fs.watch(target, options, callback);
+        handles.push(handle);
+        return handle;
+    } });
+    try {
+        j.c.owner.setConsole(true);
+        await j.c.owner.setHome(folder);
+        assert.equal(j.c.time.pending(), 60000);
+        assert.equal(handles.length, timerOnly ? 0 : 1);
+        assert.equal(fs.existsSync(path.join(directory, "owner-asks.changed")), false);
+        for (const [index, id] of ["jarvis-briefing", "tracker-design"].entries()) {
+            assert.ok(j.ids("open").includes(id));
+            assert.equal(j.counts().open, 3 - index);
+            const done = j.c.time.scheduled();
+            const resolved = () => assert.deepEqual([j.ids("open").includes(id), j.counts().open], [false, 2 - index]);
+            const before = pressure();
+            const start = performance.now();
+            control("--verify", folder, id);
+            replaceRecord(directory, index);
+            if (timerOnly) {
+                assert.equal(listCalls(folder).length, index + 1);
+                assert.deepEqual([j.ids("open").includes(id), j.counts().open], [true, 3 - index]);
+                assert.throws(resolved, assert.AssertionError, "timer-only control must miss the resolution");
+                j.c.time.fire();
+            }
+            await awaitProgress(done);
+            resolved();
+            if (!timerOnly) reportLatency(start, before);
+            assert.equal(listCalls(folder).length, index + 2);
+            assert.equal(j.c.time.pending(), 60000);
+        }
+        assert.equal(handles.length, timerOnly ? 0 : 1);
+        assert.deepEqual(j.c.logs, []);
+    } finally {
+        const closed = handles.map(handle => once(handle, "close"));
+        await j.c.owner.close();
+        await awaitProgress(Promise.all(closed));
+        assert.equal(j.c.time.timers.size, 0);
+    }
+}
+
+async function watchLifecycle() {
+    const folder = home("watch-lifetime", 3), other = home("watch-other", 3);
+    const directory = packageDirectory(folder, environment);
+    const handles = [], callbacks = [];
+    let entered, release, reads = 0;
+    const held = new Promise(resolve => { entered = resolve; });
+    const c = client({
+        watch(target, options, callback) {
+            const handle = fs.watch(target, options, callback);
+            handles.push(handle);
+            callbacks.push(callback);
+            return handle;
+        },
+        async run(...args) {
+            reads++;
+            const result = await Child.run(...args);
+            if (reads === 2) await new Promise(resolve => { release = resolve; entered(); });
+            return result;
+        }
+    });
+    try {
+        await c.owner.setHome(folder);
+        assert.deepEqual([handles.length, c.logs, c.time.pending()], [0, [], 300000]);
+        fs.mkdirSync(directory, { recursive: true });
+        const read = c.time.scheduled();
+        c.time.fire();
+        assert.equal(handles.length, 1, "the timed read attaches before the child starts");
+        await awaitProgress(held);
+        const changed = callbacks[0];
+        // Hold the first page across a burst. Drive the same real watch
+        // callback with a missing filename and a duplicate notification.
+        for (const revision of ["a", "b", "c"]) {
+            replaceRecord(directory, revision);
+            changed("rename", "owner-asks.json");
+            changed("rename", null);
+            changed("rename", "owner-asks.changed");
+        }
+        assert.equal(reads, 2);
+        release();
+        await awaitProgress(read);
+        assert.equal(reads, 3, "one follow-up read covers the burst");
+        assert.equal(handles.length, 1);
+        replaceRecord(directory, "c", 1234567891);
+        changed("rename", "owner-asks.changed");
+        changed("change", null);
+        assert.equal(reads, 3);
+        const removed = once(handles[0], "close");
+        fs.unlinkSync(path.join(directory, "owner-asks.changed"));
+        fs.rmdirSync(directory);
+        await awaitProgress(removed);
+        assert.equal(c.time.pending(), 300000);
+        fs.mkdirSync(directory);
+        const retry = c.time.scheduled();
+        c.time.fire();
+        await awaitProgress(retry);
+        assert.equal(handles.length, 2);
+        fs.mkdirSync(packageDirectory(other, environment), { recursive: true });
+        const switched = once(handles[1], "close");
+        await c.owner.setHome(other);
+        await awaitProgress(switched);
+        assert.equal(handles.length, 3);
+        replaceRecord(directory, "old");
+        callbacks[1]("rename", "owner-asks.changed");
+        assert.equal(reads, 5, "a late event cannot read the new home");
+        assert.deepEqual(c.logs, []);
+        const closed = once(handles[2], "close");
+        await c.owner.close();
+        await awaitProgress(closed);
+        replaceRecord(packageDirectory(other, environment), "late");
+        callbacks[2]("rename", "owner-asks.changed");
+        assert.equal(reads, 5, "shutdown discards an already queued event");
+    } finally {
+        release?.();
+        await c.owner.close();
+    }
+}
+
 (async () => {
+    const linked = path.join(root, "linked-parent");
+    fs.symlinkSync(root, linked);
+    for (const [folder, env] of [
+        [home("watch-plain", 3), environment],
+        [path.join(linked, path.basename(home("watch-linked", 3))), environment],
+        [home("watch-xdg", 3), { ...environment, XDG_STATE_HOME: path.join(root, "xdg-state") }]
+    ]) await resolution(folder, env, false);
+    await resolution(home("watch-timer-only", 3), environment, true);
+    await watchLifecycle();
     // The partial page captured in KEN-6325.
     const partialPage = { v: 1, homeId: "home-id", revision: "example-revision", observedAt: "2026-12-05T10:49:17+00:00",
         activeCount: 0, snoozedCount: 0, rows: [], nextCursor: null, complete: true,

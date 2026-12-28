@@ -2,6 +2,9 @@
 // The selected home's package is the sole owner of asks and their state.
 // This owner holds no ask: it walks the package's pages, hands each on as it
 // comes and says what the walk came to. It runs one cancellable operation.
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
 const Child = require("./Child.js");
 const SessionCommand = require("./SessionCommand.js");
 
@@ -25,6 +28,35 @@ const WALKS = 2;
 // test-jarvis-owner-asks.js reads these words from the package itself.
 const STALE_CURSOR = "The page cursor is stale or invalid; refresh from the first page.";
 const CLOCK = { now: () => Date.now(), set: (fn, ms) => setTimeout(fn, ms), clear: handle => clearTimeout(handle) };
+const CHANGE_RECORD = "owner-asks.changed";
+
+// Jarvis home.py home_state hashes the canonical folder's filesystem bytes.
+function stateDirectory(folder, env) {
+    const canonical = fs.realpathSync.native(folder, { encoding: "buffer" });
+    const key = crypto.createHash("sha256").update(canonical).digest("hex");
+    const state = env.XDG_STATE_HOME || path.join(env.HOME, ".local/state");
+    return path.resolve(folder, state, "kendex/jarvis", key);
+}
+
+// watch.py writes one line with an epoch and a UUID. Only the opaque
+// revision distinguishes replacements, including two in the same second.
+function changeRevision(directory) {
+    const { O_RDONLY, O_NONBLOCK, O_NOFOLLOW } = fs.constants;
+    let fd;
+    try {
+        fd = fs.openSync(path.join(directory, CHANGE_RECORD), O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
+        if (!fs.fstatSync(fd).isFile()) return null;
+        const bytes = Buffer.alloc(256);
+        const size = fs.readSync(fd, bytes);
+        if (size === bytes.length) return null;
+        return /^at=\d+ revision=(\S+)\n$/.exec(bytes.toString("utf8", 0, size))?.[1] ?? null;
+    } catch (error) {
+        if (error.code === "ENOENT") return null;
+        throw error;
+    } finally {
+        if (fd !== undefined) fs.closeSync(fd);
+    }
+}
 
 // Only owner_asks.py's diagnostic() redacts dependency text before emitting it.
 function listDiagnostic(stderr) {
@@ -51,7 +83,8 @@ function staleCursor(stdout) {
     } catch { return false; }
 }
 
-function create({ Protocol, environment, publish, publishPage, answer, log, clock = CLOCK, run = Child.run, place = SessionCommand.place }) {
+function create({ Protocol, environment, publish, publishPage, answer, log, clock = CLOCK, run = Child.run,
+    place = SessionCommand.place, watch = fs.watch }) {
     let home = null;
     // The text of the Home folder setting that named it.
     let setting;
@@ -73,6 +106,8 @@ function create({ Protocol, environment, publish, publishPage, answer, log, cloc
     // to one whose view the operation's own read may have passed.
     let running = false;
     let sectionMissed = false;
+    let watcher = null;
+    let changePending = false;
     let firstReadRetries = 0;
     // The last list failure or partial reading logged for this home, so a
     // periodic read logs once per cause rather than at every poll.
@@ -80,6 +115,45 @@ function create({ Protocol, environment, publish, publishPage, answer, log, cloc
     const pending = new Set();
 
     function show(value) { publish(Protocol.ownerAsksSnapshot(value)); }
+
+    function stopWatching() {
+        const previous = watcher;
+        watcher = null;
+        previous?.close();
+    }
+
+    // The main's directory may not exist yet. A missed watch costs only
+    // latency, and the next list tries again. Attach before the first page
+    // so a replacement during the walk gets a fresh first-page read.
+    function follow(folder, env) {
+        if (watcher !== null) return;
+        try {
+            const directory = stateDirectory(folder, env);
+            let seen;
+            const current = watch(directory, { persistent: false }, (_event, name) => {
+                if (current !== watcher) return;
+                // Node fs.watch can omit the name and follows the old inode
+                // after directory removal. Drop that watch for the next list.
+                if (name && name !== CHANGE_RECORD && name !== path.basename(directory)) return;
+                try {
+                    if (!fs.existsSync(directory)) return stopWatching();
+                    const revision = changeRevision(directory);
+                    if (revision === null || revision === seen) return;
+                    seen = revision;
+                } catch {
+                    return stopWatching();
+                }
+                if (running) changePending = true;
+                else start(false);
+            });
+            watcher = current;
+            current.on("error", () => { if (current === watcher) stopWatching(); });
+            current.on("close", () => { if (current === watcher) watcher = null; });
+            seen = changeRevision(directory);
+        } catch {
+            stopWatching();
+        }
+    }
 
     function begin() {
         generation++;
@@ -132,7 +206,7 @@ function create({ Protocol, environment, publish, publishPage, answer, log, cloc
             pending.delete(settled);
             if (!live(token)) return;
             running = false;
-            if (sectionMissed) start(false);
+            if (sectionMissed || changePending) start(false);
             else later(token);
         });
         pending.add(settled);
@@ -154,6 +228,7 @@ function create({ Protocol, environment, publish, publishPage, answer, log, cloc
         }
         let result;
         const childEnvironment = SessionCommand.callEnvironment(environment);
+        if (verb === "list") follow(location.folder, childEnvironment);
         try {
             result = await run("setpriv", ["--pdeathsig", "KILL", "--", location.command,
                 "owner-asks", verb, "--home", location.folder, ...args], {
@@ -240,6 +315,7 @@ function create({ Protocol, environment, publish, publishPage, answer, log, cloc
     // ASKED is a read the owner asked for, which the console shows running.
     async function read(token, asked) {
         sectionMissed = false;
+        changePending = false;
         const views = VIEWS[section];
         for (let walks = 0; walks < WALKS; walks++) {
             const result = await walkAll(token, views);
@@ -336,6 +412,8 @@ function create({ Protocol, environment, publish, publishPage, answer, log, cloc
     // service drops its list for each new text, so each is read again.
     function setHome(value, named) {
         if (closed || value === home && named === setting && generation > 0) return;
+        stopWatching();
+        changePending = false;
         setting = named;
         if (value !== home) listCause = null;
         // The service keeps the last list while its home cannot be read.
@@ -356,7 +434,11 @@ function create({ Protocol, environment, publish, publishPage, answer, log, cloc
         schedule();
     }
     function close() {
-        if (!closed) { closed = true; begin(); }
+        if (!closed) {
+            closed = true;
+            stopWatching();
+            begin();
+        }
         return Promise.allSettled(Array.from(pending));
     }
     return { setHome, setConsole, setSection, refresh, act, close };
