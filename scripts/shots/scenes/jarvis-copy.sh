@@ -43,9 +43,9 @@ scene_jarvis-copy() { # MODE
 
   # The cases, one list a page. A question's text is the router's
   # (ToolRouter.sentence): a file's question, then its path; a screen task's
-  # name keeps Tools.js's screenTaskName form (two to six words, 60
-  # characters at most), then the card's sentence, with the task's words as
-  # its details. A fault draws its one step only where the step links a
+  # name is a request ("Fill in the expense form") in Tools.js's
+  # screenTaskName form (two to six words, 60 characters at most), then the
+  # card's sentence, with the task's words as its details. A fault draws its one step only where the step links a
   # page (WidgetView.faultStep). A state's name shows at motion scale 0.
   python3 - "$cases" "$long_path" "$long_answer" <<'PYCASES' || fail "the copy cases are not written"
 import json, os, sys
@@ -78,7 +78,7 @@ pages = [
         state("one word: state name", "Working"),
         ask("one word: question", "fixture", "Yes", "Send?"),
         delete("one line: question", "/home/sam/notes.txt"),
-        screen_question("one line: screen task", "Reply to Dana", "Reply to Dana's mail and send it."),
+        screen_question("one line: screen task", "Reply to Dana and send it", "Reply to Dana's mail about the invoice and send it."),
         answer("one word: answer", "Yes."),
         heard("one word: his words", "Hello."),
         screen("short: screen task line", "Reply to Dana"),
@@ -90,7 +90,7 @@ pages = [
         screen_question("normal: screen task", "Fill in the expense form", "Fill in this week's expense form in the open browser tab with the taxi receipt from Monday."),
         answer("normal: answer", "You have three things today. The design review is at ten, lunch with Sam is at noon, and the dentist is at half past four."),
         heard("normal: his words", "What is on my calendar today?"),
-        screen("normal: screen task line", "Filling the expense form"),
+        screen("normal: screen task line", "Fill in the expense form"),
         fault("normal: fault", "Choose another microphone in [Settings > Sound](page:vgs.sound/Settings)."),
     ]),
     ("very-long", [
