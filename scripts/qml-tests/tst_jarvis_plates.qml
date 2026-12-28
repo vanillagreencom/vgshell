@@ -411,7 +411,8 @@ Item {
         function test_a_muted_cards_window_holds_its_place(data) {
             service.microphoneMute = { kind: "ready", muted: true };
             try {
-                put({ light: data.light, state: root.session(open) });
+                // The still orb (motion scale 0) names listening on the card.
+                put({ light: data.light, state: root.session(Object.assign({ capture: { kind: "open", gen: 1, op: 2, mode: "hold" } }, open)) });
                 const shown = plates();
                 compare(Object.keys(shown), ["textCard"]);
                 const card = shown.textCard.item;

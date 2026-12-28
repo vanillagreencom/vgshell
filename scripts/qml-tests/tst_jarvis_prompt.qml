@@ -10,8 +10,8 @@ import "../../shell/plugins/vgs.jarvis/Appearance.js" as Appearance
 import "../../shell/plugins/vgs.jarvis/Session.js" as Session
 
 // Jarvis's approval prompt and fault line as the overlay draws them: the
-// question's first line in the shared bodyStrong role, the fault's title
-// and every other status line in value, in sentence case; each line and answer in the mode's ink; and the answers
+// question's first line in the shared bodyStrong role, a still orb's state
+// name in value, in sentence case; each line and answer in the mode's ink; and the answers
 // as two capsules of equal width at the look's height. Cancel leads and
 // uses the quiet form. The confirmation names its action and uses the
 // danger form for destructive actions. The held request's frame
@@ -46,8 +46,6 @@ Item {
         function confirmApproval(hold, how) { confirmed = hold; }
         property var always: null
         function alwaysApproval(hold, checked) { always = { hold: hold, checked: checked }; }
-        property var sent: null
-        function sendFault(fault, title) { sent = { reason: fault.reason, title: title }; }
     }
 
     Bubble { id: bubble; width: root.width; height: root.height; screen: ({ name: "unit" }); service: service }
@@ -144,7 +142,6 @@ Item {
             service.acknowledged = [];
             service.confirmed = null;
             service.always = null;
-            service.sent = null;
             service.microphoneMute = { kind: "ready", muted: false };
             presentedHost.presentationAvailable = true;
             QsWindow.window = presentedHost;
@@ -187,8 +184,13 @@ Item {
             put(grantable(root.asked));
             verify(box.visible, "a request a key can cover shows the box");
             verify(!box.checked, "it starts unchecked");
-            verify(displayedTextItems(bubble).some(item => displayedText(item).indexOf("Always allow: Send the summary to Dana") !== -1 && bubble.drawn(item)),
-                "a request whose lines do not name its key: the box names what the key covers");
+            verify(displayedTextItems(bubble).some(item => displayedText(item) === "Always allow" && bubble.drawn(item)),
+                "the box says Always allow alone: the question above names what it covers");
+            const scoped = grantable(root.asked);
+            scoped.approval.label = "Send to dana@example.com";
+            put(scoped);
+            verify(displayedTextItems(bubble).some(item => displayedText(item) === "Send to dana@example.com" && bubble.drawn(item)),
+                "a key the question does not name stands on the card's one muted line");
             mouseClick(box);
             verify(service.always !== null && service.always.checked === true, "a click checks the box for this hold");
             const checked = grantable(root.asked);
@@ -202,27 +204,23 @@ Item {
             verify(layer.inputItems.indexOf(findChild(layer, "alwaysAllow")) !== -1, "the box takes the pointer");
         }
 
-        // An error card offers one route past its action, Send to agent,
-        // which reaches the service with the fault the card shows.
-        function test_an_error_card_offers_an_agent() {
-            put(root.session({ fault: { kind: "error", reason: "speech=dictation-idle", category: "other" } }));
-            compare(displayedTextItems(bubble).filter(item => displayedText(item) === "View log" && shown(item)).length, 0, "one route, no log");
-            const agent = labelOf("Send to agent");
-            mouseClick(agent);
-            compare(service.sent.reason, "speech=dictation-idle");
-            compare(service.sent.title, bubble.fault.title);
+        // An error card holds its step alone: no second route.
+        function test_an_error_card_holds_its_step_alone() {
+            put(root.session({ fault: { kind: "error", reason: "device-lost target=null from=default microphones=0[]", category: "other" } }));
+            for (const words of ["View log", "Send to agent"])
+                compare(displayedTextItems(bubble).filter(item => displayedText(item) === words && shown(item)).length, 0, "no " + words);
+            verify(displayedTextItems(bubble).some(item => item instanceof LinkText && item.linked && shown(item)), "the step's link draws");
         }
 
         function test_main_text_is_body_strong_data() {
             return [
                 { tag: "the approval question", state: root.held, text: "Delete draft.txt?", role: "bodyStrong" },
-                { tag: "the fault title", state: root.session({ fault: { kind: "error", reason: "device-lost", category: "other" } }), title: true, role: "value" },
-                { tag: "the microphone's line", state: root.session({ conversation: { kind: "active", purpose: "conversation" } }), muted: true, text: "Microphone muted", role: "value" }
+                { tag: "a still orb's state", state: root.session({ conversation: { kind: "active", purpose: "conversation" }, capture: { kind: "open", gen: 1, op: 2, mode: "hold" } }), still: true, text: "Listening", role: "value" }
             ];
         }
 
         function test_main_text_is_body_strong(data) {
-            if (data.muted) service.microphoneMute = { kind: "ready", muted: true };
+            if (data.still) compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
             service.sessionState = data.state;
             const text = data.title ? bubble.fault.title : data.text;
             verify(text !== "", "the line has words");
@@ -286,7 +284,8 @@ Item {
         }
 
         function test_lines_draw_the_looks_ink_in_both_modes(data) {
-            if (data.light) compare(UnitTheme.override({ scheme: { mode: "light" } }), "ok");
+            if (data.light) compare(UnitTheme.override({ scheme: { mode: "light" }, motion: { scale: 0 } }), "ok");
+            else compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
             put(root.held);
             compare(String(labelOf("Delete draft.txt?").color), String(Qt.color(root.look.ink.question)));
             compare(String(labelOf("/home/fixture/draft.txt").color), String(Qt.color(root.look.ink.path)));
@@ -294,23 +293,23 @@ Item {
             compare(String(answer("Delete").foreground), String(Qt.color(root.look.answer.danger.ink)));
             put(root.asked);
             compare(String(answer("Yes").foreground), String(Qt.color(root.look.answer.tinted.ink)));
-            service.microphoneMute = { kind: "ready", muted: true };
-            put(root.session({ conversation: { kind: "active", purpose: "conversation" } }));
-            compare(String(labelOf("Microphone muted").color), String(Qt.color(root.look.ink.state)));
+            // The still orb's state name on the card.
+            put(root.session({ conversation: { kind: "active", purpose: "conversation" }, capture: { kind: "open", gen: 1, op: 2, mode: "hold" } }));
+            tryVerify(() => displayedTextItems(bubble).some(item => displayedText(item) === "Listening" && shown(item)), 2000, "the still orb's name shows");
+            compare(String(labelOf("Listening").color), String(Qt.color(root.look.ink.state)));
         }
 
         // On a layer whose compositor cannot report presentation, no frame
-        // can show the request: a line under the answers says it cannot be
-        // accepted, Delete takes no click and carries the same reason,
-        // Cancel still answers, and the request is never acknowledged.
+        // can show the request: Delete takes no click and gives the reason
+        // on hover and focus, nothing stands under the answers, Cancel still
+        // answers, and the request is never acknowledged.
         function test_a_request_without_presentation_cannot_be_confirmed() {
             presentedHost.presentationAvailable = false;
             put(root.held);
-            const line = labelOf(bubble.unavailableReason);
-            compare(line.role, "hint");
             const confirm = answer("Delete");
             const cancel = answer("Cancel");
-            verify(line.mapToItem(bubble, 0, 0).y >= confirm.mapToItem(bubble, 0, confirm.height).y, "the line stands under the answers");
+            compare(displayedTextItems(bubble).filter(item => displayedText(item) === bubble.unavailableReason && shown(item)).length, 0,
+                "no line stands under the answers");
             compare(confirm.disabledReason, bubble.unavailableReason);
             compare(confirm.lock.locked, true, "Delete is unavailable");
             compare(cancel.lock.locked, false, "Cancel stays available");
@@ -322,8 +321,7 @@ Item {
             tryVerify(() => service.acknowledged.some(entry => entry.item === bubble && entry.hold.id === "a"), 2000,
                 "a presented frame acknowledges the request once presentation returns");
             compare(confirm.lock.locked, false, "Delete is available again");
-            compare(displayedTextItems(bubble).filter(item => displayedText(item) === bubble.unavailableReason && shown(item)).length, 0,
-                "the line leaves with the condition");
+            compare(confirm.disabledReason, "", "the reason leaves with the condition");
         }
 
         // A held request is acknowledged on the frames of the window that

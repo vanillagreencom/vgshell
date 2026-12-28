@@ -302,7 +302,7 @@ Item {
             return [
                 { tag: "a permission question", over: { approval: { kind: "held", id: "fixture", gen: 1, digest: "fixture",
                     purpose: "action", tool: "fixture", text: "Allow fixture?", physical: true, verb: "Allow", destructive: false } } },
-                { tag: "a fault card", over: { fault: { kind: "error", reason: "brain=stream-error", category: "other" } } }
+                { tag: "a fault card", over: { fault: { kind: "error", reason: "device-lost target=null from=default microphones=0[]", category: "other" } } }
             ];
         }
         function putCard(data) {
@@ -379,16 +379,16 @@ Item {
             service.microphoneMute = { kind: "ready", muted: true };
             compare(entry().disabledReason, "");
             compare(bubble.active, true, "system mute leaves an open conversation active");
-            tryVerify(() => displayedTextItems(bubble).some(item => displayedText(item) === "Microphone muted" && bubble.drawn(item)), 2000,
-                "the mute reading shows");
-            const stateLines = displayedTextItems(bubble).filter(item => displayedText(item) === "Microphone muted" && bubble.drawn(item));
-            compare(stateLines.length, 1, "the mute reading appears once");
+            compare(bubble.orbName, "Microphone muted", "the orb's name says the microphone is muted");
+            compare(displayedTextItems(bubble).filter(item => displayedText(item) === "Microphone muted" && bubble.drawn(item)).length, 0,
+                "the orb's muted look shows it, with no card");
         }
 
         // Closing through a shortcut dismisses an open orb menu as the layer leaves.
         function test_close_while_the_menu_is_open() {
-            put(root.session({ fault: { kind: "error", reason: "device-lost", category: "other" } }));
-            const lines = displayedTextItems(bubble).filter(item => item.role !== undefined && displayedText(item) === bubble.fault.title && bubble.drawn(item));
+            put(root.session({ fault: { kind: "error", reason: "device-lost target=null from=default microphones=0[]", category: "other" } }));
+            // The fault's step, the card's one line.
+            const lines = displayedTextItems(bubble).filter(item => item instanceof LinkText && bubble.drawn(item));
             compare(lines.length, 1);
             const line = lines[0];
             mouseClick(line, line.width / 2, line.height / 2, Qt.RightButton);
@@ -417,7 +417,7 @@ Item {
                 { tag: "speaking with muted voice", regions: { playback: { kind: "playing" } }, required: false },
                 { tag: "speaking with voice", regions: { playback: { kind: "playing" }, voiceMute: { kind: "off" } }, required: false },
                 { tag: "rest", regions: {}, required: false },
-                { tag: "fault", regions: { fault: { kind: "error", reason: "brain=stream-error", category: "other" } }, required: true },
+                { tag: "fault", regions: { fault: { kind: "error", reason: "device-lost target=null from=default microphones=0[]", category: "other" } }, required: true },
                 { tag: "held", regions: { approval: { kind: "held", id: "fixture", gen: 1, digest: "fixture",
                     purpose: "action", tool: "fixture", text: "Allow fixture?", physical: true, verb: "Allow", destructive: false } }, required: true }
             ];

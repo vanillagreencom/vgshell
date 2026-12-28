@@ -111,7 +111,6 @@ Item {
             service.bubbleWanted = true;
             service.focusedOutput = "SMOKE-1";
             bubble.screen = { name: "SMOKE-1" };
-            bubble.doneShown = false;
             root.width = 600;
             root.height = 600;
             mouseMove(root, 1, 1);
@@ -173,8 +172,7 @@ Item {
                 { tag: "Skydive at work", state: tool, task: true },
                 { tag: "the answer spoken", state: speaking, values: said },
                 { tag: "the answer muted", state: Object.assign({ voiceMute: { kind: "on" } }, speaking), values: said },
-                { tag: "done", state: listening, done: true },
-                { tag: "a fault", state: { fault: { kind: "error", reason: "jarvis-test=unknown", category: "other" } } },
+                { tag: "a fault", state: { fault: { kind: "error", reason: "device-lost target=null from=default microphones=0[]", category: "other" } } },
                 { tag: "the console open", state: listening, values: heard, console: true },
                 { tag: "the console open and a question", hold: true, console: true },
                 { tag: "minimized", state: Object.assign({ orbSize: { kind: "small" } }, listening) }
@@ -190,7 +188,6 @@ Item {
                 ? { output: "SMOKE-1", x: 0, y: 0, width: root.width, height: root.height / 2 }
                 : { output: "SMOKE-1", x: 0, y: root.height / 2, width: root.width, height: root.height / 2 };
             service.sessionState = row.hold ? held("Delete old-notes.txt?\n/home/sam/Documents/old-notes.txt") : conversation(row.state);
-            bubble.doneShown = row.done === true;
             verify(renderedFrame(bubble));
             // The card's shape settles before it shows.
             tryVerify(() => bubble.card === bubble.cardLive, 2000, row.tag + ": the card settles");
@@ -264,13 +261,33 @@ Item {
             tryVerify(() => findChild(bubble, "textCard").visible, 2000, "a held request stays answerable over the console");
         }
 
-        // Reduced motion: the card and its lines show whole the moment the
-        // card's shape settles.
-        function test_reduced_motion_shows_the_card_at_once() {
+        // Reduced motion: the still orb's state is named on the card, which
+        // shows whole the moment its shape settles; idle names nothing.
+        function test_reduced_motion_names_the_state_at_once() {
             listeningConversation();
             tryVerify(() => bubble.cardShown, 2000, "the card opens");
-            compare(drawnOpacity(findChild(bubble, "statusRow")), 1, "the status line shows whole at once");
+            verify(renderedFrame(bubble));
+            const line = findChild(bubble, "statusLine");
+            compare(line.text, bubble.orbName, "the card names the still orb's state");
+            compare(drawnOpacity(findChild(bubble, "statusRow")), 1, "the line shows whole at once");
             compare(drawnOpacity(findChild(bubble, "textCard")), 1, "the plate shows whole at once");
+            service.sessionState = conversation({});
+            tryVerify(() => !bubble.cardShown, 2000, "an idle orb names nothing");
+        }
+
+        // With motion on the orb alone shows the state: no card names it, and
+        // its name stands for a pointer resting on the orb and for a screen
+        // reader.
+        function test_the_orb_alone_shows_its_state() {
+            compare(UnitTheme.override({ motion: { scale: 1 } }), "ok");
+            for (const over of [{ capture: { kind: "open", gen: 1, op: 2, mode: "hold" } }, { turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 } },
+                    { playback: { kind: "playing", gen: 0, op: 5, source: 4, interruptible: true, admission: { kind: "started" }, deadline: null } }]) {
+                service.sessionState = conversation(over);
+                wait(bubble.look.lines.settle + 100);
+                compare(bubble.cardShown, false, "no card names " + bubble.phase);
+                const hit = findChild(bubble, "orbHit");
+                verify(bubble.orbName !== "" && hit.Accessible.name === bubble.orbName, "the orb names " + bubble.phase + " for a screen reader");
+            }
         }
 
         // The keyboard path: Stop names its key, More's menu holds the bar
@@ -298,8 +315,9 @@ Item {
             tryCompare(bubble, "menuOpened", false, 1000);
             service.sessionState = held("Delete old-notes.txt?\n/home/sam/Documents/old-notes.txt");
             verify(renderedFrame(bubble));
-            const keys = findChild(bubble, "answerKeys");
-            verify(keys.visible && keys.cancelKey !== "" && keys.confirmKey !== "", "Cancel and Confirm show their keys");
+            const answers = collect(bubble.plateLayer, item => item.shortcut !== undefined && item.clicked !== undefined && item.visible, []);
+            compare(answers.length, 2, "two answers");
+            verify(answers.every(item => item.shortcut !== "" && item.hint.indexOf(item.shortcut) !== -1), "each answer names its key on hover and focus");
             compare(stop.visible, false, "Cancel answers what Stop would, so Stop steps aside");
         }
 
@@ -397,18 +415,6 @@ Item {
             }
         }
 
-        // Listening shows the status line alone on the card.
-        function test_listening_shows_its_status_line() {
-            listeningConversation();
-            tryVerify(() => bubble.cardShown, 2000, "the card opens");
-            const orb = orbOf();
-            compare(orb.phase, "listening");
-            verify(orb.visible && orb.active);
-            compare(findChild(bubble, "statusLine").text, bubble.card.status);
-            compare(bubble.card.kind, "state");
-            compare(bubble.card.body.kind, "none");
-        }
-
         // A capture shows only on an orb a pointer can use, the small orb
         // over the console included.
         function test_a_capture_shows_only_on_a_usable_orb() {
@@ -430,7 +436,7 @@ Item {
             const layer = bubble.plateLayer;
             const card = findChild(layer, "textCard");
             verify(card !== null);
-            const box = card.parent;
+            const box = findChild(layer, "overlayCard").parent;
             layer.parent = root;
             let menu = null;
             try {
@@ -438,7 +444,7 @@ Item {
                 mouseMove(root, 1, 1);
                 tryCompare(bubble, "iconsShown", false, bubble.look.icon.hold + 500, "More's hover hold has ended");
                 verify(bubble.platesShown);
-                bubble.openMenu(box, Qt.point(card.x + card.width / 2, card.y + card.height / 2));
+                bubble.openMenu(box, card.mapToItem(box, card.width / 2, card.height / 2));
                 menu = collect(box, item => item instanceof Menu, [])[0];
                 verify(menu !== undefined && menu.opened);
                 service.values = {};
@@ -471,9 +477,9 @@ Item {
             compare(JSON.stringify(root.opened), '[["vgs.jarvis","Settings/microphone"]]');
             root.forceActiveFocus();
             verify(root.activeFocus, "the test releases the link before removing its text");
-            const listening = bubble.card.status;
             service.microphoneMute = { kind: "ready", muted: true };
-            tryVerify(() => bubble.card.status !== listening && bubble.card.body.kind === "none", 2000, "system mute takes the status line");
+            tryVerify(() => bubble.card.body.kind === "none", 2000, "system mute ends the silent-source reading");
+            compare(bubble.orbName, "Microphone muted", "the orb's name says the microphone is muted");
             compare(line.visible, false, "system mute replaces the silent-source reading");
             compare(bubble.active, true, "the conversation remains open");
         }
