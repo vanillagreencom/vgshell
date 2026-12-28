@@ -291,8 +291,11 @@ Item {
         textFormat: Text.PlainText
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
+        // Past its lines the last one ends in an ellipsis: wrapped text
+        // elides only at its right, under maximumLineCount
+        // (https://doc.qt.io/qt-6/qml-qtquick-text.html#elide-prop).
         maximumLineCount: box.look.words.lines
-        elide: Text.ElideLeft
+        elide: Text.ElideRight
         visible: box.open && opacity > 0 && text !== ""
         opacity: box.content.body.kind === "heard" ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: box.look.lines.fade } }
