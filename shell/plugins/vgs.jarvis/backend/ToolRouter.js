@@ -48,9 +48,7 @@ function sentence(call, scope, grant) {
     let details = "";
     const name = file => path.basename(file) || file;
     switch (call.id) {
-    // An application's launcher file names the application; its folder
-    // adds nothing the user checks, so its card has no path line.
-    case "apps.open": text = "Open " + name(args.path) + "?" + (args.path.endsWith(".desktop") ? "" : "\n" + args.path); break;
+    case "apps.open": text = "Open " + name(args.path) + "?\n" + args.path; break;
     case "files.list": text = "List files in " + name(args.path) + "?\n" + args.path; break;
     case "files.read": text = "Read " + name(args.path) + "?\n" + args.path; break;
     case "files.search": text = "Search " + name(args.path) + "?\n" + args.path + "\nSearch for:\n" + args.query; break;
