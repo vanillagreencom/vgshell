@@ -96,8 +96,10 @@ function publishedPackage(row) {
 
 // `note` is null, or for the VGS row what stands in place of a plain count:
 // normalizeSelf states its kinds.
-function sourceRow(source, count, packages, checkedAt, error, note) {
-    return { source: source, label: sourceLabel(source), count: count, packages: packageRows(packages), checkedAt: checkedAt, error: error === undefined ? null : error, note: note === undefined ? null : note };
+function sourceRow(source, count, packages, checkedAt, error, note, unchecked) {
+    var row = { source: source, label: sourceLabel(source), count: count, packages: packageRows(packages), checkedAt: checkedAt, error: error === undefined ? null : error, note: note === undefined ? null : note };
+    if (unchecked !== undefined) row.unchecked = unchecked;
+    return row;
 }
 
 function commandError(name, probe) {
@@ -116,8 +118,7 @@ function parseProbeJson(name, probe) {
 }
 
 function normalizePackageRow(row) {
-    if (!isPlainObject(row) || typeof row.source !== "string") return null;
-    return sourceRow(row.source, row.count === null ? null : Number(row.count), row.packages, toMs(row.checkedAt), row.error);
+    return snapshotRow(row).row || null;
 }
 
 // `vgshell pkg check --json` rows, primary first. With no manager detected it
@@ -243,7 +244,9 @@ function snapshotRow(row) {
     if (!isPlainObject(row) || typeof row.source !== "string") return { error: "" };
     var count = row.count === null ? null : Number(row.count);
     if (count !== null && (!isFinite(count) || Math.floor(count) !== count || count < 0)) return { error: ".count" };
-    return { row: sourceRow(row.source, count, row.packages, toMs(row.checkedAt), row.error, row.note) };
+    if (row.unchecked !== undefined && (row.source !== "aur" || count === null || row.error !== null
+        || !Number.isSafeInteger(row.unchecked) || row.unchecked < 1)) return { error: ".unchecked" };
+    return { row: sourceRow(row.source, count, row.packages, toMs(row.checkedAt), row.error, row.note, row.unchecked) };
 }
 
 // bin/check names its pending sources, completes each once, then returns
@@ -460,6 +463,7 @@ function checkState(snapshot, checking, now, intervalMs, checkFailure, admission
     if (snapshot.error !== null && snapshot.error !== "") return { tone: "danger", text: "Failed", hint: errorText(snapshot.error) };
     var source = firstSourceError(snapshot);
     if (source !== null) return { tone: "warning", text: ((source.label || source.source) + " failed").slice(0, 200), hint: errorText(source.error) };
+    if (snapshot.sources.some(function (row) { return row.unchecked > 0; })) return { tone: "warning", text: "AUR check incomplete" };
     if (typeof now === "number" && intervalMs > 0 && now - snapshot.checkedAt >= 2 * intervalMs) return { tone: "warning", text: "Check is old", hint: checkText(CHECK_OLD[0], CHECK_OLD[1]) };
     if (pendingCount(snapshot) > 0) return { tone: "ok", text: "Updates available" };
     return { tone: "ok", text: newVersionNoted(snapshot.sources) ? "New VGS version" : "Up to date" };
@@ -480,9 +484,9 @@ function publishValues(snapshot, checking, now, intervalMs, checkFailure, aurCom
             if (checking === true && current.pending !== null) row.checking = current.pending.indexOf(row.source) >= 0;
             if (current.completed.indexOf(row.source) >= 0) row.checked = true;
         }
-        // Retry uses the committed cache; a timeout in an incomplete
+        // Retry uses the committed cache; a failure in an incomplete
         // stream cannot authorize a targeted check from that cache.
-        if (packageTimeout(row) > 0) {
+        if (packageRetryDetail(row) !== "") {
             if (current !== null && (snapshot === null || !retryableSource(snapshot.sources, row.source))) row.retryBlocked = true;
             if (retry !== undefined && hasOwn(retry.failures, row.source)) row.retryFailure = retry.failures[row.source];
         }
@@ -529,7 +533,7 @@ function publishedSources(sources, aurCommand) {
         var packages = [];
         var limit = Math.min(row.packages.length, PUBLISHED_PACKAGES_PER_SOURCE_MAX);
         for (var p = 0; p < limit; p++) packages.push(publishedPackage(row.packages[p]));
-        var made = sourceRow(row.source, row.count, packages, row.checkedAt, row.error, publishedNote(row, aurCommand));
+        var made = sourceRow(row.source, row.count, packages, row.checkedAt, row.error, publishedNote(row, aurCommand), row.unchecked);
         made.more = Math.max(0, row.packages.length - packages.length);
         out.push(made);
     }
@@ -1071,7 +1075,8 @@ function widgetTooltip(values, now, timeText) {
     var historical = lastKnown(values);
     for (var i = 0; i < sources.length; i++) {
         var row = sources[i];
-        var value = row.count !== null ? row.count : checking && row.checking === true && !row.error ? "Checking" : "check failed";
+        var value = row.count !== null && !(row.count === 0 && row.unchecked > 0) ? row.count
+            : checking && row.checking === true && !row.error ? "Checking" : "check failed";
         details.push({ label: row.label, value: value });
     }
     details.push({ secondary: checkedText(valuesOf(values).lastCheck, now, timeText, checking || historical) });
@@ -1180,22 +1185,21 @@ function checkingName(source) {
     return label;
 }
 
-// PackageManagers.js owns the per-source limit and emits timeout=SECONDS
-// on expiry. Other probes' timeout diagnostics still use the error table.
-function packageTimeout(row) {
-    if (row.source === "packages" || row.source === "plugins" || row.source === "themes" || row.source === "vgs") return 0;
+// PackageManagers.js reports failed AUR lookups alongside known updates,
+// or timeout=SECONDS when the entire package query expired.
+function packageRetryDetail(row) {
+    if (row.source === "aur" && row.unchecked > 0) return countText(row.unchecked, "package source") + " could not be checked.";
+    if (row.source === "packages" || row.source === "plugins" || row.source === "themes" || row.source === "vgs") return "";
     var timed = /^timeout=([1-9][0-9]*)$/.exec(String(row.error));
-    return timed === null ? 0 : Number(timed[1]);
-}
-
-function timeoutDetail(source, seconds) {
-    var label = sourceLabel(source);
+    if (timed === null) return "";
+    var seconds = Number(timed[1]);
+    var label = sourceLabel(row.source);
     var duration = seconds % 60 === 0 ? countText(seconds / 60, "minute") : countText(seconds, "second");
     return (label === "System" ? "System packages" : label) + " did not answer within " + duration + ".";
 }
 
 function retryableSource(sources, id) {
-    return id !== "" && sources.some(function (row) { return row.source === id && packageTimeout(row) > 0; });
+    return id !== "" && sources.some(function (row) { return row.source === id && packageRetryDetail(row) !== ""; });
 }
 
 // A row's badge, Update and detail: an error first, then the VGS
@@ -1204,11 +1208,10 @@ function rowReading(row, snapshotSetting) {
     var failed = row.count === null;
     var error = row.error === null || row.error === undefined ? "" : String(row.error);
     var count = sourceChipCount(row);
-    var timed = packageTimeout(row);
-    if (timed > 0) {
-        var timedDetail = timeoutDetail(row.source, timed);
-        if (typeof row.retryFailure === "string" && row.retryFailure !== "") timedDetail += " " + row.retryFailure;
-        return { badge: "Failed", badgeTone: "warning", updatable: false, retryable: true, detail: timedDetail };
+    var retryDetail = packageRetryDetail(row);
+    if (retryDetail !== "") {
+        if (typeof row.retryFailure === "string" && row.retryFailure !== "") retryDetail += " " + row.retryFailure;
+        return { badge: count > 0 ? badgeText(count) : "Failed", badgeTone: "warning", updatable: count > 0, retryable: true, detail: retryDetail };
     }
     if (error !== "") return { badge: failed ? "Failed" : badgeText(count), badgeTone: "warning", updatable: !failed && row.count > 0, detail: errorText(error, true) };
     if (failed) return { badge: "Failed", badgeTone: "neutral", updatable: false, detail: "" };

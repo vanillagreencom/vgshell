@@ -39,6 +39,8 @@
 //       where the manager prints no installed version); without it a
 //       `source=<id> count=<n>` or `source=<id> error=<error>` line per
 //       source, each package after it as `  <name> <old|?> -> <new>`.
+//       When paru could not check some sources, the AUR row also carries
+//       `unchecked` (text: `unchecked=<n>`), the number of failed lookups.
 //       With --stream, the Updates check receives one JSON line naming the
 //       sources, then one result per source as it ends. A source that is
 //       unused emits a null row. The text and --json forms omit unused rows.
@@ -346,7 +348,9 @@ async function checkSource(entry) {
     const checkedAt = new Date().toISOString();
     if (outcome.error !== undefined) return row(null, [], checkedAt, outcome.error);
     if (outcome.unused) return null;
-    return row(outcome.packages.length, outcome.packages, checkedAt, null);
+    const result = row(outcome.packages.length, outcome.packages, checkedAt, null);
+    if (outcome.unchecked !== undefined) result.unchecked = outcome.unchecked;
+    return result;
 }
 
 // Run manager ID's QUERY over VALUE and read its answer. A query that exits
@@ -1036,7 +1040,8 @@ main(async () => {
             }
             const lines = [];
             for (const r of rows) {
-                lines.push("source=" + r.source + (r.error === null ? " count=" + r.count : " error=" + r.error));
+                const partial = r.unchecked === undefined ? "" : " unchecked=" + r.unchecked;
+                lines.push("source=" + r.source + (r.error === null ? " count=" + r.count : " error=" + r.error) + partial);
                 for (const p of r.packages) lines.push("  " + p.name + " " + (p.old === null ? "?" : p.old) + " -> " + p.new);
             }
             if (lines.length > 0) process.stdout.write(lines.join("\n") + "\n");

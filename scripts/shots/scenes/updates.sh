@@ -34,7 +34,7 @@ updates_last_run() { ipc vgs.updates invoke status '' | py_reply 'import json,sy
 updates_tabs() { ipc smoke itemValues "$settings_kind" vgs.settings TabPages model | py_reply 'import json,sys; v=json.load(sys.stdin); print(json.dumps(v[0]["model"]) if len(v) == 1 else "tabs=%d" % len(v))'; }
 
 scene_updates() { # MODE
-  local command commands at
+  local command commands at fixture box
   updates_requirement_standins=()
   commands="$(python3 -c 'import json,sys; print("\n".join(r["command"] for r in json.load(open(sys.argv[1]))["requirements"] if "command" in r))' "$repo/shell/plugins/vgs.updates/manifest.json")" ||
     fail "the Updates requirements are unreadable"
@@ -70,6 +70,22 @@ scene_updates() { # MODE
   expect_poll "the Updates window maps after a stopped run" open updates_window
   park_pointer
   take "updates-$1-window"
+  fixture="$(python3 - "$home/.local/state/vgshell/updates/status.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as source:
+    snapshot = json.load(source)
+aur = next(row for row in snapshot["sources"] if row["source"] == "aur")
+aur["unchecked"] = 2
+print(json.dumps({"args": [json.dumps(snapshot)]}))
+PY
+)" || fail "the partial AUR fixture is unreadable"
+  expect "Updates reads the partial AUR check" true ipc smoke invokeInstanceArgs service vgs.updates acceptCache "$fixture"
+  expect_poll "Updates keeps the known updates" 6 updates_pending
+  click_in window:Updates window vgs.updates NavigationRow AUR || fail "the AUR row did not open"
+  expect_poll "the AUR row lists the known update" True updates_aur_visible
+  take "updates-$1-aur"
+  box="$(surface_box window:Updates)" || fail "the Updates window box is unreadable"
+  record_item "updates-$1-aur" "$box"
   expect "the Updates window hides" ok ipc shell hide window vgs.updates
   expect_poll "the Updates window is gone" closed updates_window
   rm -f -- "${home:?}/.local/state/vgshell/updates/outcome.json"
@@ -80,4 +96,10 @@ scene_updates() { # MODE
     rm -f -- "${shim:?}/$command"
   done
   tree_rescan "the Updates requirement stand-ins are removed"
+}
+
+updates_aur_visible() {
+  ipc smoke descendantGeometry window vgs.updates | py_reply 'import json,sys
+print(any(row.get("role") == "itemCode" and row.get("text", "").startswith("vsys-bin ")
+          and row["visible"] and row["displayedOwner"] for row in json.load(sys.stdin)))'
 }

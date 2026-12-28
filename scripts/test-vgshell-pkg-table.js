@@ -372,6 +372,9 @@ const CHECK_ROWS = [
 // Outcome rows: name, manager, binary, exit status, stdout, and the
 // packages as [name, old, new] or the check's error, then stderr (a string,
 // or { fixture } as in the parser rows).
+// paru v2.2.1 src/devel.rs ls_remote, src/lib.rs print_error,
+// src/upgrade.rs skipped devel checks and src/query.rs print_upgrade.
+const develTimeout = "error: timed out looking for devel update: https://example.org/tool.git\n";
 const OUTCOME_ROWS = [
     ["checkupdates 2 is none", "pacman", "pacman", 2, "", []],
     ["checkupdates 1 is a failure", "pacman", "pacman", 1, "", "exit=1"],
@@ -381,7 +384,12 @@ const OUTCOME_ROWS = [
     ["paru 1 with a failed request is an error", "aur", "paru", 1, "", "exit=1 stderr=error: error sending request for url (https://aur.invalid/rpc): error trying to connect: dns error: failed to lookup address information: Name or service not known: error trying to connect: dns error: failed to lookup address information: Name or service not known: dns error: failed to lookup address information: Name or service not known: failed to lookup address information: Name or service not known", fixture("paru-qua-failed.err")],
     ["yay 1 with a failed request is an error", "aur", "yay", 1, "", "exit=1 stderr=Get https://aur.archlinux.org/rpc: network is unreachable", "Get https://aur.archlinux.org/rpc: network is unreachable\n"],
     ["an unlisted failure retains its diagnostic", "aur", "paru", 2, "", "exit=2 stderr=error: failed to initialize alpm library", "error: failed to initialize alpm library\n"],
-    ["a successful probe can print warnings", "aur", "paru", 0, "tool 1 -> 2\n", [["tool", "1", "2"]], "warning: tool is orphaned\n"],
+    ["paru keeps updates alongside timed-out lookups", "aur", "paru", 0, "tool 1 -> 2\n", [["tool", "1", "2"]], develTimeout + develTimeout, 2],
+    ["paru exits 1 with an unchecked source", "aur", "paru", 1, "", [], develTimeout, 1],
+    ["paru keeps another failure on exit 1", "aur", "paru", 1, "", "exit=1 stderr=error: failed to initialize alpm library", develTimeout + "error: failed to initialize alpm library\n"],
+    ["paru ignores a warning and an ignored upgrade", "aur", "paru", 0, "tool 1 -> 2\nother 1 -> 2 [ignored]\n", [["tool", "1", "2"]], "warning: other: skipping devel update check (ignored)\n"],
+    ["a warning quoting a timeout is not an error", "aur", "paru", 0, "tool 1 -> 2\n", [["tool", "1", "2"]], "warning: " + develTimeout],
+    ["yay does not use paru's diagnostics", "aur", "yay", 0, "tool 1 -> 2\n", [["tool", "1", "2"]], develTimeout],
     ["dnf 100 reads the rows", "dnf", "dnf", 100, "\nbash.x86_64 5.2-1.fc40 updates\n", [["bash", null, "5.2-1.fc40"]]],
     ["dnf 0 is none", "dnf", "dnf", 0, "", []],
     ["dnf 1 is a failure", "dnf", "dnf", 1, "", "exit=1"],
@@ -762,11 +770,11 @@ function verifyReleaseSource(tmp, edit = null) {
 
 function verifyOutcomes(t) {
     const failures = [];
-    for (const [name, manager, binary, status, stdout, want, stderr = ""] of OUTCOME_ROWS) {
+    for (const [name, manager, binary, status, stdout, want, stderr = "", unchecked] of OUTCOME_ROWS) {
         const found = t.checkFor(manager, binary);
         const r = found.check === undefined ? { error: "no query" } : t.checkOutcome(found.check, status, stdout, fixtureText(stderr));
         const got = r.error === undefined ? triples(r.packages) : r.error;
-        if (!same(got, want)) failures.push("outcome: " + name + ": got " + JSON.stringify(got));
+        if (!same(got, want) || r.unchecked !== unchecked) failures.push("outcome: " + name + ": got " + JSON.stringify(r));
     }
     return failures;
 }
@@ -820,6 +828,7 @@ const CONTROLS = [
     ["table", "a query's answer ignores its pattern", TABLE, "return m === null ? null : m[1];", "return stdout.split(\"\\n\")[0];"],
     ["table", "mise roots never hold a command", TABLE, "if (pathHolds(root, realPath)) return names[i];", "if (false) return names[i];"],
     ["outcomes", "a failed probe discards its diagnostic", TABLE, 'var diagnostic = stderr.trim();', 'var diagnostic = "";'],
+    ["outcomes", "paru drops timed-out lookups", TABLE, 'if (check.argv[0] === "paru") {', 'if (false) {'],
     ["outcomes", "an unlisted exit status is read as output", TABLE, "meaning === undefined || ", ""],
     ["table", "a query runs for a binary it does not name", TABLE, "if (c.binary !== null && c.binary !== binary) continue;", ""],
     ["table", "paru's ignored package is counted", TABLE, "if (f[4] === \"[ignored]\") continue;", "if (f[4] === \"[ignored]\") { packages.push({ name: f[0], old: f[1], new: f[3] }); continue; }"],

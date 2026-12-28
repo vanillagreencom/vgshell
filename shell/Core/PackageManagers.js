@@ -930,20 +930,31 @@ function checkFor(id, binary) {
     return { skipped: "no-check" };
 }
 
-// What CHECK's run printed means: `{ packages }`, `{ unused: true }` for a
+// What CHECK's run printed means: `{ packages, unchecked? }`, `{ unused: true }` for a
 // source the system uses for no package, or `{ error }`. STATUS is
 // the exit status; STDOUT and STDERR are the query's two output streams.
 // A nonzero status with diagnostics cannot mean a successful empty query.
 function checkOutcome(check, status, stdout, stderr) {
     var meaning = check.exits[String(status)];
     var diagnostic = stderr.trim();
+    var unchecked = 0;
+    // paru v2.2.1 src/devel.rs ls_remote and src/lib.rs print_error:
+    // -Qua reports each timed-out lookup on stderr with only its URL.
+    // Count lookups, never store URLs. Drop this reading when paru reports
+    // incomplete results directly (VGS-2934).
+    if (check.argv[0] === "paru") {
+        diagnostic = diagnostic.split("\n").filter(function (line) {
+            if (!/^error: timed out looking for devel update: [a-zA-Z][a-zA-Z0-9+.\-]*:\/\/.+/.test(line)) return true;
+            unchecked++;
+            return false;
+        }).join("\n").trim();
+    }
     if (meaning === undefined || (status !== 0 && diagnostic !== ""))
         return { error: "exit=" + status + (diagnostic === "" ? "" : " stderr=" + diagnostic) };
-    if (meaning === "none") return { packages: [] };
     if (meaning === "unused") return { unused: true };
-    var parsed = PARSERS[check.parser](stdout);
+    var parsed = meaning === "none" ? { ok: true, packages: [] } : PARSERS[check.parser](stdout);
     if (!parsed.ok) return { error: parsed.error };
-    return { packages: parsed.packages };
+    return unchecked > 0 ? { packages: parsed.packages, unchecked: unchecked } : { packages: parsed.packages };
 }
 
 var QUERIES = ["owner", "installed", "removable"];

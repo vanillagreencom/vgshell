@@ -366,6 +366,20 @@ function verifyStream(logic) {
     assert.equal(logic.retryableSource(values.sources, "aur"), false);
   }
 
+  for (const [row, unchecked, badge, updatable] of [[group, 2, "1", true], [source("aur", 0, ""), 1, "Failed", false]]) {
+    const snapshot = { checkedAt: now, sources: [{ ...row, unchecked }], error: null };
+    const parsed = logic.parseSnapshotText(JSON.stringify(snapshot));
+    const values = logic.publishValues(parsed.snapshot, false, now, 0, "", "", "online");
+    assert.equal(values.checkState.tone, "warning");
+    assert.equal(logic.retryableSource(values.sources, "aur"), true);
+    const [view] = logic.windowRows(values);
+    same([view.badge, view.updatable, view.retryable, view.lines.length], [badge, updatable, true, row.count]);
+    assert.match(view.detail, new RegExp("^" + unchecked + " [^\\n]+$"));
+    assert.equal(logic.widgetTooltip(values, now, Timestamp.text).details[0].value, row.count || "check failed");
+    const clean = logic.publishValues({ ...snapshot, sources: [row] }, false, now, 0, "", "", "online");
+    assert.equal(logic.windowRows(clean)[0].detail, "");
+    assert.equal(logic.retryableSource(clean.sources, "aur"), false);
+  }
   const past = { checkedAt: now - 2, sources: [source("pacman", null, "", "timeout=120"), group], cached: true, error: null };
   const target = "pacman";
   const retry = frame(null, { kind: "start", sources: [target] }, target, past.sources);
@@ -856,7 +870,7 @@ const controls = [
   ["a warning count takes the normal fill", "return tone === \"warning\" ? \"warning\" : \"normal\";", "return \"normal\";"],
   ["the badge is capped", "return count > BADGE_COUNT_MAX ? BADGE_COUNT_MAX + \"+\" : String(count);", "return String(count);"],
   ["the checked line reads the shared wording at now", "return \"Checked \" + timeText(lastCheck, now);", "return \"Checked \" + timeText(lastCheck, lastCheck);"],
-  ["a source with no count reads failed in the tooltip", 'var value = row.count !== null ? row.count : checking && row.checking === true && !row.error ? "Checking" : "check failed";', "var value = row.count;"],
+  ["a source with no count reads failed in the tooltip", 'var value = row.count !== null && !(row.count === 0 && row.unchecked > 0) ? row.count', 'var value = true ? row.count'],
   ["a failed source keeps its badge", "badge: failed ? \"Failed\" : badgeText(count),", "badge: badgeText(count),"],
   ["only a source with updates offers Update", 'return Object.assign(badge, { updatable: updatable, detail: updatable ? detail : "" });', 'return Object.assign(badge, { updatable: true, detail: updatable ? detail : "" });'],
   ["the VGS row discloses its automatic snapshot", 'vgs && rebuild && input.snapshotSetting === "auto"', 'vgs && rebuild && input.snapshotSetting === "off"'],
@@ -879,7 +893,7 @@ const controls = [
   ["the status's error decides the VGS row", "if (row.error !== null && row.error !== undefined) return sourceRow(\"vgs\", null, [], checkedAt, row.error);", ""],
   ["a reason makes the VGS note", "if (behind && row.reason !== null) note = { kind: \"reason\", reason: row.reason };", "if (false) note = null;"],
   ["helper setup keeps its own action through the snapshot", 'if (behind && row.step === "install-helper") note = { kind: "installHelper" };', 'if (false) note = null;'],
-  ["the snapshot keeps the note", "count, row.packages, toMs(row.checkedAt), row.error, row.note)", "count, row.packages, toMs(row.checkedAt), row.error, null)"],
+  ["the snapshot keeps the note", "count, row.packages, toMs(row.checkedAt), row.error, row.note, row.unchecked)", "count, row.packages, toMs(row.checkedAt), row.error, null, row.unchecked)"],
   ["the published row keeps the note", "var note = clone(row.note);", "var note = null;"],
   ["a reason offers no Update", "updatable: false, detail: SELF_REASON_TEXT[note.reason]", "updatable: true, detail: SELF_REASON_TEXT[note.reason]"],
   ["a compare of a commit GitHub lost names it", "[/\\bcompare=http status=404\\b/, ", "[/$^/, "],

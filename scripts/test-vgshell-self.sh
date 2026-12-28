@@ -334,6 +334,10 @@ while IFS='|' read -r helper pending aur expected reason error; do
     none) printf 'exit 1\n' >>"$stubs/$helper" ;;
     failed) printf 'exit 9\n' >>"$stubs/$helper" ;;
     malformed) printf 'echo malformed\n' >>"$stubs/$helper" ;;
+    partial)
+      printf 'echo "error: timed out looking for devel update: https://example.org/a.git" >&2\n' >>"$stubs/$helper"
+      printf 'echo "vgshell-git %s-1 -> latest-commit"\n' "$built" >>"$stubs/$helper"
+      ;;
     multiline) printf 'printf "error: timed out looking for devel update: https://example.org/a.git\\nerror: timed out looking for devel update: https://example.org/b.git\\n" >&2\nexit 1\n' >>"$stubs/$helper" ;;
     *) printf 'echo "%s %s-1 -> latest-commit"\n' "$pending" "$built" >>"$stubs/$helper" ;;
   esac
@@ -361,7 +365,8 @@ paru|none||rebuild|null|null
 yay|vgshell-git||rebuild|null|null
 paru|failed||null|null|aur-check=exit=9
 paru|malformed||null|null|aur-check=unparseable line=1
-paru|multiline||null|null|aur-check=exit=1 stderr=error: timed out looking for devel update: https://example.org/a.git\u000aerror: timed out looking for devel update: https://example.org/b.git
+paru|multiline||null|null|aur-check=unchecked=2
+paru|partial||aur-upgrade|null|null
 ROWS
 rm -f -- "${stubs:?}/paru"
 rm -f -- "${stubs:?}/yay"

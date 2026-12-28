@@ -619,7 +619,13 @@ function aurDevelUpdate(pkg, aurResult) {
     if (row.error !== null || !Array.isArray(row.packages) || row.count !== row.packages.length
         || !row.packages.every(entry => entry !== null && typeof entry.name === "string" && typeof entry.new === "string"))
         refuse("aur-check=unreadable");
-    return row.packages.some(entry => entry.name === pkg && entry.new === "latest-commit");
+    if (row.packages.some(entry => entry.name === pkg && entry.new === "latest-commit")) return true;
+    // An incomplete AUR list cannot establish that a separate rebuild is needed.
+    if (row.unchecked !== undefined) {
+        if (!Number.isSafeInteger(row.unchecked) || row.unchecked < 1) refuse("aur-check=unreadable");
+        refuse("aur-check=unchecked=" + row.unchecked);
+    }
+    return false;
 }
 
 // What an Update runs for an install that is behind: `self` is `vgshell

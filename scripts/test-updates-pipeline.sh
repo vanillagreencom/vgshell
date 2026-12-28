@@ -2005,6 +2005,8 @@ row_vgs_devel() {
       # paru v2.2.0 devel.rs::ls_remote emits one timeout per repository.
       printf 'error: timed out looking for devel update: https://example.org/a.git\n' >"$fix/devel-error"
       if [[ $pending == multiline ]]; then printf 'error: timed out looking for devel update: https://example.org/b.git\n' >>"$fix/devel-error"; fi
+    elif [[ $pending == rpc ]]; then
+      printf 'error: request failed\nconnection refused\n' >"$fix/devel-error"
     fi
     "${base_env[@]}" PATH="$stubs:$tools" CALLS="$calls" FIX="$fix" "$node_bin" "$tree/bin/vgshell-pkg" check --json --source aur >"$fix/check-aur.json"
     error=-
@@ -2030,10 +2032,11 @@ if (expected === "unknown") {
     assert.equal(status.behind, null);
     assert.equal(status.step, null);
     assert.equal(status.latest, null);
-    if (fs.existsSync(fix + "/devel-error")) {
-        const cause = fs.readFileSync(fix + "/devel-error", "utf8").trim()
-            .replaceAll("\n", "\\u000a");
-        assert.equal(status.error, "aur-check=exit=1 stderr=" + cause);
+    if (snapshot.sources[0].error !== null) {
+        assert.equal(status.error, "aur-check=exit=1 stderr=error: request failed\\u000aconnection refused");
+    } else if (fs.existsSync(fix + "/devel-error")) {
+        const unchecked = fs.readFileSync(fix + "/devel-error", "utf8").trim().split("\n").length;
+        assert.equal(status.error, "aur-check=unchecked=" + unchecked);
     } else {
         assert.equal(status.error, "compare=failed");
         assert.equal(snapshot.sources.find(row => row.source === "aur").packages.some(pkg => pkg.name === "vgshell-git"), true);
@@ -2114,6 +2117,7 @@ tracked|paru -Sua|aur|1
 tracked|yay -Sua|rebuild|2
 single||unknown|0
 multiline||unknown|0
+rpc||unknown|0
 tracked||current|0|false
 tracked|paru -Sua|current|0|false
 tracked|paru -Sua --devel|current|0|false

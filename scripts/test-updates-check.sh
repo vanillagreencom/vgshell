@@ -117,6 +117,9 @@ cat >"$root/bin/paru" <<'PARU'
 set -euo pipefail
 [[ $# -eq 1 && $1 == -Qua ]]
 printf 'query\n' >>"$TEST_ROOT/paru.log"
+if [[ ${PARU_DEVEL_TIMEOUT:-no} == yes ]]; then
+  printf 'error: timed out looking for devel update: https://example.org/tool.git\n' >&2
+fi
 printf 'vgshell-git 0.1.0.r2.gaaaaaaa -> latest-commit\n'
 exec mark-ended aur
 PARU
@@ -175,7 +178,7 @@ argv = [check, "--vgshell", command]
 status_path = root / "state/vgshell/updates/status.json"
 prior = status_path.read_bytes()
 gate = os.open(root / "release", os.O_RDWR)
-with subprocess.Popen(argv, stdout=subprocess.PIPE) as check_run:
+with subprocess.Popen(argv, stdout=subprocess.PIPE, env=os.environ | {"PARU_DEVEL_TIMEOUT": "yes"}) as check_run:
     pending = b""
     events = []
     seen = {}
@@ -200,6 +203,7 @@ with subprocess.Popen(argv, stdout=subprocess.PIPE) as check_run:
                 else:
                     assert event["kind"] == "start" and len(events) == 1
         assert seen["aur"]["packages"][0]["name"] == "vgshell-git", seen
+        assert seen["aur"]["unchecked"] == 1 and seen["aur"]["count"] == 1, seen
         assert seen["vgs"]["note"] == {"kind": "aurUpgrade"}, seen
         assert (root / "paru.log").read_text().splitlines() == ["query"]
         for source in ("aur", "plugins", "themes"):
@@ -243,11 +247,18 @@ assert done == {"kind": "snapshot", "snapshot": after}, done
 assert after["checkedAt"] == before["checkedAt"]
 assert after["sources"] == [result["row"] if row["source"] == "pacman" else row for row in before["sources"]]
 
+# The retry replaces just the partial AUR result and clears the failed lookup.
+retried = subprocess.run(argv + ["--source", "aur"], capture_output=True, timeout=10, check=True)
+start, result, done = map(json.loads, retried.stdout.splitlines())
+assert result["source"] == "aur" and result["row"]["count"] == 1 and "unchecked" not in result["row"], result
+expected = {**after, "sources": [result["row"] if row["source"] == "aur" else row for row in after["sources"]]}
+assert json.loads(status_path.read_bytes()) == expected == done["snapshot"]
+
 # The cached VGS reading answered for an earlier candidate. A retry must
 # classify the current package candidate without refreshing that VGS row.
-cached = {**after, "sources": [
+cached = {**expected, "sources": [
     {**row, "count": None, "packages": [], "error": "timeout=120"} if row["source"] == "aur" else row
-    for row in after["sources"]
+    for row in expected["sources"]
 ]}
 status_path.write_text(json.dumps(cached))
 log.write_text("")
