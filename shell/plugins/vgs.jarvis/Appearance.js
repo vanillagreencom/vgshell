@@ -270,13 +270,6 @@ var TOKENS = {
         linger: number(3000, 0, 10000),
         done: number(3000, 0, 10000)
     },
-    // A held request's time left: a bar `bar` high at the card's edge
-    // nearest the orb, its remaining part in `fill` over `track`.
-    hold: {
-        bar: length(3),
-        track: color("alpha(#ffffff, 0.18)"),
-        fill: color("{palette.accent}")
-    },
     // Skydive's mark after its task's name: `lead` from the name, so the
     // two read apart, then an icon `icon` wide, `gap` from its word.
     mark: {
@@ -387,8 +380,9 @@ var TOKENS = {
             base: color("#000000"),
             border: color("#34343a"),
             radius: length(26),
-            paddingX: length(18),
-            paddingY: length(14)
+            // One padding on every side of every box (VGS-2949).
+            paddingX: length(16),
+            paddingY: length(16)
         },
         // The capsule of the card's fill behind Stop and More, which stands
         // beside the orb, top to bottom: one padding on every side, so Stop
@@ -440,9 +434,6 @@ var LIGHT = {
             pressedFill: "alpha(#000000, 0.05)",
             ink: "#000000"
         }
-    },
-    hold: {
-        track: "alpha(#141518, 0.16)"
     },
     always: {
         border: "alpha(#141518, 0.55)",

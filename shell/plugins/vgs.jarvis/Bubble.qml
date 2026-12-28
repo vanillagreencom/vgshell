@@ -359,35 +359,35 @@ Item {
         function onFeedbackPresented(serial) { root.approvalShown(serial); }
         function onFeedbackDiscarded(serial) { root.approvalDiscarded(serial); }
     }
-    // The share of the held request's time still left, 1 to 0, which the
-    // card's thin bar draws. The daemon's deadline is on its own monotonic
-    // clock (jarvisd.js, performance.now), which this process cannot read,
-    // so the bar runs Session's APPROVAL_TIMEOUT_MS from the request's
-    // first arrival here; the state message's transit is all it lags by.
-    // One animation per request, a wall-clock time the motion scale leaves;
-    // at motion scale zero the bar stands still at the share left when the
-    // request arrived.
-    property real holdShare: 1
+    // The held request's seconds left, shown only in its last ten: the
+    // daemon's deadline is on its own monotonic clock (jarvisd.js,
+    // performance.now), which this process cannot read, so the count runs
+    // Session's APPROVAL_TIMEOUT_MS from the request's first arrival here;
+    // the state message's transit is all it lags by. A second's tick runs
+    // only while a request holds.
+    property real holdArrived: 0
     property var holdTimed: null
+    property int holdLeft: 0
+    readonly property int holdWarning: 10
     function timeHold() {
         if (hold === null) {
-            holdTime.stop();
             holdTimed = null;
-            holdShare = 1;
+            holdLeft = 0;
             return;
         }
         if (hold.id === holdTimed) return;
         holdTimed = hold.id;
-        holdShare = 1;
-        if (look.motion.scale > 0) holdTime.restart();
+        holdArrived = Date.now();
+        countHold();
     }
-    NumberAnimation {
-        id: holdTime
-        target: root
-        property: "holdShare"
-        from: 1
-        to: 0
-        duration: Session.APPROVAL_TIMEOUT_MS
+    function countHold() {
+        holdLeft = Math.max(0, Math.ceil((Session.APPROVAL_TIMEOUT_MS - (Date.now() - holdArrived)) / 1000));
+    }
+    Timer {
+        interval: 1000
+        repeat: true
+        running: root.hold !== null
+        onTriggered: root.countHold()
     }
 
     readonly property var microphoneMute: service === null ? null : View.microphoneMuted(service.microphoneMute)
@@ -699,6 +699,13 @@ Item {
     component Answer: Button {
         required property var look
         property bool quiet: false
+        // The answer's key and any note, on hover and keyboard focus: the
+        // shared button draws no key inside it. A locked answer shows its
+        // reason instead (Button's disabledReason).
+        property string shortcut: ""
+        property string note: ""
+        readonly property string hint: [note, shortcut === "" ? "" : "Shortcut: " + shortcut].filter(part => part !== "").join(" ")
+        Tooltip { text: parent.disabledReason === "" ? parent.hint : "" }
         readonly property var form: quiet ? look.answer.quiet : variant === "danger" ? look.answer.danger : look.answer.tinted
         size: "sm"
         controlHeight: look.answer.height
@@ -924,7 +931,7 @@ Item {
                 // The full width while a body shows, else the status line's
                 // own; it moves only with the card's state, over the look's
                 // `lines.fade`, and never with a word.
-                width: (root.hold !== null || root.card.body.kind !== "none" ? overlay.promptWidth
+                width: (root.hold !== null ? approvalText.width : root.card.body.kind !== "none" ? overlay.promptWidth
                     : Math.min(overlay.promptWidth, statusRow.implicitWidth)) + 2 * overlay.card.paddingX
                 Behavior on width {
                     enabled: root.cardShown && root.hold === null
@@ -939,29 +946,19 @@ Item {
                     root.card.body.kind === "question" ? approvalText.text : root.card.body.text].filter(part => part !== "").join(". ")
             }
 
-            // The held request's time left: a thin bar at the card's edge
-            // nearest the orb, inside its padding, so the card does not grow.
-            Item {
+            // The held request's last ten seconds: a small count in the
+            // card's top corner, inside its padding, so nothing moves.
+            Label {
                 id: timeLeft
                 objectName: "timeLeft"
-                visible: root.hold !== null && textCard.visible
-                x: textCard.x + overlay.card.radius
-                width: Math.max(0, textCard.width - 2 * overlay.card.radius)
-                height: root.look.hold.bar
-                y: root.atTop ? textCard.y + Math.round((textCard.padY - height) / 2)
-                    : textCard.y + textCard.height - Math.round((textCard.padY + height) / 2)
-                Rectangle {
-                    width: parent.width
-                    height: parent.height
-                    radius: root.look.plate.full
-                    color: root.look.hold.track
-                }
-                Rectangle {
-                    width: parent.width * root.holdShare
-                    height: parent.height
-                    radius: root.look.plate.full
-                    color: root.look.hold.fill
-                }
+                visible: root.hold !== null && textCard.visible && root.holdLeft > 0 && root.holdLeft <= root.holdWarning
+                x: textCard.x + textCard.width - textCard.padY / 2 - width
+                y: textCard.y + (textCard.padY - height) / 2
+                role: "hint"
+                color: root.look.ink.path
+                text: root.holdLeft + " s"
+                textFormat: Text.PlainText
+                Accessible.name: root.holdLeft + " seconds left to answer"
             }
 
             // The status line, centred, in the card's one ink at the value
@@ -1157,23 +1154,33 @@ Item {
                 readonly property bool pathShown: fullPath.text !== ""
                 readonly property bool payloadShown: payload.text !== ""
                 readonly property bool alwaysShown: root.hold !== null && root.hold.grantable === true
-                readonly property bool noteShown: root.approvalUnavailable || root.hold !== null && root.hold.pressNeeded === true
-                readonly property bool keysShown: answerKeys.cancelKey !== "" || answerKeys.confirmKey !== ""
+                // What the yes covers where the question and its line do not
+                // say it, as a release's recipients: the key's line (D139).
+                readonly property string scope: root.hold === null || prompt === null || prompt.filePrompt || questionMore.visible
+                    || typeof root.hold.label !== "string" || root.hold.label === ""
+                    || prompt.question.indexOf(root.hold.label) !== -1 ? "" : root.hold.label
                 // A screen task's whole text, which More opens under the
                 // question; the question alone is the consent text, so the
                 // details neither count toward nor gate the acknowledgement.
                 readonly property string details: root.hold === null || typeof root.hold.details !== "string" ? "" : root.hold.details
                 property var detailsOpenFor: null
                 readonly property bool detailsOpen: details !== "" && root.hold !== null && detailsOpenFor === root.hold.id
-                readonly property var leading: [question, questionMore.visible ? questionMore : null, details !== "" ? detailsToggle : null, detailsOpen ? detailsText : null,
-                    pathShown ? fullPath : null]
-                readonly property var trailing: [alwaysShown ? alwaysRow : null, answerButtons, keysShown ? answerKeys : null,
-                    noteShown ? unavailableLine : null]
+                readonly property var leading: [question, questionMore.visible ? questionMore : null, pathShown ? fullPath : null,
+                    scope !== "" ? scopeLine : null, details !== "" ? detailsToggle : null, detailsOpen ? detailsText : null]
+                readonly property var trailing: [alwaysShown ? alwaysRow : null, answerButtons]
+                // The column's own width: its widest line, at least both
+                // answers side by side, at most the look's prompt width.
+                readonly property real natural: Math.min(overlay.promptWidth, Math.max(
+                    2 * Math.max(cancel.implicitWidth, confirm.implicitWidth) + answerButtons.spacing,
+                    question.implicitWidth, questionMore.visible ? questionMore.implicitWidth : 0,
+                    pathShown ? fullPath.implicitWidth : 0, scope !== "" ? scopeLine.implicitWidth : 0,
+                    payloadShown ? payload.implicitWidth + payloadArea.rightInset * 2 : 0,
+                    detailsOpen ? detailsText.implicitWidth : 0, alwaysShown ? alwaysContent.implicitWidth : 0))
                 readonly property real measuredHeight: Math.max(0, root.columnExtent(leading.concat(
                     [payloadShown ? payloadArea : null], trailing), spacing) - spacing)
                 x: overlay.centre - width / 2
                 y: textCard.bodyTop
-                width: overlay.promptWidth
+                width: Math.ceil(natural)
                 visible: root.hold !== null
                 spacing: root.look.layout.gap
                 readonly property var prompt: View.approvalPrompt(root.hold)
@@ -1182,8 +1189,9 @@ Item {
                 readonly property string text: height < measuredHeight ? "" : question.text
                     + (questionMore.visible ? "\n" + questionMore.text : "") + (prompt !== null && prompt.filePrompt ? "\n" + (fullPath.visible ? fullPath.text : "")
                     + (prompt.detail ? "\n" + (payload.visible ? payload.text : "") : "") : "")
-                // The question's first line leads; its further lines, as a
-                // screen task's sentence, read one weight lighter.
+                // The question's first line is the card's title; at most one
+                // muted line follows: its further lines, as a screen task's
+                // sentence, a file's path, or what the yes covers.
                 Label {
                     id: question
                     width: parent.width
@@ -1198,7 +1206,7 @@ Item {
                     id: questionMore
                     width: parent.width
                     visible: approvalText.prompt !== null && approvalText.prompt.question.indexOf("\n") !== -1
-                    role: "body"
+                    role: "hint"
                     color: root.look.ink.question
                     text: approvalText.prompt === null ? "" : approvalText.prompt.question.split("\n").slice(1).join("\n")
                     textFormat: Text.PlainText
@@ -1243,6 +1251,18 @@ Item {
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
                 }
+                Label {
+                    id: scopeLine
+                    objectName: "requestScope"
+                    width: parent.width
+                    visible: approvalText.scope !== ""
+                    role: "hint"
+                    color: root.look.ink.path
+                    text: approvalText.scope
+                    textFormat: Text.PlainText
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                }
                 // The payload, whole while it fits the room the layer leaves it
                 // on the orb's free side, beside the column's other lines and
                 // the answers, so a keyboard user, whom this passive layer gives
@@ -1281,20 +1301,16 @@ Item {
                         wrapMode: Text.Wrap
                     }
                 }
-                // Always allow, with what it covers: checked with a Yes, the
-                // daemon saves the request's key, and that kind of request asks
-                // no more in any turn: a physical step, a tainted turn's
-                // request, an external one and a release alike (D139). A file's
-                // question and path above already say what it covers, so its
-                // box says Always allow alone; any other names the key's line.
-                // A hold without a savable key shows no box.
+                // Always allow: checked with a Yes, the daemon saves the
+                // request's key, and that kind of request asks no more in any
+                // turn: a physical step, a tainted turn's request, an external
+                // one and a release alike (D139). The title and its line above
+                // say what it covers (approvalText.scope), so the box says
+                // Always allow alone. A hold without a savable key shows no box.
                 Item {
                     id: alwaysRow
                     objectName: "alwaysAllow"
                     readonly property bool checked: root.hold !== null && root.hold.always === true
-                    readonly property bool forwarding: root.hold !== null && root.hold.tool === "fleet.forward"
-                    readonly property bool named: approvalText.prompt !== null && !approvalText.prompt.filePrompt
-                        && root.hold.label !== undefined && root.hold.label !== ""
                     width: parent.width
                     height: alwaysContent.height
                     visible: approvalText.alwaysShown
@@ -1323,11 +1339,9 @@ Item {
                             width: Math.min(implicitWidth, alwaysRow.width - root.look.always.box - alwaysContent.spacing)
                             role: "hint"
                             color: root.look.always.ink
-                            text: alwaysRow.named ? "Always allow: " + root.hold.label : "Always allow"
+                            text: "Always allow"
                             textFormat: Text.PlainText
-                            // Text.Wrap can break a long destination at the label's width.
-                            wrapMode: alwaysRow.forwarding ? Text.Wrap : Text.NoWrap
-                            elide: alwaysRow.forwarding ? Text.ElideNone : Text.ElideRight
+                            elide: Text.ElideRight
                         }
                     }
                     PointerCursor {}
@@ -1346,6 +1360,7 @@ Item {
                     Answer {
                         id: cancel
                         look: root.look
+                        shortcut: root.spelledKeys.deny || root.spelledKeys.stop || ""
                         variant: "ghost"
                         quiet: true
                         width: (answerButtons.width - answerButtons.spacing) / 2
@@ -1355,6 +1370,8 @@ Item {
                     Answer {
                         id: confirm
                         look: root.look
+                        shortcut: root.spelledKeys.confirm || ""
+                        note: root.hold !== null && root.hold.pressNeeded === true ? "Use the button or shortcut to approve." : ""
                         variant: root.hold !== null && root.hold.destructive ? "danger" : "secondary"
                         iconName: variant === "danger" ? "circle-alert" : ""
                         width: (answerButtons.width - answerButtons.spacing) / 2
@@ -1362,46 +1379,6 @@ Item {
                         disabledReason: root.approvalUnavailable ? root.unavailableReason : ""
                         onClicked: if (root.service !== null) root.service.confirmApproval(root.displayedHold, "button")
                     }
-                }
-                // Each answer's key under its button: Deny's, or Stop's, which
-                // also cancels a held request, and Confirm's.
-                Row {
-                    id: answerKeys
-                    objectName: "answerKeys"
-                    readonly property string cancelKey: root.spelledKeys.deny || root.spelledKeys.stop || ""
-                    readonly property string confirmKey: root.spelledKeys.confirm || ""
-                    width: parent.width
-                    visible: approvalText.keysShown
-                    spacing: root.look.answer.gap
-                    Label {
-                        width: (answerKeys.width - answerKeys.spacing) / 2
-                        role: "hint"
-                        color: root.look.always.ink
-                        text: answerKeys.cancelKey
-                        textFormat: Text.PlainText
-                        horizontalAlignment: Text.AlignHCenter
-                        elide: Text.ElideRight
-                    }
-                    Label {
-                        width: (answerKeys.width - answerKeys.spacing) / 2
-                        role: "hint"
-                        color: root.look.always.ink
-                        text: answerKeys.confirmKey
-                        textFormat: Text.PlainText
-                        horizontalAlignment: Text.AlignHCenter
-                        elide: Text.ElideRight
-                    }
-                }
-                Label {
-                    id: unavailableLine
-                    width: parent.width
-                    visible: approvalText.noteShown
-                    role: "hint"
-                    color: root.look.ink.action
-                    text: root.approvalUnavailable ? root.unavailableReason : "Use the button or shortcut to approve."
-                    textFormat: Text.PlainText
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
                 }
             }
 
