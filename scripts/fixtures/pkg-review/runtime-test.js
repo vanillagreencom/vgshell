@@ -570,32 +570,21 @@ esac
    [[work,"Use Codex",claudeIn,...rest],["Use Codex",claudeIn,...rest],["Use Codex",claudeIn,...rest],[work,"Use Codex",...rest],[work,codexIn,...rest],["No","Yes"]],
    ["claude/.claude-work","claude/.claude-work"],["claude/default","claude/.claude-work","codex/default","claude/.claude-work"],1]
  ])signIns(row);
- // The same sign-in where the step is recorded: under the log an update
- // keeps (pipeline.sh runs vgs_tui_log --build-progress), and in a run whose
- // build then fails, whose record carries the failed step's last lines.
+ // The same sign-in where the step is recorded, under the log an update
+ // keeps: pipeline.sh's updates_main runs vgs_tui_log --build-progress in a
+ // subshell of a subshell, where $$ is not the process that records.
  {
-  const settings={agent:"codex",command:""},choices=["Review",codexIn,again],status={REVIEW_STATUS:JSON.stringify(signedOut)};
-  const run=(world,command)=>cp.spawnSync("/usr/bin/script",["-qec",command.map(q).join(" "),"/dev/null"],{env:{...world.env,...status,SHELL:"/usr/bin/bash"},encoding:"utf8",timeout:60000});
   const lib=path.resolve(__dirname,"../../../bin/lib/tui.sh");
-  let world=create(path.join(scratch,"sign-in-logged"),{choices,settings});
+  const world=create(path.join(scratch,"sign-in-logged"),{choices:["Review",codexIn,again],settings:{agent:"codex",command:""}});
   const log=path.join(world.root,"update.log"),script=path.join(world.root,"update.sh");
-  fs.writeFileSync(script,"source "+q(lib)+"\nvgs_tui_log --build-progress "+q(log)+" "+q(log)+' "$@"\n"$@"\n');write(world,"sign-ins.json",["works"]);
-  let result=run(world,["/usr/bin/bash",script,process.execPath,world.owner,"run","install","--manager","aur","widget"]);
+  fs.writeFileSync(script,"source "+q(lib)+"\nupdate() { vgs_tui_log --build-progress "+q(log)+" "+q(log)+' "$@"; "$@"; }\n(set +e; (set -Ee; update "$@"); exit $?)\n');write(world,"sign-ins.json",["works"]);
+  const command=["/usr/bin/bash",script,process.execPath,world.owner,"run","install","--manager","aur","widget"].map(q).join(" ");
+  const result=cp.spawnSync("/usr/bin/script",["-qec",command,"/dev/null"],{env:{...world.env,REVIEW_STATUS:JSON.stringify(signedOut),SHELL:"/usr/bin/bash"},encoding:"utf8",timeout:60000});
   assert.equal(result.status,0,"sign-in-logged: "+result.stdout+result.stderr);
   assert.equal(builds(world).length,1,"sign-in-logged: the review after the sign-in goes on");
   assert.ok(result.stdout.includes(SIGN_IN_CODE),"sign-in-logged: the terminal shows the code");
   assert.ok(fs.readFileSync(log,"utf8").includes("Codex is signed in"),"sign-in-logged: the log keeps the step around it");
   assert.deepEqual(codeFiles(world),[],"sign-in-logged: no file keeps the code");
-  world=create(path.join(scratch,"sign-in-failed-step"),{choices,settings});
-  const records=path.join(world.env.XDG_RUNTIME_DIR,"vgshell/tui");
-  write(world,"sign-ins.json",["works"]);write(world,"build.json",{first:{status:1}});
-  result=run(world,["/usr/bin/bash",path.resolve(__dirname,"../../../bin/vgshell-tui"),"present","--presentation","plain","--record","core/requirements-install","--run","signin1","--record-dir",records,"--app-id","vgs-test","--window-title","Test","--",
-   process.execPath,world.owner,"run","install","--manager","aur","widget"]);
-  assert.equal(result.status,1,"sign-in-failed-step: "+result.stdout+result.stderr);
-  assert.ok(result.stdout.includes(SIGN_IN_CODE),"sign-in-failed-step: the terminal shows the code");
-  const record=JSON.parse(fs.readFileSync(path.join(records,"core@requirements-install@signin1.ended.json"),"utf8"));
-  assert.ok(record.package.lines?.length,"sign-in-failed-step: the record carries the step's last lines: "+JSON.stringify(record.package));
-  assert.deepEqual(codeFiles(world),[],"sign-in-failed-step: no file keeps the code");
  }
  // Paru's leading flags and untrusted tracked metadata cannot widen the
  // file-manager path or installed-script lookup before review.

@@ -972,43 +972,63 @@ check "the unforwarded-signal mutant fails the forward row" test "$(forward_row 
 
 # A command outside the recorder, on a pseudo-terminal whose other end types
 # an invented code at its prompt, which the terminal echoes and the command
-# repeats. The code reaches that terminal and no file under the runtime
-# folder, nor the log, whatever ends the run:
-#   answered    the command ends by itself; the recorded script gets its
-#               status and the keys typed next
-#   nested      the same under a second recorder, started because the first
-#               one's transcript was gone
-#   interrupted a Ctrl-C ends pkg-review.sh's sign-in alone
-#   terminated  a TERM reaches the run's outer process
-#   killed      a KILL ends that process, which leaves its transcript behind
+# repeats. It then types the code twice more, the second time with no Enter,
+# and the command reads neither. The recorder starts as in pipeline.sh's
+# updates_main, in a subshell of a subshell. The code reaches that terminal
+# and no file under the runtime folder, nor the log, whatever ends the run:
+#   done       the command ends by itself; the recorded script gets its
+#              status and the keys typed next, on a terminal in raw mode
+#   failed     the same with a failed status
+#   nested     the same under a second recorder, started because the first
+#              one's transcript was gone
+#   stopped    a Ctrl-C ends pkg-review.sh's sign-in alone, and the code is
+#              typed again while it ends
+#   terminated a TERM reaches the process that records
+#   killed     a KILL ends that process, which leaves its transcript behind
 cat >"$tmp/unrecorded.sh" <<'SH'
 source "$LIB"
-if [[ $1 != again ]]; then
-  vgs_tui_log "$LOG_FILE" "$@"
-  if [[ $1 == nested ]]; then rm -f -- "${VGS_TUI_TRANSCRIPT:?}"; exec "$BASH" "$0" again; fi
-else
-  vgs_tui_transcript "$@"
-fi
-echo RECORDED
-status=0
-vgs_tui_unrecorded "$BASH" "$SIGN_IN" sign-in 'Sign in' "$BASH" -c 'printf "Paste the code: "; IFS= read -r code; echo "used $code"; read -r _; exit 3' || status=$?
-echo "ENDED=$status"
-IFS= read -r typed
-echo "TYPED=$typed"
+signed_in() { # MODE
+  local status=0 typed
+  if [[ $1 != again ]]; then
+    vgs_tui_log "$LOG_FILE" "$@"
+    if [[ $1 == nested ]]; then rm -f -- "${VGS_TUI_TRANSCRIPT:?}"; exec "$BASH" "$0" again; fi
+  else
+    vgs_tui_transcript "$@"
+  fi
+  echo "RECORDED BY ${VGS_TUI_RECORDER%% *}."
+  vgs_tui_unrecorded "$BASH" "$SIGN_IN" sign-in 'Sign in' "$BASH" -c '
+    trap "echo stopping; read -r _ <>\"\$RELEASE\"; exit 130" INT
+    printf "Paste the code: "; IFS= read -r code; echo "used $code"; read -r _ <>"$RELEASE"; exit "$ENDS"' || status=$?
+  echo "ENDED=$status"
+  IFS= read -r typed
+  echo "TYPED=$typed"
+}
+(
+  set +e
+  (set -Ee; signed_in "$@")
+  exit $?
+)
 SH
 cat >"$tmp/unrecorded.py" <<'PY'
-import os, pathlib, pty, select, signal, sys, time
+import os, pathlib, pty, re, select, signal, sys, termios, time
 
 bash, script, mode, runtime, log = sys.argv[1:]
 code, out = b"VGS-CODE-7Q4X", b""
+ends = {"failed": 3, "stopped": 130}.get(mode, 0)
+release = runtime + ".release"
+os.mkfifo(release)
+os.environ.update(RELEASE=release, ENDS=str(ends))
 pid, fd = pty.fork()
 if pid == 0:
+    # As in a window: a shell that starts this suite in its background
+    # hands it an ignored Ctrl-C, which no script below could take.
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
     os.execv(bash, [bash, script, mode])
 deadline = time.monotonic() + 15
 
-def until(text):
+def until(text, times=1):
     global out
-    while text not in out:
+    while out.count(text) < times:
         if time.monotonic() > deadline:
             sys.exit("unrecorded: mode=%s missing=%r output=%r" % (mode, text, out))
         if select.select([fd], [], [], 0.05)[0]:
@@ -1020,12 +1040,22 @@ def until(text):
 until(b"Paste the code: ")
 os.write(fd, code + b"\n")
 until(b"used " + code)
-children = [int(child) for child in pathlib.Path(f"/proc/{pid}/task/{pid}/children").read_text().split()]
+recorder = int(re.search(rb"RECORDED BY (\d+)\.", out)[1])
+children = [int(child) for child in pathlib.Path(f"/proc/{recorder}/task/{recorder}/children").read_text().split()]
+if mode == "stopped":
+    os.write(fd, b"\x03")
+    until(b"stopping")
+# The terminal's echo shows that it holds both.
+os.write(fd, code + b"\n" + code)
+until(code, 4)
+line_mode = 0
 if mode in ("terminated", "killed"):
-    os.kill(pid, signal.SIGTERM if mode == "terminated" else signal.SIGKILL)
+    os.kill(recorder, signal.SIGTERM if mode == "terminated" else signal.SIGKILL)
 else:
-    os.write(fd, b"\x03" if mode == "interrupted" else b"\n")
-    until(b"ENDED=130" if mode == "interrupted" else b"ENDED=3")
+    with open(release, "wb") as gate:
+        gate.write(b"\n")
+    until(b"ENDED=%d" % ends)
+    line_mode = termios.tcgetattr(fd)[3] & (termios.ECHO | termios.ICANON)
     os.write(fd, b"next\n")
     until(b"TYPED=next")
 status = None
@@ -1049,8 +1079,10 @@ if mode == "killed":
         except ProcessLookupError:
             pass
 problems = [f"recorded={file}" for file, data in files.items() if code in data]
-if status != {"terminated": 143, "killed": -9}.get(mode, 0):
+if status != {"terminated": 143, "killed": 137}.get(mode, 0):
     problems.append(f"status={status}")
+if line_mode:
+    problems.append(f"line-mode={line_mode}")
 if b"RECORDED" not in files[pathlib.Path(log)]:
     problems.append("log=unwritten")
 if mode == "killed" and not any(b"RECORDED" in data for data in kept) or mode != "killed" and kept:
@@ -1063,9 +1095,13 @@ unrecorded_row() { # MODE LIB_PATH
   "${lib_env[@]}" LIB="$2" XDG_RUNTIME_DIR="$runtime" LOG_FILE="$tmp/unrecorded.log" SIGN_IN="$repo/bin/lib/pkg-review.sh" \
     timeout 30 python3 "$tmp/unrecorded.py" "$BASH" "$tmp/unrecorded.sh" "$1" "$runtime" "$tmp/unrecorded.log" </dev/null >"$tmp/out" 2>&1 || { cat -- "$tmp/out" >&2; return 1; }
 }
-for mode in answered nested interrupted terminated killed; do
+for mode in done failed nested stopped terminated killed; do
   check "a command outside the recorder leaves its code in no file: $mode" unrecorded_row "$mode" "$LIB"
 done
+# An update that installs this file was started by the one before, whose
+# recorder takes no request.
+run 'vgs_tui_unrecorded touch "$RAN"' RAN="$tmp/unrecorded-ran" VGS_TUI_TRANSCRIPT="$tmp/unrecorded.transcript"
+check "a command whose recorder takes no request does not start" test "$status $(err_first) $([[ ! -e $tmp/unrecorded-ran ]] || echo ran)" == "1 vgs-tui: refused: unrecorded=recorder-unreachable "
 
 # An interval: a script that keeps only a transcript cuts one command's
 # output between the marks, byte for byte as the terminal got it, and the

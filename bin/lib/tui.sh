@@ -776,10 +776,12 @@ vgs_tui_forwarded() { # COMMAND [ARG...]
 # code, runs under the process that started script(1), on the terminal
 # script(1) itself was given. VGS_TUI_RECORDER is that process and the file
 # its request goes in, `PID FILE`. The process number is used only while it
-# names an ancestor, which is alive and so is no other process.
+# names an ancestor, which is alive and so is no other process. It is
+# BASHPID on both sides: Updates calls vgs_tui_log in a subshell, where $$
+# is still the script's first shell, which has no USR1 trap and would die.
 _vgs_tui_recorder_pid="" _vgs_tui_recorder_file=""
 _vgs_tui_recorder() {
-  local at=$$ line
+  local at=$BASHPID line
   read -r _vgs_tui_recorder_pid _vgs_tui_recorder_file <<<"${VGS_TUI_RECORDER:-}"
   [[ $_vgs_tui_recorder_pid =~ ^$_vgs_tui_digits$ && -n $_vgs_tui_recorder_file ]] || return 1
   while (( at > 1 )); do
@@ -793,13 +795,14 @@ _vgs_tui_recorder() {
 
 # Under a recorder, COMMAND starts in the environment and directory of the
 # process that started it. When this cannot reach that process it runs
-# nothing, since the output would be recorded. The answer comes through a
-# FIFO this shell holds open both ways, so neither side waits for the other
-# to open it.
+# nothing, since the output would be recorded. An update that installs this
+# file reaches that, as the file before it started the recorder. The answer
+# comes through a FIFO this shell holds open both ways, so neither side
+# waits for the other to open it.
 vgs_tui_unrecorded() { # COMMAND [ARG...]
   local status=1 fd
   if [[ -z ${VGS_TUI_RECORDER:-}${VGS_TUI_TRANSCRIPT:-} ]]; then "$@" || return; return 0; fi
-  _vgs_tui_recorder || _vgs_tui_refuse 1 "unrecorded=recorder-unreachable" "VGS cannot keep this step out of its log, so the step did not start." || return
+  _vgs_tui_recorder || _vgs_tui_refuse 1 "unrecorded=recorder-unreachable" "VGS cannot sign you in during this update. Finish this update, then start it again to sign in." || return
   # The terminal answers once it has drawn what came before, so none of it
   # is held back while script(1) stands still.
   [[ -z ${VGS_TUI_MARK:-} ]] || _vgs_tui_cursor >/dev/null || :
@@ -820,6 +823,12 @@ vgs_tui_unrecorded() { # COMMAND [ARG...]
 # echo. A command that must end alone on a Ctrl-C starts a job of its own,
 # as pkg-review.sh's sign-in does. script(1) gets WINCH since a resize
 # meanwhile went to that job alone.
+# Keys the command left unread, such as a code pasted twice, would reach
+# script(1) and be recorded, so they are discarded first, however the
+# command ended. Only after the return to raw mode, where the kernel also
+# gives out a line no Enter ended. dd takes what the terminal holds and
+# stops at the first empty read; read would turn Ctrl-C's signal back on.
+# A paste that arrives once script(1) runs again is ordinary typing to it.
 _vgs_tui_serve() {
   local words=() raw line status=1
   mapfile -d '' -t words 2>/dev/null <"$_vgs_tui_recorder_file" || :
@@ -838,6 +847,7 @@ _vgs_tui_serve() {
           done
           _vgs_tui_beside=""
           stty "$raw" </dev/tty || :
+          dd if=/dev/tty of=/dev/null iflag=nonblock status=none 2>/dev/null || :
           break
           ;;
         [ZX]*) break ;;
@@ -875,7 +885,7 @@ _vgs_tui_rerun() { # LOG_FD [ARG...]
   # Under another recorder, whose terminal is recorded too, that one serves.
   if ! _vgs_tui_recorder; then
     _vgs_tui_recorder_file="$_vgs_tui_transcript.request"
-    run+=(VGS_TUI_RECORDER="$$ $_vgs_tui_recorder_file")
+    run+=(VGS_TUI_RECORDER="$BASHPID $_vgs_tui_recorder_file")
   fi
   _vgs_tui_cooked="$(stty -g </dev/tty 2>/dev/null)" || _vgs_tui_cooked=""
   run+=(VGS_TUI_TRANSCRIPT="$_vgs_tui_transcript" SHELL="$BASH" script -qef)
