@@ -204,6 +204,17 @@ Item {
             verify(layer.inputItems.indexOf(findChild(layer, "alwaysAllow")) !== -1, "the box takes the pointer");
         }
 
+        // A file card says what Always allow saves where its key covers more
+        // than the card shows: a write's key covers any text to the file.
+        function test_a_write_card_names_what_always_allow_saves() {
+            const label = "Write any text to /home/fixture/notes.md";
+            put(root.session({ approval: { kind: "held", id: "k", gen: 1, digest: "d", purpose: "action", tool: "files.write",
+                physical: false, verb: "Write", destructive: false, grantable: true, always: false, label: label,
+                text: "Write notes.md?\n/home/fixture/notes.md\nthe new notes" } }));
+            verify(findChild(bubble, "alwaysAllow").visible, "the card offers Always allow");
+            compare(labelOf(label).text, label, "the key's line draws on the card");
+        }
+
         // An error card holds its step alone: no second route, and its link
         // stands a plain space from the words before it.
         function test_an_error_card_holds_its_step_alone() {

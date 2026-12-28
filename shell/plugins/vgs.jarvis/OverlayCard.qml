@@ -473,10 +473,13 @@ Item {
         // The question runs past its first line, as a screen task's or a
         // command's does.
         readonly property bool hasMore: prompt !== null && prompt.question.indexOf("\n") !== -1
-        // What Always allow saves where the question does not say it, as
-        // any command in a folder or a release's recipients: the key's
-        // line (D139). A file's title and path name it.
-        readonly property string scope: box.hold === null || prompt === null || prompt.filePrompt
+        // What Always allow saves where the card does not say it, as any
+        // command in a folder, any text written to a file or a release's
+        // recipients: the key's line (D139). A delete's and a move's line
+        // repeat their title and path line (Policy.js `standing`).
+        readonly property bool pathSays: prompt !== null && prompt.filePrompt && box.hold !== null
+            && (box.hold.tool === "files.delete" || box.hold.tool === "files.move")
+        readonly property string scope: box.hold === null || prompt === null || pathSays
             || typeof box.hold.label !== "string" || box.hold.label === ""
             || prompt.question.indexOf(box.hold.label) !== -1 ? "" : box.hold.label
         // A screen task's whole text, which More opens under the
