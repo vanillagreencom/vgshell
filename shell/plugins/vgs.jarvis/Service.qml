@@ -237,12 +237,16 @@ Item {
     // width, height } in the logical pixels of a passive layer there, which
     // covers the output less the edges Hyprland reserves; null otherwise.
     property var consoleBox: null
+    // How far the console's message box reaches up from its window's bottom
+    // edge, which the console reports (Console.qml reportFooter): a held
+    // question's card over the console stands above it.
+    property real consoleFooter: 0
     // The strip the orb takes from the edge of the console it covers, which
     // the console keeps free (Console.qml): { edge, height } in the
     // console's logical pixels, or null.
     readonly property var orbStrip: {
         const item = bubbles.find(found => found !== null && found.consoleStrip > 0);
-        return item === undefined ? null : { edge: item.atTop ? "top" : "bottom", height: item.consoleStrip };
+        return item === undefined ? null : { edge: item.atTop ? "top" : "bottom", height: item.consoleStrip, card: item.questionReach };
     }
     readonly property string orbStripKey: JSON.stringify(orbStrip)
     onOrbStripKeyChanged: {
@@ -439,6 +443,12 @@ Item {
             shell.ipc.handle("console-toggle", () => root.toggleConsole());
             // The console's open and close: while it shows, its model and
             // effort choices read the sign-in's list (Accounts.qml).
+            shell.ipc.handle("console-footer", text => {
+                const height = Number(text);
+                if (text === "" || !Number.isFinite(height) || height < 0) return "refused: console-footer=" + text;
+                consoleFooter = height;
+                return "ok";
+            });
             shell.ipc.handle("console-choices", text => {
                 if (text !== "shown" && text !== "hidden") return "refused: console-choices=" + JSON.stringify(text);
                 accountReader.consoleShown = text === "shown";

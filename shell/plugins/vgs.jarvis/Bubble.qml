@@ -89,8 +89,13 @@ Item {
     // card while it stands over the console: the strip the console keeps
     // free (Service's `orbStrip`), so neither touches its message box nor
     // covers a row the question needs.
-    readonly property real stripReach: hold !== null && cardShown ? overlay.cardGap + textCard.height + look.plate.gap
+    readonly property real stripReach: atTop && hold !== null && cardShown ? overlay.cardGap + textCard.height + look.plate.gap
         : drawnRadius(look.orb.smallSize) + look.plate.gap
+    // At the bottom a held question's card stands above the console's
+    // message box, which stays put; the console's list gives way under its
+    // newest row by the card's height (Service's `orbStrip.card`).
+    readonly property bool overMessageBox: wanted && covered && !atTop && hold !== null && service !== null && service.consoleFooter > 0
+    readonly property real questionReach: overMessageBox && cardShown ? Math.ceil(textCard.height + look.plate.gap) : 0
     readonly property real consoleStrip: !wanted || !covered ? 0 : Math.max(0, Math.ceil(atTop
         ? restCentre + stripReach - consoleBox.y
         : consoleBox.y + consoleBox.height - (restCentre - stripReach)))
@@ -708,7 +713,10 @@ Item {
         // its line stands a gap past the small orb, put for the whole task.
         readonly property real cardGap: (root.skydiving ? root.drawnRadius(root.look.orb.smallSize)
             : Math.max(root.orbRadius, iconPill.fullHeight / 2)) + root.look.plate.gap
-        readonly property real cardEdge: root.atTop ? orbCentre + cardGap : orbCentre - cardGap
+        readonly property real cardEdge: root.atTop ? orbCentre + cardGap
+            : root.overMessageBox ? Math.min(orbCentre - cardGap,
+                root.consoleBox.y + root.consoleBox.height - root.service.consoleFooter - root.look.plate.gap - y)
+            : orbCentre - cardGap
         // The card's text column: the look's prompt width, held inside the
         // layer, so a narrow screen reflows it.
         readonly property real promptWidth: Math.min(root.look.layout.prompt, Math.max(0, width - 2 * card.paddingX))

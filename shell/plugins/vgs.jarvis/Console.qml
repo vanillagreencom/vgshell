@@ -540,6 +540,20 @@ FocusScope {
     }
 
     onTranscriptRowsChanged: Qt.callLater(() => root.keepPlace("rows"))
+    // How far the message box and what stands over it reach up from this
+    // window's bottom edge, which the Jarvis orb's card stands above while a
+    // question holds over this console (Service's `consoleFooter`).
+    function reportFooter() {
+        if (shell === null || !composer.visible) return;
+        shell.ipc.call("console-footer", String(Math.ceil(root.height - composer.mapToItem(root, 0, 0).y)));
+    }
+    onHeightChanged: Qt.callLater(reportFooter)
+    Connections {
+        target: composer
+        function onYChanged() { Qt.callLater(root.reportFooter); }
+        function onHeightChanged() { Qt.callLater(root.reportFooter); }
+        function onVisibleChanged() { Qt.callLater(root.reportFooter); }
+    }
     // A view at its end stays there while rows and memory cards lay out, so
     // the newest card shows whole; a view the user scrolled up stays put.
     property bool atEnd: true
@@ -909,6 +923,13 @@ FocusScope {
                         }
                     }
                 }
+            }
+            // Room under the newest row for a held question the Jarvis orb's
+            // card shows over this console's bottom (Service's `orbStrip`),
+            // so the list gives way above it and the message box stays put.
+            Item {
+                width: parent.width
+                height: root.values.orbStrip && root.values.orbStrip.edge === "bottom" ? (root.values.orbStrip.card || 0) : 0
             }
         }
 
