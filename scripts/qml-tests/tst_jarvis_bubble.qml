@@ -265,6 +265,21 @@ Item {
             tryVerify(() => findChild(bubble, "textCard").visible, 2000, "a held request stays answerable over the console");
         }
 
+        // A held request takes the card's body at once: his words, which
+        // fade out over the look's line fade, are gone on the first frame
+        // that draws the question.
+        function test_his_words_leave_at_once_for_a_held_question() {
+            compare(UnitTheme.override({ motion: { scale: 1 } }), "ok");
+            QsWindow.window = presentedHost;
+            service.values = { transcript: { role: "user", gen: 0, text: "delete my old notes" } };
+            service.sessionState = conversation({ turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 } });
+            const words = findChild(bubble, "heardLine");
+            tryVerify(() => words.visible && words.opacity === 1, 2000, "his words show");
+            service.sessionState = held("Delete old-notes.txt?\n/home/sam/Documents/old-notes.txt");
+            verify(renderedFrame(bubble));
+            compare(words.visible, false, "his words are gone with the question's first frame");
+        }
+
         // A held question over the console stands clear of what he types:
         // at the bottom wholly above the message box and its Stop, which
         // stand over the orb's strip and do not move, the list giving way
