@@ -12,7 +12,25 @@ const Tools = require(path.join(backend, "Tools.js"));
 world(() => main().catch(error => { console.error(error); process.exitCode = 1; }), standins => {
     for (const name of ["wtype", "wlrctl", "ydotool"]) {
         const script = path.join(standins, name);
-        fs.writeFileSync(script, '#!/usr/bin/env node\nconst fs=require("node:fs"); const path=require("node:path"); const name=path.basename(process.argv[1]); const args=process.argv.slice(2); fs.appendFileSync(process.env.INPUT_LOG,JSON.stringify([name,args])+"\\n"); if(process.env.INPUT_FAIL===name && (!process.env.INPUT_FAIL_INPUT_ONLY || args.at(-1)!==""))process.exit(1);\n');
+        fs.writeFileSync(script, `#!/usr/bin/env node
+const fs = require("node:fs");
+const name = require("node:path").basename(process.argv[1]);
+const args = process.argv.slice(2);
+const write = row => fs.appendFileSync(process.env.INPUT_LOG, JSON.stringify(row) + "\\n");
+write([name, args]);
+if (process.env.INPUT_FAIL === name && (!process.env.INPUT_FAIL_INPUT_ONLY || args.at(-1) !== "")) process.exit(1);
+if (name === "ydotool" && args[0] === "click" && process.env.INPUT_GAP) {
+    // ydotool 1.0.4 Client/tool_click.c: 0x40 presses, 0x80 releases.
+    const mask = Number(args[1]);
+    const button = mask & 15;
+    const up = () => { if (mask & 0x80) write(["up", button]); };
+    if (mask & 0x40) {
+        // Arm the barrier before reporting down. Only the close case opens it.
+        const gate = fs.watch(process.env.INPUT_GAP, () => { gate.close(); up(); });
+        write(["down", button]);
+    } else up();
+}
+`);
         fs.chmodSync(script, 0o700);
     }
 });
@@ -53,12 +71,15 @@ async function main() {
             if (!heldOnce && moving && options.hold === kind) { heldOnce = true; heldReply = reply; signalHeld(); }
             else reply();
         };
-        const owner = module.create({ request, timeoutMs: 1000,
-            environment: { PATH: process.env.PATH, INPUT_LOG: log, INPUT_FAIL: options.fail || "", INPUT_FAIL_INPUT_ONLY: options.inputOnly ? "1" : "" },
+        const gap = options.gap ? log + ".gap" : "";
+        if (gap) fs.writeFileSync(gap, "");
+        const owner = module.create({ request, timeoutMs: options.gap ? undefined : 1000,
+            environment: { PATH: process.env.PATH, INPUT_LOG: log, INPUT_GAP: gap,
+                INPUT_FAIL: options.fail || "", INPUT_FAIL_INPUT_ONLY: options.inputOnly ? "1" : "" },
             commands: options.commands || ["wtype", "wlrctl", "ydotool"] });
         const writes = () => fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map(JSON.parse) : [];
         const run = (call, record) => new Promise(resolve => record.start(call, resolve, input => Policy.decide(call, { ...context, input })));
-        return { owner, writes, run, requests, held, release: () => heldReply(),
+        return { owner, writes, run, requests, held, log, gap, release: () => heldReply(),
             target(value) { target = value; }, effective(value) { effective = value; }, globalEffective(value) { emittedEffective = value; }, keycodes(value) { keycodes = value; } };
     }
     const context = { locked: false, profile: "trusted", taint: { kind: "clean" }, grants: [] };
@@ -184,6 +205,36 @@ async function main() {
     assert.deepEqual(fallbackRecord.commands, ["ydotool"]);
     const click = refined("input.click", { x: 50, y: 60, button: "middle" }); await fallbackRecord.observe(click); await fallback.run(click, fallbackRecord);
     assert.deepEqual(fallback.writes().at(-1), ["ydotool", ["click", "0xC2"]]); fallback.owner.close();
+    async function clickGap(mode, button, index, release) {
+        const h = make(undefined, { commands: ["ydotool"], gap: true });
+        const record = await h.owner.ready();
+        const call = refined("input.click", { x: 50, y: 60, button });
+        await record.observe(call);
+        let down = false;
+        const watcher = fs.watch(h.log, () => {
+            if (down || !h.writes().some(([event]) => event === "down")) return;
+            down = true;
+            if (mode !== "deadline") h.owner.close();
+            if (mode === "close") fs.writeFileSync(h.gap, "continue");
+        });
+        try {
+            const answer = await h.run(call, record);
+            const events = h.writes().filter(([name, args]) => name !== "ydotool" || args[0] === "click");
+            assert.ok(down, "the stand-in reached the gap after down");
+            assert.deepEqual(events, [
+                ["ydotool", ["click", "0xC" + index]], ["down", index],
+                ...(mode === "close" ? [] : [["ydotool", ["click", release]]]), ["up", index]
+            ], button + " " + mode);
+            assert.equal(answer.outcome, "unknown");
+            if (mode === "close") assert.match(answer.content, /Input was sent/);
+            else assert.match(answer.content, /Delivery may be partial/);
+        } finally { watcher.close(); h.owner.close(); }
+    }
+    await clickGap("close", "left", 0);
+    await clickGap("deadline", "left", 0, "0x80");
+    await clickGap("deadline", "right", 1, "0x81");
+    await clickGap("closed-deadline", "middle", 2, "0x82");
+    console.log("jarvis-input: pass ydotool close and same-button deadline release");
     async function unavailable(module) { const h = make(module, { commands: ["ydotool"], fail: "ydotool" });
         assert.deepEqual((await h.owner.ready()).commands, []); h.owner.close(); }
     await unavailable(require(file));

@@ -18,20 +18,37 @@ function create({ request, environment, commands, timeoutMs = 2000 }) {
     let closed = false;
     const children = new Set();
     const observations = new WeakMap();
-    function command(name, args) {
+    function execute(name, args, stopOnClose) {
         return new Promise((resolve, reject) => {
-            if (closed) { reject(new Error("input-closed")); return; }
             const child = cp.execFile(name, args, { env: environment, encoding: "utf8", timeout: timeoutMs,
                 maxBuffer: 16384, killSignal: "SIGKILL" }, (error, stdout) => {
                 children.delete(child);
                 if (error) {
                     const failure = new Error("input-command:" + name);
                     failure.deliveryPossible = child.pid !== undefined;
+                    failure.killed = child.killed && child.signalCode === "SIGKILL";
                     reject(failure);
                 } else resolve(stdout);
             });
-            children.add(child);
+            if (stopOnClose) children.add(child);
         });
+    }
+    async function command(name, args) {
+        if (closed) throw new Error("input-closed");
+        // ydotool 1.0.4 Client/tool_click.c sends down and up separately on
+        // a persistent device. Let the pair finish even across close().
+        const click = name === "ydotool" && args[0] === "click";
+        try { return await execute(name, args, !click); }
+        catch (failure) {
+            if (click && failure.killed) {
+                // The deadline killed the client. Clear only the down bit.
+                // Keep the router's serial slot until this bounded attempt ends.
+                const up = "0x" + (Number(args[1]) & ~0x40).toString(16);
+                try { await execute(name, ["click", up], false); }
+                catch { /* The original delivery remains uncertain. */ }
+            }
+            throw failure;
+        }
     }
     function ask(kind, args, checkpoint) {
         return new Promise(resolve => request(kind, args, timeoutMs, resolve)).then(reply => {
