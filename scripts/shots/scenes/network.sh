@@ -80,7 +80,7 @@ scene_network() { # MODE
   device_reply nmcli 0 'org.freedesktop.NetworkManager.network-control:yes' -t -f PERMISSION,VALUE general permissions
   expect "the network shot has a saved fake profile" ok python3 "$repo/scripts/smoke/fixtures/devices/network.py" "unix:path=$rt_dir/system-bus" prepare
   expect "the network shot has two wired fake devices" ok python3 "$repo/scripts/smoke/fixtures/devices/network.py" "unix:path=$rt_dir/system-bus" wired
-  device_reply nmcli 0 $'GENERAL.DEVICE:wlan0\nIP4.ADDRESS[1]:192.0.2.2/24' -t device show wlan0
+  device_reply nmcli 0 $'GENERAL.DEVICE:wlan0\nGENERAL.TYPE:wifi\nGENERAL.HWADDR:02\\:00\\:5E\\:00\\:53\\:01\nGENERAL.STATE:100 (connected)\nGENERAL.CONNECTION:VGS Smoke Wi-Fi\nIP4.ADDRESS[1]:192.0.2.2/24\nIP4.GATEWAY:192.0.2.1\nIP4.DNS[1]:192.0.2.1\nIP4.DNS[2]:192.0.2.53\nIP6.ADDRESS[1]:fe80\\:\\:738c\\:84bc\\:7730\\:97e1/64' -t device show wlan0
   device_reply nmcli 0 $'GENERAL.DEVICE:enp10s0\nGENERAL.TYPE:ethernet\nGENERAL.STATE:100 (connected)\nIP4.ADDRESS[1]:192.0.2.10/24\nIP4.GATEWAY:192.0.2.1' -t device show enp10s0
   expect "Network enables for its shot" ok ipc shell setPluginEnabled vgs.network true
   expect "System enables for the network shot" ok ipc shell setPluginEnabled vgs.system true
@@ -89,12 +89,19 @@ scene_network() { # MODE
   expect_poll "Network's pane reads the saved mock" '[["VGS Smoke Wi-Fi", "Wpa2Psk", true]]' network_shot_names
   park_pointer
   take "network-$1-pane"
+  network_shot_network_details "$1" pane window || return
+  # An older tree names the device's section and row, and its address field,
+  # in other words.
+  local wifi_section='Wi-Fi device' wifi_row=wlan0 wifi_address='IPv4 address'
+  if tree_has shell/plugins/vgs.network/NetworkBody.qml 'title: "Wi-Fi options"'; then
+    wifi_section='Wi-Fi options' wifi_row='Wi-Fi device' wifi_address='IP4.ADDRESS[1]'
+  fi
   expect "the Wi-Fi device details are closed" '""' ipc smoke readDescendant window vgs.network NetworkBody openDetails
   network_shot_wifi_take "$1" closed || return
-  click_in 'window:System Settings' window vgs.network "$disclosure_row" 'Wi-Fi device' || fail "the Wi-Fi device did not open"
-  expect_poll "the Wi-Fi device details show their fake address" '{"visible":true,"rows":[["GENERAL.DEVICE","wlan0"],["IP4.ADDRESS[1]","192.0.2.2/24"]]}' ipc smoke networkDetails window
+  click_in 'window:System Settings' window vgs.network "$disclosure_row" "$wifi_row" || fail "the Wi-Fi device did not open"
+  expect_poll "the Wi-Fi device details show their fake address" True network_shot_address window
   network_shot_wifi_take "$1" open || return
-  click_in 'window:System Settings' window vgs.network "$disclosure_row" 'Wi-Fi device' || fail "the Wi-Fi device did not close"
+  click_in 'window:System Settings' window vgs.network "$disclosure_row" "$wifi_row" || fail "the Wi-Fi device did not close"
   expect_poll "the Wi-Fi device details close after the shot" '""' ipc smoke readDescendant window vgs.network NetworkBody openDetails
   local dns_case dns_want dns_state dns_reason dns_previous_hint
   local dns_notice dns_managed dns_before dns_label='DNS provider'
@@ -229,6 +236,7 @@ DNSCAPTURES
   expect_poll "the network widget opens its panel" shown network_shot_panel
   park_pointer
   take "network-$1-dropdown"
+  network_shot_network_details "$1" dropdown panel || return
   # The saved profile's activation fails on its password, so the service
   # prompts, as the network row's net_reprompt drives it. A tree from
   # before the prompt's Dialog draws the password field in the list.
@@ -259,27 +267,87 @@ DNSCAPTURES
 
 network_shot_cancel_reveal() { ipc smoke revealText window vgs.system Button Cancel | py_reply 'import json,sys; json.load(sys.stdin); print("scrolled")'; }
 
+# network_shot_network_details MODE VIEW HOST: the joined network's Details,
+# picked from its menu by keyboard, as the view shows it with no scrolling.
+# An older tree opens them in the Wi-Fi options section, wherever that lies.
+network_shot_network_details() {
+  expect "the network shot joins its saved network" ok network_shot_connect
+  expect_poll "the $2's network is joined" True network_shot_joined
+  type_keys -k Menu
+  expect_poll "the $2's Wi-Fi menu reaches its end" '["Share QR code"]' network_shot_menu_end "$3"
+  type_keys -k Up
+  expect_poll "the $2's Wi-Fi menu selects Details" '["Details"]' network_shot_menu "$3"
+  type_keys -k Return
+  expect_poll "the $2's network details show their fake address" True network_shot_address "$3"
+  if tree_has shell/plugins/vgs.network/NetworkBody.qml 'text: "Back to networks"'; then
+    expect_poll "the $2's Back holds the keyboard in view" '["Button","Back to networks",true,true,true]' ipc smoke focused "$3" vgs.network
+    # The dropdown's card grows to the details, which overflow it, and its
+    # Pane hides the scroll bar until the card lands (Pane.cardGrowing).
+    # The shot chrome reads clean while the bar is hidden, so the capture
+    # waits for the landed card; take then waits for the bar to settle.
+    if [[ $3 == panel ]]; then
+      expect_poll "the dropdown's card lands on its details" false ipc smoke readDescendant panel vgs.network Pane cardGrowing
+    fi
+  fi
+  park_pointer
+  take "network-$1-$2-wifi-details"
+  if tree_has shell/plugins/vgs.network/NetworkBody.qml 'text: "Back to networks"'; then
+    type_keys -k Return
+    expect_poll "the $2's network details close after the shot" no-section ipc smoke networkDetails "$3"
+  elif [[ $3 == window ]]; then
+    ipc smoke revealText window vgs.system "$disclosure_row" 'Wi-Fi device' >/dev/null || fail "the older Wi-Fi details did not scroll into view"
+    click_in 'window:System Settings' window vgs.network "$disclosure_row" 'Wi-Fi device' || fail "the older Wi-Fi details did not close"
+  fi
+  expect "the network shot leaves its joined network" ok python3 "$repo/scripts/smoke/fixtures/devices/network.py" "unix:path=$rt_dir/system-bus" drop-active
+  expect_poll "the $2's network is left" False network_shot_joined
+}
+
+# The mock activates the saved profile at once, as a join that succeeded;
+# its ActivateConnection holds a profile with no password in Connecting.
+network_shot_connect() {
+  python3 - "unix:path=$rt_dir/system-bus" <<'PYCONNECT'
+import sys
+
+import dbus
+
+manager = "/org/freedesktop/NetworkManager"
+bus = dbus.bus.BusConnection(sys.argv[1])
+root = dbus.Interface(bus.get_object("org.freedesktop.NetworkManager", "/org/freedesktop"), "org.freedesktop.DBus.Mock")
+root.AddActiveConnection([manager + "/Devices/wlan0"], manager + "/Settings/network_saved", manager + "/AccessPoint/ap0", "network_active", dbus.UInt32(2))
+print("ok")
+PYCONNECT
+}
+
+network_shot_joined() { ipc smoke statusValues vgs.network | py_reply 'import json,sys; print(any(r["connected"] for r in json.load(sys.stdin)["network"]["wifi"]))'; }
+
+network_shot_menu() { ipc smoke menus "$1" vgs.network | py_reply 'import json,sys; print(json.dumps([m["current"] for m in json.load(sys.stdin) if m["opened"]]))'; }
+
+# Menu.opened can precede its native keyboard focus; End is idempotent.
+network_shot_menu_end() { type_keys -k End; network_shot_menu "$1"; }
+
+network_shot_address() { ipc smoke networkDetails "$1" | py_reply 'import json,sys; s=sys.stdin.read(); d=json.loads(s) if s.startswith("{") else None; print(bool(d) and d["visible"] and any(value == "192.0.2.2/24" for label, value in d["rows"]))'; }
+
 network_shot_wifi_take() { # MODE open|closed
   local name="network-$1-wifi-device-$2" surface='window:System Settings'
   local reveal view crop label
   local -a boxes=()
   # System Settings has separate navigation and content viewports. Reveal
   # the section heading in its own view, then read that view for the crop.
-  if ! reveal="$(ipc smoke revealText window vgs.system SectionHeader 'Wi-Fi options')" || [[ ! $reveal =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
-    fail "shot $name: Wi-Fi options did not scroll into view: ${reveal:-no reply}"
+  if ! reveal="$(ipc smoke revealText window vgs.system SectionHeader "$wifi_section")" || [[ ! $reveal =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    fail "shot $name: $wifi_section did not scroll into view: ${reveal:-no reply}"
     return 1
   fi
-  view="$(ipc smoke viewHolding window vgs.system 'Wi-Fi options')" || { fail "shot $name: the Wi-Fi viewport was unreadable"; return 1; }
-  boxes+=("$(ipc smoke shownWindowGeometry window vgs.network SectionHeader 'Wi-Fi options')") || return 1
-  boxes+=("$(ipc smoke shownWindowGeometry window vgs.network "$disclosure_row" 'Wi-Fi device')") || return 1
+  view="$(ipc smoke viewHolding window vgs.system "$wifi_section")" || { fail "shot $name: the Wi-Fi viewport was unreadable"; return 1; }
+  boxes+=("$(ipc smoke shownWindowGeometry window vgs.network SectionHeader "$wifi_section")") || return 1
+  boxes+=("$(ipc smoke shownWindowGeometry window vgs.network "$disclosure_row" "$wifi_row")") || return 1
   for label in 'Forget' 'Share QR code'; do
     boxes+=("$(ipc smoke shownWindowGeometry window vgs.network RowAction "$label")") || return 1
   done
   if [[ $2 == open ]]; then
-    boxes+=("$(ipc smoke shownWindowGeometry window vgs.network Field 'IP4.ADDRESS[1]')") || return 1
+    boxes+=("$(ipc smoke shownWindowGeometry window vgs.network Field "$wifi_address")") || return 1
   fi
   if [[ $view != \{* ]] || ! crop="$(shot_scroll_crop "$surface" "$view" "${boxes[@]}")"; then
-    fail "shot $name: Wi-Fi options did not fit its viewport"
+    fail "shot $name: $wifi_section did not fit its viewport"
     return 1
   fi
   record_item "$name" "$crop"

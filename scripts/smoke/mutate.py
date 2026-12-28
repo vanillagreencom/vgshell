@@ -2012,6 +2012,22 @@ NETWORK_CONTROLS = {
                      in_function=True, argument_index=2, first_argument="panel"),
         Binding("NetworkBody.qml", "Label", "visible", 'parent.detailState !== "ready"', parent_binding="detailState"),
     ),
+    "details": (
+        AddBinding("NetworkBody.qml", "Column", "spacing", "60", "width", "wifiEntry"),
+        Initializer("NetworkBody.qml", "FocusScope", "revealNetworkDetails", "order",
+                    "[entry.row, entry, entry.details.item.header]"),
+        Binding("NetworkBody.qml", "Column", "onHeightChanged",
+                "if (details.active) Qt.callLater(root.revealNetworkDetails)", "wifiEntry"),
+        Binding("NetworkBody.qml", "Loader", "visible", None, "wifiDetailsLoader"),
+        Binding("NetworkBody.qml", "FocusScope", "onHasKeyboardChanged", None, "root"),
+        Initializer("NetworkLogic.js", None, "addressSource", "listed", 'name !== ""'),
+        # Only a Wi-Fi reading outlives its link: a wired one that did would
+        # hide the unlisted-device control.
+        AssignmentStatement("Service.qml", "Item", "onPortalObservationChanged", "detailBook",
+                            "if (detailBook.readings.wlan0 === undefined) "
+                            "detailBook = Logic.relinkDetails(detailBook, portalObservation.devices);",
+                            "root", in_binding=True, whole_statement=True),
+    ),
     "prompt-reason": (Binding("NetworkBody.qml", "Label", "text", '""', object_name="network-prompt-reason"),),
     "duplicate-hint": (Binding("NetworkBody.qml", "Callout", "visible", 'text !== ""', object_name="network-problem"),),
     "close-prompt": (IfCondition("NetworkBody.qml", "FocusScope", "close", "promptKey", "false", "root"),),

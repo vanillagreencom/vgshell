@@ -164,6 +164,11 @@ function securityLabel(security) {
     return Object.prototype.hasOwnProperty.call(labels, security) ? labels[security] : labels.Unknown;
 }
 
+// A network's state in its row's words, "" for one neither joined nor saved.
+function wifiStatus(row) {
+    return row.changing ? "Connecting…" : row.connected ? "Connected" : row.known ? "Saved" : "";
+}
+
 function supportsPsk(security) {
     return security === "WpaPsk" || security === "Wpa2Psk" || security === "Sae";
 }
@@ -301,19 +306,106 @@ function writable(state) {
     return ["connected", "offline", "radio-off", "limited", "portal"].indexOf(state) >= 0;
 }
 
+// The nmcli fields a details view draws, in drawn order, under the words it
+// draws them with. nmcli numbers the values of one kind: IP4.DNS[1], [2].
+var DETAIL_LABELS = [
+    { field: /^GENERAL\.HWADDR$/, label: "Hardware address" },
+    { field: /^IP4\.ADDRESS\[\d+\]$/, label: "IPv4 address" },
+    { field: /^IP4\.GATEWAY$/, label: "IPv4 gateway" },
+    { field: /^IP4\.DNS\[\d+\]$/, label: "IPv4 DNS servers" },
+    { field: /^IP6\.ADDRESS\[\d+\]$/, label: "IPv6 address" },
+    { field: /^IP6\.GATEWAY$/, label: "IPv6 gateway" },
+    { field: /^IP6\.DNS\[\d+\]$/, label: "IPv6 DNS servers" }
+];
+
 // nmcli -t escapes backslashes and colons. Split only the first unescaped
 // colon: IPv6 and other values can contain escaped colons of their own.
+// Several values of one kind stand on lines of their own under one label.
 function details(text) {
-    const rows = [];
-    const shown = /^(GENERAL\.(DEVICE|TYPE|STATE|CONNECTION|HWADDR)|IP[46]\.(ADDRESS\[\d+\]|GATEWAY|DNS\[\d+\]))$/;
-    String(text).split(/\r?\n/).forEach(line => {
-        const columns = Commons.Nmcli.fields(line);
-        const found = columns !== null && columns.length >= 2;
-        const key = found ? columns[0] : "";
-        const value = found ? columns.slice(1).join(":") : "";
-        if (found && shown.test(key) && value !== "") rows.push({ key: key, value: value });
-    });
-    return rows;
+    const lines = String(text).split(/\r?\n/).map(line => Commons.Nmcli.fields(line))
+        .filter(columns => columns !== null && columns.length >= 2);
+    return DETAIL_LABELS.map(entry => ({
+        label: entry.label,
+        value: lines.filter(columns => entry.field.test(columns[0]))
+            .map(columns => columns.slice(1).join(":")).filter(value => value !== "").join("\n")
+    })).filter(row => row.value !== "");
+}
+
+// The address readings behind the open details views, by device name, and
+// the reads still to make, since one nmcli runs at a time. A reading belongs
+// to its device's link when nmcli was asked: the networks the device was
+// connected to (portalObservation, whose `devices` is `links` here).
+// relinkDetails drops a reading, and the answer of a read in flight, once
+// that link changes, so no network shows the addresses of another one or of
+// its own earlier connection.
+var NO_DETAILS = { readings: {}, queue: [], running: null };
+
+function linkOf(links, name) {
+    return JSON.stringify(links.find(link => link[0] === name) || null);
+}
+
+function askDetails(book, links, name) {
+    const link = linkOf(links, name);
+    const held = book.readings[name];
+    const asked = book.queue.includes(name) ||
+        (book.running !== null && book.running.name === name && book.running.link === link);
+    const reading = { link: link, state: "loading", rows: held !== undefined && held.link === link ? held.rows : [] };
+    return {
+        readings: Object.assign({}, book.readings, { [name]: reading }),
+        queue: asked ? book.queue : book.queue.concat([name]), running: book.running
+    };
+}
+
+function startDetails(book, links) {
+    if (book.running !== null || book.queue.length === 0) return book;
+    const name = book.queue[0];
+    return { readings: book.readings, queue: book.queue.slice(1), running: { name: name, link: linkOf(links, name) } };
+}
+
+// ROWS is null for a read that failed.
+function answerDetails(book, rows) {
+    const run = book.running;
+    const held = book.readings[run.name];
+    const reading = { link: run.link, state: rows === null ? "failed" : "ready", rows: rows || [] };
+    return {
+        readings: held !== undefined && held.link === run.link ? Object.assign({}, book.readings, { [run.name]: reading }) : book.readings,
+        queue: book.queue, running: null
+    };
+}
+
+function relinkDetails(book, links) {
+    const readings = {};
+    Object.keys(book.readings).filter(name => book.readings[name].link === linkOf(links, name))
+        .forEach(name => { readings[name] = book.readings[name]; });
+    const run = book.running;
+    // A link that ends and returns reads the same, so the read in flight
+    // loses its own for good.
+    const running = run !== null && run.link !== linkOf(links, run.name) ? { name: run.name, link: "" } : run;
+    return { readings: readings, queue: book.queue.filter(name => readings[name] !== undefined), running: running };
+}
+
+// Where the open details view reads its addresses: `device` with the device
+// to read, `missing-tool`, or `none`. DEVICE is the open device's name, ""
+// for none, and ROW the open network's row, null for none. A device counts
+// only while NETWORK lists it, so one that returns under open details is
+// read again.
+function addressSource(network, toolReady, device, row) {
+    const name = device !== "" ? device : row !== null && row.connected ? row.interface : "";
+    const listed = name !== "" && (name === network.wifiInterface || (network.ethernet || []).some(entry => entry.name === name));
+    if (!listed) return { kind: "none", device: "" };
+    return toolReady ? { kind: "device", device: name } : { kind: "missing-tool", device: "" };
+}
+
+// What a network's details view draws: the facts of its row, then the
+// addresses READING holds, null for none, while they are this network's.
+function networkFacts(row, reading) {
+    if (row === null) return [];
+    const own = reading !== null && row.connected && reading.link === JSON.stringify([row.interface, [row.name]]);
+    return [
+        { label: "Status", value: wifiStatus(row) || "Not connected" },
+        { label: "Security", value: securityLabel(row.security) },
+        { label: "Signal strength", value: row.strength + "%" }
+    ].concat(own ? reading.rows : []);
 }
 
 // A terminal unsuccessful connect needs a short signal-delivery grace in

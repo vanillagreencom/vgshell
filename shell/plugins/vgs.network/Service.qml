@@ -57,7 +57,7 @@ Item {
     readonly property int terminalGrace: 1000
     property var prompt: null
     property string problem: ""
-    property var detail: ({ interface: "", state: "idle", rows: [] })
+    property var detailBook: Logic.NO_DETAILS
     readonly property var securityVariants: ({
         Wpa3SuiteB192: WifiSecurityType.Wpa3SuiteB192, Sae: WifiSecurityType.Sae,
         Wpa2Eap: WifiSecurityType.Wpa2Eap, Wpa2Psk: WifiSecurityType.Wpa2Psk,
@@ -161,7 +161,7 @@ Item {
         wifiHardwareEnabled: Networking.wifiHardwareEnabled, hasWifi: wifiDevice !== null,
         wifiAutoconnect: wifiDevice ? wifiDevice.autoconnect : false, wifiInterface: wifiDevice ? wifiDevice.name : "",
         writable: Logic.writable(state), portalAvailable: portalAvailable,
-        action: action, prompt: prompt, problem: problem || connectivityProblem, detail: detail, dns: dns,
+        action: action, prompt: prompt, problem: problem || connectivityProblem, details: detailBook.readings, dns: dns,
         hotspot: hotspot, hotspotOwnsRadio: hotspotRadioHeld })
 
     // nmcli waits for a fresh result; only its current link may publish.
@@ -241,7 +241,10 @@ Item {
         }
         return reply;
     }
-    onPortalObservationChanged: observePortalLinks()
+    onPortalObservationChanged: {
+        observePortalLinks();
+        detailBook = Logic.relinkDetails(detailBook, portalObservation.devices);
+    }
     function observePortalLinks() {
         const previous = previousPortalObservation;
         const current = portalObservation;
@@ -819,16 +822,30 @@ Item {
     Process {
         id: detailsProcess
         stdout: StdioCollector { id: detailText; waitForEnd: true }
-        onExited: code => { root.detail = { interface: root.detail.interface, state: code === 0 ? "ready" : "failed", rows: code === 0 ? Logic.details(detailText.text) : [] }; }
+        onExited: code => root.finishDetails(code === 0 ? Logic.details(detailText.text) : null)
+        // FailedToStart emits runningChanged without exited in Quickshell 0.3.1.
+        onRunningChanged: {
+            if (running) return;
+            root.finishDetails(null);
+            Qt.callLater(root.readDetails);
+        }
     }
     function details(interfaceName) {
         if (!nmcliPresent) return "refused: details=missing-tool";
-        if (detailsProcess.running) return "busy";
         if (!devices.some(d => d.name === interfaceName)) return "refused: device=absent";
-        detail = { interface: interfaceName, state: "loading", rows: [] };
-        detailsProcess.command = ["nmcli", "-t", "device", "show", interfaceName];
-        detailsProcess.running = true;
+        detailBook = Logic.askDetails(detailBook, portalObservation.devices, interfaceName);
+        readDetails();
         return "ok";
+    }
+    function readDetails() {
+        if (detailsProcess.running) return;
+        detailBook = Logic.startDetails(detailBook, portalObservation.devices);
+        if (detailBook.running === null) return;
+        detailsProcess.command = ["nmcli", "-t", "device", "show", detailBook.running.name];
+        detailsProcess.running = true;
+    }
+    function finishDetails(rows) {
+        if (detailBook.running !== null) detailBook = Logic.answerDetails(detailBook, rows);
     }
     onShellChanged: {
         if (shell === null) return;

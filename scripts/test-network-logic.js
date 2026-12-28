@@ -373,7 +373,7 @@ function joinAdapterSuite(source) {
         let clears = 0;
         const state = { network: { writable: true, wifiInterface: "wlan0", wifiEnabled: true, hasWifi: true },
             busy: false, shell: { requirements: { missing: [] } }, joinTarget: undefined, joinInterface: "",
-            joinLoader: { item: null }, closeShare() {}, promptKey: "", readyDetails: {} };
+            joinLoader: { item: null }, closeShare() {}, promptKey: "" };
         vm.createContext(state);
         vm.runInContext(join[0] + "\n" + close[0] + "\nfunction changed() {" + changed[1] + "\n}", state);
         state.join(target);
@@ -391,6 +391,69 @@ const adapterGuard = "joinTarget !== undefined && joinInterface !== network.wifi
 assert.equal(body.split(adapterGuard).length - 1, 1);
 assert.throws(() => joinAdapterSuite(body.replace(adapterGuard, "joinLoader.item !== null && joinLoader.item.interfaceName !== network.wifiInterface")));
 console.log("network-logic: control=adapter binding delivered before close red");
+function detailsSuite(logic) {
+    const plain = value => JSON.parse(JSON.stringify(value));
+    // Every field `nmcli -t device show` prints for a joined Wi-Fi device,
+    // out of drawn order, with an empty one and one no view may draw.
+    assert.deepEqual(plain(logic.details(["GENERAL.DEVICE:wlan0", "GENERAL.TYPE:wifi", "IP6.DNS[1]:2001\\:db8\\:\\:53",
+        "IP6.GATEWAY:fe80\\:\\:1", "IP6.ADDRESS[1]:fe80\\:\\:2/64", "IP4.DNS[1]:192.0.2.1", "IP4.DNS[2]:192.0.2.53", "IP4.GATEWAY:192.0.2.1",
+        "IP4.ADDRESS[1]:192.0.2.2/24", "GENERAL.HWADDR:02\\:00\\:5E\\:00\\:53\\:01", "GENERAL.STATE:100 (connected)",
+        "GENERAL.CONNECTION:Office", "WIFI.PSK:no"].join("\n"))), [
+        { label: "Hardware address", value: "02:00:5E:00:53:01" }, { label: "IPv4 address", value: "192.0.2.2/24" },
+        { label: "IPv4 gateway", value: "192.0.2.1" }, { label: "IPv4 DNS servers", value: "192.0.2.1\n192.0.2.53" },
+        { label: "IPv6 address", value: "fe80::2/64" }, { label: "IPv6 gateway", value: "fe80::1" }, { label: "IPv6 DNS servers", value: "2001:db8::53" }
+    ]);
+    assert.deepEqual(plain(logic.details("IP4.ADDRESS[1]:192.0.2.2/24\nIP4.GATEWAY:\nIP6.GATEWAY:")), [{ label: "IPv4 address", value: "192.0.2.2/24" }]);
+    // Each step is a request, a link the shell reads, the next read or its
+    // answer; the rows a joined Office shows follow it.
+    const office = [["wlan0", ["Office"]], ["eth0", []]], cafe = [["wlan0", ["Cafe"]], ["eth0", []]], none = [["wlan0", null], ["eth0", []]];
+    const rows = value => [{ label: "IPv4 address", value }];
+    const row = { name: "Office", interface: "wlan0", security: "Wpa2Psk", strength: 57, known: true, connected: true, changing: false };
+    const facts = (book, over) => plain(logic.networkFacts(Object.assign({}, row, over), book.readings.wlan0 || null));
+    const shown = book => facts(book).slice(3).map(fact => fact.value);
+    const ask = (links, name) => book => logic.askDetails(book, links, name);
+    const start = links => book => logic.startDetails(book, links);
+    const answer = value => book => logic.answerDetails(book, value === null ? null : rows(value));
+    const relink = links => book => logic.relinkDetails(book, links);
+    for (const [name, steps, state, addresses] of [
+        ["a read answers its own link", [ask(office, "wlan0"), start(office), answer("a")], "ready", ["a"]],
+        ["a request during another device's read waits its turn",
+            [ask(office, "eth0"), start(office), ask(office, "wlan0"), start(office), answer("eth"), start(office), answer("a")], "ready", ["a"]],
+        ["a repeated request keeps the addresses it already has",
+            [ask(office, "wlan0"), start(office), answer("a"), ask(office, "wlan0"), start(office)], "loading", ["a"]],
+        ["a failed read keeps no address", [ask(office, "wlan0"), start(office), answer("a"), ask(office, "wlan0"), start(office), answer(null)], "failed", []],
+        ["a disconnect drops the addresses", [ask(office, "wlan0"), start(office), answer("a"), relink(none)], undefined, []],
+        ["another device's change keeps the addresses",
+            [ask(office, "wlan0"), start(office), answer("a"), relink([["wlan0", ["Office"]], ["eth0", null]])], "ready", ["a"]],
+        ["an answer from the network before is not shown",
+            [ask(cafe, "wlan0"), start(cafe), relink(office), ask(office, "wlan0"), answer("old")], "loading", []],
+        ["an answer from an earlier connection to the same network is not shown",
+            [ask(office, "wlan0"), start(office), relink(none), relink(office), ask(office, "wlan0"), answer("old")], "loading", []],
+        ["the current connection is read after a stale answer",
+            [ask(office, "wlan0"), start(office), relink(none), relink(office), ask(office, "wlan0"), answer("old"), start(office), answer("new")], "ready", ["new"]],
+        ["the other network's addresses stay off this row", [ask(cafe, "wlan0"), start(cafe), answer("cafe")], "ready", []]
+    ]) {
+        const book = steps.reduce((at, step) => step(at), logic.NO_DETAILS);
+        assert.equal((book.readings.wlan0 || {}).state, state, name);
+        assert.deepEqual(shown(book), addresses, name);
+    }
+    // An open device's details, then an open network's, without a device.
+    const listed = { wifiInterface: "wlan0", ethernet: [{ name: "eth0" }] }, gone = { wifiInterface: "wlan0", ethernet: [] };
+    for (const [name, network, tool, device, open, want] of [
+        ["a listed device is read", listed, true, "eth0", null, { kind: "device", device: "eth0" }],
+        ["a device that left is not", gone, true, "eth0", null, { kind: "none", device: "" }],
+        ["a connected network's device is read", listed, true, "", row, { kind: "device", device: "wlan0" }],
+        ["a network that is not connected has none", listed, false, "", Object.assign({}, row, { connected: false }), { kind: "none", device: "" }],
+        ["a missing tool is said for a connected network", listed, false, "", row, { kind: "missing-tool", device: "" }],
+        ["closed details read none", listed, true, "", null, { kind: "none", device: "" }]
+    ]) assert.deepEqual(plain(logic.addressSource(network, tool, device, open)), want, name);
+    const read = [ask(office, "wlan0"), start(office), answer("a")].reduce((at, step) => step(at), logic.NO_DETAILS);
+    for (const [over, status] of [[{}, "Connected"], [{ connected: false }, "Saved"], [{ connected: false, known: false }, "Not connected"],
+        [{ connected: false, changing: true }, "Connecting…"]]) {
+        const want = [{ label: "Status", value: status }, { label: "Security", value: "WPA2" }, { label: "Signal strength", value: "57%" }];
+        assert.deepEqual(facts(read, over), over.connected === false ? want : want.concat(rows("a")));
+    }
+}
 function suite(logic) {
     // This exercises the shared endpoint itself. QML smoke owns proof that
     // the real service Process outlives the form during UUID cleanup.
@@ -557,9 +620,7 @@ function suite(logic) {
     assert.match(logic.summary({ state: "connected", wifi, ethernet }), /Home/);
     assert.equal(logic.summary({ state: "offline", wifi: [], ethernet: [{ name: "enp11s0", state: "no-cable" }] }), logic.stateText("offline"));
     assert.equal(logic.summary({ state: "limited", wifi, ethernet }), logic.stateText("limited"));
-    assert.equal(JSON.stringify(logic.details("GENERAL.DEVICE:wlan0\nGENERAL.CONNECTION:Office\\:west\\\\desk\nIP6.ADDRESS[1]:fe80\\:\\:1/64\nWIFI.PSK:no")), JSON.stringify([
-        { key: "GENERAL.DEVICE", value: "wlan0" }, { key: "GENERAL.CONNECTION", value: "Office:west\\desk" }, { key: "IP6.ADDRESS[1]", value: "fe80::1/64" }
-    ]));
+    detailsSuite(logic);
 }
 suite(load(file, commons));
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "network-logic-"));
@@ -583,7 +644,11 @@ try {
         ["permission refusal", 'if (value === "no" || value === "auth") return "denied";', 'if (value === "no" || value === "auth") return "allowed";'],
         ["operation recovery", 'return "terminal";', 'return "pending";'],
         ["share requires a saved profile", '!!row.known && (supportsPsk', 'true && (supportsPsk'],
-        ["details allowlist", 'shown.test(key)', 'true'],
+        ["details fields under their own labels", 'entry.field.test(columns[0])', 'true'],
+        ["a request during another read waits", 'book.queue.concat([name])', 'book.running === null ? book.queue.concat([name]) : book.queue'],
+        ["an earlier connection's answer is dropped", '{ name: run.name, link: "" } : run', 'run : run'],
+        ["a changed link drops its addresses", '.filter(name => book.readings[name].link === linkOf(links, name))', ''],
+        ["addresses only for the network they were read on", 'row.connected && reading.link === JSON.stringify([row.interface, [row.name]])', 'row.connected'],
         ["a wired device without a link has no cable", 'return link ? "disconnected" : "no-cable";', 'return "disconnected";'],
         ["connected wired devices first", 'Number(b.state === "connected") - Number(a.state === "connected")', '0'],
         ["the summary names the connected wired device", 'row => row.state === "connected");', 'row => true);']

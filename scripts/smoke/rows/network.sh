@@ -278,10 +278,95 @@ net_qr_released() {
   printf 'network-lifetime: case=%s qrOwners=%s\n' "$1" "$(net_qr_owner_count)"
 }
 net_qr_encoder_ready() { if [[ -f $net_qr_dir/ready ]]; then echo yes; else echo no; fi; }
-net_menu_selection() { ipc smoke menus panel vgs.network | py_reply 'import json,sys; print(json.dumps([m["current"] for m in json.load(sys.stdin) if m["opened"]]))'; }
+net_menu_selection() { ipc smoke menus "${1:-panel}" vgs.network | py_reply 'import json,sys; print(json.dumps([m["current"] for m in json.load(sys.stdin) if m["opened"]]))'; }
 # Menu.opened can precede its native keyboard focus. End is idempotent:
 # every poll delivers a real key and observes the last action before Enter.
-net_menu_end() { type_keys -k End; net_menu_selection; }
+net_menu_end() { type_keys -k End; net_menu_selection "${1:-panel}"; }
+# net_pick_details LABEL HOST LAST ROWS [away]: Details from the menu of the
+# selected network, by keyboard: LAST is the menu's last entry it can reach,
+# and the block draws ROWS. With `away` the pointer rests off every window
+# and Return waits until HOST's window reads no keyboard: with the pointer
+# over that window it can hold the keyboard while its menu is open, and
+# Back then takes the focus with nothing left to take its ring.
+net_pick_details() {
+  [[ -z ${5:-} ]] || rest_pointer || fail "$1: the pointer did not leave the window"
+  type_keys -k Menu
+  expect_poll "$1: the Details menu starts at $3" "[\"$3\"]" net_menu_end "$2"
+  if [[ $3 != Details ]]; then
+    type_keys -k Up
+    expect_poll "$1: the Wi-Fi menu selects Details" '["Details"]' net_menu_selection "$2"
+  fi
+  [[ -z ${5:-} ]] || expect_poll "$1: the open menu has the keyboard" false ipc smoke readDescendant "$2" vgs.network NetworkBody hasKeyboard
+  type_keys -k Return
+  expect_poll "$1: the network's details draw under plain labels" "{\"visible\":true,\"rows\":[$4]}" ipc smoke networkDetails "$2"
+}
+# net_open_details LABEL HOST NETWORK LAST ROWS [away]: net_pick_details on
+# NETWORK, the selected one, with its details under its row and Back holding
+# the keyboard in view with its ring.
+net_open_details() {
+  net_pick_details "$1" "$2" "$4" "$5" "${6:-}"
+  expect_poll "$1: Back holds the keyboard in view" '["Button","Back to networks",true,true,true]' ipc smoke focused "$2" vgs.network
+  expect_poll "$1: the details stand under their network's row" under net_details_place "$2" "$3"
+}
+# net_click_entry TEXT: a click on the entry TEXT of the menu open in System.
+# popupItemGeometry answers in System's own frame, since a toplevel does not
+# know its place, so the offset click_item adds carries that place.
+net_click_entry() {
+  local window entry dx dy
+  window="$(surface_box 'window:System Settings')" || return 1
+  entry="$(ipc smoke popupItemGeometry window vgs.network "" "" MenuItem "$1")" || return 1
+  [[ $window == \[* && $entry == \[* ]] || return 1
+  read -r dx dy < <(python3 -c 'import json,sys; w,e=map(json.loads,sys.argv[1:]); print(w[0]+e[2]/2, w[1]+e[3]/2)' "$window" "$entry") || return 1
+  click_item popup:window vgs.network "" "" MenuItem "$1" "$dx" "$dy"
+}
+# net_details_place HOST NETWORK: `under` while the details title starts
+# within one row's height of the bottom of NETWORK's row, else the two boxes.
+net_details_place() {
+  local row title
+  row="$(ipc smoke shownWindowGeometry "$1" vgs.network DeviceRow "$2")" || return 1
+  title="$(ipc smoke shownWindowGeometry "$1" vgs.network Label 'Connection details')" || return 1
+  [[ $row == \[* && $title == \[* ]] || { echo "absent row=$row title=$title"; return 0; }
+  python3 -c 'import json,sys; r,t=map(json.loads,sys.argv[1:]); gap=t[1]-r[1]-r[3]; print("under" if 0 <= gap < r[3] else "apart row=%s title=%s" % (r,t))' "$row" "$title"
+}
+net_details_side() { local place; place="$(net_details_place "$@")" || return 1; printf '%s\n' "${place%% *}"; }
+# net_row_view HOST NETWORK: `whole` while all of NETWORK's row stands in its
+# view, clear of the band that fades at each edge, else `cut` and the boxes.
+net_row_view() {
+  local row view fade
+  row="$(ipc smoke shownWindowGeometry "$1" vgs.network DeviceRow "$2")" || return 1
+  view="$(ipc smoke viewHolding "$1" vgs.network "$2")" || return 1
+  fade="$(ipc smoke themeValue scrollArea.fadeHeight)" || return 1
+  [[ $row == \[* && $view == \{* ]] || return 1
+  python3 -c 'import json,sys; r,v,fade=map(json.loads,sys.argv[1:]); box=v["box"]; print("whole" if r[1] >= box[1]+fade and r[1]+r[3] <= box[1]+box[3]-fade else "cut row=%s view=%s" % (r,box))' "$row" "$view" "$fade"
+}
+net_row_shown() { local shown; shown="$(net_row_view "$@")" || return 1; printf '%s\n' "${shown%% *}"; }
+# net_scroll_away: the open details' page scrolled up to Hotspot, its new
+# place in net_away; net_scrolled is `kept` while the page stands there. A
+# state word fails, so an unread page never counts as moved.
+net_page_at() {
+  local at
+  at="$(ipc smoke viewHolding window vgs.system 'VGS Smoke Wi-Fi' | py_reply 'import json,sys; print(float(json.load(sys.stdin)["contentY"]))')" || return 1
+  [[ $at =~ ^[0-9]+([.][0-9]+)?$ ]] || return 1
+  printf '%s\n' "$at"
+}
+net_scroll_away() {
+  ipc smoke revealText window vgs.system SectionHeader Hotspot >/dev/null || return 1
+  net_away="$(net_page_at)"
+}
+net_scrolled() { local now; now="$(net_page_at)" || return 1; if [[ $now == "$net_away" ]]; then echo kept; else echo moved; fi; }
+# net_list_height HOST: the Wi-Fi list's height. A state word fails, so two
+# absent lists never read as the same height.
+net_list_height() {
+  local height
+  height="$(ipc smoke readMatchingDescendant "$1" vgs.network Section title 'Wi-Fi networks' height)" || return 1
+  [[ $height =~ ^[0-9]+([.][0-9]+)?$ ]] || return 1
+  printf '%s\n' "$height"
+}
+# net_address_reply ADDRESS: the details tool answers wlan0 with ADDRESS.
+net_address_reply() { device_reply nmcli 0 $'GENERAL.DEVICE:wlan0\nGENERAL.HWADDR:02\\:00\\:5E\\:00\\:53\\:01\nIP4.ADDRESS[1]:'"$1"$'/24\nIP4.GATEWAY:192.0.2.1\nIP4.DNS[1]:192.0.2.1\nIP4.DNS[2]:192.0.2.53\nIP6.ADDRESS[1]:fe80\\:\\:738c\\:84bc\\:7730\\:97e1/64' -t device show wlan0; }
+# net_list_end HOST: the selected network after End, which every poll sends
+# again, since the closing menu's window can still hold the keyboard.
+net_list_end() { type_keys -k End; ipc smoke readDescendant "$1" vgs.network NetworkBody currentKey; }
 net_qr_child_stopped() { python3 - "$net_qr_dir/ready" <<'PYSTOP'
 import os,pathlib,sys
 p=pathlib.Path(sys.argv[1])
@@ -541,7 +626,7 @@ expect_poll "the pane owns one scan lease" '{"leases":1,"device":"wlan0","scanni
 net_wifi_autojoin() { net_snapshot | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["network"]["wifiAutoconnect"]))'; }
 net_wifi_autojoin_click() {
   local rect x y
-  rect="$(ipc smoke scopedWindowGeometry window vgs.network NavigationRow 'Wi-Fi device' Switch 'Auto-join')" || return 1
+  rect="$(ipc smoke scopedWindowGeometry window vgs.network NavigationRow wlan0 Switch 'Auto-join')" || return 1
   [[ $rect == \[* ]] || return 1
   read -r x y < <(at_centre 'window:System Settings' "$rect") || return 1
   hover "$((x + 1))" "$y" || return 1
@@ -549,7 +634,7 @@ net_wifi_autojoin_click() {
 }
 if net_autojoin="$(net_wifi_autojoin)" && [[ $net_autojoin == true || $net_autojoin == false ]]; then
   if [[ $net_autojoin == true ]]; then net_inverted=false; else net_inverted=true; fi
-  ipc smoke revealScopedText window vgs.system NavigationRow 'Wi-Fi device' Switch 'Auto-join' | py_reply 'import json,sys; json.load(sys.stdin)' || fail "Auto-join did not scroll into view"
+  ipc smoke revealScopedText window vgs.system NavigationRow wlan0 Switch 'Auto-join' | py_reply 'import json,sys; json.load(sys.stdin)' || fail "Auto-join did not scroll into view"
   net_wifi_autojoin_click || fail "the Wi-Fi device row has no clickable Auto-join switch"
   expect_poll "Auto-join writes the Wi-Fi device" "$net_inverted" net_wifi_autojoin
   expect "Auto-join leaves the details closed" '""' ipc smoke readDescendant window vgs.network NetworkBody openDetails
@@ -1050,14 +1135,35 @@ expect_poll "closing Share stops its owned encoder" stopped net_qr_child_stopped
 net_qr_released cancelled
 expect "buffered output cannot reopen Share" closed ipc smoke networkShare panel
 net_qr_world ready
-device_reply nmcli 0 $'GENERAL.DEVICE:wlan0\nIP4.ADDRESS[1]:192.0.2.2/24' -t device show wlan0
+net_address_reply 192.0.2.2
+net_saved_facts='["Status","Saved"],["Security","WPA2"],["Signal strength","82%"]'
+net_joined_facts='["Status","Connected"],["Security","WPA2"],["Signal strength","82%"],["Hardware address","02:00:5E:00:53:01"],["IPv4 address","192.0.2.2/24"],["IPv4 gateway","192.0.2.1"],["IPv4 DNS servers","192.0.2.1\n192.0.2.53"],["IPv6 address","fe80::738c:84bc:7730:97e1/64"]'
+# The weaker second network lists below the saved one, so the details of
+# each tell their own row from the other row and from the list's end.
+net_expect_fixture "the details list gains a second network" enterprise || return 1
+expect_poll "the details list shows its second network" True net_enterprise_seen
+net_open_details "Saved network" panel 'VGS Smoke Wi-Fi' 'Share QR code' "$net_saved_facts"
+# Back is inside the list, whose Delete forgets the selected network.
+type_keys -k Delete -k Return
+expect_poll "Back closes the details" no-section ipc smoke networkDetails panel
+expect "Delete on Back forgets no network" True net_known
+expect "Delete on Back starts no operation" idle net_action
 type_keys -k Menu
-expect_poll "the flyout's Wi-Fi menu opens" true ipc smoke readDescendant panel vgs.network Menu opened
-expect_poll "the Details menu starts at Share QR code" '["Share QR code"]' net_menu_end
-type_keys -k Up
-expect_poll "the Wi-Fi menu selects Details" '["Details"]' net_menu_selection
+expect_poll "Back returns the keyboard to the network's row" '["Share QR code"]' net_menu_end
+type_keys -k Escape
+expect_poll "the returned row's menu closes" false ipc smoke readDescendant panel vgs.network Menu opened
+expect_poll "End selects the second network" '"[\"wlan0\",\"VGS Enterprise Wi-Fi\"]"' net_list_end panel
+net_closed_height="$(net_list_height panel)" || net_closed_height=unread
+net_open_details "Second network" panel 'VGS Enterprise Wi-Fi' Details '["Status","Not connected"],["Security","WPA2 Enterprise"],["Signal strength","70%"]'
 type_keys -k Return
-expect_poll "the flyout Details menu action draws its result" '{"visible":true,"rows":[["GENERAL.DEVICE","wlan0"],["IP4.ADDRESS[1]","192.0.2.2/24"]]}' ipc smoke networkDetails panel
+expect_poll "Back closes the second network's details" no-section ipc smoke networkDetails panel
+type_keys -k Menu
+expect_poll "Back returns the keyboard to the second network's row" '["Details"]' net_menu_end
+expect "Back returns the list to its height" "$net_closed_height" net_list_height panel
+type_keys -k Escape
+expect_poll "the second row's menu closes" '[]' net_menu_selection
+net_expect_fixture "the details list loses its second network" unenterprise || return 1
+expect_poll "the details list shows the saved network alone" False net_enterprise_seen
 expect "the flyout closes" ok ipc shell hide panel vgs.network
 expect_poll "closing the flyout keeps the pane's scan" '{"leases":1,"device":"wlan0","scanning":true}' ipc smoke networkScan
 expect "the scanner observer retains the first fake device" ok ipc smoke networkRememberDevice
@@ -1328,6 +1434,27 @@ expect_poll "the disconnect retry completes" False net_joined
 expect_poll "the successful disconnect releases the operation" idle net_action
 expect "the saved exact PSK can reconnect" ok net_do connect
 expect_poll "the exact saved PSK reconnects" True net_joined
+expect_poll "the reconnect releases the operation" idle net_action
+net_open_details "Joined network" window 'VGS Smoke Wi-Fi' 'Share QR code' "$net_joined_facts" away
+net_scroll_away || fail "the joined network's page did not scroll away from its details"
+expect "the joined network leaves under its details" ok net_do disconnect
+expect_poll "a disconnect drops the connection's addresses" "{\"visible\":true,\"rows\":[$net_saved_facts]}" ipc smoke networkDetails window
+expect_poll "the disconnect releases the operation" idle net_action
+# The new connection has its own address, so the old reading cannot pass.
+net_address_reply 192.0.2.3
+expect "the network joins again under its details" ok net_do connect
+expect_poll "the new connection's addresses are read" "{\"visible\":true,\"rows\":[${net_joined_facts/192.0.2.2/192.0.2.3}]}" ipc smoke networkDetails window
+expect_poll "the join releases the operation" idle net_action
+expect "a page scrolled away from the details stays there" kept net_scrolled
+type_keys -k Escape
+expect_poll "Escape closes the details" no-section ipc smoke networkDetails window
+expect "Escape in the details keeps System open" shown net_shown window
+click_item 'scoped:System Settings' window vgs.network DeviceRow 'VGS Smoke Wi-Fi' IconButton 'More actions' || fail "the network's menu button could not be clicked"
+expect_poll "the clicked menu opens with no entry selected" '[null]' net_menu_selection window
+net_click_entry Details || fail "the network's Details could not be clicked"
+expect_poll "a click on Details gives Back the keyboard with no ring" '["Button","Back to networks",false,false,true]' ipc smoke focused window vgs.network
+type_keys -k Escape
+expect_poll "Escape closes the clicked details" no-section ipc smoke networkDetails window
 net_expect_fixture "the forget refusal is installed" refuse-forget || return 1
 expect "a refused forget starts one operation" ok net_do forget
 expect "the sandbox advances the forget watchdog" ok ipc smoke networkWatchdog true
@@ -1414,7 +1541,7 @@ net_settled_below() {
   return 1
 }
 net_spinners() { ipc smoke itemValues window vgs.network Spinner visible | py_reply 'import json,sys; print(sum(1 for r in json.load(sys.stdin) if r["visible"]))'; }
-net_detail_state() { net_snapshot | py_reply 'import json,sys; d=json.load(sys.stdin)["network"]["detail"]; print(d["interface"] + " " + d["state"])'; }
+net_detail_state() { net_snapshot | py_reply 'import json,sys; d=json.load(sys.stdin)["network"]["details"].get(sys.argv[1]); print(d["state"] if d else "unread")' "$1"; }
 # net_details_layout LABEL: opens enp10s0's Details in System while its
 # read is held and sets net_layout to `steady` when the enp11s0 row stays
 # put during the read and moves once the rows draw, else to
@@ -1429,11 +1556,11 @@ net_details_layout() {
   before="$(net_settled_below)" || true
   touch -- "$net_hold"
   click_in "window:System Settings" window vgs.network NavigationRow enp10s0 || fail "$1: the click on enp10s0 failed"
-  expect_poll "$1: the held read is loading" "enp10s0 loading" net_detail_state
+  expect_poll "$1: the held read is loading" loading net_detail_state enp10s0
   expect_poll "$1: the expanded row shows one spinner" 1 net_spinners
   during="$(net_below)" || during=unread
   rm -f -- "$net_hold"
-  expect_poll "$1: Details draws the device's rows" '{"visible":true,"rows":[["GENERAL.DEVICE","enp10s0"],["IP4.ADDRESS[1]","192.0.2.10/24"]]}' ipc smoke networkDetails window
+  expect_poll "$1: Details draws the device's rows" '{"visible":true,"rows":[["IPv4 address","192.0.2.10/24"]]}' ipc smoke networkDetails window
   expect "$1: the spinner stops once the rows draw" 0 net_spinners
   after="$(net_below)" || after=unread
   expect "$1: System closes the pane" ok ipc shell hide window vgs.system
@@ -1600,11 +1727,42 @@ expect_poll "the flyout motion returns after the close-frame check" 100 ipc smok
 device_reply nmcli 0 $'GENERAL.DEVICE:enp10s0\nIP4.ADDRESS[1]:192.0.2.10/24' -t device show enp10s0
 net_details_layout "Details"
 expect "Details expands with a stable layout" steady printf '%s\n' "$net_layout"
+# net_activate: the mock activates the saved profile at once, with the
+# activation drop-active ends; its ActivateConnection holds a profile with
+# no password in Connecting.
+net_activate() { python3 - "unix:path=$rt_dir/system-bus" <<'PYACTIVATE'
+import sys
+
+import dbus
+
+manager = "/org/freedesktop/NetworkManager"
+bus = dbus.bus.BusConnection(sys.argv[1])
+root = dbus.Interface(bus.get_object("org.freedesktop.NetworkManager", "/org/freedesktop"), "org.freedesktop.DBus.Mock")
+root.AddActiveConnection([manager + "/Devices/wlan0"], manager + "/Settings/network_saved", manager + "/AccessPoint/ap0", "network_active", dbus.UInt32(2))
+print("ok")
+PYACTIVATE
+}
+# Joined, the details with the two wired rows overflow the dropdown, whose
+# body is short until its card lands on them.
+net_expect_fixture "the tall details restore a saved profile" prepare || return 1
+expect "the tall details join the saved network" ok net_activate
+expect_poll "the tall details' network is joined" True net_joined
+net_address_reply 192.0.2.2
+net_widget_click || fail "the click on the widget for the tall details failed"
+expect_poll "the tall details' dropdown opens" shown net_shown panel
+expect_poll "the tall details' list takes the keyboard" true ipc smoke activeFocusWithin panel vgs.network NetworkBody
+net_open_details "Tall details" panel 'VGS Smoke Wi-Fi' 'Share QR code' "$net_joined_facts"
+expect_poll "the dropdown's card lands on the tall details" false ipc smoke readDescendant panel vgs.network Pane cardGrowing
+expect "the whole row of the chosen network stands in the dropdown's view" whole net_row_shown panel 'VGS Smoke Wi-Fi'
+expect "the tall details' dropdown closes" ok ipc shell hide panel vgs.network
+expect_poll "the tall details' dropdown is gone" hidden net_shown panel
 # Controls: a widget that toggles without its anchor opens the centred
 # layer, and a body that draws a line while loading moves the row under it.
+# The same copy holds the details controls, read after these.
 net_copy="$home/.config/vgshell/plugins/vgs.network"
 net_copy_plugin
 net_control wired
+net_control details
 rescan "the dropdown and layout controls are discovered"
 expect_poll "the controls' service publishes the wired devices" '[["enp10s0", "connected"], ["enp11s0", "no-cable"]]' net_wired
 net_widget_click || fail "the click on the control widget failed"
@@ -1614,8 +1772,87 @@ expect "the control's panel closes" ok ipc shell hide panel vgs.network
 expect_poll "the control's panel is gone" hidden net_shown panel
 net_details_layout "Details control"
 expect "control: a line drawn while loading moves the row under it" moved-while-loading printf '%s\n' "${net_layout%% *}"
+# The details controls: an address read for a device that is not listed, a
+# row revealed before its details, details apart from their row, Back
+# without the keyboard's second hand-off, a layout that reveals the details
+# wherever the user scrolled, a Wi-Fi reading that outlives its connection,
+# and closed details that keep their height.
+expect "System opens the returned-device control" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
+expect_poll "the returned-device control lists the wired devices" '[["enp10s0", true], ["enp11s0", true]]' net_wired_listed window
+expect "the returned-device control scrolls to enp10s0" scrolled net_reveal
+click_in "window:System Settings" window vgs.network NavigationRow enp10s0 || fail "the click on the returned-device control failed"
+expect_poll "the returned-device control draws its details" '{"visible":true,"rows":[["IPv4 address","192.0.2.10/24"]]}' ipc smoke networkDetails window
+net_expect_fixture "the control's device leaves under its details" unwired || return 1
+expect_poll "the control's details leave with their device" no-section ipc smoke networkDetails window
+net_expect_fixture "the control's device returns" wired || return 1
+expect_poll "the returned-device control lists the devices again" '[["enp10s0", true], ["enp11s0", true]]' net_wired_listed window
+# The service reads one device at a time, in the order asked, so this
+# answer follows that of any read the returned device asked for.
+device_reply nmcli 0 'GENERAL.DEVICE:enp11s0' -t device show enp11s0
+expect "a later read is asked for" ok ipc vgs.network invoke details enp11s0
+expect_poll "the later read answers" ready net_detail_state enp11s0
+expect "with an unlisted device read, the returned device is not asked for" unread net_detail_state enp10s0
+net_returned_control() { (failures=0 behaviour_failures=0; expect "the returned device's details are read again" '{"visible":true,"rows":[["IPv4 address","192.0.2.10/24"]]}' ipc smoke networkDetails window >"$sandbox/network-returned-control.log"; echo "$failures"); }
+expect "control: with an unlisted device read, the returned device's details assertion fails" 1 net_returned_control
+control_output "$sandbox/network-returned-control.log"
+expect "System closes the returned-device control" ok ipc shell hide window vgs.system
+expect_poll "the returned-device control's pane is gone" hidden net_shown window
+expect_poll "the details controls' network is joined" True net_joined
+expect "the reveal control's flyout opens" ok ipc shell summon panel vgs.network '{}'
+expect_poll "the reveal control's list takes the keyboard" true ipc smoke activeFocusWithin panel vgs.network NetworkBody
+net_pick_details "Reveal control" panel 'Share QR code' "$net_joined_facts"
+expect_poll "the reveal control's card lands" false ipc smoke readDescendant panel vgs.network Pane cardGrowing
+expect_poll "control: a row revealed before its details is cut" cut net_row_shown panel 'VGS Smoke Wi-Fi'
+expect "the reveal control's flyout closes" ok ipc shell hide panel vgs.network
+expect_poll "the reveal control's flyout is gone" hidden net_shown panel
+expect "System opens the details controls" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
+expect_poll "the details controls list the joined network" '[["VGS Smoke Wi-Fi", 82, true, true]]' net_rows window
+net_pick_details "Details controls" window 'Share QR code' "$net_joined_facts" away
+# The body records whether its window lacked the keyboard as Back took the
+# focus, and the control's copy never clears that record.
+expect "the details controls' Back took the focus before the keyboard returned" true ipc smoke readDescendant window vgs.network NetworkBody backWaits
+expect_poll "control: without the second hand-off Back holds the keyboard with no ring" '["Button","Back to networks",false,false,true]' ipc smoke focused window vgs.network
+expect_poll "the details controls' addresses are read again" ready net_detail_state wlan0
+expect "control: details apart from their network's row do not stand under it" apart net_details_side window 'VGS Smoke Wi-Fi'
+net_open_height="$(net_list_height window)" || net_open_height=unread
+net_scroll_away || fail "the details controls' page did not scroll away from its details"
+net_expect_fixture "the details controls' network is left" drop-active || return 1
+expect_poll "the details controls draw the left network's facts" "{\"visible\":true,\"rows\":[$net_saved_facts]}" ipc smoke networkDetails window
+net_address_reply 192.0.2.3
+expect "the details controls join the network again" ok net_activate
+expect_poll "control: a reading that outlives its connection draws the old address" "{\"visible\":true,\"rows\":[$net_joined_facts]}" ipc smoke networkDetails window
+expect_poll "control: a layout that always reveals the details pulls the page back" moved net_scrolled
+type_keys -k Escape
+expect_poll "Escape closes the details controls' details" no-section ipc smoke networkDetails window
+net_expect_fixture "the details controls end their connection" drop-active || return 1
+expect_poll "the details controls' network is disconnected" False net_joined
+expect "the details controls forget their profile" ok net_do forget
+expect_poll "the details controls' profile is gone" False net_known
+expect "control: closed details that keep their height leave the list as tall as with them open" "$net_open_height" net_list_height window
+expect "System closes the details controls" ok ipc shell hide window vgs.system
+expect_poll "the details controls' pane is gone" hidden net_shown window
 net_drop_plugin_copy
 rescan "the shipped plugin is restored after the dropdown controls"
+expect_poll "the restored service publishes the wired devices" '[["enp10s0", "connected"], ["enp11s0", "no-cable"]]' net_wired
+touch -- "$net_hold"
+expect "a wired device's details are asked for" ok ipc vgs.network invoke details enp10s0
+expect "Wi-Fi details are taken during that read" ok ipc vgs.network invoke details wlan0
+expect "the Wi-Fi read waits for the wired one" loading net_detail_state wlan0
+rm -f -- "${net_hold:?}"
+expect_poll "the wired read answers" ready net_detail_state enp10s0
+expect_poll "the waiting Wi-Fi read answers" ready net_detail_state wlan0
+expect "System opens for a device that leaves" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
+expect_poll "the leaving device's pane is mounted" shown net_shown window
+expect_poll "the leaving device's pane lists it" '[["enp10s0", true], ["enp11s0", true]]' net_wired_listed window
+expect "the leaving device scrolls into view" scrolled net_reveal
+click_in "window:System Settings" window vgs.network NavigationRow enp10s0 || fail "the leaving device's row could not be clicked"
+expect_poll "the leaving device's details draw" '{"visible":true,"rows":[["IPv4 address","192.0.2.10/24"]]}' ipc smoke networkDetails window
+net_expect_fixture "the device leaves under its details" unwired || return 1
+expect_poll "the details leave with their device" no-section ipc smoke networkDetails window
+net_expect_fixture "the device returns" wired || return 1
+expect_poll "the returned device's details are read again" '{"visible":true,"rows":[["IPv4 address","192.0.2.10/24"]]}' ipc smoke networkDetails window
+expect "System closes after the device returned" ok ipc shell hide window vgs.system
+expect_poll "the returned device's pane is gone" hidden net_shown window
 net_expect_fixture "the mock removes the Ethernet devices" unwired || return 1
 expect_poll "Network lists no wired device" '[]' net_wired
 expect_poll "Network is disconnected again" '"offline"' net_state

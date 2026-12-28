@@ -9,7 +9,9 @@ import "NetworkLogic.js" as Logic
 // secrets to NetworkManager; IPC receives public identity alone.
 // A device's Details draws its rows once they are read: while the service
 // reads, the row shows a Spinner and its content takes no height, so the
-// rows under it move once.
+// rows under it move once. A Wi-Fi network's Details draws under that
+// network's row at once, with the facts of the row, and its addresses join
+// them once they are read.
 // The Wi-Fi password prompt is a Dialog over a Scrim in the body's own
 // window, drawn over `promptPane` when the host names one: the dropdown
 // names its own Pane, so the Scrim also covers the title row's switch and
@@ -34,8 +36,35 @@ FocusScope {
     property var shareTarget: null
     property var joinTarget: undefined
     property string joinInterface: ""
+    // One details view is open at a time: a network's, by its row's key, or
+    // a device's, by its name.
+    property string openNetwork: ""
     property string openDetails: ""
-    property var readyDetails: ({})
+    readonly property var detailsRow: rows.find(row => row.key === openNetwork) || null
+    readonly property var addressSource: Logic.addressSource(network, detailsReady, openDetails, detailsRow)
+    // The device whose addresses the open view draws, and the same while no
+    // reading stands for it: the service drops one when the link changes.
+    readonly property string addressDevice: addressSource.device
+    readonly property string unreadDevice: addressDevice !== "" && readingFor(addressDevice) === null ? addressDevice : ""
+    // The service publishes the read into `network` before its call returns,
+    // which would update this binding inside its own update: Qt logs a
+    // binding loop and keeps the old value. Qt.callLater leaves it first.
+    onUnreadDeviceChanged: if (unreadDevice !== "") Qt.callLater(root.readAddresses)
+    // Whether this window has the keyboard: its root item takes and loses
+    // the focus with it (QQuickWindow::focusInEvent, focusOutEvent, Qt
+    // 6.12.1). In a popup window an item reads activeFocus even without it
+    // (QQuickDeliveryAgentPrivate::setFocusInScope).
+    readonly property bool hasKeyboard: root.Window.contentItem !== null && root.Window.contentItem.focus
+    // Whether Back took the focus while the closing menu's window still had
+    // the keyboard. The keyboard's return gives Back Qt's window reason,
+    // which draws no ring (FocusRing), so the focus is handed over again.
+    property bool backWaits: false
+    onHasKeyboardChanged: {
+        if (!hasKeyboard || !backWaits) return;
+        backWaits = false;
+        const entry = entryOf(openNetwork);
+        if (entry !== null && entry.details.activeFocus) focusNetworkDetails();
+    }
     property bool showHotspot: false
     property string hotspotDraftName: ""
     property bool hotspotNameEdited: false
@@ -43,7 +72,7 @@ FocusScope {
     // Whether the details tool is installed; its install is the plugin's
     // own offer, as a join's and a share's are.
     readonly property bool detailsReady: shell !== null && !shell.requirements.missing.includes("nmcli")
-    readonly property var network: values.network || ({ wifi: [], ethernet: [], state: "unavailable", action: { kind: "idle" }, prompt: null, detail: { state: "idle", rows: [] } })
+    readonly property var network: values.network || ({ wifi: [], ethernet: [], state: "unavailable", action: { kind: "idle" }, prompt: null, details: ({}) })
     readonly property var rows: network.wifi || []
     readonly property var hotspot: network.hotspot || ({
         state: "unknown", name: "", saved: false, pending: "", warning: "", problem: "", disabledReason: "Checking the Wi-Fi card.", tools: []
@@ -90,6 +119,11 @@ FocusScope {
     // Flickable.contentY is the content coordinate at the view's top edge
     // (Qt 6 Flickable reference).
     property Flickable promptView: null
+    // The area that scrolls the body in either host.
+    readonly property ScrollArea scrollArea: {
+        for (let at = parent; at !== null; at = at.parent) if (at instanceof ScrollArea) return at;
+        return null;
+    }
     property real promptOrigin: 0
     readonly property real shownTop: promptPane !== null || promptView === null ? 0 : Math.max(0, Math.min(height, promptView.contentY - promptOrigin))
     readonly property real shownBottom: promptPane !== null ? promptPane.height : promptView === null ? height : Math.max(shownTop, Math.min(height, promptView.contentY - promptOrigin + promptView.height))
@@ -107,6 +141,7 @@ FocusScope {
     function close() {
         closeJoin();
         closeShare();
+        openNetwork = "";
         Logic.closeHotspot(leaseId);
         hotspotPassword.text = "";
         if (promptKey !== "") cancelPassword(false);
@@ -119,6 +154,9 @@ FocusScope {
     }
     Component.onDestruction: close()
     onRowsChanged: {
+        // Back leaves with the details, and Qt hands its focus to `list`,
+        // the scope around it, or past a hidden list to the host.
+        if (openNetwork !== "" && !rows.some(row => row.key === openNetwork)) openNetwork = "";
         if (currentKey === "" || !rows.some(row => row.key === currentKey)) currentKey = rows.length ? rows[0].key : "";
         if (promptKey !== "" && !rows.some(row => row.key === promptKey)) cancelPassword();
         if (shareTarget !== null && !rows.some(row => row.key === shareTarget.key && row.known)) closeShare();
@@ -127,15 +165,6 @@ FocusScope {
     onNetworkChanged: {
         if (!network.wifiEnabled || !network.hasWifi || (joinTarget !== undefined && joinInterface !== network.wifiInterface)) closeJoin();
         if (!network.wifiEnabled) closeShare();
-        const detail = network.detail || {};
-        if (detail.interface !== undefined && detail.interface !== "" && detail.state === "ready") {
-            const rows = detail.rows || [];
-            if (JSON.stringify(readyDetails[detail.interface] || []) !== JSON.stringify(rows)) {
-                const kept = Object.assign({}, readyDetails);
-                kept[detail.interface] = rows;
-                readyDetails = kept;
-            }
-        }
         const next = network.prompt ? network.prompt.key : "";
         if (next === promptKey) return;
         const held = prompt.activeFocus;
@@ -237,26 +266,72 @@ FocusScope {
         n.connectWithPsk(secret);
         list.forceActiveFocus(Qt.ShortcutFocusReason);
     }
-    function showDetails(interfaceName) {
-        if (shell === null) return "unavailable";
-        return answered(shell.ipc.call("details", interfaceName));
-    }
-    function openDeviceDetails(interfaceName) {
-        if (interfaceName === "") return;
-        const previous = openDetails;
+    // The service's address reading of a device, null for none.
+    function readingFor(interfaceName) { return (network.details || {})[interfaceName] || null; }
+    // `addressDevice` is empty where the service would refuse: without the
+    // details tool, and for a device that is gone.
+    function readAddresses() { if (shell !== null && addressDevice !== "") shell.ipc.call("details", addressDevice); }
+    // Each opening reads the addresses again; those of the same connection
+    // draw meanwhile.
+    function showDetails(networkKey, interfaceName) {
+        openNetwork = networkKey;
         openDetails = interfaceName;
-        if (showDetails(interfaceName) !== "ok") openDetails = previous;
+        readAddresses();
     }
-    function detailRowsFor(interfaceName) {
-        const detail = network.detail || {};
-        if (detail.interface === interfaceName && detail.rows !== undefined && detail.rows.length > 0) return detail.rows;
-        const kept = readyDetails[interfaceName];
-        return kept === undefined ? [] : kept;
+    function installDetailsTool() {
+        const reply = shell.requirements.offer(["nmcli"]);
+        answered(reply === "satisfied" ? "ok" : reply);
     }
-    function detailStateFor(interfaceName) {
-        const detail = network.detail || {};
-        if (detail.interface === interfaceName) return detail.state;
-        return detailRowsFor(interfaceName).length > 0 ? "ready" : "idle";
+    function entryOf(key) {
+        const index = rows.findIndex(row => row.key === key);
+        return index === -1 ? null : wifiRepeater.itemAt(index);
+    }
+    function showNetworkDetails(row) {
+        // A pointer opens the menu of a row the list has not selected.
+        currentKey = row.key;
+        showDetails(row.key, "");
+        // The menu closes in this turn, after this handler.
+        Qt.callLater(root.focusNetworkDetails);
+    }
+    function focusNetworkDetails() {
+        const entry = entryOf(openNetwork);
+        if (entry !== null && entry.details.item !== null) KeyNavLogic.returnFocus(entry.details.item.back);
+        backWaits = !hasKeyboard;
+        revealNetworkDetails();
+    }
+    // Where the last reveal of the details left the view.
+    property real revealedY: 0
+    // Show the row with its details, then the row, then the title and Back,
+    // so the later ones win where they do not all fit. The dropdown's body is
+    // short while its card grows to the details (Pane.cardGrowing), and
+    // reveal puts the end of what does not fit in view: the entry alone
+    // would leave its row above the body once the card lands.
+    function revealNetworkDetails() {
+        const entry = entryOf(openNetwork);
+        if (scrollArea === null || entry === null || entry.details.item === null) return;
+        const order = [entry, entry.row, entry.details.item.header];
+        for (const item of order) scrollArea.reveal(item);
+        revealedY = scrollArea.contentY;
+    }
+    // Each layout of the details calls it, so addresses that arrive show too,
+    // until the user scrolls or takes the keyboard elsewhere.
+    function followNetworkDetails() {
+        const entry = entryOf(openNetwork);
+        if (scrollArea === null || entry === null || scrollArea.contentY !== revealedY) return;
+        if (entry.details.activeFocus || backWaits) revealNetworkDetails();
+    }
+    // Back lets the focus go first: focus forced on a scope goes to the item
+    // that last held it inside.
+    function focusList() {
+        const entry = entryOf(openNetwork);
+        if (entry !== null) entry.details.focus = false;
+        KeyNavLogic.returnFocus(list);
+    }
+    function closeNetworkDetails() {
+        const index = rows.findIndex(row => row.key === openNetwork);
+        focusList();
+        openNetwork = "";
+        navigation.moveTo(index);
     }
     function share(row) {
         if (!Logic.shareable(row)) return;
@@ -274,6 +349,45 @@ FocusScope {
         shareTarget = null;
     }
 
+    // The label and value lines of a details view, then its failed read. A
+    // line is keyed by its label and reads its value from `rows`, as a
+    // DeviceList row does, so a new signal reading rebuilds no line.
+    component DetailFields: Column {
+        id: fields
+
+        property var rows: []
+        property string detailState: "idle"
+
+        width: parent.width
+        spacing: Theme.stack.row
+        Repeater {
+            model: ScriptModel { values: fields.rows.map(row => row.label) }
+            Field {
+                id: detailField
+                required property string modelData
+                width: fields.width
+                inline: true
+                label: modelData
+                Label {
+                    // A line `rows` drops is read once more before it goes.
+                    text: fields.rows.find(row => row.label === detailField.modelData)?.value ?? ""
+                    role: "value"
+                    width: parent.width
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                }
+            }
+        }
+        Label {
+            width: parent.width
+            visible: parent.detailState === "failed"
+            role: "hint"
+            color: Theme.color.danger
+            text: "The network addresses could not be read."
+            wrapMode: Text.Wrap
+        }
+    }
+
     component DeviceDetails: Disclosure {
         id: details
 
@@ -282,7 +396,7 @@ FocusScope {
         property string stateLine: ""
         property string glyph: "network"
         property bool wifi: false
-        readonly property bool showWifiControls: wifi && root.expanded
+        readonly property var reading: root.readingFor(device)
         readonly property bool shouldOpen: device !== "" && root.openDetails === device
 
         width: parent.width
@@ -295,13 +409,13 @@ FocusScope {
         trailing: [
             Spinner {
                 anchors.verticalCenter: parent.verticalCenter
-                visible: details.expanded && root.detailStateFor(details.device) === "loading" && root.detailRowsFor(details.device).length === 0
+                visible: details.expanded && details.reading !== null && details.reading.state === "loading" && details.reading.rows.length === 0
             },
             Switch {
                 objectName: "network-autojoin"
                 anchors.verticalCenter: parent.verticalCenter
                 size: "sm"
-                visible: details.showWifiControls
+                visible: details.wifi
                 text: "Auto-join"
                 checked: !!root.network.wifiAutoconnect
                 enabled: !!root.network.writable
@@ -312,56 +426,95 @@ FocusScope {
             RowAction {
                 text: "Forget"
                 size: "sm"
-                visible: details.showWifiControls
+                visible: details.wifi
                 enabled: root.selected !== null && root.selected.known && !root.busy
                 onClicked: root.action("forget", root.selected)
             },
             RowAction {
                 text: "Share QR code"
                 size: "sm"
-                visible: details.showWifiControls
+                visible: details.wifi
                 enabled: Logic.shareable(root.selected)
                 onClicked: root.share(root.selected)
             }
         ]
         onExpandedChanged: {
             if (expanded) {
-                if (!shouldOpen) root.openDeviceDetails(device);
+                if (!shouldOpen) root.showDetails("", device);
             } else if (shouldOpen) {
                 root.openDetails = "";
             }
         }
 
-        Column {
+        DetailFields {
             objectName: details.expanded ? "network-details" : ""
+            rows: details.reading === null ? [] : details.reading.rows
+            detailState: details.reading === null ? "idle" : details.reading.state
+        }
+    }
+
+    // One network's details, under its row. The title and Back draw before
+    // the addresses are read. Escape leaves the details first, as it leaves
+    // this plugin's Share and join views.
+    component ConnectionDetails: Column {
+        id: connection
+
+        readonly property alias header: heading
+        readonly property alias back: backButton
+        readonly property var row: root.detailsRow
+        readonly property var reading: row !== null && row.connected ? root.readingFor(row.interface) : null
+
+        objectName: "network-details"
+        spacing: Theme.stack.row
+        topPadding: Theme.stack.group
+        bottomPadding: Theme.stack.group
+        Keys.onEscapePressed: root.closeNetworkDetails()
+
+        // Leave the list's hover plate on its row, as a Disclosure does.
+        HoverHandler { onHoveredChanged: if (hovered) networkCursor.pointerLeave() }
+        Item {
+            id: heading
             width: parent.width
-            spacing: Theme.stack.row
-            readonly property var rows: root.detailRowsFor(details.device)
-            readonly property string detailState: root.detailStateFor(details.device)
+            height: Math.max(title.implicitHeight, backButton.height)
             Label {
-                width: parent.width
-                visible: parent.detailState === "failed"
-                role: "hint"
-                color: Theme.color.danger
-                text: "Connection details could not be read."
-                wrapMode: Text.Wrap
+                id: title
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, backButton.x - Theme.stack.inline)
+                role: "bodyStrong"
+                text: "Connection details"
+                elide: Text.ElideRight
             }
-            Repeater {
-                model: parent.detailState === "failed" ? [] : parent.rows
-                Field {
-                    id: deviceDetailRow
-                    required property var modelData
-                    width: parent.width
-                    inline: true
-                    label: modelData.key
-                    Label {
-                        text: deviceDetailRow.modelData.value
-                        role: "value"
-                        width: parent.width
-                        elide: Text.ElideRight
-                    }
-                }
+            Spinner {
+                anchors.verticalCenter: parent.verticalCenter
+                x: title.width + Theme.stack.inline
+                visible: connection.reading !== null && connection.reading.state === "loading" && connection.reading.rows.length === 0
             }
+            Button {
+                id: backButton
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Back to networks"
+                iconName: "chevron-left"
+                variant: "tertiary"
+                size: "sm"
+                // `list` is the scope around Back, and Qt hands a scope's
+                // focus to the item that last held it inside, so Shift+Tab
+                // would stay here.
+                Keys.onBacktabPressed: root.focusList()
+                onClicked: root.closeNetworkDetails()
+            }
+        }
+        DetailFields {
+            rows: Logic.networkFacts(connection.row, connection.reading)
+            detailState: connection.reading === null ? "idle" : connection.reading.state
+        }
+        Callout {
+            width: parent.width
+            visible: root.addressSource.kind === "missing-tool"
+            tone: "warning"
+            text: "Network addresses need the details tool."
+            linkText: "Install details tool"
+            onActivated: root.installDetailsTool()
         }
     }
 
@@ -529,18 +682,24 @@ FocusScope {
                 implicitHeight: wifiList.implicitHeight
                 activeFocusOnTab: visible && root.rows.length > 0
                 focus: true
-                Keys.onPressed: event => { event.accepted = navigation.handle(event); }
+                // A key on Back is Back's: Delete there must not forget a network.
+                Keys.onPressed: event => {
+                    const entry = root.entryOf(root.openNetwork);
+                    event.accepted = (entry === null || !entry.details.activeFocus) && navigation.handle(event);
+                }
                 ListCursor { id: networkCursor; shown: root.rows.length > 0 }
                 KeyNav {
                     id: navigation
                     count: root.rows.length
                     currentIndex: root.rows.findIndex(row => row.key === root.currentKey)
                     cursor: networkCursor
+                    flickable: root.scrollArea
+                    itemAt: index => wifiRepeater.itemAt(index)?.row
                     labelAt: index => root.rows[index].name
                     onMoved: index => root.currentKey = root.rows[index].key
                     onActivated: index => root.activate(root.rows[index])
                     onRemoved: index => { if (root.rows[index].known) root.action("forget", root.rows[index]); }
-                    onMenuRequested: index => wifiRepeater.itemAt(index).openMenu("key")
+                    onMenuRequested: index => wifiRepeater.itemAt(index).row.openMenu("key")
                 }
                 Column {
                     id: wifiList
@@ -548,24 +707,42 @@ FocusScope {
                     Repeater {
                         id: wifiRepeater
                         model: ScriptModel { values: root.rows; objectProp: "key" }
-                        DeviceRow {
-                            id: wifiRow
+                        Column {
+                            id: wifiEntry
                             required property var modelData
+                            readonly property alias row: wifiRow
+                            readonly property alias details: wifiDetailsLoader
                             width: wifiList.width
-                            text: modelData.name === "" ? "Hidden network" : modelData.name
-                            iconName: Logic.wifiIcon(modelData.strength)
-                            secondary: modelData.changing ? "Connecting…" : (modelData.connected ? "Connected · " : modelData.known ? "Saved · " : "") + Logic.securityLabel(modelData.security)
-                            badge: modelData.strength + "%"
-                            cursor: networkCursor
-                            highlighted: root.currentKey === modelData.key
-                            focusPolicy: Qt.NoFocus
-                            enabled: !!root.network.writable && !root.busy
-                            onClicked: { root.currentKey = modelData.key; root.activate(modelData); }
-                            menuEntries: [
-                                MenuItem { text: "Forget"; iconName: "trash"; enabled: wifiRow.modelData.known; onTriggered: root.action("forget", wifiRow.modelData) },
-                                MenuItem { text: "Details"; iconName: "info"; enabled: root.detailsReady; onTriggered: { root.openDeviceDetails(wifiRow.modelData.interface); } },
-                                MenuItem { text: "Share QR code"; iconName: "qr-code"; enabled: Logic.shareable(wifiRow.modelData); onTriggered: root.share(wifiRow.modelData) }
-                            ]
+                            onHeightChanged: if (details.active) Qt.callLater(root.followNetworkDetails)
+                            DeviceRow {
+                                id: wifiRow
+                                readonly property var modelData: wifiEntry.modelData
+                                width: wifiEntry.width
+                                text: modelData.name === "" ? "Hidden network" : modelData.name
+                                iconName: Logic.wifiIcon(modelData.strength)
+                                secondary: [Logic.wifiStatus(modelData), modelData.changing ? "" : Logic.securityLabel(modelData.security)].filter(Boolean).join(" · ")
+                                badge: modelData.strength + "%"
+                                cursor: networkCursor
+                                highlighted: root.currentKey === modelData.key
+                                focusPolicy: Qt.NoFocus
+                                enabled: !!root.network.writable && !root.busy
+                                onClicked: { root.currentKey = modelData.key; root.activate(modelData); }
+                                menuEntries: [
+                                    MenuItem { text: "Forget"; iconName: "trash"; enabled: wifiRow.modelData.known; onTriggered: root.action("forget", wifiRow.modelData) },
+                                    MenuItem { text: "Details"; iconName: "info"; onTriggered: root.showNetworkDetails(wifiRow.modelData) },
+                                    MenuItem { text: "Share QR code"; iconName: "qr-code"; enabled: Logic.shareable(wifiRow.modelData); onTriggered: root.share(wifiRow.modelData) }
+                                ]
+                            }
+                            Loader {
+                                id: wifiDetailsLoader
+                                x: wifiRow.textStart
+                                width: Math.max(0, wifiEntry.width - x - wifiRow.rightPadding)
+                                active: root.openNetwork === wifiEntry.modelData.key
+                                // An inactive Loader keeps its last height; the
+                                // Column places no hidden child.
+                                visible: active
+                                sourceComponent: ConnectionDetails {}
+                            }
                         }
                     }
                 }
@@ -581,8 +758,8 @@ FocusScope {
         }
         Section {
             width: parent.width
-            visible: !!root.network.hasWifi && (root.expanded || root.openDetails === root.network.wifiInterface)
-            title: "Wi-Fi options"
+            visible: !!root.network.hasWifi && root.expanded
+            title: "Wi-Fi device"
             // The row and its cursor, beside the section's column: a
             // positioner would lay the plate out as a row.
             Item {
@@ -594,8 +771,8 @@ FocusScope {
                     id: wifiDetails
                     cursor: wifiDetailsCursor
                     device: root.network.wifiInterface
-                    label: "Wi-Fi device"
-                    stateLine: root.network.wifiInterface
+                    label: root.network.wifiInterface
+                    stateLine: Logic.stateText(root.rows.some(row => row.connected) ? "connected" : "offline")
                     glyph: "wifi"
                     wifi: true
                 }
@@ -631,10 +808,7 @@ FocusScope {
             RowAction {
                 visible: root.expanded && root.shell !== null && !root.detailsReady
                 text: "Install details tool"
-                onClicked: {
-                    const reply = root.shell.requirements.offer(["nmcli"]);
-                    root.answered(reply === "satisfied" ? "ok" : reply);
-                }
+                onClicked: root.installDetailsTool()
             }
         }
         Section {
