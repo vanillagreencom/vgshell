@@ -493,6 +493,30 @@ Item {
             verify(card.mapToItem(bubble, 0, 0).x >= 0 && card.mapToItem(bubble, card.width, 0).x <= root.width, "the line stays on the layer");
         }
 
+        // A screen line's wider width ends with its task: a fault that comes
+        // while Skydive works draws its step within the card's usual width.
+        function test_a_fault_after_a_wide_screen_line_keeps_the_usual_width() {
+            compare(UnitTheme.override({ font: { size: 24 }, motion: { scale: 0 } }), "ok");
+            QsWindow.window = presentedHost;
+            root.width = 3008;
+            root.height = 900;
+            service.effectiveKeys = { stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y" };
+            const running = { turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 },
+                action: { kind: "running", gen: 0, op: 7, tool: "browser", brain: 4, limit: { kind: "expired" }, cancellation: { kind: "available" } } };
+            service.sessionState = conversation(running);
+            service.screenTask = { name: "Reconcile every expense report since January ".repeat(8).trim(), phase: "working", sharedWith: "OpenAI" };
+            tryVerify(() => bubble.card.kind === "screen", 2000, "the card holds the task's line");
+            verify(renderedFrame(bubble));
+            const card = findChild(bubble, "overlayCard");
+            verify(card.contentWidth > card.maxWidth, "the screen line runs past the usual width: " + card.contentWidth);
+            service.sessionState = conversation(Object.assign({}, running, { fault: { kind: "error", reason: "device-lost target=null from=default microphones=0[]", category: "other" } }));
+            tryVerify(() => bubble.card.kind === "fault", 2000, "the fault takes the card");
+            verify(renderedFrame(bubble));
+            const step = displayedTextItems(bubble).filter(item => item instanceof LinkText && item.visible)[0];
+            verify(step !== undefined, "the fault's step draws");
+            verify(step.width <= card.maxWidth + 0.5, "the step keeps the card's usual width: " + step.width + " of " + card.maxWidth);
+        }
+
         // The open and the close each move the overlay once, one way, the
         // close keeping it drawn while it moves, presenting nothing and
         // taking no pointer, and then hiding it. Both draw the orb whole on

@@ -144,7 +144,9 @@ Item {
         : atTop ? padding : height - padding - statusHeight
     readonly property real bodyTop: atTop ? padding + statusHeight + between : padding
     // The text's width: its widest line, a streaming answer's as its words
-    // come, at most `maxWidth`, held while the box shows.
+    // come, at most `maxWidth`, or `lineMaxWidth` for a screen task's line,
+    // held while the box shows. The held width keeps the current kind's
+    // limit, so a screen line's wider width never outlasts its task.
     readonly property real contentNatural: Math.min(content.kind === "screen" ? lineMaxWidth : maxWidth, Math.ceil(Math.max(
         content.status !== "" ? statusRow.implicitWidth : 0,
         content.body.kind === "heard" ? Math.min(heardLine.implicitWidth, heardFit.atWide) : 0,
@@ -152,7 +154,7 @@ Item {
         content.body.kind === "input" ? Math.min(silenceLine.implicitWidth, silenceFit.atWide) : 0,
         content.body.kind === "action" ? Math.min(faultAction.implicitWidth, faultFit.atWide) : 0)))
     property real contentHeld: 0
-    readonly property real contentWidth: Math.max(contentHeld, contentNatural)
+    readonly property real contentWidth: Math.min(content.kind === "screen" ? lineMaxWidth : maxWidth, Math.max(contentHeld, contentNatural))
     onContentNaturalChanged: if (open && contentNatural > contentHeld) contentHeld = contentNatural
     onOpenChanged: contentHeld = open ? contentNatural : 0
 
