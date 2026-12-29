@@ -413,7 +413,7 @@ Item {
     readonly property string answerText: state === null || hidden || !voiceMuted || hold !== null ? ""
         : caption !== null && caption.role === "assistant" && caption.gen === state.gen ? caption.text : ""
     // The words stay the look's `lines.linger` after the answer ends.
-    readonly property bool answerOver: answerText !== "" && state !== null && View.turnSettled(state) && textCard.wordsSettled
+    readonly property bool answerOver: textCard.answerText !== "" && state !== null && View.turnSettled(state) && textCard.wordsSettled
     onAnswerOverChanged: if (answerOver) answerHold.restart(); else answerHold.stop()
     property string answerGone: ""
     readonly property string answerShown: answerText !== answerGone ? answerText : ""
@@ -896,7 +896,10 @@ Item {
                 cancelKey: root.spelledKeys.deny || root.spelledKeys.stop || ""
                 confirmKey: root.spelledKeys.confirm || ""
                 unavailableReason: root.approvalUnavailable ? root.unavailableReason : ""
-                answerText: root.answerText
+                // The muted words reach the box only once its settled card
+                // shows them, so none are revealed while the card waits out
+                // `lines.settle` unseen.
+                answerText: root.card.body.kind === "answer" ? root.card.body.text : ""
                 stopKey: root.spelledKeys.stop || ""
                 visible: root.cardShown
                 x: Math.round(overlay.centre - width / 2)
