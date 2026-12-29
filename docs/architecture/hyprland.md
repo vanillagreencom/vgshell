@@ -52,6 +52,8 @@ Manifest text must not become executable Lua. One layer gives user configuration
 - Restore native keyboard input through `Compositor.activateWindow` after intentional menu close by trigger or Escape, preserving pointer position. Outside-click dismissal changes visibility alone. An active-window record is insufficient proof of keyboard focus. `scripts/smoke/rows/bluetooth.sh` checks native input.
 - Resize and restore a floating window's top-left through `placeWindow` in one batch. Read existing windows from `j/clients`, not `Hyprland.toplevels`; read state for one moment in one batch. `scripts/test-dispatch.js` checks request construction.
 
+- Protect the full rectangle of a VGS layer unless the shell can match its own passive mask to the compositor's layer list. Read the mask again on each pointer observation and keep the old bounds of removed, moved or shrunk parts for 250 ms ([D161](../decisions/D161-passive-layer-input-parts.md)). Keep the keyboard rule independent of the mask. `scripts/test-input-facts.js` checks the match and the hold.
+
 ### Keys
 
 - Normalize through `ConfigLogic.hyprlandKey`. Saved `plugins[].keys` take precedence over the manifest; alternatives are a list and null unbinds. `scripts/test-hyprland-layer.js` checks the grammar and plan.

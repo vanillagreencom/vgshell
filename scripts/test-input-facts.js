@@ -163,8 +163,14 @@ const batch = (extra = {}) => {
 const target = (kind, id, window) => ({ ok: true, target: Object.assign({ kind, id }, window === undefined ? {} : { window }), cursor });
 
 function dispatchChecks(dispatch) {
-    const inputTarget = (text, point, protectedKeyboard, catalog) => dispatch.inputTarget(text, point, protectedKeyboard, catalog,
-        name => entries.find(entry => [entry.id, entry.startupClass].includes(name.toLowerCase())) || null, []);
+    const inputTarget = (text, point, protectedKeyboard, catalog, masks = []) => dispatch.inputTarget(text, point, protectedKeyboard, catalog,
+        name => entries.find(entry => [entry.id, entry.startupClass].includes(name.toLowerCase())) || null, [],
+        masks.map(mask => ({ readMask: typeof mask === "function" ? mask : () => mask })));
+    const overlay = { layers: layers({ pid: 42 }), clients: [client({ at: [100, 30] })] };
+    const mask = { output: "WL-1", namespace: "vgs:layer", pid: 42, x: 0, y: 30, w: 400, h: 30,
+        parts: [{ x: 110, y: 5, w: 20, h: 10 }, { x: 200, y: 5, w: 20, h: 10 }] };
+    const gap = { x: 150, y: 40 };
+    const protectedLayer = target("vgs", "vgs:layer");
     same(dispatch.INPUT_STATE_REQUEST, "j/clients;j/activewindow;j/monitors;j/layers;j/cursorpos", "one compositor snapshot owns every input fact");
     const rows = [
         ["focused application", {}, null, false, target("application", "editor", "0xabc")],
@@ -186,7 +192,23 @@ function dispatchChecks(dispatch) {
         ["desktop terminal category", { clients: [client({ class: "Foot" })] }, null, false, target("terminal", "terminal", "0xabc")],
         ["active VGS layer protects keyboard", {}, null, true, target("vgs", "keyboard")],
         ["keyboard protection does not change pointer target", {}, { x: 150, y: 150 }, true, target("application", "editor", "0xabc")],
-        ["pass-through overlay rectangle protects pointer", { layers: layers() }, { x: 120, y: 40 }, false, target("vgs", "vgs:layer")],
+        ["outside the passive mask reaches the application", overlay, gap, false, target("application", "editor", "0xabc"), [mask]],
+        ["inside the passive mask protects the pointer", overlay, { x: 120, y: 40 }, false, protectedLayer, [mask]],
+        ["no passive record protects the whole rectangle", overlay, gap, false, protectedLayer],
+        ["inputAll protects the whole rectangle", overlay, gap, false, protectedLayer, [{ ...mask, parts: null }]],
+        ...[
+            ["wrong output", { ...mask, output: "WL-2" }],
+            ["wrong namespace", { ...mask, namespace: "vgs:layer-glass" }],
+            ["foreign pid", { ...mask, pid: 43 }],
+            ["different geometry", { ...mask, y: 31 }],
+            ["empty mask", { ...mask, parts: [] }],
+            ["empty part", { ...mask, parts: [{ ...mask.parts[0], w: 0 }] }],
+            ["unread part", { ...mask, parts: [null] }],
+            ["unread record", () => { throw new Error("window gone"); }]
+        ].map(([name, record]) => [name, overlay, gap, false, protectedLayer, [record]]),
+        ["two records for one layer protect the rectangle", overlay, gap, false, protectedLayer, [mask, mask]],
+        ["a notice keeps full protection", { ...overlay, layers: layers({ pid: 42, namespace: "vgs:notice" }) },
+            gap, false, target("vgs", "vgs:notice"), [{ ...mask, namespace: "vgs:notice" }]],
         ["layer left boundary is protected", { layers: layers() }, { x: 0, y: 30 }, false, target("vgs", "vgs:layer")],
         ["foreign layer is not VGS", { layers: layers({ namespace: "foreign" }) }, { x: 150, y: 150 }, false, target("application", "editor", "0xabc")],
         ["shell approval window protects keyboard", { clients: [client({ class: "org.vgs.shell" })] }, null, false, target("vgs", "org.vgs.shell")],
@@ -195,8 +217,42 @@ function dispatchChecks(dispatch) {
         ["TUI protects keyboard", { clients: [client({ class: "org.vgs.tui" })] }, null, false, { ok: true, target: { kind: "vgs", id: "org.vgs.tui", terminal: true }, cursor }],
         ["TUI tall protects pointer", { clients: [client({ class: "org.vgs.tui.tall" })] }, { x: 150, y: 150 }, false, { ok: true, target: { kind: "vgs", id: "org.vgs.tui.tall", terminal: true }, cursor }]
     ];
-    for (const [name, world, point, keyboardProtected, want] of rows)
-        same(inputTarget(batch(world), point, keyboardProtected, entries), want, name);
+    for (const [name, world, point, keyboardProtected, want, masks] of rows)
+        same(inputTarget(batch(world), point, keyboardProtected, entries, masks), want, name);
+    const plate = { ...mask, x: 180, w: 100, parts: [{ x: 20, y: 5, w: 20, h: 10 }] };
+    const pair = layers({ pid: 42 });
+    pair["WL-1"].levels["3"].push(plate);
+    const app = target("application", "editor", "0xabc");
+    const check = (name, point, masks, want, world = overlay) =>
+        same(inputTarget(batch(world), point, false, entries, masks), want, name);
+    check("a second layer without a record protects both", gap, [mask], protectedLayer, { ...overlay, layers: pair });
+    check("each layer has its own mask", gap, [mask, plate], app, { ...overlay, layers: pair });
+    check("the second layer protects its own part", { x: 210, y: 40 }, [mask, plate], protectedLayer, { ...overlay, layers: pair });
+    const duplicate = layers({ pid: 42 });
+    duplicate["WL-1"].levels["3"].push(duplicate["WL-1"].levels["3"][0]);
+    check("identical geometry is ambiguous", gap, [mask, mask], protectedLayer, { ...overlay, layers: duplicate });
+    const translated = { ...overlay, monitors: [{ ...monitor, x: -500, y: 200 }], clients: [client({ at: [-400, 230] })] };
+    check("a second output translates the gap", { x: -350, y: 240 }, [mask], app, translated);
+    check("a second output translates the mask", { x: -380, y: 240 }, [mask], protectedLayer, translated);
+    const moved = { ...mask.parts[0], x: 160 };
+    const shrunk = { ...mask.parts[1], w: 5 };
+    const history = dispatch.inputMaskHistory(mask.parts);
+    let parts = [moved, mask.parts[1]];
+    let now = 100;
+    const live = [() => ({ ...mask, parts: history.read(parts, now) })];
+    history.replace(parts, now);
+    check("a new part protects immediately", { x: 170, y: 40 }, live, protectedLayer);
+    check("the gap stays free on a move", gap, live, app);
+    now = 150;
+    parts = [moved, shrunk];
+    history.replace(parts, now);
+    for (const [at, oldPosition, oldEdge] of [[150, protectedLayer, protectedLayer], [349, protectedLayer, protectedLayer],
+        [350, app, protectedLayer], [399, app, protectedLayer], [400, app, app]]) {
+        now = at;
+        check("moved part at " + at, { x: 120, y: 40 }, live, oldPosition);
+        check("shrunk part at " + at, { x: 210, y: 40 }, live, oldEdge);
+        check("unaffected point at " + at, gap, live, app);
+    }
     const refused = [
         ["unread cursor", { cursor: {} }, null, false, "observation"],
         ["unknown keyboard protection", {}, null, null, "observation"],

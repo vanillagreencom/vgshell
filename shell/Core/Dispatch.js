@@ -538,8 +538,7 @@ function activationAnswer(answer, usingLua) {
     return "refused: activation=" + JSON.stringify(String(answer));
 }
 
-// One compositor snapshot. Layer rectangles are deliberately protected whole,
-// including pass-through gaps: hyprctl exposes no input-region geometry.
+// One compositor snapshot. hyprctl exposes no input-region geometry.
 var INPUT_STATE_REQUEST = "j/clients;j/activewindow;j/monitors;j/layers;j/cursorpos";
 
 // The executable index is rebuilt on window lifecycle events, never on a key
@@ -576,7 +575,72 @@ function shellWindowTarget(windowClass) {
 // A box { x, y, w, h } of finite numbers with a positive width and height.
 function rect(r) { return r && [r.x, r.y, r.w, r.h].every(Number.isFinite) && r.w > 0 && r.h > 0; }
 
-function inputTarget(text, point, keyboardProtected, entries, lookup, executables) {
+// The compositor gets a changed mask with the next frame. Delivery follows
+// a second observation and the start of the input program.
+var INPUT_PART_HOLD_MS = 250;
+
+function inputMaskHistory(parts) {
+    var retired = [];
+    function expire(now) {
+        retired = retired.filter(function (old) { return now - old.at < INPUT_PART_HOLD_MS; });
+    }
+    return {
+        replace: function (next, now) {
+            expire(now);
+            for (var old of parts) {
+                if (!next.some(function (part) {
+                    return old && part && part.x === old.x && part.y === old.y && part.w === old.w && part.h === old.h;
+                })) retired.push({ part: old, at: now });
+            }
+            parts = next;
+        },
+        read: function (current, now) {
+            if (parts !== current || !current.length) return null;
+            expire(now);
+            return current.concat(retired.map(function (old) { return old.part; }));
+        }
+    };
+}
+
+// REVISIT(D161): use compositor input regions if Hyprland exposes them.
+// Only LayerHost's passive overlays can lend their own mask. Match the
+// entire namespace on this output one to one, including a separate plate
+// window. A missing or duplicated record protects the whole rectangle.
+function passiveGap(levels, monitor, surface, point, records, contains) {
+    if (surface.namespace !== "vgs:layer" && surface.namespace !== "vgs:layer-glass") return false;
+    if (!Array.isArray(records)) return false;
+    var masks = [];
+    for (var record of records) {
+        if (typeof record.readMask !== "function") continue;
+        var mask;
+        try { mask = record.readMask(monitor); }
+        catch (e) { return false; } // A QML item can disappear during teardown.
+        if (mask && mask.output === monitor.name && mask.namespace === surface.namespace) masks.push(mask);
+    }
+    var layers = [];
+    for (var level of Object.keys(levels)) {
+        if (!Array.isArray(levels[level])) return false;
+        for (var layer of levels[level]) {
+            if (layer && layer.pid !== -1 && layer.namespace === surface.namespace) layers.push(layer);
+        }
+    }
+    if (layers.length !== masks.length) return false;
+    var matched = null;
+    for (var layer of layers) {
+        var candidates = masks.filter(function (mask) {
+            return rect(mask) && Number.isSafeInteger(mask.pid) && mask.pid > 0 && mask.pid === layer.pid
+                && mask.x === layer.x && mask.y === layer.y && mask.w === layer.w && mask.h === layer.h;
+        });
+        if (candidates.length !== 1) return false;
+        if (layer === surface) matched = candidates[0];
+        masks.splice(masks.indexOf(candidates[0]), 1);
+    }
+    if (!matched || !Array.isArray(matched.parts) || matched.parts.length === 0) return false;
+    var local = { x: point.x - monitor.x - surface.x, y: point.y - monitor.y - surface.y };
+    return matched.parts.every(function (part) { return rect(part) && !contains(part, local); });
+}
+
+function inputTarget(text, point, keyboardProtected, entries, lookup, executables, records) {
     var read = jsonReplies(text, [["clients", "array"], ["active", "object"], ["monitors", "array"],
         ["layers", "object"], ["cursor", "object"]], "input state");
     if (!read.ok) return read;
@@ -609,6 +673,7 @@ function inputTarget(text, point, keyboardProtected, entries, lookup, executable
                     // layersRequest reports monitor-local logical geometry.
                     var absolute = { x: surface.x + origin.x, y: surface.y + origin.y, w: surface.w, h: surface.h };
                     if (surface.namespace.indexOf("vgs:") === 0 && contains(absolute, point)) {
+                        if (level === "3" && passiveGap(layers[output].levels, origin, surface, point, records, contains)) continue;
                         if (Number(level) >= 2)
                             return { ok: true, target: { kind: "vgs", id: surface.namespace }, cursor: cursor };
                         lowerLayer = surface.namespace;

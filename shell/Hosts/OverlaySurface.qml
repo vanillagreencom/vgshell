@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import qs.Core
+import "../Core/Dispatch.js" as Dispatch
 
 // Passive content and notices must leave reserved desktop space free.
 // Mask only declared input items so gaps pass presses to the application;
@@ -31,12 +32,31 @@ PanelWindow {
     PresentationFeedback.onPresented: serial => surface.feedbackPresented(serial)
     PresentationFeedback.onDiscarded: serial => surface.feedbackDiscarded(serial)
     property var releaseInputSurface: null
+    property var maskHistory: null
+    readonly property var inputParts: inputRegions.items.map(part => part ? ({ x: part.x, y: part.y, w: part.width, h: part.height }) : null)
+    onInputPartsChanged: if (maskHistory !== null) maskHistory.replace(inputParts, maskClock.elapsed() * 1000)
+    ElapsedTimer { id: maskClock } // https://quickshell.org/docs/v0.3.1/types/Quickshell/ElapsedTimer/
     readonly property var inputWindow: surface.contentItem.Window.window
     onInputWindowChanged: {
         if (releaseInputSurface !== null) releaseInputSurface();
-        releaseInputSurface = Compositor.inputSurface(inputWindow);
+        maskClock.restart();
+        maskHistory = Dispatch.inputMaskHistory(inputParts);
+        releaseInputSurface = Compositor.inputSurface(inputWindow, readInputMask);
     }
     Component.onDestruction: if (releaseInputSurface !== null) releaseInputSurface()
+
+    // LayerHost anchors at reserved left/top (scripts/smoke/rows/layers.sh).
+    // QS 0.3.1 QsWindow gives configured size, Region integer bounds.
+    function readInputMask(monitor) {
+        if (!visible || !backingWindowVisible || screen === null || screen.name !== monitor.name) return null;
+        const reserved = monitor.reserved;
+        if (!edges.left || !edges.top || !Array.isArray(reserved) || reserved.length !== 4 || !reserved.every(Number.isFinite)) return null;
+        return {
+            output: screen.name, namespace: WlrLayershell.namespace, pid: Quickshell.processId,
+            x: reserved[0] + margins.left, y: reserved[1] + margins.top, w: width, h: height,
+            parts: inputAll || mask !== inputRegion ? null : maskHistory.read(inputParts, maskClock.elapsed() * 1000)
+        };
+    }
 
     readonly property var edges: edgesOf(placement)
 

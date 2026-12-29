@@ -93,9 +93,9 @@ Singleton {
 
     // Host-owned raw QQuickWindows supply activation, including layer focus
     // absent from Hyprland's activewindow reply. Each host releases its record.
-    function inputSurface(window) {
+    function inputSurface(window, readMask) {
         if (window === null) return () => {};
-        const record = { window: window };
+        const record = { window: window, readMask: readMask };
         inputSurfaces = inputSurfaces.concat([record]);
         return () => { inputSurfaces = inputSurfaces.filter(r => r !== record); };
     }
@@ -259,7 +259,7 @@ Singleton {
             const protectedKeyboard = root.inputSurfaces.some(record => record.window !== null && record.window.visible && record.window.active);
             const entries = root.desktopApplications.values.map(root.inputEntry);
             root.finishInput(failure === "" ? Dispatch.inputTarget(text, root.inputObservation.point, protectedKeyboard, entries,
-                name => root.inputEntry(DesktopEntries.heuristicLookup(name)), root.inputExecutables)
+                name => root.inputEntry(DesktopEntries.heuristicLookup(name)), root.inputExecutables, root.inputSurfaces)
                 : { ok: false, error: "refused: input=read-failed " + failure });
         }
     }

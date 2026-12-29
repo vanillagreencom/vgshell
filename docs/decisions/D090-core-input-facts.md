@@ -3,7 +3,7 @@
 [← Decision Index](INDEX.md)
 
 **Date**: 2026-10-02
-**Status**: Active
+**Status**: Active (pass-through gaps in passive layers → D161)
 **Research**: the Jarvis plan attached to [VGS-623](https://linear.app/vanillagreen/issue/VGS-623)
 **Refines**: [D059](D059-keycodes-and-effective-shortcut-keys.md), [D070](D070-jarvis-action-policy.md)
 
