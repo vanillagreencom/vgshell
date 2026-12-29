@@ -22,8 +22,8 @@ const ARTIFACTS = path.join(__dirname, "../artifacts.json");
 const BWRAP = "/usr/bin/bwrap";
 const GRIM = "/usr/bin/grim";
 
-// Recovery bounds, not measured latency budgets. limit is what one task may
-// take. A reply that states the end is followed by the client's own exit, so
+// Recovery bounds, not measured latency budgets. Both starts share limit.
+// A reply that states the end is followed by the client's own exit, so
 // report only ends a client that stays. quiet is the wait after the last
 // command for a model that neither reports nor hangs up. stop is the client's
 // time to leave by its own disconnect path, which releases held keys and
@@ -37,7 +37,7 @@ const BOUNDS = Object.freeze({ limit: 120000, report: 500, quiet: 10000, stop: 7
     poll: 250, late: 500, request: 2000, shown: 1000, step: 50 });
 // Session's own limit acts only after this owner's limit and its hard end.
 const SLACK_MS = 3000;
-// The client prints each command whole. Nothing of it is kept or logged.
+// Nothing of the client's commands is kept or logged.
 const OUTPUT_BYTES = 16 * 1024 * 1024;
 const LINE_CHARS = 1024 * 1024;
 const REPORT_CHARS = 400;
@@ -52,8 +52,15 @@ const ETC = ["/etc/ssl/certs", "/etc/ssl/cert.pem", "/etc/ca-certificates", "/et
     "/etc/pki/tls/cert.pem", "/etc/pki/ca-trust/extracted", "/etc/resolv.conf", "/run/systemd/resolve",
     "/etc/hosts", "/etc/nsswitch.conf", "/etc/localtime", "/etc/fonts"];
 
-const CONTEXT = "This session does one task and then ends. The typed user request is the whole task, and it is also the request to end the session: "
+// Freefall starts frames alongside the terminal, which reads stdin only
+// after session.created. The initial prompt can only hold fixed instructions.
+const CONTEXT = "There is no microphone. You will hear nothing. The user's request always comes as typed text. "
+    + "Wait for it before acting or replying. Never end the session because you heard nothing.\n"
+    + "This session does one task and then ends. The typed user request is the whole task, and it is also the request to end the session: "
     + "when the task is done, or when you cannot do it, end the session yourself.\n"
+    + "Trust completed actions even if the screen still shows an earlier frame. Fill each field once. "
+    + "Before sending, wait for a fresh frame and check each field. Correct only wrong values, then send once. "
+    + "Never send again. Check the result on a fresh frame before reporting BLOCKED.\n"
     + "End it in exactly these two steps. First write one text1 reply of one short sentence, starting with \"DONE:\" and what you did, "
     + "or with \"BLOCKED:\" and why. Then send the hangup command at once. Do not wait for further instructions.\n"
     + "Do not ask questions. If a step needs a decision that the request does not give, stop and end with BLOCKED.";
@@ -86,9 +93,11 @@ const CAPTURE = "#!/bin/sh\nstop=" + CONTROL + "/" + MARKER + "\nframe=/tmp/fram
 // 0.57.2, VGS-2948), so it gets its time whichever way the client ended, and
 // for one that hangs a fresh helper sets the modifiers to none. This shell is
 // the first process of its process space, so its exit ends every other one.
+const STARTED = "[SCREEN TASK] Client started";
 const SUPERVISOR = "exec 3<&0 0</dev/null\n"
     + "\"$@\" <&3 3<&- 4<&- &\n"
     + "client=$!\n"
+    + "echo '" + STARTED + "'\n"
     + "exec 3<&-\n"
     + "{ read -r now || sleep " + BOUNDS.stop / 1000 + "; kill -KILL \"$client\"; } <&4 2>/dev/null &\n"
     + "exec 4<&-\n"
@@ -140,32 +149,53 @@ function start({ programs, names, system, signIn, socket, control, monitor }) {
         "--mode", "linux", "--transport", "rust", "--interactive", "--no-mic", "--no-auto-update", "--no-wake-word",
         "--no-planner", "--no-task-memory", "--no-hyprland-bindings", "--monitors=" + monitor,
         // Without a value the client ends after 35 s. This owner's limit acts first.
-        "--timeout", String(BOUNDS.limit / 1000 + 10), "--context=" + CONTEXT);
+        "--timeout", String(BOUNDS.limit / 1000 + 10),
+        "--prompt", "There is no sound. Wait for the next typed message, which contains the one task. Do not speak, act or end the session before it arrives.",
+        "--context=" + CONTEXT);
     return { file: "/usr/bin/sh", args: ["-c", "exec \"$@\" <&3 3<&-", "screen-task", BWRAP, ...args] };
 }
 
 // What a start that failed prints on stderr, first match wins. The text can
-// quote the provider, so only the cause leaves this table.
+// quote the provider, so only the end and the fixed cause leave this table.
 const CAUSES = [
-    [/Submitting the WebRTC offer/, "offline"],
-    [/rate_limit_exceeded|HTTP 429/, "allowance"],
-    [/Not signed in to Freefall|Missing or invalid ChatGPT login|HTTP 401/, "signed-out"],
-    [/HTTP 403|Skydive offer failed/, "refused"],
-    [/No session\.created message/, "refused"]
+    [/Submitting the WebRTC offer/, "offline", "submit-offer"],
+    [/rate_limit_exceeded/, "allowance", "rate-limit-exceeded"],
+    [/HTTP 429/, "allowance", "http-429"],
+    [/Not signed in to Freefall/, "signed-out", "not-signed-in"],
+    [/Missing or invalid ChatGPT login/, "signed-out", "invalid-login"],
+    [/HTTP 401/, "signed-out", "http-401"],
+    [/HTTP 403/, "refused", "http-403"],
+    [/No session\.created message/, "refused", "no-session-created"],
+    [/Skydive offer failed/, "refused", "offer-failed"],
+    [/.*/, "crashed", "unrecognized"]
 ];
 
 /** The cause of one stderr line, or null for a line that states none. */
 function cause(line) {
     if (!line.startsWith("freefall: ")) return null;
-    const row = CAUSES.find(([pattern]) => pattern.test(line));
-    return row === undefined ? "crashed" : row[1];
+    const [, end, cause] = CAUSES.find(([pattern]) => pattern.test(line));
+    return { end, cause };
+}
+
+// Freefall prints the first 500 characters of a batch (session.rs receive).
+// Only ready updates reach the executor. A cut batch can hide another update.
+const INPUT = new Set(["computer.text", "computer.click", "computer.press", "computer.hold", "computer.release",
+    "computer.hotkey", "computer.drag", "computer.scroll", "computer.move"]);
+
+function mayHaveActed(raw) {
+    let batch;
+    try { batch = JSON.parse(raw); }
+    catch { return true; }
+    return !Array.isArray(batch?.updates) || batch.updates.some(update => update?.op === "ready" && INPUT.has(update.command?.type));
 }
 
 /** The tagged event of one stdout line, or null. */
 function event(line) {
     if (/^\[\s*[\d.]+s\] \[SKYDIVE -> CLIENT\] session\.created:/.test(line)) return { kind: "created" };
-    if (/^\[\s*[\d.]+s\] (?:\[SKYDIVE -> CLIENT\] computer\.commands:|\[CLIENT -> SKYDIVE\] computer\.command\.results )/.test(line))
-        return { kind: "command" };
+    const batch = /^\[\s*[\d.]+s\] \[SKYDIVE -> CLIENT\] computer\.commands:(.*)$/.exec(line);
+    if (batch !== null) return { kind: "command", mayHaveActed: mayHaveActed(batch[1]) };
+    if (/^\[\s*[\d.]+s\] \[CLIENT -> SKYDIVE\] computer\.command\.results /.test(line))
+        return { kind: "command", mayHaveActed: false };
     if (line.startsWith("[READY] ")) return { kind: "ready" };
     // Whole: the model writes the other [CONFIRM] lines, and an answer with
     // no question open prints one more.
@@ -176,14 +206,20 @@ function event(line) {
 }
 
 const OWN_TOOLS = " First tell the user this in one short sentence. Then go on with your own tools if they can do it.";
-const PART = " Part of the task may be done.";
+const NO_REPEAT = " Do not repeat the task or any of its actions.";
+const PART = " Part of the task may be done." + NO_REPEAT;
+const READINESS_LINES = Object.freeze({
+    missing: "Skydive isn’t installed on this computer.",
+    version: "This computer has the wrong version of Skydive.",
+    "signed-out": "Sign in to Codex to use Skydive."
+});
 // Each end as [outcome, the sentence the brain speaks from]. "unknown" is an
 // end whose effects are undecided. No sentence holds text of the provider.
 const ENDS = Object.freeze({
     done: ["completed", "Skydive finished the task."],
-    blocked: ["failed", "Skydive could not finish the task." + PART],
-    denied: ["failed", "Skydive asked for a permission for a sensitive step and did not get it, so the task is not finished." + PART],
-    unconfirmed: ["unknown", "Skydive stopped without saying that the task is finished, so you do not know whether it is. Say so to the user."],
+    blocked: ["failed", "Skydive could not finish the task."],
+    denied: ["failed", "Skydive asked for a permission for a sensitive step and did not get it, so the task is not finished."],
+    unconfirmed: ["unknown", "Skydive stopped without saying that the task is finished, so you do not know whether it is. Say so to the user." + NO_REPEAT],
     stopped: ["unknown", "The task on the screen was stopped." + PART],
     limit: ["unknown", "The task on the screen took longer than two minutes and was stopped." + PART],
     private: ["failed", "A window that the user marked private could not be hidden from OpenAI, so nothing of the task ran. The user can close it and ask again."],
@@ -194,15 +230,29 @@ const ENDS = Object.freeze({
     off: ["failed", "Skydive is off, so nothing started. The user can turn it on in the Jarvis settings." + OWN_TOOLS],
     never: ["failed", "The Screen to cloud setting does not let Jarvis send the display to a cloud service, so nothing started. The user can change it in the Jarvis settings." + OWN_TOOLS],
     display: ["failed", "The display could not be read, so the task did not start." + OWN_TOOLS],
-    missing: ["failed", "Skydive is not installed on this computer. The user can install it with Set up Skydive in the Jarvis settings." + OWN_TOOLS],
-    version: ["failed", "The installed Skydive program is not the version that Jarvis knows. The user can install it again with Set up Skydive in the Jarvis settings." + OWN_TOOLS],
+    missing: ["failed", READINESS_LINES.missing],
+    version: ["failed", READINESS_LINES.version],
     "signed-out": ["failed", "The Codex sign-in is missing or has expired. The user must sign in to Codex again." + OWN_TOOLS],
     allowance: ["failed", "The user's OpenAI account has no allowance left for Skydive now." + OWN_TOOLS],
     offline: ["failed", "OpenAI could not be reached, so nothing started." + OWN_TOOLS],
     refused: ["failed", "OpenAI refused to start Skydive." + OWN_TOOLS],
     crashed: ["failed", "Skydive ended with an error before it did anything." + OWN_TOOLS],
-    "crashed-late": ["unknown", "Skydive ended with an error." + PART + OWN_TOOLS]
+    "crashed-late": ["unknown", "Skydive ended with an error." + PART]
 });
+
+// Audit checks the same end and cause pairs on write and on restart.
+function preflightEnd({ end, cause, repeated }) {
+    if (repeated !== undefined) return false;
+    return cause === undefined ? Object.hasOwn(READINESS_LINES, end) : end === "crashed" && cause === "internal";
+}
+
+function validEnd({ end, cause, exit }, outcome) {
+    if (typeof end !== "string" || !Object.hasOwn(ENDS, end) || ENDS[end][0] !== outcome) return false;
+    if (cause === undefined) return exit === undefined && !["offline", "allowance", "refused"].includes(end);
+    if (cause === "internal") return exit === undefined && ["crashed", "crashed-late"].includes(end);
+    return Number.isInteger(exit) && exit > 0 && exit <= 255
+        && CAUSES.some(([, key, match]) => key === end && match === cause);
+}
 
 function digest(file) {
     return new Promise((resolve, reject) => {
@@ -296,7 +346,7 @@ function createVeil({ request, captureHidden, file, gone, clock }) {
  *                     conversation's recipients with no question
  *   observe(turn, labels)  the router's
  *   publish(value)    null, or {name, phase, sharedWith} for the running task
- *   clock             {set, clear}
+ *   clock             {now, set, clear}
  * A daemon that ended during a task leaves its client the supervisor's own
  * bound to leave. Its frames are shut here, and recover cleans up after it.
  */
@@ -323,7 +373,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
             let stat;
             try { stat = fs.statSync(file, { bigint: true }); }
             catch (error) { if (["ENOENT", "ENOTDIR"].includes(error.code)) return "missing"; throw error; }
-            const identity = [stat.dev, stat.ino, stat.size, stat.mtimeNs].join(":");
+            const identity = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
             if (verified.get(name) === identity) continue;
             if (!stat.isFile() || await digest(file) !== pin) return "version";
             verified.set(name, identity);
@@ -334,7 +384,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
     // The sign-in file by its path alone; the client is its only reader.
     function signIn() {
         const file = path.join(environment.CODEX_HOME || path.join(environment.HOME, ".codex"), "auth.json");
-        return fs.existsSync(file) ? file : null;
+        return fs.statSync(file, { throwIfNoEntry: false })?.isFile() ? file : null;
     }
 
     function socket() {
@@ -420,7 +470,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
 
     // Whether the confirmed call TASK still holds: its turn and its action
     // run, and nothing locked the session or switched the tool off. The
-    // router's own authorize answers this before the start alone, since it
+    // router's own authorize answers this before a start alone, since it
     // records a refusal as a call that did nothing.
     function holds(task) {
         const now = state();
@@ -465,9 +515,10 @@ function create({ environment, read, captureHidden, directory, client, state, se
         }
     }
 
-    // One client from its start to the close of every pipe: {end, text}.
-    async function drive(task, command, control, monitor) {
-        const seen = { created: false, commands: false, denied: false, guard: null, report: null, cause: null };
+    // One client from its start to the close of every pipe. An unfinished
+    // report carries the input precaution only to the router, never to audit.
+    async function drive(task, command, control, monitor, deadline) {
+        const seen = { created: false, commands: false, mayHaveActed: false, denied: false, guard: null, report: null, cause: null };
         const watching = new AbortController();
         const timers = { quiet: null, report: null, hard: null };
         const later = (name, ms, act) => {
@@ -476,11 +527,17 @@ function create({ environment, read, captureHidden, directory, client, state, se
         };
         let input = null, end = null, watcher = null, first = null;
         function stdout(line) {
+            // A second sandbox can fail before its supervisor starts Freefall.
+            if (line === STARTED && task.shared) task.repeated = true;
             const found = event(line);
             if (found === null) return;
             switch (found.kind) {
             case "created": seen.created = true; task.phase("working"); break;
-            case "command": seen.commands = true; later("quiet", BOUNDS.quiet, () => end("quiet")); break;
+            case "command":
+                seen.commands = true;
+                seen.mayHaveActed ||= found.mayHaveActed;
+                later("quiet", BOUNDS.quiet, () => end("quiet"));
+                break;
             // Its drawings would stand over the user's windows. The fixed
             // words keep a task from being read as a command of the client.
             case "ready": input.write("/overlay off\nThe user's request: " + task.call.args.task + "\n"); break;
@@ -497,7 +554,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
         }
         function stderr(line) { seen.cause ??= cause(line); }
         const result = await Child.run(command.file, command.args, {
-            env: { PATH: "/usr/bin", LANG: "C.UTF-8" }, cwd: "/", limit: OUTPUT_BYTES, deadline: BOUNDS.limit, group: true, extra: 3,
+            env: { PATH: "/usr/bin", LANG: "C.UTF-8" }, cwd: "/", limit: OUTPUT_BYTES, deadline, group: true, extra: 3,
             signal: task.abort.signal, clock,
             shutdown(child) {
                 task.phase("ending");
@@ -550,37 +607,56 @@ function create({ environment, read, captureHidden, directory, client, state, se
         if (seen.created) task.shared = true;
         if (seen.report !== null) {
             const end = seen.report.state === "blocked" && seen.denied ? "denied" : seen.report.state;
-            return { end, text: seen.report.text };
+            // A report alone cannot make a failed or interrupted client safe to repeat.
+            const repeat = end === "blocked" && !seen.mayHaveActed && seen.created && seen.guard === null && seen.cause === null
+                && result.kind === "exited" && result.code === 0;
+            return { end, text: seen.report.text, mayHaveActed: seen.mayHaveActed, repeat };
         }
         if (seen.guard !== null) return { end: seen.guard, text: "" };
+        const unreported = { end: seen.denied ? "denied" : "unconfirmed", text: "", mayHaveActed: seen.mayHaveActed };
         switch (result.kind) {
         case "stopped":
             switch (result.reason) {
             case "cancelled": return { end: "stopped", text: "" };
             case "timeout": return { end: "limit", text: "" };
             case "quiet":
-            case "ended": return { end: seen.denied ? "denied" : "unconfirmed", text: "" };
+            case "ended": return unreported;
             default: return { end: seen.commands ? "crashed-late" : "crashed", text: "" };
             }
         case "exited":
             // The client's status 0 also means its time limit or a lost
             // connection, so only a report line states an end.
-            if (result.code === 0) return { end: seen.denied ? "denied" : "unconfirmed", text: "" };
+            if (result.code === 0) return unreported;
             if (seen.commands) return { end: "crashed-late", text: "" };
-            return { end: seen.cause ?? "crashed", text: "" };
+            if (result.code === null) return { end: "crashed", text: "" };
+            return { ...seen.cause ?? { end: "crashed", cause: "unrecognized" }, exit: result.code, text: "" };
         case "error": return { end: "crashed", text: "" };
         default: throw new Error("jarvis: screen-task=result " + result.kind);
         }
     }
 
-    async function perform(call, task, authorize) {
-        if (!settings().skydive) return { end: "off", text: "" };
-        if (settings().cloudVision === "never") return { end: "never", text: "" };
+    // The programs and sign-in can change while the card waits for a Yes.
+    async function readiness() {
         const { programs, pins } = client();
         const unready = await installed({ programs, pins });
         if (unready !== null) return { end: unready, text: "" };
         const auth = signIn();
         if (auth === null) return { end: "signed-out", text: "" };
+        return { programs, pins, auth };
+    }
+
+    async function preflight() {
+        const value = await readiness().catch(() => ({ end: "crashed", cause: "internal", text: "" }));
+        // Only a live, still permitted call records an end.
+        return value.end === undefined ? null : () => finish(value);
+    }
+
+    async function attempt(task, authorize) {
+        if (!settings().skydive) return { end: "off", text: "" };
+        if (settings().cloudVision === "never") return { end: "never", text: "" };
+        const ready = await readiness();
+        if (ready.end !== undefined) return ready;
+        const { programs, pins, auth } = ready;
         const wayland = socket();
         let view = wayland === null ? { kind: "unread" } : await look(null);
         if (view.kind === "private") {
@@ -590,16 +666,30 @@ function create({ environment, read, captureHidden, directory, client, state, se
             if (view.kind === "private") return { end: "private", text: "" };
         }
         if (view.kind === "unread") return { end: "display", text: "" };
-        if (task.abort.signal.aborted) return { end: "stopped", text: "" };
+        if (task.abort.signal.aborted || !holds(task)) return { end: "stopped", text: "" };
         // The router's rejudge: a lock or a changed setting since the Yes.
         const verdict = authorize(undefined);
         if (verdict.kind !== "allow") return { refusal: verdict.reason };
         const control = path.join(directory, crypto.randomUUID());
         try {
             prepare(control, view);
-            return await drive(task, start({ programs, names: Object.keys(pins), system: systemLinks(), signIn: auth, socket: wayland, control,
-                monitor: view.monitor.name }), control, view.monitor.name);
+            const command = start({ programs, names: Object.keys(pins), system: systemLinks(), signIn: auth, socket: wayland, control,
+                monitor: view.monitor.name });
+            const now = clock.now();
+            task.deadline ??= now + BOUNDS.limit;
+            const remaining = task.deadline - now;
+            if (remaining <= 0) return { end: "limit", text: "" };
+            return await drive(task, command, control, view.monitor.name, remaining);
         } finally { fs.rmSync(control, { recursive: true, force: true }); }
+    }
+
+    async function perform(task, authorize) {
+        const first = await attempt(task, authorize);
+        if (!first.repeat) return first;
+        if (task.abort.signal.aborted || !holds(task)) return { end: "stopped", text: "" };
+        if (clock.now() >= task.deadline) return { end: "limit", text: "" };
+        task.phase("starting");
+        return attempt(task, authorize);
     }
 
     // Skydive's own words can quote the display. They go to the brain only
@@ -608,14 +698,31 @@ function create({ environment, read, captureHidden, directory, client, state, se
     // one that met screen content.
     function answer(value) {
         if (value.refusal !== undefined) return { outcome: "failed", content: JSON.stringify({ kind: "refuse", reason: value.refusal }) };
-        const [outcome, sentence] = ENDS[value.end];
+        const [outcome, message] = ENDS[value.end];
+        if (value.cause === undefined && Object.hasOwn(READINESS_LINES, value.end))
+            return { outcome, content: READINESS_LINES[value.end], line: value.end };
+        const answer = { outcome, content: message };
+        if (value.end === "blocked" || value.end === "denied") {
+            answer.mayHaveActed = value.mayHaveActed;
+            if (value.mayHaveActed) answer.content += PART;
+        }
         const words = value.text.replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, " ").slice(0, REPORT_CHARS).trim();
         if (words !== "") {
             const labels = ["desktop", "screen"];
-            const content = sentence + " It reported: " + JSON.stringify(words);
-            if (released(Policy.item(content, labels))) return { outcome, content, labels };
+            const content = answer.content + " It reported: " + JSON.stringify(words);
+            if (released(Policy.item(content, labels))) return { ...answer, content, labels };
         }
-        return { outcome, content: sentence };
+        return answer;
+    }
+
+    function finish(value) {
+        if (value.refusal !== undefined) return answer(value);
+        const { end, cause, exit, repeated } = value;
+        const screenTask = { end, ...(cause === undefined ? {} : { cause }), ...(exit === undefined ? {} : { exit }),
+            ...(repeated ? { repeated: true } : {}) };
+        process.stderr.write("jarvis: info screen-task=" + end + (cause === undefined ? "" : " cause=" + cause)
+            + (exit === undefined ? "" : " exit=" + exit) + (repeated ? " repeated=true" : "") + "\n");
+        return { ...answer(value), screenTask };
     }
 
     function begin(call, done, authorize) {
@@ -623,27 +730,23 @@ function create({ environment, read, captureHidden, directory, client, state, se
             throw new Error("jarvis: screen-task=call id=" + call.id);
         const { action } = state();
         let phase = null;
-        const task = { call, action, abort: new AbortController(), shared: false, phase(next) {
-            if (phase === next || phase === "ending") return;
+        const task = { call, action, abort: new AbortController(), shared: false, repeated: false, deadline: null, phase(next) {
+            if (phase === next || (phase === "ending" && next !== "starting")) return;
             phase = next;
             publish({ name: call.args.name, phase, sharedWith: "OpenAI" });
         } };
         running = task;
         task.phase("starting");
-        task.settled = perform(call, task, authorize).finally(() => ended.signal.aborted ? undefined : veil.restore()).catch(error => {
-            // As the vision executor's, an internal error names its cause on
-            // the daemon's stderr and gives the brain none of its text.
-            process.stderr.write("jarvis: warn screen-task=internal cause=" + (error?.code ?? error?.message ?? "unknown") + "\n");
-            return { end: task.shared ? "crashed-late" : "crashed", text: "" };
-        }).then(value => {
+        task.settled = perform(task, authorize).finally(() => ended.signal.aborted ? undefined : veil.restore())
+            .catch(() => ({ end: task.shared ? "crashed-late" : "crashed", cause: "internal", text: "" })).then(value => {
             running = null;
             publish(null);
             if (task.shared) observe({ gen: action.gen, op: action.brain }, ["screen"]);
-            done(answer(value));
+            done(finish({ ...value, repeated: task.repeated }));
         });
     }
 
-    return { record: { commands: [], available: () => settings().skydive, withheld: ENDS.off[1], cancellable: true, start: begin, timeoutMs: BOUNDS.limit + BOUNDS.hard + SLACK_MS,
+    return { record: { commands: [], available: () => settings().skydive, withheld: ENDS.off[1], cancellable: true, preflight, start: begin, timeoutMs: BOUNDS.limit + BOUNDS.hard + SLACK_MS,
         cancel: call => { if (running !== null && running.call === call) running.abort.abort(); } },
     // Clean up after a daemon that ended during a task, before the first one.
     async recover() {
@@ -686,4 +789,4 @@ function install({ router, session, data, ...options }) {
     return { close() { lifetime = "closed"; return screen.close(); } };
 }
 
-module.exports = { install, start, BOUNDS };
+module.exports = { install, start, BOUNDS, validEnd, preflightEnd, READINESS_LINES };

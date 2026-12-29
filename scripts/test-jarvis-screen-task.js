@@ -28,8 +28,11 @@ import json, os, socket, subprocess, sys, time
 port, mode = PORT, "MODE"
 suite = socket.create_connection(("127.0.0.1", port))
 def tell(**value): suite.sendall((json.dumps(value) + "\\n").encode())
+if mode.startswith("then-"):
+    tell(kind="attempt")
+    mode = "blocked" if suite.recv(1) == b"1" else mode[5:]
 def say(line, out=sys.stdout): out.write(line + "\\n"); out.flush()
-def fail(line): say("freefall: " + line, sys.stderr); sys.exit(1)
+def fail(line): say("freefall: " + line, sys.stderr); sys.exit(17)
 def standin(*args):
     ran = subprocess.run(args, capture_output=True, text=True)
     return [ran.returncode, ran.stdout, ran.stderr]
@@ -38,9 +41,13 @@ tell(kind="client", argv=sys.argv[1:], env=dict(os.environ), auth=os.path.exists
      move=standin("hyprctl", "dispatch", "hl.dsp.cursor.move({x=1,y=2})"), other=standin("hyprctl", "dispatch", "exit"))
 FAILURES = {
     "signed-out": "Not signed in to Freefall. Sign in with freefall --login",
+    "login": "Missing or invalid ChatGPT login: provider-secret-text",
     "expired": "Skydive offer failed (HTTP 401 Unauthorized): provider-secret-text",
     "allowance": "Skydive offer failed (HTTP 429 Too Many Requests): provider-secret-text (rate_limit_exceeded)",
+    "http-limit": "Skydive offer failed (HTTP 429 Too Many Requests): provider-secret-text",
     "refused": "Skydive offer failed (HTTP 403 Forbidden): provider-secret-text",
+    "no-session": "No session.created message: provider-secret-text",
+    "offer": "Skydive offer failed: provider-secret-text",
     "offline": "Submitting the WebRTC offer: error sending request for url (provider-secret-text)",
     "crash": "provider-secret-text",
 }
@@ -49,13 +56,12 @@ if mode == "never-starts": time.sleep(60)
 helper = subprocess.Popen(["/run/jarvis/programs/freefall-wayland"], stdin=subprocess.PIPE)
 say('[ 0.67s] [SKYDIVE -> CLIENT] session.created: {"type":"session.created"}')
 say("[READY] Enter an instruction, /allow or /deny for confirmations, /overlay off or /overlay on to hide or show overlay ink, /clear to erase drawings, or /quit to disconnect.")
-# Without --prompt the client's model waits for a typed request.
+# The fixed prompt tells the model to wait for the typed request.
 for _ in range(2): tell(kind="input", line=sys.stdin.readline().rstrip("\\n"))
-if mode == "no-command":
-    pass
-else:
-    say('[ 1.84s] [SKYDIVE -> CLIENT] computer.commands: {"type":"computer.commands","batch_seq":1}')
-    say("[ 1.84s] [CLIENT -> SKYDIVE] computer.command.results (1 cmds)")
+if mode != "no-command":
+    for batch in BATCHES:
+        say("[ 1.84s] [SKYDIVE -> CLIENT] computer.commands: " + batch[:500])
+        say("[ 1.84s] [CLIENT -> SKYDIVE] computer.command.results (1 cmds)")
 def leave(line=None):
     if line: say(line)
     helper.stdin.close(); helper.wait(); sys.exit(0)
@@ -64,6 +70,7 @@ def report(line):
 def hangup():
     say("[DISCONNECTED] Remote hangup"); say("[DONE] Session ended by model"); leave()
 if mode == "finished": report("DONE: Sent the answer to Ann."); hangup()
+if mode == "blocked-crash": report("BLOCKED: Cannot send."); sys.exit(1)
 if mode == "blocked": report("BLOCKED: The mail asks for a password."); hangup()
 if mode == "silent-end": report("I think that is all."); hangup()
 if mode == "time-limit-of-client": leave("[DISCONNECTED] Session time limit reached")
@@ -124,6 +131,8 @@ async function main() {
             const lines = (tail + chunk).split("\n");
             tail = lines.pop();
             suite.told.push(...lines.map(JSON.parse));
+            if (lines.some(line => JSON.parse(line).kind === "attempt"))
+                socket.write(told("attempt").length === 1 ? "1" : "2");
         });
         socket.on("error", () => {});
         socket.on("close", () => { suite.live -= 1; });
@@ -136,12 +145,14 @@ async function main() {
     }
 
     // The three programs of one mode, and their digests.
-    function programs(mode) {
+    const ready = type => ({ op: "ready", command_id: type, command: { type: "computer." + type } });
+    function programs(mode, batches = [[ready(mode === "confirm" ? "confirm" : "text")]]) {
         const folder = fs.mkdtempSync(path.join(root, "programs-"));
         const port = String(server.address().port);
         const pins = {};
         for (const [name, text] of [["freefall", CLIENT], ["freefall-rtc", "#!/bin/sh\n"], ["freefall-wayland", HELPER]]) {
-            const bytes = text.replace("PORT", port).replace("MODE", mode);
+            const lines = batches.map(updates => JSON.stringify({ type: "computer.commands", updates }));
+            const bytes = text.replace("PORT", port).replace("MODE", mode).replace("BATCHES", JSON.stringify(lines));
             fs.writeFileSync(path.join(folder, name), bytes, { mode: 0o755 });
             pins[name] = crypto.createHash("sha256").update(bytes).digest("hex");
         }
@@ -182,7 +193,7 @@ async function main() {
         const { SessionRunner, unavailable } = require(path.join(folder, "session-runner.js"));
         const auditRoot = fs.mkdtempSync(path.join(root, "screen-audit-"));
         const audit = Audit.create({ state: auditRoot, now: () => Date.UTC(2026, 11, 28) });
-        const waiters = [], published = [], observed = [], judged = [];
+        const waiters = [], published = [], observed = [], judged = [], answers = [];
         const facts = { focus, hides, locked: false, skydive: true };
         // Session refuses a Yes until the card was drawn for its time.
         let transcript, drawn = 0;
@@ -192,16 +203,28 @@ async function main() {
                 outcome: value => { waiters.splice(0).forEach(resolve => resolve(value)); } } };
         const runner = new SessionRunner(Session, ports, { ...CLOCK, now: () => performance.now() + drawn }, () => {});
         const router = Router.create({ session: Session, state: () => runner.state, dispatch: e => runner.dispatch(e),
-            context: () => ({ profile, locked: facts.locked, denied: null, allowed: [] }), audit, result: value => ports.brain.outcome(value) });
+            context: () => ({ profile, locked: facts.locked || facts.policyLocked === true, denied: null, allowed: [] }), audit, result: value => ports.brain.outcome(value) });
         Object.assign(ports, router.ports);
         let registered = false;
-        const executors = Executors.register({ register(id, executor) { router.register(id, executor); registered ||= id === "screen-task"; },
+        const executors = Executors.register({ register(id, executor) {
+            if (id === "screen-task") {
+                registered = true;
+                const { start } = executor;
+                executor = { ...executor, start(call, done, authorize) {
+                    start(call, answer => { answers.push(answer); done(answer); }, authorize);
+                } };
+            }
+            router.register(id, executor);
+        },
             observe(turn, labels) { observed.push(labels); router.observe(turn, labels); } },
         { find: commandFile, environment: ENVIRONMENT, clock,
             desktop: { Dispatch, Launch, request: (kind, args, ms, done) => { observe(kind, args, facts, done); }, clock: CLOCK, commands: [],
                 environment: { PATH: process.env.PATH, LANG: "C.UTF-8", XDG_RUNTIME_DIR: runtime } },
             vision: { directory: path.join(runtime, "vgshell/jarvis/vision"), state: () => runner.state, route: () => "text", privateWindows: () => "" },
-            screen: { directory, data: path.join(root, "data"), client: () => ({ programs: installed.folder, pins: installed.pins }), state: () => runner.state, locked: () => facts.locked,
+            screen: { directory, data: path.join(root, "data"), client: () => {
+                if (told("client").length === 1) facts.between?.();
+                return { programs: installed.folder, pins: installed.pins };
+            }, state: () => runner.state, locked: () => facts.locked,
                 request: (kind, args, ms, done) => { observe(kind, args, facts, done); },
                 settings: () => ({ skydive: facts.skydive, privateWindows: "bitwarden", cloudVision, safetyLevel: profile }), released: item => { judged.push(item.labels); return sends; },
                 publish: value => published.push(JSON.parse(JSON.stringify(value))) } });
@@ -211,10 +234,10 @@ async function main() {
         runner.dispatch({ type: "talk-down" });
         transcript("final", "fixture user");
         const turn = { gen: runner.state.turn.gen, op: runner.state.turn.op };
-        const w = { facts, runner, router, executors, published, observed, judged, audit, turn, auditRoot,
-            propose(args = CALL) {
+        const w = { facts, runner, router, executors, published, observed, judged, answers, audit, turn, auditRoot,
+            async propose(args = CALL) {
                 const answered = new Promise(resolve => waiters.push(resolve));
-                return { routed: router.route({ kind: "tool-call", id: "model-1", tool: "screen.task", arguments: args }, turn), answered };
+                return { routed: await router.route({ kind: "tool-call", id: "model-1", tool: "screen.task", arguments: args }, turn), answered };
             },
             expire() {
                 drawn += 61000;
@@ -228,7 +251,7 @@ async function main() {
             },
             /** One confirmed task to its answer: {outcome, text, labels}. */
             async run(args) {
-                const { routed, answered } = w.propose(args);
+                const { routed, answered } = await w.propose(args);
                 assert.equal(routed.kind, "held", mode + ": the task waits for the user");
                 w.yes();
                 const value = await answered;
@@ -251,30 +274,65 @@ async function main() {
 
     // An end that leaves the task to the brain's own tools has it tell the user why first.
     const TELLS = /\. First tell the user this in one short sentence\. Then go on with your own tools if they can do it\.$/;
+    const NO_REPEAT = /Do not repeat the task or any of its actions\./;
     // Whether text names the provider's words or the task's.
     const quotes = text => /provider-secret-text|Tuesday/.test(text);
     const working = w => until(() => told("helper").length === 1 && w.published.some(value => value?.phase === "working"), "the task works");
 
-    // [mode, outcome, words the sentence must hold to name its end apart from
-    // the others, whether the brain goes on with its own tools]. The sentence
-    // is what the brain speaks from: the product's result.
+    // The brain speaks from the sentence. The audit and log need the end
+    // and the specific cause even where two failures give the same sentence.
     const ENDS = [
-        ["finished", "completed", /^Skydive finished the task\.$/],
-        ["blocked", "failed", /^Skydive could not finish the task\./],
-        ["confirm", "failed", /asked for a permission/],
+        ["finished", "completed", /^Skydive finished the task\.$/, "done"],
+        ["blocked", "failed", /^Skydive could not finish the task\./, "blocked"],
+        ["confirm", "failed", /asked for a permission/, "denied"],
         // Status 0 and a hangup without a DONE line are not a success.
-        ["silent-end", "unknown", /do not know/],
-        ["time-limit-of-client", "unknown", /do not know/],
-        ["signed-out", "failed", /sign in to Codex again/, true],
-        ["expired", "failed", /sign in to Codex again/, true],
-        ["allowance", "failed", /no allowance left/, true],
-        ["refused", "failed", /OpenAI refused/, true],
-        ["offline", "failed", /could not be reached, so nothing started/, true],
-        ["crash", "failed", /before it did anything/, true],
-        ["late-crash", "unknown", /ended with an error\. Part of the task/, true]
+        ["silent-end", "unknown", /do not know/, "unconfirmed"],
+        ["time-limit-of-client", "unknown", /do not know/, "unconfirmed"],
+        ["signed-out", "failed", /sign in to Codex again/, "signed-out", "not-signed-in"],
+        ["login", "failed", /sign in to Codex again/, "signed-out", "invalid-login"],
+        ["expired", "failed", /sign in to Codex again/, "signed-out", "http-401"],
+        ["allowance", "failed", /no allowance left/, "allowance", "rate-limit-exceeded"],
+        ["http-limit", "failed", /no allowance left/, "allowance", "http-429"],
+        ["refused", "failed", /OpenAI refused/, "refused", "http-403"],
+        ["no-session", "failed", /OpenAI refused/, "refused", "no-session-created"],
+        ["offer", "failed", /OpenAI refused/, "refused", "offer-failed"],
+        ["offline", "failed", /could not be reached, so nothing started/, "offline", "submit-offer"],
+        ["crash", "failed", /before it did anything/, "crashed", "unrecognized"],
+        ["late-crash", "unknown", /ended with an error\. Part of the task/, "crashed-late"]
     ];
+
+    async function logged(w, end, cause, exit, { beforeCard = false, change = () => {}, repeated = false } = {}) {
+        const write = process.stderr.write;
+        let log = "";
+        process.stderr.write = line => { log += line; return true; };
+        let value;
+        try {
+            const { routed, answered } = await w.propose();
+            assert.equal(routed.kind, beforeCard ? "refuse" : "held", end);
+            if (beforeCard) {
+                assert.equal(w.runner.state.approval.kind, "none", end);
+                assert.deepEqual(w.published, [], end);
+            } else {
+                change();
+                w.yes();
+            }
+            const result = await answered;
+            const { item, line } = result.results[0];
+            value = { outcome: result.outcome, text: item.content, labels: [...item.labels], line };
+        } finally { process.stderr.write = write; }
+        const audited = fs.readFileSync(path.join(w.auditRoot, "audit/2026-12-28.jsonl"), "utf8");
+        const rows = audited.trim().split("\n").map(JSON.parse).filter(row => row.tool === "screen.task");
+        const final = { end, ...(cause ? { cause } : {}), ...(exit ? { exit } : {}), ...(repeated ? { repeated: true } : {}) };
+        assert.deepEqual(rows.map(row => row.outcome), beforeCard ? ["failed"] : ["pending", "pending", value.outcome], end);
+        assert.deepEqual(rows.map(row => row.screenTask), beforeCard ? [final] : [undefined, undefined, final], end);
+        if (beforeCard) assert.deepEqual([rows[0].decision, rows[0].confirmed], ["refuse", "none"], end);
+        assert.equal(log, "jarvis: info screen-task=" + end + (cause ? " cause=" + cause : "") + (exit ? " exit=" + exit : "") + (repeated ? " repeated=true" : "") + "\n");
+        assert.doesNotMatch(audited + log, /provider-secret-text|Tuesday|Answer Ann|Sent the answer|mail asks|No permission to send|Inbox|FIX-1/);
+        return value;
+    }
     const ARGV = ["--mode", "linux", "--transport", "rust", "--interactive", "--no-mic", "--no-auto-update", "--no-wake-word",
-        "--no-planner", "--no-task-memory", "--no-hyprland-bindings", "--monitors=FIX-1", "--timeout", "130"];
+        "--no-planner", "--no-task-memory", "--no-hyprland-bindings", "--monitors=FIX-1", "--timeout", "130",
+        "--prompt", "There is no sound. Wait for the next typed message, which contains the one task. Do not speak, act or end the session before it arrives."];
 
     const cases = new Map([
         ["start", async folder => {
@@ -302,18 +360,35 @@ async function main() {
             assert.match(call.at(-1), /^--context=/);
             assert.equal(call.length, 5 + ARGV.length + 1);
         }],
+        ["context", async folder => {
+            show([plain()]);
+            await within(folder, "finished", {}, async w => {
+                await w.run();
+                await clean(w, "context");
+                // Freefall reads these instructions before the typed task.
+                const [seen] = told("client");
+                const context = seen.argv.at(-1);
+                assert.deepEqual(seen.argv.slice(0, -1), ARGV);
+                assert.doesNotMatch(seen.argv.join(" "), /Ann|Tuesday|provider-secret-text/);
+                assert.deepEqual(told("input").map(value => value.line), ["/overlay off", "The user's request: " + TASK]);
+                assert.match(context, /^--context=There is no microphone\. You will hear nothing\. The user's request always comes as typed text\./);
+                assert.match(context, /Wait for it before acting or replying\. Never end the session because you heard nothing\./);
+                assert.match(context, /Trust completed actions even if the screen still shows an earlier frame\. Fill each field once\./);
+                assert.match(context, /Before sending, wait for a fresh frame and check each field\. Correct only wrong values, then send once\./);
+                assert.match(context, /Never send again\. Check the result on a fresh frame before reporting BLOCKED\./);
+            });
+        }],
         ["ends", async folder => {
-            for (const [mode, outcome, words, tells = false] of ENDS) {
+            for (const [mode, outcome, words, end, cause] of ENDS) {
                 show([plain()]);
                 await within(folder, mode, {}, async w => {
-                    const value = await w.run();
+                    const value = await logged(w, end, cause, cause ? 17 : undefined);
                     assert.equal(value.outcome, outcome, mode + ": " + value.text);
                     assert.match(value.text, words, mode);
-                    assert.equal(TELLS.test(value.text), tells, mode + ": the user hears why first");
+                    assert.equal(TELLS.test(value.text), cause !== undefined, mode + ": only a start failure offers other tools");
+                    assert.equal(NO_REPEAT.test(value.text), outcome === "unknown" || end === "blocked", mode);
                     assert.deepEqual(value.labels, ["desktop"], mode + ": a fixed sentence needs no release");
                     assert.equal(quotes(value.text), false, mode + ": no provider text");
-                    const audited = fs.readFileSync(path.join(w.auditRoot, "audit/2026-12-28.jsonl"), "utf8");
-                    assert.equal(audited.includes("provider-secret-text"), false, mode + ": the audit holds no provider text");
                     await clean(w, mode);
                     if (mode === "finished") {
                         assert.deepEqual(w.published, ["starting", "working", "ending"].map(phase => ({ name: CALL.name, phase, sharedWith: "OpenAI" })).concat([null]));
@@ -333,14 +408,118 @@ async function main() {
                 });
             }
         }],
+        ["possible-input", async folder => {
+            const ink = { ...ready("ink"), command: { type: "computer.ink", tool: "text1", text: "provider-secret-text computer.text" } };
+            const cases = [
+                ["report only", [], false],
+                ["ink and hangup", [[ink, ready("hangup")]], false],
+                ["stream only", [[{ ...ready("text"), op: "begin" }, { ...ready("text"), op: "delta" }]], false],
+                ["denied", [[ready("confirm")]], false, "confirm"],
+                ["denied after input", [[ready("text")], [ready("confirm")]], true, "confirm"],
+                ["cut batch", [[{ ...ink, command_id: "a".repeat(500) }, ready("click")]], true],
+                ...["text", "click", "press", "hold", "release", "hotkey", "drag", "scroll", "move"].map(type =>
+                    [type, [[ready(type)], [ink, ready("hangup")]], true])
+            ];
+            for (const [name, batches, possible, mode = "blocked"] of cases) {
+                show([plain()]);
+                await within(folder, mode, { installed: programs(mode, batches) }, async w => {
+                    const repeated = !possible && mode === "blocked";
+                    const value = await logged(w, mode === "confirm" ? "denied" : "blocked", undefined, undefined, { repeated });
+                    assert.equal(told("client").length, repeated ? 2 : 1, name);
+                    assert.equal(w.answers[0].mayHaveActed, possible, name);
+                    assert.equal(NO_REPEAT.test(value.text), possible, name);
+                    assert.equal(quotes(value.text), false, name);
+                    await clean(w, name);
+                });
+            }
+        }],
+        ["repeat", async folder => {
+            show([plain()]);
+            for (const [mode, end, repeated, cause] of [
+                ["then-finished", "done", true], ["then-blocked", "blocked", true],
+                ["then-refused", "refused", true, "http-403"], ["blocked-crash", "blocked", false],
+                ["refused", "refused", false, "http-403"], ["late-crash", "crashed-late", false],
+                ["silent-end", "unconfirmed", false], ["confirm", "denied", false]
+            ]) {
+                const installed = programs(mode, [[ready(mode === "confirm" ? "confirm" : "ink")]]);
+                await within(folder, mode, { installed }, async w => {
+                    w.facts.between = () => {
+                        assert.equal(told("released").length, 1, "the first helper left");
+                        assert.deepEqual(fs.readdirSync(directory), [], "the first control folder is gone");
+                        assert.equal(w.runner.state.approval.kind, "none", "no new card");
+                    };
+                    const value = await logged(w, end, cause, cause ? 17 : undefined, { repeated });
+                    assert.equal(told("client").length, repeated ? 2 : 1, mode);
+                    assert.equal(w.answers.length, 1, mode);
+                    assert.equal(value.outcome, end === "done" ? "completed" : ["crashed-late", "unconfirmed"].includes(end) ? "unknown" : "failed", mode);
+                    assert.equal(value.text.includes("mail asks"), false, mode);
+                    await clean(w, mode);
+                });
+            }
+        }],
+        ["repeat-checks", async folder => {
+            const { BOUNDS } = require(path.join(folder, "ScreenTask.js"));
+            for (const [name, end, change] of [
+                ["stop", "stopped", w => w.runner.dispatch({ type: "stop" })],
+                ["lock", "stopped", w => w.lock(true)],
+                ["turn", "stopped", w => w.runner.dispatch({ type: "interrupt" })],
+                ["expired", "limit", (_, __, advance) => advance(BOUNDS.limit)],
+                ["program", "version", (_, installed) => fs.appendFileSync(path.join(installed.folder, "freefall-rtc"), "# changed")],
+                ["private", "private", w => { w.facts.hides = false; show([plain(), secret()]); }]
+            ]) {
+                show([plain()]);
+                const installed = programs("then-finished", [[ready("ink")]]);
+                let now = 0;
+                await within(folder, "then-finished", { installed, clock: { ...CLOCK, now: () => now } }, async w => {
+                    w.facts.between = () => change(w, installed, value => { now = value; });
+                    await logged(w, end);
+                    assert.equal(told("client").length, 1, name);
+                    await clean(w, name);
+                });
+            }
+            show([plain()]);
+            const installed = programs("then-finished", [[ready("ink")]]);
+            await within(folder, "then-finished", { installed }, async w => {
+                w.facts.between = () => { w.facts.policyLocked = true; };
+                const value = await w.run();
+                assert.equal(JSON.parse(value.text).reason, "session-locked");
+                assert.equal(told("client").length, 1);
+                assert.equal(w.answers[0].screenTask, undefined);
+                await clean(w, "rejudge");
+            });
+        }],
+        ["repeat-stop", async folder => {
+            const { BOUNDS } = require(path.join(folder, "ScreenTask.js"));
+            for (const end of ["limit", "stopped"]) {
+                show([plain()]);
+                const installed = programs("then-works", [[ready("ink")]]);
+                let now = 0, expire;
+                const clock = { ...CLOCK, now: () => now, set(fn, ms) {
+                    if (ms === BOUNDS.limit - 30000) { expire = fn; return null; }
+                    return CLOCK.set(fn, ms);
+                } };
+                await within(folder, "then-works", { installed, clock }, async w => {
+                    w.facts.between = () => { now = 30000; };
+                    const pending = logged(w, end, undefined, undefined, { repeated: true });
+                    await until(() => told("helper").length === 2, "second helper");
+                    assert.equal(typeof expire, "function", "the second client has only the remaining time");
+                    if (end === "limit") expire();
+                    else w.runner.dispatch({ type: "stop" });
+                    assert.equal((await pending).outcome, "unknown");
+                    await clean(w, end);
+                    assert.equal(told("released").length, 2);
+                });
+            }
+        }],
         // Skydive's words can quote the display: they pass only where the
         // release judge sends screen content with no question.
         ["release", async folder => {
             for (const sends of [false, true]) for (const mode of ["finished", "blocked"]) {
                 show([plain()]);
                 await within(folder, mode, { sends }, async w => {
-                    const value = await w.run();
+                    const value = await logged(w, mode === "finished" ? "done" : "blocked");
                     const words = mode === "finished" ? "Sent the answer to Ann." : "The mail asks for a password.";
+                    if (mode === "blocked") assert.match(value.text, NO_REPEAT);
                     assert.equal(value.text.includes(words), sends, mode);
                     assert.deepEqual(value.labels, sends ? ["desktop", "screen"] : ["desktop"], mode);
                     assert.deepEqual(w.judged, [["desktop", "screen"]], "the present judge was asked for screen content");
@@ -354,7 +533,7 @@ async function main() {
             for (const profile of ["cautious", "standard", "trusted"]) {
                 show([plain()]);
                 await within(folder, "finished", { profile }, async w => {
-                    const { routed, answered } = w.propose();
+                    const { routed, answered } = await w.propose();
                     assert.equal(routed.kind, "held", profile);
                     const card = w.runner.state.approval;
                     assert.deepEqual([card.grantable, card.label], [false, ""], profile + ": no Always allow");
@@ -370,7 +549,7 @@ async function main() {
         ["unanswered", async folder => {
             show([plain()]);
             await within(folder, "finished", {}, async w => {
-                const { answered } = w.propose();
+                const { answered } = await w.propose();
                 w.expire();
                 const value = await answered;
                 const refusal = JSON.parse(value.results[0].item.content);
@@ -393,7 +572,7 @@ async function main() {
                 ["authority", w => w.lock(true)]]) {
                 show([plain()]);
                 await within(folder, "works", {}, async w => {
-                    const { answered } = w.propose(); w.yes();
+                    const { answered } = await w.propose(); w.yes();
                     await working(w);
                     stop(w);
                     // The adapter's own reading ends these two.
@@ -414,7 +593,7 @@ async function main() {
         ["ignores-stop", async folder => {
             show([plain()]);
             await within(folder, "ignores-stop", {}, async w => {
-                w.propose(); w.yes();
+                await w.propose(); w.yes();
                 await working(w);
                 w.runner.dispatch({ type: "stop" });
                 await clean(w, "ignores-stop");
@@ -434,7 +613,7 @@ async function main() {
         ["helper-hangs", async folder => {
             show([plain()]);
             await within(folder, "helper-hangs", {}, async w => {
-                w.propose(); w.yes();
+                await w.propose(); w.yes();
                 await working(w);
                 w.runner.dispatch({ type: "stop" });
                 await clean(w, "helper-hangs");
@@ -472,7 +651,7 @@ async function main() {
                         environment: ${JSON.stringify(ENVIRONMENT)}, directory: ${JSON.stringify(directory)}, onScreen, workspaceKey,
                         locked: () => false, state: () => ({ gate: { kind: "up" }, turn: { kind: "thinking", gen: 1, op: 1 }, action: { kind: "running", gen: 1, op: 2, brain: 1 } }), settings: () => ({ skydive: true, privateWindows: "bitwarden", cloudVision: "ask", safetyLevel: "standard" }),
                         request: (kind, args, ms, done) => done({ kind: "answer", answer: answer(kind, args) }), released: () => false, publish() {},
-                        clock: { set: setTimeout, clear: clearTimeout } });`);
+                        clock: { now: () => performance.now(), set: setTimeout, clear: clearTimeout } });`);
                 const launch = role => cp.spawn(process.execPath, [owner, role], { stdio: ["ignore", "ignore", "inherit"] });
                 const daemon = launch("first");
                 await until(() => told("helper").length === 1 && told("input").length > 0, mode + ": the task works");
@@ -499,7 +678,7 @@ async function main() {
         ["never-starts", async folder => {
             show([plain()]);
             await within(folder, "never-starts", {}, async w => {
-                w.propose(); w.yes();
+                await w.propose(); w.yes();
                 await until(() => told("client").length === 1, "client");
                 w.runner.dispatch({ type: "stop" });
                 await clean(w, "never-starts");
@@ -509,7 +688,7 @@ async function main() {
         ["daemon-close", async folder => {
             show([plain()]);
             const w = await make(folder, "ignores-stop");
-            w.propose(); w.yes();
+            await w.propose(); w.yes();
             await working(w);
             await w.close();
             await clean(w, "daemon-close");
@@ -524,7 +703,7 @@ async function main() {
                 const clock = { ...CLOCK, set: (fn, wanted) => wanted === ms ? (armed.push(fn), {}) : setTimeout(fn, wanted),
                     clear: timer => { if (timer?.hasRef !== undefined) clearTimeout(timer); } };
                 await within(folder, mode, { clock }, async w => {
-                    const { answered } = w.propose(); w.yes();
+                    const { answered } = await w.propose(); w.yes();
                     if (ms !== null) { await working(w); await until(() => armed.length > 0, "armed"); armed.at(-1)(); }
                     const value = await answered;
                     assert.equal(value.outcome, outcome, mode + " " + ms);
@@ -534,7 +713,7 @@ async function main() {
             }
             show([plain()]);
             await within(folder, "works", {}, async w => {
-                w.propose();
+                await w.propose();
                 assert.ok(w.runner.state.approval.timeoutMs > BOUNDS.limit + BOUNDS.hard, "Session's limit never comes first");
             });
         }],
@@ -545,7 +724,7 @@ async function main() {
             const offered = w => w.router.offer().some(tool => tool.id === "screen.task");
             await within(folder, "works", {}, async w => {
                 assert.equal(offered(w), true);
-                const { answered } = w.propose(); w.yes();
+                const { answered } = await w.propose(); w.yes();
                 await working(w);
                 w.facts.skydive = false;
                 assert.match((await answered).results[0].item.content, /was stopped/);
@@ -555,7 +734,7 @@ async function main() {
             await within(folder, "finished", {}, async w => {
                 w.facts.skydive = false;
                 assert.equal(offered(w), false);
-                const { routed, answered } = w.propose();
+                const { routed, answered } = await w.propose();
                 assert.deepEqual([routed.kind, w.runner.state.approval.kind], ["refuse", "none"]);
                 const refusal = JSON.parse((await answered).results[0].item.content);
                 assert.equal(refusal.reason, "executor-unavailable");
@@ -563,35 +742,67 @@ async function main() {
                 w.facts.skydive = true;
                 assert.equal(offered(w), true);
                 // Turned off between the card and the Yes.
-                const late = w.propose();
+                const late = await w.propose();
                 w.facts.skydive = false;
                 w.yes();
                 assert.match(JSON.parse((await late.answered).results[0].item.content).message, /^Skydive is off/);
                 assert.equal(told("client").length, 0);
             });
         }],
-        // [name, options or a change, words]: nothing starts, and no process ran.
-        ["not-started", async folder => {
+        // An unready client cannot earn a card. A change while a card waits
+        // must still stop the task at the same end after a Yes.
+        ["readiness", async folder => {
+            show([plain()]);
             const auth = path.join(process.env.HOME, ".codex/auth.json");
-            const wrong = programs("finished");
-            fs.appendFileSync(path.join(wrong.folder, "freefall-wayland"), "# changed\n");
-            const missing = programs("finished");
-            fs.unlinkSync(path.join(missing.folder, "freefall-rtc"));
-            for (const [name, options, clients, words] of [["missing", { installed: missing }, [plain()], /not installed/],
-                ["version", { installed: wrong }, [plain()], /not the version/], ["never", { cloudVision: "never" }, [plain()], /Screen to cloud/],
-                ["private", { hides: false }, [plain(), secret()], /could not be hidden/], ["sign-in", {}, [plain()], /sign in to Codex again/]]) {
-                show(clients);
-                if (name === "sign-in") fs.renameSync(auth, auth + ".away");
+            for (const end of ["missing", "version", "signed-out"]) for (const beforeCard of [true, false]) {
+                const installed = programs("finished");
+                const file = path.join(installed.folder, "freefall-rtc");
+                const change = () => {
+                    if (end === "missing") fs.unlinkSync(file);
+                    if (end === "version") fs.appendFileSync(file, "# changed\n");
+                    if (end === "signed-out") fs.renameSync(auth, auth + ".away");
+                };
                 try {
-                    await within(folder, "finished", options, async w => {
-                        const value = await w.run();
-                        assert.equal(value.outcome, "failed", name);
-                        assert.match(value.text, words, name);
-                        assert.equal(TELLS.test(value.text), name !== "private", name + ": the user hears why first");
-                        assert.equal(told("client").length, 0, name + ": no client ran");
-                        await clean(w, name);
+                    if (beforeCard) change();
+                    await within(folder, "finished", { installed }, async w => {
+                        const value = await logged(w, end, undefined, undefined, { beforeCard, change });
+                        assert.deepEqual([value.outcome, value.line, value.labels], ["failed", end, ["desktop"]]);
+                        assert.deepEqual([w.judged, w.observed, told("client")], [[], [], []], end);
+                        if (!beforeCard) await clean(w, end);
                     });
-                } finally { if (name === "sign-in") fs.renameSync(auth + ".away", auth); }
+                } finally { if (fs.existsSync(auth + ".away")) fs.renameSync(auth + ".away", auth); }
+            }
+        }],
+        ["readiness-rejudge", async folder => {
+            show([plain()]);
+            for (const [change, reason] of [
+                [w => w.lock(true), "session-locked"],
+                [w => { w.facts.skydive = false; }, "executor-unavailable"],
+                [w => w.runner.dispatch({ type: "close" }), "stale-turn"]
+            ]) await within(folder, "finished", {}, async w => {
+                const pending = w.propose();
+                change(w);
+                const { routed, answered } = await pending;
+                assert.deepEqual([routed.kind, routed.reason], ["refuse", reason]);
+                assert.equal((await answered).outcome, "cancelled");
+                assert.deepEqual([w.runner.state.approval.kind, w.published, told("client")], ["none", [], []]);
+            });
+        }],
+        ["not-started", async folder => {
+            const invalid = { folder: root, pins: { ["provider-secret-text".repeat(20)]: "" } };
+            for (const [end, options, clients, words] of [["crashed", { installed: invalid }, [plain()], /before it did anything/],
+                ["never", { cloudVision: "never" }, [plain()], /Screen to cloud/],
+                ["private", { hides: false }, [plain(), secret()], /could not be hidden/]]) {
+                show(clients);
+                await within(folder, "finished", options, async w => {
+                    const beforeCard = end === "crashed";
+                    const value = await logged(w, end, beforeCard ? "internal" : undefined, undefined, { beforeCard });
+                    assert.equal(value.outcome, "failed", end);
+                    assert.match(value.text, words, end);
+                    assert.equal(TELLS.test(value.text), end !== "private", end + ": the user hears why first");
+                    assert.equal(told("client").length, 0, end + ": no client ran");
+                    if (!beforeCard) await clean(w, end);
+                });
             }
         }],
         // Every private window is black in captures while a task runs, and
@@ -600,7 +811,7 @@ async function main() {
             show([secret(), secret({ address: "0xa2", workspace: { id: 7, name: "7" } }), secret({ address: "0xa3" }), plain()]);
             fs.writeFileSync(PROPS, '["0xa3"]');
             await within(folder, "captures", {}, async w => {
-                const { answered } = w.propose(); w.yes();
+                const { answered } = await w.propose(); w.yes();
                 await until(() => told("frame").some(value => value.captured), "frames leave");
                 assert.deepEqual(hidden().sort(), ["0xa1", "0xa2", "0xa3"]);
                 assert.deepEqual(JSON.parse(told("client")[0].window[1]), {}, "a private window in focus is not named");
@@ -645,7 +856,7 @@ async function main() {
             show([secret(), plain()]);
             fs.writeFileSync(PROPS, "[]");
             await within(folder, "captures", {}, async w => {
-                w.propose(); w.yes();
+                await w.propose(); w.yes();
                 await until(() => told("frame").at(-1)?.captured, "frames leave");
                 fs.writeFileSync(path.join(runtime, "getprop.gone"), "");
                 await until(() => !fs.existsSync(path.join(runtime, "getprop.gone")), "a reading found the window closed");
@@ -663,7 +874,7 @@ async function main() {
             show([secret(), plain()]);
             fs.writeFileSync(PROPS, "[]");
             await within(folder, "works", {}, async w => {
-                w.propose(); w.yes();
+                await w.propose(); w.yes();
                 await working(w);
                 assert.deepEqual(hidden(), ["0xa1"]);
                 w.lock(true);
@@ -704,7 +915,7 @@ async function main() {
             for (const [name, change, words] of [["private", w => { w.facts.hides = false; show([plain(), secret()]); }, /opened and could not be hidden/], ["unread", () => fs.writeFileSync(path.join(runtime, "hyprctl.fail"), ""), null]]) {
                 show([plain()]);
                 await within(folder, "captures", {}, async w => {
-                    const { answered } = w.propose(); w.yes();
+                    const { answered } = await w.propose(); w.yes();
                     await until(() => told("frame").length > 0, name + ": the client asks for a frame");
                     if (name === "private") gate(fs.readFileSync(path.join(directory, fs.readdirSync(directory)[0], "bin/grim"), "utf8"));
                     await until(() => last() === true, name + ": frames leave");
@@ -728,7 +939,7 @@ async function main() {
                 ["trusted", "refused: input=target", /cannot tell which application/]]) {
                 show([plain()]);
                 await within(folder, "works", { profile }, async w => {
-                    const { answered } = w.propose(); w.yes();
+                    const { answered } = await w.propose(); w.yes();
                     await working(w);
                     w.facts.focus = focus;
                     assert.match((await answered).results[0].item.content, words, JSON.stringify(focus));
@@ -739,7 +950,7 @@ async function main() {
             for (const focus of [at("terminal", "foot"), "refused: input=target", "refused: input=busy"]) {
                 show(focus === "refused: input=target" ? [] : [plain()]);
                 await within(folder, "works", { profile: "trusted", focus }, async w => {
-                    w.propose(); w.yes();
+                    await w.propose(); w.yes();
                     await working(w);
                     await pause(600);
                     assert.equal(w.published.at(-1)?.phase, "working", JSON.stringify(focus));
@@ -802,7 +1013,14 @@ async function main() {
 
     // [name, text, replacement, the case that must notice]
     const CONTROLS = [
-        ["exit-0-succeeds", 'if (result.code === 0) return { end: seen.denied ? "denied" : "unconfirmed", text: "" };', 'if (result.code === 0) return { end: "done", text: "" };', "ends"],
+        ["restart-after-action", 'end === "blocked" && !seen.mayHaveActed && seen.created', 'end === "blocked" && seen.created', "possible-input"],
+        ["missed-input", "seen.mayHaveActed ||= found.mayHaveActed;", "seen.mayHaveActed = found.mayHaveActed;", "possible-input"],
+        ["wait-for-audio", "The user's request always comes as typed text.", "Wait for a spoken request.", "context"],
+        ["retry-after-input", '"Skydive ended with an error." + PART]', '"Skydive ended with an error." + PART + OWN_TOOLS]', "ends"],
+        ["repeat-field", "Fill each field once.", "Fill each field again if it looks empty.", "context"],
+        ["no-readiness-check", "preflight, start: begin", "start: begin", "readiness"],
+        ["no-recheck", "const ready = await readiness();", "const ready = { end: 'crashed', text: '' };", "readiness"],
+        ["exit-0-succeeds", "if (result.code === 0) return unreported;", 'if (result.code === 0) return { end: "done", text: "" };', "ends"],
         ["quotes-withheld", "if (released(Policy.item(content, labels)))", "if (released(Policy.item(content, labels)) || true)", "release"],
         ["dies-with-the-daemon", '"--as-pid-1", "--new-session"', '"--as-pid-1", "--die-with-parent", "--new-session"', "daemon-killed"],
         ["kills-the-helper", 'kill -KILL \\"$client\\"; }', "kill -KILL -1; }", "ignores-stop"],

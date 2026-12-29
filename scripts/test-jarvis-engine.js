@@ -158,6 +158,10 @@ function rig(kit, server, options = {}) {
     } });
     // The guidance stand-in hands no request anywhere: fleet.request ends
     // with the case's result.
+    if (options.unready) router.register("screen-task", { commands: [], timeoutMs: 30000, cancellable: false,
+        preflight: async () => () => ({ outcome: "failed", content: options.unready.text, line: options.unready.end,
+            screenTask: { end: options.unready.end } }),
+        start() { assert.fail("an unready screen task cannot start"); } });
     if (options.fleet) router.register("guidance", { commands: [], timeoutMs: 30000, cancellable: false, fleet: () => true,
         start(call, done) {
             executions.push(call);
@@ -2047,17 +2051,45 @@ async function cases(kit, server, only = null, mutation = false) {
     });
 
     // A request handed to the Jarvis session's mailbox: a completed one is
-    // Jarvis's fixed line, captioned and spoken once whatever the brain
-    // says after it; any other result leaves the words to the brain.
+    // The tool result owns the fixed sentence even when the brain echoes it.
+    for (const [end, line] of [
+        ["missing", "Skydive isn’t installed on this computer."],
+        ["version", "This computer has the wrong version of Skydive."],
+        ["signed-out", "Sign in to Codex to use Skydive."]
+    ]) await run("screen-" + end, async w => {
+        const first = await say(w, utterance("Answer the open mail."));
+        const call = calls({ id: "call_screen", name: "screen_task", arguments: { task: "Answer the open mail.", name: "Answer mail" } });
+        server.replies.push([...text(line + " " + line + " ").slice(0, -2), ...call.slice(1)],
+            text(line + " " + line + " I can use the browser."));
+        await requested(w, first + 2, "the failure reaches the brain");
+        await until(() => w.s().turn.kind === "none", "the turn completes");
+        await playOut(w);
+        assert.deepEqual(control.spoken, [line, "I can use the browser."]);
+        assert.equal(assistantCaptions(w).filter(row => row[2] === "final").at(-1)[4], control.spoken.join(" "));
+        assert.deepEqual(w.faults, []);
+    }, { unready: { end, text: line } });
+
+    await run("screen-setup-answer", async w => {
+        await say(w, utterance("How do I use Skydive?"));
+        server.replies.push(text("Sign in to Codex to use Skydive."));
+        await until(() => w.s().turn.kind === "none", "the setup answer completes");
+        await playOut(w);
+        assert.deepEqual(control.spoken, ["Sign in to Codex to use Skydive."]);
+    });
+
+    // Only the tool result can announce the handoff. A model may write the
+    // line before its call, repeat it after the result, or do both.
     const ASKING = "Let me check my main brain for that.";
     const FLEET_ROW = { outcome: "completed", content: "Completed: the request is in the Jarvis session's mailbox as row 1792200000001." };
-    for (const [name, result, reply, spoken, route = "request"] of [
+    for (const [name, result, reply, spoken, route = "request", before = ""] of [
         ["completed-echo", FLEET_ROW,
             "Let me check my main brain for that. It reads its mail next.", [ASKING, "It reads its mail next."]],
+        ["before-and-after", FLEET_ROW, ASKING + " " + ASKING, [ASKING], "request", ASKING + " " + ASKING],
+        ["before-and-after", FLEET_ROW, ASKING + " " + ASKING, [ASKING], "forward", ASKING + " " + ASKING],
         ["completed-silent", { outcome: "completed", content: "Completed: the request is in the Jarvis session's mailbox as row 1792200000002." },
             "", [ASKING]],
         ["failed", { outcome: "failed", content: "fleet-request:mail-tool-absent" },
-            "The mail tool is missing.", ["The mail tool is missing."]],
+            "The mail tool is missing.", ["The mail tool is missing."], "request", ASKING],
         ["unknown", { outcome: "unknown", content: "Unknown: lane-mail ended without a receipt." },
             "I could not confirm the request.", ["I could not confirm the request."]],
         ["completed-silent", { outcome: "completed", content: "Completed: the request reached Jarvis main." },
@@ -2068,8 +2100,10 @@ async function cases(kit, server, only = null, mutation = false) {
             line: "remember-queued" }, "", ["I'm holding that for Jarvis main and will send it."], "forward"]
     ]) await run("fleet-" + route + "-" + name, async w => {
         const first = await say(w, utterance("Ask my fleet to update the docs."));
-        server.replies.push(calls({ id: "call_fleet", name: "fleet_" + route, arguments: { text: "Update the docs." } }), text(reply));
+        const call = calls({ id: "call_fleet", name: "fleet_" + route, arguments: { text: "Update the docs." } });
+        server.replies.push(before === "" ? call : [...text(before + " ").slice(0, -2), ...call.slice(1)], text(reply));
         await w.observed(() => w.s().approval.kind === "held", "the request for the Jarvis session waits for the user");
+        assert.deepEqual(assistantCaptions(w), [], "the brain cannot announce a handoff before confirmation");
         const h = w.s().approval;
         w.runner.dispatch({ type: "shown", gen: h.gen, op: h.op, id: h.id });
         w.advanceRunner(1000);
@@ -4573,8 +4607,7 @@ async function groupPlants(root, server) {
         ["step-drain", "for (const step of stream.steps()) {",
             "for (const step of []) {", "spoken-lines"],
         ["progress-threshold", "const PROGRESS_AFTER_MS = 4000;", "const PROGRESS_AFTER_MS = 0;", "progress-short-request"],
-        ["progress-repeat", 'if (key === "" || turn.lines.has(key)) return false;',
-            'if (key === "") return false;', "progress-repeat"],
+        ["progress-repeat", " || turn.lines.has(key)", "", "progress-repeat"],
         ["progress-one-waits", "                turn.waitingLine = { text, labels };\n                return true;",
             "                turn.waitingLine = null;\n                return true;", "progress-one-waits"],
         ["progress-secret", "if (turn.stopped || turn.speaking || turn.replyStarted || Redact.secret(text)) return false;",
@@ -4620,11 +4653,12 @@ async function groupPlants(root, server) {
         ["not-started", 'return router.interrupted(call, turn.routing === call ? "running" : "not-started");', 'return router.interrupted(call, "running");', "stale-outcome"],
         ["late-replaced-brain", "if (running !== undefined) c.late.set(", "if (running !== undefined && c.brainOwner.value === cancelled) c.late.set(", "stale-outcome-replaced"],
         ["late-result", "c.results.push(lateItem(late.call, value.outcome, item));", "void lateItem;", "stale-outcome"],
-        ["fleet-line-absent", '"fleet.request": { completed: "Let me check my main brain for that." },', "", "fleet-request-completed-silent"],
+        ["fleet-line-absent", "CALL_LINES[tool]?.", "CALL_LINES[tool === 'fleet.request' ? '' : tool]?.", "fleet-request-completed-silent"],
         ["remember-line-absent", "value.results[0].line ?? value.outcome", "value.outcome", "fleet-forward-remember-delivered"],
         ["fleet-route-kept", "fleetRoute(router.offer()) !== c.fleet", "false", "fleet-route"],
         ["fleet-resume-route-kept", "fleetRoute(router.offer()) !== c.fleet", "c.owner === e.owner && fleetRoute(router.offer()) !== c.fleet", "fleet-route-resume"],
-        ["fleet-line-repeated", "        if (turn.fixed?.has(normalizedLine(sentence))) return;\n", "", "fleet-request-completed-echo"],
+        ["fixed-line-repeated", "            if (turn.fixed.has(key)) return;\n", "", "screen-signed-out"],
+        ["fleet-line-early", "            if (!fromCall && key === HANDOFF_KEY) return;\n", "", "fleet-request-before-and-after"],
         ["fast-match", "? null : Tools.match(e.text);", "? null : null;", "fast-path"],
         ["fast-account", "c.results.push(fastAccount(turn.fast.e.text, call, outcome, item));", "", "fast-path"],
         ["fast-fallthrough", "if (!Object.hasOwn(FAST_LINES, outcome)) {", "if (false) {", "fast-path-refused"],

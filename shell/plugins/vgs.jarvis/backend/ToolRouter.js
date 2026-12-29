@@ -7,6 +7,8 @@ const Tools = require("./Tools.js");
 const Policy = require("./Policy.js");
 const RESULT_BYTES = 16 * 1024;
 const GRANT_SCOPES = 64;
+const SCREEN_RETRY = Object.freeze({ reason: "turn-limit", line: "screen-retry",
+    message: "Skydive may have acted, so I stopped the retry." });
 // The bare reason reads as a tool that ran out of time.
 const UNANSWERED = "The user did not answer the permission card in time, so no permission was given and nothing was started.";
 
@@ -101,14 +103,15 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
     let taint = { kind: "clean" };
     let originLabels = new Set(["home"]);
     let conversationLabels = new Set(["home"]);
-    // The rows marked once that may have acted, each as "gen:op:tool".
+    // The rows marked once and any uncertain screen task, each as "gen:op:tool".
     const spent = new Set();
     let closed = false;
 
     function sync(s) {
-        // A forward still reading status has proposed no action. Let a
-        // replacement turn run local revocation while the old read settles.
-        if (pending !== null && pending.id === undefined && Tools.TABLE[pending.call.id].forward === true
+        // A forward or screen task still reading status has proposed no action.
+        // Let a replacement turn run local revocation while the old read settles.
+        if (pending !== null && pending.id === undefined
+                && (Tools.TABLE[pending.call.id].forward === true || pending.executor.preflight !== undefined)
                 && (s.gen !== pending.turn.gen || s.turn.kind !== "thinking" || s.turn.op !== pending.turn.op))
             pending = null;
         if (generation !== s.gen || s.conversation.kind === "ended") {
@@ -139,6 +142,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
     // A capture's facts (target box, size, hash) enter the audit; its image never does.
     function record(value, decision, outcome, refusal) {
         const capture = value.answer?.capture;
+        const screenTask = value.answer?.screenTask;
         const failure = outcome === "failed" && Tools.TABLE[value.call.id]?.executor === "vision" ? value.answer?.content : undefined;
         return audit.record({ kind: "action", gen: value.turn.gen, op: value.turn.op,
             tool: value.call.id, args: value.call.args, effect: value.decision?.effect ?? null,
@@ -146,6 +150,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
             ...(refusal === undefined ? {} : { refusal }),
             ...(value.standing === undefined ? {} : { standing: [value.standing] }),
             ...(failure === undefined ? {} : { failure }),
+            ...(screenTask === undefined ? {} : { screenTask }),
             ...(capture === undefined ? {} : { capture }) });
     }
 
@@ -191,11 +196,11 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         return { id: request.id, item: answer(JSON.stringify({ kind: "interrupted", outcome: progress }), []) };
     }
 
-    function refuse(value, { reason, safetyLevel, message }, final = true) {
+    function refuse(value, { reason, safetyLevel, message, line }, final = true) {
         const written = record(value, "refuse", "cancelled", reason);
         const refusal = written.kind === "refuse" ? { kind: "refuse", reason: written.reason }
             : { kind: "refuse", reason, ...(safetyLevel === undefined ? {} : { safetyLevel }), ...(message === undefined ? {} : { message }) };
-        deliver(value, "cancelled", JSON.stringify(refusal), [], final);
+        deliver(value, "cancelled", JSON.stringify(refusal), [], final, undefined, written.kind === "refuse" ? undefined : line);
         return refusal;
     }
 
@@ -242,6 +247,8 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
      * The satellite executor reads the package's route through readForwardRoute()
      * and returns its current token through forwardRoute(). A forward receives
      * its own request row in the fifth argument and any accepted consent.
+     * The screen executor's preflight() reads local readiness before a card.
+     * It resolves to null when ready or a function that records the failure.
      */
     function register(id, executor) {
         if (closed || registry.has(id) || !Object.values(Tools.TABLE).some(row => row.executor === id)
@@ -250,6 +257,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
                 || !executor.commands.every(command => typeof command === "string")
                 || (executor.cancellable && typeof executor.cancel !== "function")
                 || (executor.observe !== undefined && typeof executor.observe !== "function")
+                || (executor.preflight !== undefined && (id !== "screen-task" || typeof executor.preflight !== "function"))
                 || (executor.readForwardRoute !== undefined && (id !== "satellite" || typeof executor.readForwardRoute !== "function"))
                 || (executor.forwardRoute !== undefined && (id !== "satellite" || typeof executor.forwardRoute !== "function"))
                 || (executor.topics !== undefined && (id !== "guidance" || typeof executor.topics !== "function"))
@@ -314,6 +322,10 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         if (refined.kind === "refuse") return refuse(value, refined);
         value.call = refined.call;
         value.refined = refined;
+        // Once Skydive may have acted, another tool or a reworded task can
+        // repeat the same input. Reads still let the brain check the result.
+        if (refined.effect !== "read" && spent.has(turn.gen + ":" + turn.op + ":screen.task"))
+            return refuse(value, SCREEN_RETRY);
         // One request a turn reaches the Jarvis session.
         if (row.once === true && spent.has(turn.gen + ":" + turn.op + ":" + value.call.id)) return refuse(value, { reason: "turn-limit" });
         value.executor = available(refined);
@@ -325,6 +337,10 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
             return admitForward(value);
         }
         const decision = judge(value);
+        if (value.executor.preflight !== undefined && decision.kind === "confirm") {
+            pending = value;
+            return value.executor.preflight().then(failure => resumed(value, undefined, failure));
+        }
         if (row.outbound !== undefined) {
             // Release asks before an action occupies Session's serial slot.
             // This is the engine's existing content judge/approval owner,
@@ -358,7 +374,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
     }
 
     // Asynchronous admissions resume through the same live-turn judge.
-    function resumed(value, decision) {
+    function resumed(value, decision, failure) {
         if (closed) return { kind: "refuse", reason: "router-closed" };
         // Only sync retires a pending admission while the router is open:
         // a replacement turn took the slot.
@@ -369,6 +385,20 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         const current = state();
         if (current.gen !== turn.gen || current.turn.kind !== "thinking" || current.turn.op !== turn.op)
             return refuse(value, { reason: "stale-turn" });
+        if (failure !== undefined) {
+            if (!session.canPropose(current)) return refuse(value, { reason: "busy" });
+            if (available(value.refined) !== value.executor)
+                return refuse(value, { reason: "executor-unavailable", message: value.executor.withheld });
+            decision = decide(value);
+            if (decision.kind === "confirm" && failure !== null) {
+                value.decision = decision;
+                value.answer = failure();
+                const written = record(value, "refuse", "failed");
+                if (written.kind === "refuse") return refuse(value, written);
+                deliver(value, "failed", value.answer.content, [], true, undefined, value.answer.line);
+                return { kind: "refuse", reason: value.answer.screenTask.end };
+            }
+        }
         if (value.forwardRoute !== undefined) {
             // D134's revocable session binding is separate from the chosen
             // route. Off mode has no session authority to request or use.
@@ -577,8 +607,9 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         const final = state().action.kind === "none";
         if (value.refusal !== undefined) refuse(value, value.refusal, final);
         else {
-            // A call that failed did not act, so the turn may try it again.
-            if (Tools.TABLE[value.call.id].once === true && e.outcome !== "failed")
+            const uncertainScreen = value.call.id === "screen.task"
+                && (e.outcome === "unknown" || value.answer?.mayHaveActed === true);
+            if (uncertainScreen || (Tools.TABLE[value.call.id].once === true && e.outcome !== "failed"))
                 spent.add(value.turn.gen + ":" + value.turn.op + ":" + value.call.id);
             const written = record(value, value.decision.kind, e.outcome);
             const withheld = written.kind === "refuse" && !value.cleanup;
@@ -637,4 +668,4 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
     return Object.freeze({ register, offer, route, observe, interrupted, ports });
 }
 
-module.exports = { create };
+module.exports = { create, SCREEN_RETRY };

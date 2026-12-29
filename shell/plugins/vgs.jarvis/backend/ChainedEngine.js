@@ -29,6 +29,8 @@ const ElevenLabs = require("./ElevenLabs.js");
 const TaskVoice = require("./TaskVoice.js");
 const Redact = require("./Redact.js");
 const WebSearch = require("./WebSearch.js");
+const ScreenTask = require("./ScreenTask.js");
+const { SCREEN_RETRY } = require("./ToolRouter.js");
 
 // Speech adapter rows in selection order. A row is {select({settings,
 // accounts, directories})} answering {kind:"ready", recipients, voices,
@@ -1201,10 +1203,17 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         };
     }
 
-    function say(c, turn, sentence, labels = [...turn.labels]) {
+    function say(c, turn, sentence, labels = [...turn.labels], fromCall = false) {
         if (turn.stopped) return;
-        // A call's fixed line is said once a turn: the brain's echo is dropped.
-        if (turn.fixed?.has(normalizedLine(sentence))) return;
+        if (turn.fixed !== undefined) {
+            const key = normalizedLine(sentence);
+            // Only a completed handoff can promise a check with main.
+            // A setup answer can legitimately give the same advice on its own.
+            if (!fromCall && key === HANDOFF_KEY) return;
+            if (!fromCall && key === RETRY_KEY) return;
+            if (turn.fixed.has(key)) return;
+            if (fromCall || READINESS_KEYS.has(key)) turn.fixed.add(key);
+        }
         // The answer drops every line that has not started; one that plays
         // finishes first, as Session holds the reply behind it.
         turn.pendingLine = null;
@@ -1241,7 +1250,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     function line(c, turn, text, labels) {
         if (turn.stopped || turn.speaking || turn.replyStarted || Redact.secret(text)) return false;
         const key = normalizedLine(text);
-        if (key === "" || turn.lines.has(key)) return false;
+        if (key === "" || key === HANDOFF_KEY || key === RETRY_KEY || turn.lines.has(key)) return false;
         try {
             const speakable = Speakable.create(LANGUAGE);
             const sentences = [...speakable.push(text), ...speakable.finish()];
@@ -1757,18 +1766,23 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     // brain's to state. A wire brain's call arrives at outcome, a harness
     // program's at bridged. Answers false when saying it failed the turn.
     // A row's key is the result's outcome, or the line its executor names.
-    const CALL_LINES = { "fleet.request": { completed: "Let me check my main brain for that." },
+    const CALL_LINES = { "screen.task": ScreenTask.READINESS_LINES,
+        "fleet.request": { completed: "Let me check my main brain for that." },
         "fleet.forward": { completed: "Let me check my main brain for that.",
             "remember-delivered": "I sent that to Jarvis main to remember.",
             "remember-queued": "I'm holding that for Jarvis main and will send it." } };
+    const HANDOFF_KEY = normalizedLine(CALL_LINES["fleet.request"].completed);
+    const RETRY_KEY = normalizedLine(SCREEN_RETRY.message);
+    const READINESS_KEYS = new Set(Object.values(ScreenTask.READINESS_LINES).map(normalizedLine));
     function callLine(c, turn, tool, value) {
-        const text = value.kind === "safety-refusal" ? value.message : CALL_LINES[tool]?.[value.results[0].line ?? value.outcome];
+        const text = value.kind === "safety-refusal" ? value.message
+            : value.results[0].line === SCREEN_RETRY.line ? SCREEN_RETRY.message
+            : CALL_LINES[tool]?.[value.results[0].line ?? value.outcome];
         if (text === undefined) return true;
         try {
             const speakable = Speakable.create(LANGUAGE);
             const sentences = [...speakable.push(text), ...speakable.finish()];
-            for (const sentence of sentences) say(c, turn, sentence, ["desktop"]);
-            turn.fixed = new Set(sentences.map(normalizedLine));
+            for (const sentence of sentences) say(c, turn, sentence, ["desktop"], true);
             return true;
         } catch (error) {
             failed(c, turn, error);
@@ -1987,7 +2001,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 relay: null,
                 phase: "queued", calls: [], answers: new Map(), routing: null, caption: "", resendText: e.text, owner: e.owner,
                 routed: false, released: false, replyStarted: false, progressTimer: null, progressDue: false, step: null, lines: new Set(),
-                lineStream: null, pendingLine: null, waitingLine: null, fixed: null };
+                lineStream: null, pendingLine: null, waitingLine: null, fixed: new Set() };
             if (e.text.trim() === "") {
                 done("brain-done");
                 return;

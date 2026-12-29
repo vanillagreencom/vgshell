@@ -37,6 +37,9 @@ const TOOLS = 64;
 const TURNS = 40;
 // The plan's cancel bound: the turn holds in cancelling at most 2 s.
 const CANCEL_MS = 2000;
+// A short look ahead after the opening sentence for a tool block. The
+// message's stop reason arrives after its text, too late for a long answer.
+const OPENING_MS = 150;
 const MODELS_REQUEST = "vgs-models";
 // Claude Code's own list entry that points at the model it runs unasked.
 const OWN_DEFAULT = "default";
@@ -83,7 +86,7 @@ function messageOf(line) {
             return { kind: "stream-text", text: event.delta.text };
         case "content_block_stop": return { kind: "stream-block-stop" };
         case "message_stop": return { kind: "stream-stop" };
-        case "message_delta": return { kind: "other" };
+        case "message_delta": return { kind: "stream-end", tool: event.delta?.stop_reason === "tool_use" };
         default: return fail("harness-stream");
         }
     }
@@ -462,13 +465,65 @@ function conversation({ directory, model, effort = "", recipients, bridge, gen, 
         let timer = null;
         let record = null;
         let streaming = null;
+        let opening = null;
         let refused = false, retryId = null;
         let wake = () => {};
         let settle;
         const finished = new Promise(resolve => { settle = resolve; });
         const notify = () => wake();
         function release() { if (active === current) active = null; }
+        // Keep the original chunks so the engine sees the same boundaries as
+        // on the direct path. The first tool block ends the look ahead even
+        // when its arguments or result take much longer to arrive.
+        function finishOpening(speak) {
+            if (opening === null) return;
+            if (opening.timer !== null) clock.clear(opening.timer);
+            if (speak) {
+                for (const text of opening.parts) queue.push({ kind: "text", text });
+                notify();
+            }
+            opening = null;
+        }
+
+        function emitText(text) {
+            if (text === "" || state.kind !== "streaming") return;
+            if (opening === null) {
+                queue.push({ kind: "text", text });
+                notify();
+                return;
+            }
+            // A progress step belongs to the user even when Claude prefaced
+            // it with a note. A delta can split the opening tag anywhere.
+            const fragment = opening.prefix + text;
+            const step = fragment.indexOf("<step>");
+            if (step !== -1) {
+                finishOpening(false);
+                queue.push({ kind: "text", text: fragment.slice(step) });
+                notify();
+                return;
+            }
+            const start = fragment.lastIndexOf("<");
+            const suffix = start < 0 ? "" : fragment.slice(start);
+            opening.prefix = "<step>".startsWith(suffix) ? suffix : "";
+            opening.parts.push(text);
+            if (opening.timer !== null) {
+                if (opening.prefix === "" && /\S/u.test(text)) finishOpening(true);
+                return;
+            }
+            const end = /[.!?](?=\s|$)/u.exec(text);
+            if (end === null) return;
+            if (/\S/u.test(text.slice(end.index + 1, text.length - opening.prefix.length))) {
+                finishOpening(true);
+                return;
+            }
+            const pending = opening;
+            opening.timer = clock.set(() => {
+                if (opening === pending) finishOpening(true);
+            }, OPENING_MS);
+        }
+
         function detach() {
+            finishOpening(false);
             if (record !== null && record.consumer === current) record.consumer = null;
             if (timer !== null) { clock.clear(timer); timer = null; }
         }
@@ -507,24 +562,30 @@ function conversation({ directory, model, effort = "", recipients, bridge, gen, 
                     return;
                 case "stream-start":
                     if (!record.initialized) fail("harness-order");
+                    finishOpening(true);
+                    if (context.offered.size !== 0 && state.kind === "streaming") opening = { parts: [], prefix: "", timer: null };
                     streaming = { id: message.id, block: null };
                     return;
                 case "stream-block":
                     if (!record.initialized || streaming === null) fail("harness-order");
                     streaming.block = { text: "" };
                     if (message.tool !== null && !allowed(message.tool)) fail("harness-tool name=" + named(message.tool));
+                    if (message.tool !== null) finishOpening(false);
                     return;
                 case "stream-block-stop":
                     if (streaming !== null) streaming.block = null;
                     return;
+                case "stream-end":
+                    finishOpening(!message.tool);
+                    return;
                 case "stream-stop":
+                    finishOpening(true);
                     streaming = null;
                     return;
                 case "stream-text":
                     if (!record.initialized || streaming === null || streaming.block === null) fail("harness-order");
                     streaming.block.text += message.text;
-                    if (message.text !== "") queue.push({ kind: "text", text: message.text });
-                    notify();
+                    emitText(message.text);
                     return;
                 case "assistant":
                     if (!record.initialized) fail("harness-order");
@@ -532,6 +593,7 @@ function conversation({ directory, model, effort = "", recipients, bridge, gen, 
                     // thinking and later text blocks share the API message id.
                     // https://code.claude.com/docs/en/agent-sdk/streaming-output#message-flow
                     const streamed = streaming !== null && streaming.id === message.id ? streaming.block : null;
+                    if (message.blocks.some(block => block.kind === "tool")) finishOpening(false);
                     let partial = streamed === null ? "" : streamed.text;
                     let completed = "";
                     for (const block of message.blocks) {
@@ -542,7 +604,7 @@ function conversation({ directory, model, effort = "", recipients, bridge, gen, 
                             if (block.text.slice(0, consumed) !== partial.slice(0, consumed)) fail("harness-stream-text");
                             const remainder = block.text.slice(consumed);
                             partial = partial.slice(consumed);
-                            if (remainder !== "") queue.push({ kind: "text", text: remainder });
+                            emitText(remainder);
                         }
                     }
                     if (partial !== "") fail("harness-stream-text");
@@ -556,6 +618,7 @@ function conversation({ directory, model, effort = "", recipients, bridge, gen, 
                         refused = false;
                         retried = true;
                         model = fallbackModel;
+                        finishOpening(false);
                         streaming = null;
                         retryId = "jarvis-model-" + ++requests;
                         interrupts.add(retryId);
@@ -566,6 +629,7 @@ function conversation({ directory, model, effort = "", recipients, bridge, gen, 
                             request: { subtype: "set_model", model: model || null } }) + "\n");
                         return;
                     } else if (message.outcome === "success") {
+                        finishOpening(true);
                         if (retried && !notified) { notified = true; modelUsed({ saved: savedModel, used: model }); }
                         queue.push({ kind: "done", reason: "stop" });
                         state = { kind: "complete" };
@@ -589,6 +653,7 @@ function conversation({ directory, model, effort = "", recipients, bridge, gen, 
                     if (!written) { state = { kind: "cancelled" }; break; } // begin() settles.
                     const id = "jarvis-interrupt-" + ++requests;
                     state = { kind: "cancelling" };
+                    finishOpening(false);
                     interrupts.add(id);
                     record.child.stdin.write(JSON.stringify({ type: "control_request", request_id: id,
                         request: { subtype: "interrupt" } }) + "\n");

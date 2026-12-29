@@ -11,6 +11,8 @@
 const { assert, fs, path, tree, world, seed, mutant } = require("./fixtures/jarvis/policy.js");
 const { load } = require("../bin/lib/qml-library.js");
 const Fixture = require("./fixtures/jarvis/engine.js");
+const { errors } = require("./fixtures/schema-check.js");
+const streamSchema = require("./fixtures/jarvis-claude/stream-json.schema.json");
 const backend = path.join(tree, "shell/plugins/vgs.jarvis/backend");
 const harnessFile = path.join(backend, "ClaudeCode.js");
 const accountsFile = path.join(backend, "Accounts.js");
@@ -96,6 +98,14 @@ world(async () => {
             router.register(executor, { commands: ["hyprctl", "bwrap"], timeoutMs: 1000, cancellable: true,
                 start: (call, done) => { starts.push({ call, audit: rows().at(-1) }); answers.push(done); },
                 cancel: () => {} });
+        if (options.screen) {
+            router.register("screen-task", { commands: [], timeoutMs: 1000, cancellable: false,
+                preflight: async () => options.screen.screenTask.end === "missing" ? () => options.screen : null,
+                start(call, done) { starts.push({ call }); done(options.screen); } });
+            router.register("input", { commands: ["wtype"], timeoutMs: 1000, cancellable: false,
+                observe: () => ({ target: { kind: "application", id: "mail", window: "0xa1" }, text: { effective: [] } }),
+                start(call, done) { starts.push({ call }); done({ outcome: "completed", content: "typed" }); } });
+        }
         runner.dispatch({ type: "snapshot", locked: false, engine: "chained", configured: true, settings: { holdToTalk: true } });
         runner.dispatch({ type: "indicator", gen: runner.state.gen, shown: true, bar: "gone" });
         runner.dispatch({ type: "talk-down" });
@@ -105,6 +115,7 @@ world(async () => {
             speech: [{ kind: "local", provider: "fixture-speech", account: "" }] });
         const runtime = path.join(process.env.XDG_RUNTIME_DIR, "r" + serial.toString(36));
         bridge = Bridge.create({ router, state: () => runner.state, audit, release: { prepare: (value, recipients) => engine === null ? Promise.resolve([]) : engine.release.prepare(value, recipients) }, directory: runtime,
+            answered: (value, tool) => engine?.brain.bridged(value, tool),
             clock: { set: () => ({}), clear() {} } });
         const selectedHome = options.defaultAccount ? path.join(root, "home") : process.env.HOME;
         const a = options.defaultAccount ? account(script, path.join(selectedHome, ".claude")) : account(script);
@@ -182,6 +193,36 @@ world(async () => {
     async function cleanup() { while (owners.length) await owners.pop()(); }
     const say = text => [{ text }];
 
+    // The stand-in's streamBlocks ends with end_turn. A tool in the same API
+    // message needs its own block and stop reason. Check these raw steps
+    // against the same excerpt as the stand-in's built-in messages.
+    function toolStream(parts) {
+        const message = { id: "fixture-message", type: "message", role: "assistant", model: "claude-fixture",
+            content: [], stop_reason: null, stop_sequence: null, usage: { output_tokens: 1 } };
+        let serial = 0;
+        function step(schema, fields) {
+            const value = { ...fields, parent_tool_use_id: null, session_id: "fixture-session", uuid: "tool-" + ++serial };
+            assert.deepEqual(errors(streamSchema, schema, value), []);
+            return { raw: JSON.stringify(value) };
+        }
+        const event = event => step("StreamEvent", { type: "stream_event", event });
+        const assistant = block => step("Assistant", { type: "assistant", message: { ...message, content: [block] } });
+        const note = { type: "text", text: parts.join("") };
+        const tool = { type: "tool_use", id: "toolu_fixture", name: "mcp__vgs-jarvis__windows_list", input: {} };
+        return [
+            event({ type: "message_start", message }),
+            event({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
+            ...parts.map(text => event({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } })),
+            assistant(note), assistant(note),
+            event({ type: "content_block_stop", index: 0 }),
+            event({ type: "content_block_start", index: 1, content_block: tool }),
+            assistant(tool),
+            event({ type: "content_block_stop", index: 1 }),
+            event({ type: "message_delta", delta: { stop_reason: "tool_use", stop_sequence: null }, usage: { output_tokens: 1 } }),
+            event({ type: "message_stop" })
+        ];
+    }
+
     const cases = [
         ["suspend-resume", async folder => {
             const w = await make(folder, { turns: [[{ text: "First." }], [{ text: "Second." }]] });
@@ -196,17 +237,74 @@ world(async () => {
         ["streaming", async folder => {
             const gate = path.join(process.env.JARVIS_TEST_ROOT, "stream-" + ++serial);
             const parts = ["First. ", "Second."];
-            const w = await make(folder, { turns: [[{ stream: parts, hold: gate }]] });
+            const w = await make(folder, { turns: [[{ stream: parts, hold: gate }]] }, { manual: true });
             const reply = w.say("fixture");
             try {
                 const first = await w.read(reply, texts => texts.length === parts.length);
                 assert.equal(first.reason, null);
                 assert.equal(Buffer.byteLength(first.texts.join("")), 14);
                 assert.deepEqual(first.texts.map(text => Buffer.byteLength(text)), [7, 7]);
+                assert.deepEqual(w.timers.map(timer => timer.cleared), [true], "a second sentence releases the first");
                 assert.equal(fs.existsSync(gate), false);
                 fs.writeFileSync(gate, "");
                 assert.deepEqual(await w.read(reply), { texts: [], reason: "stop" });
             } finally { fs.writeFileSync(gate, ""); }
+        }],
+        ["stream-tool-note", async folder => {
+            const note = ["The u", "ser names the open browser window and says what is on the screen, ",
+                "so this goes to the screen tool."];
+            const answer = ["The browser ", "is open."];
+            const w = await make(folder, { turns: [[...toolStream(note),
+                { streamBlocks: [{ thinking: "fixture" }, { stream: answer, duplicate: true }] }]] }, { manual: true });
+            assert.deepEqual(await w.read(w.say("What is on the screen?")), { texts: answer, reason: "stop" });
+            assert.deepEqual(w.timers.map(timer => timer.cleared), [true, true]);
+        }],
+        ["stream-tool-step", async folder => {
+            const step = "<step>Reading the open windows</step>";
+            for (const [parts, expected] of [
+                [[step], step],
+                [["The user needs the window list."], ""],
+                [["The user needs the window list. ", step], step],
+                [["<st", "ep>Reading the open windows</step>"], step],
+                [["The user needs the window list. <st", "ep>Reading the open windows</step>"], step]
+            ]) {
+                const w = await make(folder, { turns: [[...toolStream(parts), ...say("Two windows.")]] }, { manual: true });
+                const result = await w.read(w.say("Which windows are open?"));
+                assert.equal(result.reason, "stop");
+                assert.equal(result.texts.join(""), expected + "Two windows.", parts.join(""));
+            }
+            const gate = path.join(process.env.JARVIS_TEST_ROOT, "step-" + ++serial);
+            const w = await make(folder, { turns: [[{ stream: [step], hold: gate }]] }, { manual: true });
+            const reply = w.say("Which windows are open?");
+            try {
+                assert.deepEqual(await w.read(reply, texts => texts.length === 1), { texts: [step], reason: null });
+                assert.equal(w.timers.length, 0);
+                fs.writeFileSync(gate, "");
+                assert.deepEqual(await w.read(reply), { texts: [], reason: "stop" });
+            } finally { fs.writeFileSync(gate, ""); }
+        }],
+        ["stream-opening", async folder => {
+            const parts = ["The browser ", "is open."];
+            for (const interrupt of [false, true]) {
+                const gate = path.join(process.env.JARVIS_TEST_ROOT, "opening-" + ++serial);
+                const w = await make(folder, { turns: [[{ stream: parts, hold: gate }]] }, { manual: true });
+                const reply = w.say("fixture");
+                const pending = reply.events.next().then(step => step.value, error => error.message);
+                try {
+                    await w.until(() => w.timers.length === 1, "the first sentence's look ahead");
+                    assert.equal(w.timers[0].ms, 150);
+                    if (interrupt) {
+                        await bounded(w.harness.cancel(), "interrupted opening");
+                        assert.equal(w.timers[0].cleared, true);
+                        assert.equal(await bounded(pending, "cancelled opening"), "jarvis: brain=cancelled");
+                    } else {
+                        w.advance();
+                        assert.deepEqual(await bounded(pending, "opening timeout"), { kind: "text", text: parts[0] });
+                        fs.writeFileSync(gate, "");
+                        assert.deepEqual(await w.read(reply), { texts: parts.slice(1), reason: "stop" });
+                    }
+                } finally { fs.writeFileSync(gate, ""); }
+            }
         }],
         ["stream-blocks", async folder => {
             for (const [blocks, bytes] of [
@@ -319,6 +417,89 @@ world(async () => {
             assert.deepEqual(result.answer.result, { content: [{ type: "text", text: "fixture windows" }], isError: false });
             assert.deepEqual(w.brain, [], "the bridge, not the brain port, answers a harness call");
             assert.ok(w.rows().some(row => row.kind === "release" && row.decision === "send"), "the result passed release");
+        }],
+        ["screen-retry", async folder => {
+            const screen = { tool: "screen_task", arguments: { task: "Send the reply.", name: "Reply" } };
+            const changed = { tool: "screen_task", arguments: { task: "Deliver the same message.", name: "Send" } };
+            const input = { tool: "input_text", arguments: { text: "Reply" } };
+            const read = { tool: "windows_list", arguments: {} };
+            const message = "Skydive may have acted, so I stopped the retry.";
+            const retry = { kind: "refuse", reason: "turn-limit", message };
+            for (const [end, outcome, mayHaveActed, blocked] of [
+                ["unconfirmed", "unknown", undefined, true],
+                ["blocked", "failed", true, true], ["denied", "failed", true, true],
+                ["blocked", "failed", false, false], ["denied", "failed", false, false],
+                ["missing", "failed", undefined, false], ["cancel", "cancelled", undefined, false],
+                ["done", "completed", undefined, false]
+            ]) {
+                const content = end === "cancel" ? JSON.stringify({ kind: "refuse", reason: "cancel" }) : "fixture result: " + end;
+                const attempts = blocked ? [screen, changed, read, input] : [input];
+                const w = await make(folder, { turns: [[screen, ...attempts], [input]] },
+                    { screen: { outcome, content, screenTask: { end }, mayHaveActed } });
+                const result = w.read(w.say("Send the reply.")).catch(error => error);
+                const approve = async tool => {
+                    await w.until(() => w.runner.state.approval.kind === "held", tool);
+                    assert.equal(w.runner.state.approval.tool, tool);
+                    w.show(); w.time(w.runnerClock.now() + 1000); w.confirm();
+                };
+                if (end === "cancel") {
+                    await w.until(() => w.runner.state.approval.kind === "held", "screen card");
+                    w.runner.dispatch({ type: "approval-cancel", ...w.runner.state.approval });
+                } else if (end !== "missing") await approve("screen.task");
+                if (blocked) {
+                    await w.until(() => w.starts.length > 1 || w.runner.state.approval.kind === "held", "read after retry");
+                    assert.equal(w.runner.state.approval.kind, "none", "no retry card");
+                    assert.equal(w.starts[1].call.id, "windows.list");
+                    w.answers[0]({ outcome: "completed", content: "checked" });
+                } else await approve("input.text");
+                assert.equal((await result).reason, "stop");
+                const replies = w.account.events().filter(event => event.kind === "tool-result").map(event => event.answer.result);
+                assert.deepEqual(replies[0], { isError: outcome !== "completed", content: [{ type: "text", text: content }] });
+                const refusal = { isError: true, content: [{ type: "text", text: JSON.stringify(retry) }] };
+                const success = text => ({ isError: false, content: [{ type: "text", text }] });
+                assert.deepEqual(replies.slice(1), blocked ? [refusal, refusal, success("checked"), refusal] : [success("typed")]);
+                const started = end !== "missing" && end !== "cancel";
+                assert.deepEqual(w.starts.map(start => start.call.id), [...(started ? ["screen.task"] : []), blocked ? "windows.list" : "input.text"]);
+                assert.equal(w.rows().filter(row => row.tool === "screen.task" && row.outcome === "pending").length,
+                    started ? 2 : end === "cancel" ? 1 : 0);
+                if (blocked) {
+                    w.runner.dispatch({ type: "brain-done", ...w.runner.state.turn });
+                    w.runner.dispatch({ type: "say", text: "Type a new reply." });
+                    const next = w.read(w.say("Type a new reply.")).catch(error => error);
+                    await approve("input.text");
+                    assert.equal((await next).reason, "stop");
+                    assert.equal(w.starts.at(-1).call.id, "input.text");
+                }
+            }
+        }],
+        ["screen-retry-speech", async folder => {
+            Fixture.reset();
+            const { folder: copied, Engine } = Fixture.copy(process.env.JARVIS_TEST_ROOT, [], path.dirname(folder));
+            const screen = { tool: "screen_task", arguments: { task: "Send the reply.", name: "Reply" } };
+            const line = "Skydive may have acted, so I stopped the retry.";
+            const w = await make(path.join(copied, "backend"), { turns: [[screen, screen, screen, ...say(line + " " + line)]] },
+                { screen: { outcome: "unknown", content: "fixture result", screenTask: { end: "unconfirmed" } } });
+            const engine = Engine.create({ session: Session, state: () => w.runner.state, audit: w.audit, router: w.router,
+                accounts: () => ({ secrets: null, choose: id => ({ kind: "accepted", account: { id, provider: "claude", label: "default",
+                    source: { kind: "cli", directory: w.account.directory }, model: "" } }) }),
+                policy: () => ({ profile: "standard", cloudVision: "ask" }), fault: reason => assert.fail(reason),
+                captionLimit: 4096, dispatch: e => w.runner.dispatch(e), clock: w.runnerClock,
+                harness: { bridge: w.bridge, gate: {}, env: { ...process.env, ...PLANTED }, runtime: () => w.runtime } });
+            owners.push(() => engine.close());
+            w.installEngine(engine);
+            assert.equal(engine.configure({ brain: "claude-fixture" }).kind, "ready");
+            const { gen, turn: { op } } = w.runner.state;
+            const captions = [];
+            let done = false;
+            engine.brain.send({ gen, op, owner: 1, text: "Send the reply." }, (kind, detail) => {
+                if (kind === "transcript" && detail.stage === "final") captions.push(detail.text);
+                if (kind === "brain-done") done = true;
+            });
+            await w.until(() => w.runner.state.approval.kind === "held", "screen task");
+            w.show(); w.time(1000); w.confirm();
+            await w.until(() => done, "retry result");
+            assert.deepEqual(captions, [line]);
+            assert.deepEqual(Fixture.control.spoken, [line]);
         }],
         ["approval", async folder => {
             const shell = { argv: ["fixture"], cwd: fixtures.project, network: false };
@@ -997,6 +1178,7 @@ world(async () => {
             ["offers-claude", "const MODEL_LISTS = { claude: ClaudeCode, ", "const MODEL_LISTS = { "]
         ]) await control(accountsFile, name, needle, replacement, "models");
         await control(engineFile, "claude-driver", ', "claude-code": ClaudeCode });', " });", "engine");
+        await control(path.join(backend, "ToolRouter.js"), "screen-retry", "if (uncertainScreen ||", "if (false ||", "screen-retry");
         await control(engineFile, "engine-model", ": unlistedChoice(settings, account.provider);", ": { model: account.model, effort: settings.effort };", "engine");
         await control(engineFile, "engine-effort", 'effort: chosen.effort,', 'effort: "",', "engine");
         await control(engineFile, "engine-effort-handed", "model: c.plan.brain.model, effort: c.plan.brain.effort,", "model: c.plan.brain.model,", "engine");
