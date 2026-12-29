@@ -10,8 +10,8 @@ import "LockModel.js" as LockModel
 // keeps the session locked when this plugin is disabled, rebuilt or gone,
 // and the compositor keeps it locked when the shell dies. Within the shell,
 // a password PAM accepts, checked through this plugin's own stack in
-// pam/, unlocks. The default-off temporary-unlock setting permits bounded
-// password-free access through session IPC (D114). With restore on, another client of the session
+// pam/, unlocks. The default-off temporary-unlock setting permits renewable
+// password-free access through session IPC (D160). With restore on, another client of the session
 // can take the lock over and release it (D062).
 //
 // Entry points, each named to the core as the lock's cause: the shortcut
@@ -119,7 +119,8 @@ Item {
             shell.shortcut.register("lock", "Lock the session", () => root.lock("manual"));
             shell.ipc.handle("lock", () => root.lock("manual"));
             shell.ipc.handle("status", () => root.statusJson());
-            shell.ipc.handle("delegate-unlock", arg => root.delegateUnlock(arg));
+            shell.ipc.handle("delegate-unlock", arg => root.delegateAccess(arg, false));
+            shell.ipc.handle("delegate-renew", arg => root.delegateAccess(arg, true));
         }
         if (seenEnds < 0) seenEnds = shell.lock.compositorEnds;
         // A holder rebuilt while locked hands the lock screen over again.
@@ -177,11 +178,12 @@ Item {
     // IpcHandler carries arguments, not a peer identity. This permission
     // applies to all callers reaching session IPC, never to a claimed name:
     // https://quickshell.org/docs/v0.3.1/types/Quickshell.Io/IpcHandler/
-    // REVISIT(D114): Isolating one delegate needs a protected identity.
-    function delegateUnlock(arg) {
+    // REVISIT(D160): Isolating one delegate needs a protected identity.
+    function delegateAccess(arg, renew) {
+        const action = renew ? "delegate-renew" : "delegate-unlock";
         function refuse(reason, seconds) {
-            console.info("lock: delegate-unlock=refused reason=" + reason + " authority=session-ipc" + (seconds === undefined ? "" : " seconds=" + seconds));
-            return "refused: delegate-unlock=" + reason;
+            console.info("lock: " + action + "=refused reason=" + reason + " authority=session-ipc" + (seconds === undefined ? "" : " seconds=" + seconds));
+            return "refused: " + action + "=" + reason;
         }
         if (!delegateAllowed) return refuse("disabled");
         // External desk tools produce one bounded numeric JSON field. No
@@ -193,17 +195,17 @@ Item {
             || Object.keys(request).length !== 1 || !Object.prototype.hasOwnProperty.call(request, "seconds")
             || !Number.isInteger(request.seconds) || request.seconds < 1 || request.seconds > 60) return refuse("argument");
         const seconds = request.seconds;
-        if (delegateActive) return refuse("busy", seconds);
-        if (!locked || !secure) return refuse("not-secure", seconds);
+        if (!renew && delegateActive) return refuse("busy", seconds);
+        if (!renew && (!locked || !secure)) return refuse("not-secure", seconds);
         if (checking) return refuse("checking", seconds);
         if (lockBeforeSleep && !sleepReady) return refuse("sleep", seconds);
-        reset();
-        const reply = shell.lock.unlockFor(seconds * 1000);
+        if (!renew) reset();
+        const reply = renew ? shell.lock.renewFor(seconds * 1000) : shell.lock.unlockFor(seconds * 1000);
         if (reply !== "ok") {
-            console.info("lock: delegate-unlock=refused reason=core authority=session-ipc seconds=" + seconds + " reply=" + reply);
+            console.info("lock: " + action + "=refused reason=core authority=session-ipc seconds=" + seconds + " reply=" + reply);
             return reply;
         }
-        console.info("lock: delegate-unlock=granted authority=session-ipc seconds=" + seconds);
+        console.info("lock: " + action + "=granted authority=session-ipc seconds=" + seconds);
         return "ok";
     }
 

@@ -61,8 +61,9 @@ Independent stage watches give every ordering a defined result without plugin de
 
 ### Temporary lock release
 
-- Grant a release with Lock before sleep on only after the sleep hook confirms logind is not preparing to sleep. Clear readiness before a sleep lock and on hook start or stop; secure-lock acknowledgement grants no readiness. An unread sleep state keeps the inhibitor and grants nothing.
-- End a release before acknowledging a sleep lock. A non-idle relock on expiry, revocation, hook loss or disposal uses cause `release-end` and shows the lock screen. An idle lock retains its idle cause and Cover rule. [D114](../decisions/D114-bounded-delegate-unlock.md) owns the grant; `scripts/smoke/rows/lock.sh` checks ordering.
+- Grant or renew a release with Lock before sleep on only after the sleep hook confirms logind is not preparing to sleep. Clear readiness before a sleep lock and on hook start or stop. Secure-lock acknowledgement grants no readiness. An unread sleep state keeps the inhibitor and grants nothing.
+- Hold only the lock and display-off watches for the release. Restart their counts when access ends. Leave sleep and logind's idle action to their usual rules.
+- End a release before acknowledging a sleep lock. Use cause `release-end` on expiry, revocation, hook loss or disposal so the lock screen shows. [D160](../decisions/D160-renewable-delegate-unlock.md) owns the grant. `scripts/smoke/rows/lock.sh` checks the holds and lock ordering.
 
 ## The canonical example
 

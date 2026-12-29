@@ -4,7 +4,7 @@
 
 **Date**: 2026-10-22
 
-**Status**: Active
+**Status**: Superseded by [D160](D160-renewable-delegate-unlock.md)
 
 **Research**: [VGS-1995](https://linear.app/vanillagreen/issue/VGS-1995)
 

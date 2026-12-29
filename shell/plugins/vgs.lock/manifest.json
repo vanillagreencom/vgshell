@@ -62,7 +62,7 @@
     "allowDelegateUnlock": {
       "type": "boolean",
       "label": "Temporary unlock",
-      "info": "Any app running as you can request password-free access for up to 60 seconds.\nVGS cannot check that Jarvis made the request or that you approved it.\nTurning this off ends active access.\nVGS must keep running and responding. A crash can leave access open, and a stall can delay locking.\nSleep can extend access if Lock before sleep is off.",
+      "info": "Any app running as you can unlock without a password for up to 60 seconds. It can keep the desk open as long as it renews access.\nVGS cannot check that Jarvis made the request or that you approved it.\nTurning this off ends access.\nA crash during access leaves the desk open until VGS starts again. A stall can delay locking.\nSleep can extend access if Lock before sleep is off.",
       "group": "Lock"
     }
   },
@@ -83,7 +83,7 @@
     "temporaryAccess": {
       "type": "state",
       "label": "Temporary access",
-      "info": "Access lasts up to 60 seconds while VGS runs and responds.\nThe lock key, inactivity, sleep or turning off permission can end it sooner.\nA crash can leave access open. A stall can delay locking.\nSleep can extend access if Lock before sleep is off."
+      "info": "An app can keep the desk open as long as it renews access. VGS locks within 60 seconds after renewals stop.\nThe lock key or turning off permission ends access.\nA crash during access leaves the desk open until VGS starts again. A stall can delay locking.\nSleep can extend access if Lock before sleep is off."
     }
   },
   "requirements": [

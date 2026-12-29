@@ -11,6 +11,10 @@ Item {
     QtObject {
         id: idleStub
         property var liveTicket: null
+        property bool releaseHeld: false
+        function setPause(source, held) {
+            if (source === "release") releaseHeld = held;
+        }
         function ticketFor(owner, stage, token) {
             return owner === "acme.lock" && stage === "lock" && token !== null && token === liveTicket ? { token: token } : null;
         }
@@ -39,6 +43,7 @@ Item {
 
         function init() {
             idleStub.liveTicket = null;
+            idleStub.releaseHeld = false;
             coversStub.told = [];
             coversStub.placement = "none";
             owner = createTemporaryObject(ownerComponent, root);
@@ -250,13 +255,16 @@ Item {
             const holder = owner.provider({ active: true, onDispose: fn => {} });
             compare(holder.lock(contentComponent, manual), "ok");
             owner.lockSecure = true;
-            compare(holder.unlockFor(160), "ok");
+            compare(holder.unlockFor(60000), "ok");
             compare(holder.temporary, true);
             compare(holder.locked, false);
+            compare(idleStub.releaseHeld, true);
+            compare(holder.renewFor(160), "ok");
             // The same provider and content survive the release. The real
             // core Timer, not a copied release model, requests the relock.
             tryCompare(owner, "lockRequested", true, 2000);
             compare(holder.temporary, false);
+            compare(idleStub.releaseHeld, false);
             compare(owner.lockContent, contentComponent);
         }
 
@@ -265,9 +273,13 @@ Item {
             compare(holder.lock(contentComponent, manual), "ok");
             compare(holder.unlockFor(160), "refused: lock=not-secure");
             owner.lockSecure = true;
-            for (const value of [0, -1, 1.5, Infinity, NaN, "160", 2147483648])
+            compare(holder.renewFor(1000), "refused: lock=not-temporary");
+            const invalid = [0, -1, 1.5, Infinity, NaN, "160", 2147483648];
+            for (const value of invalid)
                 compare(holder.unlockFor(value), "refused: lock-duration=integer-1..2147483647");
             compare(holder.unlockFor(160), "ok");
+            for (const value of invalid)
+                compare(holder.renewFor(value), "refused: lock-duration=integer-1..2147483647");
             const original = owner.release;
             compare(holder.unlockFor(2000), "refused: lock=busy");
             compare(holder.unlock(), "refused: lock=busy");
@@ -276,12 +288,30 @@ Item {
             compare(holder.temporary, false);
         }
 
+        function test_renewal_at_expiry_relocks_before_timer_delivery() {
+            const holder = owner.provider({ active: true, onDispose: fn => {} });
+            compare(holder.lock(contentComponent, manual), "ok");
+            owner.lockSecure = true;
+            compare(holder.unlockFor(60000), "ok");
+            owner.lockSecure = false;
+            // Put the deadline at the clock's origin without yielding to Qt.
+            owner.release.milliseconds = 0;
+            compare(holder.renewFor(60000), "refused: lock=expired");
+            compare(holder.temporary, false);
+            compare(holder.locked, true);
+            compare(owner.lockCause, "release-end");
+            compare(idleStub.releaseHeld, false);
+        }
+
         function test_normal_lock_cancels_temporary_and_stale_callback_cannot_end_next() {
             const holder = owner.provider({ active: true, onDispose: fn => {} });
             compare(holder.lock(contentComponent, manual), "ok");
             owner.lockSecure = true;
             compare(holder.unlockFor(1000), "ok");
+            compare(holder.renewFor(60000), "ok");
             compare(holder.lock(contentComponent, manual), "ok");
+            compare(holder.renewFor(1000), "refused: lock=not-temporary");
+            compare(idleStub.releaseHeld, false);
             compare(holder.temporary, false);
             compare(holder.locked, true);
             compare(holder.unlockFor(1000), "ok");
@@ -325,11 +355,13 @@ Item {
             compare(old.unlockFor(1000), "refused: lock=not-owner");
             compare(old.unlock(), "refused: lock=not-owner");
             compare(holder.unlockFor(1000), "ok");
+            compare(old.renewFor(1000), "refused: lock=not-owner");
             const current = owner.release;
             disposeOld();
             compare(owner.release, current);
             compare(old.lock(contentComponent, manual), "refused: lock=released");
             compare(old.unlockFor(1000), "refused: lock=released");
+            compare(old.renewFor(1000), "refused: lock=released");
             let lockedAtRemoval = null;
             const removed = () => { if (owner.lockContent === null) lockedAtRemoval = owner.lockRequested; };
             owner.lockContentChanged.connect(removed);
@@ -366,6 +398,8 @@ Item {
             verify(markedAtUnlock !== null && markedAtUnlock !== "");
             verify(Number.isFinite(JSON.parse(markedAtUnlock).expiresAt));
             compare(owner.releaseMarked, true);
+            compare(holder.renewFor(160), "ok");
+            compare(file.written, markedAtUnlock);
             owner.lockSecure = false;
             tryCompare(owner, "lockRequested", true, 2000);
             compare(markerRemoval(), undefined);

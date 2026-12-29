@@ -53,7 +53,8 @@ Scope {
 
     // Source -> true while it holds the pause, replaced whole on every change.
     property var pauseSources: ({})
-    readonly property bool paused: Object.keys(pauseSources).length > 0
+    // Only holds that include sleep can block logind's whole idle action.
+    readonly property bool paused: Object.keys(pauseSources).some(source => source !== "release")
     // logind's idle lock is wanted while the pause holds, or while the input
     // observer reads idle and the inhibitor-obeying view does not. Two
     // causes hold that view back: a Wayland inhibitor Hyprland honours, a
@@ -252,6 +253,7 @@ Scope {
     // REVISIT(D136): add a stage here only when a source needs to hold it.
     function holdsStage(stage) {
         if (Logic.hasOwn(pauseSources, "screensaver")) return true;
+        if (Logic.hasOwn(pauseSources, "release") && (stage === "lock" || stage === "displayOff")) return true;
         return Object.values(stayAwakeHolds).some(scope => stage === "sleep"
             || (scope.keepDisplaysAwake && ["dim", "screensaver", "displayOff"].indexOf(stage) !== -1)
             || (!scope.keepLockingOn && stage === "lock"));

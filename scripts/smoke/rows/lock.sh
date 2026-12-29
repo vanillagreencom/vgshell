@@ -56,7 +56,9 @@
 # creates its stop file. The sandbox's system bus holds no logind.
 # Temporary access uses the installed runner's IPC path. Every accepted
 # request outlives that client process and keeps the runner-selected shell
-# PID. Expiry, overlap refusal, revocation, manual/idle/sleep lock, a hook
+# PID. Renewals span five minutes of real timer operation. An isolated
+# displayOff watch and a plain observer test the scope without device access.
+# Expiry, overlap refusal, revocation, manual/idle/sleep lock, a hook
 # that ends, owner disposal, and a shell stopped or killed during a release,
 # which the next shell relocks from the core's release marker, read both
 # compositor state and the service's lock facts. The sleep startup cases
@@ -99,6 +101,8 @@ lock_status() { ipc vgs.lock invoke status '' | py_reply 'import json,sys; d=jso
 # These calls use the same argv contract as the external tool. `ok` is a
 # request acknowledgement; compositor and status transitions are read below.
 lock_delegate() { ipc vgs.lock invoke delegate-unlock "$1"; }
+lock_renew() { ipc vgs.lock invoke delegate-renew "$1"; }
+lock_idle() { ipc shell lent | py_reply 'import json,sys; print(json.dumps(sorted([w["stage"], w["idle"]] for w in json.load(sys.stdin)["idle"] if w["id"] in ("vgs.lock","acme.releasewatch"))))'; }
 lock_pid() { "${shell_env[@]}" "$repo/bin/vgshell" pid; }
 lock_service() { ipc smoke readInstance service vgs.lock "$1"; }
 lock_sleep_count() { python3 -c 'import sys; print(sum(line.startswith(sys.argv[2]) for line in open(sys.argv[1])))' "$sleep_log" "$1"; }
@@ -287,6 +291,7 @@ lock_restore_shims() {
   return "$status"
 }
 lock_control_source=
+lock_watch_dir=
 lock_release_control() {
   [[ -n $lock_control_source ]] || return 0
   release_plugin_control vgs.lock "$lock_control_source" || return
@@ -298,6 +303,7 @@ lock_abandon_shims() {
   # shell handoff, including a lock still held by the nested session.
   : >"$monitor_stop" || status=1
   lock_release_control || status=1
+  [[ -z $lock_watch_dir ]] || rm -rf -- "${lock_watch_dir:?}" || status=1
   lock_restore_shims || status=1
   return "$status"
 }
@@ -407,18 +413,22 @@ expect "temporary access is disabled by default" '[false, false]' lock_status de
 expect "the delegate tests request a secure lock" ok ipc vgs.lock invoke lock ''
 lock_relocked "before temporary access"
 expect "the ordinary session caller is refused while disabled" 'refused: delegate-unlock=disabled' lock_delegate '{"seconds":60}'
+expect "renewal needs the same permission" 'refused: delegate-renew=disabled' lock_renew '{"seconds":60}'
 lock_relocked "disabled temporary access"
 set_setting allowDelegateUnlock true
 expect_poll "the opt-in reaches the running lock service" '[true]' lock_status delegateAllowed
 for lock_argument in '' '{' '{}' '{"seconds":0}' '{"seconds":-1}' '{"seconds":1.5}' '{"seconds":61}' '{"seconds":"1"}' '{"seconds":true}' '{"seconds":null}' '{"seconds":1,"extra":true}'; do
   expect "an invalid duration argument is refused" 'refused: delegate-unlock=argument' lock_delegate "$lock_argument"
+  expect "the same argument cannot renew access" 'refused: delegate-renew=argument' lock_renew "$lock_argument"
 done
 printf -v lock_oversized '%065d' 0
 expect "an argument above the input ceiling is refused" 'refused: delegate-unlock=argument' lock_delegate "$lock_oversized"
+expect "renewal cannot open a locked desk" 'refused: lock=not-temporary' lock_renew '{"seconds":60}'
 lock_relocked "invalid temporary access arguments"
 release "before the not-secure refusal"
 expect "a delegate cannot release an unlocked session" 'refused: delegate-unlock=not-secure' lock_delegate '{"seconds":60}'
 expect "the not-secure refusal leaves the session unlocked" unlocked session_lock
+expect "ordinary unlocked use cannot start a release" 'refused: lock=not-temporary' lock_renew '{"seconds":60}'
 expect "the expiry test requests a secure lock" ok ipc vgs.lock invoke lock ''
 lock_relocked "before expiry"
 # Five seconds leave the reads below time to see the release before it
@@ -437,8 +447,11 @@ lock_released "the sixty-second grant"
 # External desk tools and the runner's restart gate read `shell locked`:
 # the released desktop is open.
 expect "the desk tools' lock reading is false during temporary access" false ipc shell locked
+expect "renew before normal cleanup" ok lock_renew '{"seconds":60}'
 expect "the external tool's normal cleanup locks early" ok ipc vgs.lock invoke lock ''
+expect "renewal loses to the lock request" 'refused: lock=not-temporary' lock_renew '{"seconds":60}'
 lock_relocked "explicit cleanup"
+expect "renewal cannot reopen the confirmed lock" 'refused: lock=not-temporary' lock_renew '{"seconds":60}'
 expect "the tool's own cleanup is a manual lock" '"manual"' lock_cause
 expect "a grant before setting revocation is accepted" ok lock_delegate '{"seconds":60}'
 lock_released "before revocation"
@@ -447,18 +460,77 @@ lock_relocked "setting revocation"
 expect "revocation relocks with cause release-end" '"release-end"' lock_cause
 expect_poll "revocation also disables new requests" '[false]' lock_status delegateAllowed
 expect "a revoked caller cannot get another grant" 'refused: delegate-unlock=disabled' lock_delegate '{"seconds":60}'
+expect "revocation also refuses renewal" 'refused: delegate-renew=disabled' lock_renew '{"seconds":60}'
 set_setting allowDelegateUnlock true
 expect_poll "temporary access is enabled again" '[true]' lock_status delegateAllowed
 
-# An idle lock retains its normal authority during temporary access.
+# The same displayOff watch route as Power, with a plain activity observer
+# as a control. The sandbox has no Power device stand-ins in this row.
+mkdir -- "$home/.config/vgshell/plugins/acme.releasewatch"
+lock_watch_dir="$home/.config/vgshell/plugins/acme.releasewatch"
+cat >"$lock_watch_dir/manifest.json" <<'JSON'
+{"schemaVersion":1,"id":"acme.releasewatch","name":"Idle watches","version":"0.1.0","author":"acme",
+ "description":"Observe idle stages during access","kinds":["service"],"entryPoints":{"service":"Service.qml"},
+ "capabilities":["idle"],"idleStages":{"displayOff":{"seconds":"seconds"}},"settings":{"seconds":2},
+ "schema":{"seconds":{"type":"number","label":"Display off","min":0,"max":7200,"step":1,"unit":"seconds"}}}
+JSON
+cat >"$lock_watch_dir/Service.qml" <<'QML'
+import QtQuick
+Item {
+    property var shell: null
+    property bool watching: false
+    onShellChanged: {
+        if (shell === null || watching) return;
+        watching = true;
+        shell.idle.watch(2, idle => {});
+        shell.idle.watch(2, idle => {}, "displayOff");
+    }
+}
+QML
+rescan "discover the display-off watch fixture"
+expect "enable the display-off watches" ok ipc shell setPluginEnabled acme.releasewatch true
+expect_poll "the fixture owns both watches" True record_exists acme.releasewatch
+expect_poll "the sleep hook is ready after the scan" true lock_service sleepReady
+lock_relocked "before the five-minute release"
 set_setting idleLockSeconds 2
-expect_poll "the early-lock test owns its two-second idle watch" '[["vgs.lock:lock"], ["vgs.lock"], [["vgs.lock", 2]]]' lock_lent
-expect "a grant before idle lock is accepted" ok lock_delegate '{"seconds":60}'
-lock_released "before idle relock"
-lock_relocked "idle relock during temporary access"
-expect "an idle lock during a release keeps its idle cause" '"idle"' lock_cause
+expect_poll "the lock owns its two-second watch" '[["vgs.lock:lock"], ["vgs.lock"], [["vgs.lock", 2]]]' lock_lent
+expect "start the five-minute release" ok lock_delegate '{"seconds":60}'
+lock_released "the first interval"
+expect "only temporary access holds an idle pause" '["release"]' lent idlePause.sources
+lock_cpu="$(cpu_some_us)"
+lock_host="$(host_cpu_some_us)"
+lock_started="$(now_ms)"
+for interval in 1 2 3 4 5 6 7; do
+  sleep 43
+  expect "interval $interval: only the plain observer goes idle" '[["", true], ["displayOff", false], ["lock", false]]' lock_idle
+  expect "interval $interval: renew while open" ok lock_renew '{"seconds":60}'
+  lock_released "interval $interval"
+done
+lock_span=$(( $(now_ms) - lock_started ))
+printf '  renewed_ms=%s cpu_some_pct=%s %s\n' "$lock_span" "$(cpu_some_pct "$lock_cpu" "$(cpu_some_us)" "$lock_span")" "$(host_notes "$lock_host" "$lock_span")"
+lock_cpu="$(cpu_some_us)"
+lock_host="$(host_cpu_some_us)"
+lock_started="$(now_ms)"
+expect "the last client shortens the remaining time to one second" ok lock_renew '{"seconds":1}'
+lock_relocked "expiry after the final renewal client exits"
+lock_span=$(( $(now_ms) - lock_started ))
+printf '  final_renewal_to_relock_ms=%s cpu_some_pct=%s %s\n' "$lock_span" "$(cpu_some_pct "$lock_cpu" "$(cpu_some_us)" "$lock_span")" "$(host_notes "$lock_host" "$lock_span")"
+expect "the final interval expired" '"release-end"' lock_cause
+expect "expiry releases the pause" '[]' lent idlePause.sources
+expect_poll "the display-off watch counts again" '[["", true], ["displayOff", true], ["lock", true]]' lock_idle
+type_keys -k Shift_L || fail "resetting the idle watches failed"
+release "after the renewed release"
+expect_poll "idle locks the desk again" locked session_lock
+expect "the restored idle watch takes the lock" '"idle"' lock_cause
 set_setting idleLockSeconds null
 expect_poll "the idle watch returns to its default" '[["vgs.lock:lock"], ["vgs.lock"], [["vgs.lock", 150]]]' lock_lent
+expect "disable the watch fixture" ok ipc shell setPluginEnabled acme.releasewatch false
+rm -rf -- "${lock_watch_dir:?}"
+lock_watch_dir=
+rescan "remove the display-off watch fixture"
+expect_poll "the display-off fixture is gone" False plugin_known acme.releasewatch
+expect_poll "the lock holds no pause after the scan" '[]' lent idlePause.sources
+lock_relocked "after removing the fixture"
 
 # A hook that ends takes logind's delay with it, so the release ends at once.
 expect_poll "the hook is ready before it ends" true lock_service sleepReady
@@ -471,6 +543,7 @@ expect_log "the hook's end, not the grant's expiry, ends the release" "$((hook_e
 lock_relocked "the hook ending during temporary access"
 expect "the hook's end relocks with cause release-end" '"release-end"' lock_cause
 expect_poll "the ended hook is published as unavailable" warning sleep_status
+expect "loss of the hook refuses renewal" 'refused: delegate-renew=sleep' lock_renew '{"seconds":60}'
 set_setting lockBeforeSleep false
 expect_poll "the hook stops before it is taken again" info sleep_status
 set_setting lockBeforeSleep null
@@ -489,6 +562,7 @@ lock_relocked "sleep preparation during temporary access"
 expect "sleep during a release keeps its sleep cause" '"sleep"' lock_cause
 expect_poll "sleep preparation clears readiness before locking" false lock_service sleepReady
 expect "secure acknowledgement cannot authorize another grant" 'refused: delegate-unlock=sleep' lock_delegate '{"seconds":60}'
+expect "sleep preparation also refuses renewal" 'refused: delegate-renew=sleep' lock_renew '{"seconds":60}'
 
 # Sleep first: startup true enters sleep without ready, including a
 # plugin rebuilt while logind remains preparing.
@@ -661,6 +735,7 @@ recovered_relock() { # LABEL
   expect_poll "$1: the confirmed relock removes the marker" absent marker_state
 }
 grant_released "restart"
+expect "renew before the shell stops" ok lock_renew '{"seconds":60}'
 restart_shell "restart during a release" "$repo"
 recovered_relock "restart during a release relocks at the next start"
 

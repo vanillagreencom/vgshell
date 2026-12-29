@@ -22,7 +22,7 @@ Scope {
     property var release: null
     // The release marker: written before a temporary release unlocks and
     // removed once the relock is secure, so the next shell's start locks
-    // again after any stop during a release, a restart or a crash (D114).
+    // again after any stop during a release, a restart or a crash (D160).
     // XDG_RUNTIME_DIR is per user and lasts while any session of the user
     // or lingering keeps it, so a marker left at logout locks the next
     // login's first shell, which is safe.
@@ -58,6 +58,7 @@ Scope {
             lock: (content, request) => live() ? root.lock(ctx, content, request) : "refused: lock=released",
             unlock: () => !live() ? "refused: lock=released" : root.lockContentOwner !== ctx ? "refused: lock=not-owner" : root.unlock(),
             unlockFor: milliseconds => live() ? root.unlockFor(ctx, milliseconds) : "refused: lock=released",
+            renewFor: milliseconds => live() ? root.renewFor(ctx, milliseconds) : "refused: lock=released",
             get locked() { return root.lockRequested; },
             get temporary() { return root.release !== null; },
             get hasContent() { return root.lockContent !== null; },
@@ -108,9 +109,15 @@ Scope {
     // The exclusive lock holder supplies milliseconds; its service owns
     // the user-facing duration policy. Qt Timer's interval is a signed int:
     // https://doc.qt.io/qt-6/qml-qtqml-timer.html#interval-prop
-    function unlockFor(ctx, milliseconds) {
+    function durationRefusal(milliseconds) {
         if (!Number.isInteger(milliseconds) || milliseconds <= 0 || milliseconds > 2147483647)
             return "refused: lock-duration=integer-1..2147483647";
+        return "";
+    }
+
+    function unlockFor(ctx, milliseconds) {
+        const durationError = durationRefusal(milliseconds);
+        if (durationError !== "") return durationError;
         if (release !== null) return "refused: lock=busy";
         if (!lockRequested || !lockSecure) return "refused: lock=not-secure";
         if (lockContentOwner !== ctx || lockContent === null) return "refused: lock=not-owner";
@@ -118,12 +125,29 @@ Scope {
         if (releaseMarkerRemove.running) return "refused: lock=busy";
         if (!markRelease(milliseconds)) return "refused: lock=marker-unwritten";
         release = { owner: ctx, milliseconds: milliseconds };
-        releaseClock.restart();
-        releaseTimer.interval = milliseconds;
-        releaseTimer.start();
+        idle.setPause("release", true);
+        armRelease(milliseconds);
         lockRequested = false;
         lockCause = "";
         return "ok";
+    }
+
+    function renewFor(ctx, milliseconds) {
+        const durationError = durationRefusal(milliseconds);
+        if (durationError !== "") return durationError;
+        if (release === null) return "refused: lock=not-temporary";
+        if (release.owner !== ctx || lockContentOwner !== ctx) return "refused: lock=not-owner";
+        // A queued IPC call can run before an overdue timer callback.
+        if (remainingRelease() <= 0) return "refused: lock=expired";
+        armRelease(milliseconds);
+        return "ok";
+    }
+
+    function armRelease(milliseconds) {
+        release.milliseconds = milliseconds;
+        releaseClock.restart();
+        releaseTimer.interval = milliseconds;
+        releaseTimer.restart();
     }
 
     // Write the release marker before any unlock; true only once the file
@@ -203,19 +227,25 @@ Scope {
         if (release === null) return;
         releaseTimer.stop();
         release = null;
+        idle.setPause("release", false);
         console.info("capabilities: lock-release=ended reason=" + reason + " relock=requested");
+    }
+
+    function remainingRelease() {
+        const remaining = release.milliseconds - releaseClock.elapsedMs();
+        if (remaining > 0) return remaining;
+        relock("release-end", "timeout");
+        return 0;
     }
 
     function expireTemporary() {
         if (release === null) return;
-        const remaining = release.milliseconds - releaseClock.elapsedMs();
-        // A queued callback from an earlier release cannot shorten this one.
+        const remaining = remainingRelease();
+        // A queued callback from an earlier interval cannot shorten this one.
         if (remaining > 0) {
             releaseTimer.interval = remaining;
             releaseTimer.start();
-            return;
         }
-        relock("release-end", "timeout");
     }
 
     // QS 0.3.1 ElapsedTimer measures from restart() using QElapsedTimer:
