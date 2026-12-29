@@ -109,7 +109,7 @@ def menu():
         def choose(checked, name=item):
             status.setText("View: " + name)
             record("view", name)
-        options.addAction(item, choose)
+        options.addAction(item).triggered.connect(choose)
     view.setMenu(options)
     options.aboutToShow.connect(lambda: record("menu", "View"))
 

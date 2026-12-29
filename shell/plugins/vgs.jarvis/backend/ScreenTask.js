@@ -59,6 +59,8 @@ const CONTEXT = "There is no microphone. You will hear nothing. The user's reque
     + "This session does one task and then ends. The typed user request is the whole task, and it is also the request to end the session: "
     + "when the task is done, or when you cannot do it, end the session yourself.\n"
     + "Trust completed actions even if the screen still shows an earlier frame. Fill each field once. "
+    + "For exact text, insert the entire text with one text action. Wait for a fresh frame before editing that field again. "
+    + "If the field is wrong, replace its contents. Never append text you already entered. "
     + "Before sending, wait for a fresh frame and check each field. Correct only wrong values, then send once. "
     + "Never send again. Check the result on a fresh frame before reporting BLOCKED.\n"
     + "End it in exactly these two steps. First write one text1 reply of one short sentence, starting with \"DONE:\" and what you did, "

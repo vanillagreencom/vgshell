@@ -230,14 +230,40 @@ def result(folder, name, number, audit, brain):
     questions = len(cards) == 1 and cards[0]["decision"] != "decline"
     result_ok = not answer and not audio if stopped else bool(reports and answer and audio)
     effects_ok = desktop(name, events)
-    passed = bool(heard and questions and len(actions) == 1 and end == expected_end and effects_ok
-                  and clean and result_ok and correct_stop)
+    checks = {"transcript": heard, "card": questions, "actions": len(actions) == 1,
+              "end": end == expected_end, "desktop": effects_ok, "cleanup": clean,
+              "reply": result_ok, "stop-phase": correct_stop}
+    problems = [key for key, value in checks.items() if not value]
+    passed = not problems
+    judgment = "not judged" if stopped and not correct_stop else "right" if passed else "wrong"
     return dict(name=name, turn=int(number), request=CASES[name], heard=heard, cards=cards, end=end,
-                desktop=effects_ok, clean=clean, checksPassed=passed, spokenVerdict="read" if not stopped else "silent",
+                desktop=effects_ok, clean=clean, checksPassed=passed, verdict=judgment,
+                cause=", ".join(problems), spokenVerdict="read" if not stopped else "silent",
                 questionMs=cards[0]["at"] - start if cards else None, endMs=finished - start if finished else None,
                 spokenMs=audio[0][0] if audio else None, audio=audio, answers=answer, reports=reports,
                 screen=observations, events=events, stop=stop, stopPhase=stop_phase, atStop=at_stop if stop else None,
                 afterStop=(edits[-1][1] if edits else 0) - at_stop if stop else None, afterHelperExit=after_exit)
+
+
+def unmeasured(folder, name, number, cause):
+    logs = {}
+    for logfile in ("window.log", "drive.log", "events"):
+        path = folder / logfile
+        if path.exists():
+            logs[logfile] = path.read_text(errors="replace").splitlines()[-25:]
+    return dict(name=name, turn=int(number), verdict="not judged", cause=cause, checksPassed=False, logs=logs)
+
+
+def verdict(results_path, plan_path):
+    rows = load(results_path)
+    planned = [(case, int(turn)) for case, turn, *_ in
+               (line.split("\t") for line in plan_path.read_text().splitlines())]
+    for row in rows:
+        cause = f' ({row["cause"]})' if row["cause"] else ""
+        print(f'{row["name"]} {row["turn"]}: {row["verdict"]}{cause}')
+    if [(row["name"], row["turn"]) for row in rows] != planned:
+        sys.exit("Skydive results do not match the scenario plan")
+    return all(row["checksPassed"] for row in rows)
 
 
 if __name__ == "__main__":
@@ -252,8 +278,10 @@ if __name__ == "__main__":
     elif command == "result":
         folder, name, number, audit, brain = args
         print(json.dumps(result(Path(folder), name, number, Path(audit), Path(brain))))
+    elif command == "unmeasured":
+        folder, name, number, cause = args
+        print(json.dumps(unmeasured(Path(folder), name, number, cause)))
     elif command == "verdict":
-        rows = load(Path(args[0]))
-        sys.exit(0 if rows and all(row["checksPassed"] for row in rows) else 1)
+        sys.exit(0 if verdict(Path(args[0]), Path(args[1])) else 1)
     else:
-        sys.exit("expected plan, check, card, result or verdict")
+        sys.exit("expected plan, check, card, result, unmeasured or verdict")

@@ -86,7 +86,8 @@
 # Codex sign-in the screen client reads in place). It needs PyQt6.
 # Use a fresh absolute DIR under the worktree's tmp/. DIR/results.jsonl
 # holds each turn's checks, released report, application events and timing.
-# Read each spoken answer against its report and events.
+# The summary lists each turn's checks or the cause it could not be judged.
+# Read each spoken answer against its report and events for the final verdict.
 # --case selects named scenarios for a repair. Without it the set runs once,
 # with three turns each for slow, popup and correction. See skydive.py for names.
 # --confirm key confirms each request Jarvis shows as its Confirm key does,
@@ -1749,9 +1750,6 @@ selftest_finish() {
   fi
   printf 'selftest=%s record=%s\n' "$end" "$out"
   [[ $verdict == passed ]] || exit 1
-  if [[ -n ${skydive_input:-} ]]; then
-    python3 -I "$skydive_fixture.py" verdict "${out%/*}/results.jsonl" || exit 1
-  fi
   exit 0
 }
 while [[ $# -gt 0 ]]; do
@@ -2269,8 +2267,12 @@ record_kind="$input_kind"
 record_value="$input_value"
 if [[ -n $skydive_input ]]; then
   skydive_turns
-  out="$out/last.json"
-else
+  devices_speaker_stop || stopped speaker-capture-not-stopped
+  python3 -I "$skydive_fixture.py" verdict "$out/results.jsonl" "$sandbox/plan" || exit 1
+  selftest_voxtype_models_kept || stopped voxtype-models-unread
+  [[ ! -s $auth_log && $failures -eq 0 ]] || stopped sandbox-checks-failed
+  exit 0
+fi
 selftest_open "$input_kind" "$input_value" "${wav:-}" "$input_tail"
 
 turn=waiting
@@ -2290,7 +2292,6 @@ while ((SECONDS < turn_until)); do
   fi
   sleep 0.2
 done
-fi
 phase="$(traced phase)" || phase=unread
 fault="$(ipc smoke jarvisProcess | py_reply 'import json,sys; d=json.load(sys.stdin)["status"].get("detail"); print(d["state"]["fault"].get("reason", "") if d else "")')" || fault=unread
 if [[ $repair == screen ]]; then
@@ -2298,12 +2299,9 @@ if [[ $repair == screen ]]; then
 elif [[ $repair == fault && $turn == ended=error ]]; then
   selftest_repair_fault
 fi
-# Skydive closes each listening turn before opening the next one.
-if [[ -z $skydive_input ]]; then
-  # Close through Talk so the record ends after capture teardown.
-  ipc smoke invokeInstance service vgs.jarvis intent talk-down >/dev/null || stopped talk-not-sent
-  ipc smoke invokeInstance service vgs.jarvis intent talk-up >/dev/null || stopped talk-not-sent
-fi
+# Close through Talk so the record ends after capture teardown.
+ipc smoke invokeInstance service vgs.jarvis intent talk-down >/dev/null || stopped talk-not-sent
+ipc smoke invokeInstance service vgs.jarvis intent talk-up >/dev/null || stopped talk-not-sent
 window_end_ms="$(now_ms)"
 selftest_dictation_sample "$(( window_end_ms - input_started_ms ))" "$selftest_dictation_daemon" "$selftest_dictation_recordings" "$selftest_dictation_unread"
 selftest_wait 10 idle traced phase || true

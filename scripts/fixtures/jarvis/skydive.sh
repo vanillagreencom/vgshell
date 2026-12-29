@@ -37,29 +37,17 @@ skydive_stop() {
   printf '%s\n' "$reply" >"$case_dir/stop-reply"
 }
 
-skydive_turn() {
-  local name="$1" number="$2" kind="$3" text="$4" case_dir="$sandbox/$1-$2"
+# The turn can stop independently of the run. The parent still owns its
+# window, the close of its conversation and the final record.
+skydive_drive() (
+  stopped() { printf '%s\n' "$1" >"$case_dir/cause"; exit 1; }
   local request=none card="" approved=false stopped_task=false turn=waiting until
-  local window_pid conversation trace="$sandbox/skydive-brain.jsonl" audit="$home/.local/state/vgshell/jarvis/audit"
-  mkdir -- "$case_dir" || stopped scenario-directory
-  spawn_display "$case_dir/window.log" "${shell_env[@]}" QT_QPA_PLATFORM=wayland -- \
-    /usr/bin/python3 -I "$skydive_fixture-desk.py" "$name" "$case_dir" "$5" || stopped scenario-window
-  window_pid=$spawn_pid
-  if ! selftest_wait 10 ready skydive_ready "$case_dir"; then
-    local path
-    for path in "$case_dir/window.log" "$case_dir/events"; do
-      [[ -s $path ]] || continue
-      printf '%s\n' "--- ${path##*/}" >&2
-      tail -n 25 -- "$path" >&2 || true
-    done
-    stopped window-not-ready "$name" "$number"
-  fi
   if [[ $kind == tts ]]; then
     selftest_open tts "$text" "$wav" "$input_tail"
   else
     selftest_open type "$text"
   fi
-  printf '%s\n' "$speech_end_ms" >"$case_dir/start"
+  printf '%s\n' "$speech_end_ms" >"$case_dir/start" || stopped start-clock-unread
   until=$((SECONDS + 300))
   while ((SECONDS < until)); do
     if [[ $stopped_task == false && -e $case_dir/stop ]]; then
@@ -89,23 +77,72 @@ skydive_turn() {
     sleep 0.1
   done
   [[ $turn == ended=idle || $turn == ended=listening ]] || stopped scenario-incomplete
-  # The helper's exit precedes the final action row. Keep the window alive
-  # for queued application events, and measure the last edit independently.
-  sleep 1
-  touch -- "$case_dir/finish" || stopped window-finish
-  wait "$window_pid" || stopped window-failed
-  ipc smoke jarvisTrace >"$case_dir/trace" || stopped trace-unread
-  devices_speaker_sounds "$speaker_capture" >"$case_dir/sounds" || stopped speaker-unread
-  python3 -I "$skydive_fixture.py" result "$case_dir" "$name" "$number" "$audit" "$trace" \
-    >>"$out/results.jsonl" || stopped scenario-record
-  last_turn="$turn"
-  record_kind="$kind" record_value="$text"
-  conversation="$(skydive_conversation)" || stopped turn-state-unread
-  if [[ $conversation != ended ]]; then
-    local reply
-    reply="$(ipc vgs.jarvis invoke close '')" || stopped turn-close "$name" "$number"
-    [[ $reply == ok ]] || stopped turn-close "$name" "$number" "$reply"
-    selftest_wait 10 ended skydive_conversation || stopped turn-not-closed "$name" "$number"
+)
+
+skydive_close() {
+  local conversation reply
+  conversation="$(skydive_conversation)" || return 1
+  [[ $conversation != ended ]] || return 0
+  reply="$(ipc vgs.jarvis invoke close '')" && [[ $reply == ok ]] &&
+    selftest_wait 10 ended skydive_conversation
+}
+
+skydive_restart() {
+  local reply
+  reply="$(ipc shell setPluginEnabled vgs.jarvis false)" && [[ $reply == ok ]] || return 1
+  selftest_wait 30 absent ipc smoke jarvisProcess || return 1
+  reply="$(ipc shell setPluginEnabled vgs.jarvis true)" && [[ $reply == ok ]] || return 1
+  [[ $(ipc smoke beginJarvisTrace "$bar") == ok ]] &&
+    selftest_wait 120 applied daemon_applied && selftest_wait 120 ready widget_state &&
+    selftest_wait 10 ended skydive_conversation
+}
+
+skydive_turn() {
+  local name="$1" number="$2" kind="$3" text="$4" case_dir="$sandbox/$1-$2"
+  local window_pid="" cause="" trace="$sandbox/skydive-brain.jsonl" audit="$home/.local/state/vgshell/jarvis/audit"
+  mkdir -- "$case_dir" || stopped scenario-directory
+  if ! selftest_wait 10 ended skydive_conversation; then
+    cause=turn-not-closed
+  elif spawn_display "$case_dir/window.log" "${shell_env[@]}" QT_QPA_PLATFORM=wayland -- \
+      timeout --foreground --kill-after=2 350 /usr/bin/python3 -I "$skydive_fixture-desk.py" "$name" "$case_dir" "$5"; then
+    window_pid=$spawn_pid
+    if ! selftest_wait 10 ready skydive_ready "$case_dir"; then
+      cause=window-not-ready
+    elif skydive_drive >"$case_dir/drive.log" 2>&1; then
+      # Keep receiving queued application input after Skydive's exit.
+      sleep 1
+    else
+      cause=turn-drive
+      if [[ -s $case_dir/cause ]]; then cause="$(<"$case_dir/cause")"; fi
+    fi
+  else
+    cause=scenario-window
+  fi
+
+  if [[ -n $window_pid ]]; then
+    touch -- "$case_dir/finish" || cause="${cause:-window-finish}"
+    wait "$window_pid" || cause="${cause:-window-failed}"
+  fi
+  if [[ -z $cause ]]; then
+    ipc smoke jarvisTrace >"$case_dir/trace" || cause=trace-unread
+    devices_speaker_sounds "$speaker_capture" >"$case_dir/sounds" || cause=speaker-unread
+  fi
+  local restart=false
+  if ! skydive_close; then
+    cause="${cause:-turn-close}"
+    restart=true
+  fi
+  if [[ -z $cause ]]; then
+    python3 -I "$skydive_fixture.py" result "$case_dir" "$name" "$number" "$audit" "$trace" \
+      >>"$out/results.jsonl" || cause=scenario-record
+  fi
+  if [[ -n $cause ]]; then
+    python3 -I "$skydive_fixture.py" unmeasured "$case_dir" "$name" "$number" "$cause" \
+      >>"$out/results.jsonl" || stopped scenario-output
+  fi
+  if [[ $restart == true ]]; then
+    ipc smoke jarvisTrace >/dev/null || stopped shell-unavailable
+    skydive_restart || printf '%s\n' "selftest=turn-recovery-pending case=$name turn=$number" >&2
   fi
 }
 
@@ -123,9 +160,7 @@ PY
 
 skydive_turns() {
   local name number kind text length
-  selftest_wait 10 ended skydive_conversation || stopped first-turn-not-closed
   while IFS=$'\t' read -r name number kind text length; do
     skydive_turn "$name" "$number" "$kind" "$text" "$length"
   done <"$sandbox/plan"
-  turn="$last_turn"
 }
