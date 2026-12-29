@@ -281,7 +281,8 @@ function captureWanted(s) {
     var checking = s.input.kind === "check" && (s.gate.kind === "up" || s.gate.reason === "unconfigured")
         && s.fault.kind === "none" && ["waiting", "recording"].indexOf(s.check.kind) !== -1;
     return (canEngage(s) || checking)
-        && (s.playback.kind === "idle" || overlapping(s) && ["playing", "flushing"].indexOf(s.playback.kind) !== -1)
+        && ((s.playback.kind === "idle" || overlapping(s) && s.playback.kind === "playing")
+            || s.playback.kind === "flushing" && overlapping(s))
         && s.cue.kind === "none" && s.turn.kind !== "cancelling"
         && (s.engine.kind === "duplex" || s.turn.kind !== "thinking" || s.approval.kind === "held")
         && ["held", "conversation", "check"].indexOf(s.input.kind) !== -1

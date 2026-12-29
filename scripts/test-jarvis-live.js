@@ -2516,7 +2516,16 @@ world(async () => {
         fs.mkdirSync(account);
         let prompts, cleanup;
         if (provider === "claude") {
-            fs.copyFileSync(path.join(fixture, "claude"), standin, fs.constants.COPYFILE_EXCL);
+            const stub = fs.readFileSync(path.join(fixture, "claude"), "utf8");
+            const call = 'const answer = await request(mcp.get(name), "tools/call", { name: step.tool, arguments: step.arguments });';
+            assert.equal(stub.split(call).length, 2);
+            // Claude interrupts the old tool request with its turn. The
+            // fixture otherwise awaits the stale bridge result before it
+            // services a later prompt.
+            fs.writeFileSync(standin, stub.replace(call, 'const answer = await Promise.race(['
+                + 'request(mcp.get(name), "tools/call", { name: step.tool, arguments: step.arguments }),'
+                + 'new Promise(resolve => { current.wake = () => resolve(null); })]); if (answer === null) return;'),
+            { mode: 0o700, flag: "wx" });
             fs.writeFileSync(path.join(account, "script.json"), JSON.stringify({ tree, turns: [
                 [{ tool: "files_delete", arguments: { path: victim } }],
                 [{ stream: [" "], hold: ready }, { text: "Current answer." }]
@@ -2638,30 +2647,38 @@ world(async () => {
                 at(firstEnd + scenario.delay);
                 releaseFirst();
                 await wait(() => read(outputLog).length > waiting, "the fast brain offers output during the pause");
+                await conn.sync();
                 assert.equal(conn.count(P.SPEAK), 0, "the answer has not reached the voice");
                 assert.equal(last().approval.kind, "none", "an early action shows no approval before the floor");
             }
             if (split) {
                 at(firstEnd + floor);
                 assert.equal(P.words(await conn.event(P.SPEAK)), "Kept prefix.");
-                answer("old_kept", 17, "Kept prefix.");
-                await wait(() => played(17) && transcript("assistant").length > 0, "the prefix is played");
-                P.end(conn, "old_kept");
-                await conn.sync();
-                assert.equal(P.words(await conn.event(P.SPEAK)), "Dropped suffix.");
-                P.begin(conn, "old_late");
-                // Credit the 20 ms completed prefix behind Audio's 80 ms
-                // conservative write allowance. None of this padding is a word.
-                at(1860);
-                P.chunk(conn, PCM_RATE * 2 / 50 * 4, 0, "old_late");
-                await conn.sync();
-                at(1960);
-                await wait(() => read(playback).length >= PCM_RATE * 2 / 10, "Audio writes the whole prefix and padding");
+                if (scenario.muted) {
+                    await wait(() => messages.some(message => message.type === "display" && message.text.includes("Kept prefix.")),
+                        "mute can display a released answer before playback");
+                    P.begin(conn, "old_late");
+                    P.said(conn, "Kept prefix.", "old_late");
+                    await conn.sync();
+                } else {
+                    answer("old_kept", 17, "Kept prefix.");
+                    await wait(() => played(17) && transcript("assistant").length > 0, "the prefix is played");
+                    P.end(conn, "old_kept");
+                    await conn.sync();
+                    assert.equal(P.words(await conn.event(P.SPEAK)), "Dropped suffix.");
+                    P.begin(conn, "old_late");
+                    // The completed prefix is behind Audio's conservative 80 ms write allowance.
+                    at(1860);
+                    P.chunk(conn, PCM_RATE * 2 / 50 * 4, 0, "old_late");
+                    await conn.sync();
+                    at(1960);
+                    await wait(() => read(playback).length >= PCM_RATE * 2 / 10, "Audio writes the prefix and padding");
+                }
             }
 
             await heard(secondStart, secondEnd, 2, "pause_second", second);
             await wait(() => prompts().length === (fast ? 1 : 2), "the continuation reaches the brain immediately");
-            const joined = !fast && !split;
+            const joined = !fast && !split && !scenario.bounded;
             const expected = joined ? first + " " + second : second;
             assert.ok(prompts().at(-1).includes(expected));
             assert.equal(transcript("user").filter(message => message.stage === "final").length, joined ? 0 : 1);
@@ -2672,15 +2689,17 @@ world(async () => {
                 assert.equal(last().approval.kind, "none");
             }
             if (split) {
-                P.chunk(conn, PCM_RATE * 2 / 50, 34, "old_late");
                 P.said(conn, "Dropped suffix.", "old_late");
+                P.chunk(conn, PCM_RATE * 2 / 50, 34, "old_late");
                 P.end(conn, "old_late");
                 if (P === GEMINI) conn.nativeSend({ serverContent: { turnComplete: true } });
                 await conn.sync();
-                assert.ok(!played(34), "no old PCM reaches the speaker after the new onset");
-                assert.ok(!transcript("assistant").some(message => message.text.includes("Dropped suffix.")),
-                    "no old transcript reaches the conversation after the new onset");
-                assert.deepEqual(transcript("assistant").filter(message => message.stage === "final").map(message => message.text), ["Kept prefix."]);
+                const old = transcript("assistant").find(message => message.stage === "final");
+                assert.ok(old, "replacement closes the previous caption");
+                assert.equal(old.text, scenario.muted ? "" : "Kept prefix.");
+                assert.equal(old.origin, transcript("assistant")[0].origin);
+                if (scenario.muted) assert.ok(messages.some(message => message.type === "display" && message.text === ""),
+                    "replacement retracts the muted answer's direct display");
             }
             const secondReadyAt = secondEnd + scenario.delay;
             if (scenario.delay < floor) {
@@ -2688,15 +2707,20 @@ world(async () => {
                 at(secondReadyAt);
                 releaseSecond();
                 await wait(() => read(outputLog).length > waiting, "the second reply reaches the floor");
-                assert.equal(conn.count(P.SPEAK), fast ? 1 : split ? 2 : 0);
+                assert.equal(conn.count(P.SPEAK), fast || scenario.muted ? 1 : split ? 2 : 0);
             }
             const answerAt = Math.max(secondReadyAt, secondEnd + floor);
             at(answerAt);
             releaseSecond();
             native?.release();
+            const oldReplies = fast || scenario.muted ? 1 : split ? 2 : 0;
+            await wait(() => conn.count(P.SPEAK) > oldReplies, "the first word leaves at the measured time");
             const response = await conn.event(P.SPEAK);
             assert.equal(P.words(response), "Current answer.");
-            assert.equal(conn.count(P.SPEAK), fast ? 2 : split ? 3 : 1);
+            assert.ok(!transcript("assistant").some(message => message.text.includes("Dropped suffix.")),
+                "no old transcript reaches the conversation after the new onset");
+            assert.ok(!played(34), "no old PCM reaches the speaker after the new onset");
+            assert.equal(conn.count(P.SPEAK), oldReplies + 1);
             const users = transcript("user").filter(message => message.stage === "final");
             assert.equal(users.at(-1).text, expected);
             assert.equal(new Set(users.map(message => message.origin)).size, joined ? 1 : 2);
@@ -2714,6 +2738,9 @@ world(async () => {
                 await frame(answerAt + 820, 300, true);
                 await frame(answerAt + 1020, 200, false);
                 assert.deepEqual([ends(), P.sent(conn).length], [ended, forwarded], "speech already in progress is skipped after reopening");
+                await frame(answerAt + 1140, 100, true);
+                await frame(answerAt + 1340, 200, false);
+                await wait(() => ends() === ended + 1, "fresh speech after quiet reaches the voice");
             }
             console.log(JSON.stringify({ reading: "voice-turn", voice: P.setting, ...scenario,
                 brainReadyMs: scenario.delay, firstWordMs: answerAt - secondEnd, waitMs: Math.max(0, floor - scenario.delay) }));
@@ -2785,7 +2812,7 @@ world(async () => {
                 require("node:fs").appendFileSync(${JSON.stringify(path.join(root, "capture"))}, "x".repeat(pcm.length / 2));`));
             const engineFile = path.join(plugin, "backend/ChainedEngine.js");
             const engineSource = fs.readFileSync(engineFile, "utf8");
-            const output = 'function voiceOutput(c, turn, deliver) {';
+            const output = 'function voiceOutput(c, turn, deliver, speaks = true) {';
             assert.equal(engineSource.split(output).length, 2);
             fs.writeFileSync(engineFile, engineSource.replace(output, output + `
                 fs.appendFileSync(${JSON.stringify(path.join(root, "first-output"))}, "x");`));
@@ -3072,6 +3099,10 @@ setInterval(() => {
                 return;
             }
             if (tracingPause) {
+                if (voiceStage.muted) {
+                    send({ type: "intent", intent: "voice-mute" });
+                    await wait(() => last()?.voiceMute.kind === "on", "voice mute is set before the reply");
+                }
                 press();
                 await wait(() => main.conns.some(conn => conn.rig === null && !conn.taken), "the trace daemon connects");
                 const conn = main.conns.find(conn => conn.rig === null && !conn.taken);
@@ -4181,7 +4212,16 @@ setInterval(() => {
             }
             await daemonDelegation(kitFrom(backend), "pause-trace", P, { pause: 1500, delay: 300 });
             await daemonDelegation(kitFrom(backend), "pause-trace", P, { pause: 800, delay: 300, quick: true });
+            const cut = 'dispatch({ type: "interrupt", preserveInput: true });\n                    discardVoice(c);';
+            const stale = kitFrom(backend, [["ChainedEngine.js", cut, "discardVoice(c);"]]);
+            await assert.rejects(() => daemonDelegation(stale, "pause-trace", P, { pause: 1500, delay: 300, muted: P === GEMINI }),
+                error => error instanceof assert.AssertionError && error.message.includes("replacement closes the previous caption"),
+                "the old-response control turns red");
+            console.log("control=" + P.setting + "-replacement-keeps-old-answer detected");
         }
+        const voiceKit = kitFrom(backend);
+        await daemonDelegation(voiceKit, "pause-trace", REALTIME, { pause: 1500, delay: 300, muted: true });
+        await daemonDelegation(voiceKit, "pause-trace", REALTIME, { pause: 6500, delay: 8000, bounded: true });
         for (const brain of ["claude", "codex"])
             await daemonDelegation(kitFrom(backend), "pause-trace", REALTIME, { pause: 800, delay: 2000, brain, action: true });
         if (process.argv.includes("--pause-trace")) return;

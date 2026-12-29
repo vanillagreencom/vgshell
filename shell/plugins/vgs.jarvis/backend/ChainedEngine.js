@@ -1742,6 +1742,9 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         const c = conversation;
         const turn = c?.turn;
         if (!turn || turn.gen !== identity.gen || turn.op !== identity.op || turn.voiceTurn === undefined || turn.voiceTurn.started) return false;
+        // An old terminal program can still call its bridge while its
+        // cancellation owns the transport. The queued turn hasn't sent yet.
+        if (turn.phase === "queued") { release(false); return true; }
         voiceOutput(c, turn, release, false);
         return true;
     }

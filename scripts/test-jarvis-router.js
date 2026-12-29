@@ -140,6 +140,24 @@ world(async () => {
             allow: value => { allowed = value; }, saved, keep: value => { confirmations = value; },
             builds: () => builds };
     }
+    for (const replaced of [false, true]) {
+        const w = make();
+        let release;
+        w.router.turnAdmission((_turn, start) => { release = start; return true; });
+        assert.deepEqual(w.call("windows.list"), { kind: "waiting" });
+        assert.equal(w.starts.length, 0);
+        assert.deepEqual(w.rows(), [], "admission takes no permission decision and writes no action row");
+        if (replaced) {
+            w.dispatch({ type: "stop" });
+            w.newTurn();
+        }
+        release();
+        assert.equal(w.starts.length, replaced ? 0 : 1);
+        if (replaced) {
+            assert.equal(w.refusal().reason, "stale-turn");
+            assert.deepEqual(w.rows().map(row => row.refusal), ["stale-turn"]);
+        }
+    }
     // A package that accepts no standing record, as Satellite.js reads it.
     const ON_ROUTE = Object.freeze({ home: "/fixture/home", main: "main:/fixture/home", mode: "on", standing: null });
     const OFF_ROUTE = Object.freeze({ ...ON_ROUTE, mode: "off" });

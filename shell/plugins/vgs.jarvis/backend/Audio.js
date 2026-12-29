@@ -157,7 +157,7 @@ class Audio {
                 let result = {};
                 try {
                     if (capture?.gate !== null && capture?.gate !== undefined) {
-                        if (capture.e.mode === "conversation" && this.state.playback.kind === "playing")
+                        if (capture.e.mode === "conversation" && this.state.playback?.kind === "playing")
                             this.resumeCapture = { gen: capture.e.gen,
                                 floor: capture.gate.peaks.length === 0 ? 0 : Math.min(...capture.gate.peaks) };
                         if (capture.gate.tail.length && capture.gate.opening === null) {
