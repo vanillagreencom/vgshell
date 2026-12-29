@@ -286,6 +286,8 @@ Item {
             tryCompare(bubble, "iconOpacity", 1);
             verify(!icon("stop").visible, "a listening call offers no Stop");
             verify(bubble.menuEntries.some(entry => entry.intent === "close"), "Close remains available while listening");
+            // The capsule's column places More at its next polish.
+            verify(renderedFrame(iconRow()), "the column has positioned the available controls");
             if (data.more) mouseClick(icon("more"));
             else mouseClick(root, centre.x, centre.y, Qt.RightButton);
             const open = menu();
