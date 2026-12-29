@@ -168,6 +168,7 @@ traffic_hover_kept() { expect "a hover moves no row" "$traffic_first_box" ipc sm
 traffic_click_mark() { # ROW
   click_item panel vgs.traffic ContentRow "$1" || fail "Traffic row click failed"
   expect_poll "a row click opens its actions" true traffic_menu_open
+  expect_poll "the row's actions take keyboard focus" '["DismissScope","",false]' ipc smoke popupFocus panel vgs.traffic
   type_keys -k Escape
   expect_poll "Escape closes the row's actions" false traffic_menu_open
   expect_poll "the panel holds the keyboard again" true ipc smoke activeFocusIn panel vgs.traffic
