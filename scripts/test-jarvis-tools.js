@@ -52,6 +52,7 @@ world(() => {
         ["files.read", { path: target }, "read", "file"],
         ["files.search", { path: project, query: "word" }, "read", "file"],
         ["files.write", { path: target, text: "" }, "persistent"],
+        ["files.mkdir", { path: target }, "persistent"],
         ["files.move", { from: target, to: target + "-other" }, "persistent"],
         ["files.delete", { path: target }, "destructive"],
         ["shell.argv", { argv: ["echo", "literal"], cwd: project, network: false }, "exec", "command"],
@@ -119,6 +120,7 @@ world(() => {
         ["web.search", {}], ["web.search", { query: "" }], ["web.search", { query: "news", url: "https://example.test" }],
         ["files.read", { path: "relative" }], ["input.text", { text: "" }],
         ["input.text", { text: "nul\0text" }], ["windows.move", { window, x: 0.5, y: 1 }],
+        ["input.scroll", { x: 1, steps: 1, direction: "up" }], ["input.scroll", { y: 1, steps: 1, direction: "down" }],
         ["windows.resize", { window, width: 0, height: 1 }],
         ["media.mute", { muted: 0 }], ["input.click", { x: 0, y: 0, button: "unknown" }],
         ["apps.url", { url: "file:///etc/hosts" }], ["apps.url", { url: "https://user:secret@example.test/" }],
@@ -143,6 +145,7 @@ world(() => {
         ["files.read", { path: target, effect: "read" }],
         ["fleet.request", { text: "" }], ["fleet.request", { text: "request", to: "overseer" }],
         ["files.read", { path: target + "\n" }], ["files.write", { path: target }],
+        ["files.mkdir", { path: "Invoices" }], ["files.mkdir", { path: target, recursive: true }],
         ["media.volume", { value: 1.01 }], ["media.volume", { value: NaN }],
         ["media.brightness", { value: 0 }], ["media.brightness", { value: 101 }], ["media.brightness", { value: 1.5 }],
         ["browser", { command: "read", args: [] }],
@@ -431,6 +434,35 @@ world(() => {
         for (const [, call] of heard) assert.equal(logic.refine(call).kind, "call", "a matched call refines " + call.id);
     };
     matching(Tools);
+    function spoken(logic) {
+        for (const [words, id, args] of [
+            ["Scroll down.", "input.scroll", { direction: "down", steps: 1 }],
+            ["scroll up", "input.scroll", { direction: "up", steps: 1 }],
+            ["Next tab", "input.key", { chord: "CTRL+Tab" }],
+            ["previous tab", "input.key", { chord: "CTRL+SHIFT+Tab" }],
+            ["go back", "input.key", { chord: "ALT+Left" }]
+        ]) {
+            assert.deepEqual(logic.match(words, true), { id, args });
+            assert.equal(logic.match(words, false), null);
+            assert.equal(logic.navigation({ id, args }), true);
+        }
+        for (const words of ["Scroll down to the part about prices and read it", "go back twice", "next tab and close it"])
+            assert.equal(logic.match(words, true), null);
+        const entry = { id: "org.example.Editor", name: "Text Editor" };
+        const lookup = logic.match("Open text editor.", true);
+        assert.equal(logic.match("Open text editor.", false), null);
+        assert.deepEqual(logic.application(lookup.name, { entries: [entry], complete: true }),
+            { id: "apps.launch", args: { desktop: entry.id } });
+        for (const [entries, complete] of [[[], true], [[entry], false],
+            [[entry, { ...entry, id: "other", name: "TEXT EDITOR" }], true],
+            [[{ ...entry, id: "editor --new-window" }], true]])
+            assert.equal(logic.application(lookup.name, { entries, complete }), null);
+        assert.deepEqual(logic.match("Open terminal."), { id: "apps.terminal", args: {} });
+        assert.equal(logic.match("Open terminal.", true)?.id, undefined);
+    }
+    spoken(Tools);
+    control("speech-only", "if (heard.spoken !== spokenOnly) continue;", "if (false) continue;", spoken);
+    control("application-unique", "if (fits.length !== 1) return null;", "if (fits.length === 0) return null;", spoken);
     control("match-whole", 'pattern: new RegExp("^" + source + "$")', 'pattern: new RegExp("^" + source)', matching);
     control("match-filler", '.replace(FILLER_BEFORE, "")', "", matching);
     control("match-numbers", 'NUMBERS.includes(word) ? String(NUMBERS.indexOf(word)) : word', "word", matching);

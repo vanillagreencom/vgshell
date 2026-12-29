@@ -907,6 +907,24 @@ holds "comparison differs when an expected completed tool call is absent" compar
 holds "comparison differs when a tool call exists where none is expected" compare_tool_none
 holds "comparison differs when the spoken reply lacks a word" compare_said
 holds "comparison accepts alternatives and reports turn plus missing audio" compare_turn_audio
+compare_direct_input() {
+  local words='I asked for it, but I could not confirm it.'
+  local expected='{"tool":"input.scroll","decision":"allow","confirmed":"none","outcome":"unknown","proposer":"matcher"}'
+  cp -- "$repo/scripts/jarvis-selftest-cases/scroll-down.json" "$compare_case" || return 1
+  write_compare_record "scroll down" "[$expected]" "$words" 300 true
+  [[ "$(call selftest_compare "$compare_case" "$compare_record")" == match ]] || return 1
+  local row
+  for row in "${expected/unknown/failed}" "${expected/unknown/completed}" "${expected/scroll/key}" \
+             "${expected/matcher/model}" "${expected/allow/confirm}" "${expected/none/physical}"; do
+    write_compare_record "scroll down" "[$row]" "$words" 300 true
+    [[ "$(call selftest_compare "$compare_case" "$compare_record")" == 'differs fields=tool '* ]] || return 1
+  done
+  cp -- "$repo/scripts/jarvis-selftest-cases/folder.json" "$compare_case" || return 1
+  write_compare_record "make folder invoices home" "[${expected/input.scroll/files.mkdir}]" "Done." 300 true
+  [[ "$(call selftest_compare "$compare_case" "$compare_record")" == 'differs fields=tool '* ]]
+}
+holds "only an expected matcher input accepts an unknown result" compare_direct_input
+control cut_functions "a comparison that accepts a failed input" 'and row.get("confirmed") == "none" and row.get("outcome") == "unknown"]' 'and row.get("confirmed") == "none"]' compare_direct_input
 control cut_functions "a comparison that skips the heard field" 'if not has_words(record.get("heard"), case["heard"]):' 'if False and not has_words(record.get("heard"), case["heard"]):' compare_heard
 control cut_functions "a comparison that skips the tool field" 'elif not any(row.get("tool") == case["tool"] for row in tools):' 'elif False and not any(row.get("tool") == case["tool"] for row in tools):' compare_tool_missing
 control cut_functions "a comparison line that leaves out the heard words" '" heard=" + quoted(record.get("heard") or "")' '""' compare_heard

@@ -122,6 +122,11 @@ world(async () => {
             'link "dangling"', 'file "latin.bin" 2 bytes', 'link "link-file"', 'link "link-out"', 'link "link-ssh"',
             'file "notes.txt" 16 bytes', 'file "secret" 16 bytes', 'directory "sub"'].join("\n"));
     await expectRun("read", files, "files.read", { path: path.join(t, "notes.txt") }, "completed", "alpha\nBeta line\n");
+    const invoices = path.join(t, "Invoices");
+    await expectRun("mkdir", files, "files.mkdir", { path: invoices }, "completed", undefined,
+        () => assert.deepEqual(fs.readdirSync(invoices), []));
+    await expectRun("mkdir-no-parent", files, "files.mkdir", { path: path.join(invoices, "absent", "child") }, "failed", undefined,
+        () => assert.deepEqual(fs.readdirSync(invoices), []));
     await expectRun("write-new", files, "files.write", { path: path.join(t, "new.txt"), text: "fresh text" }, "completed",
         /^Wrote .*new\.txt\. Read back: 10 bytes, sha256 [0-9a-f]{16}, mode/,
         () => {
@@ -224,7 +229,8 @@ world(async () => {
     // Denied paths for every tool, and link escapes.
     const everyTool = target => [
         ["files.list", { path: target }], ["files.read", { path: target }], ["files.search", { path: target, query: "beta" }],
-        ["files.write", { path: target, text: "overwritten" }], ["files.move", { from: target, to: path.join(t, "taken") }],
+        ["files.write", { path: target, text: "overwritten" }], ["files.mkdir", { path: target }],
+        ["files.move", { from: target, to: path.join(t, "taken") }],
         ["files.move", { from: path.join(t, "notes.txt"), to: target }], ["files.delete", { path: target }]
     ];
     const deniedRow = async (Files, [name, target], id, args) => {
@@ -543,6 +549,24 @@ world(async () => {
             () => assert.equal(read(target), "theirs"));
     };
     await appeared(require(file));
+    const mkdirRace = async Files => {
+        plant();
+        const target = path.join(t, "racing-folder");
+        const mkdir = make(Files, afterJudge(() => fs.symlinkSync(outside, target)));
+        await expectRun("mkdir-appeared-link", mkdir, "files.mkdir", { path: target }, "failed", undefined, () => {
+            assert.equal(fs.readlinkSync(target), outside);
+            assert.deepEqual(fs.readdirSync(outside), ["secret"]);
+        });
+        const swapped = path.join(t, "sub");
+        const swappedTarget = path.join(swapped, "Invoices");
+        const mkdirSwapped = make(Files, afterJudge(() => {
+            fs.renameSync(swapped, path.join(t, "former-sub"));
+            fs.symlinkSync(outside, swapped);
+        }));
+        await expectRun("mkdir-swapped-parent", mkdirSwapped, "files.mkdir", { path: swappedTarget }, "failed", undefined,
+            () => assert.equal(fs.existsSync(path.join(outside, "Invoices")), false));
+    };
+    await mkdirRace(require(file));
     const moveAppeared = async Files => {
         plant();
         const target = path.join(t, "landing.txt");
@@ -828,6 +852,8 @@ world(async () => {
     await control("final-nofollow", [["return fs.openSync(Anchored.child(parent, name), flags | O_NOFOLLOW);", "return fs.openSync(Anchored.child(parent, name), flags);"]], finalRace);
     await control("anchored-parent", [["const opened = Anchored.directory(path.dirname(file));",
         "const opened = { kind: \"directory\", fd: fs.openSync(path.dirname(file), O_RDONLY | O_DIRECTORY) };"]], readSwapped);
+    await control("mkdir-race", [["fs.mkdirSync(Anchored.child(parent, name));",
+        "fs.mkdirSync(Anchored.child(parent, name), { recursive: true });"]], mkdirRace);
     await control("final-link", [["if (stat === null || stat.isSymbolicLink()) throw changed(target.path);\n            // A device",
         "if (stat === null) throw changed(target.path);\n            // A device"]], finalAfterJudge);
     await control("list-link", [["if (stat === null || stat.isSymbolicLink()) throw changed(target.path);\n            if (!stat.isDirectory())",

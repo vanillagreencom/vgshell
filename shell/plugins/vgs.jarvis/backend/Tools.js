@@ -69,7 +69,8 @@ const sha256 = { type: "string", pattern: "^[0-9a-f]{64}$(?![\\s\\S])" };
 // call: [phrases, args] pairs. No phrase is one word alone, which can
 // answer a question Jarvis asked rather than ask for an action. A phrase is whole normalized words, where
 // {n} is a number and {name} one word; an args value "{n}" becomes that
-// number and "{name}" in a value becomes that word.
+// number and "{name}" in a value becomes that word. A third field, "spoken",
+// limits a phrase to a speech final. {app} needs a complete desktop listing.
 const TABLE = {
     "help": { sentence: "Read help for {topic}", effect: "read", executor: "guidance", command: null, schema: { topic: helpTopic } },
     "web.search": { sentence: "Search the web for {query}", effect: "read", executor: "web", command: null, schema: { query: text },     source: "web", failureSource: "desktop", origin: true, outbound: "query", structured: true },
@@ -81,7 +82,7 @@ const TABLE = {
     // mailbox, where the home's kendex mail tool appends the request. once:
     // the router admits one a turn. A request starts work elsewhere, as a
     // task does.
-    "fleet.request": { sentence: "Put this request in the mailbox of your Jarvis session:\n{text}", effect: "exec", executor: "guidance", command: null, once: true, schema: { text: text } },
+    "fleet.request": { sentence: "Put this request in the mailbox of your Jarvis session:\n{text}", effect: "exec", executor: "guidance", command: null, once: "outcome", schema: { text: text } },
     // On a satellite, a machine whose Main Jarvis host names the main, the
     // package's forward route hands the request to the main Jarvis
     // (Satellite.js). forward: the router reads the package's consent mode
@@ -89,7 +90,7 @@ const TABLE = {
     // grant that only Session's confirmation can establish (D134).
     // purpose: a remember, whose note main's memory writer alone writes;
     // the forwarded record omits it.
-    "fleet.forward": { sentence: "Forward this request to Jarvis main?\n{text}", effect: "external", executor: "satellite", command: null, once: true, forward: true, schema: { text: text, scope: oneOf(["session"]), purpose: oneOf(["remember"]) }, optional: ["scope", "purpose"] },
+    "fleet.forward": { sentence: "Forward this request to Jarvis main?\n{text}", effect: "external", executor: "satellite", command: null, once: "outcome", forward: true, schema: { text: text, scope: oneOf(["session"]), purpose: oneOf(["remember"]) }, optional: ["scope", "purpose"] },
     // cleanup: the start goes through Audit.cleanup with this kind, so an
     // unwritable audit store cannot block revoking a sending grant.
     "fleet.forward.stop": { sentence: "Stop forwarding from this conversation", effect: "reversible", executor: "satellite-stop", command: null, cleanup: "stop", schema: {}, heard: [[["stop forwarding", "stop forwarding this session"], {}]] },
@@ -107,16 +108,22 @@ const TABLE = {
     "workspaces.special": { sentence: "Toggle special workspace {name}", effect: "reversible", executor: "compositor", command: "hyprctl", schema: { name: specialName } },
     "windows.monitor": { sentence: "Focus monitor {monitor}", effect: "reversible", executor: "compositor", command: "hyprctl", schema: { monitor: text } },
     "apps.list": { sentence: "List applications, optionally matching {query}", effect: "read", executor: "apps", command: null, schema: { query: text }, optional: ["query"] },
-    "apps.launch": { sentence: "Launch application {desktop}", effect: "reversible", executor: "apps", command: "hyprctl", schema: { desktop: desktop } },
+    "apps.launch": { sentence: "Launch application {desktop}", effect: "reversible", executor: "apps", command: "hyprctl", schema: { desktop: desktop },
+        heard: [[["open {app}"], {}, "spoken"]] },
     // The user's default terminal, which xdg-terminal-exec picks, as the
     // shared launch rule starts a terminal entry (DesktopLaunch.js).
     "apps.terminal": { sentence: "Open a terminal", effect: "reversible", executor: "apps", command: "hyprctl", schema: {}, heard: [[["open the terminal", "open a terminal", "open terminal", "open a new terminal"], {}]] },
     "apps.open": { sentence: "Open {path}", effect: "reversible", executor: "apps", command: "gio", schema: { path: absolute }, paths: [["path", "read"]] },
     "apps.url": { sentence: "Open {url}", effect: "reversible", executor: "apps", command: "gio", schema: { url: url } },
     "input.text": { sentence: "Type this exact text:\n{text}", effect: "input", executor: "input", command: "wtype", schema: { text: text }, input: "text" },
-    "input.key": { sentence: "Press {chord}", effect: "input", executor: "input", command: "wtype", schema: { chord: text }, input: "key" },
+    "input.key": { sentence: "Press {chord}", effect: "input", executor: "input", command: "wtype", schema: { chord: text }, input: "key",
+        heard: [[["next tab"], { chord: "CTRL+Tab" }, "spoken"],
+            [["previous tab"], { chord: "CTRL+SHIFT+Tab" }, "spoken"],
+            [["go back"], { chord: "ALT+Left" }, "spoken"]] },
     "input.click": { sentence: "Click {button} at {x}, {y}", effect: "input", executor: "input", command: "wlrctl", alternatives: ["ydotool"], schema: { x: integer, y: integer, button: oneOf(["left", "right", "middle"]) }, input: "pointer" },
-    "input.scroll": { sentence: "Scroll {direction} by {steps} at {x}, {y}", effect: "input", executor: "input", command: "wlrctl", alternatives: ["ydotool"], schema: { x: integer, y: integer, direction: oneOf(["up", "down", "left", "right"]), steps: { ...positive, maximum: 100 } }, input: "pointer" },
+    "input.scroll": { sentence: "Scroll {direction} by {steps} at the pointer, or at x and y together", effect: "input", executor: "input", command: "wlrctl", alternatives: ["ydotool"], schema: { x: integer, y: integer, direction: oneOf(["up", "down", "left", "right"]), steps: { ...positive, maximum: 100 } }, optional: ["x", "y"], input: "pointer",
+        heard: [[["scroll down"], { direction: "down", steps: 1 }, "spoken"],
+            [["scroll up"], { direction: "up", steps: 1 }, "spoken"]] },
     "clipboard.read": { sentence: "Read the clipboard", effect: "read", executor: "clipboard", command: "wl-paste", schema: {}, source: "clipboard" },
     "clipboard.write": { sentence: "Write clipboard text {text}", effect: "reversible", executor: "clipboard", command: "wl-copy", schema: { text: text } },
     "media.play": { sentence: "Play media", effect: "reversible", executor: "media", command: "playerctl", schema: {}, heard: [[["play the music", "play music", "resume the music"], {}]] },
@@ -132,6 +139,7 @@ const TABLE = {
     "files.read": { sentence: "Read {path}", effect: "read", executor: "files", command: null, schema: { path: absolute }, paths: [["path", "read"]], source: "file" },
     "files.search": { sentence: "Search {path} for {query}", effect: "read", executor: "files", command: null, schema: { path: absolute, query: text }, paths: [["path", "tree-read"]], source: "file" },
     "files.write": { sentence: "Write {path} with text {text}", effect: "persistent", executor: "files", command: null, schema: { path: absolute, text: { ...text, minLength: 0 } }, paths: [["path", "write"]] },
+    "files.mkdir": { sentence: "Create one folder at {path}. Its parent must exist.", effect: "persistent", executor: "files", command: null, once: "admission", schema: { path: absolute }, paths: [["path", "write"]] },
     "files.move": { sentence: "Move {from} to {to}", effect: "persistent", executor: "files", command: null, schema: { from: absolute, to: absolute }, paths: [["from", "move"], ["to", "write"]] },
     "files.delete": { sentence: "Delete {path}", effect: "destructive", executor: "files", command: null, schema: { path: absolute }, paths: [["path", "remove"]] },
     "shell.argv": { sentence: "Run {argv} in {cwd}, network {network}", effect: "exec", executor: "sandbox", command: "bwrap", schema: { argv: strings, cwd: absolute, network: bool }, optional: ["cwd"], paths: [["cwd", "workspace"]], source: "command" },
@@ -227,6 +235,8 @@ function refine(call) {
     const row = Object.hasOwn(TABLE, call.id) ? TABLE[call.id] : null;
     if (row === null) return { kind: "refuse", reason: "unknown-tool" };
     if (!valid(call.args, row.schema)) return { kind: "refuse", reason: "argument-shape" };
+    if (call.id === "input.scroll" && (call.args.x === undefined) !== (call.args.y === undefined))
+        return { kind: "refuse", reason: "argument-shape" };
     let refined = row;
     let effect = row.effect;
     if (call.id === "browser") {
@@ -256,26 +266,43 @@ function refine(call) {
 const FILLER_BEFORE = /^(?:(?:please|jarvis|hey|ok|okay|now|(?:can|could|would|will) you)\s+)+/;
 const FILLER_AFTER = /(?:\s+(?:please|now|for me|thanks|thank you))+$/;
 const NUMBERS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
-const SLOTS = { n: "([0-9]{1,4})", name: "([a-z0-9][a-z0-9_.-]*)" };
+const SLOTS = { n: "([0-9]{1,4})", name: "([a-z0-9][a-z0-9_.-]*)", app: "(.+)" };
 
-function normalize(transcript) {
-    return transcript.toLowerCase().replace(/fullscreen/g, "full screen").replace(/[^a-z0-9_.' -]+/g, " ")
+function normalize(transcript, app = false) {
+    const words = app ? transcript.toLowerCase().trim().replace(/[.!?]+$/, "").replace(/\s+/g, " ")
+        : transcript.toLowerCase().replace(/fullscreen/g, "full screen").replace(/[^a-z0-9_.' -]+/g, " ")
         .replace(/[.']+(?=\s|$)/g, " ").split(/\s+/).filter(word => word !== "")
-        .map(word => NUMBERS.includes(word) ? String(NUMBERS.indexOf(word)) : word).join(" ")
-        .replace(FILLER_BEFORE, "").replace(FILLER_AFTER, "");
+        .map(word => NUMBERS.includes(word) ? String(NUMBERS.indexOf(word)) : word).join(" ");
+    return words.replace(FILLER_BEFORE, "").replace(FILLER_AFTER, "");
 }
 
 // Each heard phrase as one whole-transcript pattern, with its row and args.
-const HEARD = Object.entries(TABLE).flatMap(([id, row]) => (row.heard || []).flatMap(([phrases, args]) => phrases.map(phrase => {
+const HEARD = Object.entries(TABLE).flatMap(([id, row]) => (row.heard || []).flatMap(([phrases, args, sourceKind]) => phrases.map(phrase => {
     const names = [];
     const source = phrase.split(" ").map(word => {
-        const slot = /^\{(n|name)\}$/.exec(word);
+        const slot = /^\{(n|name|app)\}$/.exec(word);
         if (slot === null) return word.replace(/[.]/g, "\\.");
         names.push(slot[1]);
         return SLOTS[slot[1]];
     }).join(" ");
-    return { id, args, names, pattern: new RegExp("^" + source + "$") };
+    return { id, args, names, spoken: sourceKind === "spoken", pattern: new RegExp("^" + source + "$") };
 })));
+
+// D070: only the table's exact fixed input calls qualify, including the
+// absence of coordinates. Model arguments never supply the speech marker.
+function navigation(call) {
+    return HEARD.some(heard => heard.spoken && heard.id === call.id && heard.names.length === 0
+        && Object.keys(heard.args).length === Object.keys(call.args).length
+        && Object.entries(heard.args).every(([key, value]) => call.args[key] === value));
+}
+
+function application(name, list) {
+    if (list?.complete !== true) return null;
+    const fits = list.entries.filter(entry => entry.name.toLowerCase() === name || entry.id.toLowerCase() === name);
+    if (fits.length !== 1) return null;
+    const call = { id: "apps.launch", args: { desktop: fits[0].id } };
+    return refine(call).kind === "refuse" ? null : call;
+}
 
 function fill(args, values) {
     return Object.fromEntries(Object.entries(args).map(([key, value]) => [key, typeof value !== "string" ? value
@@ -284,21 +311,33 @@ function fill(args, values) {
 
 /**
  * The one call a final transcript names with no model call, as {id, args},
- * or null. A transcript that matches no heard phrase, or phrases of two
+ * or null. Check the ordinary phrases first. Only a speech final can then
+ * ask for the spoken phrases. A transcript that matches no phrase, or two
  * calls, is null: the brain answers it. The router still refines, judges
  * and audits the call.
+ * An app name needs a desktop listing before it can name a call.
  * @param {string} transcript
  */
-function match(transcript) {
+function match(transcript, spokenOnly = false) {
     if (typeof transcript !== "string") return null;
     const text = normalize(transcript);
     const calls = new Map();
+    let app = null;
     for (const heard of HEARD) {
+        if (heard.spoken !== spokenOnly) continue;
+        if (heard.names.includes("app")) {
+            // Keep the name's punctuation, number words and non-ASCII letters.
+            app = heard.pattern.exec(normalize(transcript, true))?.[1] ?? null;
+            continue;
+        }
         const found = heard.pattern.exec(text);
         if (found === null) continue;
         const call = { id: heard.id, args: fill(heard.args, Object.fromEntries(heard.names.map((name, i) => [name, found[i + 1]]))) };
         calls.set(JSON.stringify(call), call);
     }
+    // An installed name is considered only after the ordinary phrases,
+    // including the literal terminal commands, failed to match.
+    if (calls.size === 0 && app !== null) return { kind: "lookup", name: app };
     if (calls.size !== 1) return null;
     const [call] = calls.values();
     return refine(call).kind === "call" ? call : null;
@@ -357,4 +396,4 @@ for (const row of Object.values(TABLE)) {
 }
 freeze(TABLE);
 freeze(BROWSER);
-module.exports = { TABLE, BROWSER, HELP_TOPICS, refine, match, wireNames, homeTopic, memoryNote };
+module.exports = { TABLE, BROWSER, HELP_TOPICS, refine, match, application, navigation, wireNames, homeTopic, memoryNote };

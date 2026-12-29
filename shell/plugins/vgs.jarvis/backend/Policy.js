@@ -248,6 +248,10 @@ function decide(call, context) {
             .flatMap(([field, role]) => [refined.call.args[field]].flat().map(file => [file, role]));
         const judged = denied.inspectPaths(pairs);
         if (judged.kind === "refuse") return { kind: "refuse", reason: judged.reason };
+        // Creating a folder never changes an existing entry, so there is no
+        // action to approve, even when the judged path resolves a link.
+        if (call.id === "files.mkdir" && judged.paths[0].exists)
+            return { kind: "refuse", reason: "path-occupied", message: "An entry already exists at " + call.args.path + "." };
         const destructive = pairs.some(([, role], index) => {
             const target = judged.paths[index];
             return target.execution || role === "remove" || (role === "write" && target.exists);
@@ -310,6 +314,10 @@ function decide(call, context) {
         }
         target = { kind: input.target.kind, id: input.target.id };
         if (input.target.kind !== "terminal") scope = input.target.kind + ":" + input.target.id;
+        // D070: only direct speech can waive the question, after every
+        // target, key and shortcut refusal has run.
+        if (context.spoken === true && context.taint.kind === "clean" && Tools.navigation(refined.call))
+            return { kind: "allow", effect };
     }
     // The package's consent mode, never the Safety level, decides whether
     // a forward asks (D147): in on mode it asks as a confirm does.
@@ -420,6 +428,7 @@ function standing(refined, effect, target, scoped, forward) {
         "fleet.request": () => "Put any request in your Jarvis session mailbox",
         "windows.close": () => "Close any window",
         "files.write": () => "Write any text to " + args.path,
+        "files.mkdir": () => "Create a folder at " + args.path,
         "files.move": () => "Move a file, from and to: " + args.from + " → " + args.to,
         "files.delete": () => "Delete " + args.path,
         "shell.argv": () => "Run any " + (effect === "external" ? "online " : "") + "command in " + folder,

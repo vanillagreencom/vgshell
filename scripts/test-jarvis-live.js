@@ -2480,6 +2480,26 @@ world(async () => {
         await stopReplacement(w, complete);
     }
 
+    async function speechProvenance(kit, P = REALTIME) {
+        const { w, conn } = await running(kit, { protocol: P });
+        const phrase = "Scroll down.";
+        P.turn(conn, phrase);
+        await until(() => w.delegations.length === 1, "native input reaches the brain port");
+        assert.deepEqual([w.delegations[0].text, w.delegations[0].spoken], [phrase, true],
+            "Session marks an accepted duplex input transcript as speech");
+
+        assert.equal(say(w, phrase), true);
+        await conn.event(P.SPEAK);
+        P.begin(conn);
+        P.chunk(conn, 4800);
+        P.said(conn, phrase);
+        P.end(conn);
+        await conn.sync();
+        await until(() => w.transcripts.some(item => item.role === "assistant" && item.text === phrase),
+            "the voice's output arrives as an assistant caption");
+        assert.equal(w.delegations.length, 1, "the identical assistant phrase reaches no user turn");
+    }
+
     async function violations(kit, P = REALTIME) {
         const { w, conn } = await conversing(kit, { protocol: P });
         const counts = () => w.logs.filter(line => line.startsWith("jarvis: live=violations counts="))
@@ -3841,7 +3861,7 @@ world(async () => {
     const cases = { roundTrip, preview, vocabulary, captureOrigin, fragmentedInput, nativeInput, inputOutcomes, quietInput, stoppedInput, inputFrame, nativeResultsBound, keyRefused, closing, captions, earlyCaptions, emptyCaptionAtClose, interruptPlaying,
         capIdle, capActive, capAutomatic, capFinishing, capUnfinished, capConnectingInput, capQueuedSpeech, capCutSpeech, capTeardown, capStop, capExpiry, capWallClock, capFallback,
         interruptQueued, replacedReply, heardAccount, replyDue, replyDueCarried, releaseDue, releasePlaying, labels, failures, unread, redirect,
-        startTimeout, responseTimeout, responseEnded, keys, opening, releaseLifetime, pacing, replyQueue, backlog, delegation, idleDelegation: kit => delegation(kit, true), lineQueue, violations,
+        startTimeout, responseTimeout, responseEnded, keys, opening, releaseLifetime, pacing, replyQueue, backlog, delegation, idleDelegation: kit => delegation(kit, true), lineQueue, violations, speechProvenance,
         daemonDelegation, daemonStale: kit => daemonDelegation(kit, "stale"), daemonRelease: kit => daemonDelegation(kit, "release"),
         daemonReplacement: kit => daemonDelegation(kit, "replacement"), daemonInterrupt: kit => daemonDelegation(kit, "interrupt"),
         daemonHeard: kit => daemonDelegation(kit, "heard"), daemonPreview: kit => daemonDelegation(kit, "preview"),
@@ -3876,7 +3896,7 @@ world(async () => {
     const SHARED = ["fragmentedInput", "nativeInput", "inputOutcomes", "quietInput", "stoppedInput", "inputFrame", "nativeResultsBound", "keyRefused", "closing", "interruptPlaying", "interruptQueued",
         "capIdle", "capActive", "capAutomatic", "capFinishing", "capUnfinished", "capConnectingInput", "capQueuedSpeech", "capCutSpeech", "capTeardown", "capStop",
         "replacedReply", "heardAccount", "replyDue", "replyDueCarried", "releaseDue", "releasePlaying", "labels", "responseTimeout", "responseEnded", "opening",
-        "releaseLifetime", "pacing", "replyQueue", "backlog", "lineQueue", "violations"];
+        "releaseLifetime", "pacing", "replyQueue", "backlog", "lineQueue", "violations", "speechProvenance"];
     // Realtime's own rows and the Gemini Live rows that hold the same rule
     // for that adapter's messages.
     const GEMINI_CASE = { roundTrip: "groundTrip", preview: "gpreview", captions: "gcaptions", delegation: "gdelegation", unread: "gunread",

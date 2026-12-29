@@ -107,6 +107,34 @@ async function main() {
     ];
     for (const row of argvRows) await transport(require(file), ...row);
     const control = asyncControl(file);
+    async function atPointer(module) {
+        for (const direction of ["up", "down"]) {
+            const h = make(module, { commands: ["wlrctl"] });
+            try {
+                const record = await h.owner.ready();
+                const call = refined("input.scroll", { direction, steps: 1 });
+                await record.observe(call);
+                const answer = await h.run(call, record);
+                assert.equal(answer.outcome, "unknown");
+                assert.deepEqual(h.requests, Array(3).fill(["input.observe", ["cursor"]]));
+                assert.deepEqual(h.writes().at(-1), ["wlrctl", ["pointer", "scroll", direction === "up" ? "-1" : "1", "0"]]);
+            } finally { h.owner.close(); }
+        }
+    }
+    await atPointer(require(file));
+    await control("cursor-selector", 'return call.args.x === undefined ? ["cursor"]', 'return call.args.x === undefined ? []', atPointer);
+    for (const kind of ["vgs", "lock", "polkit", "application"]) {
+        const h = make(undefined, { commands: ["wlrctl"] });
+        try {
+            const record = await h.owner.ready();
+            const call = refined("input.scroll", { direction: "down", steps: 1 });
+            await record.observe(call);
+            h.target({ kind, id: "new", window: "0xbe" });
+            const answer = await h.run(call, record);
+            assert.deepEqual(answer, { outcome: "refused", reason: "input-target-changed" });
+            assert.deepEqual(h.writes(), [["wlrctl", ["pointer", "scroll", "0", "0"]]]);
+        } finally { h.owner.close(); }
+    }
     await control("wtype-literal", '["--", a.text]', '["-k", a.text]', module => transport(module, ...argvRows[0]));
     await control("wtype-modifiers", 'SUPER: "logo"', 'SUPER: "alt"', module => transport(module, ...argvRows[1]));
     await control("pointer-click", '["pointer", "click", a.button]', '["pointer", "click", "left"]', module => transport(module, ...argvRows[2]));

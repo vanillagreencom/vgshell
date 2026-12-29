@@ -1762,7 +1762,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             routing: request, caption: "", fast: { e } };
         c.turn = turn;
         c.last = turn;
-        router.route(request, { gen: turn.gen, op: turn.op });
+        router.route(request, { gen: turn.gen, op: turn.op }, { spoken: e.spoken === true });
     }
     function fastAccount(text, call, outcome, item) {
         return Policy.summary("[done without you] The user said " + JSON.stringify(text) + ". Jarvis ran " + call.tool + " "
@@ -1976,8 +1976,22 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 }
             }
             // A fast call that did not act hands its turn back here unmatched.
-            const call = c.unmatched === e.op ? null : Tools.match(e.text);
-            if (call !== null) {
+            let call = c.unmatched === e.op ? null : Tools.match(e.text);
+            if (call === null && e.spoken === true && c.unmatched !== e.op)
+                call = Tools.match(e.text, true);
+            if (call?.kind === "lookup" && request !== null && router.offer().some(tool => tool.id === "apps.launch")) {
+                // Only the live thinking turn may use a late desktop listing.
+                request("desktop.list", [], session.COLLECTION_TIMEOUT_MS, reply => {
+                    if (conversation !== c || !session.live(state(), e, "turn", ["thinking"])) return;
+                    const found = reply.kind === "answer" && reply.answer === "ok"
+                        ? Tools.application(call.name, reply.data) : null;
+                    if (found !== null) return fastTurn(c, e, done, found);
+                    c.unmatched = e.op;
+                    brain.send(e, done);
+                });
+                return;
+            }
+            if (call !== null && call.kind !== "lookup") {
                 fastTurn(c, e, done, call);
                 return;
             }

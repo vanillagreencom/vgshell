@@ -399,7 +399,8 @@ function argv(value) {
 
 function requestArgs(kind, args) {
     var rule = REQUESTS[kind].args;
-    if (rule === "input-point") return Array.isArray(args) && (args.length === 0 || args.length === 2 && args.every(Number.isSafeInteger));
+    if (rule === "input-point") return Array.isArray(args) && (args.length === 0
+        || args.length === 1 && args[0] === "cursor" || args.length === 2 && args.every(Number.isSafeInteger));
     if (rule === "task-spec")
         return Array.isArray(args) && args.length === 1 && directory(args[0]);
     if (rule === "argv") return argv(args);

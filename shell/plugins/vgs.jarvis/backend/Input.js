@@ -76,6 +76,10 @@ function create({ request, environment, commands, timeoutMs = 2000 }) {
         }
         return offered.concat(pointer === null ? [] : [pointer]);
     }
+    function point(call) {
+        if (call.id !== "input.click" && call.id !== "input.scroll") return [];
+        return call.args.x === undefined ? ["cursor"] : [call.args.x, call.args.y];
+    }
     async function observe(call, checkpoint) {
         const a = call.args;
         if (call.id === "input.text" && Buffer.byteLength(a.text) > 4096) return { refusal: "input-size" };
@@ -102,7 +106,7 @@ function create({ request, environment, commands, timeoutMs = 2000 }) {
             }
             // Read the target last, after XKB resolution. A slow keymap read
             // must not retain the earlier window or keyboard focus.
-            const fact = await ask("input.observe", isPointer ? [a.x, a.y] : [], checkpoint);
+            const fact = await ask("input.observe", point(call), checkpoint);
             input.target = fact.target; input.cursor = fact.cursor;
             observations.set(call, input);
             return input;
@@ -134,12 +138,14 @@ function create({ request, environment, commands, timeoutMs = 2000 }) {
             if (answer.kind !== "allow") throw new InputRefusal(answer.reason);
         };
         if (Tools.refine(call).input === "pointer") {
-            await ask("compositor.moveCursor", [call.args.x, call.args.y], checkpoint);
+            if (call.args.x !== undefined)
+                await ask("compositor.moveCursor", [call.args.x, call.args.y], checkpoint);
             const prior = input;
             input = await observe(call, checkpoint);
             if (input.refusal !== undefined) throw new InputRefusal(input.refusal);
             if (JSON.stringify(input.target) !== JSON.stringify(prior.target)) throw new InputRefusal("input-target-changed");
-            if (input.cursor.x !== call.args.x || input.cursor.y !== call.args.y) throw new InputRefusal("input-cursor-unverified");
+            if (call.args.x !== undefined && (input.cursor.x !== call.args.x || input.cursor.y !== call.args.y))
+                throw new InputRefusal("input-cursor-unverified");
         }
         const [name, args] = argv(call, input);
         checkpoint();
@@ -152,7 +158,7 @@ function create({ request, environment, commands, timeoutMs = 2000 }) {
         // a failed action that a caller could safely retry.
         let detail;
         try {
-            const after = await ask("input.observe", Tools.refine(call).input === "pointer" ? [call.args.x, call.args.y] : []);
+            const after = await ask("input.observe", point(call));
             detail = "Read back target: " + after.target.id + ".";
         } catch (error) { detail = "Readback unavailable: " + error.message + "."; }
         return { outcome: "unknown", content: "Input was sent. The application effect is not observable. " + detail };

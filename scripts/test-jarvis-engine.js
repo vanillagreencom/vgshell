@@ -2234,6 +2234,78 @@ async function cases(kit, server, only = null, mutation = false) {
         assert.deepEqual(w.faults, []);
     });
 
+    await run("fast-path-spoken-only", async w => {
+        const phrase = "Scroll down.";
+        const observation = { target: { kind: "application", id: "fixture.browser", window: "0x1f" } };
+        w.router.register("input", { commands: ["wlrctl"], timeoutMs: 30000, cancellable: false,
+            observe: () => observation,
+            start(call, done, authorize) {
+                assert.equal(authorize(observation).kind, "allow");
+                w.executions.push(call.id);
+                done({ outcome: "completed", content: "Fixture scrolled." });
+            } });
+        const first = await say(w, utterance(phrase));
+        await settled(() => w.s().playback.kind === "playing",
+            () => w.server.requests.length > first || w.s().approval.kind === "held", "the spoken phrase acts without a question");
+        await playOut(w);
+        assert.equal(w.server.requests.length, first, "the spoken phrase makes no model call");
+        assert.deepEqual(w.executions, ["input.scroll"]);
+
+        server.replies.push(text(phrase));
+        w.runner.dispatch({ type: "say", text: phrase });
+        const body = await requested(w, first + 1, "the same typed phrase reaches the model");
+        assert.equal(user(body).at(-1).split("\n\n").at(-1), phrase);
+        await replyPlays(w, "the brain speaks the same phrase");
+        await playOut(w);
+        assert.deepEqual(w.executions, ["input.scroll"], "typed text and model output start no input");
+    });
+
+    // An application name is not a desktop id. Only a single exact match
+    // from a complete list can supply the id of an installed action.
+    if (only === null || only === "fast-path-installed") {
+        const original = Fixture.dictation;
+        const entry = { id: "org.example.Editor", name: "Text Editor", startupClass: "Editor" };
+        let list = { entries: [entry], complete: true };
+        Fixture.dictation = (...args) => {
+            const port = original(...args);
+            const send = port.send;
+            port.send = (kind, values, timeout, done) => {
+                if (kind !== "desktop.list") return send(kind, values, timeout, done);
+                assert.deepEqual(values, []);
+                port.calls.push(kind);
+                queueMicrotask(() => done({ kind: "answer", answer: "ok", data: list }));
+            };
+            return port;
+        };
+        try {
+            await run("fast-path-installed", async w => {
+                const words = "Open Text Editor.";
+                w.router.register("apps", { commands: ["hyprctl"], timeoutMs: 30000, cancellable: false,
+                    start(call, done) {
+                        w.executions.push(call);
+                        done({ outcome: "completed", content: "Fixture mapped." });
+                    } });
+                const first = await say(w, utterance(words));
+                await settled(() => w.s().playback.kind === "playing", () => server.requests.length > first,
+                    "a unique name launches from the list");
+                await playOut(w);
+                assert.equal(server.requests.length, first);
+                assert.deepEqual(w.executions, [{ id: "apps.launch", args: { desktop: entry.id } }]);
+                for (const entries of [[], [entry, { ...entry, id: "duplicate" }]]) {
+                    list = { entries, complete: true };
+                    const before = await say(w, utterance(words));
+                    server.replies.push(text("Which application?"));
+                    const body = await requested(w, before + 1, "an unresolved name reaches the brain");
+                    assert.equal(user(body).at(-1).split("\n\n").at(-1), words);
+                    await replyPlays(w, "the brain answers");
+                    await playOut(w);
+                    assert.equal(w.executions.length, 1);
+                }
+                assert.deepEqual(w.dictation.calls, Array(3).fill("desktop.list"));
+            });
+        } finally { Fixture.dictation = original; }
+    }
+
     // Words the matcher does not name reach the brain unchanged.
     await run("fast-path-unmatched", async w => {
         const first = await say(w, utterance("Bow to workspace three."));

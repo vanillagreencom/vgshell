@@ -585,11 +585,13 @@ function inputTarget(text, point, keyboardProtected, entries, lookup, executable
     var contains = function (r, p) { return p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h; };
     if (!Number.isFinite(cursor.x) || !Number.isFinite(cursor.y) || typeof keyboardProtected !== "boolean" || !Array.isArray(entries) || typeof lookup !== "function")
         return refusal("observation");
+    // Hit-test the cursor from this snapshot at its reported precision.
+    if (point === "cursor") point = cursor;
+    else if (point !== null && (!point || !Number.isInteger(point.x) || !Number.isInteger(point.y))) return refusal("point");
     var target = null;
     var lowerLayer = null;
     if (point === null && keyboardProtected) return { ok: true, target: { kind: "vgs", id: "keyboard" }, cursor: cursor };
     if (point !== null) {
-        if (!point || !Number.isInteger(point.x) || !Number.isInteger(point.y)) return refusal("point");
         for (var output of Object.keys(layers)) {
             if (!layers[output] || !layers[output].levels || typeof layers[output].levels !== "object" || Array.isArray(layers[output].levels)) return refusal("layers");
             var origins = monitors.filter(function (m) { return m.name === output; });

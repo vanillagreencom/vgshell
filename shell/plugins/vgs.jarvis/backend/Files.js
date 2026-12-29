@@ -1,4 +1,4 @@
-// The files executor: list, read, search, write, move and delete with Node's
+// The files executor: list, read, search, write, mkdir, move and delete with Node's
 // fs under Denied.js. Each call rejudges its paths with a fresh snapshot and
 // then opens only through held directory descriptors (the core's
 // bin/lib/anchored.js, through Core.js), so a component swapped for a link
@@ -417,6 +417,28 @@ function create({ denied, bounds = BOUNDS, clock }) {
         } finally { close(fd); }
     }
 
+    function mkdir(target, file) {
+        const occupied = () => failed("An entry already exists at " + file + ".");
+        if (target.exists) throw occupied();
+        return inParent(target.path, (parent, name) => {
+            try {
+                // mkdir(2) creates one entry atomically. An entry placed
+                // after the path judge, including a link, returns EEXIST.
+                fs.mkdirSync(Anchored.child(parent, name));
+            } catch (error) {
+                if (error.code === "EEXIST") throw occupied();
+                throw failed("Could not create the folder " + file + ": " + cause(error) + ".");
+            }
+            try {
+                if (entry(parent, name)?.isDirectory())
+                    return { outcome: "completed", content: "Created the folder " + target.path + "." };
+            } catch (error) {
+                if (!(error instanceof Ended)) throw error;
+            }
+            return { outcome: "unknown", content: "The folder was created, but it could not be read back at " + file + "." };
+        }, () => failed("The parent folder of " + file + " does not exist."));
+    }
+
     function move(from, to, args) {
         if (!from.exists) throw failed(args.from + " does not exist.");
         if (from.path === to.path) throw failed(args.from + " and " + args.to + " are the same entry.");
@@ -560,6 +582,7 @@ function create({ denied, bounds = BOUNDS, clock }) {
         case "files.read": return read(targets.path, call.args.path);
         case "files.search": return search(targets.path, call.args.path, call.args.query, snapshot);
         case "files.write": return write(targets.path, call.args.path, call.args.text);
+        case "files.mkdir": return mkdir(targets.path, call.args.path);
         case "files.move": return move(targets.from, targets.to, call.args);
         case "files.delete": return remove(targets.path, call.args.path, snapshot);
         default: throw new Error("jarvis: files=tool");

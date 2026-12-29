@@ -395,6 +395,24 @@ world(() => {
     // A dangling link is refused, not classified as an absent write.
     refuse(Policy, call("files.write", { path: linkedProfile, text: "" }), context, "path-resolution");
 
+    const mkdir = path => call("files.mkdir", { path });
+    const folderLink = path.join(project, "folder-link");
+    fs.symlinkSync(project, folderLink);
+    const mkdirPolicy = logic => {
+        for (const [profile] of profiles) {
+            const current = { ...context, profile };
+            for (const target of [existing, project, folderLink]) refuse(logic, mkdir(target), current, "path-occupied");
+            refuse(logic, mkdir(linkedProfile), current, "path-resolution");
+            refuse(logic, mkdir(path.join(home, ".ssh", "Invoices")), current, "protected-path");
+            for (const kind of ["clean", "tainted"]) {
+                const judged = { ...current, taint: { kind } };
+                assert.deepEqual(bare(logic.decide(mkdir(newFile), judged)), bare(logic.decide(effects.persistent, judged)));
+                assert.deepEqual(bare(logic.decide(mkdir(path.join(home, ".local/bin")), judged)), bare(expected("destructive", "physical")));
+            }
+        }
+    };
+    mkdirPolicy(Policy);
+
     // A harness program's proposal names each path; every entry is judged.
     const harnessCommand = call("harness.command", { command: "ls -la", cwd: project });
     const harnessCases = logic => {
@@ -437,6 +455,29 @@ world(() => {
         controls++;
     }
     control("absent-path-field", ".filter(([field]) => Object.hasOwn(refined.call.args, field))", "", folderCases);
+    control("mkdir-occupied", 'if (call.id === "files.mkdir" && judged.paths[0].exists)', "if (false)", mkdirPolicy);
+    function directSpeech(logic) {
+        const direct = { ...context, spoken: true, profile: "cautious" };
+        const scroll = call("input.scroll", { direction: "up", steps: 1 });
+        const next = call("input.key", { chord: "CTRL+Tab" });
+        const chord = { modifiers: ["CTRL"], keycode: 23 };
+        const key = { request: next.args.chord, chord, effective: [], emitted: { ...chord, keycode: 9 }, emittedEffective: [] };
+        for (const action of [scroll, next]) {
+            const facts = { ...direct, input: { ...input, key } };
+            assert.deepEqual(logic.decide(action, facts), expected("input", "allow"));
+            assert.equal(logic.decide(action, { ...facts, spoken: false }).kind, "confirm");
+            assert.equal(logic.decide(action, { ...facts, taint: { kind: "tainted" } }).kind, "confirm");
+            refuse(logic, action, { ...facts, locked: true }, "session-locked");
+            for (const kind of ["vgs", "lock", "polkit", "terminal"])
+                refuse(logic, action, { ...facts, input: { target: { kind, id: kind }, key } },
+                    kind === "terminal" ? "terminal-input" : "protected-target");
+        }
+        for (const args of [{ ...scroll.args, steps: 2 }, { ...scroll.args, x: 0, y: 0 }])
+            assert.equal(logic.decide(call("input.scroll", args), direct).kind, "confirm");
+        refuse(logic, next, { ...direct, input: { ...input, key: { ...key, effective: [chord] } } }, "jarvis-chord");
+    }
+    directSpeech(Policy);
+    control("speech-taint", 'context.spoken === true && context.taint.kind === "clean"', 'context.spoken === true', directSpeech);
     const source = fs.readFileSync(file, "utf8");
     for (const [profile, rules] of profiles) {
         const line = source.split("\n").find(line => line.trim().startsWith(profile + ": {"));

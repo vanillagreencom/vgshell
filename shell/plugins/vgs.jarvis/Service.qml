@@ -1613,9 +1613,11 @@ Item {
                 reply(message, { answer: value.ok ? "ok" : value.error, data: value.ok ? value : null });
             };
             try {
-                if (message.kind === "input.observe") shell.compositor.observeInput(message.args.length === 0 ? null
-                    : { x: message.args[0], y: message.args[1] }, done);
-                else {
+                if (message.kind === "input.observe") {
+                    const args = message.args;
+                    const point = args.length === 2 ? { x: args[0], y: args[1] } : (args[0] ?? null);
+                    shell.compositor.observeInput(point, done);
+                } else {
                     const effective = Object.values(shell.shortcut.keys).filter(key => key !== null);
                     shell.hyprland.resolveKeys(message.args.concat(effective), value => {
                         const current = Object.values(shell.shortcut.keys).filter(key => key !== null);

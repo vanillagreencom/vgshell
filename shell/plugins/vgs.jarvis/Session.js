@@ -399,7 +399,7 @@ function userConversation(s) {
     s.restart = s.restart.kind === "restarted" ? { kind: "spent" } : { kind: "none" };
 }
 
-function commitUserText(s, effects, text, at, rev) {
+function commitUserText(s, effects, request, at, rev) {
     promotePreview(s, effects, at);
     if (s.conversation.kind === "interrupted") s.conversation = { kind: "active", purpose: s.conversation.purpose };
     if (s.conversation.kind === "ended") {
@@ -410,8 +410,8 @@ function commitUserText(s, effects, text, at, rev) {
     spendRestart(s);
     if (s.input.kind === "held" || s.input.kind === "finishing-input") s.input = releasedInput(s);
     closeCapture(s, effects);
-    var caption = userTranscript(s, effects, text, rev, null, "conversation");
-    think(s, effects, { text: text }, at);
+    var caption = userTranscript(s, effects, request.text, rev, null, "conversation");
+    think(s, effects, request, at);
     if (caption !== null) caption.origin = s.turn.op;
 }
 
@@ -949,7 +949,7 @@ function reduce(state, e, restartFor) {
             if (s.speech.reply.kind === "due") s.speech.reply = { kind: "none" };
             if (s.conversation.kind === "interrupted") s.conversation = { kind: "active", purpose: s.conversation.purpose };
             spendRestart(s);
-            think(s, effects, { text: e.text, delegation: e.id }, e.at);
+            think(s, effects, { text: e.text, delegation: e.id, spoken: true }, e.at);
         } else {
             if (!live(s, e, "turn", ["collecting"])) { stale(s); break; }
             if (String(e.text).trim() === "") {
@@ -957,7 +957,7 @@ function reduce(state, e, restartFor) {
                 if (s.input.kind === "finishing-input") closeCall(s, effects, e.at, "recording-ended");
                 break;
             }
-            commitUserText(s, effects, e.text, e.at, e.op);
+            commitUserText(s, effects, { text: e.text, spoken: true }, e.at, e.op);
         }
         activity(s, e.at);
         break;
@@ -965,7 +965,7 @@ function reduce(state, e, restartFor) {
         if (sayRefusal(s) !== null) break;
         if (["waiting", "recording", "finishing"].indexOf(s.check.kind) !== -1) end(s, effects, e.at, "say", false);
         recover(s, effects, e.at);
-        commitUserText(s, effects, e.text, e.at, 1);
+        commitUserText(s, effects, { text: e.text }, e.at, 1);
         break;
     // A preview speaks the engine's fixed sentence as a turn of its own; a
     // duplex voice opens its session for it with no capture.

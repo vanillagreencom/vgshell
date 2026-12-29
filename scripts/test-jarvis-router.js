@@ -648,6 +648,56 @@ esac
                 assert.equal(w.starts.length, 0);
             }
         }],
+        ["mkdir-consent", implementation => {
+            const first = path.join(fixtures.project, "Invoices");
+            const second = path.join(fixtures.project, "Receipts");
+            const makeFolder = (w, path = first) => w.call("files.mkdir", { path });
+            for (const finish of ["cancel", "timeout", "completed", "failed"]) {
+                const w = make(implementation, Session, { profile: "cautious" });
+                const held = makeFolder(w);
+                assert.equal(held.kind, "held");
+                const approval = w.runner.state.approval;
+                assert.equal(approval.verb, "Create");
+                assert.equal(approval.text.split("\n").at(-1), first, "the card shows the full folder path");
+                assert.deepEqual([approval.destructive, approval.physical, approval.grantable], [false, false, true]);
+                w.show();
+                if (finish === "cancel") w.dispatch({ type: "approval-cancel", gen: approval.gen, id: held.id });
+                else if (finish === "timeout") w.tick(approval.deadline);
+                else {
+                    w.time(700); w.always(); w.confirm();
+                    assert.deepEqual(w.starts, [{ id: "files.mkdir", args: { path: first } }]);
+                    w.answers[0]({ outcome: finish, content: "fixture" });
+                    assert.equal(w.saved[0].grant, "files.mkdir:persistent:path=" + first);
+                    const rows = w.rows().filter(row => row.tool === "files.mkdir");
+                    assert.deepEqual(rows.map(row => [row.effect, row.confirmed, row.outcome]), [
+                        ["persistent", "none", "pending"], ["persistent", "physical", "pending"], ["persistent", "physical", finish]
+                    ]);
+                    assert.ok(rows.every(row => row.args.path === "[redacted]"));
+                }
+                if (finish === "cancel" || finish === "timeout") assert.deepEqual(w.starts, []);
+                assert.equal(w.runner.state.approval.kind, "none");
+                assert.equal(makeFolder(w, second).reason, "turn-limit", finish + " spends the proposal for this turn");
+                w.newTurn();
+                w.allow(w.saved.map(row => row.grant));
+                assert.equal(makeFolder(w, second).kind, "held", "a saved grant does not cover a different path");
+                if (w.saved.length > 0) {
+                    w.dispatch({ type: "cancel" });
+                    w.newTurn();
+                    assert.equal(makeFolder(w).kind, "proposed", "a saved grant covers the same path");
+                }
+            }
+        }],
+        ["mkdir-rejudge", implementation => {
+            const w = make(implementation, Session, { profile: "cautious" });
+            const target = path.join(fixtures.project, "occupied-mkdir");
+            assert.equal(w.call("files.mkdir", { path: target }).kind, "held");
+            fs.writeFileSync(target, "fixture");
+            w.show(); w.time(700); w.confirm();
+            assert.deepEqual(w.starts, []);
+            assert.equal(w.refusal().reason, "path-occupied");
+            assert.equal(fs.readFileSync(target, "utf8"), "fixture");
+            fs.unlinkSync(target);
+        }],
         ["folderless-sentence", implementation => {
             // The user confirms where a command runs; a named folder is shown as it is.
             const w = make(implementation);
@@ -853,6 +903,22 @@ esac
             assert.equal(changed.starts.length, 0);
             assert.equal(changed.refusal().reason, "protected-path");
             fs.unlinkSync(folder);
+        }],
+        ["spoken-input", implementation => {
+            for (const [proposer, spoken, expect] of [
+                [undefined, true, "held"], ["matcher", false, "held"], ["matcher", true, "proposed"]
+            ]) {
+                const w = make(implementation, Session, { profile: "cautious" });
+                const action = { kind: "tool-call", id: "scroll", tool: "input.scroll", proposer,
+                    arguments: { direction: "down", steps: 1 }, spoken: true };
+                assert.equal(w.router.route(action, w.runner.state.turn, { spoken }).kind, expect);
+                assert.equal(w.starts.length, expect === "held" ? 0 : 1);
+            }
+            const w = make(implementation, Session, { profile: "cautious" });
+            w.deliveryTarget({ kind: "application", id: "editor", window: "0x456" });
+            w.router.route({ kind: "tool-call", id: "back", tool: "input.key", proposer: "matcher",
+                arguments: { chord: "ALT+Left" } }, w.runner.state.turn, { spoken: true });
+            assert.equal(w.starts.length, 0, "a new window cannot receive a spoken key");
         }],
         ["target-rejudge", implementation => {
             const editor = { kind: "application", id: "editor", window: "0x123" };
@@ -1661,11 +1727,12 @@ esac
             ["forward-session-unavailable", "if (scoped && value.binding === null)", "if (false)", "fleet-forward"],
             ["forward-stop-cleanup", "value.cleanup ? audit.cleanup(cleanup, launch) : audit.before(action, launch)", "audit.before(action, launch)", "fleet-session-consent"],
             ["forward-stop-result", 'written.kind === "refuse" && !value.cleanup', 'written.kind === "refuse"', "fleet-session-consent"],
-            ["once-limit", 'if (row.once === true && spent.has(turn.gen + ":" + turn.op + ":" + value.call.id)) return refuse(value, { reason: "turn-limit" });', "", "fleet-request"],
+            ["once-limit", 'if (row.once !== undefined && spent.has(spendKey(turn, value.call.id))) return refuse(value, { reason: "turn-limit" });', "", "fleet-request"],
             ["once-failed", ' && e.outcome !== "failed")', ")", "fleet-request"],
-            ["once-turn", [['spent.has(turn.gen + ":" + turn.op + ":" + value.call.id)', "spent.has(value.call.id)"],
-                ['spent.add(value.turn.gen + ":" + value.turn.op + ":" + value.call.id);', "spent.add(value.call.id);"],
+            ["once-turn", [['spent.has(spendKey(turn, value.call.id))', "spent.has(value.call.id)"],
+                ['spent.add(spendKey(value.turn, value.call.id));', "spent.add(value.call.id);"],
                 ["            spent.clear();\n", ""]], null, "fleet-request"],
+            ["mkdir-spent-at-admission", 'if (Tools.TABLE[value.call.id].once === "admission") spent.add(spendKey(turn, value.call.id));', "", "mkdir-consent"],
             ["final-timeout", 'const final = state().action.kind === "none";', "const final = true;", "timeout-and-cleanup"],
             ["final-field", 'outcome, final, kind: "tool-results",', 'outcome, final: false, kind: "tool-results",', "allow"],
             ["unavailable-executor", 'if (value.executor === null) return refuse(value, { reason: "executor-unavailable" });',
@@ -1713,10 +1780,10 @@ esac
             ["request-file-removed", "ComputerHelp.js", "} finally { fs.rmSync(scratch, { recursive: true, force: true }); }", "} finally { void scratch; }", "ComputerHelp.js", "fleet-request"],
             ["request-file-private", "ComputerHelp.js", '{ mode: 0o600, flag: "wx" }', '{ mode: 0o644, flag: "wx" }', "ComputerHelp.js", "fleet-request"],
             ["request-bound", "ComputerHelp.js", "deadline: MAIL_MS, group: true", "deadline: 60000, group: true", "ComputerHelp.js", "fleet-request-bound"],
-            ["request-once", "Tools.js", "command: null, once: true, schema: { text: text } }", "command: null, schema: { text: text } }", "ToolRouter.js", "fleet-request"],
+            ["request-once", "Tools.js", 'command: null, once: "outcome", schema: { text: text } }', "command: null, schema: { text: text } }", "ToolRouter.js", "fleet-request"],
             ["request-confirmed", "Tools.js", 'effect: "exec", executor: "guidance"', 'effect: "reversible", executor: "guidance"', "ToolRouter.js", "fleet-request"],
             ["forward-confirmed", "Tools.js", 'effect: "external", executor: "satellite"', 'effect: "exec", executor: "satellite"', "ToolRouter.js", "fleet-forward"],
-            ["forward-once", "Tools.js", 'executor: "satellite", command: null, once: true,', 'executor: "satellite", command: null,', "ToolRouter.js", "fleet-forward"],
+            ["forward-once", "Tools.js", 'executor: "satellite", command: null, once: "outcome",', 'executor: "satellite", command: null,', "ToolRouter.js", "fleet-forward"],
             ["forward-session-grant", "Policy.js", 'context.forwardGranted === true', 'false', "ToolRouter.js", "fleet-session-consent"],
             ["forward-session-taint", "Policy.js", 'if (clean && context.forwardGranted === true) return', 'if (context.forwardGranted === true) return', "ToolRouter.js", "fleet-session-consent"],
             ["request-satellite-offer", "ComputerHelp.js", "            if (!main()) return false;\n", "", "ComputerHelp.js", "fleet-request"],

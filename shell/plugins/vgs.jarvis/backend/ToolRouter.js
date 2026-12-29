@@ -19,6 +19,10 @@ function canonical(value) {
     return JSON.stringify(value);
 }
 
+function spendKey(turn, tool) {
+    return turn.gen + ":" + turn.op + ":" + tool;
+}
+
 // The setting the package reads a standing forward grant from (forward.py
 // STANDING_SETTING): the plugin's alwaysAllow (D148).
 const FORWARD_SETTING = "vgs.jarvis.alwaysAllow";
@@ -51,11 +55,15 @@ function sentence(call, scope, grant) {
     let details = "";
     const name = file => path.basename(file) || file;
     switch (call.id) {
+    case "input.scroll":
+        if (args.x !== undefined) text = "Scroll " + args.direction + " by " + args.steps + " at " + args.x + ", " + args.y;
+        break;
     case "apps.open": text = "Open " + name(args.path) + "?\n" + args.path; break;
     case "files.list": text = "List files in " + name(args.path) + "?\n" + args.path; break;
     case "files.read": text = "Read " + name(args.path) + "?\n" + args.path; break;
     case "files.search": text = "Search " + name(args.path) + "?\n" + args.path + "\nSearch for:\n" + args.query; break;
     case "files.write": text = "Write " + name(args.path) + "?\n" + args.path + "\nText:\n" + args.text; break;
+    case "files.mkdir": text = "Create the folder " + name(args.path) + "?\n" + args.path; break;
     case "files.move": text = "Move " + name(args.from) + " to " + name(args.to) + "?\n" + args.from + " → " + args.to; break;
     case "files.delete": text = "Delete " + name(args.path) + "?\n" + args.path; break;
     // A command's or a task's card asks the act; the command or the task,
@@ -226,6 +234,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         const decision = Policy.decide(value.call, { profile: facts.profile, locked: facts.locked,
             // A getter, so the snapshot is built only when Policy reads it.
             get denied() { return facts.denied; }, taint, grants: [...grants], allowed: facts.allowed, input,
+            spoken: value.spoken,
             forwardMode: value.forwardRoute?.mode, forwardScope: value.forwardRoute?.standing ?? null,
             forwardGranted: forwardGrant !== null && forwardGrant.binding === value.binding });
         if (value.refined.input === null || decision.kind === "refuse") return decision;
@@ -312,8 +321,9 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
      * "matcher" and passes the same gate. There is deliberately no
      * confirmation API.
      */
-    function route(request, turn) {
+    function route(request, turn, origin) {
         const value = { request: request.id, call: { id: request.tool, args: request.arguments }, turn,
+            spoken: request.proposer === "matcher" && origin?.spoken === true,
             ...(request.proposer === undefined ? {} : { proposer: request.proposer }) };
         if (!Number.isSafeInteger(turn.gen) || turn.gen < 0 || !Number.isSafeInteger(turn.op) || turn.op < 1)
             throw new Error("jarvis: router=turn");
@@ -337,10 +347,9 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         value.refined = refined;
         // Once Skydive may have acted, another tool or a reworded task can
         // repeat the same input. Reads still let the brain check the result.
-        if (refined.effect !== "read" && spent.has(turn.gen + ":" + turn.op + ":screen.task"))
+        if (refined.effect !== "read" && spent.has(spendKey(turn, "screen.task")))
             return refuse(value, SCREEN_RETRY);
-        // One request a turn reaches the Jarvis session.
-        if (row.once === true && spent.has(turn.gen + ":" + turn.op + ":" + value.call.id)) return refuse(value, { reason: "turn-limit" });
+        if (row.once !== undefined && spent.has(spendKey(turn, value.call.id))) return refuse(value, { reason: "turn-limit" });
         value.executor = available(refined);
         const withheld = registry.get(refined.executor)?.withheld;
         if (value.executor === null && withheld !== undefined) return refuse(value, { reason: "executor-unavailable", message: withheld });
@@ -437,6 +446,8 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         const id = crypto.randomUUID();
         value.id = id;
         pending = value;
+        // A folder proposal spends its slot even when its card expires or is refused.
+        if (Tools.TABLE[value.call.id].once === "admission") spent.add(spendKey(turn, value.call.id));
         routed(turn);
         const proposal = { gen: turn.gen, op: turn.op, id, tool: value.call.id,
             timeoutMs: value.executor.timeoutMs, cancellable: value.executor.cancellable };
@@ -494,7 +505,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         const prior = value.decision;
         const accepted = e.confirmed !== undefined;
         if (fresh.kind === "refuse") return fresh;
-        if (accepted && prior.inputTarget !== undefined && fresh.inputTarget !== prior.inputTarget)
+        if ((accepted || value.spoken) && prior.inputTarget !== undefined && fresh.inputTarget !== prior.inputTarget)
             return { kind: "refuse", reason: "input-target-changed" };
         const authorized = fresh.kind === "allow" && fresh.effect === prior.effect
             || accepted && fresh.kind === "confirm" && fresh.effect === prior.effect
@@ -625,8 +636,8 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         else {
             const uncertainScreen = value.call.id === "screen.task"
                 && (e.outcome === "unknown" || value.answer?.mayHaveActed === true);
-            if (uncertainScreen || (Tools.TABLE[value.call.id].once === true && e.outcome !== "failed"))
-                spent.add(value.turn.gen + ":" + value.turn.op + ":" + value.call.id);
+            if (uncertainScreen || (Tools.TABLE[value.call.id].once === "outcome" && e.outcome !== "failed"))
+                spent.add(spendKey(value.turn, value.call.id));
             const written = record(value, value.decision.kind, e.outcome);
             const withheld = written.kind === "refuse" && !value.cleanup;
             let labels = value.refined.source === null ? [] : [value.refined.source];

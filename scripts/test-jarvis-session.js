@@ -112,6 +112,21 @@ function pendingReply(logic) {
 }
 
 const table = [
+    ["spoken-authority", logic => {
+        const text = "Scroll down.";
+        const local = listening(logic);
+        const duplex = duplexReleased(logic);
+        for (const [state, input, spoken] of [
+            [local, callback("final", local.turn, 30, { text }), true],
+            [duplex, callback("delegation", duplex.speech, 612, { id: "native-request", text }), true],
+            [ready(logic), event("say", 30, { text, spoken: true }), undefined]
+        ]) {
+            const sends = record(step(logic, state, input), "brain-send");
+            assert.deepEqual(sends.map(send => [send.text, send.spoken]), [[text, spoken]]);
+        }
+        const stale = callback("final", local.turn, 30, { text, op: local.turn.op + 1 });
+        assert.equal(has(step(logic, local, stale), "brain-send"), false);
+    }],
     ["retired-capture-failure", logic => {
         const s = duplexListening(logic, false);
         const failed = step(logic, s, callback("speech-failed", s.speech, 30,
@@ -2064,6 +2079,9 @@ const source = fs.readFileSync(file, "utf8");
 let controls = 0;
 try {
     const mutants = [
+        ["speech-final", "{ text: e.text, spoken: true }", "{ text: e.text }", "spoken-authority"],
+        ["speech-delegation", "delegation: e.id, spoken: true", "delegation: e.id", "spoken-authority"],
+        ["speech-typed", "{ text: e.text }, e.at, 1", "{ text: e.text, spoken: true }, e.at, 1", "spoken-authority"],
         ["retired-capture-faults-successor", 'if (retiredCapture) { stale(s); break; }', 'if (false) { stale(s); break; }', "retired-capture-failure"],
         ["fault-keeps-category", 's.fault = Object.assign({}, fault, { category: e.restart.category });',
             's.fault = Object.assign({}, fault, { category: "other" });', "restart-none-keeps-fault"],

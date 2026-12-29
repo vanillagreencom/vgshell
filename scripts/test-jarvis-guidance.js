@@ -6,7 +6,7 @@ const { assert, fs, path, backend, world, control } = require("./fixtures/jarvis
 const Guidance = require(path.join(backend, "Guidance.js"));
 const fixtures = require("./fixtures/jarvis-voice/guidance.json");
 function composed(logic, row, root = backend) {
-    const value = logic.compose(row.engine, row.class, row.language);
+    const value = logic.compose(row.engine, row.class, row.language, null, null, {});
     assert.deepEqual(value.layers, row.layers);
     assert.equal(value.instructions, row.layers.map(name =>
         fs.readFileSync(path.join(root, "skills/voice", name), "utf8").trim()).join("\n\n"));
@@ -117,6 +117,32 @@ world("jg-spoken", root => {
     }
 });
 world("jg", root => {
+    const config = path.join(root, "config");
+    fs.mkdirSync(config);
+    const file = path.join(config, "user-dirs.dirs");
+    const home = path.join(root, "account");
+    const folders = logic => {
+        const env = { HOME: home, XDG_CONFIG_HOME: config };
+        for (const [engine, brain] of brainConsumers) {
+            const value = logic.compose(engine, brain, "en", null, null, env);
+            assert.equal(value.layers.at(-1), "user/folders");
+            const facts = JSON.parse(value.instructions.split("\n").at(-1));
+            assert.deepEqual(facts, { HOME: home, XDG_DOCUMENTS_DIR: home + "/My Documents", XDG_DOWNLOAD_DIR: "/data/downloads" });
+            assert.ok(value.instructions.includes("files.mkdir"));
+            assert.ok(value.instructions.includes("If the offered file tools cannot do a host file action, say so immediately. Do not try the shell as a substitute"));
+        }
+        const voice = logic.compose("duplex", "duplex", "en", null, null, env);
+        assert.equal(voice.layers.includes("user/folders"), false);
+    };
+    fs.writeFileSync(file, 'XDG_DOCUMENTS_DIR="$HOME/My Documents"\nXDG_DOWNLOAD_DIR="/data/downloads"\nXDG_MUSIC_DIR="$OTHER/dir"\n');
+    folders(Guidance);
+    control(root, "user-folder-prefix", "Guidance.js", "const base = prefix === undefined", "const base = true", folders);
+    controls++;
+    fs.writeFileSync(file, "x".repeat(8193));
+    const fallback = Guidance.compose("chained", "text", "en", null, null, { HOME: home, XDG_CONFIG_HOME: config });
+    assert.deepEqual(JSON.parse(fallback.instructions.split("\n").at(-1)), { HOME: home });
+});
+world("jg", root => {
     for (const [name, layer, needle, replacement] of [
         ["tool-step", "core.md", "Before a tool call, write only one short `<step>` element", "Before a tool call, write prose"],
         ["tool-step-markup", "core.md", "except the `<step>` element", "with any markup"],
@@ -176,7 +202,7 @@ world("jg", root => {
     const startOver = (logic, copy) => {
         for (const file of fixtures[5].layers) fs.writeFileSync(path.join(copy, "skills/voice", file), "x".repeat(8192));
         let value;
-        assert.doesNotThrow(() => { value = logic.compose("chained", "local", "en"); }, "a start text over its budget composes");
+        assert.doesNotThrow(() => { value = logic.compose("chained", "local", "en", null, null, {}); }, "a start text over its budget composes");
         assert.equal(value.instructions, fixtures[5].layers.map(() => "x".repeat(8192)).join("\n\n"), "and is whole");
         assert.deepEqual(value.overBudget, ["guidance=start-over-budget"]);
     };
@@ -194,7 +220,7 @@ world("jg", root => {
     }
     for (const [name, needle, replacement, content, cause] of [
         ["empty-bound", 'if (text === "")', 'if (false)', "", "layer-empty"],
-        ["utf8-bound", '{ fatal: true }', '{ fatal: false }', Buffer.from([255]), "ERR_ENCODING_INVALID_ENCODED_DATA"]
+        ["utf8-bound", '{ fatal: true }).decode(buffer).trim()', '{ fatal: false }).decode(buffer).trim()', Buffer.from([255]), "ERR_ENCODING_INVALID_ENCODED_DATA"]
     ]) {
         control(root, name, "Guidance.js", needle, replacement, logic => {
             fs.writeFileSync(path.join(root, name, "skills/voice/core.md"), content);
@@ -278,6 +304,11 @@ world("jg", root => {
         assert.equal(value.size.start, Buffer.byteLength(value.instructions), what + ": the whole start text's bytes");
         const counted = [...row.layers.map(name => Buffer.byteLength(fs.readFileSync(path.join(copy, "skills/voice", name), "utf8").trim())),
             ...value.size.home.map(entry => entry.bytes)];
+        if (row.class !== "duplex") {
+            const folders = value.instructions.split("\n\n").find(layer => layer.includes('{"HOME":'));
+            assert.equal(JSON.parse(folders.split("\n").at(-1)).HOME, process.env.HOME);
+            counted.push(Buffer.byteLength(folders));
+        }
         assert.equal(counted.reduce((sum, bytes) => sum + bytes, 0) + 2 * (counted.length - 1), value.size.start,
             what + ": the layers and the blank lines between them are the whole start text");
     };
@@ -308,7 +339,7 @@ world("jg", root => {
             assert.equal(added.split("PERSONA-MARKER").length - 1, 1, row.class + ": the persona loads once");
             assert.equal(added.includes("ALPHA-BODY"), false, "a skill body is read on demand, never composed");
             assert.equal(stateLast(added, full, row.class).endsWith("\n\n- [Team](facts/team.md): MEMORY-MARKER"), true, row.class + ": the memory index, each line whole");
-            assert.deepEqual(value.layers, [...row.layers, "home/persona", "home/AGENTS.md", "home/skills", "home/MEMORY.md", "home/state"]);
+            assert.deepEqual(value.layers, [...row.layers, "user/folders", "home/persona", "home/AGENTS.md", "home/skills", "home/MEMORY.md", "home/state"]);
             sized(value, row, copy, ["home/persona", "home/AGENTS.md", "home/skills", "home/MEMORY.md", "home/state"], row.class + " full home");
             assert.equal(value.size.home[0].bytes, Buffer.byteLength("The text of .agents/skills/jarvis/persona.md, loaded for you:\n\n# Persona\nPERSONA-MARKER caf\u00e9"),
                 "the persona layer's size in bytes");
@@ -343,13 +374,13 @@ world("jg", root => {
             const bareAdded = stateLast(empty.instructions, bare, row.class + " empty home");
             assert.equal(bareAdded.startsWith(plain.instructions + "\n\n"), true, "an empty home keeps the shipped layers");
             assert.equal(bareAdded.slice(plain.instructions.length).split("\n").includes("- base/jarvis: Jarvis package"), true, "the package's skill");
-            assert.deepEqual(empty.layers, [...row.layers, "home/skills", "home/state"], "an empty home adds only the package's skill and its state folder");
+            assert.deepEqual(empty.layers, [...row.layers, "user/folders", "home/skills", "home/state"], "an empty home adds only the package's skill and its state folder");
             sized(empty, row, copy, ["home/skills", "home/state"], row.class + " empty home");
             // The voice rules file loads whole after AGENTS.md and before the
             // skill index, which lists it no more.
             const ruled = logic.compose(row.engine, row.class, row.language, marked);
             const ruledLayers = ["home/persona", "home/AGENTS.md", "home/voice-rules", "home/skills", "home/MEMORY.md", "home/state"];
-            assert.deepEqual(ruled.layers, [...row.layers, ...ruledLayers], row.class + ": the voice rules layer, in order");
+            assert.deepEqual(ruled.layers, [...row.layers, "user/folders", ...ruledLayers], row.class + ": the voice rules layer, in order");
             sized(ruled, row, copy, ruledLayers, row.class + " voice rules");
             const ruledLines = ruled.instructions.slice(plain.instructions.length).split("\n");
             assert.deepEqual(["HOME-MARKER persona", "RULES-MARKER", "- own/owner: Owner rules"].map(line => ruledLines.indexOf(line)).every((at, index, all) => at > -1 && (index === 0 || at > all[index - 1])),
@@ -419,8 +450,8 @@ world("jg", root => {
         ["skills-budget", 'if (Buffer.byteLength(index) > SKILLS_BUDGET) over.push("guidance=skills-over-budget");', ""],
         ["skills-complete", 'if (!listed.complete) throw new Error("jarvis: guidance=home-skills-too-large");', ""],
         ["skill-line", '(skill.line === "" ? "" : ": " + skill.line)', '""'],
-        ["read-again", "withHome: (folder, choices = null) => compose(engine, brainClass, language, folder, choices)", "withHome: () => compose(engine, brainClass, language)"],
-        ["replies-read-again", "withHome: (folder, choices = null) => compose(engine, brainClass, language, folder, choices)", "withHome: folder => compose(engine, brainClass, language, folder)"],
+        ["read-again", "withHome: (folder, choices = null) => compose(engine, brainClass, language, folder, choices, environment)", "withHome: () => compose(engine, brainClass, language)"],
+        ["replies-read-again", "withHome: (folder, choices = null) => compose(engine, brainClass, language, folder, choices, environment)", "withHome: folder => compose(engine, brainClass, language, folder)"],
         ["replies-layer", "    if (home !== null && replies !== null) {", "    if (false) {"],
         ["replies-without-home", "    if (home !== null && replies !== null) {", "    if (replies !== null) {"],
         ["state-root", "path.join(home, Home.guard(home).open)", "home"],

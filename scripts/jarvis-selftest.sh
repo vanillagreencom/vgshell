@@ -895,6 +895,8 @@ for name in sorted(os.listdir(audit)) if os.path.isdir(audit) else []:
         row = json.loads(line)
         if row["kind"] == "action":
             tools.append({key: row[key] for key in ("tool", "decision", "confirmed", "outcome")})
+            if row.get("proposer") == "matcher":
+                tools[-1]["proposer"] = "matcher"
             # The audit keeps each argument's key and redacts its value
             # (Redact.argumentsFor), and fleet.forward's purpose has one
             # value, remember (Tools.js), so the key alone marks a remember.
@@ -1015,6 +1017,11 @@ except Exception as error:
     print(f"case=malformed path={path} reason=json", file=sys.stderr)
     sys.exit(1)
 required = {"input", "confirm", "heard", "tool", "said"}
+if "outcome" in data:
+    required.add("outcome")
+    if data["outcome"] != "unknown" or data.get("tool") not in ("input.key", "input.scroll"):
+        print(f"case=malformed path={path} reason=outcome", file=sys.stderr)
+        sys.exit(1)
 if not required.issubset(data) or set(data) - (required | {"clonedVoice", "satellite"}):
     print(f"case=malformed path={path} reason=keys", file=sys.stderr)
     sys.exit(1)
@@ -1070,6 +1077,12 @@ if not record.get("passed"):
 if not has_words(record.get("heard"), case["heard"]):
     fields.append("heard")
 tools = [row for row in record.get("tools") or [] if row.get("outcome") == "completed"]
+# Input reports unknown after delivery because the application's effect is
+# unobservable. Match the reported outcome here. The receiver proves delivery.
+if case.get("outcome") == "unknown":
+    tools = [row for row in record.get("tools") or []
+             if row.get("proposer") == "matcher" and row.get("decision") == "allow"
+             and row.get("confirmed") == "none" and row.get("outcome") == "unknown"]
 if case["tool"] == "none":
     if tools:
         fields.append("tool")
@@ -1083,6 +1096,8 @@ if (record.get("audio") or {}).get("firstMs") is None:
 if case.get("clonedVoice") and (record.get("sidecar") or {}).get("reference") is not True:
     fields.append("clonedVoice")
 record["case"] = {"name": os.path.splitext(os.path.basename(case_file))[0], "source": source, "expect": {key: case[key] for key in ("heard", "tool", "said")}, "differs": fields}
+if "outcome" in case:
+    record["case"]["expect"]["outcome"] = case["outcome"]
 with open(record_file + ".next", "w") as out:
     json.dump(record, out, indent=2, ensure_ascii=False)
     out.write("\n")
