@@ -309,6 +309,14 @@ Item {
     // it follows the card's corners and its Square shape. The countdown
     // drives it, one second's length to the next over `holdStep`; at motion
     // scale 0 it does not run and the number counts alone.
+    // The room a held request's title leaves on each side for the seconds'
+    // number: its widest count and the gap between lines.
+    readonly property real cornerRoom: hold === null ? 0 : Math.ceil(countMetrics.advanceWidth) + look.layout.gap
+    TextMetrics {
+        id: countMetrics
+        font: timeLeft.font
+        text: box.holdWarning + " s"
+    }
     readonly property real runOutShare: Math.min(1, Math.max(0, holdLeft / holdWarning))
     // The plate's glass look (GlassSurface `look`), not this box's look.
     readonly property var plateGlass: plate.look
@@ -365,14 +373,19 @@ Item {
             width: box.width
             height: box.height
 
-            // The held request's last ten seconds: a small count in the
-            // card's top corner, inside its padding, so nothing moves.
+            // The held request's last ten seconds: a small count beside the
+            // title's first line.
             Label {
                 id: timeLeft
                 objectName: "timeLeft"
                 visible: box.hold !== null && box.open && box.holdLeft > 0 && box.holdLeft <= box.holdWarning
-                x: box.width - box.padding / 2 - width
-                y: (box.padding - height) / 2
+                // At the column's right edge, its capitals level with the
+                // title's first line, in the room the title keeps free on
+                // each side of a held request from the start (cornerRoom), so
+                // it stands whole inside the card at every text size and
+                // moves no line when it comes.
+                x: approvalText.x + approvalText.width - width
+                y: Math.round(approvalText.y + question.y + question.capCentre - capCentre)
                 role: "hint"
                 color: box.look.ink.path
                 text: box.holdLeft + " s"
@@ -555,8 +568,8 @@ Item {
                 id: questionFit
                 text: approvalText.nameShort ? "" : question.text
                 font: question.font
-                wide: box.maxWidth
-                narrow: approvalText.width
+                wide: box.maxWidth - 2 * box.cornerRoom
+                narrow: approvalText.width - 2 * box.cornerRoom
             }
             Fit {
                 id: moreFit
@@ -627,7 +640,7 @@ Item {
                 // answers side by side, at most the look's prompt width.
                 readonly property real natural: Math.min(box.maxWidth, Math.max(
                     2 * Math.max(cancel.implicitWidth, confirm.implicitWidth) + answerButtons.spacing,
-                    Math.min(question.implicitWidth, questionFit.atWide), approvalText.hasMore ? Math.min(questionMore.implicitWidth, moreFit.atWide) : 0,
+                    Math.min(question.implicitWidth, questionFit.atWide) + 2 * box.cornerRoom, approvalText.hasMore ? Math.min(questionMore.implicitWidth, moreFit.atWide) : 0,
                     pathShown ? fullPath.implicitWidth : 0, scope !== "" ? Math.min(scopeLine.implicitWidth, scopeFit.atWide) : 0,
                     note !== "" ? Math.min(noteLine.implicitWidth, noteFit.atWide) : 0,
                     payloadShown ? payload.implicitWidth + payloadArea.rightInset * 2 : 0,
@@ -651,7 +664,7 @@ Item {
                 Label {
                     id: question
                     x: (parent.width - width) / 2
-                    width: Math.min(parent.width, questionFit.atNarrow)
+                    width: Math.min(parent.width - 2 * box.cornerRoom, questionFit.atNarrow)
                     role: "bodyStrong"
                     color: box.look.ink.question
                     text: approvalText.prompt === null ? "" : approvalText.prompt.question.split("\n")[0]

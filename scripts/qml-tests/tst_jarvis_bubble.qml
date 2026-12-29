@@ -797,6 +797,49 @@ Item {
             mouseMove(root, 1, 1);
         }
 
+        // The seconds' number stands whole inside the card beside the
+        // title's first line, at the larger and largest text sizes, with a
+        // long German title, under both shapes, and overlaps no other line;
+        // the title keeps its room from the start, so the number moves no
+        // line when it comes.
+        function test_the_seconds_stand_inside_the_card_data() {
+            const rows = [];
+            for (const size of [20, 28])
+                for (const shape of ["rounded", "square"])
+                    rows.push({ tag: size + " " + shape, size: size, shape: shape });
+            return rows;
+        }
+        function test_the_seconds_stand_inside_the_card(data) {
+            compare(UnitTheme.override({ font: { size: data.size }, motion: { scale: 0 } }), "ok");
+            Theme.appearanceInput = JSON.stringify({ cardShape: data.shape });
+            try {
+                const name = "Datenschutzgrundverordnungskonformitaetspruefung der Quartalsberichte und Kundenvertraege";
+                const card = createTemporaryObject(heldCard, root, { holdLeft: 30, hold: { kind: "held", purpose: "release", id: "g1", gen: 0,
+                    digest: "d1", tool: "release", verb: "Confirm", destructive: false, grantable: false, always: false, label: "",
+                    details: "", pressNeeded: false, text: name + " an Dana senden?" } });
+                verify(card !== null);
+                verify(renderedFrame(card));
+                const lines = () => displayedTextItems(card).filter(item => item.visible && item.objectName !== "timeLeft" && displayedText(item) !== "")
+                    .map(item => item.mapToItem(card, 0, 0, item.width, item.height));
+                const before = JSON.stringify(lines());
+                card.holdLeft = 5;
+                verify(renderedFrame(card));
+                const number = findChild(card, "timeLeft");
+                verify(number.visible, "the number counts");
+                compare(JSON.stringify(lines()), before, "the number moves no line");
+                const at = number.mapToItem(card, 0, 0, number.width, number.height);
+                verify(at.x >= card.padding - 0.5 && at.x + at.width <= card.width - card.padding + 0.5
+                    && at.y >= card.padding - 0.5 && at.y + at.height <= card.height - card.padding + 0.5,
+                    "the number lies inside the card's content: " + JSON.stringify({ number: at, card: [card.width, card.height] }));
+                for (const other of lines())
+                    verify(at.x + at.width <= other.x + 0.5 || other.x + other.width <= at.x + 0.5
+                        || at.y + at.height <= other.y + 0.5 || other.y + other.height <= at.y + 0.5,
+                        "the number overlaps no line: " + JSON.stringify({ number: at, line: other }));
+            } finally {
+                Theme.appearanceInput = "";
+            }
+        }
+
         // The open and the close each move the overlay once, one way, the
         // close keeping it drawn while it moves, presenting nothing and
         // taking no pointer, and then hiding it. Both draw the orb whole on
