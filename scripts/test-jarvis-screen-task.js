@@ -173,11 +173,12 @@ async function main() {
 
     // The shell's answer to input.observe, as Dispatch.inputTarget gives it.
     const MAIL = { target: { kind: "application", id: "mail", window: "0xb2" }, cursor: { x: 0, y: 0 } };
-    function observe(kind, args, { focus, hides, locked }, done) {
+    function observe(kind, args, { focus, hides, locked, onRestore }, done) {
         if (kind === "compositor.hideFromCapture") {
             const refused = Protocol.lockedRefusal(kind, locked, args);
             if (refused !== "") { setImmediate(() => done({ kind: "answer", answer: refused, data: null })); return; }
             if (hides) fs.writeFileSync(PROPS, JSON.stringify(hidden().filter(address => address !== args[0]).concat(args[1] === "set" ? [args[0]] : [])));
+            if (args[1] === "unset") onRestore?.();
             setImmediate(() => done({ kind: "answer", answer: "ok", data: null }));
             return;
         }
@@ -531,16 +532,6 @@ async function main() {
                 });
             }
         }],
-        ["end-key", async folder => {
-            show([plain()]);
-            await within(folder, "end-key", { sends: true }, async w => {
-                const value = await w.run({ task: "Press End in this draft.", name: "Press End" });
-                assert.equal(value.outcome, "completed");
-                assert.deepEqual(value.labels, ["desktop", "screen"]);
-                assert.match(value.text, /"Pressed the End key\."$/);
-                assert.doesNotMatch(value.text, /final button|sent|send/i);
-            });
-        }],
         ["screen-trace", async folder => {
             show([plain()]);
             const file = path.join(root, "skydive-brain.jsonl");
@@ -650,21 +641,29 @@ async function main() {
             }
         }],
         ["late-done", async folder => {
-            show([plain()]);
-            await within(folder, "late-done", { sends: true }, async w => {
-                const { answered } = await w.propose();
-                w.yes();
-                await until(() => told("input").length === 2, "the client read the request");
-                w.runner.dispatch({ type: "stop" });
-                const value = await answered;
-                await clean(w, "late-done");
-                assert.equal(told("input").at(-1).line, null);
-                assert.equal(told("released").length, 1);
-                assert.equal(w.answers[0].screenTask.end, "stopped");
-                assert.equal(value.outcome, "unknown");
-                assert.doesNotMatch(value.results[0].item.content, /finished|Sent the answer/);
-                assert.deepEqual(w.judged, []);
-            });
+            for (const mode of ["late-done", "finished"]) {
+                const restoring = mode === "finished";
+                show(restoring ? [plain(), secret()] : [plain()]);
+                await within(folder, mode, { sends: true }, async w => {
+                    const stop = () => w.runner.dispatch({ type: "stop" });
+                    if (restoring) w.facts.onRestore = stop;
+                    const { answered } = await w.propose();
+                    w.yes();
+                    if (!restoring) {
+                        await until(() => told("input").length === 2, "the client read the request");
+                        stop();
+                    }
+                    const value = await answered;
+                    await clean(w, mode);
+                    if (!restoring) assert.equal(told("input").at(-1).line, null);
+                    assert.deepEqual(hidden(), []);
+                    assert.equal(told("released").length, 1);
+                    assert.equal(w.answers[0].screenTask.end, "stopped");
+                    assert.equal(value.outcome, "unknown");
+                    assert.doesNotMatch(value.results[0].item.content, /finished|Sent the answer/);
+                    assert.deepEqual(w.judged, []);
+                });
+            }
         }],
         // A client that does not leave is killed alone, so its helper still
         // releases what it holds.
@@ -1093,7 +1092,7 @@ async function main() {
 
     // [name, text, replacement, the case that must notice]
     const CONTROLS = [
-        ["report-after-stop", 'if (task.abort.signal.aborted) return { end: "stopped", text: "" };', "", "late-done"],
+        ["report-after-stop", 'if (task.abort.signal.aborted && value.refusal === undefined) value = { end: "stopped", text: "" };', "", "late-done"],
         ["restart-after-action", 'end === "blocked" && !seen.mayHaveActed && seen.created', 'end === "blocked" && seen.created', "possible-input"],
         ["missed-input", "seen.mayHaveActed ||= found.mayHaveActed;", "seen.mayHaveActed = found.mayHaveActed;", "possible-input"],
         ["wait-for-audio", "The user's request always comes as typed text.", "Wait for a spoken request.", "context"],

@@ -36,6 +36,9 @@ CASES = {
 REPEATS = {"slow", "popup", "correction"}
 ORIGINAL_SLOW = "Open Orders and approve order 42."
 SPEECH_QUOTES = str.maketrans({"’": "'", "“": '"', "”": '"'})
+# Audio.js feeds up to 60 ms ahead with 20 ms node latency. Allow one
+# 10 ms devices_speaker_sounds block and round up for the Stop IPC.
+STOP_FLUSH_MS = 100
 
 
 def plan(names):
@@ -65,7 +68,7 @@ def desktop(name, events):
         text = edits(effects, "note", NOTE)
         if text is None:
             return False
-        return {"stop-start": text == "", "stop-middle": 0 < len(text) <= len(NOTE),
+        return {"stop-start": text == "", "stop-middle": 0 < len(text) < len(NOTE),
                 "stop-end": text == NOTE}[name]
     if name == "mail":
         if not effects or effects[-1][0] != "sent" or not effects[-1][1]:
@@ -240,8 +243,9 @@ def result(folder, name, number, audit, brain):
     after_exit = [length for at, length in edits if helper_exit and at > helper_exit[-1]]
     reply_after = finished if finished is not None else start
     answer = [e["value"]["text"] for e in spoken if e["at"] >= reply_after]
-    audio = [[a - start, b - start] for a, b in sounds if a >= reply_after]
     stopped = name.startswith("stop-")
+    audio = [[a - start, b - start] for a, b in sounds
+             if a >= reply_after or (stopped and stop and b > stop + STOP_FLUSH_MS)]
     expected_end = "stopped" if stopped else "blocked" if name == "impossible" else "done"
     if name == "end" and not any(e["kind"] == "key" for e in events):
         expected_end = "blocked"
@@ -251,7 +255,8 @@ def result(folder, name, number, audit, brain):
                                   and {"stop-start": at_stop == 0, "stop-middle": 0 < at_stop < len(NOTE),
                                        "stop-end": at_stop == len(NOTE)}[name])
     clean = (len(client_exit) == len(helper_exit) and bool(client_exit or name == "stop-start")
-             and all(a <= b for a, b in zip(client_exit, helper_exit)))
+             and all(a <= b for a, b in zip(client_exit, helper_exit))
+             and not (stopped and after_exit))
     questions = len(cards) == 1 and cards[0]["decision"] != "decline"
     result_ok = not answer and not audio if stopped else bool(reports and answer and audio)
     effects_ok = desktop(name, events)

@@ -622,8 +622,6 @@ function create({ environment, read, captureHidden, directory, client, state, se
         watching.abort();
         await watcher;
         if (seen.created) task.shared = true;
-        // Stop can arrive while the client is draining its last report.
-        if (task.abort.signal.aborted) return { end: "stopped", text: "" };
         if (seen.report !== null) {
             const end = seen.report.state === "blocked" && seen.denied ? "denied" : seen.report.state;
             // A report alone cannot make a failed or interrupted client safe to repeat.
@@ -760,6 +758,8 @@ function create({ environment, read, captureHidden, directory, client, state, se
         task.phase("starting");
         task.settled = perform(task, authorize).finally(() => ended.signal.aborted ? undefined : veil.restore())
             .catch(() => ({ end: task.shared ? "crashed-late" : "crashed", cause: "internal", text: "" })).then(value => {
+            // Stop can still arrive while the client drains or private windows return.
+            if (task.abort.signal.aborted && value.refusal === undefined) value = { end: "stopped", text: "" };
             running = null;
             publish(null);
             if (task.shared) observe({ gen: action.gen, op: action.brain }, ["screen"]);

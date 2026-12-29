@@ -1,5 +1,7 @@
 # Sourced by jarvis-selftest.sh only in the Skydive mode. One nested world,
 # a fresh test application per turn and a single shared speaker monitor.
+# Choose a non-Codex brain. Skydive sets CODEX_HOME to its own sign-in
+# directory, overriding the directory that identifies a Codex brain.
 # shellcheck shell=bash
 
 skydive_prepare() {
