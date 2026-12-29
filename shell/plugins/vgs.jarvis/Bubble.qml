@@ -454,8 +454,10 @@ Item {
     // held request and a fault come and go at once.
     property var cardHeld: View.overlayCard({ state: null })
     readonly property var card: shapeOf(cardLive) === shapeOf(cardHeld) ? cardLive : cardHeld
+    // A hidden orb's card follows at once too: no words of Jarvis's stay
+    // on it while it hides.
     readonly property bool cardUrgent: cardLive.kind === "hold" || cardLive.kind === "fault"
-        || cardHeld.kind === "hold" || cardHeld.kind === "fault"
+        || cardHeld.kind === "hold" || cardHeld.kind === "fault" || hidden
     readonly property string cardShape: shapeOf(cardLive)
     onCardShapeChanged: {
         if (cardShape === shapeOf(cardHeld)) {
@@ -898,8 +900,9 @@ Item {
                 unavailableReason: root.approvalUnavailable ? root.unavailableReason : ""
                 // The muted words reach the box only once its settled card
                 // shows them, so none are revealed while the card waits out
-                // `lines.settle` unseen.
-                answerText: root.card.body.kind === "answer" ? root.card.body.text : ""
+                // `lines.settle` unseen, and leave the moment they may no
+                // longer show, as when the orb hides.
+                answerText: root.card.body.kind === "answer" ? root.answerShown : ""
                 stopKey: root.spelledKeys.stop || ""
                 visible: root.cardShown
                 x: Math.round(overlay.centre - width / 2)
