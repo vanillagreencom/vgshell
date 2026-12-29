@@ -430,7 +430,12 @@ Item {
     // Yes, a No or the timeout ends it; Jarvis's next words show again.
     readonly property string captionKey: caption === null ? "" : caption.gen + "\n" + caption.role + "\n" + caption.text
     property string captionSpent: ""
-    onCaptionKeyChanged: if (liveHold !== null) captionSpent = captionKey
+    // A new caption also ends a gone answer's hold on its words, so a later
+    // answer with the same words, as a second "Done.", shows.
+    onCaptionKeyChanged: {
+        if (liveHold !== null) captionSpent = captionKey;
+        answerGone = "";
+    }
     onLiveHoldChanged: if (liveHold !== null) captionSpent = captionKey
     // The words stay the look's `lines.linger` after the answer ends.
     readonly property bool answerOver: textCard.answerText !== "" && state !== null && View.turnSettled(state) && textCard.wordsSettled
