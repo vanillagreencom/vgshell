@@ -508,6 +508,11 @@ Item {
     // thinking, and each would close and open the card or swap its words. A
     // held request and a fault come and go at once.
     property var cardHeld: View.overlayCard({ state: null })
+    // A shape can stay while its text grows. Keep the last words it drew
+    // for the settle before the next shape, including the final caption.
+    onCardLiveChanged: {
+        if (View.cardShape(cardLive) === View.cardShape(cardHeld)) cardHeld = cardLive;
+    }
     // A hidden orb shows the live card, whatever the handler below has
     // settled, so its card never outlasts the hide.
     readonly property var card: hidden || View.cardShape(cardLive) === View.cardShape(cardHeld) ? cardLive : cardHeld

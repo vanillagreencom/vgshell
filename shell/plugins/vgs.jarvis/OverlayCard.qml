@@ -334,7 +334,6 @@ Item {
         text: heardLine.whole
         font: heardLine.font
         wide: box.maxWidth
-        narrow: box.contentWidth
         maxRows: box.look.words.lines
     }
     Fit {
@@ -514,7 +513,9 @@ Item {
                 objectName: "heardLine"
                 x: box.width / 2 - width / 2
                 y: (box.atTop ? box.bodyTop : box.bodyTop + box.bodyHeight - height) + box.inkShift
-                width: Math.min(box.contentWidth, heardFit.atNarrow)
+                // The card may keep an earlier, wider caption's room.
+                // Break the current words once at the card's full measure.
+                width: Math.min(box.contentWidth, heardFit.atWide)
                 role: "body"
                 color: box.look.ink.text
                 // His words whole; the label draws their last lines (heardTail).

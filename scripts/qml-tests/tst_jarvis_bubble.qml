@@ -290,6 +290,46 @@ Item {
             tryVerify(() => findChild(bubble, "textCard").visible, 2000, "a held request stays answerable over the console");
         }
 
+        function test_the_same_words_keep_their_lines_data() {
+            return [{ tag: "forms", first: "Explain in five long sentences how a rainbow forms" },
+                { tag: "after", first: "Explain in five long sentences how a rainbow forms after" }];
+        }
+
+        function test_the_same_words_keep_their_lines(data) {
+            compare(UnitTheme.override({ motion: { scale: 1 } }), "ok");
+            QsWindow.window = presentedHost;
+            const line = findChild(bubble, "heardLine");
+            const text = "Explain in five long sentences how a rainbow forms after rain.";
+            const caption = (words, stage) => {
+                service.values = { transcript: { role: "user", gen: 0, text: words, stage: stage } };
+            };
+            listeningConversation();
+            caption(data.first, "partial");
+            tryVerify(() => line.visible && line.text === data.first, 2000);
+            verify(renderedFrame(bubble));
+            caption(text, "partial");
+            verify(renderedFrame(bubble));
+            compare(line.lineCount, 2);
+            const width = line.width;
+            const check = () => {
+                verify(renderedFrame(bubble));
+                if (!line.visible) return;
+                compare(line.text, text);
+                compare(line.width, width);
+                compare(line.lastLineText().trim(), "how a rainbow forms after rain.");
+            };
+            check();
+            caption(text, "final");
+            check();
+            service.sessionState = conversation({ turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 } });
+            const until = Date.now() + bubble.look.lines.settle + 100;
+            while (Date.now() < until) check();
+            service.sessionState = conversation(flowRows().find(row => row.tag === "the answer spoken").state);
+            check();
+            while (line.visible && Date.now() < until + 2000) check();
+            verify(!line.visible);
+        }
+
         // His words past the box's three lines show their last lines, the
         // cut at the start: while he speaks he checks his newest words.
         function test_his_long_words_show_their_last_lines() {
