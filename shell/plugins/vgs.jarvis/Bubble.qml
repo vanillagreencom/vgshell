@@ -570,10 +570,17 @@ Item {
         // The card's whole width, so its width's move at a change of state
         // never resizes the window; a screen task's line, which may run
         // wider, for that task.
+        // Its near edge follows the drawn orb (overlay.drawnGap), so the box
+        // spans every place that edge takes between the small and the
+        // normal orb, and the orb's one motion never resizes the window.
         if (cardShown) {
             const reach = Math.max(textCard.height, cardReach);
             const wide = Math.max(overlay.promptWidth + 2 * overlay.card.paddingX, textCard.width);
-            boxes.push(Qt.rect(Math.round(overlay.centre - wide / 2), atTop ? textCard.y : textCard.y + textCard.height - reach, wide, reach));
+            const near = Math.max(drawnRadius(look.orb.smallSize), overlay.capsuleRoom) + look.plate.gap;
+            const far = Math.max(orbRadius, overlay.capsuleRoom) + look.plate.gap;
+            const top = atTop ? overlay.orbCentre + near : Math.min(textCard.y + textCard.height - reach, overlay.orbCentre - far - reach);
+            const bottom = atTop ? overlay.orbCentre + far + reach : overlay.orbCentre - near;
+            boxes.push(Qt.rect(Math.round(overlay.centre - wide / 2), top, wide, bottom - top));
         }
         if (pillShown || capsuleAllowed && cardShown)
             boxes.push(Qt.rect(iconPill.x, overlay.orbCentre - iconPill.fullHeight / 2, iconPill.width, iconPill.fullHeight));
@@ -685,18 +692,22 @@ Item {
         // The orb draws nothing in the outer `orbInset` of its canvas, a
         // whole number of pixels, so the plates stand that far inside it.
         readonly property real orbInset: Math.round((1 - root.look.orb.reach) * orb.width / 2)
-        // The card's edge nearest the orb stands a gap past the normal
+        // The card's edge nearest the orb stands the plates' gap past the
         // orb's drawn radius or half the capsule with both its buttons,
         // whichever is more, so More's hover never reaches the card.
-        // While Skydive works or the console covers the orb's place, the
-        // orb stays small and shows no capsule, so the card or the line
-        // stands the same gap past the small orb that is drawn.
-        readonly property real cardGap: (root.skydiving || root.covered ? root.drawnRadius(root.look.orb.smallSize)
-            : Math.max(root.orbRadius, iconPill.fullHeight / 2)) + root.look.plate.gap
-        readonly property real cardEdge: root.atTop ? orbCentre + cardGap
-            : root.overMessageBox ? Math.min(orbCentre - cardGap,
+        // While Skydive works or the console covers the orb's place no
+        // capsule shows, so the card or the line stands the gap past the
+        // drawn orb alone. `cardGap` is that gap for the orb's size at
+        // rest, which the console's strip reads; `drawnGap` the same for
+        // the orb as it draws now, so the card's edge follows the orb's
+        // one motion as it shrinks or grows and never covers it.
+        readonly property real capsuleRoom: root.skydiving || root.covered ? 0 : iconPill.fullHeight / 2
+        readonly property real cardGap: Math.max(root.drawnRadius(root.orbSize), capsuleRoom) + root.look.plate.gap
+        readonly property real drawnGap: Math.max(root.drawnRadius(orb.width), capsuleRoom) + root.look.plate.gap
+        readonly property real cardEdge: root.atTop ? orbCentre + drawnGap
+            : root.overMessageBox ? Math.min(orbCentre - drawnGap,
                 root.consoleBox.y + root.consoleBox.height - root.consoleStrip - root.service.consoleFooter - root.look.plate.gap - y)
-            : orbCentre - cardGap
+            : orbCentre - drawnGap
         // The card's text column: the look's prompt width, held inside the
         // layer, so a narrow screen reflows it.
         readonly property real promptWidth: Math.min(root.look.layout.prompt, Math.max(0, width - 2 * card.paddingX))
