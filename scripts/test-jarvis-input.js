@@ -116,6 +116,7 @@ async function main() {
                 await record.observe(call);
                 const answer = await h.run(call, record);
                 assert.equal(answer.outcome, "unknown");
+                assert.equal(answer.line, "input-sent");
                 assert.deepEqual(h.requests, Array(3).fill(["input.observe", ["cursor"]]));
                 assert.deepEqual(h.writes().at(-1), ["wlrctl", ["pointer", "scroll", direction === "up" ? "-1" : "1", "0"]]);
             } finally { h.owner.close(); }
@@ -275,6 +276,7 @@ async function main() {
         await deliveredRecord.observe(text);
         const deliveredResult = await delivered.run(text, deliveredRecord);
         assert.equal(deliveredResult.outcome, "unknown");
+        assert.equal(deliveredResult.line, "input-sent");
         assert.match(deliveredResult.content, /Readback unavailable/);
         delivered.owner.close();
     }
@@ -286,6 +288,7 @@ async function main() {
         await record.observe(text);
         const answer = await h.run(text, record);
         assert.equal(answer.outcome, "unknown");
+        assert.equal(answer.line, undefined);
         assert.match(answer.content, /Delivery may be partial/);
         h.owner.close();
     }

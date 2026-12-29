@@ -1769,7 +1769,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             + JSON.stringify(call.arguments) + " with no model call, which ended " + outcome + ": " + item.content,
         [Policy.item(text, ["speech"]), item]);
     }
-    function fastDone(c, turn, outcome, item) {
+    function fastDone(c, turn, outcome, item, line) {
         const call = turn.routing;
         turn.routing = null;
         c.results.push(fastAccount(turn.fast.e.text, call, outcome, item));
@@ -1779,7 +1779,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             brain.send(turn.fast.e, turn.done);
             return;
         }
-        fixedLine(c, turn, FAST_LINES[outcome]);
+        fixedLine(c, turn, outcome === "unknown" && line === "input-sent" ? "Okay." : FAST_LINES[outcome]);
     }
     // A brain's call whose result Jarvis states in fixed words as it
     // arrives, whatever the brain then says; any other result is the
@@ -2150,7 +2150,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             const { id, item, image } = value.results[0];
             const turn = c.turn;
             if (turn !== null && turn.op === value.op && turn.phase === "fast" && turn.routing?.id === id) {
-                fastDone(c, turn, value.outcome, item);
+                fastDone(c, turn, value.outcome, item, value.results[0].line);
                 return;
             }
             if (turn !== null && turn.op === value.op && turn.phase === "routing" && turn.routing?.id === id) {

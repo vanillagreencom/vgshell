@@ -908,11 +908,13 @@ holds "comparison differs when a tool call exists where none is expected" compar
 holds "comparison differs when the spoken reply lacks a word" compare_said
 holds "comparison accepts alternatives and reports turn plus missing audio" compare_turn_audio
 compare_direct_input() {
-  local words='I asked for it, but I could not confirm it.'
+  local words='Okay.'
   local expected='{"tool":"input.scroll","decision":"allow","confirmed":"none","outcome":"unknown","proposer":"matcher"}'
   cp -- "$repo/scripts/jarvis-selftest-cases/scroll-down.json" "$compare_case" || return 1
   write_compare_record "scroll down" "[$expected]" "$words" 300 true
   [[ "$(call selftest_compare "$compare_case" "$compare_record")" == match ]] || return 1
+  write_compare_record "scroll down" "[$expected]" "I asked for it, but I could not confirm it." 300 true
+  [[ "$(call selftest_compare "$compare_case" "$compare_record")" == 'differs fields=said '* ]] || return 1
   local row
   for row in "${expected/unknown/failed}" "${expected/unknown/completed}" "${expected/scroll/key}" \
              "${expected/matcher/model}" "${expected/allow/confirm}" "${expected/none/physical}"; do

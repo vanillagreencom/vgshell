@@ -161,7 +161,9 @@ function create({ request, environment, commands, timeoutMs = 2000 }) {
             const after = await ask("input.observe", point(call));
             detail = "Read back target: " + after.target.id + ".";
         } catch (error) { detail = "Readback unavailable: " + error.message + "."; }
-        return { outcome: "unknown", content: "Input was sent. The application effect is not observable. " + detail };
+        // The transport finished. Its success says nothing about what the
+        // application did with the event. Partial delivery has no line.
+        return { outcome: "unknown", line: "input-sent", content: "Input was sent. The application effect is not observable. " + detail };
     }
     const record = { commands: [], timeoutMs: 20000, cancellable: false, observe,
         start(call, done, authorize) {

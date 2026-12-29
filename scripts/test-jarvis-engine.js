@@ -2260,6 +2260,29 @@ async function cases(kit, server, only = null, mutation = false) {
         assert.deepEqual(w.executions, ["input.scroll"], "typed text and model output start no input");
     });
 
+    // A completed transport and a partial delivery both leave the
+    // application effect unknown. Only the first gets a short answer.
+    await run("fast-path-input-line", async w => {
+        const observation = { target: { kind: "application", id: "fixture.browser", window: "0x1f" } };
+        let line;
+        w.router.register("input", { commands: ["wlrctl"], timeoutMs: 30000, cancellable: false,
+            observe: () => observation,
+            start(call, done, authorize) {
+                assert.equal(authorize(observation).kind, "allow");
+                done({ outcome: "unknown", content: "Fixture result.", line });
+            } });
+        for (const [marker, answer] of [["input-sent", "Okay."], [undefined, "I asked for it, but I could not confirm it."]]) {
+            line = marker;
+            const first = await say(w, utterance("Scroll down."));
+            await settled(() => w.s().playback.kind === "playing",
+                () => server.requests.length > first || w.s().approval.kind === "held", "the matcher speaks");
+            await playOut(w);
+            assert.equal(server.requests.length, first);
+            assert.equal(control.spoken.at(-1), answer);
+            assert.equal(w.rows().filter(row => row.kind === "action" && row.tool === "input.scroll").at(-1).outcome, "unknown");
+        }
+    });
+
     // An application name is not a desktop id. Only a single exact match
     // from a complete list can supply the id of an installed action.
     if (only === null || only === "fast-path-installed") {
@@ -4735,6 +4758,7 @@ async function groupPlants(root, server) {
         ["fleet-line-early", "            if (!fromCall && key === HANDOFF_KEY) return;\n", "", "fleet-request-before-and-after"],
         ["fast-match", "? null : Tools.match(e.text);", "? null : null;", "fast-path"],
         ["fast-account", "c.results.push(fastAccount(turn.fast.e.text, call, outcome, item));", "", "fast-path"],
+        ["input-uncertain", 'line === "input-sent"', "true", "fast-path-input-line"],
         ["fast-fallthrough", "if (!Object.hasOwn(FAST_LINES, outcome)) {", "if (false) {", "fast-path-refused"],
         ["fast-late-account", "if (late.fast !== undefined) c.results.push(", "if (false) c.results.push(", "fast-path-interrupted"],
         ["fast-proposer", ', proposer: "matcher" };', " };", "fast-path"],
