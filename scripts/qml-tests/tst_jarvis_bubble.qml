@@ -787,9 +787,11 @@ Item {
         }
 
         function test_lent_fault_plate_follows_the_requested_output() {
+            // A fault with a step for him: one that asking again repairs is
+            // the orb's red look alone and draws no plate (14:37, point 2).
             service.sessionState = conversation({
                 visibility: { kind: "hidden" },
-                fault: { kind: "error", reason: "jarvis-test=unknown", category: "other" }
+                fault: { kind: "error", reason: "device-lost target=null from=default microphones=0[]", category: "other" }
             });
             const plate = findChild(bubble, "textCard");
             verify(plate !== null);
