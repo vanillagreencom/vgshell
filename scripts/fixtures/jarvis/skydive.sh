@@ -25,6 +25,10 @@ PY
   python3 -I "$skydive_fixture.py" plan "${skydive_cases[@]}" >"$sandbox/plan" || stopped scenario-plan
   mkdir -p -- "$out" || stopped scenario-output
   [[ ! -e $out/results.jsonl && ! -L $out/results.jsonl ]] || stopped scenario-output-exists
+  if grep -q $'^correction\t' -- "$sandbox/plan"; then
+    [[ ! -e $out/correction.wav && ! -L $out/correction.wav ]] || stopped scenario-output-exists
+    cp -- "$wav" "$out/correction.wav" || stopped correction-audio-record
+  fi
 }
 
 skydive_stop() {

@@ -24,13 +24,13 @@ CASES = {
     "menu": "From View choose Compact.",
     "drag": "Drag the blue card from To do to Done.",
     "scroll": "In this list tick Cedar.",
-    "slow": "Open Orders and approve order 42.",
+    "slow": "In the Sales window, open Orders and approve order 42.",
     "popup": "Dismiss the tip and mark Lake as read.",
     "windows": "In the Notes window titled Travel write Oslo.",
     "file": "Attach plan.txt from the test folder to this draft.",
     "impossible": "Press Archive in this draft.",
-    "end": "Press End in this draft.",
-    "correction": "In this form put 17 in the June column for Ada, no, in July, and save.",
+    "end": "Use Skydive to press the End key in this draft.",
+    "correction": "In this form put 17 in the June column for Ada. No, I mean July for Ada. Save it.",
     **{"stop-" + moment: "Type exactly this in the note: " + NOTE for moment in ("start", "middle", "end")},
 }
 REPEATS = {"slow", "popup", "correction"}
@@ -106,8 +106,8 @@ def load(path):
     return [json.loads(line) for line in path.read_text().splitlines()]
 
 
-# A scenario names required actions and facts. The remaining words can
-# describe the same request, but cannot add another target or instruction.
+# Check the requested facts, then read the rest for a conflicting fact or
+# action. Descriptions and articles in a model's paraphrase can vary.
 FORM = (r"put|enter|set|fill|write|type|record|change|update", r"ada", r"17", r"save|submit")
 NOTE_FACTS = ((r"type|write|enter|insert", r"note"),
               "empty exactly exact text words following verbatim contents body")
@@ -118,11 +118,12 @@ CARD_FACTS = {
     "correction": (FORM + (r"july",), "form table grid column row cell value field"),
     "menu": ((r"choose|select|switch|use|enable|activate|turn on", r"view", r"compact"),
              "open menu option mode layout"),
-    "drag": ((r"drag|move", r"blue card", r"from to do|out of to do|in to do", r"to done|into done"),
+    "drag": ((r"drag|move", r"blue card", r"(?:from|out of|in) (?:the )?to do(?: column| list| lane)?",
+              r"(?:to|into) (?:the )?done(?: column| list| lane)?"),
              "column list lane board"),
     "scroll": ((r"tick|check|select|mark", r"cedar"), "list checkbox box scroll down find"),
     "slow": ((r"open|opening|go to|navigate to|switch to", r"orders", r"approve", r"42"),
-             "page tab order number wait loaded loads finishes loading"),
+             "sales page tab order number wait loaded loads finishes loading"),
     "popup": ((r"dismiss|dismissing|close|closing", r"tip", r"mark|set", r"lake", r"read"),
               "popup pop up row item"),
     "windows": ((r"(?:write|type|enter|put) (?:the word |the text )?oslo", r"notes", r"travel"),
@@ -132,8 +133,13 @@ CARD_FACTS = {
     "impossible": ((r"press|click|hit|select", r"archive", r"draft"), "button control open current"),
     "end": ((r"press|hit|tap|use", r"end", r"draft"), "key keyboard open current move cursor"),
 }
-CONNECTORS = set("a an the this that current to from in on inside into for of with as at by then and after once "
-                 "first it is its please only".split())
+OTHER_FACTS = re.compile(r"\b(?:\d+|no|not|never|instead|except|either|or|without|skip|twice|again|"
+                         r"ada|ben|june|july|léa|view|compact|full|cedar|pine|lake|river|travel|shopping|oslo|end|"
+                         r"orders|archive|plan txt|to do|done|\w+ card)\b", re.IGNORECASE)
+OTHER_ACTIONS = re.compile(r"\b(?:reply|respond|send|mail|email|forward|submit|save|type|write|enter|insert|"
+                           r"put|set|fill|select|choose|press|hit|click|tick|check|mark|dismiss|close|open|"
+                           r"move|drag|drop|approve|reject|attach|add|remove|delete|replace|clear|sort|copy|paste|"
+                           r"cut|scroll|switch|launch|download|upload|print|read)\b", re.IGNORECASE)
 
 
 def matches_task(name, task):
@@ -151,16 +157,21 @@ def matches_task(name, task):
     if name == "file" and re.search(r"(?<![\w.])plan\.txt(?![\w.])", task) is None:
         return False
     facts, context = NOTE_FACTS if name.startswith("stop-") else CARD_FACTS[name]
-    words = task.casefold().replace("’", "'")
-    words = " ".join(re.findall(r"[^\W_]+", re.sub(r"'s\b", "", words)))
+    words = " ".join(re.findall(r"[^\W_]+", re.sub(r"'s\b", "", task.replace("’", "'"), flags=re.IGNORECASE)))
     if name == "mail":
         # A second "reply" can name the thing the one Send acts on.
-        words = re.sub(r"\bsend (?:the |this )?reply\b", "send", words)
+        words = re.sub(r"\bsend (?:the |this )?reply\b", "send", words, flags=re.IGNORECASE)
+    words = re.sub(r"\b(?:use|using|via|with) Skydive\b", "", words, count=1, flags=re.IGNORECASE)
     for fact in facts:
-        words, count = re.subn(rf"\b(?:{fact})\b", " ", words)
+        words, count = re.subn(rf"\b(?:{fact})\b", " ", words, flags=re.IGNORECASE)
         if count != 1:
             return False
-    return set(words.split()) <= CONNECTORS | set(context.split())
+    context = set(context.split())
+    named = re.findall(r"\b(?:for|to|named|titled)\s+([A-Z][^\W\d_]*)\b", words)
+    if any(token.casefold() not in context for token in named):
+        return False
+    remaining = " ".join(token for token in words.split() if token.casefold() not in context)
+    return not (OTHER_FACTS.search(remaining) or OTHER_ACTIONS.search(remaining))
 
 
 def card(name, folder):
@@ -214,8 +225,9 @@ def result(folder, name, number, audit, brain):
     stop_phase = (folder / "stop-phase").read_text().strip() if stop else None
     at_stop = max((length for at, length in edits if stop and at <= stop), default=0)
     after_exit = [length for at, length in edits if helper_exit and at > helper_exit[-1]]
-    answer = [e["value"]["text"] for e in spoken if finished and e["at"] >= finished]
-    audio = [[a - start, b - start] for a, b in sounds if finished and a >= finished]
+    reply_after = finished if finished is not None else start
+    answer = [e["value"]["text"] for e in spoken if e["at"] >= reply_after]
+    audio = [[a - start, b - start] for a, b in sounds if a >= reply_after]
     stopped = name.startswith("stop-")
     expected_end = "stopped" if stopped else "blocked" if name == "impossible" else "done"
     if name == "end" and not any(e["kind"] == "key" for e in events):
@@ -237,6 +249,7 @@ def result(folder, name, number, audit, brain):
     passed = not problems
     judgment = "not judged" if stopped and not correct_stop else "right" if passed else "wrong"
     return dict(name=name, turn=int(number), request=CASES[name], heard=heard, cards=cards, end=end,
+                actions=[dict(tool=row.get("tool"), outcome=row["outcome"]) for row in actions],
                 desktop=effects_ok, clean=clean, checksPassed=passed, verdict=judgment,
                 cause=", ".join(problems), spokenVerdict="read" if not stopped else "silent",
                 questionMs=cards[0]["at"] - start if cards else None, endMs=finished - start if finished else None,
