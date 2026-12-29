@@ -843,6 +843,33 @@ Item {
             }
         }
 
+        // The question's words as Jarvis said them never become a box of
+        // their own: not while the card stands, nor after a Yes, a No or the
+        // timeout ends it; Jarvis's next words show as before.
+        function test_the_question_shows_once_data() {
+            return [
+                { tag: "confirmed", after: { turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 },
+                    action: { kind: "running", gen: 0, op: 7, tool: "files.delete", brain: 4, limit: { kind: "expired" }, cancellation: { kind: "available" } } } },
+                { tag: "denied", after: { turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 } } },
+                { tag: "timed out", after: {} }
+            ];
+        }
+        function test_the_question_shows_once(data) {
+            QsWindow.window = presentedHost;
+            const muted = { voiceMute: { kind: "on" } };
+            const question = "Delete old-notes.txt? /home/sam/Documents/old-notes.txt";
+            service.values = { transcript: { role: "assistant", gen: 0, text: question } };
+            service.sessionState = held("Delete old-notes.txt?\n/home/sam/Documents/old-notes.txt", muted);
+            tryVerify(() => bubble.card.kind === "hold", 2000, "the card asks the question");
+            compare(bubble.answerText, "", "no box repeats it while the card stands");
+            service.sessionState = conversation(Object.assign({}, muted, data.after));
+            wait(bubble.look.lines.settle + 100);
+            compare(bubble.answerText, "", data.tag + ": the question's words make no box");
+            compare(bubble.card.kind, "none", data.tag + ": no box stands");
+            service.values = { transcript: { role: "assistant", gen: 0, text: "Deleted it." } };
+            tryVerify(() => bubble.card.body.kind === "answer" && bubble.card.body.text === "Deleted it.", 2000, "Jarvis's next words show");
+        }
+
         // The open and the close each move the overlay once, one way, the
         // close keeping it drawn while it moves, presenting nothing and
         // taking no pointer, and then hiding it. Both draw the orb whole on

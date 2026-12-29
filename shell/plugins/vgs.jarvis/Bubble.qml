@@ -421,7 +421,15 @@ Item {
     // user's or Jarvis's. The status keeps an ended conversation's caption
     // until the next one.
     readonly property string answerText: state === null || hidden || !voiceMuted || hold !== null ? ""
-        : caption !== null && caption.role === "assistant" && caption.gen === state.gen ? caption.text : ""
+        : caption !== null && caption.role === "assistant" && caption.gen === state.gen && captionKey !== captionSpent ? caption.text : ""
+    // The caption that stood while a request held: the question's words,
+    // as Jarvis said them. The card shows the question, so those words
+    // never become a box of their own, while it stands or after it, when a
+    // Yes, a No or the timeout ends it; Jarvis's next words show again.
+    readonly property string captionKey: caption === null ? "" : caption.gen + "\n" + caption.role + "\n" + caption.text
+    property string captionSpent: ""
+    onCaptionKeyChanged: if (liveHold !== null) captionSpent = captionKey
+    onLiveHoldChanged: if (liveHold !== null) captionSpent = captionKey
     // The words stay the look's `lines.linger` after the answer ends.
     readonly property bool answerOver: textCard.answerText !== "" && state !== null && View.turnSettled(state) && textCard.wordsSettled
     onAnswerOverChanged: if (answerOver) answerHold.restart(); else answerHold.stop()
