@@ -121,15 +121,24 @@ world("jg", root => {
     fs.mkdirSync(config);
     const file = path.join(config, "user-dirs.dirs");
     const home = path.join(root, "account");
+    const env = { HOME: home, XDG_CONFIG_HOME: config };
+    fs.mkdirSync(path.join(home, "Documents"), { recursive: true });
+    fs.mkdirSync(path.join(home, "Downloads"));
+    fs.writeFileSync(path.join(home, "Pictures"), "a file");
+    for (const [engine, brain] of brainConsumers) {
+        const value = Guidance.compose(engine, brain, "en", null, null, env);
+        const facts = JSON.parse(value.instructions.split("\n").at(-1));
+        assert.deepEqual(facts, { HOME: home, XDG_DOCUMENTS_DIR: home + "/Documents", XDG_DOWNLOAD_DIR: home + "/Downloads" });
+    }
     const folders = logic => {
-        const env = { HOME: home, XDG_CONFIG_HOME: config };
         for (const [engine, brain] of brainConsumers) {
             const value = logic.compose(engine, brain, "en", null, null, env);
             assert.equal(value.layers.at(-1), "user/folders");
             const facts = JSON.parse(value.instructions.split("\n").at(-1));
             assert.deepEqual(facts, { HOME: home, XDG_DOCUMENTS_DIR: home + "/My Documents", XDG_DOWNLOAD_DIR: "/data/downloads" });
             assert.ok(value.instructions.includes("files.mkdir"));
-            assert.ok(value.instructions.includes("If the offered file tools cannot do a host file action, say so immediately. Do not try the shell as a substitute"));
+            assert.ok(value.instructions.includes("Decide if the action is available before looking up any path."));
+            assert.ok(value.instructions.includes("Do not try the shell as a substitute"));
         }
         const voice = logic.compose("duplex", "duplex", "en", null, null, env);
         assert.equal(voice.layers.includes("user/folders"), false);
@@ -140,7 +149,7 @@ world("jg", root => {
     controls++;
     fs.writeFileSync(file, "x".repeat(8193));
     const fallback = Guidance.compose("chained", "text", "en", null, null, { HOME: home, XDG_CONFIG_HOME: config });
-    assert.deepEqual(JSON.parse(fallback.instructions.split("\n").at(-1)), { HOME: home });
+    assert.deepEqual(JSON.parse(fallback.instructions.split("\n").at(-1)), { HOME: home, XDG_DOCUMENTS_DIR: home + "/Documents", XDG_DOWNLOAD_DIR: home + "/Downloads" });
 });
 world("jg", root => {
     for (const [name, layer, needle, replacement] of [

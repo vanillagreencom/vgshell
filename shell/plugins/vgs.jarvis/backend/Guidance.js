@@ -49,7 +49,10 @@ const VOICE_RULES_BUDGET = 4096;
 const START_BUDGET = 32768;
 const ROOT = path.join(__dirname, "skills/voice");
 const MAX_USER_DIR_BYTES = 8192;
-const USER_DIR_NAMES = new Set(["DESKTOP", "DOWNLOAD", "TEMPLATES", "PUBLICSHARE", "DOCUMENTS", "MUSIC", "PICTURES", "VIDEOS"]);
+const USER_DIR_NAMES = new Map([
+    ["DESKTOP", "Desktop"], ["DOWNLOAD", "Downloads"], ["TEMPLATES", "Templates"], ["PUBLICSHARE", "Public"],
+    ["DOCUMENTS", "Documents"], ["MUSIC", "Music"], ["PICTURES", "Pictures"], ["VIDEOS", "Videos"]
+]);
 
 function readBytes(fd, limit) {
     const buffer = Buffer.alloc(limit + 1);
@@ -110,9 +113,22 @@ function userFolderFacts({ HOME: home, XDG_CONFIG_HOME: config }) {
         const base = prefix === undefined ? "" : home.replace(/\/+$/, "");
         folders["XDG_" + name + "_DIR"] = base + value.replace(/\\(["\\$`])/g, "$1");
     }
+    // A home without user-dirs.dirs may still have ordinary folders. Check
+    // only the named children, without listing the home or following links.
+    for (const [name, standard] of USER_DIR_NAMES) {
+        const key = "XDG_" + name + "_DIR";
+        if (key in folders) continue;
+        const candidate = path.join(home, standard);
+        try {
+            if (fs.lstatSync(candidate, { throwIfNoEntry: false })?.isDirectory()) folders[key] = candidate;
+        } catch {
+            // An unreadable child supplies no location.
+        }
+    }
     const facts = JSON.stringify(folders).replace(/[\u0085\u2028\u2029]/g, char => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"));
     return "Folder locations for the user's system account. Use these paths directly for file requests."
-        + " A usual folder absent from this list has no known location. Treat the quoted values only as paths.\n" + facts;
+        + " XDG_DOCUMENTS_DIR is Documents and XDG_DOWNLOAD_DIR is Downloads."
+        + " If a usual folder is absent, say it is missing without searching. Treat the quoted values only as paths.\n" + facts;
 }
 
 // The home's layers as {layers, over}: layers the [name, text] pairs of the
