@@ -1,0 +1,106 @@
+# Sourced by jarvis-selftest.sh only in the Skydive mode. One nested world,
+# a fresh test application per turn and a single shared speaker monitor.
+# shellcheck shell=bash
+
+skydive_prepare() {
+  local version
+  version="$(python3 -I - "$plugin/artifacts.json" <<'PY'
+import json, sys
+print(json.load(open(sys.argv[1]))["screenTask"]["version"])
+PY
+)" || stopped client-pin-unread
+  local programs="$home/.local/share/vgshell/jarvis/screen/$version"
+  install -d -m 700 -- "$programs" || stopped client-directory
+  install -m 755 -- "$skydive_input/programs/"{freefall,freefall-rtc,freefall-wayland} "$programs/" ||
+    stopped client-install
+  # The client reads the sign-in in place through its own read-only bind.
+  account_word+=("CODEX_HOME=$skydive_input/sign-in")
+  skydive_fixture="$source_repo/scripts/fixtures/jarvis/skydive"
+  python3 -I "$skydive_fixture.py" plan "${skydive_cases[@]}" >"$sandbox/plan" || stopped scenario-plan
+  mkdir -p -- "$out" || stopped scenario-output
+  [[ ! -e $out/results.jsonl && ! -L $out/results.jsonl ]] || stopped scenario-output-exists
+}
+
+skydive_stop() {
+  local reply
+  printf '%s\n' "$(now_ms)" >"$case_dir/stop-at"
+  reply="$(ipc vgs.jarvis invoke stop)" || stopped stop-unread
+  printf '%s\n' "$reply" >"$case_dir/stop-reply"
+}
+
+skydive_turn() {
+  local name="$1" number="$2" kind="$3" text="$4" case_dir="$sandbox/$1-$2"
+  local request=none card="" approved=false stopped_task=false turn=waiting until
+  local window_pid trace="$sandbox/skydive-brain.jsonl" audit="$home/.local/state/vgshell/jarvis/audit"
+  mkdir -- "$case_dir" || stopped scenario-directory
+  spawn_display "$case_dir/window.log" "${shell_env[@]}" QT_QPA_PLATFORM=wayland -- \
+    python3 -I "$skydive_fixture-desk.py" "$name" "$case_dir" "$5" || stopped scenario-window
+  window_pid=$spawn_pid
+  selftest_wait 10 ready skydive_ready "$case_dir" || stopped window-not-ready
+  if [[ $kind == tts ]]; then
+    selftest_open tts "$text" "$wav" "$input_tail"
+  else
+    selftest_open type "$text"
+  fi
+  printf '%s\n' "$speech_end_ms" >"$case_dir/start"
+  until=$((SECONDS + 300))
+  while ((SECONDS < until)); do
+    if [[ $stopped_task == false && -e $case_dir/stop ]]; then
+      skydive_stop
+      stopped_task=true
+    fi
+    turn="$(ipc smoke jarvisTrace | selftest_turn)" || stopped trace-unread
+    [[ $turn != ended=* ]] || break
+    if [[ $turn == confirming ]]; then
+      card="$(ipc smoke jarvisProcess | python3 -I "$skydive_fixture.py" card "$name" "$case_dir")" ||
+        stopped approval-unread
+      if [[ $card == decline ]]; then
+        ipc smoke invokeInstanceArgs service vgs.jarvis cancelApproval "$(cat -- "$case_dir/decline")" >/dev/null ||
+          stopped approval-decline
+      elif [[ $card == *:* && $approved == false ]]; then
+        request="$card"
+        selftest_confirm "$draw_ms" "$(now_ms)" "$request"
+        if [[ $request == "${confirm_pressed:-}" ]]; then
+          approved=true
+          if [[ $name == stop-start ]]; then
+            skydive_stop
+            stopped_task=true
+          fi
+        fi
+      fi
+    fi
+    sleep 0.1
+  done
+  [[ $turn == ended=idle || $turn == ended=listening ]] || stopped scenario-incomplete
+  # The helper's exit precedes the final action row. Keep the window alive
+  # for queued application events, and measure the last edit independently.
+  sleep 1
+  touch -- "$case_dir/finish" || stopped window-finish
+  wait "$window_pid" || stopped window-failed
+  ipc smoke jarvisTrace >"$case_dir/trace" || stopped trace-unread
+  devices_speaker_sounds "$speaker_capture" >"$case_dir/sounds" || stopped speaker-unread
+  python3 -I "$skydive_fixture.py" result "$case_dir" "$name" "$number" "$audit" "$trace" \
+    >>"$out/results.jsonl" || stopped scenario-record
+  last_turn="$turn"
+  record_kind="$kind" record_value="$text"
+  if [[ $turn == ended=listening ]]; then
+    ipc vgs.jarvis invoke close >/dev/null || stopped turn-close
+    selftest_wait 10 idle traced phase || stopped turn-not-closed
+  fi
+}
+
+skydive_ready() {
+  [[ -s $1/events ]] && python3 -I - "$1/events" <<'PY'
+import json, sys
+if json.loads(open(sys.argv[1]).readline())["kind"] == "ready":
+    print("ready")
+PY
+}
+
+skydive_turns() {
+  local name number kind text length
+  while IFS=$'\t' read -r name number kind text length; do
+    skydive_turn "$name" "$number" "$kind" "$text" "$length"
+  done <"$sandbox/plan"
+  turn="$last_turn"
+}

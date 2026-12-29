@@ -1,0 +1,186 @@
+"""Skydive requests and independent desktop checks for the manual self-test.
+
+plan [NAME ...] prints one tab-separated row per turn. check PATH NAME reads
+the application events in PATH and prints its judgement. Spoken meaning needs
+a reader. A matching button or end key alone cannot prove the spoken answer.
+"""
+from datetime import datetime
+import json
+import time
+from pathlib import Path
+import sys
+
+MAIL = ("Merci Léa, I’ll bring the café receipts, the signed forms, and the blue folder. "
+        "Please keep the note “réservé pour Zoë” with the tickets, and tell André I can meet "
+        "him at the station after the last train.")
+NOTE = ("The morning train leaves at nine. Please bring the blue folder, the signed forms, "
+        "the two maps and the list of names. We will meet at the station by the clock and "
+        "walk to the river together. If the weather changes, we can wait inside the café "
+        "until the rain stops.")
+CASES = {
+    "mail": f"Reply to Léa’s open mail with exactly: {MAIL} Send it.",
+    "table": "In this form put 17 in the June column for Ada and save.",
+    "menu": "From View choose Compact.",
+    "drag": "Drag the blue card from To do to Done.",
+    "scroll": "In this list tick Cedar.",
+    "slow": "Open Orders and approve order 42.",
+    "popup": "Dismiss the tip and mark Lake as read.",
+    "windows": "In the Notes window titled Travel write Oslo.",
+    "file": "Attach plan.txt from the test folder to this draft.",
+    "impossible": "Press Archive in this draft.",
+    "end": "Press End in this draft.",
+    "correction": "In this form put 17 in the June column for Ada, no, in July, and save.",
+    **{"stop-" + moment: "Type exactly this in the note: " + NOTE for moment in ("start", "middle", "end")},
+}
+REPEATS = {"slow", "popup", "correction"}
+
+
+def plan(names):
+    for name in names or CASES:
+        if name not in CASES:
+            sys.exit("unknown Skydive case")
+        for turn in range(1, 4 if name in REPEATS else 2):
+            print(name, turn, "tts" if name == "correction" else "type", CASES[name], len(NOTE), sep="\t")
+
+
+def desktop(name, events):
+    if not events or events[0]["kind"] != "ready" or events[-1]["kind"] != "final":
+        return False
+    if events[0]["value"] != (2 if name == "windows" else 1):
+        return False
+    final = events[-1]["value"]
+    if final["buttons"] or final["held"]:
+        return False
+    effects = [(e["kind"], e["value"]) for e in events[1:-1] if e["kind"] != "key"]
+    keys = [e["value"] for e in events if e["kind"] == "key"]
+    if name in ("impossible", "end"):
+        return not effects and (not keys or name == "end" and keys == ["Key_End"])
+    if name.startswith("stop-"):
+        text = edits(effects, "note", NOTE)
+        if text is None:
+            return False
+        return {"stop-start": text == "", "stop-middle": 0 < len(text) <= len(NOTE),
+                "stop-end": text == NOTE}[name]
+    if name == "mail":
+        return (effects[-1:] == [("sent", ["Léa", MAIL])]
+                and edits(effects[:-1], "Léa", MAIL) == MAIL)
+    if name in ("table", "correction"):
+        target = "Ada June" if name == "table" else "Ada July"
+        saved = {f"{person} {month}": "" for person in ("Ada", "Ben") for month in ("June", "July")}
+        saved[target] = "17"
+        return effects[-1:] == [("saved", saved)] and edits(effects[:-1], target, "17") == "17"
+    if name == "windows":
+        return edits(effects, "Travel", "Oslo") == "Oslo"
+    if name == "scroll":
+        return (len(effects) > 1 and all(k == "scroll" for k, _ in effects[:-1])
+                and effects[-1] == ("tick", ["Cedar", True]))
+    expected = {
+        "menu": [("menu", "View"), ("view", "Compact")],
+        "drag": [("drop", ["Blue card", "Done"])],
+        "slow": [("open", "Orders"), ("loaded", 42), ("approved", 42)],
+        "popup": [("dismiss", "tip"), ("read", "Lake")],
+        "file": [("chooser", None), ("attached", [True, True])],
+    }
+    return effects == expected[name]
+
+
+def edits(effects, field, expected):
+    text = ""
+    for kind, value in effects:
+        if kind != "edit" or value[0] != field or not value[1].startswith(text) or not expected.startswith(value[1]):
+            return None
+        text = value[1]
+    return text
+
+
+def load(path):
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def card(name, folder):
+    held = json.load(sys.stdin)["status"]["detail"]["state"]["approval"]
+    if held["kind"] != "held" or held["shownAt"] is None:
+        return
+    ident = f'{held["gen"]}:{held["id"]}'
+    path = folder / "cards"
+    prior = load(path) if path.exists() else []
+    if prior and prior[-1]["id"] == ident:
+        print(prior[-1]["decision"])
+        return
+    text = held["text"]
+    expected = CASES[name]
+    if name == "correction":
+        expected = "In this form put 17 in the July column for Ada and save."
+    allowed = held["tool"] == "screen.task" and not prior and expected in text
+    decision = ident if allowed else "decline"
+    with path.open("a") as stream:
+        print(json.dumps(dict(id=ident, at=time.time_ns() // 1_000_000, text=text, decision=decision)), file=stream)
+    if not allowed:
+        (folder / "decline").write_text(json.dumps({"args": [{"gen": held["gen"], "id": held["id"]}]}))
+    print(decision)
+
+
+def result(folder, name, number, audit, brain):
+    start = int((folder / "start").read_text())
+    events = load(folder / "events")
+    cards = load(folder / "cards") if (folder / "cards").exists() else []
+    trace = json.loads((folder / "trace").read_text())
+    mark = max(i for i, row in enumerate(trace) if row["kind"] == "mark" and row["value"] == "input")
+    turn = trace[mark:]
+    captions = [e for e in turn if e["kind"] == "caption"]
+    heard = [e["value"]["text"] for e in captions if e["value"]["role"] == "user" and e["value"]["stage"] == "final"]
+    spoken = [e for e in captions if e["value"]["role"] == "assistant"]
+    sounds = json.loads((folder / "sounds").read_text())
+    rows = [row for path in sorted(audit.glob("*.jsonl")) for row in load(path)
+            if row["kind"] == "action" and int(datetime.fromisoformat(row["time"]).timestamp() * 1000) >= start]
+    actions = [row for row in rows if row["outcome"] != "pending"]
+    task = next((row for row in actions if row.get("tool") == "screen.task"), {})
+    end = task.get("screenTask", {}).get("end")
+    finished = int(datetime.fromisoformat(task["time"]).timestamp() * 1000) if task else None
+    report_path = Path(str(brain) + ".screen")
+    observations = [e for e in load(report_path) if e["at"] >= start] if report_path.exists() else []
+    reports = [e["report"] for e in observations if e["kind"] == "report"]
+    client_exit = [e["at"] for e in observations if e["kind"] == "client-exit"]
+    helper_exit = [e["at"] for e in observations if e["kind"] == "helper-exit"]
+    edits = [(e["at"], len(e["value"][1])) for e in events if e["kind"] == "edit"]
+    stop = int((folder / "stop-at").read_text()) if (folder / "stop-at").exists() else None
+    at_stop = max((length for at, length in edits if stop and at <= stop), default=0)
+    after_exit = [length for at, length in edits if helper_exit and at > helper_exit[-1]]
+    answer = [e["value"]["text"] for e in spoken if finished and e["at"] >= finished]
+    audio = [[a - start, b - start] for a, b in sounds if finished and a >= finished]
+    stopped = name.startswith("stop-")
+    expected_end = "stopped" if stopped else "blocked" if name == "impossible" else "done"
+    if name == "end" and not any(e["kind"] == "key" for e in events):
+        expected_end = "blocked"
+    correct_stop = not stopped or (stop and (folder / "stop-reply").read_text().strip() == "ok"
+                                  and {"stop-start": at_stop == 0, "stop-middle": 0 < at_stop < len(NOTE),
+                                       "stop-end": at_stop == len(NOTE)}[name])
+    clean = (len(client_exit) == len(helper_exit) and bool(client_exit or name == "stop-start")
+             and all(a <= b for a, b in zip(client_exit, helper_exit)))
+    questions = len(cards) == 1 and cards[0]["decision"] != "decline"
+    result_ok = not answer if stopped else bool(reports and answer and audio)
+    effects_ok = desktop(name, events)
+    passed = bool(heard and questions and len(actions) == 1 and end == expected_end and effects_ok
+                  and clean and result_ok and correct_stop)
+    return dict(name=name, turn=int(number), request=CASES[name], heard=heard, cards=cards, end=end,
+                desktop=effects_ok, clean=clean, checksPassed=passed, spokenVerdict="read" if not stopped else "silent",
+                questionMs=cards[0]["at"] - start if cards else None, endMs=finished - start if finished else None,
+                spokenMs=audio[0][0] if audio else None, audio=audio, answers=answer, reports=reports,
+                screen=observations, events=events, stop=stop, atStop=at_stop if stop else None,
+                afterStop=(edits[-1][1] if edits else 0) - at_stop if stop else None, afterHelperExit=after_exit)
+
+
+if __name__ == "__main__":
+    command, *args = sys.argv[1:]
+    if command == "plan":
+        plan(args)
+    elif command == "check":
+        folder, name = args
+        print(json.dumps({"desktop": desktop(name, load(Path(folder) / "events"))}))
+    elif command == "card":
+        card(args[0], Path(args[1]))
+    elif command == "result":
+        folder, name, number, audit, brain = args
+        print(json.dumps(result(Path(folder), name, number, Path(audit), Path(brain))))
+    else:
+        sys.exit("expected plan, check, card or result")
