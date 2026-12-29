@@ -51,6 +51,9 @@ Item {
     readonly property string shown: list.slice(0, count).join(" ")
     // The newest word's opacity while it fades in.
     property real newest: 1
+    // Whether a word draws at an opacity above none: the newest word starts
+    // at none, so a first word alone draws nothing until its fade moves.
+    readonly property bool inked: count > 1 || count === 1 && newest > 0
     property real lift: 0
     readonly property real lineBox: probe.lineBox
     // The laid-out tail, oldest first, each { from, head, last, cutHead,

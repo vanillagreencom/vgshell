@@ -285,7 +285,7 @@ PanelWindow {
 }
 QMLSHEET
 
-  # The box's lines fade in over the look's lines.fade (150 ms), and the
+  # The box fades in with its lines over the look's lines.fade (150 ms), and the
   # overlay settles a new state for about a third of a second before it
   # draws it; a picture waits past both.
   jcopy_settle() { sleep 1; }

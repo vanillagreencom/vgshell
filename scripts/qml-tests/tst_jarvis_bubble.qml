@@ -318,9 +318,8 @@ Item {
             verify(words.lastLineText().trim().endsWith(text.split(" ").pop()), "the last line ends on his last word: " + words.lastLineText());
         }
 
-        // A held request takes the card's body at once: his words, which
-        // fade out over the look's line fade, are gone on the first frame
-        // that draws the question.
+        // A held request takes the card's body at once: his words are gone
+        // on the first frame that draws the question.
         function test_his_words_leave_at_once_for_a_held_question() {
             compare(UnitTheme.override({ motion: { scale: 1 } }), "ok");
             QsWindow.window = presentedHost;
@@ -418,9 +417,8 @@ Item {
             service.effectiveKeys = { talk: "SUPER+code:44", "voice-mute": "SUPER+CTRL+M", stop: "SUPER+CTRL+X", close: null,
                 confirm: "SUPER+CTRL+Y", deny: null, console: "SUPER+ALT+C" };
             service.sessionState = conversation({ turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 } });
-            verify(renderedFrame(bubble));
             const stop = findChild(bubble, "orbStop");
-            verify(stop.visible, "Stop shows while work can be stopped, with no hover");
+            tryVerify(() => stop.visible, 2000, "Stop shows while work can be stopped, with no hover");
             verify(stop.tooltip.length > stop.label.length && stop.tooltip.indexOf(stop.label) === 0, "Stop's tooltip names its key: " + stop.tooltip);
             const hit = findChild(bubble, "orbHit");
             mouseClick(hit, hit.width / 2, hit.height / 2);
@@ -621,9 +619,9 @@ Item {
             settle("back to the answer");
         }
 
-        // From the Skydive line to a muted answer at the top place, the open
-        // box never drops below one line's height while it waits for the
-        // answer's first word, at every frame of the reveal.
+        // From the Skydive line to a muted answer at the top place, the box
+        // keeps the line until the answer's first word, and no frame of the
+        // reveal drops it below one line's height.
         function test_an_answer_box_keeps_a_line_before_its_first_word() {
             compare(UnitTheme.override({ motion: { scale: 1 } }), "ok");
             QsWindow.window = presentedHost;
@@ -642,7 +640,7 @@ Item {
             service.values = { transcript: { role: "assistant", gen: 0, text: "You have three things today. The design review is at ten." } };
             service.sessionState = conversation({ turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 }, voiceMute: { kind: "on" } });
             // The Skydive line's box (two paddings and its one line in the
-            // value role) holds until the answer's shape settles; the answer's
+            // value role) holds until the answer's first word draws; the answer's
             // box never stands below two paddings and one body line, and no
             // frame drops the box below both what it stood at and that floor.
             let frames = 0;
@@ -650,7 +648,7 @@ Item {
             do {
                 verify(renderedFrame(bubble));
                 if (box.visible && box.open) {
-                    if (bubble.card.body.kind === "answer")
+                    if (box.face.body.kind === "answer")
                         verify(box.height >= floor - 0.5, "frame " + frames + ": the open answer box keeps a line: " + box.height + " of " + floor);
                     verify(box.height >= Math.min(last, floor) - 0.5, "frame " + frames + ": the box never dips: " + box.height + " after " + last);
                     last = box.height;
@@ -882,46 +880,159 @@ Item {
             tryVerify(() => bubble.card.body.kind === "answer" && bubble.card.body.text === "Deleted it.", 2000, "Jarvis's next words show");
         }
 
-        // An answer box opens with its first word, never empty: from an orb
-        // alone no frame draws a box that holds no text, and in every change
-        // an answer's box that did not already stand with text waits for
-        // its first word; one that stood, as his words' or a question's,
-        // keeps its place (no dip) until that word.
-        function test_no_box_draws_without_text_data() {
-            return [
-                { tag: "from the orb alone", before: {}, values: {} },
-                { tag: "from his words", before: { turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 } },
-                    values: { transcript: { role: "user", gen: 0, text: "what is on today" } } },
-                { tag: "after a held request", hold: true, values: {} }
+        // A box shows only with its words: in every change that opens, ends
+        // or replaces a text box, at both places, no frame draws a box
+        // without a text drawn above none; a box opens at its full width,
+        // keeps its size, its window's bounds and its near edge while its
+        // text stays, and keeps the text it drew until the next can draw.
+        // A muted answer's box goes when its linger ends, not a settle
+        // later, and a question's Delete draws its own red from its first
+        // frame.
+        function test_a_box_shows_only_with_its_words_data() {
+            const muted = { voiceMute: { kind: "on" } };
+            const thinking = Object.assign({ turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 } }, muted);
+            const listening = Object.assign({ capture: { kind: "open", gen: 1, op: 2, mode: "conversation" } }, muted);
+            const acting = Object.assign({ action: { kind: "running", gen: 0, op: 7, tool: "files.list", brain: 4,
+                limit: { kind: "expired" }, cancellation: { kind: "available" } } }, thinking);
+            const browsing = Object.assign({}, acting, { action: Object.assign({}, acting.action, { tool: "browser" }) });
+            const fault = { fault: { kind: "error", reason: "device-lost target=null from=default microphones=0[]", category: "other" } };
+            const heard = { transcript: { role: "user", gen: 0, text: "what is on my calendar today" } };
+            const said = { transcript: { role: "assistant", gen: 0, text: "You have three things today. The design review is at ten." } };
+            // Skydive changes the orb's size, and the box follows the orb.
+            const rows = [
+                { tag: "his words open", before: { state: listening }, after: [{ state: listening, values: heard }], until: "heard" },
+                { tag: "his words end", before: { state: thinking, values: heard }, after: [{ state: acting }], until: "gone" },
+                { tag: "Stop", before: { state: thinking, values: heard }, after: [{ state: muted }], until: "gone" },
+                { tag: "the muted answer's linger ends", before: { state: muted, values: said }, after: [], until: "gone", linger: true },
+                { tag: "Yes", before: { hold: true }, after: [{ state: acting }], until: "gone" },
+                { tag: "No", before: { hold: true }, after: [{ state: thinking }], until: "gone" },
+                { tag: "the question runs out", before: { hold: true }, after: [{ state: muted }], until: "gone" },
+                { tag: "a question", before: { state: thinking, values: heard }, after: [{ hold: true }], until: "hold", colour: true },
+                { tag: "a fault", before: { state: thinking, values: heard }, after: [{ state: fault }], until: "fault" },
+                { tag: "Skydive starts", before: { state: thinking, values: heard }, after: [{ state: browsing, task: true }], until: "screen", orbMoves: true },
+                { tag: "Skydive opens", before: { state: thinking }, after: [{ state: browsing, task: true }], until: "screen", orbMoves: true },
+                { tag: "Skydive's line ends", before: { state: browsing, task: true }, after: [{ state: muted }], until: "gone", orbMoves: true },
+                { tag: "his words to an answer", before: { state: thinking, values: heard }, after: [{ state: thinking, values: said }], until: "answer" },
+                { tag: "Skydive's line to an answer", before: { state: browsing, task: true }, after: [{ state: thinking, values: said }],
+                    until: "answer", orbMoves: true },
+                { tag: "the orb alone to an answer", before: { state: thinking }, after: [{ state: thinking, values: said }], until: "answer" },
+                // The state changes first, then Jarvis's words come, as an
+                // answer follows a request that ended: words that come while
+                // a request holds are its question's.
+                { tag: "a question to an answer", before: { hold: true }, after: [{ state: thinking }, { state: thinking, values: said }], until: "answer" }
             ];
+            const out = [];
+            for (const place of ["bottom", "top"])
+                for (const row of rows) out.push(Object.assign({}, row, { tag: place + ": " + row.tag, place: place, muted: muted }));
+            return out;
         }
-        function test_no_box_draws_without_text(data) {
+        function test_a_box_shows_only_with_its_words(data) {
             compare(UnitTheme.override({ motion: { scale: 1 } }), "ok");
             QsWindow.window = presentedHost;
-            const muted = { voiceMute: { kind: "on" } };
-            service.values = data.values;
-            service.sessionState = data.hold ? held("Delete old-notes.txt?\n/home/sam/Documents/old-notes.txt", muted)
-                : conversation(Object.assign({}, muted, data.before));
-            tryVerify(() => bubble.card === bubble.cardLive, 2000, "the state before settles");
-            verify(renderedFrame(bubble));
+            service.orbPlace = data.place;
             const card = findChild(bubble, "overlayCard");
+            const plate = findChild(bubble, "textCard");
             const words = findChild(bubble, "answerWords");
-            // The state changes first, then Jarvis's words come, as an answer
-            // follows a request that ended: words that come while a request
-            // holds are its question's.
-            service.sessionState = conversation(Object.assign({}, muted, { turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 } }));
-            service.values = { transcript: { role: "assistant", gen: 0, text: "You have three things today." } };
-            let frames = 0;
-            do {
+            const question = "Delete old-notes.txt?\n/home/sam/Documents/old-notes.txt";
+            const apply = step => {
+                if (step.values !== undefined) service.values = step.values;
+                service.screenTask = step.task ? skydive : null;
+                service.sessionState = step.hold ? held(question, data.muted) : conversation(step.state);
+            };
+            apply(Object.assign({ values: {} }, data.before));
+            tryVerify(() => bubble.card === bubble.cardLive, 2000, "the state before settles");
+            if (bubble.cardShown)
+                tryVerify(() => card.visible && drawnOpacity(card) === 1 && (bubble.card.body.kind !== "answer" || words.settled), 2000, "the box before shows");
+            let lingerFrom = 0;
+            if (data.linger) {
+                tryVerify(() => bubble.answerOver, 2000, "the answer is over and lingers");
+                lingerFrom = Date.now();
+            }
+            verify(renderedFrame(bubble));
+            const confirm = () => collect(card, item => item.quiet === false && item.form !== undefined, [])[0];
+            const done = {
+                gone: () => !card.visible,
+                heard: () => bubble.card.body.kind === "heard" && card.visible && drawnOpacity(card) === 1,
+                hold: () => bubble.card.kind === "hold" && card.visible,
+                fault: () => bubble.card.kind === "fault" && card.visible && drawnOpacity(card) === 1,
+                screen: () => bubble.card.kind === "screen" && card.visible && drawnOpacity(card) === 1,
+                answer: () => bubble.card.body.kind === "answer" && words.count > 0 && words.settled && card.visible && drawnOpacity(card) === 1
+            }[data.until];
+            // The box as this frame draws it, or null while it draws none.
+            const read = () => {
+                if (!card.visible || drawnOpacity(card) === 0) return null;
+                const at = card.mapToItem(bubble, 0, 0);
+                return { text: displayedTextItems(card).filter(item => drawnOpacity(item) > 0 && displayedText(item) !== "")
+                        .map(item => displayedText(item)).join("\n"),
+                    width: card.width, height: card.height, bounds: JSON.stringify(bubble.plateBounds),
+                    near: bubble.atTop ? at.y : at.y + card.height, words: words.visible && drawnOpacity(words) > 0 };
+            };
+            let last = read();
+            let stood = last === null ? null : last.near;
+            for (const step of data.after) apply(step);
+            const bound = Date.now() + 2000 + (data.linger ? bubble.look.lines.linger : 0);
+            let frames = 0, after = -1, goneAt = 0;
+            const fills = [];
+            while (after < 3 && Date.now() < bound) {
                 verify(renderedFrame(bubble));
-                const text = displayedTextItems(card).filter(item => item.visible && item.opacity > 0 && displayedText(item) !== "");
-                if (card.visible && !data.hold && data.tag === "from the orb alone")
-                    verify(text.length > 0 || words.count > 0, "frame " + frames + ": a drawn box holds text");
-                if (card.visible && bubble.card.body.kind === "answer" && !card.stood)
-                    verify(words.count > 0, "frame " + frames + ": an answer box opens with its first word");
+                const name = data.tag + " frame " + frames;
+                const now = read();
+                if (now !== null) {
+                    verify(now.text !== "", name + ": a drawn box holds a drawn text");
+                    if (last === null)
+                        verify(Math.abs(plate.width - card.width) < 0.5, name + ": the box opens at its full width: " + plate.width + " of " + card.width);
+                    else if (now.text === last.text && !now.words && !last.words && card.hold === null) {
+                        verify(Math.abs(now.width - last.width) < 0.5 && Math.abs(now.height - last.height) < 0.5,
+                            name + ": the box keeps its size while its text stays: " + JSON.stringify([last.width, last.height, now.width, now.height]));
+                        if (!data.orbMoves) compare(now.bounds, last.bounds, name + ": the box's window keeps its bounds while its text stays");
+                    }
+                    if (stood === null) stood = now.near;
+                    else if (!data.orbMoves) verify(Math.abs(now.near - stood) < 0.5, name + ": the box's near edge stays where it stood: " + now.near + " from " + stood);
+                    const answer = confirm();
+                    if (data.colour && answer !== undefined && answer.visible) fills.push(String(answer.background.color));
+                }
+                last = now;
+                if (!card.visible && goneAt === 0) goneAt = Date.now();
+                if (card.visible) goneAt = 0;
+                if (after >= 0 || done()) after++;
                 frames++;
-            } while (!(bubble.card.body.kind === "answer" && words.count > 0 && words.settled) && frames < 300);
-            verify(frames < 300, "the answer is revealed");
+            }
+            verify(after >= 3, data.tag + ": the change completes");
+            if (data.linger)
+                verify(goneAt - lingerFrom < bubble.look.lines.linger + bubble.look.lines.settle / 2,
+                    "the box goes with the linger's end, not a settle later: " + (goneAt - lingerFrom) + " ms");
+            if (data.colour) {
+                verify(fills.length > 0, "the question's Delete draws");
+                for (const fill of fills) compare(fill, fills[fills.length - 1], "Delete draws its own fill from its first frame");
+            }
+        }
+
+        // Stop beside the orb waits out the card's settle: a phase in which
+        // nothing can be stopped, shorter than `lines.settle`, as a turn
+        // passes between two steps, neither hides nor shows it on any
+        // frame; a held request's Cancel takes its place at once.
+        function test_stop_waits_out_a_brief_phase() {
+            compare(UnitTheme.override({ motion: { scale: 1 } }), "ok");
+            QsWindow.window = presentedHost;
+            const running = conversation({ turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 },
+                action: { kind: "running", gen: 0, op: 7, tool: "files.list", brain: 4, limit: { kind: "expired" }, cancellation: { kind: "available" } } });
+            service.sessionState = running;
+            const stop = findChild(bubble, "orbStop");
+            tryVerify(() => stop.visible, 2000, "Stop shows while work can be stopped");
+            service.sessionState = conversation({});
+            for (let frame = 0; frame < 3; frame++) {
+                verify(renderedFrame(bubble));
+                verify(stop.visible, "frame " + frame + " of the brief phase keeps Stop");
+            }
+            service.sessionState = running;
+            const until = Date.now() + bubble.look.lines.settle + 100;
+            for (let frame = 0; Date.now() < until; frame++) {
+                verify(renderedFrame(bubble));
+                verify(stop.visible, "frame " + frame + " after the brief phase keeps Stop");
+            }
+            service.sessionState = held("Delete old-notes.txt?\n/home/sam/Documents/old-notes.txt");
+            verify(renderedFrame(bubble));
+            compare(stop.visible, false, "a held request's Cancel takes Stop's place at once");
         }
 
         // Every text box keeps even air: from its top edge to its first

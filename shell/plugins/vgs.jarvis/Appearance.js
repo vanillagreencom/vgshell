@@ -261,10 +261,11 @@ var TOKENS = {
         move: duration(280),
         moveEasing: easing("outCubic")
     },
-    // The card's lines: each fades in over `fade`; the plate itself shows
-    // and goes at once. A card that would last less than `settle`
-    // milliseconds never shows, so a turn's brief phases neither swap the
-    // words nor close and open the card. Jarvis's muted words stay `linger`
+    // The card's lines: a card that opens fades in over `fade`, plate and
+    // lines together, and goes at once. A card, or the Stop beside the orb,
+    // that would last less than `settle` milliseconds never shows, so a
+    // turn's brief phases neither swap the words, close and open the card,
+    // nor hide and show Stop. Jarvis's muted words stay `linger`
     // after the answer ends (the owner's table, VGS-2949). The two waits
     // are time, not motion, so the motion scale leaves them.
     lines: {

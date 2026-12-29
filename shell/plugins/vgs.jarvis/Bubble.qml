@@ -188,9 +188,11 @@ Item {
     onShownChanged: {
         // A reopened overlay shows the state's card at once: its shape did
         // not change while it was closed, so no settle would start, and the
-        // card the close cleared would stay away.
+        // card the close cleared would stay away. Stop takes its place on
+        // the first frame too.
         if (shown) {
             cardHeld = cardLive;
+            canStopHeld = canStopLive;
             return;
         }
         lastPlacement = null;
@@ -503,11 +505,13 @@ Item {
     // state, as `hidden` did, which kept a hidden orb's answer card.
     // The state's name a resting pointer asks for comes after the hover
     // delay and goes at once, so it waits out no settle either: a card of
-    // the name alone while the orb moves.
+    // the name alone while the orb moves. A held answer whose words are
+    // gone takes the new shape at once, so its box leaves with its last word.
     function cardUrgent() {
         const named = card => card.kind === "state" && card.body.kind === "none" && look.motion.scale > 0;
         return cardLive.kind === "hold" || cardLive.kind === "fault" || cardHeld.kind === "hold" || cardHeld.kind === "fault"
-            || named(cardLive) || named(cardHeld) || state !== null && state.visibility.kind === "hidden";
+            || named(cardLive) || named(cardHeld) || state !== null && state.visibility.kind === "hidden"
+            || cardHeld.body.kind === "answer" && answerShown === "";
     }
     readonly property string cardShape: shapeOf(cardLive)
     onCardShapeChanged: {
@@ -550,7 +554,20 @@ Item {
     readonly property bool capsuleAllowed: active && !hidden && !covered
     // Stop shows while work can be stopped, and while Skydive works.
     // A held request's Cancel answers what Stop would, so Stop steps aside.
-    readonly property bool stopShown: capsuleAllowed && !skydiving && hold === null && Session.canStop(state)
+    // Whether work can be stopped waits out the look's `lines.settle` as
+    // the card's shape does, so a phase too short for a card neither hides
+    // nor shows the drawn Stop; a held request and a fault take it at once,
+    // as they take the card. The Stop key reads Session.canStop itself
+    // (Service.qml), at once.
+    readonly property bool canStopLive: Session.canStop(state)
+    property bool canStopHeld: false
+    onCanStopLiveChanged: if (canStopLive === canStopHeld) stopSettle.stop(); else stopSettle.restart()
+    Timer {
+        id: stopSettle
+        interval: root.look.lines.settle
+        onTriggered: root.canStopHeld = root.canStopLive
+    }
+    readonly property bool stopShown: capsuleAllowed && !skydiving && hold === null && canStopHeld && state.fault.kind === "none"
     // The pointer rests on the orb, the bridge, the icon capsule or an icon;
     // More stays `icon.hold` after it leaves them all. Qt delivers a
     // hover only to the topmost item with a HoverHandler under the

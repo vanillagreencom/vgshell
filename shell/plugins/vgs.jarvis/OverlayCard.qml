@@ -11,9 +11,12 @@ import "WidgetView.js" as View
 // It takes its text's width, from both answers side by side for a held
 // request to `maxWidth`, where lines wrap, a wrapped text at the width
 // where none of its lines ends with one word alone (Fit); a streaming answer
-// widens it as its words come and it never narrows while `open` holds. The plate shows
-// and goes with `open`, at once; only its lines fade, over the look's
-// `lines.fade`, at once at motion scale 0. It draws only: its answers and
+// widens it as its words come and it never narrows while `open` holds. A
+// box shows only with text: it opens at its full size and fades in whole,
+// plate and words together, over the look's `lines.fade` (at once at
+// motion scale 0 and for a held request), and goes at once when its text
+// goes. Between two texts it keeps the one it draws until the next can
+// draw (`face`), then swaps at once. It draws only: its answers and
 // links say what was pressed through its signals.
 //
 // A held request draws whole: `consentText` is the drawn request, which
@@ -129,20 +132,20 @@ Item {
 
     readonly property real padding: look.plate.card.paddingY
     // A screen task's line: its receiver's mark and the Stop key follow the
-    // name, which alone gives way. Each reads the content, never another
+    // name, which alone gives way. Each reads the face, never another
     // item's visible, which reads false under a hidden parent.
-    readonly property bool stopShown: content.kind === "screen" && stopKey !== ""
-    readonly property bool markShown: content.mark !== "" || stopShown
-    readonly property real statusHeight: open && content.status !== "" ? statusRow.height : 0
+    readonly property bool stopShown: face.kind === "screen" && stopKey !== ""
+    readonly property bool markShown: face.mark !== "" || stopShown
+    readonly property real statusHeight: open && face.status !== "" ? statusRow.height : 0
     readonly property real bodyHeight: {
-        switch (content.body.kind) {
+        switch (face.body.kind) {
         case "question": return approvalText.measuredHeight;
         case "action": return faultAction.height;
         case "input": return silenceLine.height;
-        // An open answer box keeps one line's height while it waits for
-        // its first word, so it never drops below a line and grows back.
-        default: return Math.max(heardLine.opacity > 0 && heardLine.text !== "" ? heardLine.height : 0, wordsExtent(words),
-            open && content.body.kind === "answer" ? words.lineBox : 0);
+        // An answer keeps one line's height while its first word comes, so
+        // its box opens at that height and its owner's bounds hold it.
+        default: return Math.max(face.body.kind === "heard" && heardLine.text !== "" ? heardLine.height : 0, wordsExtent(words),
+            open && face.body.kind === "answer" ? words.lineBox : 0);
         }
     }
     readonly property real between: statusHeight > 0 && bodyHeight > 0 ? look.layout.gap : 0
@@ -164,30 +167,55 @@ Item {
     // come, at most `maxWidth`, or `lineMaxWidth` for a screen task's line,
     // held while the box shows. The held width keeps the current kind's
     // limit, so a screen line's wider width never outlasts its task.
-    readonly property real contentNatural: Math.min(content.kind === "screen" ? lineMaxWidth : maxWidth, Math.ceil(Math.max(
-        content.status !== "" ? statusRow.implicitWidth : 0,
-        content.body.kind === "heard" ? Math.min(heardMetrics.advanceWidth, heardFit.atWide) : 0,
-        content.body.kind === "answer" ? Math.min(answerMetrics.advanceWidth, answerFit.atWide) : 0,
-        content.body.kind === "input" ? Math.min(silenceLine.implicitWidth, silenceFit.atWide) : 0,
-        content.body.kind === "action" ? Math.min(faultAction.implicitWidth, faultFit.atWide) : 0)))
+    readonly property real contentNatural: Math.min(face.kind === "screen" ? lineMaxWidth : maxWidth, Math.ceil(Math.max(
+        face.status !== "" ? statusRow.implicitWidth : 0,
+        face.body.kind === "heard" ? Math.min(heardMetrics.advanceWidth, heardFit.atWide) : 0,
+        face.body.kind === "answer" ? Math.min(answerMetrics.advanceWidth, answerFit.atWide) : 0,
+        face.body.kind === "input" ? Math.min(silenceLine.implicitWidth, silenceFit.atWide) : 0,
+        face.body.kind === "action" ? Math.min(faultAction.implicitWidth, faultFit.atWide) : 0)))
     property real contentHeld: 0
-    readonly property real contentWidth: Math.min(content.kind === "screen" ? lineMaxWidth : maxWidth, Math.max(contentHeld, contentNatural))
+    readonly property real contentWidth: Math.min(face.kind === "screen" ? lineMaxWidth : maxWidth, Math.max(contentHeld, contentNatural))
     onContentNaturalChanged: if (open && contentNatural > contentHeld) contentHeld = contentNatural
-    onOpenChanged: {
-        contentHeld = open ? contentNatural : 0;
-        if (!open) stood = false;
+    onOpenChanged: contentHeld = open ? contentNatural : 0
+    // Whether the content's text cannot draw yet: an answer's, until its
+    // first word draws at an opacity above none (Words `inked`).
+    readonly property bool waitsForWord: content.body.kind === "answer" && content.status === "" && !words.inked
+    // What the box draws: the content, except that while the content waits
+    // for its first word a box that draws text keeps that text, so no frame
+    // between two texts draws the box empty. A held request's column reads
+    // `hold`, which ends with the request, so its face draws nothing after
+    // it and the box goes until the answer's first word.
+    property var face: View.overlayCard({ state: null })
+    readonly property bool faceText: face.kind === "hold" ? hold !== null
+        : face.body.kind === "answer" && face.status === "" ? words.inked
+        : face.kind !== "none"
+    function takeContent() { if (!waitsForWord || !faceText) face = content; }
+    onContentChanged: takeContent()
+    onWaitsForWordChanged: takeContent()
+    Component.onCompleted: takeContent()
+    // What its owner shows: an open box with text to draw. A box goes the
+    // moment its text goes, as a muted answer's words at the linger's end.
+    readonly property bool drawn: open && faceText
+    // A box that opens fades in whole, plate and words together, so no frame
+    // draws its border without its words. A held request draws whole at
+    // once, which its acknowledgement reads (Bubble.approvalWhole).
+    property real openFade: 1
+    opacity: hold !== null ? 1 : openFade
+    // The plate's width moves only between two texts of a box that already
+    // draws, never as it opens, which shows it at its full width with its
+    // words whole. It may move from the turn after the box first draws
+    // (Qt.callLater), after every write of the turn that opened it.
+    property bool widthMoves: false
+    function letWidthMove() { widthMoves = drawn; }
+    onDrawnChanged: {
+        widthMoves = false;
+        boxFadeIn.stop();
+        if (!drawn) return;
+        Qt.callLater(letWidthMove);
+        openFade = look.lines.fade > 0 ? 0 : 1;
+        if (look.lines.fade > 0) boxFadeIn.start();
     }
-    // Whether the box has text to draw: an answer opens with its first
-    // word, not before. `drawn` is what its owner shows: an open box with
-    // text, or a box that already stood with text and now waits for an
-    // answer's first word, which keeps its place and its line (bodyHeight)
-    // rather than close and open again.
-    readonly property bool waitsForWord: content.body.kind === "answer" && content.status === "" && words.count === 0
-    readonly property bool hasText: open && !waitsForWord
-    property bool stood: false
-    onHasTextChanged: if (hasText) stood = true
-    Component.onCompleted: if (hasText) stood = true
-    readonly property bool drawn: open && (hasText || stood)
+    NumberAnimation { id: boxFadeIn; target: box; property: "openFade"; from: 0; to: 1; duration: box.look.lines.fade }
 
     // What its owner reads: the drawn request and its column, the lines that
     // take the pointer, the answers, and whether the answer's words caught up.
@@ -203,8 +231,8 @@ Item {
     width: (hold !== null ? approvalText.width : contentWidth) + 2 * look.plate.card.paddingX
     height: 2 * padding + statusHeight + between + bodyHeight
     Accessible.role: Accessible.StaticText
-    Accessible.name: [content.status, content.mark === "" ? "" : skydiveMark.Accessible.name, stopShown ? stopHint.text : "",
-        content.body.kind === "question" ? approvalText.text : content.body.text].filter(part => part !== "").join(". ")
+    Accessible.name: [face.status, face.mark === "" ? "" : skydiveMark.Accessible.name, stopShown ? stopHint.text : "",
+        face.body.kind === "question" ? approvalText.text : face.body.text].filter(part => part !== "").join(". ")
 
     // Count each row and the gap that follows it. A whole column drops the
     // last gap, and the payload budget uses it for the inserted payload.
@@ -228,16 +256,6 @@ Item {
         return item.shownHeight - (item.lineCount <= item.window ? item.lift : 0);
     }
 
-    // The lines fade in over the look's `lines.fade` each time the box
-    // opens or its line changes.
-    property real lineFade: 0
-    readonly property string lineKey: open ? content.status + "\n" + content.mark : ""
-    onLineKeyChanged: {
-        lineFadeIn.stop();
-        lineFade = 0;
-        if (lineKey !== "") lineFadeIn.start();
-    }
-    NumberAnimation { id: lineFadeIn; target: box; property: "lineFade"; from: 0; to: 1; duration: box.look.lines.fade }
     // His whole words' one-line width. The label draws their tail, which
     // follows the label's width, so the box's width never reads the label
     // back: that read looped through the tail and left the label laid out
@@ -250,7 +268,7 @@ Item {
     TextMetrics {
         id: answerMetrics
         font: heardLine.font
-        text: box.content.body.kind === "answer" ? box.answerText : ""
+        text: box.face.body.kind === "answer" ? box.answerText : ""
     }
     // The answer's lines break at its widest; while a caption grows the
     // box only widens, so its lines never break again mid-answer.
@@ -291,28 +309,29 @@ Item {
     }
     Fit {
         id: silenceFit
-        text: box.content.body.kind === "input" ? silenceLine.drawn : ""
+        text: box.face.body.kind === "input" ? silenceLine.drawn : ""
         font: silenceLine.labelItem.font
         wide: box.maxWidth
         narrow: box.contentWidth
     }
     Fit {
         id: faultFit
-        text: box.content.body.kind === "action" ? faultAction.drawn : ""
+        text: box.face.body.kind === "action" ? faultAction.drawn : ""
         font: faultAction.labelItem.font
         wide: box.maxWidth
         narrow: box.contentWidth
     }
 
     // The plate, whole at once; its width moves over the look's
-    // `lines.fade` when the box's state changes, never with a word.
+    // `lines.fade` when the box's text changes (widthMoves), never with a
+    // word.
     GlassSurface {
         id: plate
         objectName: "textCard"
         height: parent.height
         width: parent.width
         Behavior on width {
-            enabled: box.open && box.hold === null
+            enabled: box.widthMoves && box.hold === null
             NumberAnimation { duration: box.look.lines.fade }
         }
         x: (parent.width - width) / 2
@@ -423,9 +442,8 @@ Item {
             Row {
                 id: statusRow
                 objectName: "statusRow"
-                readonly property bool screen: box.content.kind === "screen"
-                visible: box.open && box.content.status !== ""
-                opacity: box.lineFade
+                readonly property bool screen: box.face.kind === "screen"
+                visible: box.open && box.face.status !== ""
                 x: Math.round(box.width / 2 - width / 2)
                 y: box.statusTop
                 spacing: box.look.mark.lead
@@ -437,7 +455,7 @@ Item {
                         - (box.markShown ? markRow.implicitWidth + statusRow.spacing : 0))
                     role: "value"
                     color: box.look.ink.state
-                    text: box.content.status
+                    text: box.face.status
                     textFormat: Text.PlainText
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: statusRow.screen ? Text.NoWrap : Text.Wrap
@@ -452,11 +470,11 @@ Item {
                     Row {
                         id: skydiveMark
                         objectName: "skydiveMark"
-                        visible: box.content.mark !== ""
+                        visible: box.face.mark !== ""
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: box.look.mark.gap
                         Accessible.role: Accessible.StaticText
-                        Accessible.name: "Your screen is shared with " + box.content.mark
+                        Accessible.name: "Your screen is shared with " + box.face.mark
                         Icon {
                             anchors.verticalCenter: parent.verticalCenter
                             name: "screen-share"
@@ -467,7 +485,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             role: "value"
                             color: box.look.ink.state
-                            text: box.content.mark
+                            text: box.face.mark
                             textFormat: Text.PlainText
                         }
                         HoverHandler {}
@@ -488,8 +506,8 @@ Item {
                 }
             }
 
-            // The user's words until the answer starts; the answer's words
-            // take their place in one cross-fade.
+            // The user's words until the answer's first word takes their
+            // place.
             Label {
                 id: heardLine
                 objectName: "heardLine"
@@ -499,10 +517,7 @@ Item {
                 role: "body"
                 color: box.look.ink.words
                 // His words whole; the label draws their last lines (heardTail).
-                readonly property string whole: box.content.body.kind === "heard" ? box.content.body.text : heldText
-                // The words that fade out, kept while they go.
-                property string heldText: ""
-                onWholeChanged: if (box.content.body.kind === "heard") heldText = whole
+                readonly property string whole: box.face.body.kind === "heard" ? box.face.body.text : ""
                 text: heardTail.shown
                 textFormat: Text.PlainText
                 horizontalAlignment: Text.AlignHCenter
@@ -514,11 +529,7 @@ Item {
                 // (https://doc.qt.io/qt-6/qml-qtquick-text.html#elide-prop).
                 maximumLineCount: box.look.words.lines
                 elide: Text.ElideRight
-                // A held request takes the body at once: no fading word stands
-                // over a frame that may acknowledge it.
-                visible: box.open && box.hold === null && opacity > 0 && text !== ""
-                opacity: box.content.body.kind === "heard" ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: box.look.lines.fade } }
+                visible: box.open && box.hold === null && box.face.body.kind === "heard" && text !== ""
             }
 
             // Jarvis's words while its voice is muted, the newest line
@@ -540,8 +551,7 @@ Item {
                 width: box.contentWidth
                 height: implicitHeight
                 text: box.answerText
-                opacity: box.open && box.content.body.kind === "answer" ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: box.look.lines.fade } }
+                opacity: box.open && box.face.body.kind === "answer" ? 1 : 0
             }
 
             // What keeps the microphone from hearing, with its link to Sound.
@@ -553,12 +563,11 @@ Item {
                 x: box.width / 2 - width / 2
                 y: box.bodyTop + box.inkShift
                 width: Math.min(box.contentWidth, silenceFit.atNarrow)
-                visible: box.open && box.content.body.kind === "input"
-                opacity: box.lineFade
+                visible: box.open && box.face.body.kind === "input"
                 role: "body"
                 color: box.look.ink.action
                 linkColor: box.look.ink.link
-                text: box.content.body.kind === "input" ? box.content.body.text : ""
+                text: box.face.body.kind === "input" ? box.face.body.text : ""
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
                 onPageActivated: (page, tab) => box.inputPageActivated(page, tab)
@@ -574,12 +583,11 @@ Item {
                 x: box.width / 2 - width / 2
                 y: box.bodyTop + box.inkShift
                 width: Math.min(box.contentWidth, faultFit.atNarrow)
-                visible: box.open && box.content.body.kind === "action"
-                opacity: box.lineFade
+                visible: box.open && box.face.body.kind === "action"
                 role: "body"
                 color: box.look.ink.action
                 linkColor: box.look.ink.link
-                text: box.content.body.kind === "action" ? box.content.body.text : ""
+                text: box.face.body.kind === "action" ? box.face.body.text : ""
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
                 onPageActivated: (page, tab) => box.pageActivated(page, tab)
