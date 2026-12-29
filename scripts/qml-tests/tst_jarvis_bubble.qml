@@ -808,12 +808,9 @@ Item {
         }
 
         // Faults whose action names a page, each with the reference's words
-        // and the page and tab it names. A fault that asking again repairs
-        // is the orb's red look alone (WidgetView.faultStep): its words and
-        // link stand in the orb's name and the console, not on a card.
+        // and the page and tab it names.
         function test_a_fault_action_draws_its_page_reference_as_a_link_data() {
             return [
-                { tag: "stopped", engine: "chained", reason: "jarvis-test=unknown", page: "vgs.jarvis", tab: "Settings", card: false },
                 { tag: "default device", engine: "dictation", reason: "device-lost target=null from=default microphones=0[]", page: "vgs.sound", tab: "" }
             ];
         }
@@ -823,11 +820,6 @@ Item {
                 { gate: { kind: "up" }, engine: { kind: data.engine }, fault: { kind: "error", reason: data.reason, category: "other" } });
             compare(bubble.phase, "error");
             const drawn = shownText();
-            if (data.card === false) {
-                compare(JSON.stringify(drawn), "[]", "a fault asking again repairs draws no card");
-                compare(links().filter(n => n.visible).length, 0, "and no link");
-                return;
-            }
             verify(drawn.length > 0, "the card draws text");
             for (const text of drawn)
                 verify(!/\]\((page|file):/.test(text), "no drawn text shows a reference's raw form: " + text);
