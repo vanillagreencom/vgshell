@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import Quickshell.Io
 import qs.Core
 import "../../shell/plugins/vgs.jarvis"
 import "../../shell/plugins/vgs.jarvis/SetupGate.js" as Gate
@@ -44,8 +45,51 @@ Item {
         }
     }
 
+    Component {
+        id: fleetWorld
+
+        FleetRuntime {
+            id: fleet
+            property var published: null
+            command: ["fixture", "fleet-status"]
+            shell: ({
+                manifest: { status: { setupFleet: { type: "state" } } },
+                requirements: { missing: [], revision: 0 },
+                tui: { state: {} },
+                status: {
+                    viewedTab: "Setup",
+                    isOk: PluginLogic.statusReplyOk,
+                    set: (key, value) => { fleet.published = value; return "ok"; }
+                }
+            })
+        }
+    }
+
     TestCase {
         name: "jarvisLocalRuntime"
+
+        function test_open_setup_reads_a_stopped_watch() {
+            const fleet = createTemporaryObject(fleetWorld, top);
+            verify(fleet !== null);
+            if ("satellite" in fleet) fleet.satellite = true;
+            const probes = ProcessRegistry.processes.filter(process => process.command[1] === "fleet-status");
+            compare(probes.length, 1);
+            const probe = probes[0];
+            function answer(watch) {
+                verify(probe.running);
+                probe.stdout.text = JSON.stringify(Gate.fleetStep("/fixture/satellite", null, watch));
+                probe.stdout.streamFinished();
+                probe.finish(0, 0, probe.stdout.text);
+                wait(0);
+            }
+            do { answer("running"); } while (probe.running);
+            compare(fleet.published.tone, "ok");
+            // The manager stops the watch while the same Setup page stays open.
+            tryCompare(probe, "running", true, 12000);
+            answer("stopped");
+            compare(fleet.published.tone, "warning");
+            compare(fleet.published.action, "repairWatch");
+        }
 
         // Each row: the replies the core gives in order, the check
         // failure kind of each value the reader writes, the key of the

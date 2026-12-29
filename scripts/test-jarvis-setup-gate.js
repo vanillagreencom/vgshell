@@ -3878,7 +3878,8 @@ function verifyWatchSetup(backend, temp, judged) {
         HOME: scratch, PATH: bin + ":" + process.env.PATH,
         XDG_CONFIG_HOME: path.join(scratch, "config"), XDG_DATA_HOME: path.join(scratch, "data"),
         XDG_STATE_HOME: path.join(scratch, "state"), XDG_CACHE_HOME: path.join(scratch, "cache"),
-        XDG_RUNTIME_DIR: path.join(scratch, "run")
+        XDG_RUNTIME_DIR: path.join(scratch, "run"),
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=" + path.join(scratch, "run", "bus")
     };
     for (const name of [bin, env.XDG_RUNTIME_DIR]) fs.mkdirSync(name);
     const fixture = (name, source, mode = 0o644) => {
@@ -3889,7 +3890,9 @@ function verifyWatchSetup(backend, temp, judged) {
 const fs = require("node:fs");
 ${body}
 `, 0o755);
-    fs.mkdirSync(path.join(folder, ".git"), { recursive: true });
+    fs.mkdirSync(folder);
+    const init = cp.spawnSync("git", ["init", "--quiet", "--", folder], { env, encoding: "utf8" });
+    assert.equal(init.status, 0, init.stderr);
     fs.mkdirSync(path.join(folder, "state"));
     fixture(path.join(folder, "AGENTS.md"), "# Fixture\n");
     fixture(path.join(folder, "memory/MEMORY.md"), "# Fixture\n");
@@ -3902,11 +3905,24 @@ process.stdout.write(JSON.stringify({ JARVIS_MAIN_HOST: fs.readFileSync(${JSON.s
 `);
     fake(path.join(folder, watchPath), `
 fs.appendFileSync(${JSON.stringify(installerCalls)}, JSON.stringify(process.argv.slice(2)) + "\\n");
-process.exit(98);
+if (JSON.stringify(process.argv.slice(2)) !== JSON.stringify(["install", "--home", ${JSON.stringify(folder)}])) process.exit(98);
+const result = require("node:child_process").spawnSync("systemctl", ["--user", "daemon-reload"], { stdio: "inherit" });
+if (result.status !== 0) process.exit(result.status ?? 98);
+fs.writeFileSync(${JSON.stringify(unit)}, ${JSON.stringify(`LoadState=loaded\nActiveState=active\nWorkingDirectory=${folder}\n`)});
 `);
     fake(path.join(bin, "systemctl"), `
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(managerCalls)}, JSON.stringify(args) + "\\n");
+if (JSON.stringify(args) === JSON.stringify(["--user", "daemon-reload"])) {
+    if (process.env.XDG_RUNTIME_DIR !== ${JSON.stringify(env.XDG_RUNTIME_DIR)}
+        || process.env.DBUS_SESSION_BUS_ADDRESS !== ${JSON.stringify(env.DBUS_SESSION_BUS_ADDRESS)}) process.exit(98);
+    // systemd v263's getpeercred rejects a manager PID invisible to the caller.
+    if (fs.readlinkSync("/proc/self/ns/pid") !== ${JSON.stringify(fs.readlinkSync("/proc/self/ns/pid"))}) {
+        process.stderr.write("Failed to connect to user scope bus via local transport: No data available\\n");
+        process.exit(1);
+    }
+    process.exit(0);
+}
 if (JSON.stringify(args) !== JSON.stringify(["--user", "--property=LoadState,ActiveState,WorkingDirectory", "show", "--", "jarvis-watch.service"])) process.exit(98);
 try { process.stdout.write(fs.readFileSync(${JSON.stringify(unit)}, "utf8")); }
 catch { process.exit(1); }
@@ -3968,6 +3984,12 @@ catch { process.exit(1); }
     assert.equal(judge.statusActionRequest(judged, "vgs.jarvis", true, { setupFleet: roleUnread }, "setupFleet").ok, false,
         "an unreadable role cannot offer a repair");
     assert.equal(fs.readFileSync(managerCalls, "utf8"), lastManagerCalls, "an unreadable role does not query the watch");
+
+    fs.writeFileSync(role, "main-pc:/fixture/main");
+    fs.writeFileSync(unit, loaded("inactive"));
+    run("repair-watch", folder);
+    assert.deepEqual(JSON.parse(fs.readFileSync(installerCalls, "utf8").trim()), ["install", "--home", folder]);
+    assert.equal(value(folder, true).tone, "ok", "Repair watch reaches the user manager from the Setup worker");
 }
 // The Agent fleet row over JUDGED, a judged manifest: hidden with no home,
 // done with the home's mail tool, else, beside a Home folder step that is

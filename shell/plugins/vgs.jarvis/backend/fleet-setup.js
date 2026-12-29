@@ -115,8 +115,8 @@ function fail(key) { throw new Error("jarvis: fleet-setup=" + key); }
 
 // One step in the terminal: COMMAND under the lease, in CWD, with the
 // terminal's input and output. Refuses KEY on any end but exit 0.
-async function step(command, { cwd, env, signal, key }) {
-    const result = await leased("outer", command, { cwd, env, signal, terminal: true });
+async function step(command, { cwd, env, signal, key, mode = "outer" }) {
+    const result = await leased(mode, command, { cwd, env, signal, terminal: true });
     if (result.kind !== "exited") fail(key + " cause=" + result.reason);
     if (result.code !== 0) fail(key + " cause=exit=" + result.code);
 }
@@ -289,7 +289,9 @@ function watchProgram(folder) {
 function installWatch(folder, signal) {
     const env = environment(process.env, ["DBUS_SESSION_BUS_ADDRESS"]);
     // watch.py install owns the user unit and only succeeds once it is active.
-    return step(STEPS.watch(watchProgram(folder), folder), { cwd: folder, env, signal, key: "watch-install" });
+    // systemd checks SO_PEERCRED for its private bus. A new PID namespace
+    // hides the manager's PID, which systemd v263 getpeercred rejects.
+    return step(STEPS.watch(watchProgram(folder), folder), { cwd: folder, env, signal, key: "watch-install", mode: "host" });
 }
 
 async function watchStatus(folder) {

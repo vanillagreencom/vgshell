@@ -2265,7 +2265,8 @@ Item {
     Jarvis.FleetRuntime {
         id: fleetRuntime
         shell: root.shell
-        shape: value => Gate.fleetRoute(value, root.homeReady, Gate.role(root.mainReach) === "satellite")
+        satellite: Gate.role(root.mainReach) === "satellite"
+        shape: value => Gate.fleetRoute(value, root.homeReady, fleetRuntime.satellite)
     }
     Jarvis.HomeRepair {
         id: homeRepair
