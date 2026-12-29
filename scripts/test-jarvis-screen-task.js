@@ -29,7 +29,7 @@ port, mode = PORT, "MODE"
 suite = socket.create_connection(("127.0.0.1", port))
 def tell(**value): suite.sendall((json.dumps(value) + "\\n").encode())
 def say(line, out=sys.stdout): out.write(line + "\\n"); out.flush()
-def fail(line): say("freefall: " + line, sys.stderr); sys.exit(1)
+def fail(line): say("freefall: " + line, sys.stderr); sys.exit(17)
 def standin(*args):
     ran = subprocess.run(args, capture_output=True, text=True)
     return [ran.returncode, ran.stdout, ran.stderr]
@@ -38,9 +38,13 @@ tell(kind="client", argv=sys.argv[1:], env=dict(os.environ), auth=os.path.exists
      move=standin("hyprctl", "dispatch", "hl.dsp.cursor.move({x=1,y=2})"), other=standin("hyprctl", "dispatch", "exit"))
 FAILURES = {
     "signed-out": "Not signed in to Freefall. Sign in with freefall --login",
+    "login": "Missing or invalid ChatGPT login: provider-secret-text",
     "expired": "Skydive offer failed (HTTP 401 Unauthorized): provider-secret-text",
     "allowance": "Skydive offer failed (HTTP 429 Too Many Requests): provider-secret-text (rate_limit_exceeded)",
+    "http-limit": "Skydive offer failed (HTTP 429 Too Many Requests): provider-secret-text",
     "refused": "Skydive offer failed (HTTP 403 Forbidden): provider-secret-text",
+    "no-session": "No session.created message: provider-secret-text",
+    "offer": "Skydive offer failed: provider-secret-text",
     "offline": "Submitting the WebRTC offer: error sending request for url (provider-secret-text)",
     "crash": "provider-secret-text",
 }
@@ -255,24 +259,43 @@ async function main() {
     const quotes = text => /provider-secret-text|Tuesday/.test(text);
     const working = w => until(() => told("helper").length === 1 && w.published.some(value => value?.phase === "working"), "the task works");
 
-    // [mode, outcome, words the sentence must hold to name its end apart from
-    // the others, whether the brain goes on with its own tools]. The sentence
-    // is what the brain speaks from: the product's result.
+    // The brain speaks from the sentence. The audit and log need the end
+    // and the specific cause even where two failures give the same sentence.
     const ENDS = [
-        ["finished", "completed", /^Skydive finished the task\.$/],
-        ["blocked", "failed", /^Skydive could not finish the task\./],
-        ["confirm", "failed", /asked for a permission/],
+        ["finished", "completed", /^Skydive finished the task\.$/, "done"],
+        ["blocked", "failed", /^Skydive could not finish the task\./, "blocked"],
+        ["confirm", "failed", /asked for a permission/, "denied"],
         // Status 0 and a hangup without a DONE line are not a success.
-        ["silent-end", "unknown", /do not know/],
-        ["time-limit-of-client", "unknown", /do not know/],
-        ["signed-out", "failed", /sign in to Codex again/, true],
-        ["expired", "failed", /sign in to Codex again/, true],
-        ["allowance", "failed", /no allowance left/, true],
-        ["refused", "failed", /OpenAI refused/, true],
-        ["offline", "failed", /could not be reached, so nothing started/, true],
-        ["crash", "failed", /before it did anything/, true],
-        ["late-crash", "unknown", /ended with an error\. Part of the task/, true]
+        ["silent-end", "unknown", /do not know/, "unconfirmed"],
+        ["time-limit-of-client", "unknown", /do not know/, "unconfirmed"],
+        ["signed-out", "failed", /sign in to Codex again/, "signed-out", "not-signed-in"],
+        ["login", "failed", /sign in to Codex again/, "signed-out", "invalid-login"],
+        ["expired", "failed", /sign in to Codex again/, "signed-out", "http-401"],
+        ["allowance", "failed", /no allowance left/, "allowance", "rate-limit-exceeded"],
+        ["http-limit", "failed", /no allowance left/, "allowance", "http-429"],
+        ["refused", "failed", /OpenAI refused/, "refused", "http-403"],
+        ["no-session", "failed", /OpenAI refused/, "refused", "no-session-created"],
+        ["offer", "failed", /OpenAI refused/, "refused", "offer-failed"],
+        ["offline", "failed", /could not be reached, so nothing started/, "offline", "submit-offer"],
+        ["crash", "failed", /before it did anything/, "crashed", "unrecognized"],
+        ["late-crash", "unknown", /ended with an error\. Part of the task/, "crashed-late"]
     ];
+
+    async function logged(w, end, cause, exit) {
+        const write = process.stderr.write;
+        let log = "";
+        process.stderr.write = line => { log += line; return true; };
+        let value;
+        try { value = await w.run(); } finally { process.stderr.write = write; }
+        const audited = fs.readFileSync(path.join(w.auditRoot, "audit/2026-12-28.jsonl"), "utf8");
+        const rows = audited.trim().split("\n").map(JSON.parse).filter(row => row.tool === "screen.task");
+        assert.deepEqual(rows.map(row => row.outcome), ["pending", "pending", value.outcome], end);
+        assert.deepEqual(rows.map(row => row.screenTask), [undefined, undefined,
+            { end, ...(cause ? { cause } : {}), ...(exit ? { exit } : {}) }], end);
+        assert.equal(log, "jarvis: info screen-task=" + end + (cause ? " cause=" + cause : "") + (exit ? " exit=" + exit : "") + "\n");
+        assert.doesNotMatch(audited + log, /provider-secret-text|Tuesday|Answer Ann|Sent the answer|mail asks|No permission to send|Inbox|FIX-1/);
+        return value;
+    }
     const ARGV = ["--mode", "linux", "--transport", "rust", "--interactive", "--no-mic", "--no-auto-update", "--no-wake-word",
         "--no-planner", "--no-task-memory", "--no-hyprland-bindings", "--monitors=FIX-1", "--timeout", "130"];
 
@@ -303,17 +326,15 @@ async function main() {
             assert.equal(call.length, 5 + ARGV.length + 1);
         }],
         ["ends", async folder => {
-            for (const [mode, outcome, words, tells = false] of ENDS) {
+            for (const [mode, outcome, words, end, cause] of ENDS) {
                 show([plain()]);
                 await within(folder, mode, {}, async w => {
-                    const value = await w.run();
+                    const value = await logged(w, end, cause, cause ? 17 : undefined);
                     assert.equal(value.outcome, outcome, mode + ": " + value.text);
                     assert.match(value.text, words, mode);
-                    assert.equal(TELLS.test(value.text), tells, mode + ": the user hears why first");
+                    assert.equal(TELLS.test(value.text), cause !== undefined || mode === "late-crash", mode + ": the user hears why first");
                     assert.deepEqual(value.labels, ["desktop"], mode + ": a fixed sentence needs no release");
                     assert.equal(quotes(value.text), false, mode + ": no provider text");
-                    const audited = fs.readFileSync(path.join(w.auditRoot, "audit/2026-12-28.jsonl"), "utf8");
-                    assert.equal(audited.includes("provider-secret-text"), false, mode + ": the audit holds no provider text");
                     await clean(w, mode);
                     if (mode === "finished") {
                         assert.deepEqual(w.published, ["starting", "working", "ending"].map(phase => ({ name: CALL.name, phase, sharedWith: "OpenAI" })).concat([null]));
@@ -339,7 +360,7 @@ async function main() {
             for (const sends of [false, true]) for (const mode of ["finished", "blocked"]) {
                 show([plain()]);
                 await within(folder, mode, { sends }, async w => {
-                    const value = await w.run();
+                    const value = await logged(w, mode === "finished" ? "done" : "blocked");
                     const words = mode === "finished" ? "Sent the answer to Ann." : "The mail asks for a password.";
                     assert.equal(value.text.includes(words), sends, mode);
                     assert.deepEqual(value.labels, sends ? ["desktop", "screen"] : ["desktop"], mode);
@@ -577,14 +598,17 @@ async function main() {
             fs.appendFileSync(path.join(wrong.folder, "freefall-wayland"), "# changed\n");
             const missing = programs("finished");
             fs.unlinkSync(path.join(missing.folder, "freefall-rtc"));
-            for (const [name, options, clients, words] of [["missing", { installed: missing }, [plain()], /not installed/],
+            const invalid = { folder: root, pins: { ["provider-secret-text".repeat(20)]: "" } };
+            for (const [name, options, clients, words] of [["internal", { installed: invalid }, [plain()], /before it did anything/],
+                ["missing", { installed: missing }, [plain()], /not installed/],
                 ["version", { installed: wrong }, [plain()], /not the version/], ["never", { cloudVision: "never" }, [plain()], /Screen to cloud/],
                 ["private", { hides: false }, [plain(), secret()], /could not be hidden/], ["sign-in", {}, [plain()], /sign in to Codex again/]]) {
                 show(clients);
                 if (name === "sign-in") fs.renameSync(auth, auth + ".away");
                 try {
                     await within(folder, "finished", options, async w => {
-                        const value = await w.run();
+                        const end = name === "sign-in" ? "signed-out" : name === "internal" ? "crashed" : name;
+                        const value = await logged(w, end, name === "internal" ? "internal" : undefined);
                         assert.equal(value.outcome, "failed", name);
                         assert.match(value.text, words, name);
                         assert.equal(TELLS.test(value.text), name !== "private", name + ": the user hears why first");

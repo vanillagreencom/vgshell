@@ -159,6 +159,11 @@ function eventRecord(event, time) {
     if ((event.failure !== undefined || reason !== undefined) && (kind !== "action" || outcome !== "failed"
             || !Object.hasOwn(Tools.TABLE, tool) || Tools.TABLE[tool].executor !== "vision"
             || typeof reason !== "string" || !(VISION_REASONS.includes(reason) || VISION_COMMAND.test(reason)))) fail("reason");
+    const { screenTask } = event;
+    if (screenTask !== undefined && (kind !== "action" || tool !== "screen.task" || decision !== "confirm"
+            || screenTask === null || typeof screenTask !== "object" || Array.isArray(screenTask)
+            || Object.keys(screenTask).some(key => !["end", "cause", "exit"].includes(key))
+            || !require("./ScreenTask.js").validEnd(screenTask, outcome))) fail("screen-task");
     // An action the local matcher proposed, not a brain (Tools.match).
     if (event.proposer !== undefined && (kind !== "action" || event.proposer !== "matcher")) fail("proposer");
     // The kinds of the saved Always allow keys a row's consent went under
@@ -173,6 +178,7 @@ function eventRecord(event, time) {
         ...(refusal === undefined ? {} : { refusal }),
         ...(event.cause === undefined ? {} : { cause: event.cause }),
         ...(reason === undefined ? {} : { reason }),
+        ...(screenTask === undefined ? {} : { screenTask: { end: screenTask.end, cause: screenTask.cause, exit: screenTask.exit } }),
         ...(event.proposer === undefined ? {} : { proposer: event.proposer }),
         ...(event.standing === undefined ? {} : { standing: event.standing.slice() }),
         ...(event.capture === undefined ? {} : { capture: captureRecord(kind, tool, event.capture) }) };

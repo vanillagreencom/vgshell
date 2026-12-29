@@ -590,6 +590,32 @@ world(() => {
         "fs.writeFileSync(file, fs.readFileSync(candidate)); fs.renameSync(candidate, file);", checkMigrationAtomic);
     mutant(file, "refused audit format", "if (seedError !== null) throw seedError;\n        Private.directory(state);",
         "Private.directory(state);", checkFormatRefusal);
+    // ScreenTask's final facts stay in the store. Problems only shows the
+    // ordinary action outcome, including when it reads the row on restart.
+    function checkScreenTask(logic) {
+        const root = state();
+        const screenTask = { end: "refused", cause: "http-403", exit: 17 };
+        const action = { ...event, tool: "screen.task", effect: "external", args: { task: "PRIVATE", name: "PRIVATE" },
+            decision: "confirm", confirmed: "physical", outcome: "failed", screenTask };
+        let failures;
+        withWriter(logic, { state: root }, writer => {
+            assert.equal(writer.record(action).kind, "recorded");
+            assert.deepEqual(records(root)[0].screenTask, screenTask);
+            failures = writer.failures();
+            assert.deepEqual(failures, [{ time: new Date(today).toISOString(), tool: "screen.task", effect: "external",
+                decision: "confirm", outcome: "failed", refusal: null, cause: null }]);
+            for (const change of [
+                { tool: "vision.screen" }, { outcome: "pending" }, { outcome: "completed" }, { decision: "refuse" },
+                ...[{ end: "PRIVATE" }, { cause: "PRIVATE" }, { cause: "http-429" }, { exit: "17" }, { exit: 0 },
+                    { exit: 256 }, { exit: undefined }, { text: "PRIVATE" }].map(fields => ({ screenTask: { ...screenTask, ...fields } }))
+            ]) assert.equal(writer.record({ ...action, ...change }).cause, "screen-task", JSON.stringify(change));
+            assert.equal(records(root).length, 1);
+        });
+        withWriter(logic, { state: root }, writer => assert.deepEqual(writer.failures(), failures));
+    }
+    checkScreenTask(Audit);
+    mutant(file, "screen task cause", '|| !require("./ScreenTask.js").validEnd(screenTask, outcome)', "", checkScreenTask);
+
     // A vision capture's facts: numbers and a digest, never image bytes.
     const capture = { box: [0, 0, 320, 200], scale: 1.25, width: 400, height: 250, bytes: 1024, sha256: "0a".repeat(32), masks: 2 };
     const vision = { ...event, tool: "vision.screen", args: {}, effect: "read", outcome: "completed", capture };

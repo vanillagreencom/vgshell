@@ -145,20 +145,25 @@ function start({ programs, names, system, signIn, socket, control, monitor }) {
 }
 
 // What a start that failed prints on stderr, first match wins. The text can
-// quote the provider, so only the cause leaves this table.
+// quote the provider, so only the end and the fixed cause leave this table.
 const CAUSES = [
-    [/Submitting the WebRTC offer/, "offline"],
-    [/rate_limit_exceeded|HTTP 429/, "allowance"],
-    [/Not signed in to Freefall|Missing or invalid ChatGPT login|HTTP 401/, "signed-out"],
-    [/HTTP 403|Skydive offer failed/, "refused"],
-    [/No session\.created message/, "refused"]
+    [/Submitting the WebRTC offer/, "offline", "submit-offer"],
+    [/rate_limit_exceeded/, "allowance", "rate-limit-exceeded"],
+    [/HTTP 429/, "allowance", "http-429"],
+    [/Not signed in to Freefall/, "signed-out", "not-signed-in"],
+    [/Missing or invalid ChatGPT login/, "signed-out", "invalid-login"],
+    [/HTTP 401/, "signed-out", "http-401"],
+    [/HTTP 403/, "refused", "http-403"],
+    [/No session\.created message/, "refused", "no-session-created"],
+    [/Skydive offer failed/, "refused", "offer-failed"],
+    [/.*/, "crashed", "unrecognized"]
 ];
 
 /** The cause of one stderr line, or null for a line that states none. */
 function cause(line) {
     if (!line.startsWith("freefall: ")) return null;
-    const row = CAUSES.find(([pattern]) => pattern.test(line));
-    return row === undefined ? "crashed" : row[1];
+    const [, end, cause] = CAUSES.find(([pattern]) => pattern.test(line));
+    return { end, cause };
 }
 
 /** The tagged event of one stdout line, or null. */
@@ -203,6 +208,15 @@ const ENDS = Object.freeze({
     crashed: ["failed", "Skydive ended with an error before it did anything." + OWN_TOOLS],
     "crashed-late": ["unknown", "Skydive ended with an error." + PART + OWN_TOOLS]
 });
+
+// Audit checks the same end and cause pairs on write and on restart.
+function validEnd({ end, cause, exit }, outcome) {
+    if (typeof end !== "string" || !Object.hasOwn(ENDS, end) || ENDS[end][0] !== outcome) return false;
+    if (cause === undefined) return exit === undefined && !["offline", "allowance", "refused"].includes(end);
+    if (cause === "internal") return exit === undefined && ["crashed", "crashed-late"].includes(end);
+    return Number.isInteger(exit) && exit > 0 && exit <= 255
+        && CAUSES.some(([, key, match]) => key === end && match === cause);
+}
 
 function digest(file) {
     return new Promise((resolve, reject) => {
@@ -567,7 +581,8 @@ function create({ environment, read, captureHidden, directory, client, state, se
             // connection, so only a report line states an end.
             if (result.code === 0) return { end: seen.denied ? "denied" : "unconfirmed", text: "" };
             if (seen.commands) return { end: "crashed-late", text: "" };
-            return { end: seen.cause ?? "crashed", text: "" };
+            if (result.code === null) return { end: "crashed", text: "" };
+            return { ...seen.cause ?? { end: "crashed", cause: "unrecognized" }, exit: result.code, text: "" };
         case "error": return { end: "crashed", text: "" };
         default: throw new Error("jarvis: screen-task=result " + result.kind);
         }
@@ -630,16 +645,17 @@ function create({ environment, read, captureHidden, directory, client, state, se
         } };
         running = task;
         task.phase("starting");
-        task.settled = perform(call, task, authorize).finally(() => ended.signal.aborted ? undefined : veil.restore()).catch(error => {
-            // As the vision executor's, an internal error names its cause on
-            // the daemon's stderr and gives the brain none of its text.
-            process.stderr.write("jarvis: warn screen-task=internal cause=" + (error?.code ?? error?.message ?? "unknown") + "\n");
-            return { end: task.shared ? "crashed-late" : "crashed", text: "" };
-        }).then(value => {
+        task.settled = perform(call, task, authorize).finally(() => ended.signal.aborted ? undefined : veil.restore())
+            .catch(() => ({ end: task.shared ? "crashed-late" : "crashed", cause: "internal", text: "" })).then(value => {
             running = null;
             publish(null);
             if (task.shared) observe({ gen: action.gen, op: action.brain }, ["screen"]);
-            done(answer(value));
+            if (value.refusal !== undefined) { done(answer(value)); return; }
+            const { end, cause, exit } = value;
+            const screenTask = { end, ...(cause === undefined ? {} : { cause }), ...(exit === undefined ? {} : { exit }) };
+            process.stderr.write("jarvis: info screen-task=" + end + (cause === undefined ? "" : " cause=" + cause)
+                + (exit === undefined ? "" : " exit=" + exit) + "\n");
+            done({ ...answer(value), screenTask });
         });
     }
 
@@ -686,4 +702,4 @@ function install({ router, session, data, ...options }) {
     return { close() { lifetime = "closed"; return screen.close(); } };
 }
 
-module.exports = { install, start, BOUNDS };
+module.exports = { install, start, BOUNDS, validEnd };
