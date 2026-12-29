@@ -1370,18 +1370,27 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
   # under this layout's follow_mouse 2 Hyprland then releases the held
   # button (v0.57.2 SeatManager.cpp setGrab, InputManager.cpp
   # refocusLastWindow). So the first drag only closes the panel, and the
-  # next one drags (D159).
+  # next one drags (D159). That release drops Clock where the pointer is by
+  # then, so the first drag stays on the bar with the button held until its
+  # end is read, and it goes left, where the first widget of the centre
+  # section keeps its place.
   bc_owner_drag() {
-    local x y presses key="bar:$bc_first" start="$failures"
+    local x y presses ends pid input key="bar:$bc_first" start="$failures"
     bc_owner_rest && bc_owner_to vgs.tailscale "for a drag of Clock" && read -r x y < <(bc_owner_point vgs.clock) || return 1
     offbar_saved="$sandbox/bar-owner-saved.json"
     cp -- "$home/.config/vgshell/shell.json" "$offbar_saved" || return 1
     read_count presses "Clock presses before the drags" log_lines 'bar: press plugin=vgs\.clock$' || return 1
-    pointer_dispatch "$x" "$y" drag "$((x + 24))" "$y" "$x" 1500 || return 1
-    pointer_at="$x 1500"
+    read_count ends "the bars' ended grabs before the drags" log_lines 'popup grab: cleared ' || return 1
+    coproc bc_held { pointer_dispatch "$x" "$y" drag "$((x - 24))" "$y" hold; }
+    pid="${bc_held_PID:-}" input="${bc_held[1]:-}"
+    [[ -n $pid && -n $input ]] || return 1
     expect_poll "the drag over an open panel presses Clock" "$((presses + 1))" log_lines 'bar: press plugin=vgs\.clock$'
+    expect_poll "the drag over an open panel starts and ends the bars' grab" "$((ends + 1))" log_lines 'popup grab: cleared '
     expect_poll "the drag over an open panel closes Tailscale" closed bc_state vgs.tailscale
-    expect_poll "the drag over an open panel is over" false ipc smoke readInstance "$key" vgs.clock frameDragging
+    expect_poll "the drag over an open panel is over with the button held" false ipc smoke readInstance "$key" vgs.clock frameDragging
+    exec {input}>&-
+    wait "$pid" || return 1
+    pointer_at="$((x - 24)) $y"
     expect "the drag over an open panel opens no surface" none bc_others ""
     expect "the drag over an open panel asks nothing" false ipc smoke readInstance "$key" vgs.clock frameDialogOpen
     expect "the drag over an open panel leaves the bar's order" unchanged offbar_unchanged
