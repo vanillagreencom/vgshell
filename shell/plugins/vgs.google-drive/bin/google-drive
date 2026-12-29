@@ -12,6 +12,10 @@
 //       authorization-required, error. waiting: the keyring was locked
 //       while logind read no login session open for the user, so the pair
 //       keeps its earlier state and is owed a pass once a session opens.
+//       A two-way pair whose only failure is trashes Google refused takes
+//       each such file out of the shared folder, or copies it back here,
+//       and syncs again (settleTrashes). When Google asks to wait it
+//       reads idle with its earlier last success, and the next run goes on.
 //   google-drive status [--quiet]
 //       renders the status record, writes it and prints it as one JSON line
 //       (nothing with --quiet: the service's ExecStopPost, and the
@@ -21,7 +25,10 @@
 //       The record's `units` is installed, absent or stale (unitsState);
 //       each of its `pairs` carries `remote` and `local` from the pair list.
 //       The record's `attention`, when set, is { reasons, key, notified }:
-//       notified is true once `attention-seen` named that key. Each of its
+//       notified is true once `attention-seen` named that key. The reason
+//       `files` tells once of what became of files (TOLD_NOTES), with that
+//       conflict's own key, and waits for the other reasons' notice.
+//       Each of its
 //       `conflicts` carries `needs`, "you" or "nothing" (needsOf), and
 //       `needsYou` counts the ones that need the user; only those make the
 //       `conflicts` reason and its key. Each conflict also carries `key`,
@@ -30,6 +37,7 @@
 //   google-drive attention-seen <key>
 //       records that the plugin notified the user of attention KEY, so no
 //       later render or shell start notifies again; prints `seen=<key>`.
+//       The key of a note marks that note told for good.
 //   google-drive dismiss <key>
 //       hides the conflict row KEY, one that needs nothing, from the
 //       popover until its record changes; prints `dismissed=<key>`. A key
@@ -66,8 +74,10 @@
 //       changes no data, baseline or pause; prints `two-way=<value>`.
 //   google-drive initialize --pair <id>
 //       the declared initialization TUI's explicit equal-set comparison,
-//       preview and confirmation. Never clears a pause. Prints
-//       `initialized=<id>` only after supported rclone resync succeeds.
+//       preview and confirmation. A folder on one side only is listed in
+//       the preview and created on the other side after the consent. Never
+//       clears a pause. Prints `initialized=<id>` only after supported
+//       rclone resync and one normal run succeed.
 //   google-drive pairs [--lines]
 //       one JSON line, { pairs, error }; with --lines, one `<id>\t<label>`
 //       line per pair, for the Remove a folder pair TUI's list.
@@ -76,14 +86,16 @@
 //       starts a valid empty list and prints `reset=<kept-name>`.
 //   google-drive pair-add --definition <json> | pair-remove <id>
 //       one validated change to the pair list; prints `added=<id>` or
-//       `removed=<id>`. Removing a pair deletes no file. A pair-add on a
+//       `removed=<id>`. Removing a pair deletes no file. pair-add refuses
+//       a Drive folder that is only a shortcut, when Google can be asked. A
+//       pair-add on a
 //       home with no units also installs them and prints install's line,
 //       or `install=failed <refusal>` with the pair kept and exit 0.
 //
 // Files: the pair list is $XDG_CONFIG_HOME/vgshell/google-drive/pairs.json;
 // the units are $XDG_CONFIG_HOME/systemd/user/vgs-google-drive.service and
 // .timer; status.json, control.json (pause, the notified attention key and
-// the dismissed conflict keys) and pairs/<id>/ (state.json, inventory.json,
+// the told and dismissed conflict keys) and pairs/<id>/ (state.json, inventory.json,
 // conflicts/, exports/, bisync/ and bisync-filters.txt) are under
 // $XDG_STATE_HOME/vgshell/google-drive/; the locks
 // are under $XDG_RUNTIME_DIR/vgshell/google-drive/; the copy the units run
@@ -163,6 +175,11 @@ const FAILURES = [
     { kind: "deletion-limit", pattern: /too many deletes/i },
     { kind: "bisync-recovery-required", pattern: /cannot find prior Path1 or Path2 listings|Must run --resync to recover|path1 and path2 are out of sync/i }
 ];
+// Google's reasons for a 403 that asks the caller to slow down
+// (developers.google.com/workspace/drive/api/guides/handle-errors); a 429
+// says the same. rclone's error text repeats the reason or the code.
+const RATE_REASONS = ["rateLimitExceeded", "userRateLimitExceeded"];
+const RATE_LIMITED = new RegExp("\\b(?:" + RATE_REASONS.join("|") + ")\\b|googleapi: Error 429\\b");
 // The pair state a lastError kind makes; every other kind is `error`.
 const FAILURE_STATES = {
     "credential-absent": "authorization-required",
@@ -500,27 +517,31 @@ function readPairs() {
 
 // ---------------------------------------------------------- pause record
 
-// { paused, pausedPairs, notifiedKey, dismissed }: notifiedKey is the
+function keyList(value) {
+    return Array.isArray(value) && value.every(k => typeof k === "string" && CONFLICT_KEY.test(k)) ? value : [];
+}
+
+// { paused, pausedPairs, notifiedKey, dismissed, told }: notifiedKey is the
 // attention key the plugin last notified of, or null; dismissed the
-// conflict keys the user dismissed (dismissVerb). A record with no list,
-// as every record before dismissals has, or a list that is not keys,
-// dismisses nothing: the rows show again, and nothing else is lost.
+// conflict keys the user dismissed (dismissVerb); told the notes the plugin
+// notified of. A record without one of these lists, as an earlier one is,
+// or with a list that is not keys, dismisses and told nothing: the rows
+// show again, and nothing else is lost.
 function readControl() {
     const read = readJson(controlFile);
     if (read.kind === "ok" && plain(read.value) && typeof read.value.paused === "boolean" && Array.isArray(read.value.pausedPairs)) {
         if (hasOwn(read.value, "twoWaySync") && typeof read.value.twoWaySync !== "boolean")
-            return { paused: true, pausedPairs: [], notifiedKey: null, dismissed: [], twoWaySync: true, error: "two-way-shape" };
-        const dismissed = read.value.dismissed;
+            return { paused: true, pausedPairs: [], notifiedKey: null, dismissed: [], told: [], twoWaySync: true, error: "two-way-shape" };
         return { paused: read.value.paused, pausedPairs: read.value.pausedPairs, notifiedKey: typeof read.value.notifiedKey === "string" ? read.value.notifiedKey : null,
-            dismissed: Array.isArray(dismissed) && dismissed.every(k => typeof k === "string" && CONFLICT_KEY.test(k)) ? dismissed : [],
+            dismissed: keyList(read.value.dismissed), told: keyList(read.value.told),
             modeAdmitted: read.value.modeAdmitted,
             twoWaySync: read.value.twoWaySync === undefined ? true : read.value.twoWaySync };
     }
-    if (read.kind === "absent") return { paused: false, pausedPairs: [], notifiedKey: null, dismissed: [], twoWaySync: true };
+    if (read.kind === "absent") return { paused: false, pausedPairs: [], notifiedKey: null, dismissed: [], told: [], twoWaySync: true };
     // A pause record that cannot be read holds every run back, so a pause
     // the user set is never lost to a damaged file.
     log("control=" + (read.kind === "bad" ? read.reason : "shape") + " paused=assumed");
-    return { paused: true, pausedPairs: [], notifiedKey: null, dismissed: [], twoWaySync: true, error: read.kind === "bad" ? read.reason : "shape" };
+    return { paused: true, pausedPairs: [], notifiedKey: null, dismissed: [], told: [], twoWaySync: true, error: read.kind === "bad" ? read.reason : "shape" };
 }
 
 // Decide once before pair-add can turn an empty install into one with pairs.
@@ -551,7 +572,8 @@ function readPairState(id) {
     const empty = { state: "idle", startedAt: null, lastAttempt: null, lastSuccess: null, lastError: null, changes: null, records: [], baseline: null };
     if (read.kind === "absent") return empty;
     if (read.kind === "ok" && plain(read.value) && validRecords(read.value.records)
-        && (read.value.shortcuts === undefined || Array.isArray(read.value.shortcuts) && read.value.shortcuts.every(relativePath)))
+        && (read.value.shortcuts === undefined || Array.isArray(read.value.shortcuts) && read.value.shortcuts.every(relativePath))
+        && validNotes(read.value))
         return Object.assign(empty, read.value);
     return Object.assign(empty, { state: "error", lastError: { kind: "baseline-evidence-unreadable", at: null, mayHaveChanged: false } });
 }
@@ -889,6 +911,164 @@ function rclone(args, env, secrets, lock, discover = false) {
     return { ok: false, kind: failureKind(out.status, stderr), exit: out.status, stderr: stderr };
 }
 
+// ------------------------------------------------------------ Google calls
+
+// What rclone has no option for goes to Google directly: the signed-in
+// account's address, and taking a file out of a folder.
+const DRIVE_URL = "https://www.googleapis.com/drive/v3/";
+const TOKEN_URL = "https://oauth2.googleapis.com/token";
+// A call longer than this is given up.
+const GOOGLE_SECONDS = 20;
+
+// One curl call to URL with INPUT on its stdin: { kind: "read", body } for
+// a 200 JSON response, { kind: "accepted" } for a 2xx write, or
+// { kind: "limited" | "refused" | "unread", reason }: limited when Google
+// asks to wait, refused for other HTTP failures, unread for no answer.
+// Every secret goes in INPUT, never in WORDS, which are argv; -q, first,
+// keeps a user's .curlrc out; curl's stderr is dropped, and REASON never
+// holds Google's text.
+function googleRequest(words, url, input, write = false) {
+    const bin = which("curl");
+    if (bin === null) return { kind: "unread", reason: "curl-missing" };
+    const out = childProcess.spawnSync(bin, ["-q", "--silent", "--proto", "=https", "--max-time", String(GOOGLE_SECONDS), "--write-out", "\n%{http_code}"].concat(words, [url]),
+        { input: input, encoding: "utf8", stdio: ["pipe", "pipe", "ignore"], env: childEnv(), timeout: (GOOGLE_SECONDS + 10) * 1000, killSignal: "SIGKILL" });
+    if (out.status === null) return { kind: "unread", reason: "curl-timeout" };
+    if (out.status !== 0) return { kind: "unread", reason: "curl-failed exit=" + out.status };
+    const at = out.stdout.lastIndexOf("\n");
+    const code = out.stdout.slice(at + 1);
+    if (write && /^2\d\d$/.test(code)) return { kind: "accepted" };
+    let body = null;
+    try {
+        body = JSON.parse(out.stdout.slice(0, at));
+    } catch (_e) {
+        // An answer that is not JSON is judged by its code alone.
+    }
+    const errors = plain(body) && plain(body.error) && Array.isArray(body.error.errors) ? body.error.errors : [];
+    if (code === "429" || code === "403" && errors.some(e => plain(e) && RATE_REASONS.includes(e.reason))) return { kind: "limited", reason: "http=" + code };
+    if (code !== "200") return { kind: "refused", reason: "http=" + code };
+    return plain(body) ? { kind: "read", body: body } : { kind: "unread", reason: "not-json" };
+}
+
+// The access token as the header line curl reads from its stdin
+// (`--header @-`, curl 7.55.0 and later).
+const BEARER = ["--header", "@-"];
+function bearer(access) {
+    return "Authorization: Bearer " + access + "\n";
+}
+
+function validAccess(value) {
+    return typeof value === "string" && /^[\x21-\x7e]+$/.test(value);
+}
+
+// A fresh access token from the stored sign-in, since the stored one is
+// fresh only at the sign-in and rclone keeps its own in memory:
+// { kind: "read", access } or googleRequest's failure. The refresh request
+// is developers.google.com/identity/protocols/oauth2/native-app,
+// "Refreshing an access token".
+function freshAccess(values) {
+    let stored;
+    try {
+        stored = JSON.parse(values.token);
+    } catch (_e) {
+        return { kind: "unread", reason: "token-unreadable" };
+    }
+    if (!plain(stored) || typeof stored.refresh_token !== "string") return { kind: "unread", reason: "token-unreadable" };
+    const got = googleRequest(["--data", "@-"], TOKEN_URL, new URLSearchParams({
+        client_id: values["client-id"], client_secret: values["client-secret"], refresh_token: stored.refresh_token, grant_type: "refresh_token"
+    }).toString());
+    if (got.kind !== "read") return got;
+    return validAccess(got.body.access_token) ? { kind: "read", access: got.body.access_token } : { kind: "unread", reason: "access-token" };
+}
+
+// A Drive object id as it may stand in a URL. rclone lists a shortcut's
+// two ids with a tab between, which this refuses.
+const DRIVE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const FOLDER_MIME = "application/vnd.google-apps.folder";
+
+const DRIVE_FILE_FIELDS = "id,name,parents,trashed,mimeType,md5Checksum,ownedByMe,owners(emailAddress),capabilities(canTrash,canRemoveMyDriveParent,canEdit)";
+
+function driveFile(access, id, fields = DRIVE_FILE_FIELDS) {
+    return googleRequest(BEARER, DRIVE_URL + "files/" + id + "?supportsAllDrives=true&fields=" + fields, bearer(access));
+}
+
+// Drive uses EncodeInvalidUtf8, then lsjson emits the Standard name
+// (rclone v1.76.1 backend/drive/drive.go, lib/encoder/{encoder,standard}.go).
+// Refuse names whose decoded bytes lsjson cannot represent losslessly.
+function standardDriveName(name) {
+    if (typeof name !== "string" || Buffer.from(name).toString("utf8") !== name) return null;
+    const parts = name.match(/‛(?:[a-fA-F0-9]{2}|‛|␀)|␀|[^‛␀]+|‛/g) || [];
+    const bytes = Buffer.concat(parts.map(part => {
+        if (/^‛[a-fA-F0-9]{2}$/.test(part)) return Buffer.from(part.slice(1), "hex");
+        return Buffer.from(part === "␀" ? "\0" : part === "‛‛" || part === "‛␀" ? part.slice(1) : part);
+    }));
+    const decoded = bytes.toString("utf8");
+    if (!bytes.equals(Buffer.from(decoded))) return null;
+    if (decoded === "." || decoded === "..") return decoded.replace(/\./g, "．");
+    if (decoded === "．" || decoded === "．．") return decoded.replace(/．/g, "‛．");
+    return decoded.replace(/[\/\x00-\x1f\x7f\u2400-\u241f\u2421‛／]/g, ch => {
+        if (ch === "/") return "／";
+        const code = ch.charCodeAt(0);
+        if (code < 0x20) return String.fromCharCode(0x2400 + code);
+        return code === 0x7f ? "␡" : "‛" + ch;
+    });
+}
+
+// The address of the other account that owns FILE, driveFile's answer for
+// the listed ITEM, a file or a folder, in the folder PARENT, when the
+// account ADDRESS may not trash it; null when any field is missing,
+// malformed or not as listed.
+function foreignOwner(file, item, parent, address) {
+    const owners = Array.isArray(file.owners) ? file.owners.map(o => plain(o) ? o.emailAddress : undefined) : [];
+    const name = standardDriveName(file.name);
+    const stands = file.id === item.ID && name !== null && name === item.Name
+        && (item.IsDir || listedMd5(item) !== null && file.md5Checksum === listedMd5(item))
+        && file.trashed === false && typeof file.mimeType === "string" && item.IsDir === (file.mimeType === FOLDER_MIME)
+        && Array.isArray(file.parents) && file.parents.length === 1 && file.parents[0] === parent
+        && file.ownedByMe === false && owners.length > 0 && owners.every(o => validAddress(o) && o.toLowerCase() !== address.toLowerCase())
+        && plain(file.capabilities) && file.capabilities.canTrash === false;
+    return stands ? owners[0] : null;
+}
+
+// Takes the file ID out of the folder PARENT, which deletes and trashes
+// nothing: files.update with removeParents. { kind: "taken" }, or
+// { kind: "kept" } for a refusal or a parent still present, or
+// { kind: "unverified", limited } when the follow-up cannot tell.
+function leaveFolder(access, id, parent) {
+    const got = googleRequest(["--request", "PATCH"].concat(BEARER, ["--header", "Content-Type: application/json", "--data", "{}"]),
+        DRIVE_URL + "files/" + id + "?removeParents=" + parent + "&supportsAllDrives=true&fields=id,parents", bearer(access), true);
+    if (got.kind !== "accepted" && got.kind !== "unread") return got;
+    // VGS-2950's live proof saw 204 with no body. Even a lost answer
+    // can mean the write took effect. Read once, never repeat the write.
+    // A 404 on the ID just read by takeOut means access ended with removal.
+    const verified = driveFile(access, id, "id,parents");
+    if (verified.kind === "refused" && verified.reason === "http=404") return { kind: "taken" };
+    if (verified.kind === "read" && verified.body.id === id) {
+        // A direct share can keep the file visible after its only visible
+        // parent disappears. takeOut just confirmed that parent by ID.
+        const parents = verified.body.parents;
+        if (parents === undefined) return { kind: "taken" };
+        if (parentIds(parents)) return { kind: parents.includes(parent) ? "kept" : "taken" };
+    }
+    return { kind: "unverified", limited: verified.kind === "limited",
+        stop: verified.reason === "http=401" || verified.kind === "unread" && verified.reason !== "not-json" };
+}
+
+function parentIds(value) {
+    return Array.isArray(value) && value.every(id => typeof id === "string" && DRIVE_ID.test(id));
+}
+
+// Whether the folder ID holds nothing outside the trash, native documents
+// and shortcuts included: { kind: "read", empty } or googleRequest's failure.
+function folderEmpty(access, id) {
+    const got = googleRequest(BEARER, DRIVE_URL + "files?q=" + encodeURIComponent("'" + id + "' in parents and trashed=false")
+        + "&fields=files(id),nextPageToken,incompleteSearch&pageSize=1&supportsAllDrives=true&includeItemsFromAllDrives=true", bearer(access));
+    if (got.kind !== "read") return got;
+    const { files, nextPageToken, incompleteSearch } = got.body;
+    if (!Array.isArray(files) || nextPageToken !== undefined && nextPageToken !== "" || incompleteSearch !== undefined && incompleteSearch !== false)
+        return { kind: "unread", reason: "incomplete-list" };
+    return { kind: "read", empty: files.length === 0 };
+}
+
 // ------------------------------------------------------- conflict records
 
 function recordKey(record) {
@@ -1192,7 +1372,7 @@ function classifyBeforeCopy(pair, listing, inventory, records) {
 function classifyDisplaced(id, inventory, records) {
     const root = path.join(pairDir(id), "conflicts");
     const kept = records.slice();
-    const known = new Set(kept.map(r => r.stored));
+    const known = new Set(kept.map(r => r.stored).concat((readPairState(id).notes || []).flatMap(n => n.stored === undefined ? [] : n.paths.map(rel => n.stored + "/" + rel))));
     for (const stored of filesUnder(root)) {
         if (known.has(stored)) continue;
         const rel = stored.slice(stored.indexOf("/") + 1);
@@ -1283,9 +1463,7 @@ function rcloneFilterLiteral(rel) {
     return "/" + rel.replace(/[\\*?\[\]{}]/g, "\\$&");
 }
 
-// rclone v1.76.1 backend/drive/drive.go resolveShortcut and baseObject.ID
-// expose target ID, tab, shortcut ID on both files and directories. A
-// missing target has its own MIME type. Only this read may follow links.
+// Only this read and shortcutOnPath may follow links; isShortcut tells one.
 function shortcutPlan(pair, state, inventory, env, secrets, lock) {
     const listed = rclone(["lsjson", "-R", "--disable", "ListR", "--hash", "--hash-type", "md5",
         remotePath(pair), "--drive-export-formats", EXPORT_FORMATS].concat(filterArgs()), env, secrets, lock, true);
@@ -1295,8 +1473,7 @@ function shortcutPlan(pair, state, inventory, env, secrets, lock) {
     if (!Array.isArray(items) || items.some(i => !plain(i) || !relativePath(i.Path) || !i.ID || typeof i.ID !== "string"
         || typeof i.IsDir !== "boolean" || typeof i.MimeType !== "string"))
         return { ok: false, kind: "listing-unreadable" };
-    const isLink = i => i.ID.includes("\t") || i.MimeType === "application/vnd.google-apps.shortcut.dangling";
-    const links = new Set(items.filter(isLink).map(i => i.Path));
+    const links = new Set(items.filter(isShortcut).map(i => i.Path));
     // drive.go itemToDirEntry logs the relative path and returns nil, nil
     // for an ancestor loop. Errorf does not count an error, so lsjson
     // finishes with exit 0 (cmd/cmd.go Run and resolveExitCode).
@@ -1306,7 +1483,7 @@ function shortcutPlan(pair, state, inventory, env, secrets, lock) {
         if (!loop || !relativePath(loop[1])) return { ok: false, kind: "listing-unreadable" };
         links.add(loop[1]);
     }
-    const real = new Set(items.filter(i => !isLink(i)).map(i => i.Path));
+    const real = new Set(items.filter(i => !isShortcut(i)).map(i => i.Path));
     if ([...links].some(rel => real.has(rel))) return { ok: false, kind: "listing-ambiguous" };
     const previous = (state.shortcuts || []).concat(Object.keys(inventory).filter(rel => (inventory[rel].id || "").includes("\t")));
     const paths = Array.from(new Set([...links, ...previous])).sort()
@@ -1348,7 +1525,8 @@ function failed(state, kind, extra) {
 }
 
 function rcloneFailed(state, result, mayHaveChanged = true) {
-    return failed(state, result.kind, Object.assign({ mayHaveChanged: mayHaveChanged }, result.exit === null ? {} : { exit: result.exit }));
+    return failed(state, result.kind, Object.assign({ mayHaveChanged: mayHaveChanged }, result.exit === null ? {} : { exit: result.exit },
+        result.detail === undefined ? {} : { detail: result.detail }));
 }
 
 // ADDRESS is the signed-in account's address, or null (duplicateRecord).
@@ -1373,6 +1551,7 @@ function runPairCopy(pair, state, env, secrets, lock, address) {
     // Even a failed or killed first copy can change the interpretation of
     // old bisync history. Persist invalidation before handing rclone data.
     state.baseline = null;
+    delete state.openFolders;
     withStateLock(() => writePairState(pair.id, state));
     // rclone's own atomic download, a `.partial` name renamed when whole,
     // keeps a cut-off run from leaving a half file in the mirror;
@@ -1418,6 +1597,7 @@ function runPairCopy(pair, state, env, secrets, lock, address) {
     } catch (_e) {
         return failed(state, "listing-unreadable");
     }
+    dropOpen(state);
     const next = nextInventory(pair, nextListing, inventory, held);
     writeJson(path.join(pairDir(pair.id), "inventory.json"), { entries: next.entries });
     return Object.assign(state, { state: "idle", lastSuccess: now(), lastError: null, records: state.records, changes: next.changes });
@@ -1437,14 +1617,16 @@ function ordinaryArgs(pair) {
     return ["--filter-from", bisyncFilters(pair), "--drive-skip-gdocs", "--disable", "ListR"];
 }
 
-function bisyncArgs(pair, backup, filters = bisyncFilters(pair)) {
+function bisyncArgs(pair, backup, filters = bisyncFilters(pair), preview = false) {
+    // Only the terminal preview uses local time. bisyncReport reads UTC.
+    const logFormat = preview ? "date,time" : "date,time,UTC";
     return ["bisync", pair.local, remotePath(pair),
         "--workdir", path.join(pairDir(pair.id), "bisync"),
         "--compare", "size,modtime,checksum", "--track-renames", "--track-renames-strategy", "hash",
         "--conflict-resolve", "newer", "--conflict-loser", "delete", "--backup-dir1", backup,
         "--filters-file", filters, "--drive-skip-gdocs",
         "--check-access", "--create-empty-src-dirs", "--max-delete", "50",
-        "--resilient", "--recover", "--max-lock", "2m", "--disable", "ListR", "--verbose"];
+        "--resilient", "--recover", "--max-lock", "2m", "--disable", "ListR", "--verbose", "--log-format", logFormat];
 }
 
 function initializationRequired(state, reason) {
@@ -1461,6 +1643,30 @@ function bindingReason(pair, state) {
         if (!fs.statSync(path.join(pairDir(pair.id), "bisync")).isDirectory()) return "history-missing";
     } catch (e) {
         return e.code === "ENOENT" ? "history-missing" : "history-unreadable";
+    }
+    return null;
+}
+
+// A shortcut as the discovery listing shows it: rclone v1.76.1
+// backend/drive/drive.go resolveShortcut gives it its target's id, a tab and
+// its own, and a missing target has a MIME type of its own.
+function isShortcut(item) {
+    return typeof item.ID === "string" && item.ID.includes("\t") || item.MimeType === "application/vnd.google-apps.shortcut.dangling";
+}
+
+// The first folder of the Drive path REMOTE that is a shortcut, or null when
+// none is or a listing gives no answer. A folder another person shares
+// stands in My Drive as a shortcut, which every sync skips.
+function shortcutOnPath(remote, env, secrets, lock) {
+    let parent = "";
+    for (const name of remote.split("/")) {
+        const listed = rclone(["lsjson", REMOTE + ":" + parent, "--disable", "ListR", "--retries", "1", "--low-level-retries", "1", "--contimeout", "10s"], env, secrets, lock, true);
+        let items = null;
+        try { items = listed.ok ? JSON.parse(listed.stdout) : null; } catch (_e) { return null; }
+        const item = Array.isArray(items) ? items.find(i => plain(i) && i.Path === name) : undefined;
+        if (item === undefined) return null;
+        parent = parent === "" ? name : parent + "/" + name;
+        if (isShortcut(item)) return parent;
     }
     return null;
 }
@@ -1489,6 +1695,8 @@ function pairIdentity(pair, env, secrets, lock, address) {
         if (!Array.isArray(items) || items.some(item => !plain(item) || typeof item.Path !== "string"))
             return { ok: false, kind: "identity-unreadable" };
         const matches = items.filter(item => item.Path === name);
+        const link = matches.length === 0 ? shortcutOnPath(pair.remote, env, secrets, lock) : null;
+        if (link !== null) return { ok: false, kind: "identity-shortcut", path: REMOTE + ":" + link };
         if (matches.length !== 1 || matches[0].IsDir !== true || typeof matches[0].ID !== "string" || matches[0].ID === "")
             return { ok: false, kind: matches.length > 1 ? "listing-ambiguous" : "identity-unknown", path: REMOTE + ":" + (parent ? parent + "/" : "") + name };
         remoteIdentity = matches[0].ID;
@@ -1508,6 +1716,12 @@ function sameBinding(a, b) {
 function relativePath(value) {
     return typeof value === "string" && value !== "" && !value.startsWith("/") && !CONTROL.test(value)
         && !value.split("/").some(p => p === "" || p === "." || p === "..");
+}
+
+// Paths by code unit, a total order: localeCompare calls two spellings of
+// one accented name equal, which leaves them in the listing's order.
+function byPath(a, b) {
+    return a.Path < b.Path ? -1 : a.Path > b.Path ? 1 : 0;
 }
 
 // Complete listings are admission evidence, never a second sync inventory.
@@ -1565,7 +1779,9 @@ function equalSet(pair, env, secrets, lock, address, evidence, prepare = false) 
     const native = nativeListing(pair, env, secrets, lock, evidence.shortcuts);
     if (!native.ok) return native;
     const moves = [];
-    for (const rel of new Set(native.items.filter(i => !i.IsDir && i.Size === -1).map(i => i.Path).concat(evidence.exports))) {
+    // Path order, not the listing's: Google lists in any order, and the
+    // recheck after the consent compares the plans as text.
+    for (const rel of Array.from(new Set(native.items.filter(i => !i.IsDir && i.Size === -1).map(i => i.Path).concat(evidence.exports))).sort()) {
         if (evidence.shortcuts.some(root => rel === root || rel.startsWith(root + "/"))) continue;
         const source = path.join(pair.local, rel);
         if (!fs.existsSync(source)) continue;
@@ -1589,7 +1805,7 @@ function equalSet(pair, env, secrets, lock, address, evidence, prepare = false) 
         if (!listing.ok) return listing;
         if (listing.items.some(i => !i.IsDir && (i.Size < 0 || !/^[0-9a-f]{32}$/.test(listedMd5(i) || ""))))
             return { ok: false, kind: "comparison-incomplete", path: root };
-        listings.push(listing.items.sort((a, b) => a.Path.localeCompare(b.Path)));
+        listings.push(listing.items.sort(byPath));
     }
     // Moving a child changes a directory's backend size. Both admission
     // and the planned-result recheck compare only its path and kind.
@@ -1602,11 +1818,22 @@ function equalSet(pair, env, secrets, lock, address, evidence, prepare = false) 
     const hasAccess = listings.every(items => items.some(i => !i.IsDir && path.posix.basename(i.Path) === "RCLONE_TEST"));
     const access = hasAccess ? null : { source: sentinels[0] ? "local" : sentinels[1] ? "remote" : "new" };
     const comparison = access && access.source !== "new" ? listings.map(items => items.filter(i => i.Path !== "RCLONE_TEST")) : listings;
-    if (JSON.stringify(view(comparison[0])) !== JSON.stringify(view(comparison[1]))) {
-        const paths = new Set(listings.flatMap(items => items.map(i => i.Path)));
-        const differing = Array.from(paths).filter(rel => JSON.stringify(view(listings[0].filter(i => i.Path === rel))) !== JSON.stringify(view(listings[1].filter(i => i.Path === rel))));
-        return { ok: false, kind: "folders-differ", path: differing.map(rel => pair.local + "/" + rel + " and " + remotePath(pair) + "/" + rel).join(", ") };
+    // A folder on one side only is created on the other, which replaces
+    // and removes nothing; every other difference is the user's to repair.
+    const sides = comparison.map(items => new Map(items.map(i => [i.Path, i])));
+    const folders = [];
+    const differing = [];
+    for (const rel of Array.from(new Set(comparison.flatMap(items => items.map(i => i.Path)))).sort()) {
+        // Where one side has a file and the other a folder, that name is the
+        // repair, not what the folder holds.
+        if (differing.some(name => rel.startsWith(name + "/"))) continue;
+        const [here, there] = sides.map(side => side.get(rel));
+        const only = here === undefined ? there : there === undefined ? here : null;
+        if (prepare && only !== null && only.IsDir) folders.push({ path: rel, side: here === undefined ? "local" : "remote" });
+        else if (only !== null || JSON.stringify(view([here])) !== JSON.stringify(view([there]))) differing.push(rel);
     }
+    if (differing.length > 0)
+        return { ok: false, kind: "folders-differ", path: differing.map(rel => pair.local + "/" + rel + " and " + remotePath(pair) + "/" + rel).join(", ") };
     if (access && !prepare) return { ok: false, kind: "access-file-missing", path: pair.local + "/RCLONE_TEST and " + remotePath(pair) + "/RCLONE_TEST" };
     // check's combined report is a documented machine interface. Its exit
     // plus all '=' rows prove two-direction equality; --one-way is not used.
@@ -1617,9 +1844,9 @@ function equalSet(pair, env, secrets, lock, address, evidence, prepare = false) 
     const paths = comparison[0].filter(i => !i.IsDir).map(i => i.Path).sort();
     if (matched.some(line => !line.startsWith("= ")) || JSON.stringify(matched.map(line => line.slice(2)).sort()) !== JSON.stringify(paths))
         return { ok: false, kind: "comparison-incomplete" };
-    const nativeView = native.items.filter(i => !i.IsDir && i.Size === -1).sort((a, b) => a.Path.localeCompare(b.Path));
+    const nativeView = native.items.filter(i => !i.IsDir && i.Size === -1).sort(byPath);
     const fingerprint = items => JSON.stringify([identity.binding, items.map(list => view(list, true)), nativeView, evidence.fingerprint]);
-    return { ok: true, binding: identity.binding, moves: moves, access: access, listings: listings,
+    return { ok: true, binding: identity.binding, moves: moves, folders: folders, access: access, listings: listings,
         fingerprint: fingerprint(listings), fingerprintFor: fingerprint };
 }
 
@@ -1630,53 +1857,587 @@ function recoveryDirectory(pair) {
     return fs.mkdtempSync(path.join(root, stampOf(Date.now()) + "-"));
 }
 
-// Only upstream reports determine outcomes. This table consumes rclone
-// v1.75.2 output retained in VGS-2355's local-design-proof logs and
-// cmd/bisync/operations.go. It never matches hashes or executes a move.
-function bisyncRecords(pair, state, result, backup, operation = "two-way") {
-    const text = result.stderr.replace(/\x1b\[[0-9;]*m/g, "");
-    const queued = new Map();
-    const renamed = new Map();
-    const winners = new Map();
-    const copied = new Set();
-    const lines = text.split("\n");
+// A path as rclone's bisync lines print it: plain, or as Go's
+// strconv.Quote when that differs (cmd/bisync/log.go escapePath), as for a
+// quote, a backslash or the narrow space in a macOS screenshot's name.
+const GO_ESCAPES = { a: "\x07", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
+function goUnquoted(text) {
+    if (!/^".*"$/.test(text)) return text;
+    return text.slice(1, -1).replace(/\\(?:x([0-9a-f]{2})|u([0-9a-f]{4})|U([0-9a-f]{8})|(.))/g, (_all, x, u, U, one) =>
+        one === undefined ? String.fromCodePoint(parseInt(x || u || U, 16)) : hasOwn(GO_ESCAPES, one) ? GO_ESCAPES[one] : one);
+}
+
+// What rclone's bisync RESULT reports: `queued`, each path whose delete it
+// queued, by the side it deletes on; `uploads`, each path whose copy to the
+// Drive it queued; `deleted`, each file it deleted;
+// `renamed`, each old name with its new one; `winners`, each conflict's
+// newer side; `copied`; and `refused`, what Google refused when that is all
+// that failed (refusals). The lines are
+// rclone v1.75.2's and v1.76.1's, cmd/bisync/operations.go and deltas.go
+// and fs/operations/operations.go.
+function bisyncReport(result, startedAt) {
+    const lines = result.stderr.replace(/\x1b\[[0-9;]*m/g, "").split("\n");
+    const report = { queued: new Map(), uploads: new Set(), deleted: new Set(), renamed: new Map(), winners: new Map(), copied: new Set(), refused: null, startedAt: startedAt };
+    // Queue messages use the corresponding fs root, which rclone
+    // reports at the start. This also serves the local test backend.
+    let roots = null;
     for (const line of lines) {
+        const synching = /Synching Path1 ("(?:[^"\\]|\\.)*") with Path2 ("(?:[^"\\]|\\.)*")/.exec(line);
+        if (synching !== null) roots = { Path1: goUnquoted(synching[1]).replace(/\/$/, ""), Path2: goUnquoted(synching[2]).replace(/\/$/, "") };
         const deletion = /: - (Path[12])\s+Queue delete\s+- (.+)$/.exec(line);
-        if (deletion !== null) {
-            // Queue messages use the corresponding fs root, which rclone
-            // reports at the start. This also serves the local test backend.
-            const roots = /Synching Path1 "(.+?)\/?" with Path2 "(.+?)\/?"/.exec(text);
-            if (roots !== null) {
-                const root = roots[deletion[1] === "Path1" ? 1 : 2].replace(/\/$/, "");
-                if (deletion[2].startsWith(root + "/")) queued.set(deletion[2].slice(root.length + 1), deletion[1]);
-            }
+        const upload = /: - Path1\s+Queue copy to Path2\s+- (.+)$/.exec(line);
+        if (roots !== null && (deletion !== null || upload !== null)) {
+            const side = deletion === null ? "Path2" : deletion[1];
+            const at = goUnquoted(deletion === null ? upload[1] : deletion[2]);
+            const rel = at.startsWith(roots[side] + "/") ? at.slice(roots[side].length + 1) : null;
+            if (rel !== null && deletion !== null) report.queued.set(rel, side);
+            else if (rel !== null) report.uploads.add(rel);
         }
+        const gone = / INFO\s+: (.+?): Deleted$/.exec(line);
+        if (gone !== null) report.deleted.add(gone[1]);
         const rename = / INFO\s+: (.+?): Renamed from "(.+)"$/.exec(line);
-        if (rename !== null) renamed.set(rename[2], rename[1]);
+        if (rename !== null) report.renamed.set(rename[2], rename[1]);
         const winner = / INFO\s+: (.+?): The winner is: (Path[12])$/.exec(line);
-        if (winner !== null) winners.set(winner[1], winner[2]);
+        if (winner !== null) report.winners.set(winner[1], winner[2]);
         const copy = / INFO\s+: (.+?): Copied \(/.exec(line);
-        if (copy !== null) copied.add(copy[1]);
+        if (copy !== null) report.copied.add(copy[1]);
     }
-    const add = record => addRecord(state.records, Object.assign({ operation: operation, outcome: result.ok ? "completed" : "partial" }, record));
+    report.refused = refusals(result, lines, report);
+    return report;
+}
+
+// What Google refused in the bisync RESULT, { kind, paths } with the paths
+// in order, when those 403 answers are all that failed, else null; a rate
+// limit is none of them. rclone v1.76.1 ends each with exit 7:
+// trashes: deletes it queued. It tries them four times, prints a line for
+//   each file each time and ends with their count. It deletes only after
+//   every copy has succeeded, so every other copy and delete is done.
+// uploads: copies it queued to a file the account may not change or into a
+//   folder it may not fill. It tries them four times, and no delete is done.
+//   The first refusal ends an attempt, so each can name other files: all
+//   that no attempt copied count, and a later pass names the rest.
+// conflict: the older Drive version of a file changed on both sides, which
+//   it deletes before it copies the newer one from here. It tries that once
+//   and does nothing else.
+// Else only the last attempt counts: an earlier failure a retry cured is none.
+const REFUSED = "googleapi: Error 403: .*, ([A-Za-z]+)$";
+const REFUSED_FILE = new RegExp("^(.+?): (Couldn't delete|Failed to copy): " + REFUSED);
+const REFUSED_END = new RegExp("^Bisync critical error: (?:(failed to delete (\\d+) files)$|(.*delete failed for .+: )?" + REFUSED + ")");
+const UPLOAD_REASONS = ["insufficientFilePermissions", "insufficientParentPermissions"];
+const BISYNC_ERROR = /^\S+ \S+ ERROR : (.+)$/;
+const SKIPPED_DELETES = /: not deleting (?:files|directories) as there were IO errors$/;
+const BISYNC_ABORTED = "Bisync aborted. Must run --resync to recover.";
+const BISYNC_RETRY = / - retrying as --resilient is set\. Retry \d+\/\d+$/;
+
+// Reusing a failed pass's listings needs the complete, current report.
+// Unlike the last-attempt refusal judge, this checks the earlier retries too.
+function freshTrashReport(lines, report, lastRetry) {
+    if (report.startedAt === undefined || lines.at(-1) !== "") return false;
+    const starts = lines.map(line => /^(\d{4}\/\d\d\/\d\d) (\d\d:\d\d:\d\d) INFO +: Synching Path1 /.exec(line)).filter(Boolean);
+    if (starts.length !== 1) return false;
+    const started = Date.parse(starts[0][1].replace(/\//g, "-") + "T" + starts[0][2] + "Z");
+    if (!(started >= Math.floor(report.startedAt / 1000) * 1000 && started <= Date.now())) return false;
+    const errors = lines.map(line => BISYNC_ERROR.exec(line)).filter(Boolean);
+    if (errors.at(-1)?.[1] !== BISYNC_ABORTED) return false;
+    return lines.slice(0, lastRetry + 1).every(line => {
+        if (BISYNC_RETRY.test(line)) return /failed to delete \d+ files - retrying/.test(line);
+        const error = BISYNC_ERROR.exec(line);
+        if (error === null || SKIPPED_DELETES.test(error[1])) return true;
+        const file = REFUSED_FILE.exec(error[1]);
+        return file !== null && file[2] === "Couldn't delete" && !RATE_REASONS.includes(file[3]) && report.queued.get(file[1]) === "Path2";
+    });
+}
+
+function refusals(result, lines, report) {
+    if (result.ok || result.exit !== 7) return null;
+    const last = lines.map(line => BISYNC_RETRY.test(line)).lastIndexOf(true);
+    const found = { trashes: new Set(), uploads: new Set(), conflict: new Set() };
+    let end = null;
+    for (const line of lines.slice(last + 1)) {
+        const error = BISYNC_ERROR.exec(line);
+        if (error === null) continue;
+        const file = REFUSED_FILE.exec(error[1]);
+        const ended = REFUSED_END.exec(error[1]);
+        if (ended !== null) end = ended[1] ? { kind: "trashes", count: Number(ended[2]) } : { kind: ended[3] ? "conflict" : "uploads" };
+        else if (file !== null && !RATE_REASONS.includes(file[3])) {
+            const kind = file[2] === "Failed to copy" ? report.uploads.has(file[1]) && UPLOAD_REASONS.includes(file[3]) ? "uploads" : null
+                : report.queued.get(file[1]) === "Path2" ? "trashes"
+                : !report.queued.has(file[1]) && report.winners.get(file[1]) === "Path1" ? "conflict" : null;
+            if (kind === null) return null;
+            found[kind].add(file[1]);
+        } else if (!SKIPPED_DELETES.test(error[1]) && error[1] !== BISYNC_ABORTED) return null;
+    }
+    if (end === null || Object.keys(found).some(kind => (found[kind].size > 0) !== (kind === end.kind))) return null;
+    if (end.kind === "trashes" && end.count !== found.trashes.size || end.kind === "conflict" && found.conflict.size !== 1) return null;
+    if (end.kind === "uploads") for (const line of lines.slice(0, last + 1)) {
+        const error = BISYNC_ERROR.exec(line);
+        const file = error === null ? null : REFUSED_FILE.exec(error[1]);
+        if (file !== null && report.uploads.has(file[1]) && !report.copied.has(file[1]) && UPLOAD_REASONS.includes(file[3])) found.uploads.add(file[1]);
+    }
+    return { kind: end.kind, paths: Array.from(found[end.kind]).sort(), restore: end.kind === "trashes" && freshTrashReport(lines, report, last) };
+}
+
+// Only upstream reports determine outcomes. This table consumes REPORT,
+// bisyncReport's reading of RESULT. It never matches hashes or executes a
+// move. A run that failed only in refused trashes did all else it queued.
+function bisyncRecords(pair, state, result, report, backup, operation = "two-way") {
+    const settled = result.ok || report.refused !== null && report.refused.kind === "trashes" && operation !== "initialize";
+    const add = record => addRecord(state.records, Object.assign({ operation: operation, outcome: settled ? "completed" : "partial" }, record));
     const storedRoot = path.relative(path.join(pairDir(pair.id), "conflicts"), backup);
     for (const rel of filesUnder(backup)) {
-        const side = queued.get(rel);
+        const side = report.queued.get(rel);
         add({ kind: operation === "initialize" ? "local-recovery"
-            : result.ok && side === "Path1" && !renamed.has(rel) ? "removed-on-drive"
-            : result.ok && winners.get(rel) === "Path2" ? "both-changed" : "local-recovery",
+            : settled && side === "Path1" && !report.renamed.has(rel) ? "removed-on-drive"
+            : settled && report.winners.get(rel) === "Path2" ? "both-changed" : "local-recovery",
         path: rel, stored: storedRoot + "/" + rel, recovery: "local-recovery" });
     }
     // A failed operation can already have changed files. Do not promote
     // queued intentions to completed removal/rename notes on that path.
-    if (!result.ok || operation === "initialize") return;
-    for (const [rel, side] of queued)
-        if (side === "Path2" && !renamed.has(rel)) add({ kind: "removed-locally", path: rel, recovery: "drive-trash" });
-    for (const [rel, to] of renamed) add({ kind: "renamed", path: rel, to: to });
-    for (const [rel, side] of winners)
+    if (!settled || operation === "initialize") return;
+    // With refused trashes the queue holds files that stayed, and folders,
+    // which rclone then leaves; only a deleted file is in the trash.
+    for (const [rel, side] of report.queued)
+        if (side === "Path2" && !report.renamed.has(rel) && (result.ok || report.deleted.has(rel)))
+            add({ kind: "removed-locally", path: rel, recovery: "drive-trash" });
+    for (const [rel, to] of report.renamed) add({ kind: "renamed", path: rel, to: to });
+    for (const [rel, side] of report.winners)
         if (side === "Path1") add({ kind: "both-changed", path: rel, recovery: "drive-trash" });
-    for (const rel of copied)
+    for (const rel of report.copied)
         if (/\.conflict\d+(?:\.[^/]*)?$/.test(rel)) add({ kind: "conflict-unresolved", path: rel, recovery: "active-conflicts" });
+}
+
+// --------------------------------------------------- what Google refused
+
+// A pair's `notes`, one for each run and kind, however many files it met:
+// { kind, paths, owners, since, folders?, stored? }, `since` the run's start and
+// `folders` true when a path is a folder's.
+// taken-out: each left the Drive folder and lies in its owner's Drive.
+// refused: Google allowed neither, and each is back on this computer.
+// view-only: the account may not change them, so the Drive's version is
+// here and the one from here is in the recovery folder `stored`.
+// waiting: Google asked to wait; the one note of its kind a pair has.
+// Its optional unverified path names a removal it could not confirm.
+// A pair's `open` names the paths no run has settled yet.
+const NOTE_KINDS = ["taken-out", "refused", "view-only", "waiting"];
+
+function validNotes(state) {
+    return (state.open === undefined || Array.isArray(state.open) && state.open.every(relativePath))
+        && (state.openFolders === undefined || Array.isArray(state.openFolders) && state.openFolders.every(entry =>
+            Array.isArray(entry) && entry.length === 2 && relativePath(entry[0]) && typeof entry[1] === "string" && DRIVE_ID.test(entry[1])))
+        && (state.notes === undefined || Array.isArray(state.notes) && state.notes.every(n => plain(n) && NOTE_KINDS.includes(n.kind)
+            && Array.isArray(n.paths) && n.paths.length > 0 && n.paths.every(relativePath) && Array.isArray(n.owners) && n.owners.every(validAddress)
+            && Number.isFinite(Date.parse(n.since)) && (n.folders === undefined || n.folders === true)
+            && (n.unverified === undefined || n.kind === "waiting" && n.paths.includes(n.unverified))
+            && (n.kind === "view-only") === relativePath(n.stored)));
+}
+
+function addNote(state, kind, rel, owner, folder = false) {
+    state.notes = state.notes || [];
+    let note = state.notes.find(n => n.kind === kind && n.since === state.lastAttempt);
+    if (note === undefined) state.notes.push(note = { kind: kind, paths: [], owners: [], since: state.lastAttempt });
+    if (!note.paths.includes(rel)) note.paths.push(rel);
+    if (owner && !note.owners.includes(owner)) note.owners.push(owner);
+    if (folder) note.folders = true;
+    return note;
+}
+
+// Ends a run with the removals RELS unsettled. WAITING is whether Google
+// asked to wait.
+function leaveOpen(state, rels, waiting, unverified) {
+    state.open = Array.from(new Set((state.open || []).concat(rels))).sort();
+    if (waiting) noteWaiting(state, rels, unverified);
+}
+
+// A waiting note that stands keeps its time, so an hourly retry is no new
+// event.
+function noteWaiting(state, rels, unverified, folders = false) {
+    const earlier = (state.notes || []).find(n => n.kind === "waiting");
+    const note = { kind: "waiting", paths: rels, owners: [], since: earlier === undefined ? state.lastAttempt : earlier.since };
+    if (folders) note.folders = true;
+    if (unverified !== undefined) note.unverified = unverified;
+    else if (earlier !== undefined && rels.includes(earlier.unverified)) note.unverified = earlier.unverified;
+    state.notes = (state.notes || []).filter(n => n.kind !== "waiting").concat(note);
+}
+
+// After a whole sync nothing is open. A path that stands here again came
+// back, by rclone too when its older listings do not name the file; one
+// that is on neither side needs no word.
+function settleOpen(pair, state) {
+    for (const rel of state.open || []) if (!localAbsent(pair, rel)) addNote(state, "refused", rel);
+    dropOpen(state);
+}
+
+function dropOpen(state) {
+    delete state.open;
+    delete state.openFolders;
+    if (state.notes !== undefined) state.notes = state.notes.filter(n => n.kind !== "waiting" && Date.parse(n.since) >= Date.now() - KEEP_MS);
+}
+
+// Whether nothing stands at REL here. An error that proves neither, such
+// as an unreadable folder, counts as present, so nothing leaves the Drive.
+function localAbsent(pair, rel) {
+    try {
+        fs.lstatSync(path.join(pair.local, rel));
+        return false;
+    } catch (e) {
+        return e.code === "ENOENT" || e.code === "ENOTDIR";
+    }
+}
+
+// How often a run repeats the bisync after refusals it settled. Each
+// repeat needs a file no earlier pass settled, so this only bounds a folder
+// that changes all the while; the next run goes on.
+const REPEATS = 5;
+
+// SYNC is one two-way run: { pair, state, values, address, root, items,
+// done, env, secrets, lock }. ROOT is the pair's Drive folder id, ITEMS the
+// listing made before the first bisync, by path, and DONE the paths this
+// run has settled.
+function syncAccess(sync) {
+    if (sync.token === undefined) {
+        sync.token = freshAccess(sync.values);
+        if (sync.token.kind !== "read") log("pair=" + sync.pair.id + " google=" + sync.token.kind + " " + sync.token.reason);
+    }
+    return sync.token;
+}
+
+// REL's listed item with the id of the folder that holds it, or null. The
+// folder is the pair's own or one the listing found below it, never one
+// above the pair.
+function listedPlace(sync, rel) {
+    const folder = path.posix.dirname(rel);
+    const item = sync.items.get(rel);
+    const holder = folder === "." ? { IsDir: true, ID: sync.root } : sync.items.get(folder);
+    return item !== undefined && holder !== undefined && holder.IsDir
+        && typeof item.ID === "string" && DRIVE_ID.test(item.ID) && typeof holder.ID === "string" && DRIVE_ID.test(holder.ID)
+        ? { item: item, holder: holder.ID } : null;
+}
+
+// A failed access check cannot authorize removal. An expired sign-in or
+// failed connection also rules out trying the next file or a copy back.
+function removalFailure(rel, response) {
+    if (response.kind === "limited") return { kind: "limited" };
+    if (response.reason === "http=401") return { kind: "failed", result: { kind: "authorization-refused", detail: rel, exit: null } };
+    // curl exit 6 or 7 means DNS resolution or connection failed.
+    if (response.reason === "curl-failed exit=6" || response.reason === "curl-failed exit=7")
+        return { kind: "failed", result: { kind: "offline", detail: rel, exit: null } };
+    return { kind: "kept" };
+}
+
+// Takes REL out of the shared folder when every condition holds, each read
+// directly before the write: { kind: "taken", owner }, { kind: "limited" },
+// { kind: "present" } when a file stands here again, { kind: "content" }
+// for a folder that holds anything, { kind: "kept", owner? }, or
+// leaveFolder's unverified outcome. A lost sign-in or connection returns
+// { kind: "failed", result }.
+function takeOut(sync, rel) {
+    const place = listedPlace(sync, rel);
+    if (place === null) return { kind: "kept" };
+    const token = syncAccess(sync);
+    if (token.kind !== "read") return removalFailure(rel, token);
+    const read = driveFile(token.access, place.item.ID);
+    if (read.kind !== "read") return removalFailure(rel, read);
+    const owner = foreignOwner(read.body, place.item, place.holder, sync.address);
+    if (owner === null) return { kind: "kept" };
+    if (place.item.IsDir) {
+        const inside = folderEmpty(token.access, place.item.ID);
+        if (inside.kind !== "read") return removalFailure(rel, inside);
+        if (!inside.empty) return { kind: "content" };
+    }
+    if (read.body.capabilities.canRemoveMyDriveParent !== true) return { kind: "kept", owner: owner };
+    if (!localAbsent(sync.pair, rel)) return { kind: "present" };
+    const left = leaveFolder(token.access, place.item.ID, place.holder);
+    if (left.kind === "unverified") return left;
+    if (left.kind === "refused") {
+        const failure = removalFailure(rel, left);
+        if (failure.kind === "failed") return failure;
+    }
+    return { kind: left.kind === "taken" || left.kind === "limited" ? left.kind : "kept", owner: owner };
+}
+
+function unverifiedRemoval(rel, limited) {
+    return limited ? { kind: "waiting", unverified: rel }
+        : { kind: "failed", result: { kind: "removal-unverified", detail: rel, exit: null } };
+}
+
+// Copies REL from the Drive to this computer, where nothing may stand:
+// rclone copyto --ignore-existing skips an occupied destination
+// (rclone.org/flags/#copy), so a file saved here meanwhile stays.
+// { kind: "copied" | "limited" } or { kind: "failed", result }.
+function copyBack(sync, rel) {
+    const copied = rclone(["copyto", remotePath(sync.pair) + "/" + rel, path.join(sync.pair.local, rel), "--ignore-existing", "--disable", "ListR"], sync.env, sync.secrets, sync.lock);
+    if (copied.ok && !localAbsent(sync.pair, rel)) return { kind: "copied" };
+    if (!copied.ok && RATE_LIMITED.test(copied.stderr)) return { kind: "limited" };
+    // A lost connection or sign-in keeps its own kind.
+    const known = !copied.ok && ["offline", "authorization-required"].includes(failureState(copied.kind));
+    return { kind: "failed", result: { ok: false, kind: known ? copied.kind : "copy-back-failed", detail: rel, exit: copied.ok ? null : copied.exit } };
+}
+
+function saveState(sync) {
+    withStateLock(() => writePairState(sync.pair.id, sync.state));
+}
+
+// Handles each of REFUSED, files deleted here whose trash Google refused:
+// takes it out of the folder, or copies it back here. { kind: "settled" }
+// once both sides agree on every file; { kind: "waiting" } when Google
+// asked to wait, after which no call follows; or { kind: "failed", result }
+// when a copy back or a verification failed. Keep the first file failure
+// and finish the others. A rate limit, lost connection or lost sign-in
+// stops the batch immediately. Save each settled outcome as it stands.
+function settleTrashes(sync, refused) {
+    const counts = { taken: 0, kept: 0 };
+    let end = { kind: "settled" };
+    for (const rel of refused) {
+        // A file saved here again is an ordinary change for the next pass.
+        const out = localAbsent(sync.pair, rel) ? takeOut(sync, rel) : { kind: "present" };
+        let failure;
+        if (out.kind === "failed") failure = out;
+        if (out.kind === "kept") {
+            const back = copyBack(sync, rel);
+            if (back.kind === "failed") failure = back;
+            else if (back.kind === "limited") out.kind = "limited";
+        }
+        if (out.kind === "limited") failure = { kind: "waiting" };
+        if (out.kind === "unverified") failure = unverifiedRemoval(rel, out.limited);
+        if (failure !== undefined) {
+            if (failure.kind === "waiting" || out.stop || failureState(failure.result.kind) !== "error") {
+                if (failure.kind === "waiting" && failure.unverified === undefined && end.kind === "failed" && end.result.kind === "removal-unverified")
+                    failure.unverified = end.result.detail;
+                end = failure;
+                break;
+            }
+            if (end.kind === "settled") end = failure;
+            continue;
+        }
+        sync.done.add(rel);
+        if (out.kind === "present") continue;
+        addNote(sync.state, out.kind === "taken" ? "taken-out" : "refused", rel, out.owner);
+        counts[out.kind] += 1;
+        saveState(sync);
+    }
+    const left = refused.filter(rel => !sync.done.has(rel));
+    if (left.length > 0) leaveOpen(sync.state, left, end.kind === "waiting", end.unverified);
+    log("pair=" + sync.pair.id + " refused-trash=" + end.kind + " taken-out=" + counts.taken + " kept=" + counts.kept + " left=" + left.length);
+    return end;
+}
+
+// Puts the Drive's version of REL here in place of a version Google does
+// not take, FILE being driveFile's answer. The version from here goes to the
+// recovery folder first, bytes checked, and the Drive's comes in by one
+// rename, so no moment has the file on neither side here, which the next
+// run would read as a delete. { kind: "settled" | "limited" }, { kind:
+// "open" } when either side changed meanwhile, or { kind: "failed", result }.
+function takeDriveVersion(sync, rel, file) {
+    const target = path.join(sync.pair.local, rel);
+    // EXCLUDES keeps a .partial out of every sync, so one a kill leaves
+    // here is never uploaded.
+    const fresh = path.join(path.dirname(target), "." + stampOf(Date.now()) + ".partial");
+    const same = (a, b) => a.isFile() && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs;
+    try {
+        const copied = rclone(["copyto", remotePath(sync.pair) + "/" + rel, fresh, "--ignore-existing", "--disable", "ListR"], sync.env, sync.secrets, sync.lock);
+        if (!copied.ok) return RATE_LIMITED.test(copied.stderr) ? { kind: "limited" } : { kind: "failed", result: copied };
+        if (md5File(fresh) !== file.md5Checksum) return { kind: "open" };
+        const before = fs.lstatSync(target);
+        if (!before.isFile()) return { kind: "open" };
+        if (sync.recovery === undefined) sync.recovery = recoveryDirectory(sync.pair);
+        const kept = path.join(sync.recovery, rel);
+        fs.mkdirSync(path.dirname(kept), { recursive: true, mode: 0o700 });
+        fs.copyFileSync(target, kept, fs.constants.COPYFILE_EXCL);
+        fs.utimesSync(kept, before.mtimeMs / 1000, before.mtimeMs / 1000);
+        if (md5File(kept) !== md5File(target) || !same(fs.lstatSync(target), before)) {
+            fs.unlinkSync(kept);
+            return { kind: "open" };
+        }
+        fs.renameSync(fresh, target);
+        const owner = Array.isArray(file.owners) && plain(file.owners[0]) && validAddress(file.owners[0].emailAddress) ? file.owners[0].emailAddress : undefined;
+        addNote(sync.state, "view-only", rel, owner).stored = path.basename(sync.recovery);
+        return { kind: "settled" };
+    } catch (error) {
+        log("pair=" + sync.pair.id + " view-only=failed code=" + error.code);
+        return { kind: "failed", result: { ok: false, kind: "copy-back-failed", detail: rel, exit: null } };
+    } finally {
+        fs.rmSync(fresh, { force: true });
+    }
+}
+
+// Handles changes from here that Google refused, uploads or the conflict
+// REFUSED names. A file the account may only view takes the Drive's version.
+// A conflict on a file it may change goes over as an update, which keeps the
+// Drive file, its owner and its older revision, where rclone wanted to
+// trash it. A new file in a folder that takes none fails the run by name.
+// { kind: "unexplained" } leaves the failure to the caller; the other ends
+// are settleTrashes's and { kind: "open" }, an answer that proves nothing now.
+function settleChanges(sync, refused, paths) {
+    let end = { kind: "settled" };
+    let settled = 0;
+    const blocked = [];
+    for (const rel of paths) {
+        if (refused.kind === "uploads" && !sync.items.has(rel)) {
+            blocked.push(rel);
+            continue;
+        }
+        const place = listedPlace(sync, rel);
+        const token = syncAccess(sync);
+        const read = token.kind !== "read" ? token : place === null ? { kind: "unread" } : driveFile(token.access, place.item.ID);
+        const rights = read.kind === "read" && plain(read.body) && plain(read.body.capabilities) ? read.body.capabilities.canEdit : undefined;
+        if (read.kind === "limited") end = { kind: "limited" };
+        else if (rights === false) end = takeDriveVersion(sync, rel, read.body);
+        else if (read.kind !== "read") end = { kind: "open" };
+        else if (rights !== true || refused.kind !== "conflict") end = { kind: "unexplained" };
+        else {
+            // --update leaves a Drive version newer than this one.
+            const copied = rclone(["copyto", path.join(sync.pair.local, rel), remotePath(sync.pair) + "/" + rel, "--update", "--disable", "ListR"], sync.env, sync.secrets, sync.lock);
+            if (copied.ok) addRecord(sync.state.records, { kind: "both-changed", path: rel, recovery: "drive-revisions", operation: "two-way", outcome: "completed" });
+            else end = RATE_LIMITED.test(copied.stderr) ? { kind: "limited" } : { kind: "failed", result: copied };
+        }
+        if (end.kind !== "settled") break;
+        sync.done.add(rel);
+        settled += 1;
+        saveState(sync);
+    }
+    if (end.kind === "limited") {
+        noteWaiting(sync.state, paths.filter(rel => !sync.done.has(rel)));
+        end = { kind: "waiting" };
+    }
+    if (end.kind === "settled" && settled === 0) end = { kind: "failed", result: { ok: false, kind: "folder-refused", detail: blocked[0], exit: null } };
+    log("pair=" + sync.pair.id + " refused-" + refused.kind + "=" + end.kind + " settled=" + settled + " blocked=" + blocked.length);
+    return end;
+}
+
+// FOLDERS holds the path and original ID of each queued deletion. rclone
+// hides a folder's refusal (cmd/bisync/queue.go syncEmptyDirs), then can
+// copy it back. A rate limit defers the rest under the current binding,
+// so the next run can check these IDs before rclone compares the folders.
+function settleFolders(sync, folders, standing) {
+    const wanted = Array.from(folders.keys()).filter(rel => localAbsent(sync.pair, rel));
+    delete sync.state.openFolders;
+    if (wanted.length === 0) return;
+    if (standing === undefined) {
+        const listed = readListing(remotePath(sync.pair), ordinaryArgs(sync.pair).concat("--dirs-only"), sync.env, sync.secrets, sync.lock);
+        if (!listed.ok) return;
+        standing = new Map(listed.items.map(i => [i.Path, i]));
+    }
+    const depth = rel => rel.split("/").length;
+    const left = wanted.filter(rel => standing.has(rel)).sort((a, b) => depth(b) - depth(a) || (a < b ? -1 : 1));
+    sync.state.records = sync.state.records.filter(r => r.kind !== "removed-locally" || r.operation !== "two-way" || !left.includes(r.path));
+    const current = left.filter(rel => standing.get(rel).IsDir && standing.get(rel).ID === folders.get(rel) && listedPlace(sync, rel) !== null);
+    for (const [at, rel] of current.entries()) {
+        const out = takeOut(sync, rel);
+        if (out.kind === "limited" || out.kind === "unverified" && out.limited) {
+            const waiting = current.slice(at);
+            sync.state.openFolders = waiting.map(name => [name, folders.get(name)]);
+            noteWaiting(sync.state, waiting, out.kind === "unverified" ? rel : undefined, true);
+            return { kind: "waiting" };
+        }
+        if (out.kind === "failed" || out.kind === "unverified") {
+            leaveOpen(sync.state, current.slice(at), false);
+            return out.kind === "failed" ? out : unverifiedRemoval(rel, false);
+        }
+        if (out.kind === "taken") addNote(sync.state, "taken-out", rel, out.owner, true);
+        if (out.kind !== "kept" || out.owner === undefined) continue;
+        try {
+            fs.mkdirSync(path.join(sync.pair.local, rel), { recursive: true });
+            addNote(sync.state, "refused", rel, out.owner, true);
+        } catch (error) {
+            log("pair=" + sync.pair.id + " folder=not-made code=" + error.code);
+        }
+    }
+}
+
+// ------------------------------------------ a pair an earlier build stopped
+
+// The builds before VGS-2950, VERSION 0.1.4 up to commit 0d46b25e7a, read a
+// refused trash as lost history: they dropped the pair's binding while
+// rclone kept its listings under the name `.lst-err`, and their setup then
+// refused, since the folders differ by the refused file. releaseStuck ends
+// that state alone. This code goes when no install can hold such a pair.
+
+// rclone's listing files of PAIR, without their ends: cmd/bisync/bilib/
+// canonical.go SessionName, with Go's ASCII `\s`.
+function listingStem(pair) {
+    const canonical = root => root.replace(/^[\\/]+|[\\/]+$/g, "").replace(/[\t\n\f\r \\/:?*]/g, "_").replace(/\{[^}]*\}/, "");
+    return path.join(pairDir(pair.id), "bisync", canonical(pair.local) + ".." + canonical(remotePath(pair)));
+}
+
+// One listing's bytes and files with their md5, or null when it cannot be
+// read or a line is no listing line (cmd/bisync/listing.go lineRegex).
+const LISTING_LINE = /^(\S) +-?\d+ (\S+) \S+ \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{9}[+-]\d{4} (".+")$/;
+function readBisyncListing(file) {
+    const files = new Map();
+    let bytes;
+    try {
+        bytes = fs.readFileSync(file);
+    } catch (_e) {
+        return null;
+    }
+    for (const line of bytes.toString("utf8").split("\n")) {
+        if (line === "" || line.startsWith("#")) continue;
+        const found = LISTING_LINE.exec(line);
+        if (found === null) return null;
+        if (found[1] !== "d") files.set(goUnquoted(found[3]), found[2].startsWith("md5:") ? found[2].slice(4) : null);
+    }
+    return { bytes: bytes, files: files };
+}
+
+// Both failed listings must still stand by themselves. BINDING reads the
+// proof of the failure for this route and returns the binding or null.
+// For a current pass rclone renames .lst to .lst-err, updating ctime while
+// retaining the last good listing's mtime (cmd/bisync/operations.go).
+function restoreListings(pair, state, binding, startedAt) {
+    const stem = listingStem(pair);
+    const files = [stem + ".path1.lst", stem + ".path2.lst"];
+    const stats = files.map(file => fs.statSync(file + "-err", { throwIfNoEntry: false }));
+    if (stats.some(s => s === undefined || !s.isFile() || startedAt !== undefined && s.ctimeMs < startedAt) || files.some(exists)) return false;
+    const shortcuts = state.baseline === null ? state.shortcuts : state.baseline.shortcuts;
+    if (readText(bisyncFilters(pair)) !== syncFilters(shortcuts || [])) return false;
+    // A copy-only run since then changed what a removal means. It writes the
+    // inventory; rclone's rename kept each listing's own modification time.
+    const copied = fs.statSync(path.join(pairDir(pair.id), "inventory.json"), { throwIfNoEntry: false });
+    if (copied !== undefined && stats.some(s => copied.mtimeMs >= s.mtimeMs)) return false;
+    const saved = files.map(file => readBisyncListing(file + "-err"));
+    if (saved.includes(null)) return false;
+    const trusted = binding(saved.map(list => list.files));
+    if (trusted === null) return false;
+    // The older listings go first and the binding next: a cut before the
+    // binding starts this again, and one after it leaves rclone's own
+    // recovery the older listings.
+    for (const [i, file] of files.entries()) writeAtomic(file + "-old", saved[i].bytes);
+    if (state.baseline === null) {
+        state.baseline = trusted;
+        saveState({ pair: pair, state: state });
+    }
+    for (const [i, file] of files.entries()) writeAtomic(file, saved[i].bytes);
+    return true;
+}
+
+// Gives PAIR its binding and listings back when everything proves that one
+// refused trash took them, and returns whether it did. Any doubt, a call
+// without an answer included, changes nothing and leaves the pair stopped
+// until the next run looks again. A pair's state holds no account address
+// but the binding's, so an account of before cannot be compared.
+function releaseStuck(pair, state, env, secrets, lock, address, values) {
+    if (state.baseline !== null) return false;
+    const restored = restoreListings(pair, state, lists => {
+        const identity = pairIdentity(pair, env, secrets, lock, address);
+        if (!identity.ok) return null;
+        const listing = nativeListing(pair, env, secrets, lock, state.shortcuts || []);
+        if (!listing.ok) return null;
+        const sync = { pair: pair, state: state, values: values, address: address, root: identity.binding.remoteIdentity, items: new Map(listing.items.map(i => [i.Path, i])) };
+        const refused = Array.from(lists[1].keys()).filter(rel => lists[0].has(rel) && lists[1].get(rel) !== null && localAbsent(pair, rel)
+            && sync.items.has(rel) && listedMd5(sync.items.get(rel)) === lists[1].get(rel)).sort();
+        for (const rel of refused) {
+            const place = listedPlace(sync, rel);
+            if (place === null) continue;
+            const token = syncAccess(sync);
+            const read = token.kind === "read" ? driveFile(token.access, place.item.ID) : token;
+            if (read.kind === "limited" || read.kind === "unread" || token.kind !== "read") return null;
+            if (read.kind === "read" && foreignOwner(read.body, place.item, place.holder, address) !== null)
+                return Object.assign(identity.binding, { initializedAt: now(), shortcuts: state.shortcuts || [] });
+        }
+        return null;
+    });
+    if (restored) log("pair=" + pair.id + " stopped=released");
+    return restored;
 }
 
 function refreshNativeExports(pair, state, listing, env, secrets, lock) {
@@ -1700,12 +2461,24 @@ function refreshNativeExports(pair, state, listing, env, secrets, lock) {
         kind: "local-recovery", operation: "exports", outcome: result.ok ? "completed" : "partial",
         path: rel, stored: generation + "/" + rel, recovery: "local-recovery"
     });
-    return result.ok ? state : rcloneFailed(state, result);
+    // A copy that ran to its end leaves only the documents it names, such
+    // as one whose owner forbids downloads: a row for each, no failed sync.
+    const review = downloadReview(result);
+    if (review === null) return rcloneFailed(state, result);
+    const isExport = r => r.kind === "unreadable-on-drive" && r.operation === "exports";
+    const earlier = state.records.filter(isExport);
+    state.records = state.records.filter(r => !isExport(r));
+    for (const record of review.unreadable) {
+        const old = earlier.find(r => r.path === record.path);
+        addRecord(state.records, Object.assign({}, record, { operation: "exports", since: old === undefined ? undefined : old.since }));
+    }
+    return state;
 }
 
-function runPairTwoWay(pair, state, env, secrets, lock, address) {
+// VALUES are the credential's, for the calls Google answers directly.
+function runPairTwoWay(pair, state, env, secrets, lock, address, values) {
     const reason = bindingReason(pair, state);
-    if (reason !== null) return initializationRequired(state, reason);
+    if (reason !== null && !releaseStuck(pair, state, env, secrets, lock, address, values)) return initializationRequired(state, reason);
     const identity = pairIdentity(pair, env, secrets, lock, address);
     if (!identity.ok) return failed(state, identity.kind, { mayHaveChanged: false });
     if (!sameBinding(state.baseline, identity.binding)) return initializationRequired(state, "identity-changed");
@@ -1722,13 +2495,55 @@ function runPairTwoWay(pair, state, env, secrets, lock, address) {
     if (collision !== null) return initializationRequired(state, "native-export-in-sync-root");
     if (isPaused(readControl(), pair.id)) return Object.assign(state, { state: "paused" });
     state.records = pruneConflictStorage(pair.id, state.records || [], pair.local);
-    const backup = recoveryDirectory(pair);
-    const result = rclone(bisyncArgs(pair, backup), env, secrets, lock);
-    bisyncRecords(pair, state, result, backup);
+    const sync = { pair: pair, state: state, values: values, address: address, root: identity.binding.remoteIdentity,
+        items: new Map(listing.items.map(i => [i.Path, i])), done: new Set(), env: env, secrets: secrets, lock: lock };
+    const folders = new Map();
+    const bisync = () => {
+        const backup = recoveryDirectory(pair);
+        const startedAt = Date.now();
+        const result = rclone(bisyncArgs(pair, backup), env, secrets, lock);
+        const report = bisyncReport(result, startedAt);
+        if (report.refused !== null && report.refused.restore) restoreListings(pair, state, () => state.baseline, startedAt);
+        bisyncRecords(pair, state, result, report, backup);
+        for (const [rel, side] of report.queued)
+            if (side === "Path2" && sync.items.has(rel) && sync.items.get(rel).IsDir) folders.set(rel, sync.items.get(rel).ID);
+        return { result: result, refused: report.refused };
+    };
+    // Not a failure and not a sync either: the pair keeps its history and
+    // its last success, and the next run goes on from there.
+    const unfinished = () => Object.assign(state, { state: "idle", lastError: null });
+    if (state.openFolders !== undefined) {
+        const pending = settleFolders(sync, new Map(state.openFolders), sync.items);
+        if (pending !== undefined) return pending.kind === "waiting" ? unfinished() : rcloneFailed(state, pending.result);
+        if (isPaused(readControl(), pair.id)) return Object.assign(state, { state: "paused" });
+    }
+    let { result, refused } = bisync();
+    // A refusal leaves rclone's listings marked failed and keeps it from
+    // removing emptied folders, so a pass follows each one that settled.
+    for (let repeats = 0; refused !== null; repeats += 1) {
+        if (isPaused(readControl(), pair.id)) return Object.assign(state, { state: "paused" });
+        const fresh = refused.paths.filter(rel => !sync.done.has(rel));
+        if (fresh.length === 0 || repeats === REPEATS) {
+            if (refused.kind === "trashes") leaveOpen(state, fresh, false);
+            return unfinished();
+        }
+        const end = refused.kind === "trashes" ? settleTrashes(sync, fresh) : settleChanges(sync, refused, fresh);
+        if (end.kind === "unexplained") break;
+        if (end.kind === "waiting" || end.kind === "open") return unfinished();
+        if (end.kind === "failed") return rcloneFailed(state, end.result);
+        if (isPaused(readControl(), pair.id)) return Object.assign(state, { state: "paused" });
+        ({ result, refused } = bisync());
+    }
     if (!result.ok) {
-        if (result.kind === "bisync-recovery-required") state.baseline = null;
+        if (result.kind === "bisync-recovery-required") {
+            state.baseline = null;
+            delete state.openFolders;
+        }
         return failed(state, result.kind, { exit: result.exit, mayHaveChanged: result.kind !== "deletion-limit" });
     }
+    settleOpen(pair, state);
+    const folderEnd = settleFolders(sync, folders);
+    if (folderEnd !== undefined) return folderEnd.kind === "waiting" ? unfinished() : rcloneFailed(state, folderEnd.result);
     if (isPaused(readControl(), pair.id)) return Object.assign(state, { state: "paused" });
     state.lastError = null;
     state = refreshNativeExports(pair, state, listing.items, env, secrets, lock);
@@ -1755,6 +2570,7 @@ function initializeRefusal(result, pair) {
     case "authorization-required": action = "Sign in to Google Drive and unlock your keyring before trying again"; break;
     case "local-root-missing": action = "Restore the local folder before trying again"; break;
     case "identity-unknown": case "identity-unreadable": action = "Check the signed-in account. Use an existing Drive folder with a unique name"; break;
+    case "identity-shortcut": action = "This folder belongs to another person, and your Google Drive holds only a shortcut to it. VGS cannot sync a shortcut. Add a pair with a folder in your own My Drive"; break;
     case "baseline-evidence-unreadable": action = "Restore readable saved sync records before trying again; they were kept"; break;
     case "control-unreadable": action = "Restore readable saved sync controls before trying again"; break;
     case "comparison-incomplete": case "listing-unreadable": action = "Make every file readable and available for a complete comparison before trying again"; break;
@@ -1802,6 +2618,8 @@ function initializeVerb(words) {
         const before = equalSet(pair, env, secrets, fd, credential.address, reviewedEvidence, true);
         if (!before.ok) initializeRefusal(before, pair);
         for (const move of before.moves) process.stdout.write("Move download copy: " + move.source + " -> " + move.destination + "\n");
+        for (const folder of before.folders)
+            process.stdout.write("Create folder: " + (folder.side === "local" ? pair.local : remotePath(pair)) + "/" + folder.path + "\n");
         if (before.access) process.stdout.write("Create access file: " + pair.local + "/RCLONE_TEST and " + remotePath(pair) + "/RCLONE_TEST\n");
         const backup = recoveryDirectory(pair);
         const previewFilters = path.join(pairDir(pair.id), "initialize-preview-filters.txt");
@@ -1810,7 +2628,7 @@ function initializeVerb(words) {
         let preview;
         // v1.75.2 cmd/bisync/resync.go checks access even during dry-run.
         // The preview lists planned creation; the real run checks both files.
-        const previewArgs = bisyncArgs(pair, backup, previewFilters).filter(arg => !before.access || arg !== "--check-access");
+        const previewArgs = bisyncArgs(pair, backup, previewFilters, true).filter(arg => !before.access || arg !== "--check-access");
         try { preview = rclone(previewArgs.concat(["--resync", "--resync-mode", "newer", "--dry-run"]), env, secrets, fd); }
         finally { fs.rmSync(previewFilters, { force: true }); }
         process.stdout.write(preview.stderr);
@@ -1841,8 +2659,8 @@ function initializeVerb(words) {
         afterEvidence.shortcuts = current.paths;
         const rechecked = equalSet(pair, env, secrets, fd, credential.address, afterEvidence, true);
         if (!rechecked.ok) initializeRefusal(rechecked, pair);
-        if (before.fingerprint !== rechecked.fingerprint || JSON.stringify(before.moves) !== JSON.stringify(rechecked.moves)
-            || JSON.stringify(before.access) !== JSON.stringify(rechecked.access))
+        if (before.fingerprint !== rechecked.fingerprint
+            || ["moves", "folders", "access"].some(plan => JSON.stringify(before[plan]) !== JSON.stringify(rechecked[plan])))
             initializeRefusal({ kind: "comparison-changed" }, pair);
         for (const move of before.moves) {
             try {
@@ -1861,6 +2679,19 @@ function initializeVerb(words) {
             } catch (_error) { initializeRefusal({ kind: "preparation-failed", path: move.source }, pair); }
         }
         const expected = before.listings.map(items => items.slice());
+        // Path order puts each folder before the ones it holds.
+        for (const folder of before.folders) {
+            const [to, from] = folder.side === "local" ? [0, 1] : [1, 0];
+            if (folder.side === "local") {
+                const made = path.join(pair.local, folder.path);
+                try { fs.mkdirSync(made); }
+                catch (_error) { initializeRefusal({ kind: "preparation-failed", path: made }, pair); }
+            } else {
+                const made = rclone(["mkdir", remotePath(pair) + "/" + folder.path], env, secrets, fd);
+                if (!made.ok) initializeRefusal(made, pair);
+            }
+            expected[to].push(before.listings[from].find(i => i.Path === folder.path));
+        }
         if (before.access) {
             const file = path.join(pair.local, "RCLONE_TEST");
             const remote = remotePath(pair) + "/RCLONE_TEST";
@@ -1878,7 +2709,7 @@ function initializeVerb(words) {
             if (!copied.ok) initializeRefusal(copied, pair);
             for (const items of expected) if (!items.some(i => i.Path === "RCLONE_TEST")) items.push(item);
         }
-        for (const items of expected) items.sort((a, b) => a.Path.localeCompare(b.Path));
+        for (const items of expected) items.sort(byPath);
         const after = equalSet(pair, env, secrets, fd, credential.address, afterEvidence);
         if (!after.ok) initializeRefusal(after, pair);
         if (after.fingerprint !== before.fingerprintFor(expected)) initializeRefusal({ kind: "comparison-changed" }, pair);
@@ -1886,6 +2717,7 @@ function initializeVerb(words) {
         state.route = "two-way";
         keepShortcuts(state, plan.paths);
         state.baseline = null;
+        delete state.openFolders;
         state.operation = "initialize";
         state.state = "running";
         state.startedAt = now();
@@ -1894,7 +2726,14 @@ function initializeVerb(words) {
         // Rename tracking is ignored during resync (installed v1.75.2 proof).
         // Admission, not conflict flags, makes this equal-set action safe.
         let result = rclone(bisyncArgs(pair, backup).concat(["--resync", "--resync-mode", "newer"]), env, secrets, fd);
-        bisyncRecords(pair, state, result, backup, "initialize");
+        bisyncRecords(pair, state, result, bisyncReport(result), backup, "initialize");
+        // A resync leaves no `-old` listings, which --recover needs after a
+        // failed run; one normal run writes them.
+        if (result.ok) {
+            const closing = recoveryDirectory(pair);
+            result = rclone(bisyncArgs(pair, closing), env, secrets, fd);
+            bisyncRecords(pair, state, result, bisyncReport(result), closing, "initialize");
+        }
         if (result.ok) {
             const final = equalSet(pair, env, secrets, fd, credential.address, afterEvidence);
             if (!final.ok || !sameBinding(final.binding, after.binding))
@@ -1907,6 +2746,7 @@ function initializeVerb(words) {
             // deletion instructions. Kept bytes and unrelated review remain.
             state.records = state.records.filter(r => !["removed-locally", "removed-on-drive", "renamed"].includes(r.kind)
                 || r.operation === "two-way" || r.stored !== undefined);
+            settleOpen(pair, state);
         } else state = failed(state, result.kind, { operation: "initialize", exit: result.exit, mayHaveChanged: true });
         state.startedAt = null;
         withStateLock(() => { writePairState(id, state); writeStatus(); });
@@ -1957,7 +2797,7 @@ function runPair(pair, control) {
             const secrets = CREDENTIAL_PARTS.map(part => credential.values[part]);
             const env = rcloneEnv(credential.values);
             state = state.route === "two-way"
-                ? runPairTwoWay(pair, state, env, secrets, fd, credential.address)
+                ? runPairTwoWay(pair, state, env, secrets, fd, credential.address, credential.values)
                 : runPairCopy(pair, state, env, secrets, fd, credential.address);
         } else {
             const kind = credential.kind === "unavailable" ? credential.reason : "credential-" + credential.kind;
@@ -2191,7 +3031,25 @@ function conflictsOf(pair, stored) {
         out.key = conflictKey(pair.id, r);
         if (r.kind !== "both-changed" || out.storedPath !== undefined || r.stored === undefined) found.push(out);
     }
-    return found;
+    return found.concat(notesOf(pair, stored));
+}
+
+// PAIR's notes as rows of the record, one each: { kind, pair, pairLabel,
+// path, paths, owners, folders?, localPath?, storedFolder?, operation,
+// needs, key }. The key names the run and kind alone, so the row stays the
+// same row while its run adds files.
+const TOLD_NOTES = ["taken-out", "refused", "view-only"];
+function notesOf(pair, stored) {
+    return (stored.notes || []).filter(n => Date.parse(n.since) >= Date.now() - KEEP_MS).map(n => {
+        const out = { kind: n.kind, pair: pair.id, pairLabel: pair.label, path: n.paths[0], paths: n.paths, owners: n.owners, since: n.since, operation: "two-way", needs: "nothing",
+            key: crypto.createHash("sha256").update(JSON.stringify([pair.id, "note", n.kind, n.since])).digest("hex").slice(0, 16) };
+        if (n.folders) out.folders = true;
+        if (n.unverified !== undefined) out.unverified = n.unverified;
+        const localPath = path.join(pair.local, n.paths[0]);
+        if (n.paths.length === 1 && ["refused", "view-only"].includes(n.kind) && fs.existsSync(localPath)) out.localPath = localPath;
+        if (n.stored !== undefined && fs.existsSync(path.join(pairDir(pair.id), "conflicts", n.stored))) out.storedFolder = path.join(pairDir(pair.id), "conflicts", n.stored);
+        return out;
+    });
 }
 
 // The status record, read from the pair list, the pause record, each
@@ -2272,6 +3130,14 @@ function renderStatus() {
     // The dismissals that still name a row. While the pair list cannot be
     // read no row is known, so every dismissal stands.
     const dismissed = read.error !== null ? control.dismissed : control.dismissed.filter(k => conflicts.some(c => c.key === k));
+    // A note asks for one notice of its own, after the standing reasons had
+    // theirs, so neither one's coming and going brings the other back. A
+    // run still adds to its notes.
+    const standingAttention = reasons.length === 0 ? null : { reasons: reasons, key: key, notified: control.notifiedKey === key };
+    const untold = conflicts.find(c => TOLD_NOTES.includes(c.kind) && !control.told.includes(c.key) && !control.dismissed.includes(c.key)
+        && !pairs.some(p => p.id === c.pair && p.state === "running"));
+    const attention = untold !== undefined && (standingAttention === null || standingAttention.notified)
+        ? { reasons: reasons.concat("files"), key: untold.key, notified: false } : standingAttention;
     return {
         state: state,
         twoWaySync: control.twoWaySync,
@@ -2285,7 +3151,7 @@ function renderStatus() {
         conflicts: conflicts,
         needsYou: needing.length,
         dismissed: dismissed,
-        attention: reasons.length === 0 ? null : { reasons: reasons, key: key, notified: control.notifiedKey === key },
+        attention: attention,
         writtenAt: now()
     };
 }
@@ -2297,12 +3163,14 @@ function renderStatus() {
 // old dismissal never hides a later record.
 function writeStatus() {
     const status = renderStatus();
-    if (status.attention === null && !status.pairs.some(p => p.state === "running")) {
+    if ((status.attention === null || status.attention.reasons.join() === "files") && !status.pairs.some(p => p.state === "running")) {
         const control = readControl();
         if (control.notifiedKey !== null) writeJson(controlFile, Object.assign(control, { notifiedKey: null }));
     }
     const control = readControl();
-    if (control.dismissed.length !== status.dismissed.length) writeJson(controlFile, Object.assign(control, { dismissed: status.dismissed }));
+    const told = status.lastError !== null && status.lastError.kind === "pairs-invalid" ? control.told : control.told.filter(k => status.conflicts.some(c => c.key === k));
+    if (control.dismissed.length !== status.dismissed.length || control.told.length !== told.length)
+        writeJson(controlFile, Object.assign(control, { dismissed: status.dismissed, told: told }));
     writeJson(statusFile, status);
     return status;
 }
@@ -2708,7 +3576,9 @@ function statusVerb(words) {
 function attentionSeenVerb(words) {
     if (words.length !== 1 || !/^[0-9a-f]{16}$/.test(words[0])) bad("key=" + (words[0] || "missing"));
     withStateLock(() => {
-        writeJson(controlFile, Object.assign(readControl(), { notifiedKey: words[0] }));
+        const control = readControl();
+        const note = renderStatus().conflicts.some(c => c.key === words[0] && TOLD_NOTES.includes(c.kind));
+        writeJson(controlFile, Object.assign(control, note ? { told: Array.from(new Set(control.told.concat(words[0]))) } : { notifiedKey: words[0] }));
         writeStatus();
     });
     process.stdout.write("seen=" + words[0] + "\n");
@@ -2792,31 +3662,17 @@ function pastedToken(stdout) {
 
 // Drive's `about` resource names the account a token belongs to; both
 // scopes may read it (developers.google.com/drive/api/reference/rest/v3/
-// about/get, Authorization scopes). A read longer than this is given up.
-const ABOUT_URL = "https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)";
-const ABOUT_SECONDS = 20;
+// about/get, Authorization scopes).
+const ABOUT_URL = DRIVE_URL + "about?fields=user(emailAddress)";
 
 // The address of the Google account TOKEN, rclone's token JSON, signs in:
-// { kind: "read", address } | { kind: "unread", reason }. The access token
-// reaches curl as a header line on its stdin (`--header @-`, curl 7.55.0
-// and later), never argv; -q, first, keeps a user's .curlrc out; curl's
-// stderr is dropped.
+// { kind: "read", address } | { kind: "unread", reason }.
 function accountAddress(token) {
     const access = JSON.parse(token).access_token;
-    if (typeof access !== "string" || !/^[\x21-\x7e]+$/.test(access)) return { kind: "unread", reason: "access-token" };
-    const bin = which("curl");
-    if (bin === null) return { kind: "unread", reason: "curl-missing" };
-    const out = childProcess.spawnSync(bin, ["-q", "--silent", "--fail", "--proto", "=https", "--max-time", String(ABOUT_SECONDS), "--header", "@-", ABOUT_URL],
-        { input: "Authorization: Bearer " + access + "\n", encoding: "utf8", stdio: ["pipe", "pipe", "ignore"], env: childEnv(), timeout: (ABOUT_SECONDS + 10) * 1000, killSignal: "SIGKILL" });
-    if (out.status === null) return { kind: "unread", reason: "curl-timeout" };
-    if (out.status !== 0) return { kind: "unread", reason: "curl-failed exit=" + out.status };
-    let about;
-    try {
-        about = JSON.parse(out.stdout);
-    } catch (_e) {
-        return { kind: "unread", reason: "not-json" };
-    }
-    const address = plain(about) && plain(about.user) ? about.user.emailAddress : undefined;
+    if (!validAccess(access)) return { kind: "unread", reason: "access-token" };
+    const about = googleRequest(BEARER, ABOUT_URL, bearer(access));
+    if (about.kind !== "read") return { kind: "unread", reason: about.reason };
+    const address = plain(about.body.user) ? about.body.user.emailAddress : undefined;
     return validAddress(address) ? { kind: "read", address: address } : { kind: "unread", reason: "address-invalid" };
 }
 
@@ -2890,7 +3746,7 @@ function signOutVerb(words) {
             writePairState(pair.id, failed(readPairState(pair.id), "credential-absent", { account: account }));
         }
         const after = renderStatus().attention;
-        if (after !== null && (before === null || before.notified)) writeJson(controlFile, Object.assign(readControl(), { notifiedKey: after.key }));
+        if (after !== null && (before === null || before.notified || before.reasons.includes("files"))) writeJson(controlFile, Object.assign(readControl(), { notifiedKey: after.key }));
         writeStatus();
     });
     process.stdout.write("signed-out=drive\n");
@@ -2912,7 +3768,7 @@ function pauseVerb(words, paused) {
             ? { paused: paused, pausedPairs: paused ? control.pausedPairs : [], notifiedKey: control.notifiedKey }
             : { paused: control.paused, pausedPairs: control.pausedPairs.filter(id => id !== only).concat(paused ? [only] : []), notifiedKey: control.notifiedKey };
         if (control.error) refuse("control=" + control.error);
-        writeJson(controlFile, Object.assign(next, { dismissed: control.dismissed, twoWaySync: control.twoWaySync, modeAdmitted: control.modeAdmitted }));
+        writeJson(controlFile, Object.assign(next, { dismissed: control.dismissed, told: control.told, twoWaySync: control.twoWaySync, modeAdmitted: control.modeAdmitted }));
         writeStatus();
     });
     process.stdout.write((paused ? "paused=" : "resumed=") + (only === null ? "all" : only) + "\n");
@@ -2974,6 +3830,13 @@ function pairAddVerb(words) {
     } catch (_e) {
         bad("definition=not-json");
     }
+    // Only the Drive can tell a shortcut, so without a sign-in or an answer
+    // the pair is added and its setup says it.
+    const present = readPairs();
+    const credential = present.error === null && pairsError(present.pairs.concat([pair])) === null ? readCredential() : null;
+    if (credential !== null && credential.kind === "found"
+        && shortcutOnPath(pair.remote, rcloneEnv(credential.values), CREDENTIAL_PARTS.map(part => credential.values[part]), "ignore") !== null)
+        refuse(refusal(pair, "drive-shortcut"));
     // The hourly sync is no setup step: a pair-add on a home without the
     // units installs them, under the state lock, so two adds install once.
     // The install runs before the pair is written, so a unit it refuses to

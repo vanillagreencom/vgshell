@@ -21,6 +21,12 @@ var RECOVERIES = ["local-recovery", "drive-trash", "drive-revisions", "active-co
 var UNITS = ["installed", "absent", "stale"];
 var CONFLICT_KINDS = ["shortcut-copy", "both-changed", "removed-locally", "removed-on-drive", "renamed", "unreadable-on-drive", "local-recovery", "conflict-unresolved", "duplicate-identical", "duplicate-different"];
 var DUPLICATE_KINDS = ["duplicate-identical", "duplicate-different"];
+// What became of the files Google refused in one run, one row for each run
+// and kind (bin/google-drive notesOf). None needs the user, and every kind
+// but waiting is notified once.
+var NOTE_KINDS = ["taken-out", "refused", "view-only", "waiting"];
+// How many of a note's files its row names.
+var NOTE_NAMES = 10;
 // Whether a review record needs the user or only says what the sync did
 // (bin/google-drive needsOf decides it; this file only reads it).
 var NEEDS = ["you", "nothing"];
@@ -67,7 +73,8 @@ var NO_PAIRS = { text: "No folder pairs", tone: "warning", icon: "cloud" };
 // A status state tone as a Badge tone.
 var BADGE_TONES = { ok: "success", info: "info", warning: "warning", danger: "danger" };
 
-// A run's last error, as plain text a user reads. A kind not listed here is
+// A run's last error, as plain text a user reads, {file} the path its
+// `detail` names. A kind not listed here is
 // a sync error.
 var ERROR_TEXT = {
     offline: "Google Drive cannot be reached. VGS tries again at the next sync.",
@@ -84,7 +91,15 @@ var ERROR_TEXT = {
     "baseline-evidence-unreadable": "VGS cannot read the earlier sync records. Keep the folders paused and review them before initialization.",
     "deletion-limit": "The sync would remove more than half of a folder, so it stopped. Review the removals or large rename with Jarvis before a one-run allowance.",
     "bisync-recovery-required": "The two-way sync history cannot be recovered. Review the folders with Jarvis, then use Set up two-way sync on the [Setup tab](page:vgs.google-drive/Setup).",
+    "identity-shortcut": "The Google Drive folder of this pair belongs to another person, and your Google Drive holds only a shortcut to it. VGS cannot sync a shortcut. Remove this pair and add one with a folder in your own My Drive.",
     "pairs-invalid": "The folder pair list is not valid, so VGS copies nothing."
+};
+
+// The toast gives the result. The panel adds the advice and full path.
+var FILE_ERRORS = {
+    "copy-back-failed": { result: "VGS could not copy {file} from Google Drive to this computer.", advice: " The file is still on Google Drive. VGS tries again at the next sync." },
+    "removal-unverified": { result: "VGS could not tell where {file} is on Google Drive.", advice: "" },
+    "folder-refused": { result: "Google does not let you add {file} to its folder on Google Drive, so the sync stopped.", advice: " Move the file to a folder that you can change." }
 };
 var ERROR_DEFAULT = "The sync stopped with an error. VGS tries again at the next sync.";
 var INITIALIZATION_REASONS = {
@@ -104,8 +119,9 @@ var SIGNED_OUT_TEXT = "Google Drive is not signed in. [Sign in on the Google Dri
 // or that nothing is lost and how to remove the row from the list. A row
 // of an earlier copy-only sync says where the file is now, that nothing
 // left the other side and what the user may do: copy-only sync puts back
-// a file removed on one side, so a file unwanted on both is deleted on
-// both (README.md § Features). A variant key is the record's kind, or a
+// a file removed on one side, so a file unwanted on both goes from both
+// (README.md § Features); another account's file can only be removed from
+// the folder there. A variant key is the record's kind, or a
 // kind and its case (conflictVariant). {to} is a Drive rename's new name, {owner} the address
 // that owns a doubled name's copies. VGS keeps a displaced copy for 30 days
 // (bin/google-drive KEEP_MS); Drive keeps an earlier revision of an upload
@@ -115,9 +131,9 @@ var CONFLICT_TEXT = {
     "two-way-shortcut-copy": "This Google Drive shortcut copy stays here outside sync. If the shortcut is gone, set up two-way sync again to include this path.",
     "both-changed-kept": "Changed here and on Google Drive. The Google Drive version is here now. Compare it with the copy that was here, which VGS keeps for 30 days.",
     "both-changed": "Changed here and on Google Drive. The copy here was newer, so VGS copied it to Google Drive. If you need the other version, open the file's version history in Google Drive.",
-    "removed-locally": "Earlier copy-only sync: removed here, then put back from Google Drive. The file is here and on Google Drive. Nothing was removed from Google Drive. If you do not need the file, delete it here and on Google Drive.",
-    "removed-on-drive": "Earlier copy-only sync: removed from Google Drive, then put back from this computer. The file is here and on Google Drive. Nothing was removed from this computer. If you do not need the file, delete it here and on Google Drive.",
-    renamed: "Earlier copy-only sync: renamed to {to} on Google Drive, then kept both names. The file is here and on Google Drive with both names. Nothing was removed from Google Drive. If you do not need this name, delete it here and on Google Drive.",
+    "removed-locally": "Earlier copy-only sync: removed here, then put back from Google Drive. The file is here and on Google Drive. Nothing was removed from Google Drive. If you do not need the file, delete it here and remove it from the folder on Google Drive.",
+    "removed-on-drive": "Earlier copy-only sync: removed from Google Drive, then put back from this computer. The file is here and on Google Drive. Nothing was removed from this computer. If you do not need the file, delete it here and remove it from the folder on Google Drive.",
+    renamed: "Earlier copy-only sync: renamed to {to} on Google Drive, then kept both names. The file is here and on Google Drive with both names. Nothing was removed from Google Drive. If you do not need this name, delete it here and remove it from the folder on Google Drive.",
     "two-way-removed-locally": "Removed here and sent to Drive Trash. This sync did not put the file back.",
     "two-way-removed-on-drive": "Removed from Google Drive and from this folder. The local copy is in recovery for 30 days.",
     "two-way-removed-on-drive-expired": "Removed from Google Drive and from this folder. The local recovery copy is no longer available.",
@@ -153,6 +169,7 @@ var CONFLICT_INFO = {
     "local-recovery-completed": "Move a recovery copy out of this folder to keep it longer than 30 days.",
     "local-recovery-partial": "A failed operation does not undo changes it already made.\nKeep these copies until you review the active folders.\nMove them out of recovery to keep them longer than 30 days.",
     "exports-recovery-completed": "Edit, rename and move Google documents on Drive.\nTheir separate downloads never sync back to Drive.\nMove a recovery copy out of this folder to keep it longer than 30 days.",
+    "view-only": "Move your version out of this folder to keep it longer than 30 days.",
     "exports-recovery-partial": "A failed download can already have replaced copies.\nThe separate copies folder never uploads to Drive.\nMove recovery copies out to keep them longer than 30 days."
 };
 CONFLICT_INFO["initialize-recovery-completed"] = CONFLICT_INFO["local-recovery-completed"];
@@ -161,7 +178,7 @@ CONFLICT_INFO["initialize-recovery-partial"] = CONFLICT_INFO["local-recovery-par
 // needs no action by its kind, a doubled name, a file not copied, or a
 // file the sync kept.
 var NEEDS_ICON = "file-exclamation-point";
-var NOTE_ICONS = { "duplicate-identical": "copy", "duplicate-different": "copy", "unreadable-on-drive": "link-2-off" };
+var NOTE_ICONS = { "duplicate-identical": "copy", "duplicate-different": "copy", "unreadable-on-drive": "link-2-off", waiting: "clock" };
 var NOTE_ICON = "file-check";
 // What stands between a folder pair's name and each folder of a row's
 // path, as "Documents › Taxes".
@@ -301,10 +318,29 @@ function pairOk(p) {
         && absolutePath(p.recoveryPath) && absolutePath(p.exportsPath);
 }
 
+function keyOk(value) {
+    return isText(value) && CONFLICT_KEY.test(value);
+}
+
+// A note carries these fields and no other: all its `paths`, the first of
+// them as `path`, the addresses that own them, and only a note whose files
+// are here a file or a recovery folder here.
+var NOTE_FIELDS = ["kind", "pair", "pairLabel", "path", "paths", "owners", "folders", "since", "operation", "needs", "key", "localPath", "storedFolder", "unverified"];
+function noteOk(c) {
+    return Object.keys(c).every(function (k) { return NOTE_FIELDS.indexOf(k) !== -1; }) && isText(c.pair) && isText(c.pairLabel)
+        && Array.isArray(c.paths) && c.paths.length > 0 && c.paths.every(function (p) { return isText(p) && p !== "" && p.charAt(0) !== "/"; }) && c.path === c.paths[0]
+        && Array.isArray(c.owners) && c.owners.every(isAddress) && (c.kind !== "taken-out" || c.owners.length > 0) && (!hasOwn(c, "folders") || c.folders === true)
+        && isText(c.since) && isTime(c.since) && c.operation === "two-way" && c.needs === "nothing" && keyOk(c.key)
+        && (!hasOwn(c, "unverified") || c.kind === "waiting" && c.paths.indexOf(c.unverified) !== -1)
+        && (!hasOwn(c, "localPath") || absolutePath(c.localPath) && c.paths.length === 1 && (c.kind === "refused" || c.kind === "view-only"))
+        && (!hasOwn(c, "storedFolder") || absolutePath(c.storedFolder) && c.kind === "view-only");
+}
+
 // A doubled name carries `mine` and, only when it is not the user's,
 // may carry `owner`, an address; no other kind carries either.
 function conflictOk(c) {
     if (!isObject(c)) return false;
+    if (NOTE_KINDS.indexOf(c.kind) !== -1) return noteOk(c);
     var duplicate = DUPLICATE_KINDS.indexOf(c.kind) !== -1;
     // The runner retains untagged copy history. Only an explicitly tagged
     // completed two-way record can report a removal or rename.
@@ -324,7 +360,7 @@ function conflictOk(c) {
     return CONFLICT_KINDS.indexOf(c.kind) !== -1 && isText(c.pair) && isText(c.pairLabel) && isText(c.path)
         && ((c.kind === "unreadable-on-drive" && !hasOwn(c, "localPath")) || (isText(c.localPath) && c.localPath.charAt(0) === "/"))
         && (c.kind !== "renamed" || isText(c.to)) && (c.kind !== "unreadable-on-drive" || isText(c.reason)) && isTime(c.since)
-        && NEEDS.indexOf(c.needs) !== -1 && isText(c.key) && CONFLICT_KEY.test(c.key)
+        && NEEDS.indexOf(c.needs) !== -1 && keyOk(c.key)
         && (duplicate ? typeof c.mine === "boolean" : !hasOwn(c, "mine"))
         && (!hasOwn(c, "owner") || (duplicate && c.mine === false && isAddress(c.owner)));
 }
@@ -350,7 +386,7 @@ function parseStatus(text) {
     if (!Array.isArray(doc.pairs) || !doc.pairs.every(pairOk)) return { ok: false, error: "status=pairs" };
     if (!Array.isArray(doc.conflicts) || !doc.conflicts.every(conflictOk)) return { ok: false, error: "status=conflicts" };
     if (doc.needsYou !== doc.conflicts.filter(function (c) { return c.needs === "you"; }).length) return { ok: false, error: "status=needsYou" };
-    if (!Array.isArray(doc.dismissed) || !doc.dismissed.every(function (k) { return isText(k) && CONFLICT_KEY.test(k); })) return { ok: false, error: "status=dismissed" };
+    if (!Array.isArray(doc.dismissed) || !doc.dismissed.every(keyOk)) return { ok: false, error: "status=dismissed" };
     if (doc.attention !== null && !(isObject(doc.attention) && Array.isArray(doc.attention.reasons) && isText(doc.attention.key)
         && typeof doc.attention.notified === "boolean"))
         return { ok: false, error: "status=attention" };
@@ -405,12 +441,29 @@ function badgeTone(tone) {
     return BADGE_TONES[tone];
 }
 
+// Keep the punctuation visible without letting PageReference join it into
+// a link. Apply this to inserted text before adding any trusted template.
+function referenceLiteral(text) {
+    return text.replace(/\]\(/g, "]\u2060(");
+}
+
 // ERROR as a sentence. A sentence that sends the user to a step links
 // the Setup tab, which the Details tab's sync value opens as well.
-function errorText(error) {
+function errorText(error, references, toast) {
     if (error === null) return "";
     if (error.kind === "credential-absent" && error.account === "token") return SIGNED_OUT_TEXT;
     var text = hasOwn(ERROR_TEXT, error.kind) ? ERROR_TEXT[error.kind] : ERROR_DEFAULT;
+    if (hasOwn(FILE_ERRORS, error.kind)) {
+        var failure = FILE_ERRORS[error.kind];
+        text = failure.result.replace("{file}", function () {
+            if (toast) return noticeFile(error.detail);
+            if (!isText(error.detail)) return "a file";
+            var detail = "\u201c" + error.detail + "\u201d";
+            return references ? referenceLiteral(detail) : detail;
+        });
+        if (toast) return text;
+        text += failure.advice;
+    }
     if (error.operation === "exports") return "The native-document download did not finish. Check the separate copies and recovery folders; the ordinary-file sync may have finished.";
     if (error.operation === "initialize") text = "Initialization did not finish. Compare the folders again and review the preview before new consent. " + (hasOwn(ERROR_TEXT, error.kind) ? ERROR_TEXT[error.kind] : "");
     if (error.mayHaveChanged === true) text += " Some files can already have changed. Review the active folders and recovery before retrying.";
@@ -428,7 +481,7 @@ function pairListProblem(error) {
     var match = /^pair=([^ ]+) rule=([^ ]+)$/.exec(error.detail);
     if (match !== null && hasOwn(PAIR_RULE_TEXT, match[2])) {
         var id = match[1] === "?" ? "entry" : match[1];
-        return PAIR_RULE_TEXT[match[2]].replace("{id}", id);
+        return PAIR_RULE_TEXT[match[2]].replace("{id}", function () { return referenceLiteral(id); });
     }
     return ERROR_TEXT["pairs-invalid"];
 }
@@ -475,6 +528,7 @@ function pairListValid(cloud) {
 // inferred from a queued removal or from the current mode.
 function copyFolder(conflict) {
     if (conflict.storedPath !== undefined) return dirname(conflict.storedPath);
+    if (conflict.storedFolder !== undefined) return conflict.storedFolder;
     return undefined;
 }
 
@@ -497,7 +551,9 @@ function needsFirst(conflicts) {
 // has an action on this computer, `localPath`, the file on this computer
 // while the runner names one, `copyFolder`, the folder of a kept copy, a
 // file not copied `why`, its line from rclone's reason, and a doubled
-// name `mine` and, when the record names one, `owner`.
+// name `mine` and, when the record names one, `owner`; a note its `count`,
+// the first of its `paths`, at most two of its `owners`, since two already
+// read as other accounts, and whether `folders` are among them.
 function cloudValue(record, problem) {
     var shown = record.conflicts.filter(function (c) { return c.needs === "you" || record.dismissed.indexOf(c.key) === -1; });
     var conflicts = needsFirst(shown).slice(0, CONFLICTS_MAX).map(function (c) {
@@ -514,6 +570,13 @@ function cloudValue(record, problem) {
         if (DUPLICATE_KINDS.indexOf(c.kind) !== -1) {
             out.mine = c.mine;
             if (c.owner !== undefined) out.owner = c.owner;
+        }
+        if (NOTE_KINDS.indexOf(c.kind) !== -1) {
+            out.count = c.paths.length;
+            out.paths = c.paths.slice(0, NOTE_NAMES);
+            out.owners = c.owners.slice(0, 2);
+            out.folders = c.folders === true;
+            if (hasOwn(c, "unverified")) out.unverified = c.unverified;
         }
         return out;
     });
@@ -584,7 +647,7 @@ function headlineHint(cloud, head) {
     if (head.cause === "needs-you") return NEEDS_HINT;
     if (head.cause === "not-set-up") return SCHEDULE_HINTS.failed;
     if (head.cause === "initialization-required") return ERROR_TEXT["initialization-required"];
-    if (head.tone === "danger" || head.cause === "offline") return errorText(cloud.lastError);
+    if (head.tone === "danger" || head.cause === "offline") return errorText(cloud.lastError, true);
     return "";
 }
 
@@ -602,7 +665,7 @@ function pairView(pair, now) {
 // label and pairView, never a file name.
 function pairLines(pairs, now) {
     return pairs.map(function (p) {
-        return p.label + ": " + pairView(p, now).text;
+        return referenceLiteral(p.label) + ": " + pairView(p, now).text;
     });
 }
 
@@ -990,11 +1053,11 @@ function problemCallout(cloud, now) {
         if (head.cause === "authorization-required" || SIGN_IN_KINDS.indexOf(kind) !== -1) return signInCallout(error);
         if (kind === "pairs-invalid")
             return { tone: "danger", text: pairListProblem(error) + " " + PAIRS_STOPPED, action: { label: "Start the list again", tui: "reset-pairs" } };
-        return { tone: "danger", text: errorText(error), action: hasOwn(FAILED_ACTIONS, kind) ? FAILED_ACTIONS[kind] : null };
+        return { tone: "danger", text: errorText(error, true), action: hasOwn(FAILED_ACTIONS, kind) ? FAILED_ACTIONS[kind] : null };
     }
     if (head.cause === "initialization-required") {
         var required = setupPairs(cloud);
-        return { tone: "warning", text: setupMessage(required), action: setupAction(required) };
+        return { tone: "warning", text: referenceLiteral(setupMessage(required)), action: setupAction(required) };
     }
     if (head.cause === "not-set-up") return CALLOUTS["not-set-up"];
     if (cloud.state === "offline") return CALLOUTS.offline;
@@ -1039,8 +1102,79 @@ function conflictVariant(conflict) {
     return conflict.kind + (conflict.owner !== undefined ? "-shared" : "-unowned");
 }
 
-// A row's place: its folder pair's name, then each folder of its path.
+// The popover's row explains what happened and names the owner.
+function noteText(note, count, what) {
+    var one = count === 1;
+    var owner = note.owners.length === 1 ? note.owners[0] : "";
+    var text;
+    switch (note.kind) {
+    case "taken-out":
+        text = what + (one ? " is" : " are") + " now in " + (owner !== "" ? owner + "'s Google Drive" : "their owners' Google Drives") + ", not in your trash.";
+        break;
+    case "refused":
+        text = "Google did not let you remove " + what + ", so " + (one ? "it is" : "they are") + " back on this computer."
+            + (note.owners.length === 0 ? "" : " " + (owner !== "" ? owner + " owns " : "Other accounts own ") + (one ? "it." : "them."));
+        break;
+    case "view-only":
+        text = "Google does not let you change " + what + ". " + (one ? "The Google Drive version is" : "The Google Drive versions are") + " here now. VGS keeps your version"
+            + (one ? "" : "s") + " for 30 days.";
+        break;
+    case "waiting":
+        text = "Google asked VGS to wait. The next sync goes on with " + what + ".";
+        if (note.unverified !== undefined) text += " " + errorText({ kind: "removal-unverified", detail: note.unverified });
+        break;
+    default:
+        throw new Error("google-drive: note " + JSON.stringify(note.kind) + " is not one of " + NOTE_KINDS.join(", "));
+    }
+    return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+function noteCount(count, folders) {
+    return count + (folders ? " items" : " files");
+}
+
+// A note's notification: its one file by name, or how many in which pair.
+var NOTE_TITLES = {
+    "taken-out": ["Removed from the shared folder", " removed from the shared folder"],
+    refused: ["Google refused a removal", " could not be removed"],
+    "view-only": ["You can only view a file", " are view-only for you"]
+};
+// Leave room for the result on the toast. The row names the whole file.
+var NOTE_NAME_MAX = 18;
+function noticeFile(path) {
+    if (!isText(path)) return "a file";
+    var name = path.slice(path.lastIndexOf("/") + 1);
+    return name.length > NOTE_NAME_MAX ? "a file" : "\u201c" + referenceLiteral(name) + "\u201d";
+}
+
+function noteNotice(note) {
+    var count = note.paths.length, many = noteCount(count, note.folders === true);
+    var one = count === 1;
+    var what = one ? noticeFile(note.path) : many + " in " + referenceLiteral(note.pairLabel);
+    var message;
+    switch (note.kind) {
+    case "taken-out":
+        message = "Not in your trash: " + what + (one ? " stays in its owner's Google Drive." : " stay in their owners' Google Drives.");
+        break;
+    case "refused":
+        message = (what === "a file" ? "A file" : what) + (one ? " is" : " are") + " back on this computer.";
+        break;
+    case "view-only":
+        message = "Google's " + (one ? "version" : "versions") + " of " + what + (one ? " is" : " are") + " here now. VGS keeps yours for 30 days.";
+        break;
+    }
+    return { title: count === 1 ? NOTE_TITLES[note.kind][0] : many + NOTE_TITLES[note.kind][1],
+        message: message, tone: "info" };
+}
+
+// A row's place: its folder pair's name, then each folder of its path, or
+// for a note of several files the first of their names.
 function placeOf(conflict) {
+    if (conflict.count > 1) {
+        var names = conflict.paths.map(function (p) { return p.slice(p.lastIndexOf("/") + 1); });
+        var rest = conflict.count - names.length;
+        return conflict.pairLabel + PLACE_MARK + Commons.TextList.listed(rest > 0 ? names.concat([rest + " more"]) : names);
+    }
     var at = conflict.path.lastIndexOf("/");
     return [conflict.pairLabel].concat(at <= 0 ? [] : conflict.path.slice(0, at).split("/")).join(PLACE_MARK);
 }
@@ -1059,7 +1193,9 @@ function placeOf(conflict) {
 // still the user's. The popover wraps each line, so none is cut.
 function conflictRow(conflict) {
     var variant = conflict.kind === "unreadable-on-drive" ? "" : conflictVariant(conflict);
-    var what = variant === "" ? conflict.why : CONFLICT_TEXT[variant]
+    var note = NOTE_KINDS.indexOf(conflict.kind) !== -1;
+    var what = variant === "" ? conflict.why : note ? noteText(conflict, conflict.count, conflict.count === 1 ? (conflict.folders ? "this folder" : "this file") : "these " + noteCount(conflict.count, conflict.folders))
+        : CONFLICT_TEXT[variant]
         .replace("{to}", function () { return conflict.to; })
         .replace("{owner}", function () { return conflict.owner; });
     var needs = conflict.needs === "you";
@@ -1077,7 +1213,9 @@ function conflictRow(conflict) {
         if (conflict.kind === "renamed" && file !== null) file = file.slice(0, file.length - conflict.path.length) + conflict.to;
     }
     if (conflict.kind === "local-recovery") file = conflict.storedPath === undefined ? null : conflict.storedPath;
-    return { name: conflict.path.slice(conflict.path.lastIndexOf("/") + 1), file: file, place: placeOf(conflict), detail: what, info: hasOwn(CONFLICT_INFO, variant) ? CONFLICT_INFO[variant] : "",
+    var name = note && conflict.count > 1 ? noteCount(conflict.count, conflict.folders) : conflict.path.slice(conflict.path.lastIndexOf("/") + 1);
+    // Panel draws linked names with LinkText and opens the original file path.
+    return { name: file === null ? name : referenceLiteral(name), file: file, place: placeOf(conflict), detail: what, info: hasOwn(CONFLICT_INFO, variant) ? CONFLICT_INFO[variant] : "",
         icon: needs ? NEEDS_ICON : hasOwn(NOTE_ICONS, conflict.kind) ? NOTE_ICONS[conflict.kind] : NOTE_ICON, needs: conflict.needs, action: action,
         variant: variant, operation: conflict.operation, outcome: conflict.outcome, recovery: conflict.recovery,
         recoveryAction: !needs && conflict.operation !== undefined && conflict.operation !== "copy" ? folderAction : null };
@@ -1150,10 +1288,15 @@ function footerView(cloud) {
 function notification(record) {
     if (record.attention === null) return null;
     var reasons = record.attention.reasons;
+    // The runner names a note only once the standing reasons were notified.
+    if (reasons.indexOf("files") !== -1) {
+        var note = record.conflicts.find(function (c) { return c.key === record.attention.key; });
+        return note === undefined ? null : noteNotice(note);
+    }
     if (reasons.indexOf("authorization-required") !== -1)
-        return { title: "Google Drive needs a sign-in", message: errorText(record.lastError === null ? { kind: "authorization-refused" } : record.lastError), tone: "danger" };
+        return { title: "Google Drive needs a sign-in", message: errorText(record.lastError === null ? { kind: "authorization-refused" } : record.lastError, true), tone: "danger" };
     if (reasons.indexOf("error") !== -1)
-        return { title: "Google Drive sync failed", message: errorText(record.lastError), tone: "danger" };
+        return { title: "Google Drive sync failed", message: errorText(record.lastError, true, true), tone: "danger" };
     if (reasons.indexOf("initialization-required") !== -1) {
         var required = setupPairs(record);
         var message = setupMessage(required);
@@ -1166,7 +1309,7 @@ function notification(record) {
             }
             message = Commons.TextList.listed(names.concat([remaining + " more folders"])) + " need setup for two-way sync.";
         }
-        return { title: "Google Drive sync stopped", message: message, tone: "warning", action: setupAction(required) };
+        return { title: "Google Drive sync stopped", message: referenceLiteral(message), tone: "warning", action: setupAction(required) };
     }
     if (reasons.indexOf("conflicts") !== -1)
         return { title: "Google Drive needs you", message: needsLine(record.needsYou) + ". " + NEEDS_HINT, tone: "warning" };

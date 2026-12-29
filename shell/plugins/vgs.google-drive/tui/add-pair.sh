@@ -63,6 +63,7 @@ case "$refusal" in
   *rule=repository-inside*) sentence="Choose a folder that holds no Git repository." ;;
   *rule=vgs-overlap* | *rule=unit-overlap*) sentence="Choose a folder outside the folders that hold VGS and your system services." ;;
   *rule=drive-root*) sentence="Choose a Google Drive folder, not the whole Drive." ;;
+  *rule=drive-shortcut*) sentence="This folder belongs to another person, and your Google Drive holds only a shortcut to it. VGS cannot sync a shortcut. Choose a folder in your own My Drive." ;;
   *rule=local-overlap* | *rule=remote-overlap*) sentence="This folder overlaps a folder of another folder pair." ;;
   *rule=state-overlap*) sentence="Choose a folder outside the folder where VGS keeps its Google Drive records." ;;
   *rule=remote) sentence="Enter the Google Drive folder as a path, such as Documents/Taxes." ;;

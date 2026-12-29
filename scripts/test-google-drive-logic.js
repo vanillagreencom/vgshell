@@ -35,6 +35,7 @@ const file = path.join(__dirname, "..", "shell", "plugins", "vgs.google-drive", 
 const MANIFEST = path.join(__dirname, "..", "shell", "plugins", "vgs.google-drive", "manifest.json");
 const Core = load(path.join(__dirname, "..", "shell", "Core", "PluginLogic.js"));
 const Timestamp = load(path.join(__dirname, "..", "shell", "Commons", "Timestamp.js"));
+const PageReference = load(path.join(__dirname, "..", "shell", "Commons", "PageReference.js"));
 // Node has no Qt; the table reads a 24-hour locale.
 Timestamp.Qt = { locale: () => ({ timeFormat: () => "HH:mm" }) };
 const modules = { "qs.Commons 1.0": { TextList: load(path.join(__dirname, "..", "shell", "Commons", "TextList.js")) } };
@@ -343,9 +344,9 @@ function verifyTwoWay(L) {
     // line says where the file is now, that nothing left the other side
     // and what the user may do, and asks for no review (VGS-2726).
     const COPY_HISTORY_TEXT = {
-        "removed-locally": "Earlier copy-only sync: removed here, then put back from Google Drive. The file is here and on Google Drive. Nothing was removed from Google Drive. If you do not need the file, delete it here and on Google Drive.",
-        "removed-on-drive": "Earlier copy-only sync: removed from Google Drive, then put back from this computer. The file is here and on Google Drive. Nothing was removed from this computer. If you do not need the file, delete it here and on Google Drive.",
-        renamed: "Earlier copy-only sync: renamed to new.txt on Google Drive, then kept both names. The file is here and on Google Drive with both names. Nothing was removed from Google Drive. If you do not need this name, delete it here and on Google Drive."
+        "removed-locally": "Earlier copy-only sync: removed here, then put back from Google Drive. The file is here and on Google Drive. Nothing was removed from Google Drive. If you do not need the file, delete it here and remove it from the folder on Google Drive.",
+        "removed-on-drive": "Earlier copy-only sync: removed from Google Drive, then put back from this computer. The file is here and on Google Drive. Nothing was removed from this computer. If you do not need the file, delete it here and remove it from the folder on Google Drive.",
+        renamed: "Earlier copy-only sync: renamed to new.txt on Google Drive, then kept both names. The file is here and on Google Drive with both names. Nothing was removed from Google Drive. If you do not need this name, delete it here and remove it from the folder on Google Drive."
     };
     for (const kind of ["removed-locally", "removed-on-drive", "renamed"])
         for (const operation of [undefined, "copy"]) {
@@ -371,6 +372,128 @@ function verifyTwoWay(L) {
         assert.equal(L.problemCallout(values.cloud, NOW).tone, "danger");
         assert.ok(values.sync.hint.length <= Core.STATUS_HINT_MAX, "typed failure still fits the status contract");
     }
+    for (const kind of ["copy-back-failed", "folder-refused", "removal-unverified"])
+        assert.ok(L.errorText({ kind, detail: "Shared/$& plan.pdf" }).includes("\u201cShared/$& plan.pdf\u201d"), kind + " quotes its file");
+    // One note for each run and kind Google refused files in: the file by
+    // name or the count, whose they are, where they are, and no action.
+    const NOTE = { pair: "docs", pairLabel: "Documents", owners: [OWNER], since: iso(NOW - HOUR), operation: "two-way", needs: "nothing", key: "00000000000000aa" };
+    const noted = (kind, paths, fields) => Object.assign({}, NOTE, { kind, path: paths[0], paths }, fields || {});
+    const many = Array.from({ length: 100 }, (_, i) => "Shared/f" + i + ".pdf");
+    const noteRow = note => {
+        const judged = L.parseStatus(JSON.stringify(tw({ conflicts: [note] })));
+        assert.equal(judged.ok, true, JSON.stringify(note).slice(0, 200) + ": " + judged.error);
+        const rec = Object.assign({}, judged.record, { attention: { reasons: ["files"], key: note.key, notified: false } });
+        const cloud = L.cloudValue(judged.record, "");
+        same([cloud.needsYou, L.reviewView(cloud).notes.length], [0, 1]);
+        return { row: L.conflictRow(cloud.conflicts[0]), notice: note.kind === "waiting" ? null : L.notification(rec), headline: L.headline(cloud, NOW).tone };
+    };
+    const literal = (text, part) => {
+        assert.equal(PageReference.references(text).links.length, 0, "substitution is literal");
+        assert.ok(text.replace(/\u2060/g, "").includes(part), "original words stay readable");
+    };
+    const literalNotice = (notice, part) => {
+        assert.notEqual(notice, null);
+        const judged = Core.notifyOptions(notice);
+        assert.equal(judged.ok, true);
+        const argv = Core.notifyArgv("vgs.google-drive", "Google Drive", judged.value, false);
+        assert.ok(!argv.some(word => word.startsWith("--hint=string:x-vgs-page:")), "no reference action");
+        literal(argv[argv.length - 1], part);
+    };
+    for (const sample of ["[P](page:sample)", "[F](file:test.txt)"]) {
+        const detail = "Shared/" + sample;
+        for (const kind of ["copy-back-failed", "folder-refused", "removal-unverified"]) {
+            const error = { kind, detail, operation: "two-way" };
+            const broken = tw({ state: "error", pairs: [Object.assign({}, ready, { state: "error", lastError: error })],
+                lastError: error, attention: { reasons: ["error"], key: NOTE.key, notified: false } });
+            const values = L.statusValues(broken, signedIn, "", "", NOW, HOME);
+            literal(values.sync.hint, detail);
+            literal(L.problemCallout(values.cloud, NOW).text, detail);
+            literalNotice(L.notification(broken), sample);
+        }
+        const one = noteRow(noted("taken-out", [detail]));
+        assert.equal(one.row.name, sample, "flyout keeps the original basename");
+        literalNotice(one.notice, sample);
+        const localPath = "/home/me/gdrive/" + detail;
+        const linked = noteRow(noted("refused", [detail], { localPath })).row;
+        literal(linked.name, sample);
+        assert.equal(linked.file, localPath, "the file opener gets the original path");
+        const labeled = tw({ pairs: [Object.assign({}, ready, { label: sample })] });
+        const cloud = L.cloudValue(labeled, "");
+        literal(L.widgetTooltip(cloud, NOW, Timestamp.text).details[0], sample);
+        literalNotice(noteRow(noted("refused", ["a.pdf", "b.pdf"], { pairLabel: sample })).notice, sample);
+    }
+    // Toast text is a delivery contract. Keep the full name and the
+    // explanation in the row when the toast has room only for the result.
+    for (const [name, what] of [["Shared plan.pdf", "\u201cShared plan.pdf\u201d"], ["A very long shared plan.pdf", "a file"]]) {
+        const detail = "Shared/" + name;
+        for (const [kind, message] of [
+            ["taken-out", "Not in your trash: " + what + " stays in its owner's Google Drive."],
+            ["refused", (what === "a file" ? "A file" : what) + " is back on this computer."],
+            ["view-only", "Google's version of " + what + " is here now. VGS keeps yours for 30 days."]
+        ]) {
+            const shown = noteRow(noted(kind, [detail]));
+            assert.equal(shown.notice.message, message, kind);
+            assert.equal(shown.row.name, name, kind);
+        }
+        for (const [kind, message] of [
+            ["copy-back-failed", "VGS could not copy " + what + " from Google Drive to this computer."],
+            ["removal-unverified", "VGS could not tell where " + what + " is on Google Drive."],
+            ["folder-refused", "Google does not let you add " + what + " to its folder on Google Drive, so the sync stopped."]
+        ]) {
+            const lastError = { kind, detail, operation: "two-way" };
+            const broken = tw({ state: "error", pairs: [Object.assign({}, ready, { state: "error", lastError })],
+                lastError, attention: { reasons: ["error"], key: NOTE.key, notified: false } });
+            assert.equal(L.notification(broken).message, message, kind);
+            const panel = L.problemCallout(L.cloudValue(broken, ""), NOW);
+            assert.ok(panel.text.includes("\u201c" + detail + "\u201d"), kind);
+            if (kind !== "removal-unverified") assert.ok(panel.text.length > message.length, kind);
+        }
+    }
+    const signIn = tw({ attention: { reasons: ["authorization-required"], key: NOTE.key, notified: false } });
+    const signInNotice = L.notification(signIn);
+    assert.notEqual(signInNotice, null);
+    same(PageReference.references(signInNotice.message).links.map(link => link.page), ["vgs.google-drive"], "trusted Setup reference stays clickable");
+    for (const kind of ["taken-out", "refused", "view-only", "waiting"]) {
+        const one = noteRow(noted(kind, ["Shared/Plan $&.pdf"]));
+        const all = noteRow(noted(kind, many));
+        const folder = noteRow(noted(kind, ["Shared/Old"], { folders: true }));
+        same([one.row.name, one.row.place, all.row.name], ["Plan $&.pdf", "Documents \u203a Shared", "100 files"], kind);
+        assert.ok(all.row.place.includes("f0.pdf") && all.row.place.includes("90 more"), kind + ": the row names the first files: " + all.row.place);
+        assert.ok(all.row.detail.includes("100 files") && folder.row.detail !== one.row.detail, kind);
+        for (const shown of [one, all]) {
+            same([shown.row.needs, shown.row.action.kind, shown.headline], ["nothing", "dismiss", "ok"], kind + ": asks for nothing");
+            assert.equal(shown.notice === null, kind === "waiting", kind + ": every other kind has a notice");
+            if (shown.notice === null) continue;
+            assert.equal(shown.notice.tone, "info", kind);
+            assert.ok(shown.notice.message.length <= 600 && shown.notice.action === undefined, kind);
+        }
+        if (one.notice !== null) assert.ok(one.notice.message.includes("Plan $&.pdf") && all.notice.message.includes("100 files in Documents"), kind + ": the notice names what it is about");
+    }
+    const checking = ["Shared/Plan $&.pdf", "Shared/Next.pdf"];
+    const unknown = noteRow(noted("waiting", checking, { unverified: checking[0] }));
+    assert.ok(unknown.row.detail.includes(L.errorText({ kind: "removal-unverified", detail: checking[0] })));
+    same([unknown.notice, unknown.headline], [null, "ok"], "a rate limit during verification leaves a named waiting row");
+    for (const kind of ["taken-out", "refused"]) {
+        const by = owners => noteRow(noted(kind, ["a.pdf", "b.pdf"], { owners })).row.detail;
+        assert.ok(by([OWNER]).includes(OWNER) && !by([OWNER, "x@example.com"]).includes(OWNER), kind + ": one owner is named, several are not");
+    }
+    assert.ok(!noteRow(noted("refused", ["a.pdf"], { owners: [] })).row.detail.includes("undefined"));
+    const stands = { localPath: "/home/me/gdrive/a.pdf" };
+    assert.equal(noteRow(noted("refused", ["a.pdf"], stands)).row.file, stands.localPath, "a file that is back opens");
+    const viewed = noteRow(noted("view-only", ["a.pdf"], { storedFolder: PAIR_MODE.recoveryPath + "/generation" })).row;
+    same([viewed.recoveryAction.folder, viewed.info !== ""], [PAIR_MODE.recoveryPath + "/generation", true], "the version from here has its folder and its limit's reason");
+    for (const [name, note] of [
+        ["no paths", noted("refused", ["a.pdf"], { paths: [] })], ["another first path", noted("refused", ["a.pdf"], { path: "b.pdf" })],
+        ["an absolute path", noted("refused", ["/a.pdf"])], ["an owner that is no address", noted("refused", ["a.pdf"], { owners: ["a colleague"] })],
+        ["taken out with no owner", noted("taken-out", ["a.pdf"], { owners: [] })], ["a file here that was taken out", noted("taken-out", ["a.pdf"], stands)],
+        ["a note that needs the user", noted("refused", ["a.pdf"], { needs: "you" })], ["no time", noted("refused", ["a.pdf"], { since: null })],
+        ["another route", noted("refused", ["a.pdf"], { operation: "copy" })], ["a field no note has", noted("refused", ["a.pdf"], { outcome: "completed" })],
+        ["no key", noted("refused", ["a.pdf"], { key: "a" })], ["a recovery folder of a refused file", noted("refused", ["a.pdf"], { storedFolder: "/x" })],
+        ["folders as text", noted("refused", ["a.pdf"], { folders: "yes" })],
+        ["unverified outside the waiting paths", noted("waiting", ["a.pdf"], { unverified: "b.pdf" })],
+        ["unverified on a settled note", noted("taken-out", ["a.pdf"], { unverified: "a.pdf" })]
+    ]) same(L.parseStatus(JSON.stringify(tw({ conflicts: [note] }))), { ok: false, error: "status=conflicts" }, name);
+    assert.equal(L.notification(tw({ conflicts: [], attention: { reasons: ["files"], key: NOTE.key, notified: false } })), null, "a note that is gone notifies nothing");
     const unavailable = L.statusValues(null, signedIn, "Unreadable status", "", NOW, HOME);
     same([unavailable.sync.tone, unavailable.cloud, unavailable.pairs, unavailable.lastSync], ["danger", undefined, undefined, undefined], "unreadable status publishes no successful snapshot");
 }
@@ -1113,12 +1236,15 @@ const controls = [
     ["a pair with files that need the user does not read up to date", "if (pair.state === \"idle\" && pair.needsYou > 0) return {", "if (false) return {"],
     ["a paused pair reads its pause", "if (pair.state === \"idle\" && pair.needsYou > 0) return {", "if (pair.needsYou > 0) return {"],
     ["a pair counts its own files", "return c.pair === p.id;", "return true;"],
-    ["the pair lines read the pair's view", "return p.label + \": \" + pairView(p, now).text;", "return p.label + \": \" + stateView(p.state, p.staleAfter, now).text;"],
+    ["the pair lines read the pair's view", "return referenceLiteral(p.label) + \": \" + pairView(p, now).text;", "return referenceLiteral(p.label) + \": \" + stateView(p.state, p.staleAfter, now).text;"],
     ["a recovered copy names its actual folder", "if (conflict.storedPath !== undefined) return dirname(conflict.storedPath);", ""],
     ["a row needs its needs mark", "\n        && NEEDS.indexOf(c.needs) !== -1", ""],
     ["only a doubled name carries mine", "(duplicate ? typeof c.mine === \"boolean\" : !hasOwn(c, \"mine\"))", "true"],
     ["an owner is a not-mine doubled name's address", "(!hasOwn(c, \"owner\") || (duplicate && c.mine === false && isAddress(c.owner)))", "true"],
     ["the earlier doubled-name kind is refused", "\"duplicate-different\"];\nvar DUPLICATE_KINDS", "\"duplicate-different\", \"duplicate-on-drive\"];\nvar DUPLICATE_KINDS"],
+    ["a note has its own judge", "if (NOTE_KINDS.indexOf(c.kind) !== -1) return noteOk(c);", "if (NOTE_KINDS.indexOf(c.kind) !== -1) return true;"],
+    ["several owners are not one", "var owner = note.owners.length === 1 ? note.owners[0] : \"\";", "var owner = note.owners.length > 0 ? note.owners[0] : \"\";"],
+    ["a note's notice finds its row", "return c.key === record.attention.key;", "return false;"],
     ["the needs-you count is judged", "if (doc.needsYou !== doc.conflicts.filter(function (c) { return c.needs === \"you\"; }).length) return", "if (false) return"],
     ["the popover's data carries the needs-you count", "needsYou: record.needsYou,", ""],
     ["rows that need the user come first", "needsFirst(shown).slice(0, CONFLICTS_MAX)", "shown.slice(0, CONFLICTS_MAX)"],
@@ -1127,7 +1253,7 @@ const controls = [
     ["a row that needs the user is never dismissed", "return c.needs === \"you\" || record.dismissed.indexOf(c.key) === -1;", "return record.dismissed.indexOf(c.key) === -1;"],
     ["the fold line counts the rows not dismissed", "conflictCount: shown.length,", "conflictCount: record.conflicts.length,"],
     ["a row carries its key", "        out.key = c.key;\n", ""],
-    ["a row needs its key", " && isText(c.key) && CONFLICT_KEY.test(c.key)", ""],
+    ["a row needs its key", "NEEDS.indexOf(c.needs) !== -1 && keyOk(c.key)", "NEEDS.indexOf(c.needs) !== -1"],
     ["the dismissed list is judged", "if (!Array.isArray(doc.dismissed) ||", "if (false &&"],
     ["a row that needs nothing offers Dismiss", "var action = !needs ? { kind: \"dismiss\"", "var action = false ? { kind: \"dismiss\""],
     ["a row carries the record's needs", "needs: c.needs, localAction:", "needs: \"you\", localAction:"],
@@ -1141,6 +1267,7 @@ const controls = [
     ["a rename names its new name", ".replace(\"{to}\", function () { return conflict.to; })", ""],
     ["the notification counts the rows that need the user", "needsLine(record.needsYou)", "needsLine(record.conflicts.length)"],
     ["a connection notifies first", "if (reasons.indexOf(\"authorization-required\") !== -1)\n", "if (false)\n"],
+    ["a file name carries no reference", 'return text.replace(/\\]\\(/g, "]\\u2060(");', "return text;"],
     ["no file that needs the user draws no count", "cloud.needsYou > 0 ? String(cloud.needsYou) : \"\"", "String(cloud.needsYou)"],
     ["the bar counts only the files that need the user", "cloud.needsYou > 0 ? String(cloud.needsYou) : \"\"", "cloud.conflictCount > 0 ? String(cloud.conflictCount) : \"\""],
     ["no folder pair hides the icon", "if (cloud === undefined || cloud === null || (cloud.pairs.length === 0 && pairListValid(cloud))) return", "if (cloud === undefined || cloud === null) return"],

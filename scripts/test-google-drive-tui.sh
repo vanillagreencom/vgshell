@@ -166,7 +166,9 @@ case_add_pair_defines_the_answers() {
 }
 case_add_pair_refusal_reads_plainly() {
   tui "$1" "fail google-drive: refused: pair=docs rule=local-overlap" "$(printf '%s\n' Docs Inbox "$home/inbox")"
-  [[ $status == 1 ]] && shows "This folder overlaps a folder of another folder pair." && ! shows "rule=local-overlap"
+  [[ $status == 1 ]] && shows "This folder overlaps a folder of another folder pair." && ! shows "rule=local-overlap" || return 1
+  tui "$1" "fail google-drive: refused: pair=docs rule=drive-shortcut" "$(printf '%s\n' Docs Inbox "$home/inbox")"
+  [[ $status == 1 ]] && shows "This folder belongs to another person" && ! shows "rule=drive-shortcut"
 }
 case_add_pair_pairs_invalid_refusal_reads_plainly() {
   tui "$1" "fail google-drive: refused: pairs=invalid pair=docs rule=local-overlap" "$(printf '%s\n' Docs Inbox "$home/inbox")"
