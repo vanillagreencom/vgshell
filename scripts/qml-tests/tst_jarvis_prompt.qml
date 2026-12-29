@@ -10,8 +10,8 @@ import "../../shell/plugins/vgs.jarvis/Appearance.js" as Appearance
 import "../../shell/plugins/vgs.jarvis/Session.js" as Session
 
 // Jarvis's approval prompt and fault line as the overlay draws them: the
-// question and the fault's title in the shared bodyStrong role, the state
-// line in label; each line and answer in the mode's ink; and the answers
+// question's first line in the shared bodyStrong role, a still orb's state
+// name in value, in sentence case; each line and answer in the mode's ink; and the answers
 // as two capsules of equal width at the look's height. Cancel leads and
 // uses the quiet form. The confirmation names its action and uses the
 // danger form for destructive actions. The held request's frame
@@ -32,6 +32,7 @@ Item {
         property string focusedOutput: "unit"
         property bool callPlaced: true
         property var consoleBox: null
+        property int hoverDelay: 500
         property string consoleKey: ""
         property string placementKey: ""
         property var effectiveKeys: ({ stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y" })
@@ -46,10 +47,6 @@ Item {
         function confirmApproval(hold, how) { confirmed = hold; }
         property var always: null
         function alwaysApproval(hold, checked) { always = { hold: hold, checked: checked }; }
-        property int logs: 0
-        function viewLog() { logs++; }
-        property var sent: null
-        function sendFault(fault, title) { sent = { reason: fault.reason, title: title }; }
     }
 
     Bubble { id: bubble; width: root.width; height: root.height; screen: ({ name: "unit" }); service: service }
@@ -87,6 +84,24 @@ Item {
     Component {
         id: sizedBubble
         Bubble {}
+    }
+    // The overlay's box alone, open on a content a case hands it.
+    Component {
+        id: plainBox
+        OverlayCard {
+            look: root.look
+            open: true
+        }
+    }
+    // The overlay's box alone, open on a held request, whose seconds left
+    // a case sets.
+    Component {
+        id: heldBox
+        OverlayCard {
+            look: root.look
+            open: true
+            content: ({ kind: "hold", status: "", mark: "", body: { kind: "question", text: "" } })
+        }
     }
 
     function session(over) {
@@ -146,8 +161,6 @@ Item {
             service.acknowledged = [];
             service.confirmed = null;
             service.always = null;
-            service.logs = 0;
-            service.sent = null;
             service.microphoneMute = { kind: "ready", muted: false };
             presentedHost.presentationAvailable = true;
             QsWindow.window = presentedHost;
@@ -190,8 +203,13 @@ Item {
             put(grantable(root.asked));
             verify(box.visible, "a request a key can cover shows the box");
             verify(!box.checked, "it starts unchecked");
-            verify(displayedTextItems(bubble).some(item => displayedText(item).indexOf("Send the summary to Dana") !== -1 && bubble.drawn(item)),
-                "the box names what the key covers");
+            verify(displayedTextItems(bubble).some(item => displayedText(item) === "Always allow" && bubble.drawn(item)),
+                "the box says Always allow alone: the question above names what it covers");
+            const scoped = grantable(root.asked);
+            scoped.approval.label = "Send to dana@example.com";
+            put(scoped);
+            verify(displayedTextItems(bubble).some(item => displayedText(item) === "Send to dana@example.com" && bubble.drawn(item)),
+                "a key the question does not name stands on the card's one muted line");
             mouseClick(box);
             verify(service.always !== null && service.always.checked === true, "a click checks the box for this hold");
             const checked = grantable(root.asked);
@@ -205,32 +223,83 @@ Item {
             verify(layer.inputItems.indexOf(findChild(layer, "alwaysAllow")) !== -1, "the box takes the pointer");
         }
 
-        // An error card offers View log and Send to agent, which reach the
-        // service with the fault the card shows.
-        function test_an_error_card_offers_its_log_and_an_agent() {
-            put(root.session({ fault: { kind: "error", reason: "speech=dictation-idle", category: "other" } }));
-            const log = labelOf("View log");
-            const agent = labelOf("Send to agent");
-            mouseClick(log);
-            compare(service.logs, 1);
-            mouseClick(agent);
-            compare(service.sent.reason, "speech=dictation-idle");
-            compare(service.sent.title, bubble.fault.title);
+        // A file card says what Always allow saves where its key covers more
+        // than the card shows: a write's key covers any text to the file.
+        function test_a_write_card_names_what_always_allow_saves() {
+            const label = "Write any text to /home/fixture/notes.md";
+            put(root.session({ approval: { kind: "held", id: "k", gen: 1, digest: "d", purpose: "action", tool: "files.write",
+                physical: false, verb: "Write", destructive: false, grantable: true, always: false, label: label,
+                text: "Write notes.md?\n/home/fixture/notes.md\nthe new notes" } }));
+            verify(findChild(bubble, "alwaysAllow").visible, "the card offers Always allow");
+            compare(labelOf(label).text, label, "the key's line draws on the card");
+        }
+
+        // A refused spoken Yes on a physical request says so on the card,
+        // where a user who answered by voice sees it: its one muted line.
+        function test_a_refused_spoken_yes_shows_on_the_card() {
+            const state = root.session({ approval: Object.assign({}, root.held.approval, { pressNeeded: true }) });
+            put(state);
+            const note = labelOf("Use the button or shortcut to approve.");
+            verify(note.mapToItem(bubble, 0, note.height).y <= answer("Cancel").mapToItem(bubble, 0, 0).y, "the line stands above the answers");
+        }
+
+        // A tainted turn's screen task holds its details in its question,
+        // so the card shows them once and offers no More.
+        function test_a_tainted_screen_task_shows_its_details_once() {
+            const details = "Skydive clicks and types until it is done or you stop it.\nFill in the expense form from the receipts folder.";
+            const text = "Fill in the expense form?\nOpenAI sees this screen while Skydive works.\n" + details;
+            put(root.session({ approval: { kind: "held", id: "t", gen: 1, digest: "d", purpose: "action", tool: "screen.task",
+                physical: false, verb: "Start", destructive: false, grantable: false, label: "", details: details, text: text } }));
+            compare(findChild(bubble, "requestMore").visible, false, "no More opens the same words again");
+            verify(bubble.approvalWhole, "the question draws whole");
+        }
+
+        // An error card holds its step alone: no second route, and its link
+        // stands a plain space from the words before it.
+        function test_an_error_card_holds_its_step_alone() {
+            put(root.session({ fault: { kind: "error", reason: "device-lost target=null from=default microphones=0[]", category: "other" } }));
+            for (const words of ["View log", "Send to agent"])
+                compare(displayedTextItems(bubble).filter(item => displayedText(item) === words && shown(item)).length, 0, "no " + words);
+            const step = displayedTextItems(bubble).filter(item => item instanceof LinkText && item.linked && shown(item));
+            compare(step.length, 1, "the step's link draws");
+            // The passive overlay draws no focus ring, so no gap stands
+            // before the link's words.
+            compare(step[0].drawn, step[0].plain, "the step draws as written");
+        }
+
+        // A screen task's More opens its details, so it draws as the fault
+        // step's page link does at rest: the link ink over an underline.
+        function test_more_draws_as_a_link() {
+            const underlines = link => all(link, []).filter(item => item.modelData !== undefined && item.modelData !== null
+                && item.modelData.right !== undefined && item.visible && item.width > 0);
+            put(root.session({ fault: { kind: "error", reason: "device-lost target=null from=default microphones=0[]", category: "other" } }));
+            const step = displayedTextItems(bubble).filter(item => item instanceof LinkText && item.linked && shown(item))[0];
+            verify(step !== undefined, "the fault's step draws its link");
+            verify(underlines(step).length > 0, "the step's link draws its underline at rest");
+            const details = "Skydive clicks and types until it is done or you stop it.";
+            put(root.session({ approval: { kind: "held", id: "m", gen: 1, digest: "d", purpose: "action", tool: "screen.task",
+                physical: false, verb: "Start", destructive: false, grantable: false, label: "", details: details,
+                text: "Fill in the expense form?\nOpenAI sees this screen while Skydive works." } }));
+            const more = findChild(bubble, "requestMore");
+            verify(shown(more) && more.linked, "More draws as a link");
+            compare(String(more.linkColor), String(step.linkColor), "More draws in the link ink");
+            verify(underlines(more).length > 0, "More draws its underline at rest");
         }
 
         function test_main_text_is_body_strong_data() {
             return [
                 { tag: "the approval question", state: root.held, text: "Delete draft.txt?", role: "bodyStrong" },
-                { tag: "the fault title", state: root.session({ fault: { kind: "error", reason: "device-lost", category: "other" } }), title: true, role: "bodyStrong" },
-                { tag: "the microphone's line", state: root.session({ conversation: { kind: "active", purpose: "conversation" } }), muted: true, text: "Microphone muted", role: "label" }
+                { tag: "a still orb's state", state: root.session({ conversation: { kind: "active", purpose: "conversation" }, capture: { kind: "open", gen: 1, op: 2, mode: "hold" } }), still: true, text: "Listening", role: "value" }
             ];
         }
 
         function test_main_text_is_body_strong(data) {
-            if (data.muted) service.microphoneMute = { kind: "ready", muted: true };
+            if (data.still) compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
             service.sessionState = data.state;
             const text = data.title ? bubble.fault.title : data.text;
             verify(text !== "", "the line has words");
+            // A status line shows once its state settles (the look's lines.settle).
+            tryVerify(() => displayedTextItems(bubble).some(item => displayedText(item) === text && shown(item)), 2000, "the line shows");
             compare(labelOf(text).role, data.role);
         }
 
@@ -282,38 +351,97 @@ Item {
             compare(String(confirm.foreground), String(Qt.color(form.ink)), "the label keeps its ink under the pointer");
         }
 
-        // The prompt's lines and answers draw the mode's ink, which
-        // scripts/check-theme-contrast.js holds to 4.5:1 on its card.
+        // A card's text has three levels in both modes: the title
+        // strongest, a message's words and the state's name in the message
+        // ink, and the side facts dimmer, the seconds left ("6s", no
+        // space), Always allow and the file's path; each level differs
+        // from the others. The answers draw their own forms' inks.
+        // scripts/check-theme-contrast.js holds each level to 4.5:1 on its
+        // card.
         function test_lines_draw_the_looks_ink_in_both_modes_data() {
             return [{ tag: "dark", light: false }, { tag: "light", light: true }];
         }
 
         function test_lines_draw_the_looks_ink_in_both_modes(data) {
-            if (data.light) compare(UnitTheme.override({ scheme: { mode: "light" } }), "ok");
+            if (data.light) compare(UnitTheme.override({ scheme: { mode: "light" }, motion: { scale: 0 } }), "ok");
+            else compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
+            const ink = root.look.ink;
+            const title = String(Qt.color(ink.title)), text = String(Qt.color(ink.text)), side = String(Qt.color(ink.side));
+            verify(title !== text && text !== side && title !== side, "three distinct inks: " + JSON.stringify([title, text, side]));
+            const card = createTemporaryObject(heldBox, root, { holdLeft: 6, hold: { kind: "held", purpose: "action", id: "i1", gen: 1,
+                digest: "d", tool: "files.delete", verb: "Delete", destructive: true, grantable: true, always: false, label: "",
+                details: "", pressNeeded: false, text: "Delete draft.txt?\n/home/fixture/draft.txt" } });
+            verify(card !== null);
+            verify(renderedFrame(card));
+            const lineOf = words => {
+                const found = displayedTextItems(card).filter(item => displayedText(item) === words && item.visible);
+                verify(found.length === 1, "one drawn line reads " + JSON.stringify(words) + ", found " + found.length);
+                return found[0];
+            };
+            compare(String(lineOf("Delete draft.txt?").color), title, "the title draws strongest");
+            for (const words of ["6s", "Always allow", "/home/fixture/draft.txt"])
+                compare(String(lineOf(words).color), side, words + " draws in the side ink");
             put(root.held);
-            compare(String(labelOf("Delete draft.txt?").color), String(Qt.color(root.look.ink.question)));
-            compare(String(labelOf("/home/fixture/draft.txt").color), String(Qt.color(root.look.ink.path)));
             compare(String(answer("Cancel").foreground), String(Qt.color(root.look.answer.quiet.ink)));
             compare(String(answer("Delete").foreground), String(Qt.color(root.look.answer.danger.ink)));
             put(root.asked);
             compare(String(answer("Yes").foreground), String(Qt.color(root.look.answer.tinted.ink)));
-            service.microphoneMute = { kind: "ready", muted: true };
-            put(root.session({ conversation: { kind: "active", purpose: "conversation" } }));
-            compare(String(labelOf("Microphone muted").color), String(Qt.color(root.look.ink.state)));
+            // The still orb's state name on the card.
+            put(root.session({ conversation: { kind: "active", purpose: "conversation" }, capture: { kind: "open", gen: 1, op: 2, mode: "hold" } }));
+            tryVerify(() => displayedTextItems(bubble).some(item => displayedText(item) === "Listening" && shown(item)), 2000, "the still orb's name shows");
+            compare(String(labelOf("Listening").color), text, "the state's name draws in the message ink");
+        }
+
+        // Every text of the overlay follows the theme's font family and
+        // size: the state's name, a message, a held request's title, its
+        // seconds left, Always allow and both answers.
+        function test_every_text_follows_the_theme_font() {
+            compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
+            const held = createTemporaryObject(heldBox, root, { holdLeft: 6, hold: { kind: "held", purpose: "action", id: "f1", gen: 1,
+                digest: "d", tool: "files.delete", verb: "Delete", destructive: true, grantable: true, always: false, label: "",
+                details: "", pressNeeded: false, text: "Delete draft.txt?\n/home/fixture/draft.txt" } });
+            const said = createTemporaryObject(plainBox, root, { y: root.height / 2,
+                content: { kind: "state", status: "Listening", mark: "", body: { kind: "heard", text: "What is on my calendar today?" }, key: "1", settled: false } });
+            verify(held !== null && said !== null);
+            verify(renderedFrame(held));
+            const lineOf = (card, words) => {
+                const found = displayedTextItems(card).filter(item => displayedText(item) === words && item.visible);
+                verify(found.length === 1, "one drawn line reads " + JSON.stringify(words) + ", found " + found.length);
+                return found[0];
+            };
+            const answerLabel = words => {
+                const button = all(held, []).find(item => item.quiet !== undefined && item.form !== undefined && item.text === words);
+                verify(button !== undefined, "the " + words + " answer draws");
+                return button.contentItem.children.find(child => child.role === "button");
+            };
+            const texts = () => [["the title", lineOf(held, "Delete draft.txt?")], ["the seconds left", lineOf(held, "6s")],
+                ["Always allow", lineOf(held, "Always allow")], ["Cancel", answerLabel("Cancel")], ["Delete", answerLabel("Delete")],
+                ["the state's name", lineOf(said, "Listening")], ["a message", lineOf(said, "What is on my calendar today?")]];
+            const before = texts().map(([name, item]) => [name, item.font.pixelSize]);
+            const family = "DejaVu Serif";
+            compare(UnitTheme.override({ font: { size: 24, family: { sans: family, caps: family } }, motion: { scale: 0 } }), "ok");
+            verify(renderedFrame(held));
+            const after = texts();
+            for (let i = 0; i < after.length; i++) {
+                const [name, item] = after[i];
+                compare(item.font.family, family, name + " takes the theme's family");
+                verify(item.font.pixelSize > before[i][1], name + " grows with the theme's size: " + before[i][1] + " to " + item.font.pixelSize);
+            }
         }
 
         // On a layer whose compositor cannot report presentation, no frame
-        // can show the request: a line under the answers says it cannot be
-        // accepted, Delete takes no click and carries the same reason,
-        // Cancel still answers, and the request is never acknowledged.
+        // can show the request: Delete takes no click, the reason stands as
+        // the card's muted line above the answers, nothing stands under
+        // them, Cancel still answers, and the request is never acknowledged.
         function test_a_request_without_presentation_cannot_be_confirmed() {
             presentedHost.presentationAvailable = false;
             put(root.held);
-            const line = labelOf(bubble.unavailableReason);
-            compare(line.role, "hint");
             const confirm = answer("Delete");
             const cancel = answer("Cancel");
-            verify(line.mapToItem(bubble, 0, 0).y >= confirm.mapToItem(bubble, 0, confirm.height).y, "the line stands under the answers");
+            const reason = displayedTextItems(bubble).filter(item => displayedText(item) === bubble.unavailableReason && shown(item));
+            compare(reason.length, 1, "the reason shows once");
+            verify(reason[0].mapToItem(bubble, 0, reason[0].height).y <= cancel.mapToItem(bubble, 0, 0).y,
+                "the reason stands above the answers, nothing under them");
             compare(confirm.disabledReason, bubble.unavailableReason);
             compare(confirm.lock.locked, true, "Delete is unavailable");
             compare(cancel.lock.locked, false, "Cancel stays available");
@@ -325,8 +453,7 @@ Item {
             tryVerify(() => service.acknowledged.some(entry => entry.item === bubble && entry.hold.id === "a"), 2000,
                 "a presented frame acknowledges the request once presentation returns");
             compare(confirm.lock.locked, false, "Delete is available again");
-            compare(displayedTextItems(bubble).filter(item => displayedText(item) === bubble.unavailableReason && shown(item)).length, 0,
-                "the line leaves with the condition");
+            compare(confirm.disabledReason, "", "the reason leaves with the condition");
         }
 
         // A held request is acknowledged on the frames of the window that
@@ -388,6 +515,51 @@ Item {
                 compare(drawn.length, 1, "one drawn line reads " + line);
                 verify(inside(layer, drawn[0]), "the line lies inside the 360 px layer: " + line);
                 verify(drawn[0].height >= drawn[0].implicitHeight, "the line draws whole: " + line);
+            }
+        }
+
+        // A file's title stays one line with its name shortened in the
+        // middle, its start and end kept, while the whole path stands under
+        // it; the request is still acknowledged, its text drawn whole.
+        function test_a_file_title_shortens_its_name_in_the_middle() {
+            const name = "Datenschutzgrundverordnungskonformitaetspruefung.pdf";
+            const text = "Delete " + name + "?\n/home/fixture/Dokumente/" + name;
+            const layer = presentedOn(360, root.height, root.session({ approval: { kind: "held", id: "m", gen: 1, digest: "d", purpose: "action",
+                tool: "files.delete", physical: true, verb: "Delete", destructive: true, text: text } }));
+            tryVerify(() => acknowledgedOn(layer, "m"), 2000, "the request is acknowledged");
+            const title = linesOf(layer, text.split("\n")[0]);
+            compare(title.length, 1, "one title");
+            compare(title[0].lineCount, 1, "the title keeps one line");
+            compare(title[0].elide, Text.ElideMiddle, "the name gives way in its middle");
+            verify(title[0].truncated, "the long name is shortened");
+            const path = linesOf(layer, text.split("\n")[1]);
+            compare(path.length, 1, "one path");
+            verify(!path[0].truncated && path[0].height >= path[0].implicitHeight, "the path draws whole");
+        }
+
+        // A file request of one line, as an application's launcher opens,
+        // is its question alone: no path line, and its frame acknowledges it.
+        function test_a_one_line_file_request_is_its_question() {
+            const text = "Open org.example.Editor.desktop?";
+            const layer = presentedOn(root.width, root.height, root.session({ approval: { kind: "held", id: "o", gen: 1, digest: "d", purpose: "action",
+                tool: "apps.open", physical: false, verb: "Open", destructive: false, text: text } }));
+            tryVerify(() => acknowledgedOn(layer, "o"), 2000, "the one-line request is acknowledged");
+            compare(linesOf(layer, text).length, 1, "the question draws once");
+        }
+
+        // A question that wraps ends no line on one word alone: each longer
+        // prefix of a sentence starts a new line with one word at some
+        // length, which the card's width balances.
+        function test_no_question_line_ends_with_one_word_alone() {
+            const words = "Send the summary of the design review, the lunch plans with Sam and the reminder about the dentist to Dana before four today".split(" ");
+            for (let count = 8; count <= words.length; count++) {
+                const text = words.slice(0, count).join(" ") + "?";
+                put(root.session({ approval: { kind: "held", id: "b" + count, gen: 1, digest: "d", purpose: "release", tool: "release",
+                    physical: false, verb: "Confirm", destructive: false, text: text } }));
+                const title = labelOf(text);
+                if (title.lineCount < 2) continue;
+                tryVerify(() => title.lastLineText() !== null, 2000, "the last line reads: " + text);
+                verify(title.lastLineText().trim().indexOf(" ") !== -1, "the last line holds more than one word: " + text);
             }
         }
 

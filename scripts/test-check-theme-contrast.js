@@ -233,16 +233,17 @@ try {
     // reads 1.00 on the accent, not the accent's ratio on the bare card,
     // which holds the answer's own fill in the ground. A pressed fill in
     // the label's colour, black on the default accent, reads 1.00, which
-    // holds the pressed state in the reading. The hover name uses a solid
-    // plate over the orb; a dark name on the Dark style's solid fill fails.
+    // holds the pressed state in the reading. The card's muted line (a
+    // file's path, the key's line, a note) in dark ink on the Dark style
+    // falls short on its glass.
     for (const [name, needle, replacement, lines] of [
-        ["Jarvis's hover name in dark ink on the Dark style", /name: color\("#f4f5f8"\),/, 'name: color("#303030"),',
-            [/^short    vgs: dark jarvis\.ink\.name on glass\.fill solid ratio=[0-9.]+ floor=4\.5$/m]],
+        ["Jarvis's side line in dark ink on the Dark style", /side: color\("\{icon\.rest\}"\),/, 'side: color("#303030"),',
+            [/^short    vgs: dark jarvis\.ink\.side on glass\.fill over #ffffff ratio=[0-9.]+ floor=4\.5$/m]],
         ["a Jarvis toggle that is on in the accent alone", /on: color\("readable\(.*\)"\),/, 'on: color("{palette.accent}"),',
             [/^short    vgs: dark jarvis\.icon\.on on glass\.fill over #ffffff ratio=[0-9.]+ floor=4\.5$/m,
                 /^short    catalog\/flexoki-light: light jarvis\.icon\.on on glass\.fill over #000000 ratio=[0-9.]+ floor=4\.5$/m]],
         ["Jarvis's top caption line at a lower opacity", /oldest: share\(0\.82\)/, "oldest: share(0.22)",
-            [/^short    vgs: dark jarvis\.ink\.words at jarvis\.words\.oldest on glass\.fill over #ffffff ratio=[0-9.]+ floor=4\.5$/m]],
+            [/^short    vgs: dark jarvis\.ink\.text at jarvis\.words\.oldest on glass\.fill over #ffffff ratio=[0-9.]+ floor=4\.5$/m]],
         ["the confirming answer's label in the accent's own colour", /ink: color\("contrast\(\{palette\.accent\}\)"\)/, 'ink: color("{palette.accent}")',
             [/^short    vgs: dark jarvis\.answer\.tinted\.ink on jarvis\.answer\.tinted\.fill over glass\.fill over #ffffff ratio=1\.00 floor=4\.5$/m]],
         ["the confirming answer's pressed fill in its label's colour", /pressedFill: color\("mix\(\{palette\.accent\}, contrast\(\{answer\.tinted\.ink\}\), 0\.05\)"\)/, 'pressedFill: color("#000000")',

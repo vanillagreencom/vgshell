@@ -22,6 +22,7 @@ function canonical(value) {
 // The setting the package reads a standing forward grant from (forward.py
 // STANDING_SETTING): the plugin's alwaysAllow (D148).
 const FORWARD_SETTING = "vgs.jarvis.alwaysAllow";
+const SCREEN_TASK_WAY = "Skydive clicks and types until it is done or you stop it.";
 
 // A forward route is its destination and consent mode (Satellite.js): two
 // reads naming the same three are the same route. Its standing scope
@@ -31,11 +32,12 @@ function sameRoute(a, b) {
         && a.home === b.home && a.main === b.main && a.mode === b.mode;
 }
 
-// grant is the live-session binding a session grant request names.
+// grant is the live-session binding a session grant request names. details
+// is what the card leaves for its More: a screen task's whole words.
 function sentence(call, scope, grant) {
     const template = Tools.TABLE[call.id].sentence;
     let verb = template.split(" ", 1)[0];
-    let text = template.replace(/\{(\w+)\}/g, (_, field) => {
+    const filled = field => {
         const value = call.args[field];
         // Without cwd the sandbox runs the command in a new empty folder (Sandbox.js run).
         if (value === undefined) return field === "cwd" && Tools.TABLE[call.id].executor === "sandbox" ? "a new empty folder" : "default";
@@ -43,8 +45,10 @@ function sentence(call, scope, grant) {
         if (field === "window" && value === "active") return "in focus";
         if (field === "window" && value.startsWith("class:")) return "of class " + value.slice("class:".length);
         return typeof value === "string" ? value : canonical(value);
-    });
+    };
+    let text = template.replace(/\{(\w+)\}/g, (_, field) => filled(field));
     const args = call.args;
+    let details = "";
     const name = file => path.basename(file) || file;
     switch (call.id) {
     case "apps.open": text = "Open " + name(args.path) + "?\n" + args.path; break;
@@ -54,6 +58,12 @@ function sentence(call, scope, grant) {
     case "files.write": text = "Write " + name(args.path) + "?\n" + args.path + "\nText:\n" + args.text; break;
     case "files.move": text = "Move " + name(args.from) + " to " + name(args.to) + "?\n" + args.from + " → " + args.to; break;
     case "files.delete": text = "Delete " + name(args.path) + "?\n" + args.path; break;
+    // A command's or a task's card asks the act; the command or the task,
+    // whole, and where it runs stand on the lines under it.
+    case "shell.argv": text = "Run this command?\n" + filled("argv") + "\nin " + filled("cwd") + ", network " + filled("network"); break;
+    case "shell.line": text = "Run this shell text?\n" + filled("line") + "\nin " + filled("cwd") + ", network " + filled("network"); break;
+    case "task.start": text = "Start this task?\n" + filled("goal") + "\nin " + filled("cwd") + ", agent " + filled("agent")
+        + ", account " + filled("account"); break;
     // Tools.refine admits only the catalog's actions and browser commands.
     case "windows.fullscreen":
     case "windows.float": verb = args.action; break;
@@ -67,6 +77,9 @@ function sentence(call, scope, grant) {
         text = "Let the brain's program " + (actions || "change files") + "?\n" + targets + "\nChanges:\n" + args.diff;
         break;
     }
+    // A screen task's card says what OpenAI sees; how Skydive works and the
+    // task's own words stand under More, its details.
+    case "screen.task": verb = "Start"; details = SCREEN_TASK_WAY + "\n" + args.task; break;
     case "fleet.forward":
         // A session grant names both ends and what it leaves to main (D134).
         if (grant !== undefined) text = "Forward requests from Jarvis Voice session " + grant.id + " to " + grant.main
@@ -75,7 +88,7 @@ function sentence(call, scope, grant) {
             + "\nFirst request:\n" + args.text;
         break;
     }
-    return { verb: verb[0].toUpperCase() + verb.slice(1), text: scope === undefined ? text
+    return { verb: verb[0].toUpperCase() + verb.slice(1), details, text: scope === undefined ? text
         : text + "\nAllow input in " + scope + " for this conversation. Jarvis can act as you there." };
 }
 
@@ -435,11 +448,14 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
             const digest = crypto.createHash("sha256").update(value.call.id + "\n" + canonical(value.call.args)
                 + (decision.inputTarget === undefined ? "" : "\n" + decision.inputTarget)
                 + (value.binding === undefined ? "" : "\n" + canonical(value.binding))).digest("hex");
-            const { text, verb } = sentence(value.call, decision.scope, value.grantRequested ? value.binding : undefined);
+            const { text: summary, verb, details } = sentence(value.call, decision.scope, value.grantRequested ? value.binding : undefined);
+            // Outside content could have written the short text of a tainted
+            // turn's request, so there the card shows all of it.
+            const text = details && taint.kind === "tainted" ? summary + "\n" + details : summary;
             if (Buffer.byteLength(text) > RESULT_BYTES) { pending = null; return refuse(value, { reason: "approval-size" }); }
             const written = record(value, "confirm", "pending");
             if (written.kind === "refuse") { pending = null; return refuse(value, written); }
-            dispatch({ type: "approval", ...proposal, digest, text, verb, destructive: decision.effect === "destructive", physical: decision.physical,
+            dispatch({ type: "approval", ...proposal, digest, text, verb, details, destructive: decision.effect === "destructive", physical: decision.physical,
                 grantable: decision.grant !== undefined, label: decision.grant === undefined ? "" : decision.line });
             return { kind: "held", id, digest };
         }

@@ -37,6 +37,8 @@ import "../foundation/LineBreak.js" as LineBreak
 // under this item, for an owner whose edge the ring must clear.
 // `focusPreview` draws that ring for an owner that keeps the keyboard and
 // names this link as its current one, as a tooltip's item does.
+// A text its owner keeps out of the Tab chain (`activeFocusOnTab: false`)
+// and shows no `focusPreview` draws no ring and keeps no such gap.
 // Every occurrence is drawn in `linkColor`, the accent unless the look
 // that hosts the text hands its own, over its own underline, the font's
 // line width thick, `underlineOffset` under each line's baseline. A link
@@ -155,8 +157,12 @@ T.Control {
     readonly property int hoveredIndex: linked && pointer.containsMouse ? linkAt(pointer.mouseX, pointer.mouseY) : -1
     readonly property bool hoveredLink: hoveredIndex !== -1
     // The room the ring takes before the words: its offset, its width and
-    // one pixel clear of the glyph there.
-    readonly property real ringRoom: Theme.focusRing.offset + Theme.focusRing.width + 1
+    // one pixel clear of the glyph there. A text whose owner keeps it out of
+    // the Tab chain, overriding `activeFocusOnTab`, which otherwise follows
+    // `tabLinked`, and that shows no `focusPreview` draws no ring, so its
+    // words take no gap.
+    readonly property bool ringless: !focusPreview && tabLinked && !activeFocusOnTab
+    readonly property real ringRoom: ringless ? 0 : Theme.focusRing.offset + Theme.focusRing.width + 1
     // The text drawn: `plain` with the gaps the ring needs.
     readonly property var layout: markdown ? ({ text: reading.text, links: reading.links }) : positioned(underline.font)
     readonly property string drawn: wrapAtSpaces && !markdown ? spaceWrapped : layout.text

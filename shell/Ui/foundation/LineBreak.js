@@ -45,3 +45,56 @@ function rows(words, width, metrics) {
     if (line !== null) out.push({ from: first, to: words.length });
     return out;
 }
+
+// WORD's parts, each ending after a slash or a hyphen, where Qt's own wrap
+// breaks a path or a hyphenated word in the other boxes; a word with
+// neither is one part.
+function parts(word) {
+    const out = [];
+    let part = "";
+    for (const glyph of word) {
+        part += glyph;
+        if (glyph === "/" || glyph === "-") {
+            out.push(part);
+            part = "";
+        }
+    }
+    if (part !== "") out.push(part);
+    return out;
+}
+
+// WORD broken into pieces no wider than WIDTH: after a slash or a hyphen
+// (parts), each piece taking the next part while it fits, and between
+// characters only within a part still wider than WIDTH, which starts a
+// piece of its own. A word that fits is one piece. METRICS is as rows'.
+function pieces(word, width, metrics) {
+    const fits = text => {
+        metrics.text = text;
+        return metrics.advanceWidth <= width;
+    };
+    if (fits(word)) return [word];
+    const out = [];
+    let piece = "";
+    for (const part of parts(word)) {
+        if (fits(piece + part)) {
+            piece += part;
+            continue;
+        }
+        if (piece !== "") out.push(piece);
+        piece = "";
+        if (fits(part)) {
+            piece = part;
+            continue;
+        }
+        for (const glyph of part) {
+            if (piece !== "" && !fits(piece + glyph)) {
+                out.push(piece);
+                piece = glyph;
+            } else {
+                piece += glyph;
+            }
+        }
+    }
+    if (piece !== "") out.push(piece);
+    return out;
+}

@@ -82,7 +82,8 @@ Item {
     // (WidgetView.replyCard) until `replyCard.duration` after its answer
     // settles, held while the pointer is on it (`reply-hover`). The service
     // owns it, so the card's click and the console shortcut open the
-    // console at the same answer (summonConsole).
+    // console at the same answer (summonConsole). WidgetView.replyCard
+    // shows it only while the orb is hidden.
     readonly property var replyWanted: shell === null || sessionState === null ? null
         : View.replyCard(conversationLog, sessionState, childSerial + ":" + sessionState.history.epoch,
             replyCaption, Providers.cloudVoice(shell.settings.voiceProvider))
@@ -111,6 +112,10 @@ Item {
         if (replyShown !== null && replyShown.settled && !replyHovered) replyHold.restart();
         else replyHold.stop();
     }
+    // VGS's shared hover delay (Tokens.js `tooltip.delay`): a pointer that
+    // rests on the orb that long names its state (Bubble's orbPointed).
+    // The overlay binds its own look, which reads no other theme value.
+    readonly property int hoverDelay: Theme.tooltip.delay
     Timer {
         id: replyHold
         interval: Theme.replyCard.duration
@@ -235,6 +240,24 @@ Item {
     // width, height } in the logical pixels of a passive layer there, which
     // covers the output less the edges Hyprland reserves; null otherwise.
     property var consoleBox: null
+    // How far the console's message box reaches up from the bottom edge of
+    // the console's frame, over the orb's strip, which the console reports
+    // (Console.qml reportFooter): a held question's card over the console
+    // stands above it.
+    property real consoleFooter: 0
+    // The strip the orb takes from the edge of the console it covers, which
+    // the console keeps free (Console.qml): { edge, height } in the
+    // console's logical pixels, or null.
+    readonly property var orbStrip: {
+        const item = bubbles.find(found => found !== null && found.consoleStrip > 0);
+        return item === undefined ? null : { edge: item.atTop ? "top" : "bottom", height: item.consoleStrip, card: item.questionReach };
+    }
+    readonly property string orbStripKey: JSON.stringify(orbStrip)
+    onOrbStripKeyChanged: {
+        if (shell === null) return;
+        const reply = StatusPublication.write(shell.status, "orbStrip", orbStrip);
+        if (!shell.status.isOk(reply)) throw new Error("jarvis: " + reply);
+    }
     // Each opening/output and each held card needs its own successful read.
     // An empty success means there is no visible console. An unanswered read
     // has no authority to present a card or admit capture.
@@ -257,6 +280,15 @@ Item {
     readonly property var requirementsRevision: shell === null ? -1 : shell.requirements.revision
     readonly property bool locked: lockObservation()
     readonly property var effectiveKeys: shell === null ? null : shell.shortcut.keys
+    // Skydive's screen task, the one place the overlay reads it: null, or
+    // { name, phase, sharedWith } from the `screenTask` status, a task with
+    // no name reading as none and a missing receiver as "".
+    readonly property var screenTask: {
+        const task = shell === null ? undefined : shell.status.values.screenTask;
+        if (task === null || typeof task !== "object" || typeof task.name !== "string" || task.name.trim() === "") return null;
+        return { name: task.name.trim(), phase: typeof task.phase === "string" ? task.phase : "",
+            sharedWith: typeof task.sharedWith === "string" ? task.sharedWith.trim() : "" };
+    }
     readonly property var spelledTalk: View.spelledKeys(effectiveKeys, ShortcutLabels.shortcutText).talk
     // Display names resolve independently of the daemon and raw bindings.
     // Qt.callLater coalesces calls to the same function after bindings settle:
@@ -415,6 +447,12 @@ Item {
             shell.ipc.handle("console-toggle", () => root.toggleConsole());
             // The console's open and close: while it shows, its model and
             // effort choices read the sign-in's list (Accounts.qml).
+            shell.ipc.handle("console-footer", text => {
+                const height = Number(text);
+                if (text === "" || !Number.isFinite(height) || height < 0) return "refused: console-footer=" + text;
+                consoleFooter = height;
+                return "ok";
+            });
             shell.ipc.handle("console-choices", text => {
                 if (text !== "shown" && text !== "hidden") return "refused: console-choices=" + JSON.stringify(text);
                 accountReader.consoleShown = text === "shown";
@@ -695,8 +733,9 @@ Item {
         // SessionStart owns the boot session's two settings.
         delete settings.startAtBoot;
         delete settings.bootSession;
-        // The overlay alone draws the orb's style.
+        // The overlay alone draws the orb's style and places the orb.
         delete settings.orbStyle;
+        delete settings.orbPlace;
         const message = {
             v: 1, type: "hello", gen: sessionState === null ? 0 : sessionState.gen,
             // The one place a voice is chosen for a user who chose none, and
@@ -811,31 +850,6 @@ Item {
     function confirmApproval(hold, source) {
         if (hold === null || lifetime.kind !== "ready" || cause !== "" || !child.running) return;
         send({ type: "intent", intent: "confirm", gen: hold.gen, id: hold.id, digest: hold.digest, source: source });
-    }
-
-    // An error card's View log: the newest Jarvis lines of the shell's log.
-    function viewLog() {
-        const reply = shell.tui.run("log", []);
-        if (reply !== "ok") console.warn("jarvis: view-log " + reply);
-    }
-
-    // Agent Debug's Diagnose receiver, the Send to agent of an error card
-    // (vgs.local-sync hands a failed job to it the same way); undefined
-    // while Agent Debug is off.
-    readonly property var agentTarget: shell === null ? undefined
-        : shell.handoff.targets.find(row => row.key === "handoff:vgs.agent-debug/diagnose")
-    // Why the card's Send to agent is unavailable, "" while it is.
-    readonly property string agentReason: agentTarget === undefined ? "Turn on Agent Debug to use this."
-        : agentTarget.available ? "" : agentTarget.reason
-
-    // An error card's Send to agent: FAULT's keyed cause and its card TITLE
-    // go to Agent Debug as a draft the user runs. Why it could not is said
-    // on a notice.
-    function sendFault(fault, title) {
-        const result = agentReason !== "" ? { ok: false, reason: agentReason }
-            : agentTarget.open(JSON.stringify({ kind: "jarvis", cause: fault.reason, title: title, at: Date.now() }));
-        if (result.ok) return;
-        notice({ title: "Jarvis error not sent", message: result.reason, tone: "warning", icon: "vgs-letter-j" });
     }
 
     // The card's Always allow box for HOLD, sent as the user sets it.

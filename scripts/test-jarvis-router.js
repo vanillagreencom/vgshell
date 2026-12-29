@@ -80,7 +80,7 @@ world(async () => {
             allow: (grant, label, confirmation) => saved.push({ grant, label, rows: rows().length,
                 ...(confirmation === undefined ? {} : { confirmation }) }) });
         Object.assign(ports, router.ports);
-        for (const executor of ["windows", "compositor", "files", "input", "sandbox", "browser", "harness", "vision"]) {
+        for (const executor of ["windows", "compositor", "files", "input", "sandbox", "browser", "harness", "vision", ...(options.executors ?? [])]) {
             if (executor === "browser" && options.browser) continue;
             router.register(executor, { commands: ["hyprctl", "wtype", "wlrctl", "bwrap", "agent-browser", "grim"],
                 timeoutMs: 1000, cancellable: true,
@@ -652,10 +652,40 @@ esac
             // The user confirms where a command runs; a named folder is shown as it is.
             const w = make(implementation);
             w.call("shell.argv", { argv: ["date"], network: false });
-            assert.equal(w.runner.state.approval.text, 'Run ["date"] in a new empty folder, network false');
+            assert.equal(w.runner.state.approval.text, 'Run this command?\n["date"]\nin a new empty folder, network false');
             const named = make(implementation);
             named.call("shell.line", { line: "date", cwd: fixtures.project, network: false });
-            assert.equal(named.runner.state.approval.text, "Run shell text date in " + fixtures.project + ", network false");
+            assert.equal(named.runner.state.approval.text, "Run this shell text?\ndate\nin " + fixtures.project + ", network false");
+        }],
+        // A command's or a task's card asks the act on its first line and
+        // keeps the request whole on the lines under it; the key Always
+        // allow saves, its line and the audit row stay what the call makes.
+        ["act-first", implementation => {
+            const long = "printf '%s\\n' " + "fixture-word ".repeat(40).trim();
+            for (const [tool, args, act, key, line] of [
+                ["shell.argv", { argv: ["printf", "fixture"], cwd: fixtures.project, network: false }, "Run this command?",
+                    "shell.argv:exec:cwd=" + fixtures.project, "Run any command in " + fixtures.project],
+                ["shell.line", { line: long, cwd: fixtures.project, network: false }, "Run this shell text?",
+                    "shell.line:exec:cwd=" + fixtures.project, "Run any command in " + fixtures.project],
+                ["task.start", { goal: "Sort the fixture notes by date", cwd: fixtures.project, agent: "codex" }, "Start this task?",
+                    "task.start:exec:cwd=" + fixtures.project + ":agent=codex", "Start any codex task in " + fixtures.project]
+            ]) {
+                const w = make(implementation, Session, { executors: ["task"] });
+                assert.equal(w.call(tool, args).kind, "held", tool);
+                const card = w.runner.state.approval;
+                assert.equal(card.text.split("\n")[0], act, tool + ": the act leads");
+                for (const value of Object.values(args)) assert.ok(card.text.includes(Array.isArray(value) ? JSON.stringify(value) : String(value)), tool + ": the card holds " + value);
+                assert.ok(names(card.label, line), tool + ": Always allow names what its key covers: " + card.label);
+                w.show();
+                w.time(700);
+                w.always();
+                w.confirm();
+                assert.deepEqual(w.saved.map(row => row.grant), [key], tool + ": the Yes with the box saves the call's key");
+                const row = w.rows().at(-1);
+                assert.deepEqual([row.tool, row.effect, row.decision, row.standing], [tool, "exec", "confirm", [tool + ":exec"]],
+                    tool + ": the audit row records the call and the key's kind");
+                assert.equal(JSON.stringify(row).includes(act), false, tool + ": the audit holds no card text");
+            }
         }],
         // A window target the executor resolves is named as the user says it.
         ["window-target-sentence", implementation => {

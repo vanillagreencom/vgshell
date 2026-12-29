@@ -138,6 +138,9 @@ FocusScope {
     readonly property var auditRows: Array.isArray(values.auditFailures) ? values.auditFailures.slice().reverse() : []
     property bool composerRegistered: false
     onShellChanged: {
+        // A shell that comes after the console's layout still hears where
+        // its message box stands.
+        Qt.callLater(reportFooter);
         if (shell === null || composerRegistered) return;
         composerRegistered = true;
         shell.ipc.handle("compose-draft", text => JSON.stringify(acceptDraft(text)));
@@ -540,6 +543,23 @@ FocusScope {
     }
 
     onTranscriptRowsChanged: Qt.callLater(() => root.keepPlace("rows"))
+    // How far the message box and what stands over it reach up from the
+    // bottom edge of this console's frame, which the Jarvis orb's card
+    // stands above while a question holds over this console (Service's
+    // `consoleFooter`). The frame's edge stands over the orb's strip, which
+    // the orb owns and adds, so a strip that comes or goes leaves the
+    // report true; the message box moves only with its own rows.
+    function reportFooter() {
+        if (shell === null || !composer.visible) return;
+        shell.ipc.call("console-footer", String(Math.ceil(layout.height - composer.mapToItem(layout, 0, 0).y)));
+    }
+    Component.onCompleted: Qt.callLater(reportFooter)
+    Connections {
+        target: composer
+        function onYChanged() { Qt.callLater(root.reportFooter); }
+        function onHeightChanged() { Qt.callLater(root.reportFooter); }
+        function onVisibleChanged() { Qt.callLater(root.reportFooter); }
+    }
     // A view at its end stays there while rows and memory cards lay out, so
     // the newest card shows whole; a view the user scrolled up stays put.
     property bool atEnd: true
@@ -571,6 +591,11 @@ FocusScope {
     Pane {
         id: layout
         anchors.fill: parent
+        // The strip the Jarvis orb, or its held question, takes at this
+        // console's bottom edge while it stands over it (Service's
+        // `orbStrip`) stays free of the console; at the top edge the
+        // header's foot keeps it (orbGap).
+        anchors.bottomMargin: root.values.orbStrip && root.values.orbStrip.edge === "bottom" ? root.values.orbStrip.height : 0
         container: "window"
         // Memory cards and a long transcript scroll inside the console, so
         // the window keeps its own height. The bubble places itself.
@@ -713,6 +738,16 @@ FocusScope {
             x: (layout.contentWidth - width) / 2
             width: root.columnWidth
             spacing: Theme.stack.group
+            // The strip the Jarvis orb, or its held question, takes at this
+            // console's top edge while it stands over it (Service's
+            // `orbStrip`), less what the title row above already keeps, so
+            // the conversation starts below it.
+            Item {
+                id: orbGap
+                width: parent.width
+                height: root.values.orbStrip && root.values.orbStrip.edge === "top"
+                    ? Math.max(0, root.values.orbStrip.height - layout.topPadding - layout.titleBlockHeight - layout.gap) : 0
+            }
             Callout {
                 id: signInNotice
                 visible: root.page === "chat" && text !== ""
@@ -894,6 +929,13 @@ FocusScope {
                         }
                     }
                 }
+            }
+            // Room under the newest row for a held question the Jarvis orb's
+            // card shows over this console's bottom (Service's `orbStrip`),
+            // so the list gives way above it and the message box stays put.
+            Item {
+                width: parent.width
+                height: root.values.orbStrip && root.values.orbStrip.edge === "bottom" ? (root.values.orbStrip.card || 0) : 0
             }
         }
 
@@ -1140,7 +1182,6 @@ FocusScope {
                             radius: Theme.button.roundRadius
                             iconName: "square"
                             label: "Stop Jarvis"
-                            tooltip: root.spelledKeys.stop === null ? "Stop Jarvis" : "Stop Jarvis " + root.spelledKeys.stop
                             onClicked: root.callControl("stop")
                         }
                     }

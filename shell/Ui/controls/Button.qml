@@ -21,7 +21,8 @@ import "../foundation/KeyNavLogic.js" as KeyNavLogic
 // `centerContent`. The template supplies press, hover, focus,
 // Space and Enter activation and the checked state; a checkable button draws
 // `Theme.button.checked` while checked, with its own hover and press. The
-// fill animates between states on `motion.duration.fast`. Under a rounded
+// fill animates between states on `motion.duration.fast` while the button
+// shows; a button that comes into view draws its fill at once. Under a rounded
 // theme both sides' gaps grow alike until the content clears the drawn
 // corner (Theme.controlPadding). A set `disabledReason` disables the button: it
 // stays a Tab stop, takes no click or key, draws its fill and content
@@ -90,6 +91,18 @@ T.Button {
     readonly property real startPadding: Theme.button.border + sideGap - inkLead
     readonly property color fill: checked ? (down ? Theme.button.checked.pressed : hovered ? Theme.button.checked.hover : Theme.button.checked.background) : down ? pressedFill : hovered ? hoverFill : restFill
     readonly property color foreground: checked ? Theme.button.checked.foreground : textColor
+    // Whether the fill animates: only on a button that already shows, so
+    // one that comes into view with a new fill, as a destructive request's
+    // answer does when its card opens, draws it from its first frame. It
+    // turns on the turn after the button shows (Qt.callLater), after every
+    // write of the turn that showed it.
+    property bool fillMoves: false
+    function letFillMove() { fillMoves = visible; }
+    onVisibleChanged: {
+        fillMoves = false;
+        if (visible) Qt.callLater(letFillMove);
+    }
+    Component.onCompleted: if (visible) Qt.callLater(letFillMove)
 
     function variantOf(name) {
         const found = Theme.button.variant[name];
@@ -171,7 +184,10 @@ T.Button {
         color: lockState.faded(root.fill)
         border.width: Theme.button.border
         border.color: lockState.faded(root.checked ? Theme.button.checked.border : root.borderColor)
-        Behavior on color { ColorAnimation { duration: Theme.motion.duration.fast; easing.type: Theme.motion.easing.standard } }
+        Behavior on color {
+            enabled: root.fillMoves
+            ColorAnimation { duration: Theme.motion.duration.fast; easing.type: Theme.motion.easing.standard }
+        }
         FocusRing { target: root; ringColor: root.ringColor }
     }
 

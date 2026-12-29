@@ -21,6 +21,7 @@ const dir = path.join(__dirname, "..", "shell/plugins/vgs.jarvis");
 const Session = load(path.join(dir, "Session.js"));
 const SetupGate = load(path.join(dir, "SetupGate.js"));
 const KeyNavLogic = load(path.join(__dirname, "..", "shell/Ui/foundation/KeyNavLogic.js"));
+const LineBreak = load(path.join(__dirname, "..", "shell/Ui/foundation/LineBreak.js"));
 const PluginLogic = load(path.join(__dirname, "..", "shell/Core/PluginLogic.js"));
 const keyNames = Object.assign(KeyNavLogic.symbolNames(PluginLogic.CAPTURE_KEY_NAMES), { "CODE:44": { keysym: "j", codepoint: 106 } });
 const ShortcutLabels = { shortcutText: key => KeyNavLogic.shortcutText(key, keyNames) };
@@ -90,7 +91,7 @@ function verify(view) {
         ["cancelling", up({ turn: { kind: "cancelling", gen: 1, op: 4, deadline: 70 } }), "working", "info", "info", "Thinking", 0],
         ["speaking", up({ playback: { kind: "playing", gen: 1, op: 5, source: 4, interruptible: true, admission: { kind: "started" }, deadline: null } }), "speaking", "accent", "success", "Speaking", 0],
         ["confirming", up({ approval: { kind: "held", purpose: "action", gen: 1, op: 6, id: "a1", digest: "d1", deadline: 90, shownAt: null,
-            physical: true, verb: "Confirm", destructive: false, text: "Fixture action", tool: "fixture", timeoutMs: 1000, cancellable: false, brain: 4, grantable: false, always: false, pressNeeded: false, label: "" } }), "working", "info", "info", "Waiting for confirmation", 0],
+            physical: true, verb: "Confirm", destructive: false, text: "Fixture action", tool: "fixture", timeoutMs: 1000, cancellable: false, brain: 4, grantable: false, always: false, pressNeeded: false, label: "", details: "" } }), "working", "info", "info", "Waiting for confirmation", 0],
         ["acting", up({ action: { kind: "running", gen: 1, op: 7, tool: "shell", brain: 4, limit: { kind: "expired" }, cancellation: { kind: "available" } } }), "working", "info", "info", "Running a task", 0],
         ["fault", up({ fault: { kind: "error", reason: "brain=stream-error", category: "other" } }), "problem", "danger", "danger", "Problem", 1],
         ["audio fault", up({}, { audio: { tone: "danger", text: "capture-overflow" } }), "problem", "danger", "danger", "Problem", 1],
@@ -261,6 +262,9 @@ function verify(view) {
         assert.deepEqual([prompt.filePrompt, prompt.detail, prompt.question, prompt.path, prompt.payload], file
             ? [true, true, "question", "path", "payload"] : [false, false, "question\npath\npayload", "", ""]);
     }
+    const launcher = view.approvalPrompt({ tool: "apps.open", purpose: "action", text: "Open org.example.Editor.desktop?" });
+    assert.deepEqual([launcher.filePrompt, launcher.question, launcher.path], [false, "Open org.example.Editor.desktop?", ""],
+        "a one-line file request is its question");
     for (const [label, values, pattern] of [
         ["daemon", { daemon: { tone: "ok", text: "Ready" } }, /daemon=/],
         ["hint", { daemon: { tone: "info", text: "Starting", hint: [] } }, /daemon=/],
@@ -270,12 +274,128 @@ function verify(view) {
     ]) assert.throws(() => view.view(values, null), error => pattern.test(error.message), label);
     verifyVoiceFaults(Session, view);
     verifyReplyCard(view);
+    verifyOverlayCard(view);
+    verifyBalancedWidth(view);
 }
 // The reply card under the J (VGS-2339): while Jarvis Voice is muted or the
 // orb is hidden, a fault in its plain words, or the newest row of the
 // current conversation when it is Jarvis's, as the words Jarvis speaks while
 // the voice speaks them; a new answer is a new key; the answer settles only
 // once the turn has finished, a running tool and a held request included.
+// A card's wrapped text ends no line with one word alone where a
+// narrower width keeps its line count, through the label's own break
+// (LineBreak.rows), measured here as ten pixels a character.
+function verifyBalancedWidth(view) {
+    const metrics = { text: "", get advanceWidth() { return this.text.length * 10; } };
+    const rows = (words, width) => LineBreak.rows(words, width, metrics);
+    const measure = text => text.length * 10;
+    const lines = (text, width) => text.split("\n").map(line => LineBreak.atSpaces(line, width, metrics).split("\n"));
+    const balanced = (text, width, maxRows = 0) => view.balancedWidth(text, width, maxRows, rows, measure);
+    for (const [label, text, width] of [
+        ["two lines", "one two three four five six", 240],
+        ["three lines", "the review is at ten, lunch is at noon and the dentist is at half past four", 360],
+        ["each paragraph", "short line\nthe dentist is at half past four", 270]
+    ]) {
+        const at = balanced(text, width);
+        assert.ok(at < width, label + ": a lone last word narrows the text");
+        const before = lines(text, width), after = lines(text, at);
+        assert.ok(before.some(paragraph => paragraph.length > 1 && paragraph.at(-1).split(" ").length === 1), label + ": the fixture ends a line on one word");
+        assert.deepEqual(after.map(paragraph => paragraph.length), before.map(paragraph => paragraph.length), label + ": as many lines");
+        assert.ok(after.every(paragraph => paragraph.length === 1 || paragraph.at(-1).split(" ").length > 1), label + ": no last line holds one word");
+    }
+    // His words past three lines keep their last lines, led by an ellipsis:
+    // the most words that fit, the newest word last.
+    const words = Array.from({ length: 30 }, (_, n) => "word" + n).join(" ");
+    const tail = view.tailText(words, 200, 3, rows);
+    assert.ok(tail.startsWith("\u2026 ") && tail.endsWith("word29"), "the newest words stay, led by an ellipsis: " + tail);
+    assert.ok(LineBreak.atSpaces(tail, 200, metrics).split("\n").length <= 3, "the tail fits three lines");
+    const kept = tail.slice(2).split(" ");
+    const longer = "\u2026 " + words.split(" ").slice(30 - kept.length - 1).join(" ");
+    assert.ok(LineBreak.atSpaces(longer, 200, metrics).split("\n").length > 3, "one more word would not fit");
+    for (const [label, text] of [["fits", "word0 word1 word2"], ["empty", ""]])
+        assert.equal(view.tailText(text, 200, 3, rows), text, label + ": the words stay whole");
+    for (const [label, text, width, maxRows] of [
+        ["empty", "", 200, 0], ["one line", "one two", 200, 0], ["even lines", "one two three four", 100, 0],
+        ["elided", "the dentist is at half past four", 260, 1], ["a wide word", "go /home/sam/Documents/report.txt", 120, 0]
+    ]) assert.equal(balanced(text, width, maxRows), width, label + ": the text keeps its width");
+}
+
+// The orb's card: one tagged choice per state, the bubble only drawing and
+// pacing it. Each row is one situation of the owner's table (VGS-2949).
+function verifyOverlayCard(view) {
+    const tool = { ...THINKING, action: { kind: "running", gen: 1, op: 7, tool: "shell", brain: 4, limit: { kind: "expired" }, cancellation: { kind: "available" } } };
+    const speaking = { playback: { kind: "playing", gen: 1, op: 5, source: 4, interruptible: true, admission: { kind: "started" }, deadline: null } };
+    const hidden = { visibility: { kind: "hidden" } };
+    const stepped = { title: "Jarvis cannot reach the AI model", action: "Check [AI model](page:vgs.jarvis/Settings/brain)." };
+    const retried = { title: "The AI model did not answer", action: "Say your request again." };
+    const skydive = { name: "Fill in the expense form", phase: "working", sharedWith: "OpenAI" };
+    const base = { held: false, fault: null, inputLine: "", screenTask: null, heard: "", answer: "", still: false, pointed: false, micMuted: false, consoleOpen: false };
+    const run = (regions, input = {}) => {
+        const card = copy(view.overlayCard({ ...base, state: detail(regions).state, ...input }));
+        return [card.kind, card.status, card.mark, card.body.kind, card.body.text];
+    };
+    const NONE = ["none", "", "", "none", ""];
+    const rows = [
+        ["idle: the orb alone", {}, {}, NONE],
+        ["listening: the orb alone", OPEN, {}, NONE],
+        ["thinking: the orb alone", { ...OPEN, ...THINKING }, {}, NONE],
+        ["a task: the orb alone", { ...OPEN, ...tool }, {}, NONE],
+        ["the answer spoken: the orb alone", { ...OPEN, ...speaking }, {}, NONE],
+        ["his words while listening", OPEN, { heard: "what is on today" }, ["state", "", "", "heard", "what is on today"]],
+        ["his words while thinking", { ...OPEN, ...THINKING }, { heard: "what is on today" }, ["state", "", "", "heard", "what is on today"]],
+        ["the answer muted", { ...OPEN, ...speaking }, { answer: "You have two meetings." }, ["state", "", "", "answer", "You have two meetings."]],
+        ["the answer replaces his words", { ...OPEN, ...speaking }, { answer: "Two.", heard: "how many" }, ["state", "", "", "answer", "Two."]],
+        ["the permission question", OPEN, { held: true }, ["hold", "", "", "question", ""]],
+        ["the permission question over the console", OPEN, { held: true, consoleOpen: true }, ["hold", "", "", "question", ""]],
+        ["a request while Skydive works says its task in its own text", OPEN, { screenTask: skydive, held: true }, ["hold", "", "", "question", ""]],
+        ["Skydive at work", { ...OPEN, ...tool }, { screenTask: skydive, heard: "fill it" }, ["screen", "Fill in the expense form", "OpenAI", "none", ""]],
+        ["Skydive over the console", OPEN, { screenTask: skydive, consoleOpen: true }, ["screen", "Fill in the expense form", "OpenAI", "none", ""]],
+        ["Skydive with the orb hidden", { ...OPEN, ...hidden }, { screenTask: skydive }, ["screen", "Fill in the expense form", "OpenAI", "none", ""]],
+        ["Skydive in an unknown phase shows no mark", OPEN, { screenTask: { ...skydive, phase: "paused" } }, ["screen", "Fill in the expense form", "", "none", ""]],
+        ["Skydive naming no receiver shows no mark", OPEN, { screenTask: { ...skydive, sharedWith: "" } }, ["screen", "Fill in the expense form", "", "none", ""]],
+        ["a fault with a step", OPEN, { fault: stepped }, ["fault", "", "", "action", stepped.action]],
+        ["a fault with a step and the orb hidden", { ...OPEN, ...hidden }, { fault: stepped }, ["fault", "", "", "action", stepped.action]],
+        ["a fault a retry repairs: the orb alone", OPEN, { fault: retried }, NONE],
+        ["a fault whose step is asking again: the orb alone", OPEN, { fault: { title: "The AI model did not answer", action: view.faultText({ kind: "error", reason: "brain=stream-error", category: "other" }, "chained", null).action } }, NONE],
+        ["the console shows a fault", OPEN, { fault: stepped, consoleOpen: true }, NONE],
+        ["the console shows the conversation", OPEN, { consoleOpen: true, heard: "hello" }, NONE],
+        ["a hidden orb shows no words", { ...OPEN, ...hidden }, { heard: "hello" }, NONE],
+        ["the microphone hears nothing", OPEN, { inputLine: "No sound from the microphone." }, ["state", "", "", "input", "No sound from the microphone."]],
+        ["a still orb names listening", OPEN, { still: true }, ["state", "Listening", "", "none", ""]],
+        ["a still orb names thinking over his words", { ...OPEN, ...THINKING }, { still: true, heard: "hi" }, ["state", "Thinking", "", "heard", "hi"]],
+        ["a still orb names a task", { ...OPEN, ...tool }, { still: true }, ["state", "Working", "", "none", ""]],
+        ["a still orb names speaking", { ...OPEN, ...speaking }, { still: true }, ["state", "Speaking", "", "none", ""]],
+        ["a still idle orb names nothing", {}, { still: true }, NONE],
+        // A pointer resting on the orb names its state in the same box,
+        // with the orb's own name, and stays away from every other box.
+        ["a pointed orb names listening", OPEN, { pointed: true }, ["state", "Listening", "", "none", ""]],
+        ["a pointed orb names thinking", { ...OPEN, ...THINKING }, { pointed: true }, ["state", "Thinking", "", "none", ""]],
+        ["a pointed orb names a task", { ...OPEN, ...tool }, { pointed: true }, ["state", "Working", "", "none", ""]],
+        ["a pointed orb names speaking", { ...OPEN, ...speaking }, { pointed: true }, ["state", "Speaking", "", "none", ""]],
+        ["a pointed idle orb names Ready", {}, { pointed: true }, ["state", "Ready", "", "none", ""]],
+        ["a pointed red orb names its fault", OPEN, { pointed: true, fault: retried }, ["state", retried.title, "", "none", ""]],
+        ["a pointed muted orb names the mute", OPEN, { pointed: true, micMuted: true }, ["state", "Microphone muted", "", "none", ""]],
+        ["a pointed orb keeps away from his words", OPEN, { pointed: true, heard: "hi" }, ["state", "", "", "heard", "hi"]],
+        ["a pointed orb keeps away from a muted answer", OPEN, { pointed: true, answer: "Yes." }, ["state", "", "", "answer", "Yes."]],
+        ["a pointed orb keeps away from a question", OPEN, { pointed: true, held: true }, ["hold", "", "", "question", ""]],
+        ["a pointed orb keeps away from a problem line", OPEN, { pointed: true, fault: stepped }, ["fault", "", "", "action", stepped.action]],
+        ["a pointed orb keeps away from the Skydive line", OPEN, { pointed: true, screenTask: skydive }, ["screen", skydive.name, "OpenAI", "none", ""]],
+    ];
+    for (const [label, regions, input, expected] of rows) assert.deepEqual(run(regions, input), expected, label);
+    assert.equal(view.overlayCard({ ...base, state: null }).kind, "none", "no state: no card");
+    const turn = copy(view.overlayCard({ ...base, state: detail(OPEN).state, heard: "a" }));
+    const thinking = copy(view.overlayCard({ ...base, state: detail({ ...OPEN, ...THINKING }).state, heard: "a" }));
+    assert.equal(turn.key, thinking.key, "one turn keeps one key across its states");
+    assert.deepEqual([turn.settled, thinking.settled], [true, false], "a thinking turn is not settled");
+    // The orb's name: each state's, a fault's title, the wait and the mute.
+    const name = (regions, fault = null, muted = false) => view.orbName(detail(regions).state, fault, muted);
+    assert.equal(name({ ...OPEN, ...THINKING }), "Thinking");
+    assert.equal(name({ ...OPEN, ...tool }), "Working");
+    assert.equal(name(OPEN, retried), retried.title, "a fault's title names the red orb");
+    assert.equal(name(OPEN, null, true), "Microphone muted");
+    assert.equal(name({ ...OPEN, forwardWait: { kind: "waiting" } }), view.FORWARD_WAIT_TEXT);
+}
+
 function verifyReplyCard(view) {
     const row = (role, at, session = "1:0") => ({ gen: 1, role, text: role + " " + at, stage: "final", at, session });
     const log = [row("user", 10), row("assistant", 20)];
@@ -284,23 +404,26 @@ function verifyReplyCard(view) {
     const speaking = { playback: { kind: "playing", gen: 1, op: 5, source: 4, interruptible: true, admission: { kind: "started" }, deadline: null } };
     const tool = { ...THINKING, action: { kind: "running", gen: 1, op: 7, tool: "shell", brain: 4, limit: { kind: "expired" }, cancellation: { kind: "available" } } };
     const held = { ...THINKING, approval: { kind: "held", purpose: "action", gen: 1, op: 6, id: "a1", digest: "d1", deadline: 90, shownAt: null,
-        physical: true, verb: "Confirm", destructive: false, text: "Fixture action", tool: "fixture", timeoutMs: 1000, cancellable: false, brain: 4, grantable: false, always: false, pressNeeded: false, label: "" } };
+        physical: true, verb: "Confirm", destructive: false, text: "Fixture action", tool: "fixture", timeoutMs: 1000, cancellable: false, brain: 4, grantable: false, always: false, pressNeeded: false, label: "", details: "" } };
     const fault = { fault: { kind: "error", reason: "brain=stream-error", category: "other" } };
     const spoken = { gen: 1, role: "assistant", text: "assistant 20" };
     // The judge runs in its library's own context; compare plain copies.
     const card = (regions, rows = log, session = "1:0", caption = null) => copy(view.replyCard(rows, detail(regions).state, session, caption, null));
     const answer = (settled = true, mode = "answer") => ({ key: "1:20", answer: { gen: 1, at: 20 }, mode, fault: null, settled });
+    // The orb's own card shows Jarvis's words while the orb shows, so the
+    // card under the J shows only while the orb is hidden.
+    const quiet = { ...muted, ...hidden };
     assert.equal(card({}), null, "voice on and orb shown: no card");
-    assert.deepEqual(card(muted), answer(), "muted: the newest answer");
+    assert.equal(card(muted), null, "muted with the orb shown: the orb's card holds the words");
     assert.deepEqual(card(hidden), answer(), "orb hidden: the newest answer");
-    assert.deepEqual(card({ ...muted, ...hidden }), card(muted), "muted and hidden: the same card");
-    assert.equal(card(muted, [row("assistant", 5), row("user", 30)]), null, "the user's words after an answer show no card");
-    assert.equal(card(muted, log, "2:0"), null, "another conversation's rows show no card");
-    assert.equal(card(muted, null), null, "no conversation log shows no card");
-    assert.equal(card(muted, log.concat([row("assistant", 40)])).key, "1:40", "a newer answer replaces the card");
+    assert.deepEqual(card(quiet), card(hidden), "muted and hidden: the same card");
+    assert.equal(card(quiet, [row("assistant", 5), row("user", 30)]), null, "the user's words after an answer show no card");
+    assert.equal(card(quiet, log, "2:0"), null, "another conversation's rows show no card");
+    assert.equal(card(quiet, null), null, "no conversation log shows no card");
+    assert.equal(card(quiet, log.concat([row("assistant", 40)])).key, "1:40", "a newer answer replaces the card");
     assert.deepEqual(card({ ...hidden, ...speaking }, log, "1:0", spoken), answer(false, "follow"),
         "the orb hidden and the voice speaking: the words as Jarvis speaks them, not settled");
-    assert.deepEqual(card({ ...muted, ...hidden, ...speaking }, log, "1:0", spoken), answer(false),
+    assert.deepEqual(card({ ...quiet, ...speaking }, log, "1:0", spoken), answer(false),
         "a muted voice speaks no words to follow: the answer, not settled");
     assert.deepEqual(card({ ...hidden, ...speaking }, log, "1:0", { ...spoken, gen: 2 }), answer(false),
         "another generation's caption is not this answer's words");
@@ -308,11 +431,11 @@ function verifyReplyCard(view) {
     // hold, then the final words of the same row: the card is never settled
     // until the turn ends, so its hold never starts and the final words show.
     for (const [label, waiting] of [["a running tool", tool], ["a held request", held], ["thinking again", THINKING]]) {
-        assert.deepEqual(card({ ...muted, ...waiting }), answer(false), label + " keeps the partial answer unsettled");
-        assert.deepEqual(card(muted), answer(), label + " ended: the same row settles and shows");
+        assert.deepEqual(card({ ...quiet, ...waiting }), answer(false), label + " keeps the partial answer unsettled");
+        assert.deepEqual(card(quiet), answer(), label + " ended: the same row settles and shows");
     }
     const prompt = "Delete draft.txt?\n/home/fixture/draft.txt";
-    const pending = { ...muted, ...held, approval: { ...held.approval, text: prompt } };
+    const pending = { ...quiet, ...held, approval: { ...held.approval, text: prompt } };
     assert.equal(card(pending, [row("user", 10), { ...row("assistant", 20), text: prompt.replace("\n", " ") }]), null,
         "the caption of the exact held question is shown only on its actionable card");
     assert.deepEqual(card(pending), answer(false), "unrelated muted words remain visible during a hold");
@@ -430,7 +553,9 @@ function verifyVoiceFaults(logic, view) {
             const bar = view.view(up(settled), voice);
             assert.deepEqual(copy(bar.tooltipDetails), [expected.action], "the state-only bar keeps the same fault recovery");
             const card = view.replyCard([], { ...settled, visibility: { kind: "hidden" } }, "fixture", null, voice);
-            assert.deepEqual(copy(card.fault), expected, "the widget reply card shares the bubble's title and action");
+            assert.deepEqual(copy(card.fault), { title: expected.title, action: expected.action }, "the widget reply card shares the bubble's title and action");
+            const orbStep = view.faultStep(expected);
+            assert.ok(links([orbStep]).length <= 1, origin + " " + reason + ": the orb's step line holds one link at most");
             if (speech) {
                 const late = step(settled, { ...event, at: 32 });
                 assert.deepEqual(late.state.fault, settled.fault, "retired speech cannot replace the fault");
@@ -738,7 +863,7 @@ const controls = [
     ["menu accepts missing source", 'micMuted === null ? "Connect a microphone or choose one in Sound" : ""', '""'],
     ["prompt loses file path", 'path: filePrompt && lines.length > 1 ? lines[1] : ""', 'path: ""'],
     ["report hint shape unchecked", 'if (value.hint !== undefined && typeof value.hint !== "string") refuse(name, value);', ''],
-    ["reply card while the voice is on and the orb shows", 'if (!muted && state.visibility.kind !== "hidden") return null;', ''],
+    ["reply card while the orb shows", 'if (state.visibility.kind !== "hidden") return null;', ''],
     ["reply card for another conversation", 'return row.session === session;', 'return true;'],
     ["reply card for the user's words", 'if (last === null || last.role !== "assistant") return null;', 'if (last === null) return null;'],
     ["reply card keeps the first answer", 'return { key: last.gen + ":" + last.at,', 'return { key: String(last.gen),'],
@@ -847,7 +972,11 @@ function approvalFrames(source, service = serviceSource) {
     root.overlay = { x: 16, y: 16, width: 400, height: 300 };
     const approvalText = { x: 0, y: 0, width: 360, height: 40, implicitHeight: 40 };
     Object.defineProperty(approvalText, "text", { get: () => root.hold?.text ?? "" });
-    const ctx = vm.createContext({ root, approvalText });
+    // The box draws whole while a request holds (Bubble's OverlayCard), at
+    // the overlay's origin, its drawn request the column's.
+    const textCard = { opacity: 1, x: 0, y: 0 };
+    Object.defineProperty(textCard, "consentText", { get: () => approvalText.text });
+    const ctx = vm.createContext({ root, approvalText, textCard });
     const evaluate = text => vm.runInContext("(function() { with(root) { return (" + text + "); } })", ctx);
     // The shipped bindings, evaluated like the callbacks, so a frame gates
     // on the column Bubble itself calls whole and the request's

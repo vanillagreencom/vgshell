@@ -288,10 +288,11 @@ function syncFacts(text) {
     return doc;
 }
 
-// The facts of a Jarvis Voice error its card hands to Diagnose as text, a
-// JSON object of JARVIS_KEYS: `kind` "jarvis", the error's keyed `cause`
-// and its card `title` as strings, and `at`, the time in ms. Jarvis writes
-// it (vgs.jarvis Service.sendFault). Anything else is null.
+// The facts of a Jarvis Voice error handed to Diagnose as text, a JSON
+// object of JARVIS_KEYS: `kind` "jarvis", the error's keyed `cause` and its
+// `title` as strings, and `at`, the time in ms. No Jarvis surface sends it
+// at present: its overlay card offers one step, its page. Anything else is
+// null.
 var JARVIS_KEYS = ["kind", "cause", "title", "at"];
 
 function jarvisFacts(text) {

@@ -419,8 +419,8 @@ world(async () => {
             assert.ok(w.rows().some(row => row.kind === "release" && row.decision === "send"), "the result passed release");
         }],
         ["screen-retry", async folder => {
-            const screen = { tool: "screen_task", arguments: { task: "Send the reply.", name: "Reply" } };
-            const changed = { tool: "screen_task", arguments: { task: "Deliver the same message.", name: "Send" } };
+            const screen = { tool: "screen_task", arguments: { task: "Send the reply.", name: "Send the reply" } };
+            const changed = { tool: "screen_task", arguments: { task: "Deliver the same message.", name: "Deliver the message" } };
             const input = { tool: "input_text", arguments: { text: "Reply" } };
             const read = { tool: "windows_list", arguments: {} };
             const message = "Skydive may have acted, so I stopped the retry.";
@@ -475,7 +475,7 @@ world(async () => {
         ["screen-retry-speech", async folder => {
             Fixture.reset();
             const { folder: copied, Engine } = Fixture.copy(process.env.JARVIS_TEST_ROOT, [], path.dirname(folder));
-            const screen = { tool: "screen_task", arguments: { task: "Send the reply.", name: "Reply" } };
+            const screen = { tool: "screen_task", arguments: { task: "Send the reply.", name: "Send the reply" } };
             const line = "Skydive may have acted, so I stopped the retry.";
             const w = await make(path.join(copied, "backend"), { turns: [[screen, screen, screen, ...say(line + " " + line)]] },
                 { screen: { outcome: "unknown", content: "fixture result", screenTask: { end: "unconfirmed" } } });

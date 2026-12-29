@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The Jarvis frame and button tests run against two old behaviors in
+# The Jarvis frame and button tests run against three old behaviors in
 # disposable plugin copies. A failed load or an unmeasured draw proves
 # nothing. The ordinary qml-unit row runs the same tests on shipped code.
 set -euo pipefail
@@ -10,13 +10,14 @@ repo="$(cd -- "$(dirname -- "$self")/.." && pwd)"
 scratch="$(mktemp -d)"
 trap 'rm -rf -- "${scratch:?}"' EXIT
 
-control() { # NAME FILE CASE-FUNCTION NEEDLE REPLACEMENT
-    local name="$1" test_file="$2" test_case="$3" needle="$4" replacement="$5"
+control() { # NAME TARGET FILE CASE-FUNCTION NEEDLE REPLACEMENT
+    # TARGET is the plugin file the control plants its defect in.
+    local name="$1" target="$2" test_file="$3" test_case="$4" needle="$5" replacement="$6"
     local tree="$scratch/$name" status=0 output
     mkdir -p -- "$tree/scripts/qml-tests" "$tree/shell/plugins"
     cp -a -- "$repo/shell/plugins/vgs.jarvis" "$tree/shell/plugins/"
     cp -- "$repo/scripts/qml-tests/$test_file" "$tree/scripts/qml-tests/"
-    python3 - "$tree/shell/plugins/vgs.jarvis/Bubble.qml" "$needle" "$replacement" <<'PY'
+    python3 - "$tree/shell/plugins/vgs.jarvis/$target" "$needle" "$replacement" <<'PY'
 from pathlib import Path
 import sys
 
@@ -38,9 +39,9 @@ PY
     return 1
 }
 
-control first-frame tst_jarvis_plates.qml 'jarvis-plates::test_each_swapped_frame_keeps_its_placement' \
+control first-frame Bubble.qml tst_jarvis_plates.qml 'jarvis-plates::test_each_swapped_frame_keeps_its_placement' \
     'service.bubbleWanted && service.callPlaced' 'service.bubbleWanted'
-control closing-frame tst_jarvis_plates.qml 'jarvis-plates::test_each_swapped_frame_keeps_its_placement' \
-    'closing ? lastPlacement : waitingPlacement' 'waitingPlacement'
-control fixed-confirm tst_jarvis_prompt.qml 'jarvis-prompt::test_answers_take_the_looks_form' \
-    'root.hold.purpose === "release" ? "Yes" : root.hold.verb' 'root.hold.purpose === "release" ? "Yes" : "Confirm"'
+control closing-frame Bubble.qml tst_jarvis_plates.qml 'jarvis-plates::test_each_swapped_frame_keeps_its_placement' \
+    'closing ? lastPlacement : null' 'null'
+control fixed-confirm OverlayCard.qml tst_jarvis_prompt.qml 'jarvis-prompt::test_answers_take_the_looks_form' \
+    'box.hold.purpose === "release" ? "Yes" : box.hold.verb' 'box.hold.purpose === "release" ? "Yes" : "Confirm"'

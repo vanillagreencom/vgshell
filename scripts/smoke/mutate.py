@@ -2358,20 +2358,17 @@ JARVIS_CONSOLE = JARVIS_PLUGIN + "Console.qml"
 JARVIS_HISTORY = JARVIS_PLUGIN + "ConsoleHistory.qml"
 JARVIS_SERVICE = JARVIS_PLUGIN + "Service.qml"
 JARVIS_BUBBLE = JARVIS_PLUGIN + "Bubble.qml"
-BUBBLE_WORDS = 'state === null || hidden || !voiceMuted || root.hold !== null ? ""\n        : '
+JARVIS_BOX = JARVIS_PLUGIN + "OverlayCard.qml"
+BUBBLE_WORDS = 'state === null || hidden || !voiceMuted || hold !== null ? ""\n        : '
 JARVIS_ROW_CONTROLS = {
     "jarvis-bubble-one-output": AddBinding(
         JARVIS_PLUGIN + "Widget.qml", "BarWidget", "visible",
         'bar === null || bar.screen === null || bar.screen.name !== "SMOKE-JARVIS"', "id", "root",
     ),
     "jarvis-bubble-geometry": Binding(
-        JARVIS_BUBBLE, "Item", "anchors.bottomMargin",
-        "root.look.layout.bottom + root.look.layout.gap - (1 - root.rest) * root.look.orb.rise", "overlay",
+        JARVIS_BUBBLE, "Item", "y", "root.centreY - root.orbRadius - root.look.layout.gap", "overlay",
     ),
-    "jarvis-bubble-console": Binding(
-        JARVIS_BUBBLE, "State", "when", "root.retainedPlacement !== null ? root.retainedPlacement.top : false",
-        parent_id="overlay",
-    ),
+    "jarvis-bubble-console": Binding(JARVIS_BUBBLE, "Item", "covered", "false", "root"),
     "jarvis-bubble-console-drag": Binding(
         JARVIS_SERVICE, "Timer", "running", 'root.placementKey !== "" && !root.consoleReading\n'
         '            && (root.consoleKey !== root.placementKey || root.consoleFailure !== "")',
@@ -2382,19 +2379,19 @@ JARVIS_ROW_CONTROLS = {
         "        && service.bubbleWanted && service.callPlaced && (menuOpened || true)", "root",
     ),
     "jarvis-bubble-words": Binding(
-        JARVIS_BUBBLE, "Item", "words", BUBBLE_WORDS +
+        JARVIS_BUBBLE, "Item", "answerText", BUBBLE_WORDS +
         'false && caption.role === "assistant" && caption.gen === state.gen ? caption.text : ""', "root",
     ),
     "jarvis-bubble-role": Binding(
-        JARVIS_BUBBLE, "Item", "words", BUBBLE_WORDS +
+        JARVIS_BUBBLE, "Item", "answerText", BUBBLE_WORDS +
         'caption !== null && caption.gen === state.gen ? caption.text : ""', "root",
     ),
-    "jarvis-bubble-lines": Binding(JARVIS_BUBBLE, "Words", "window", "root.look.words.lines + 1", "words"),
+    "jarvis-bubble-lines": Binding(JARVIS_BOX, "Words", "window", "box.look.words.lines + 1", "words"),
     "jarvis-bubble-head": Binding(
         JARVIS_PLUGIN + "Words.qml", "Item", "y", "index * root.lineBox + root.lift", "slot",
     ),
     "jarvis-bubble-generation": Binding(
-        JARVIS_BUBBLE, "Item", "words", BUBBLE_WORDS +
+        JARVIS_BUBBLE, "Item", "answerText", BUBBLE_WORDS +
         'caption !== null && caption.role === "assistant" && true ? caption.text : ""', "root",
     ),
     "jarvis-bubble-look": Binding(JARVIS_PLUGIN + "ParticleOrb.qml", "Item", "tone", "look.state.idle", "root"),
@@ -2403,43 +2400,53 @@ JARVIS_ROW_CONTROLS = {
         JARVIS_SERVICE, "Item", "onShellChanged", "shell.shortcut.register", "() => {}",
         "root", argument_index=2, first_argument="confirm",
     ),
-    "jarvis-bubble-approval-button": Binding(
-        JARVIS_BUBBLE, "Answer", "onClicked", "if (root.service !== null) void root.displayedHold", "confirm",
-    ),
-    "jarvis-bubble-approval-cancel": Binding(
-        JARVIS_BUBBLE, "Answer", "onClicked", "if (root.service !== null) void root.displayedHold", "cancel",
-    ),
+    "jarvis-bubble-approval-button": Binding(JARVIS_BOX, "Answer", "onClicked", "void box.hold", "confirm"),
+    "jarvis-bubble-approval-cancel": Binding(JARVIS_BOX, "Answer", "onClicked", "void box.hold", "cancel"),
     "jarvis-bubble-approval-shown": CallArgument(
         JARVIS_SERVICE, "Item", "shownApproval", "send", "void hold", "root", in_function=True, replace_call=True,
     ),
-    "jarvis-bubble-approval-caption": Binding(
-        JARVIS_BUBBLE, "Item", "words", 'state === null || hidden || !voiceMuted ? ""\n        : '
-        'caption !== null && caption.role === "assistant" && caption.gen === state.gen ? caption.text : ""', "root",
+    # The held question's words stay out of the Words view twice: the
+    # bubble's words drop them while a request holds, and the box hands its
+    # Words only an answer card's words. The control removes both.
+    "jarvis-bubble-approval-caption": (
+        Binding(
+            JARVIS_BUBBLE, "Item", "answerText", 'state === null || hidden || !voiceMuted ? ""\n        : '
+            'caption !== null && caption.role === "assistant" && caption.gen === state.gen ? caption.text : ""', "root",
+        ),
+        Binding(JARVIS_BUBBLE, "OverlayCard", "answerText", "root.answerText", "textCard"),
     ),
-    "jarvis-bubble-approval-role": Binding(JARVIS_BUBBLE, "Answer", "variant", '"secondary"', "cancel"),
+    "jarvis-bubble-approval-role": Binding(JARVIS_BOX, "Answer", "variant", '"secondary"', "cancel"),
     "jarvis-bubble-approval-order": AddBinding(
-        JARVIS_BUBBLE, "Row", "layoutDirection", "Qt.RightToLeft", "id", "answerButtons",
+        JARVIS_BOX, "Row", "layoutDirection", "Qt.RightToLeft", "id", "answerButtons",
     ),
     "jarvis-bubble-approval-bindings": (
         AddBinding(
-            JARVIS_BUBBLE, "Column", "filePrompt", 'root.hold !== null && root.hold.purpose === "action"\n'
-            '                    && (root.hold.tool === "apps.open" || root.hold.tool.startsWith("files.") || root.hold.tool === "harness.files")',
+            JARVIS_BOX, "Column", "filePrompt", 'box.hold !== null && box.hold.purpose === "action"\n'
+            '                && (box.hold.tool === "apps.open" || box.hold.tool.startsWith("files.") || box.hold.tool === "harness.files")',
             "prompt", "approvalText", declaration="readonly property bool",
         ),
-        AddBinding(JARVIS_BUBBLE, "Column", "lines", r'root.hold === null ? [] : root.hold.text.split("\n")',
+        AddBinding(JARVIS_BOX, "Column", "lines", r'box.hold === null ? [] : box.hold.text.split("\n")',
                    "filePrompt", "approvalText", declaration="readonly property var"),
-        Binding(JARVIS_BUBBLE, "Column", "prompt", None, "approvalText"),
+        Binding(JARVIS_BOX, "Column", "prompt", None, "approvalText"),
+        # Every binding that reads the record it replaces answers without it,
+        # so the shell log holds only the two bindings' own warnings.
+        Binding(JARVIS_BOX, "Column", "nameShort", "false", "approvalText"),
+        Binding(JARVIS_BOX, "Column", "hasMore", "false", "approvalText"),
+        Binding(JARVIS_BOX, "Column", "pathSays", "false", "approvalText"),
+        Binding(JARVIS_BOX, "Column", "scope", '""', "approvalText"),
+        Binding(JARVIS_BOX, "Column", "details", '""', "approvalText"),
         Binding(
-            JARVIS_BUBBLE, "Column", "text", r'question.text + (filePrompt ? "\n" + (fullPath.visible ? fullPath.text : "")'
-            '\n                ' + r'+ (lines.length > 2 ? "\n" + (payload.visible ? payload.text : "") : "") : "")',
+            JARVIS_BOX, "Column", "text", r'question.text + (filePrompt ? "\n" + (fullPath.visible ? fullPath.text : "")'
+            '\n            ' + r'+ (lines.length > 2 ? "\n" + (payload.visible ? payload.text : "") : "") : "")',
             "approvalText",
         ),
-        Binding(JARVIS_BUBBLE, "Label", "text",
-                'approvalText.filePrompt ? approvalText.lines[0] : root.hold === null ? "" : root.hold.text', "question"),
-        Binding(JARVIS_BUBBLE, "Label", "text", 'approvalText.filePrompt ? approvalText.lines[1] : ""', "fullPath"),
-        Binding(JARVIS_BUBBLE, "Label", "text", r'approvalText.filePrompt ? approvalText.lines.slice(2).join("\n") : ""', "payload"),
-        Binding(JARVIS_BUBBLE, "Label", "visible", 'approvalText.filePrompt && text !== ""', "fullPath"),
-        Binding(JARVIS_BUBBLE, "Label", "visible", 'approvalText.filePrompt && text !== ""', "payload"),
+        Binding(JARVIS_BOX, "Label", "text",
+                'approvalText.filePrompt ? approvalText.lines[0] : box.hold === null ? "" : box.hold.text', "question"),
+        Binding(JARVIS_BOX, "Label", "text", '""', "questionMore"),
+        Binding(JARVIS_BOX, "Label", "text", 'approvalText.filePrompt ? approvalText.lines[1] : ""', "fullPath"),
+        Binding(JARVIS_BOX, "Label", "text", r'approvalText.filePrompt ? approvalText.lines.slice(2).join("\n") : ""', "payload"),
+        Binding(JARVIS_BOX, "Label", "visible", 'approvalText.filePrompt && text !== ""', "fullPath"),
+        Binding(JARVIS_BOX, "Label", "visible", 'approvalText.filePrompt && text !== ""', "payload"),
     ),
     "jarvis-bubble-lost-host": (
         Binding(JARVIS_BUBBLE, "Item", "presented", "wanted && overlayFits", "root"),

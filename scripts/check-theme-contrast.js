@@ -15,7 +15,7 @@
 //   short    <name>: tooltip.detail on glass.fill solid ratio=<r> floor=4.5
 //   short    <name>: <style> jarvis.icon.on on glass.fill over <wallpaper> ratio=<r> floor=4.5
 //   short    <name>: <style> jarvis.answer.tinted.ink on jarvis.answer.tinted.hoverFill over glass.fill over <wallpaper> ratio=<r> floor=4.5
-//   short    <name>: <style> jarvis.ink.words at jarvis.words.oldest on glass.fill over <wallpaper> ratio=<r> floor=4.5
+//   short    <name>: <style> jarvis.ink.text at jarvis.words.oldest on glass.fill over <wallpaper> ratio=<r> floor=4.5
 //   short    <name>: <style> launcher.text.detail.color on launcher.highlight.plate over glass.fill over <wallpaper> ratio=<r> floor=4.5
 //   order    catalog/<name>: <stronger> ratio=<r> below <weaker> ratio=<r>
 //   refused  catalog/<name>: <refusal>
@@ -157,8 +157,8 @@ const INKS = {
     launcher: [["text.foreground"], ["text.detail.color"], ["text.link"],
         ["text.foreground", null, "highlight.plate"], ["text.detail.color", null, "highlight.plate"]],
     jarvis: [
-        ["ink.state"], ["ink.title"], ["ink.action"], ["ink.link"], ["ink.question"], ["ink.path"], ["ink.payload"],
-        ["ink.words", "words.newest"], ["ink.words", "words.middle"], ["ink.words", "words.oldest"],
+        ["ink.title"], ["ink.text"], ["ink.side"], ["ink.link"],
+        ["ink.text", "words.newest"], ["ink.text", "words.middle"], ["ink.text", "words.oldest"],
         ["icon.rest"], ["icon.active"], ["icon.on"],
         ["answer.quiet.ink", null, "answer.quiet.fill"], ["answer.quiet.ink", null, "answer.quiet.hoverFill"], ["answer.quiet.ink", null, "answer.quiet.pressedFill"],
         ["answer.tinted.ink", null, "answer.tinted.fill"], ["answer.tinted.ink", null, "answer.tinted.hoverFill"], ["answer.tinted.ink", null, "answer.tinted.pressedFill"]
@@ -182,15 +182,6 @@ function glassShortfalls(values, style) {
                     out.push({ text: `${style} ${name}.${ink}` + (opacity ? ` at ${name}.${opacity}` : ""),
                         surface: (fill ? `${name}.${fill} over ` : "") + `glass.fill over ${wallpaper}`, ratio: read.ratio, floor: logic.READABILITY_FLOOR });
             }
-        }
-        if (name === "jarvis") {
-            // The name sits on the orb, not on wallpaper. Match Theme.glassSolid's
-            // opaque lift and channel rounding for a styled GlassSurface.
-            const fill = logic.parseColor(material.values.glass.fill);
-            const solid = logic.parseColor(logic.formatColor(logic.liftedOpaque(fill, material.values.glass.solidLift)));
-            const { ratio } = inkRatio(look.values, solid, "ink.name");
-            if (ratio < logic.READABILITY_FLOOR)
-                out.push({ text: `${style} jarvis.ink.name`, surface: "glass.fill solid", ratio, floor: logic.READABILITY_FLOOR });
         }
     }
     return { shortfalls: out };

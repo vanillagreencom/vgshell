@@ -174,9 +174,16 @@ var TOKENS = {
         // The gap between the overlay and the layer's edges at its sides
         // and its top.
         margin: length(12),
-        // The gap between the overlay and the layer's bottom edge, which
-        // keeps the orb clear of the monitor's edge (owner).
-        bottom: length(62),
+        // The gap between what the orb draws at its widest and the layer's
+        // edge its place holds, which the bar's reserved zone already leaves
+        // out. At the bottom place the monitor's edge: the small gap the
+        // orb first had, 16, and 25 more of room under it (owner, Slack
+        // 1798510461.486859).
+        bottom: length(41),
+        // At the top place the bar: small, so the orb stands near it
+        // (owner), and as wide as the orb's empty outer rim, so its canvas
+        // ends at the bar.
+        top: length(16),
         // The overlay's width, which holds the orb, its icon row and the
         // widest line under it.
         width: length(480),
@@ -191,8 +198,6 @@ var TOKENS = {
         // that fits draws whole.
         payload: length(200),
         gap: length(8),
-        // The gap between an error's View log and Send to agent.
-        actions: length(16),
         // The square over the orb's centre that takes the pointer while
         // the overlay is active (D026): the right click that opens the
         // menu and the hover that shows the icon row. The orb's whole
@@ -249,22 +254,33 @@ var TOKENS = {
         release: duration(250),
         // The open and the close, one move each: the overlay rises `rise`
         // into its place as it opens and sinks back as it closes, drawn
-        // whole on every frame, and hides at the end.
+        // whole on every frame, and hides at the end. The overlay caps the
+        // move at its place's edge gap (`layout.bottom` or `layout.top`), so
+        // it stays inside its layer (Bubble.qml `rise`).
         rise: length(28),
         move: duration(280),
         moveEasing: easing("outCubic")
     },
-    // The state's name, on a deliberate hover over the orb's middle: the
-    // pointer rests `delay` milliseconds inside the `middle` square over
-    // the orb's centre, and the name fades in over `fade` on a small capsule
-    // below that square, inside the disc and clear of the pointer. The
-    // delay is a wait, not motion, so the motion scale leaves it.
-    name: {
-        middle: length(58),
-        paddingX: length(12),
-        paddingY: length(4),
-        delay: number(600, 0, 2000),
-        fade: duration(150)
+    // The card's lines: a card that opens fades in over `fade`, plate and
+    // lines together, and goes at once. A card, or the Stop beside the orb,
+    // that would last less than `settle` milliseconds never shows, so a
+    // turn's brief phases neither swap the words, close and open the card,
+    // nor hide and show Stop. Jarvis's muted words stay `linger`
+    // after the answer ends (the owner's table, VGS-2949). The two waits
+    // are time, not motion, so the motion scale leaves them.
+    lines: {
+        fade: duration(150),
+        settle: number(330, 0, 2000),
+        linger: number(3000, 0, 10000)
+    },
+    // Skydive's mark, the shared screen's icon `icon` wide, alone, at
+    // `place`: "border" stands it on the box's border far from the orb,
+    // past the corner, on a disc of the plate's solid ground `gap` round
+    // the icon; "name" stands it `gap` before the task's name.
+    mark: {
+        place: choice("border", ["border", "name"]),
+        icon: length(14),
+        gap: length(6)
     },
     state: states(),
     // The icon row's glyphs: at rest, under the pointer or pressed, and the
@@ -286,20 +302,27 @@ var TOKENS = {
         easing: easing("inOutQuad"),
         hold: number(250, 0, 1000)
     },
-    // Each line's ink on the text card, one plain ink a plate: weight and
-    // size carry the hierarchy, since a dimmer ink would need a stronger
-    // tint. The look hands a Label its colour alone, in both modes.
+    // 1 while the user's card shape is Rounded, 0 under Square
+    // (ThemeLogic.SHAPE_INPUT), as the notification and launcher cards
+    // take it: every corner of the overlay's boxes, their answers and their
+    // Always allow box is multiplied by it, so under Square nothing is a
+    // capsule. The orb and the round Stop beside it are marks and stay round.
+    shape: {
+        round: share(1)
+    },
+    // A card's text in three levels, so what differs in kind differs in
+    // look (owner, VGS-2949): `title` the strongest, a held request's
+    // title; `text` a message's words, the state's name and a task's
+    // line; `side` the dimmer side facts, the seconds left, Always allow,
+    // a file's path, what Always allow covers and More. `side` is the
+    // resting icon's ink, so the side facts and the resting buttons beside
+    // them share one ink. Weight and size carry the step too. The look
+    // hands a Label its colour alone, in both modes.
     ink: {
-        state: color("#f4f5f8"),
-        // The name sits over the orb and reads on solid glass.
-        name: color("#f4f5f8"),
-        title: color("#f4f5f8"),
-        action: color("#f4f5f8"),
-        link: color("#c4dcff"),
-        words: color("#f4f5f8"),
-        question: color("#ffffff"),
-        path: color("#f4f5f8"),
-        payload: color("#f4f5f8")
+        title: color("#ffffff"),
+        text: color("#f4f5f8"),
+        side: color("{icon.rest}"),
+        link: color("#c4dcff")
     },
     // The approval prompt's answers: two capsules of equal width that fill
     // the card's row. Cancel (No) is quiet, a faint fill on the card;
@@ -309,7 +332,7 @@ var TOKENS = {
     answer: {
         height: length(36),
         paddingX: length(16),
-        radius: length(18),
+        radius: length("mul(18, {shape.round})"),
         gap: length(8),
         // No border on either.
         clear: color("alpha(#ffffff, 0)"),
@@ -332,19 +355,19 @@ var TOKENS = {
             ink: color("#ffffff")
         }
     },
-    // The held request's Always allow box over its answers: small, muted
-    // and centred. Its text is the path's hint ink; checked, the box takes
-    // the theme's accent with the ink that reads on it.
+    // The held request's Always allow box over its answers: small and
+    // centred. Its label is the side ink at the hint size (ink.side);
+    // checked, the box takes the theme's accent with the ink that reads on
+    // it.
     always: {
         box: length(14),
         check: length(12),
         line: length(1),
-        radius: length(4),
+        radius: length("mul(4, {shape.round})"),
         gap: length(6),
         border: color("alpha(#ffffff, 0.55)"),
         fill: color("{palette.accent}"),
-        mark: color("contrast({palette.accent})"),
-        ink: color("alpha(#f4f5f8, 0.72)")
+        mark: color("contrast({palette.accent})")
     },
     // What the shared glass hands the look (ThemeLogic.GLASS_INPUTS): the
     // plate over its worst backdrop, which every ink here is judged on,
@@ -368,15 +391,17 @@ var TOKENS = {
         card: {
             base: color("#000000"),
             border: color("#34343a"),
-            radius: length(26),
-            paddingX: length(18),
-            paddingY: length(14)
+            radius: length("mul(26, {shape.round})"),
+            // One padding on every side of every box (VGS-2949).
+            paddingX: length(16),
+            paddingY: length(16)
         },
-        // The capsule of the card's fill behind the icon row, which
-        // stands beside the orb, top to bottom.
+        // The capsule of the card's fill behind Stop and More, which stands
+        // beside the orb, top to bottom: one padding on every side, so Stop
+        // alone stands on a circle.
         pill: {
-            paddingX: length(9),
-            paddingY: length(12)
+            padding: length(9),
+            radius: length("mul({plate.full}, {shape.round})")
         }
     },
     // Jarvis's words while its voice is muted: one more word each step
@@ -384,7 +409,8 @@ var TOKENS = {
     // moving up and the oldest of the three fading out.
     words: {
         lines: number(3, 1, 6),
-        step: duration(180),
+        // Three times the pace the owner first saw (VGS-2949).
+        step: duration(60),
         fade: duration(150),
         lift: duration(250),
         newest: share(1),
@@ -404,15 +430,10 @@ var LIGHT = {
         ring: "#141518"
     },
     ink: {
-        state: "#141518",
-        name: "#141518",
-        title: "#141518",
-        action: "#141518",
-        link: "#1d4f9e",
-        words: "#141518",
-        question: "#000000",
-        path: "#141518",
-        payload: "#141518"
+        title: "#000000",
+        text: "#141518",
+        side: "{icon.rest}",
+        link: "#1d4f9e"
     },
     answer: {
         quiet: {
@@ -423,8 +444,7 @@ var LIGHT = {
         }
     },
     always: {
-        border: "alpha(#141518, 0.55)",
-        ink: "alpha({ink.path}, 0.72)"
+        border: "alpha(#141518, 0.55)"
     },
     plate: {
         card: {
@@ -446,15 +466,13 @@ var CLEAR = {
         on: "#ffffff",
         ring: "#ffffff"
     },
+    // Only full white holds 4.5:1 here, so the three levels share it and
+    // size and weight alone tell them apart.
     ink: {
-        state: "#ffffff",
-        name: "#ffffff",
         title: "#ffffff",
-        action: "#ffffff",
-        link: "#ffffff",
-        words: "#ffffff",
-        path: "#ffffff",
-        payload: "#ffffff"
+        text: "#ffffff",
+        side: "#ffffff",
+        link: "#ffffff"
     },
     answer: {
         // The quiet answer darkens the plate under its white ink.
@@ -465,8 +483,7 @@ var CLEAR = {
         }
     },
     always: {
-        border: "{ink.path}",
-        ink: "{ink.path}"
+        border: "{ink.side}"
     },
     words: {
         middle: 1,

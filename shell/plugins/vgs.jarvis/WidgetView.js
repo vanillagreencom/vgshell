@@ -47,11 +47,12 @@ var SETUP_TEXT = [
 // one it has (SetupGate.voiceStep), and what the bar says then.
 var VOICE_KEY_TEXT = { title: "Jarvis needs a voice key", action: "Add one in [API key](page:vgs.jarvis/Settings/voiceAccount)." };
 var KEY_REFUSED_ACTION = "Add a new key in [API key](page:vgs.jarvis/Settings/voiceAccount).";
+var KEY_REFUSED_STEP = "Add a new voice key in [API key](page:vgs.jarvis/Settings/voiceAccount).";
 // What the bar says of a refused key, naming the company of VOICE, the
 // chosen cloud voice (AccountProviders.cloudVoice); null once the user has
 // left the cloud voice whose refusal still stands.
 function keyRefusedText(voice) {
-    return { title: (voice === null ? "The voice service" : voice.company) + " refused your key", action: KEY_REFUSED_ACTION };
+    return { title: (voice === null ? "The voice service" : voice.company) + " refused your key", action: KEY_REFUSED_ACTION, step: KEY_REFUSED_STEP };
 }
 // A Session fault's kind of failure, by its origin and keyed reason: the first
 // pattern that matches wins. Examples are the producers' own reasons:
@@ -97,30 +98,30 @@ var FAULT_KINDS = [
 var ASK_AGAIN = "Talk to Jarvis again. See [Jarvis settings](page:vgs.jarvis/Settings).";
 var FAULT_TEXT = {
     "slow": { title: "The AI model took too long to answer", action: ASK_AGAIN },
-    "device": { title: "The microphone or speaker is gone", action: "Connect it again, or choose another under [Audio in Settings > Jarvis](page:vgs.jarvis/Settings)." },
+    "device": { title: "The microphone or speaker is gone", action: "Connect it again, or choose another under [Audio in Settings > Jarvis](page:vgs.jarvis/Settings).", step: "Reconnect your microphone or speaker in [Settings](page:vgs.jarvis/Settings)." },
     // The local voice hears the system default microphone, as dictation does.
-    "defaultDevice": { title: "The microphone or speaker is gone", action: "Connect it again, or choose another default microphone in [System > Sound](page:vgs.sound)." },
-    "home": { title: "Jarvis cannot use the home folder", action: "See what to change in [Setup > Home folder](page:vgs.jarvis/Setup/setupHome)." },
+    "defaultDevice": { title: "The microphone or speaker is gone", action: "Connect it again, or choose another default microphone in [System > Sound](page:vgs.sound).", step: "Reconnect your microphone or choose one in [Sound](page:vgs.sound)." },
+    "home": { title: "Jarvis cannot use the home folder", action: "See what to change in [Setup > Home folder](page:vgs.jarvis/Setup/setupHome).", step: "Fix the home folder in [Setup](page:vgs.jarvis/Setup/setupHome)." },
     "brain": { title: "The AI model did not answer", action: ASK_AGAIN },
-    "account": { title: "The AI account refused the request", action: "Check your [AI model account](page:vgs.jarvis/Settings/brain)." },
-    "setup": { title: "The AI model is not set up correctly", action: "Check [AI model settings](page:vgs.jarvis/Settings/brain)." },
-    "voiceConnection": { title: "The voice service could not finish the request", action: "Talk to Jarvis again, or check [Jarvis settings](page:vgs.jarvis/Settings)." },
-    "voiceAccount": { title: "The voice account refused the request", action: "Check your key under [API key](page:vgs.jarvis/Settings/voiceAccount)." },
-    "voiceSetup": { title: "The voice service is not set up correctly", action: "Check [Voice settings](page:vgs.jarvis/Settings/voice)." },
-    "voiceNetwork": { title: "Jarvis Voice lost its connection", action: "Check your network, then talk to Jarvis again. See [Jarvis settings](page:vgs.jarvis/Settings)." },
-    "voiceInput": { title: "Jarvis Voice could not send your speech", action: "Talk to Jarvis again. See [Jarvis settings](page:vgs.jarvis/Settings)." },
-    "voiceReply": { title: "The voice reply stopped too early", action: "Talk to Jarvis again. See [Jarvis settings](page:vgs.jarvis/Settings)." },
-    "model": { title: "The AI app cannot use the model", action: "Choose another model under [AI model in Settings > Jarvis](page:vgs.jarvis/Settings)." },
-    "localVoice": { title: "Local voice did not get ready in time", action: "See [Setup > Voice](page:vgs.jarvis/Setup/setupVoice)." },
+    "account": { title: "The AI account refused the request", action: "Check your [AI model account](page:vgs.jarvis/Settings/brain).", step: "Check your AI account in [AI model](page:vgs.jarvis/Settings/brain)." },
+    "setup": { title: "The AI model is not set up correctly", action: "Check [AI model settings](page:vgs.jarvis/Settings/brain).", step: "Set up the AI model in [AI model](page:vgs.jarvis/Settings/brain)." },
+    "voiceConnection": { title: "The voice service could not finish the request", action: "Talk to Jarvis again, or check [Jarvis settings](page:vgs.jarvis/Settings).", step: "" },
+    "voiceAccount": { title: "The voice account refused the request", action: "Check your key under [API key](page:vgs.jarvis/Settings/voiceAccount).", step: "Check your voice key in [API key](page:vgs.jarvis/Settings/voiceAccount)." },
+    "voiceSetup": { title: "The voice service is not set up correctly", action: "Check [Voice settings](page:vgs.jarvis/Settings/voice).", step: "Set up the voice in [Voice](page:vgs.jarvis/Settings/voice)." },
+    "voiceNetwork": { title: "Jarvis Voice lost its connection", action: "Check your network, then talk to Jarvis again. See [Jarvis settings](page:vgs.jarvis/Settings).", step: "Check your network, then talk to Jarvis again." },
+    "voiceInput": { title: "Jarvis Voice could not send your speech", action: "Talk to Jarvis again. See [Jarvis settings](page:vgs.jarvis/Settings).", step: "" },
+    "voiceReply": { title: "The voice reply stopped too early", action: "Talk to Jarvis again. See [Jarvis settings](page:vgs.jarvis/Settings).", step: "" },
+    "model": { title: "The AI app cannot use the model", action: "Choose another model under [AI model in Settings > Jarvis](page:vgs.jarvis/Settings).", step: "Choose another model in [AI model](page:vgs.jarvis/Settings/model)." },
+    "localVoice": { title: "Local voice did not get ready in time", action: "See [Setup > Voice](page:vgs.jarvis/Setup/setupVoice).", step: "Finish local voice in [Setup > Voice](page:vgs.jarvis/Setup/setupVoice)." },
     "voice": { title: "Local voice stopped working", action: ASK_AGAIN },
     "elevenlabs": { title: "ElevenLabs did not speak the reply", action: ASK_AGAIN },
     "dictationBusy": { title: "Voice is recording", action: "Talk to Jarvis again when Voice stops recording." },
-    "dictation": { title: "Dictation is not running", action: "See what to fix in [Setup in Settings > Voice](page:vgs.voice/Setup), then talk again." },
+    "dictation": { title: "Dictation is not running", action: "See what to fix in [Setup in Settings > Voice](page:vgs.voice/Setup), then talk again.", step: "Start dictation in [Setup > Voice](page:vgs.voice/Setup)." },
     "dictationEnded": { title: "Jarvis did not hear your words", action: "The recording reached its length limit first. Talk to Jarvis again." },
     "dictationFailed": { title: "Dictation did not return your words", action: "Talk to Jarvis again." },
     "audio": { title: "The microphone or speaker stopped working", action: ASK_AGAIN },
     // A cloud voice refused the key at its handshake; the next key clears it.
-    "keyRefused": { title: "The voice service refused your key", action: KEY_REFUSED_ACTION },
+    "keyRefused": { title: "The voice service refused your key", action: KEY_REFUSED_ACTION, step: KEY_REFUSED_STEP },
     "other": { title: "Jarvis stopped after a problem", action: ASK_AGAIN }
 };
 // What went wrong, in plain words, for each cause category the engine
@@ -259,14 +260,18 @@ function faultText(fault, engine, voice) {
         return Session.accountRefusal("Claude Code", Number(held[1]), "[AI model](page:vgs.jarvis/Settings/brain)");
     if (kind === "brain" && fault.category === "model" && fault.reason === "brain=not-found status=404")
         return { title: "The model is unavailable for this request",
-            action: "Choose another model under [AI model](page:vgs.jarvis/Settings/model) in Jarvis settings." };
+            action: "Choose another model under [AI model](page:vgs.jarvis/Settings/model) in Jarvis settings.",
+            step: "Choose another model in [AI model](page:vgs.jarvis/Settings/model)." };
     if (kind === "keyRefused") return keyRefusedText(voice);
     if (kind === "elevenlabs" && fault.category === "account") return { title: FAULT_TEXT.elevenlabs.title,
-        action: "Check your key and credits under [API key](page:vgs.jarvis/Settings/voiceAccount)." };
+        action: "Check your key and credits under [API key](page:vgs.jarvis/Settings/voiceAccount).",
+        step: "Check your ElevenLabs key and credits in [API key](page:vgs.jarvis/Settings/voiceAccount)." };
     if (kind === "elevenlabs" && fault.category === "setup") return { title: FAULT_TEXT.elevenlabs.title,
-        action: "Check the voice and key in [Voice settings](page:vgs.jarvis/Settings/voice)." };
+        action: "Check the voice and key in [Voice settings](page:vgs.jarvis/Settings/voice).",
+        step: "Check the ElevenLabs voice in [Voice](page:vgs.jarvis/Settings/voice)." };
     if (kind === "device" && engine === "dictation") kind = "defaultDevice";
-    if (kind === "model") return { title: FAULT_TEXT.model.title + " " + MODEL_REFUSED.exec(fault.reason)[1], action: FAULT_TEXT.model.action };
+    if (kind === "model") return { title: FAULT_TEXT.model.title + " " + MODEL_REFUSED.exec(fault.reason)[1], action: FAULT_TEXT.model.action,
+        step: FAULT_TEXT.model.step };
     return FAULT_TEXT[kind];
 }
 
@@ -274,12 +279,77 @@ function faultText(fault, engine, voice) {
 // either order when a hold clears; this record is null or complete strings.
 function approvalPrompt(hold) {
     if (hold === null) return null;
-    var filePrompt = hold.purpose === "action"
-        && (hold.tool === "apps.open" || hold.tool.startsWith("files.") || hold.tool === "harness.files");
     var lines = hold.text.split("\n");
+    // A file request of one line, as an application's launcher, names no
+    // path: its question is the whole request.
+    var filePrompt = hold.purpose === "action" && lines.length > 1
+        && (hold.tool === "apps.open" || hold.tool.startsWith("files.") || hold.tool === "harness.files");
     return { filePrompt: filePrompt, question: filePrompt ? lines[0] : hold.text,
         path: filePrompt && lines.length > 1 ? lines[1] : "",
         payload: filePrompt ? lines.slice(2).join("\n") : "", detail: filePrompt && lines.length > 2 };
+}
+
+// The width a wrapped text of the orb's card takes so no line of it ends
+// with one word alone: the narrowest whole pixel at most WIDTH at which
+// no paragraph of TEXT takes more lines than at WIDTH, so the words move
+// down until the lines carry even lengths. WIDTH itself where no
+// paragraph's last line holds one word, where the text takes more than
+// MAXROWS lines (an elided text; 0 for no limit), or where a word is
+// wider than WIDTH, which the label breaks within. ROWS(words, width) is
+// the label's break into rows, qs.Ui's LineBreak.rows, and MEASURE(text)
+// a line's drawn width; paragraphs part at line feeds, words at spaces.
+function balancedWidth(text, width, maxRows, rows, measure) {
+    if (!(width > 0) || text === "") return width;
+    var paragraphs = text.split("\n").map(function (line) { return line.split(" "); });
+    var counts = [];
+    var total = 0;
+    var lone = false;
+    var widest = 0;
+    for (var i = 0; i < paragraphs.length; i++) {
+        var laid = rows(paragraphs[i], width);
+        counts.push(laid.length);
+        total += laid.length;
+        var last = laid[laid.length - 1];
+        if (laid.length > 1 && last.to - last.from === 1) lone = true;
+        for (var j = 0; j < paragraphs[i].length; j++) widest = Math.max(widest, measure(paragraphs[i][j]));
+    }
+    if (!lone || (maxRows > 0 && total > maxRows) || widest > width) return width;
+    var fits = function (at) {
+        for (var k = 0; k < paragraphs.length; k++) if (rows(paragraphs[k], at).length > counts[k]) return false;
+        return true;
+    };
+    // No line is narrower than its widest word.
+    var low = Math.ceil(widest) - 1;
+    var high = Math.floor(width);
+    if (low >= high || !fits(high)) return width;
+    while (high - low > 1) {
+        var middle = Math.floor((low + high) / 2);
+        if (fits(middle)) high = middle;
+        else low = middle;
+    }
+    return high;
+}
+
+// The user's words as the card shows them past MAXROWS lines: their last
+// lines, each starting at a word, led by an ellipsis where the earlier
+// words give way, since while he speaks he checks his newest words. TEXT
+// whole while it fits MAXROWS rows at WIDTH, or with no width yet. ROWS is
+// the label's break into rows, qs.Ui's LineBreak.rows.
+var ELLIPSIS = "\u2026";
+function tailText(text, width, maxRows, rows) {
+    if (!(width > 0) || text === "") return text;
+    var words = text.split(" ");
+    if (rows(words, width).length <= maxRows) return text;
+    var fits = function (from) { return rows([ELLIPSIS].concat(words.slice(from)), width).length <= maxRows; };
+    // The fewest words that give way: dropping more leaves fewer rows.
+    var low = 0;
+    var high = words.length - 1;
+    while (high - low > 1) {
+        var middle = Math.floor((low + high) / 2);
+        if (fits(middle)) high = middle;
+        else low = middle;
+    }
+    return ELLIPSIS + " " + words.slice(high).join(" ");
 }
 
 // Whether required step STEP offers its action: true for the voice step,
@@ -524,8 +594,9 @@ function turnSettled(state) {
 }
 
 // What Jarvis's reply card under the bar J shows (Service.qml), or null:
-// the card's whole decision, which the card only draws. While Jarvis Voice
-// is muted or the orb is hidden: a fault in its plain words (`fault`,
+// the card's whole decision, which the card only draws. While the orb is
+// hidden, since the orb's own card shows Jarvis's words while it shows and
+// each text shows once: a fault in its plain words (`fault`,
 // {title, action}), or the newest row of conversation SESSION when it is
 // Jarvis's, drawn as the words Jarvis speaks while the voice speaks
 // CAPTION, the transcript status (`follow`), or as the answer otherwise.
@@ -535,8 +606,8 @@ function turnSettled(state) {
 // fault words name (AccountProviders.cloudVoice).
 function replyCard(log, state, session, caption, voice) {
     if (state === null || !Array.isArray(log)) return null;
+    if (state.visibility.kind !== "hidden") return null;
     var muted = state.voiceMute.kind === "on";
-    if (!muted && state.visibility.kind !== "hidden") return null;
     var phase = Session.phaseOf(state);
     if (phase === "error") {
         var words = faultText(state.fault, state.engine.kind, voice);
@@ -551,4 +622,97 @@ function replyCard(log, state, session, caption, voice) {
     var speaking = !muted && phase === "speaking" && caption !== null && caption.role === "assistant" && caption.gen === last.gen;
     return { key: last.gen + ":" + last.at, answer: { gen: last.gen, at: last.at }, mode: speaking ? "follow" : "answer",
         fault: null, settled: turnSettled(state) };
+}
+
+// The orb's state in words: the name a pointer resting on the orb and a
+// screen reader read, and the card's line at motion scale 0, when the orb
+// stands still. FAULT is a fault's or a restart's { title, action }, or
+// null; MICMUTED whether the system microphone is muted.
+var STATE_NAMES = { idle: "Ready", listening: "Listening", thinking: "Thinking", acting: "Working",
+    speaking: "Speaking", confirming: "Waiting for you", down: "Stopping" };
+function orbName(state, fault, micMuted) {
+    if (state === null) return "";
+    if (fault !== null) return fault.title;
+    if (state.forwardWait.kind === "waiting") return FORWARD_WAIT_TEXT;
+    if (micMuted) return "Microphone muted";
+    var phase = Session.phaseOf(state);
+    return hasOwn(STATE_NAMES, phase) ? STATE_NAMES[phase] : "";
+}
+
+// A fault's step for the user, one line that names the thing and what to
+// do, with its one link: a fault's own `step`, "" where a retry repairs
+// it. A fault a retry or a restart repairs (ASK_AGAIN, a restart's line)
+// is the orb's red look alone, its words in the orb's name and in the
+// console. A fault with no `step`, as Session's account refusal, gives its
+// action where that names a page to act on.
+function faultStep(fault) {
+    if (fault === null) return "";
+    if (typeof fault.step === "string") return fault.step;
+    return fault.action !== ASK_AGAIN && Commons.PageReference.references(fault.action).links.length > 0 ? fault.action : "";
+}
+
+// The orb's card (Bubble.qml): one tagged value, the card's whole choice
+// of content, which the bubble only draws and paces. The orb shows the
+// state, so the card shows only what the orb cannot. `kind` is "none",
+// "hold", "fault", "screen" or "state"; `status` its one line nearest the
+// orb, a screen task's name or the orb's name (orbName): at motion scale
+// 0, and while a pointer rests on the orb with no other box open;
+// `mark` the receiver of a shared screen ("OpenAI"), "" for none; `body`
+// what stands farther from the orb, { kind, text }, its kind "none",
+// "question", "action", "input", "answer" or "heard"; `key` the turn the
+// card belongs to, "" for none; `settled` whether that turn has ended
+// (turnSettled). INPUT holds what the bubble reads and times itself:
+//   state       Session's state, or null
+//   held        whether a held request is drawn (the bubble's hold)
+//   fault       { title, action } of a fault or a restart, or null
+//   inputLine   inputLine()'s words, "" for none
+//   screenTask  Service.screenTask: null or { name, phase, sharedWith }
+//   heard       the user's words of this turn, until the answer starts
+//   answer      Jarvis's muted words while they show
+//   still       whether the orb stands still (motion scale 0)
+//   pointed     whether a pointer has rested on the orb for the shared
+//               hover delay
+//   micMuted    whether the system microphone is muted, as orbName reads it
+//   consoleOpen whether the console shows on the orb's output
+// The console shows the conversation, so while it is open only a held
+// request and a shared screen's line keep the card; a hidden orb keeps
+// a held request, a fault's step and a shared screen's line.
+var SCREEN_PHASES = ["starting", "working", "ending"];
+var STILL_NAMES = ["listening", "thinking", "acting", "speaking"];
+function screenMark(task) {
+    return task !== null && SCREEN_PHASES.indexOf(task.phase) !== -1 ? task.sharedWith : "";
+}
+// A card's shape: what it is, its status, its mark and its body's kind.
+// The body's words follow at once within one shape.
+function cardShape(card) { return [card.kind, card.status, card.mark, card.body.kind].join("\n"); }
+
+function overlayCard(input) {
+    var none = { kind: "none", status: "", mark: "", body: { kind: "none", text: "" }, key: "", settled: true };
+    var state = input.state;
+    if (state === null) return none;
+    var phase = Session.phaseOf(state);
+    var hidden = state.visibility.kind === "hidden";
+    var task = input.screenTask;
+    var card = function (kind, status, mark, body, text) {
+        return { kind: kind, status: status, mark: mark, body: { kind: body, text: text },
+            key: String(state.gen), settled: turnSettled(state) };
+    };
+    // A screen task's request names the task, its receiver and Stop in its
+    // own text (VGS-2948).
+    if (input.held) return card("hold", "", "", "question", "");
+    var step = faultStep(input.fault);
+    if (step !== "" && !input.consoleOpen) return card("fault", "", "", "action", step);
+    if (task !== null) return card("screen", task.name, screenMark(task), "none", "");
+    if (hidden || input.consoleOpen) return none;
+    // The one name of the orb's state, which its accessible name reads too.
+    var name = orbName(state, input.fault, input.micMuted === true);
+    var status = input.still && STILL_NAMES.indexOf(phase) !== -1 ? name : "";
+    var body = input.inputLine !== "" ? ["input", input.inputLine]
+        : input.answer !== "" ? ["answer", input.answer]
+        : input.heard !== "" ? ["heard", input.heard] : ["none", ""];
+    // A pointer resting on the orb names its state in the same box, while
+    // no other box stands there: those already say what happens.
+    if (status === "" && body[0] === "none" && input.pointed === true) status = name;
+    if (status === "" && body[0] === "none") return none;
+    return card("state", status, "", body[0], body[1]);
 }

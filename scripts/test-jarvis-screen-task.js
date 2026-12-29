@@ -537,13 +537,32 @@ async function main() {
                     assert.equal(routed.kind, "held", profile);
                     const card = w.runner.state.approval;
                     assert.deepEqual([card.grantable, card.label], [false, ""], profile + ": no Always allow");
-                    assert.ok(card.text.includes(TASK), "the card holds the whole task");
+                    assert.deepEqual([card.text.split("\n")[0], card.text.includes(TASK), card.details.split("\n").slice(1).join("\n"), card.verb], [CALL.name + "?", false, TASK, "Start"],
+                        "the card asks the task's name and leaves its words to details");
+                    assert.equal(card.text.split("\n").length, 2, "the card's sentence is one line");
+                    assert.equal(card.details.split("\n").length, TASK.split("\n").length + 1, "how Skydive works leads the details");
+                    assert.equal(Session.validate(w.runner.state), true, "details cross the state wire");
                     assert.deepEqual([w.published, told("client")], [[], []], "nothing starts before the Yes");
                     w.yes();
                     await answered;
                     assert.equal(w.runner.state.approval.kind, "none", profile + ": no second question");
                 });
             }
+        }],
+        // Outside content could have written the name, so the card shows the
+        // whole task; another tool's request has no details.
+        ["card-tainted", async folder => {
+            show([plain()]);
+            await within(folder, "finished", {}, async w => {
+                w.router.observe(w.turn, ["web"]);
+                assert.equal((await w.propose()).routed.kind, "held");
+                const card = w.runner.state.approval;
+                assert.deepEqual([card.text.includes(TASK), card.details.endsWith("\n" + TASK)], [true, true]);
+            });
+            await within(folder, "finished", { profile: "cautious" }, async w => {
+                w.router.route({ kind: "tool-call", id: "model-2", tool: "windows.close", arguments: { window: "0xb2" } }, w.turn);
+                assert.deepEqual([w.runner.state.approval.tool, w.runner.state.approval.details], ["windows.close", ""]);
+            });
         }],
         // A card nobody answers starts nothing, and the brain hears why.
         ["unanswered", async folder => {

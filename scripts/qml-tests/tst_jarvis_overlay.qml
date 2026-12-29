@@ -8,11 +8,11 @@ import "../../shell/plugins/vgs.jarvis/Appearance.js" as Appearance
 import "../../shell/plugins/vgs.jarvis/Session.js" as Session
 
 // Jarvis's overlay and the pointer: the passive layer's input region holds
-// the orb's hit square only while the overlay is active, the icon row
-// shows only while the pointer rests on the orb in an active state and
-// stays on the way to an icon, a right click opens the Jarvis menu, whose
-// entries send their keys' intents or open the Keys section, and the orb
-// draws at the look's 204 px canvas. The region on a real layer and the
+// the orb's hit square only while the overlay is active, More shows only
+// while the pointer rests on the orb in an active state and stays on the
+// way to it, Stop shows while work can be stopped, More's menu and a right
+// click hold the bar menu's entries, which send their keys' intents or open
+// the Keys section, and the orb draws at the look's 204 px canvas. The region on a real layer and the
 // menu in a real popup are scripts/smoke/rows/jarvis-bubble.sh's.
 Item {
     id: root
@@ -31,6 +31,7 @@ Item {
         property string focusedOutput: "unit"
         property bool callPlaced: true
         property var consoleBox: null
+        property int hoverDelay: 500
         property string consoleKey: ""
         property string placementKey: ""
         property var effectiveKeys: ({ stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y" })
@@ -70,7 +71,7 @@ Item {
             return found[0];
         }
         function iconRow() {
-            const found = all(bubble, []).filter(item => item.children.some(child => child.entry !== undefined && child.entry.intent === "voice-mute"));
+            const found = all(bubble, []).filter(item => item.children.some(child => child.entry !== undefined && child.entry.intent === "more"));
             verify(found.length === 1, "one icon row");
             return found[0];
         }
@@ -215,54 +216,65 @@ Item {
             mouseMove(root, centre.x + root.look.layout.hit / 2 + 10, bridge.mapToItem(root, 0, 0).y - 10);
             verify(!bubble.pointerOver, "the corner is past the square and the bridge");
             compare(bubble.iconOpacity, 1, "the corner keeps the row for the hold");
-            const voice = icon("voice-mute");
-            mouseMove(voice, voice.width / 2, voice.height / 2);
-            tryCompare(voice, "hovered", true);
+            const more = icon("more");
+            mouseMove(more, more.width / 2, more.height / 2);
+            tryCompare(more, "hovered", true);
             wait(root.look.icon.hold + 100);
             compare(bubble.iconOpacity, 1, "an icon holds the row");
-            mouseClick(voice);
-            compare(JSON.stringify(root.intents), '["voice-mute"]');
+            mouseClick(more);
+            tryCompare(bubble, "menuOpened", true, 1000, "More opens its menu");
+            menu().close();
         }
 
-        // Each icon of the row reads its Jarvis menu entry's label, which
-        // names its next action in every mute state, and sends that entry's
-        // intent.
-        function test_each_icon_names_and_sends_its_menu_entry_data() {
+        // Stop on the capsule, and each entry of More's menu, reads its
+        // Jarvis menu entry's label, which names its next action in every
+        // mute state, and sends that entry's intent.
+        function test_each_control_names_and_sends_its_menu_entry_data() {
             return [
                 { tag: "the microphone, on", state: {}, microphone: false, intent: "microphone-mute", label: "Mute microphone" },
                 { tag: "the microphone, muted", state: {}, microphone: true, intent: "microphone-mute", label: "Unmute microphone" },
                 { tag: "the voice, on", state: { voiceMute: { kind: "off" } }, intent: "voice-mute", label: "Mute Jarvis's voice" },
                 { tag: "the voice, muted", state: { voiceMute: { kind: "on" } }, intent: "voice-mute", label: "Unmute Jarvis's voice" },
-                { tag: "Stop", state: { turn: { kind: "thinking" } }, intent: "stop", label: "Stop Jarvis" },
+                { tag: "Stop", state: { turn: { kind: "thinking" } }, intent: "stop", label: "Stop Jarvis", capsule: true },
                 { tag: "Close", state: {}, intent: "close", label: "Close Jarvis" }
             ];
         }
 
-        function test_each_icon_names_and_sends_its_menu_entry(data) {
+        function test_each_control_names_and_sends_its_menu_entry(data) {
             compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
             const over = { capture: { kind: "open", gen: 1, op: 2, mode: "hold" }, conversation: { kind: "active", purpose: "conversation" } };
             for (const key in data.state) over[key] = data.state[key];
             put(root.session(over));
-            const button = icon(data.intent);
-            verify(button !== undefined, "the row holds the " + data.intent + " icon");
             if (data.microphone !== undefined) service.microphoneMute = { kind: "ready", muted: data.microphone };
-            compare(button.label, data.label);
-            compare(button.checked, data.intent === "microphone-mute" ? data.microphone : data.state.voiceMute !== undefined && data.state.voiceMute.kind === "on");
-            // A toggle that is on draws the look's readable form of the accent.
-            if (button.checked) tryVerify(() => String(button.contentItem.color) === String(Qt.color(root.look.icon.on)), 1000, "the glyph of a toggle that is on: " + button.contentItem.color);
+            if (data.capsule) {
+                const button = icon(data.intent);
+                verify(button !== undefined && button.visible, "Stop stands on the capsule with no hover");
+                compare(button.label, data.label);
+                verify(renderedFrame(iconRow()), "the column has positioned the available controls");
+                mouseClick(button);
+                compare(JSON.stringify(root.intents), JSON.stringify([data.intent]));
+                return;
+            }
             const centre = orbCentre();
             mouseMove(root, centre.x, centre.y);
             tryCompare(bubble, "iconOpacity", 1, 100);
-            verify(renderedFrame(iconRow()), "the column has positioned the available controls");
-            mouseClick(button);
+            verify(renderedFrame(iconRow()));
+            mouseClick(icon("more"));
+            const open = menu();
+            verify(open !== null, "More's menu is built");
+            tryCompare(open, "opened", true);
+            const index = bubble.menuEntries.findIndex(entry => entry.intent === data.intent);
+            verify(index !== -1, "More's menu holds " + data.intent);
+            compare(bubble.menuEntries[index].label, data.label);
+            open.items()[index].triggered();
             compare(JSON.stringify(root.intents), JSON.stringify([data.intent]));
         }
 
         function test_more_and_right_click_offer_presentation_data() {
             return [
-                { tag: "Minimize", more: true, small: false, index: 0, intent: "minimize" },
-                { tag: "Restore size", more: true, small: true, index: 0, intent: "restore" },
-                { tag: "Hide with right click", more: false, small: false, index: 1, intent: "hide" }
+                { tag: "Minimize", more: true, small: false, intent: "minimize" },
+                { tag: "Restore size", more: true, small: true, intent: "restore" },
+                { tag: "Hide with right click", more: false, small: false, intent: "hide" }
             ];
         }
 
@@ -274,14 +286,16 @@ Item {
             mouseMove(root, centre.x, centre.y);
             tryCompare(bubble, "iconOpacity", 1);
             verify(!icon("stop").visible, "a listening call offers no Stop");
-            verify(icon("close").visible, "Close remains available while listening");
+            verify(bubble.menuEntries.some(entry => entry.intent === "close"), "Close remains available while listening");
+            // The capsule's column places More at its next polish.
+            verify(renderedFrame(iconRow()), "the column has positioned the available controls");
             if (data.more) mouseClick(icon("more"));
             else mouseClick(root, centre.x, centre.y, Qt.RightButton);
             const open = menu();
             verify(open !== null, "the menu is built");
             tryCompare(open, "opened", true);
-            compare(bubble.menuTexts, [data.small ? "Restore size" : "Minimize", "Hide Jarvis"]);
-            open.items()[data.index].triggered();
+            compare(bubble.menuTexts.length, bubble.menuEntries.length, "the menu draws every entry");
+            open.items()[bubble.menuEntries.findIndex(entry => entry.intent === data.intent)].triggered();
             compare(root.intents, [data.intent]);
         }
 
@@ -291,7 +305,7 @@ Item {
             return [
                 { tag: "a permission question", over: { approval: { kind: "held", id: "fixture", gen: 1, digest: "fixture",
                     purpose: "action", tool: "fixture", text: "Allow fixture?", physical: true, verb: "Allow", destructive: false } } },
-                { tag: "a fault card", over: { fault: { kind: "error", reason: "brain=stream-error", category: "other" } } }
+                { tag: "a fault card", over: { fault: { kind: "error", reason: "device-lost target=null from=default microphones=0[]", category: "other" } } }
             ];
         }
         function putCard(data) {
@@ -355,33 +369,29 @@ Item {
             tryCompare(bubble, "iconsShown", false, root.look.icon.hold + 200, "the controls go once the menu closes");
         }
 
-        function test_microphone_unavailable_disables_its_icon() {
+        function test_microphone_unavailable_disables_its_entry() {
             compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
             put(root.listening);
             service.microphoneMute = { kind: "unavailable" };
-            const centre = orbCentre();
-            mouseMove(root, centre.x, centre.y);
-            tryCompare(bubble, "iconOpacity", 1, 100);
-            const mic = icon("microphone-mute");
-            compare(JSON.stringify(iconRow().children.filter(item => item.entry !== undefined && item.visible).map(item => item.entry.intent)),
-                '["voice-mute","microphone-mute","close","more"]', "voice comes before system microphone");
-            verify(mic.disabledReason !== "");
-            compare(mic.checked, false);
-            mouseClick(mic);
+            const entry = () => bubble.menuEntries.find(row => row.intent === "microphone-mute");
+            const intents = bubble.menuEntries.map(row => row.intent);
+            verify(intents.indexOf("voice-mute") < intents.indexOf("microphone-mute"), "voice comes before system microphone");
+            verify(entry().disabledReason !== "");
+            bubble.runEntry(entry());
             compare(root.intents.length, 0, "an unavailable source cannot toggle");
             service.microphoneMute = { kind: "ready", muted: true };
-            compare(mic.disabledReason, "");
-            compare(mic.checked, true);
+            compare(entry().disabledReason, "");
             compare(bubble.active, true, "system mute leaves an open conversation active");
-            compare(bubble.stateText, "Microphone muted");
-            const stateLines = displayedTextItems(bubble).filter(item => displayedText(item) === "Microphone muted" && bubble.drawn(item));
-            compare(stateLines.length, 1, "the mute reading appears once");
+            compare(bubble.orbName, "Microphone muted", "the orb's name says the microphone is muted");
+            compare(displayedTextItems(bubble).filter(item => displayedText(item) === "Microphone muted" && bubble.drawn(item)).length, 0,
+                "the orb's muted look shows it, with no card");
         }
 
         // Closing through a shortcut dismisses an open orb menu as the layer leaves.
         function test_close_while_the_menu_is_open() {
-            put(root.session({ fault: { kind: "error", reason: "device-lost", category: "other" } }));
-            const lines = displayedTextItems(bubble).filter(item => item.role !== undefined && displayedText(item) === bubble.fault.title && bubble.drawn(item));
+            put(root.session({ fault: { kind: "error", reason: "device-lost target=null from=default microphones=0[]", category: "other" } }));
+            // The fault's step, the card's one line.
+            const lines = displayedTextItems(bubble).filter(item => item instanceof LinkText && bubble.drawn(item));
             compare(lines.length, 1);
             const line = lines[0];
             mouseClick(line, line.width / 2, line.height / 2, Qt.RightButton);
@@ -410,7 +420,7 @@ Item {
                 { tag: "speaking with muted voice", regions: { playback: { kind: "playing" } }, required: false },
                 { tag: "speaking with voice", regions: { playback: { kind: "playing" }, voiceMute: { kind: "off" } }, required: false },
                 { tag: "rest", regions: {}, required: false },
-                { tag: "fault", regions: { fault: { kind: "error", reason: "brain=stream-error", category: "other" } }, required: true },
+                { tag: "fault", regions: { fault: { kind: "error", reason: "device-lost target=null from=default microphones=0[]", category: "other" } }, required: true },
                 { tag: "held", regions: { approval: { kind: "held", id: "fixture", gen: 1, digest: "fixture",
                     purpose: "action", tool: "fixture", text: "Allow fixture?", physical: true, verb: "Allow", destructive: false } }, required: true }
             ];
@@ -423,7 +433,7 @@ Item {
             service.values = { transcript: caption };
             put(root.session({ conversation: { kind: "active", purpose: "conversation" }, voiceMute: { kind: "on" } }));
             compare(bubble.caption.text, caption.text, "the published caption reaches the overlay");
-            compare(bubble.words, caption.text, "the same caption is eligible while shown");
+            compare(bubble.answerText, caption.text, "the same caption is eligible while shown");
             const words = all(bubble, []).filter(item => item instanceof Words);
             compare(words.length, 1, "read the actual Words view");
             // The bubble hands Words its look's values, as Words takes no look.
@@ -433,7 +443,7 @@ Item {
             compare([words[0].newestOpacity, words[0].middleOpacity, words[0].oldestOpacity],
                 [look.words.newest, look.words.middle, look.words.oldest], "the look's line opacities");
             compare([String(words[0].newestInk), String(words[0].olderInk)],
-                [String(Qt.color(look.ink.words)), String(Qt.color(look.ink.words))], "the look's words ink");
+                [String(Qt.color(look.ink.text)), String(Qt.color(look.ink.text))], "the look's message ink");
             compare(words[0].horizontalAlignment, Text.AlignHCenter, "centred lines");
             tryCompare(words[0], "shown", caption.text);
             verify(words[0].visible, "the shown muted reply draws before Hide");
@@ -441,7 +451,7 @@ Item {
                 conversation: { kind: "active", purpose: "conversation" } }, data.regions)));
             compare(orb().visible, false);
             compare(orb().active, false);
-            compare(bubble.words, "");
+            compare(bubble.answerText, "");
             compare(words[0].text, "", "hidden assistant content never reaches Words");
             compare(words[0].visible, false);
             compare(bubble.iconsShown, false);
@@ -455,15 +465,23 @@ Item {
             }
             verify(bubble.inputItems.length > 0, "required content remains actionable");
             // With the orb hidden no hover shows the capsule, so the card's
-            // window keeps no place for it: each edge is the card's painted
-            // edge, rounded out to a whole pixel, 0.01 being the sums' own error.
+            // window keeps no place for it: its edge nearest the orb is the
+            // card's painted edge, rounded out to a whole pixel, 0.01 being
+            // the sums' own error. Its sides keep the card's widest width,
+            // the look's prompt width, on purpose: the box fits its text and
+            // moves its width when its state changes, and the window keeps
+            // still through that move (plateBounds). The far edge keeps the
+            // room the card took since it opened.
             const card = named("textCard");
             const box = card.mapToItem(bubble, 0, 0, card.width, card.height);
             const out = card.paintOutset;
             const bounds = bubble.plateBounds;
-            for (const gap of [box.x - out - bounds.x, box.y - out - bounds.y,
-                    bounds.x + bounds.width - box.x - box.width - out, bounds.y + bounds.height - box.y - box.height - out])
-                verify(gap > -0.01 && gap < 1.01, "the card's window stands " + gap + " past its paint");
+            const side = Math.max(0, (named("overlay").promptWidth + 2 * bubble.look.plate.card.paddingX - card.width) / 2);
+            for (const gap of [box.x - out - bounds.x, bounds.x + bounds.width - box.x - box.width - out])
+                verify(gap > -0.01 && gap < side + 1.01, "the card's window stands " + gap + " past its side, " + side + " kept for its widest width");
+            const near = bounds.y + bounds.height - box.y - box.height - out;
+            verify(near > -0.01 && near < 1.01, "the card's window stands " + near + " past its edge nearest the orb");
+            verify(box.y - out - bounds.y > -0.01, "the window holds the card's far edge");
             if (data.tag === "held") {
                 verify(bubble.approvalWhole, "the held question still draws whole");
                 compare(named("overlay").height > 0, true);

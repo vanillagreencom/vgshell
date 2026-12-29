@@ -853,7 +853,10 @@ Item {
             controls.entry.text = "Unsent draft";
             action.forceActiveFocus(Qt.TabFocusReason);
             keyClick(Qt.Key_Return);
-            compare(JSON.stringify(calls), '[["new-conversation",""]]');
+            // The console also reports where its message box stands as the
+            // cleared draft resizes it (Console.qml reportFooter), which is
+            // no action.
+            compare(JSON.stringify(calls.filter(call => call[0] !== "console-footer")), '[["new-conversation",""]]');
             compare(controls.entry.text, "");
             compare(jarvisConsole.problem, "");
             tryCompare(controls.entry, "activeFocus", true, 1000, "the reset returns to the message box");
@@ -921,6 +924,7 @@ Item {
             verify(line.visible && line.text === "Waiting for Jarvis main");
             const stop = collect(jarvisConsole, n => n.visible && n.label === "Stop Jarvis", [])[0];
             verify(stop.enabled);
+            compare(stop.tooltip, "Stop Jarvis", "Stop's tooltip names no key, though the Stop key is set");
             stop.forceActiveFocus(Qt.TabFocusReason);
             keyClick(Qt.Key_Return);
             compare(stops, [""]);
