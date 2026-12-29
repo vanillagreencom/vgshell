@@ -12,10 +12,11 @@ scene_jarvis-pill_ships() {
 # and the top place, for one mode: jarvis-pill-MODE-PLACE-pill-STATE for
 # Ready, Listening, Thinking, Working, Speaking and a red orb's fault
 # title; jarvis-pill-MODE-PLACE-hover, the pointer on the listening orb
-# with More beside it; and jarvis-pill-MODE-PLACE-timeout-SHAPE-glass-ON,
-# the question near 5 seconds left with rounded or square cards and glass
-# on or off. The scripted daemon, its gates and the talk helpers are
-# jarvis-states's (scripts/sandbox-shots.sh).
+# with More beside it; and the question near 5 seconds left with motion
+# on, its running-out line drawn: jarvis-pill-MODE-bottom-timeout-SHAPE-
+# glass-ON with rounded or square cards and glass on or off, and
+# jarvis-pill-MODE-top-timeout in today's look. The scripted daemon, its
+# gates and the talk helpers are jarvis-states's (scripts/sandbox-shots.sh).
 scene_jarvis-pill() { # MODE
   local plugin="$repo/shell/plugins/vgs.jarvis" saved="$sandbox/jarvis-pill-$1"
   local gates="$sandbox/jarvis-pill-$1-gates" mode="$1" place first=true shape glass
@@ -69,6 +70,20 @@ print(rows[0] if len(rows)==1 else "none" if not rows else "cards=%d" % len(rows
     if [[ $approval == held && $left =~ ^[0-9]+$ && $left -ge 1 && $left -le 10 ]]; then printf 'held\n'
     else printf 'approval=%s left=%s\n' "$approval" "$left"; fi
   }
+  # `drawn` while the card's running-out line along its bottom border
+  # (OverlayCard's timeRunOut, drawn only with motion on) shows with a
+  # length, else what it reads.
+  jpill_run_out() {
+    ipc smoke layerItems vgs.jarvis QQuickItem objectName,visible,width | py_reply 'import json,sys
+rows=[r[2] for r in json.load(sys.stdin) if r[2]["objectName"]=="timeRunOut"]
+print("drawn" if len(rows)==1 and rows[0]["visible"] and rows[0]["width"] > 0 else "lines=%d %s" % (len(rows), json.dumps(rows)))'
+  }
+  # `on` while the theme's motion runs: the running-out line needs it.
+  jpill_motion() {
+    local scale
+    scale="$(ipc smoke themeValue motion.scale)" || return 1
+    if [[ $scale =~ ^[0-9.]+$ ]] && python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) > 0 else 1)' "$scale"; then echo on; else echo "scale=$scale"; fi
+  }
   # NAME, the held question in its last seconds, taken while it still
   # holds. The card counts Session.APPROVAL_TIMEOUT_MS (60 s) from the
   # request's arrival on its own clock (Bubble.countHold) and Session's
@@ -85,6 +100,7 @@ print(rows[0] if len(rows)==1 else "none" if not rows else "cards=%d" % len(rows
     if [[ $left =~ ^[0-9]+$ ]] && ((left > 8)); then sleep "$((left - 8))"; fi
     expect_poll "the held question has 7 seconds left" 7 jpill_hold_left
     SHOT_SETTLE_S=1 take "jarvis-pill-$mode-$place-$1"
+    expect "the running-out line is drawn after the picture" drawn jpill_run_out
     expect "the question still holds in its last seconds after its picture" held jpill_hold_state
     jarvis_capture_stop
   }
@@ -111,7 +127,9 @@ PYSET
   # One place: each state's name with no other box open (listening before
   # words, a task once its question is answered, thinking after the task,
   # a spoken answer, rest, and the scripted brain's stream error, which
-  # draws no step), then the question's last seconds in each look.
+  # draws no step), then the question's last seconds with motion on: in
+  # each card shape and glass choice at the bottom, in today's look at the
+  # top. The scene sets only the card shape and glass, never motion.
   jpill_place() {
     local before="$failures"
     # A spoken answer opens no box only while Jarvis's voice is on.
@@ -142,15 +160,21 @@ PYSET
     jarvis_capture_listen
     jarvis_capture_commit
     jarvis_capture_stop
-    for shape in rounded square; do
-      jpill_set appearance cardShape "\"$shape\""
-      expect_poll "the cards draw $shape" "\"$shape\"" ipc smoke themeValue cardShape
-      for glass in on off; do
-        if [[ $glass == on ]]; then jpill_set appearance glassEnabled -; else jpill_set appearance glassEnabled false; fi
-        expect_poll "glass is $glass" "$glass" jpill_glass
-        jpill_timeout "timeout-$shape-glass-$glass"
+    expect_poll "the theme's motion runs for the running-out line" on jpill_motion
+    if [[ $place != bottom ]]; then
+      jpill_timeout timeout
+    else
+      for shape in rounded square; do
+        jpill_set appearance cardShape "\"$shape\""
+        expect_poll "the cards draw $shape" "\"$shape\"" ipc smoke themeValue cardShape
+        for glass in on off; do
+          if [[ $glass == on ]]; then jpill_set appearance glassEnabled -; else jpill_set appearance glassEnabled false; fi
+          expect_poll "glass is $glass" "$glass" jpill_glass
+          expect_poll "the theme's motion still runs" on jpill_motion
+          jpill_timeout "timeout-$shape-glass-$glass"
+        done
       done
-    done
+    fi
     ((failures == before))
   }
 
