@@ -410,6 +410,51 @@ Item {
             }
         }
 
+        function test_stop_and_more_keep_their_targets_data() {
+            return [{ tag: "bottom" }, { tag: "top" }];
+        }
+
+        function test_stop_and_more_keep_their_targets(data) {
+            service.orbPlace = data.tag;
+            const speaking = flowRows().find(row => row.tag === "the answer spoken").state;
+            const stop = findChild(bubble, "orbStop");
+            const more = findChild(bubble, "orbMore");
+            service.sessionState = conversation(speaking);
+            tryCompare(stop, "visible", true);
+            tryCompare(more, "visible", false);
+            const target = centreOf(stop);
+            mouseMove(bubble, target.x, target.y);
+            tryCompare(more, "visible", true);
+            wait(1000);
+            mouseClick(bubble, target.x, target.y);
+            compare(root.intents, ["stop"]);
+            compare(bubble.menuOpened, false);
+            compare(centreOf(stop), target);
+            mouseMove(bubble, 1, 1);
+            tryCompare(more, "visible", false, bubble.look.icon.hold + 1000);
+            compare(centreOf(stop), target);
+            service.sessionState = Session.reduce(service.sessionState, { type: "stop", at: 1 }).state;
+            compare(service.sessionState.playback.kind, "flushing");
+            compare(Session.canStop(service.sessionState), false);
+            tryCompare(stop, "visible", false);
+
+            const orb = centreOf(orbOf());
+            mouseMove(bubble, orb.x, orb.y);
+            tryCompare(more, "visible", true);
+            const menuTarget = centreOf(more);
+            mouseMove(bubble, menuTarget.x, menuTarget.y);
+            tryCompare(more, "hovered", true);
+            service.sessionState = conversation(speaking);
+            tryCompare(stop, "visible", true);
+            wait(1000);
+            compare(centreOf(more), menuTarget);
+            compare(more.hovered, true);
+            mouseClick(bubble, menuTarget.x, menuTarget.y);
+            tryCompare(bubble, "menuOpened", true);
+            compare(root.intents, ["stop"]);
+            compare(centreOf(more), menuTarget);
+        }
+
         // The keyboard path: the Stop key works with no hint on the
         // overlay, so Stop's and More's tooltips name no key; More's menu
         // holds the bar menu's entries, both mutes and Close among them,

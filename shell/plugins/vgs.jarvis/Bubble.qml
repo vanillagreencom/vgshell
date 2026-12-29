@@ -20,8 +20,8 @@ import "AccountProviders.js" as Providers
 // overlay once, away from its edge into its place, and closing once, back,
 // drawn whole, before it hides. It draws in the plugin's own look
 // (Appearance.js). Nothing stands behind the orb: each style draws its own
-// disc. Stop and More stand on a capsule beside the orb on its right, at
-// its middle height. The card and the capsule are plates of the shared
+// disc. Stop stands level with the orb's centre and More below it.
+// The card and the capsule are plates of the shared
 // glass (the Glass page's Jarvis row), their edge light paced, since a
 // fault can stay up all day; the look's `plate.gap` parts them, so each
 // draws as glass (GlassSurface.overContent). A plate shows and goes at
@@ -640,20 +640,6 @@ Item {
     readonly property Item plateLayer: plateRoot
     readonly property bool plateMenuRequested: menuUi.active && menuUi.parent === plateBox
     readonly property bool platesShown: cardShown || pillShown || plateMenuRequested
-    // Count each row and the gap that follows it. A whole column drops the
-    // last gap, and the payload budget uses it for the inserted payload.
-    // Qt 6.12.1 can defer its polish when child visibility changes
-    // below a hidden ancestor (qquickpositioners.cpp). A window needs
-    // these sizes before it can show, when the row dimensions already exist.
-    function columnExtent(rows, gap) {
-        let extent = 0;
-        for (const row of rows) {
-            if (row === null || row.width <= 0 || row.height <= 0) continue;
-            extent += row.height;
-            extent += gap;
-        }
-        return extent;
-    }
     property point plateMenuPoint: Qt.point(0, 0)
     // The plate window's box: the card's place at the tallest it has been
     // since it opened, and the capsule's place with both its buttons while
@@ -682,7 +668,7 @@ Item {
             boxes.push(Qt.rect(Math.round(overlay.centre - wide / 2), top, wide, bottom - top));
         }
         if (pillShown || capsuleAllowed && cardShown)
-            boxes.push(Qt.rect(iconPill.x, overlay.orbCentre - iconPill.fullHeight / 2, iconPill.width, iconPill.fullHeight));
+            boxes.push(Qt.rect(iconPill.x, iconPill.stopTop, iconPill.width, iconPill.fullHeight));
         let x = Infinity, y = Infinity, right = -Infinity, bottom = -Infinity;
         const outset = textCard.paintOutset;
         for (const box of boxes) {
@@ -792,7 +778,7 @@ Item {
         // whole number of pixels, so the plates stand that far inside it.
         readonly property real orbInset: Math.round((1 - root.look.orb.reach) * orb.width / 2)
         // The card's edge nearest the orb stands the plates' gap past the
-        // orb's drawn radius or half the capsule with both its buttons,
+        // orb's drawn radius or the capsule's reach on the card's side,
         // whichever is more, so More's hover never reaches the card.
         // While the console covers the orb's place no capsule shows, so the
         // card stands the gap past the drawn orb alone; while Skydive works
@@ -800,7 +786,8 @@ Item {
         // rest, which the console's strip reads; `drawnGap` the same for
         // the orb as it draws now, so the card's edge follows the orb's
         // one motion as it shrinks or grows and never covers it.
-        readonly property real capsuleRoom: root.covered ? 0 : root.skydiving ? stop.height / 2 + iconPill.pad.padding : iconPill.fullHeight / 2
+        readonly property real capsuleRoom: root.covered ? 0 : iconPill.halfStop
+            + (root.atTop && !root.skydiving ? iconPill.step : 0)
         readonly property real cardGap: Math.max(root.drawnRadius(root.orbSize), capsuleRoom) + root.look.plate.gap
         readonly property real drawnGap: Math.max(root.drawnRadius(orb.width), capsuleRoom) + root.look.plate.gap
         // The nearest and farthest places the card's edge takes in the
@@ -1029,8 +1016,8 @@ Item {
                 onMenuRequested: at => { if (root.active) root.openMenu(plateBox, textCard.mapToItem(plateBox, at.x, at.y)); }
             }
 
-            // The capsule beside the orb on its right, at the orb's middle
-            // height: Stop while work can be stopped, More while the pointer
+            // The capsule beside the orb on its right: Stop while work
+            // can be stopped, More while the pointer
             // rests on the orb. The plate shows and goes at once; More fades.
             GlassSurface {
                 id: iconPill
@@ -1038,11 +1025,14 @@ Item {
                 readonly property var pad: root.look.plate.pill
                 // The capsule's height with both buttons, the place the card
                 // and the plate window keep for it.
-                readonly property real fullHeight: stop.height + icons.spacing + more.height + 2 * pad.padding
+                readonly property real halfStop: stop.height / 2 + pad.padding
+                readonly property real step: stop.height
+                readonly property real stopTop: Math.round(overlay.orbCentre - halfStop)
+                readonly property real fullHeight: step + more.height + 2 * pad.padding
                 x: orb.x + orb.width - overlay.orbInset + root.look.plate.gap
-                y: Math.round(overlay.orbCentre - height / 2)
+                y: stopTop + (root.stopShown ? 0 : step)
                 width: more.width + 2 * pad.padding
-                height: icons.measuredHeight + 2 * pad.padding
+                height: (root.stopShown && root.iconsShown ? fullHeight : 2 * halfStop)
                 visible: root.pillShown
                 surface: "jarvis"
                 paced: true
@@ -1054,11 +1044,13 @@ Item {
                 HoverHandler { id: pillHover }
             }
 
-            Column {
-                id: icons
-                readonly property real measuredHeight: Math.max(0, root.columnExtent([root.stopShown ? stop : null, root.iconsShown ? more : null], spacing) - spacing)
+            // Both targets stay in place even before Qt polishes a newly
+            // visible row. Only the glass behind them changes size.
+            Item {
                 x: iconPill.x + iconPill.pad.padding
-                y: iconPill.y + iconPill.pad.padding
+                y: iconPill.stopTop + iconPill.pad.padding
+                width: more.width
+                height: iconPill.step + more.height
                 visible: root.pillShown
                 RowButton {
                     id: stop
@@ -1071,6 +1063,7 @@ Item {
                 }
                 RowButton {
                     id: more
+                    y: iconPill.step
                     objectName: "orbMore"
                     visible: root.iconsShown
                     opacity: root.iconOpacity
