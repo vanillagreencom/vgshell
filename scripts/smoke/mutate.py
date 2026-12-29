@@ -1706,10 +1706,11 @@ MUTATIONS = {
     ),
     "summon-popup-fade-held": (
         *SUMMON_POPUP_HELD_METHODS,
-        Binding(
-            SURFACES_POPUP, "PopupWindow", "Component.onCompleted",
-            "Qt.callLater(() => { const start = motionProgress; setMotion(1, false);"
-            " if (flyoutMotion.running) { flyoutMotion.stop(); motionProgress = (start + 1) / 2; } })",
+        # The opening motion alone, so the popup still joins the bars' grab.
+        CallArgument(
+            SURFACES_POPUP, "PopupWindow", "Component.onCompleted", "Qt.callLater",
+            "() => { const start = motionProgress; setMotion(1, false);"
+            " if (flyoutMotion.running) { flyoutMotion.stop(); motionProgress = (start + 1) / 2; } }",
             "popup",
         ),
     ),
