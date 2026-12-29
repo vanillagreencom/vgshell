@@ -864,6 +864,9 @@ Item {
             ];
         }
         function test_the_question_shows_once(data) {
+            // With motion on, so no still orb's state name stands in the box
+            // the case reads (init turns motion off).
+            compare(UnitTheme.override({ motion: { scale: 1 } }), "ok");
             QsWindow.window = presentedHost;
             const muted = { voiceMute: { kind: "on" } };
             const question = "Delete old-notes.txt? /home/sam/Documents/old-notes.txt";
@@ -903,8 +906,11 @@ Item {
             verify(renderedFrame(bubble));
             const card = findChild(bubble, "overlayCard");
             const words = findChild(bubble, "answerWords");
-            service.values = { transcript: { role: "assistant", gen: 0, text: "You have three things today." } };
+            // The state changes first, then Jarvis's words come, as an answer
+            // follows a request that ended: words that come while a request
+            // holds are its question's.
             service.sessionState = conversation(Object.assign({}, muted, { turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 } }));
+            service.values = { transcript: { role: "assistant", gen: 0, text: "You have three things today." } };
             let frames = 0;
             do {
                 verify(renderedFrame(bubble));
