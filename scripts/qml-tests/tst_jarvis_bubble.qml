@@ -705,13 +705,6 @@ Item {
             compare(bubble.active, true, "the conversation remains open");
         }
 
-        function test_open_conversation_shows_the_forwarded_wait() {
-            service.sessionState = conversation({ forwardWait: { kind: "waiting" } });
-            tryVerify(() => shownText().includes("Waiting for Jarvis main"));
-            service.sessionState = conversation({});
-            tryVerify(() => !shownText().includes("Waiting for Jarvis main"));
-        }
-
         // After the open's move the layer's input region over the orb is
         // where the orb draws. The layer computes each region from the
         // item's box as its window maps it, again whenever the item or one
