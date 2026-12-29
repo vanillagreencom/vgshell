@@ -150,6 +150,7 @@ const taskPrompts = { ...tasks, type: "task-prompts", prompts: [promptRecord] };
 delete taskPrompts.count;
 const transcript = { v: 1, type: "transcript", gen: 0, revision: hello.revision, role: "user", text: " the time?", stage: "partial", rev: 1,
     source: "conversation", origin: null };
+const display = { v: 1, type: "display", gen: 0, revision: hello.revision, op: 1, first: 0, text: "One. Two." };
 const forwardAnswer = { v: 1, type: "forward-answer", gen: 1, revision: hello.revision, key: "forward-" + "a".repeat(64), text: "first\nsecond", more: false };
 const forwardNotice = { v: 1, type: "forward-notice", gen: 1, revision: hello.revision, key: forwardAnswer.key, delivery: "delivered" };
 const changed = (message, extra) => JSON.stringify({ ...message, ...extra });
@@ -226,6 +227,11 @@ const cases = [
     ["task-prompts-direction", JSON.stringify(taskPrompts), "shell", "direction-task-prompts"],
     ["task-prompts-shape", changed(taskPrompts, { prompts: [{ ...promptRecord, extra: 1 }] }), "daemon", "shape-task-prompt"],
     ["task-prompts-kind", changed(taskPrompts, { prompts: [{ ...promptRecord, kind: "finished", tool: null }] }), "daemon", "task-prompt"],
+    ["display-direction", JSON.stringify(display), "shell", "direction-display"],
+    ["display-first", changed(display, { first: -1 }), "daemon", "display-first"],
+    ["display-op", changed(display, { op: 0 }), "daemon", "display-op"],
+    ["display-control", changed(display, { text: "a\nb" }), "daemon", "display-text"],
+    ["display-long", changed(display, { text: "a".repeat(4097) }), "daemon", "display-text"],
     ["transcript-direction", JSON.stringify(transcript), "shell", "direction-transcript"],
     ["transcript-source", changed(transcript, { source: "unchecked" }), "daemon", "transcript-source"],
     ["transcript-origin", changed(transcript, { origin: 0 }), "daemon", "transcript-origin"],
@@ -750,6 +756,7 @@ for (const message of [devices, echoCancel, ...["absent", "foreign", "pending", 
     { ...echoCancel, state: "unavailable", path: "", reason: "config-path" }, homes, level, audioFault, memory, memoryInbox, { ...memoryInbox, entries: [{ ...memoryEntry, kind: "replace" }] },
     { ...memoryInbox, entries: [{ ...memoryEntry, problem: "write" }] },
     taskRequest, tasks, taskAnswer, taskPrompts, taskResponse, { ...tasks, count: 0 }, localReleased,
+    display, { ...display, text: "" },
     transcript, { ...transcript, stage: "final", text: "", origin: "3:item" }, { ...transcript, role: "assistant", stage: "final", text: "a".repeat(4096), rev: 2 },
     forwardAnswer,
     shellStatus, { ...shellStatus, availability: { kind: "checking" } },

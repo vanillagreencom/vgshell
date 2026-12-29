@@ -56,6 +56,7 @@ Item {
     property string unavailableReason: ""
     // A muted answer's words, which stream into the body.
     property string answerText: ""
+    property var displayAnswer: null
 
     // Each approval answer draws as a shared button with the look's form.
     // A destructive answer also has its own fill and danger icon.
@@ -552,7 +553,8 @@ Item {
                 y: (box.atTop ? box.bodyTop + box.wordsExtent(words) - height : box.bodyTop + box.bodyHeight - height) + box.inkShift
                 width: box.contentWidth
                 height: implicitHeight
-                text: box.answerText
+                text: displayAnswer === null ? box.answerText : displayAnswer.text
+                displayAnswer: box.displayAnswer
                 opacity: box.open && box.face.body.kind === "answer" ? 1 : 0
             }
 

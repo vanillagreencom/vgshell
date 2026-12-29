@@ -3,7 +3,7 @@
 
 // Shell produces hello, intent, indicator, shown, requirements-scan, tui-state, echo-cancel-refresh and reply. Voice confirmation
 // is daemon-internal. Daemon produces status/state/devices/echo-cancel/homes/voices/instructions/home-drift/replies/start-text/level/audio-fault,
-// request, tasks, task-answer, model-fallback, voice-renewal, allow and transcript. A line excludes its LF.
+// request, tasks, task-answer, model-fallback, voice-renewal, allow, display and transcript. A line excludes its LF.
 // A transcript is one speaker's caption segment: partial text grows under
 // a rising rev; final closes the segment.
 var MAX_LINE_BYTES = 256 * 1024;
@@ -1188,6 +1188,15 @@ function accept(line, direction) {
                 || typeof message.more !== "boolean" || typeof message.text !== "string"
                 || message.text.length === 0 || message.text.length > FORWARD_CHARS || /[\x00-\x09\x0b-\x1f\x7f]/.test(message.text))
             fail("forward-answer");
+        break;
+    case "display":
+        if (direction !== "daemon") fail("direction-display");
+        keys(message, ["v", "type", "gen", "revision", "op", "first", "text"], "display");
+        if (!Number.isSafeInteger(message.first) || message.first < 0) fail("display-first");
+        if (!Number.isSafeInteger(message.op) || message.op < 1) fail("display-op");
+        if (typeof message.text !== "string" || TRANSCRIPT_CHARS < message.text.length
+                || /[\x00-\x1f\x7f]/.test(message.text))
+            fail("display-text");
         break;
     case "transcript":
         if (direction !== "daemon") fail("direction-transcript");

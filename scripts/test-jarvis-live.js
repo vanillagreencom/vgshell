@@ -151,6 +151,7 @@ const REALTIME = { setting: "realtime", row: "openai-realtime", keyProvider: "op
         conn.send(created);
         for (let left = conn.voice.shift() ?? conn.defaultVoiceBytes ?? 0; left > 0; left -= 65536)
             conn.send({ ...audio, response_id: id, delta: Buffer.alloc(Math.min(left, 65536), 0x11).toString("base64") });
+        if (conn.caption) REALTIME.said(conn, conn.caption, id);
         conn.send(done);
     } };
 const GEMINI = { setting: "gemini", row: "gemini-live", keyProvider: "gemini", file: "GeminiLive.js", previewVoice: "Puck",
@@ -202,6 +203,7 @@ const GEMINI = { setting: "gemini", row: "gemini-live", keyProvider: "gemini", f
             audio.serverContent.modelTurn.parts[0].inlineData.data = Buffer.alloc(Math.min(left, 65536), 0x11).toString("base64");
             conn.send(audio);
         }
+        if (conn.caption) GEMINI.said(conn, conn.caption);
         for (const event of geminiFixtures.scripts["done-old"]) conn.send(structuredClone(event));
     } };
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -3039,7 +3041,13 @@ world(async () => {
             }
             else if (only === "release") server.replies.push(BrainFixture.calls({ id: "read_call", name: "files_read", arguments: { path: victim } }),
                 BrainFixture.text("The private result was withheld."));
-            else if (only === "heard") {
+            else if (only === "display") {
+                send({ type: "intent", intent: "voice-mute" });
+                await wait(() => last().voiceMute.kind === "on", "the voice is muted");
+                server.replies.push(BrainFixture.text("One. Two. Three."));
+                conn.voice = [480000, 4800, 4800];
+                conn.caption = "First.";
+            } else if (only === "heard") {
                 server.replies.push(BrainFixture.text("One. Two."));
                 conn.voice = [4800, 4800];
             } else if (only === "failover")
@@ -3256,7 +3264,28 @@ world(async () => {
                 assert.equal(tool.content.includes("fixture"), false, "the private file does not leave for the brain");
                 assert.ok(rows().some(row => row.kind === "release" && row.decision === "ask"));
                 assert.ok(rows().some(row => row.kind === "release" && row.decision === "withhold"));
+            } else if (only === "display") {
+                const displays = () => messages.filter(m => m.type === "display").map(m => m.text);
+                const transcript = () => messages.filter(m => m.type === "transcript" && m.role === "assistant");
+                await wait(() => last().playback.kind === "playing" && last().turn.kind === "none"
+                    && transcript().length > 0, "the first sentence plays and the brain finishes");
+                assert.equal(displays().at(-1), "One. Two. Three.");
+                const count = displays().length;
+                assert.deepEqual(transcript().map(m => m.text), ["First."]);
+                assert.deepEqual(conn.events.filter(m => P.kind(m) === P.SPEAK).map(words), ["One."]);
+                send({ type: "intent", intent: "voice-mute" });
+                await wait(() => last().voiceMute.kind === "off", "mute off during playback");
+                assert.equal(displays().length, count);
+                send({ type: "intent", intent: "voice-mute" });
+                await wait(() => last().voiceMute.kind === "on", "mute on during playback");
+                assert.equal(displays().at(-1), "One. Two. Three.");
+                send({ type: "intent", intent: "stop" });
+                await wait(() => last().playback.kind === "idle", "Stop drops the rest");
+                assert.equal(displays().at(-1), "");
+                assert.ok(transcript().every(m => m.text === "First."));
+                assert.equal(conn.count(P.SPEAK), 1);
             } else if (only === "heard") {
+                assert.equal(messages.some(m => m.type === "display"), false, "no display message with the voice on");
                 // The newest user message of the brain's request, by its index.
                 const asked = async index => {
                     await wait(() => server.requests.length > index && server.requests[index].body !== null, "brain request " + index);
@@ -3827,6 +3856,9 @@ world(async () => {
         geminiFailoverOrigins: kit => daemonDelegation(kit, "failover", GEMINI),
         geminiForwardCompletion: kit => daemonDelegation(kit, "gemini-forward-completion", GEMINI),
         daemonFailover: kit => daemonDelegation(kit, "failover"),
+        mutedDisplay: async kit => {
+            for (const P of [REALTIME, GEMINI]) await daemonDelegation(kit, "display", P);
+        },
         daemonVoiceFault: kit => daemonDelegation(kit, "voice-fault"),
         daemonUnheard: kit => daemonDelegation(kit, "unheard"),
         daemonAggregate: kit => daemonDelegation(kit, "aggregate"),
@@ -4266,13 +4298,13 @@ world(async () => {
             ["daemon-gemini-provider-key", "resolved.provider !== account", "false", "wrong-key", GEMINI],
             ["daemon-gemini-voices", "            voices, voice: voices[voiceIndex(voices, settings.voice)].value,",
                 "            voices: Realtime.VOICES, voice: voices[voiceIndex(voices, settings.voice)].value,", "preview", GEMINI],
-            ["daemon-gemini-commentary", "c.live.commentary(turn.delegation, item);", "void item;", "action", GEMINI],
+            ["daemon-gemini-commentary", "c.live.commentary(turn.delegation, item) && !Redact.secret(sentence)", "false", "action", GEMINI],
             ["daemon-gemini-router-approval", "router.route(call, { gen: turn.gen, op: turn.op });", "void call;", "action", GEMINI],
             ["daemon-gemini-heard-report", "if (account !== null && c.last === turn) heard(c, turn, account.text(report));",
                 "void report;", "heard", GEMINI],
             ["daemon-gemini-audit-before-send", 'const result = audit.before(releaseEvent(c, identity, item.labels, "send", "pending"), start);',
                 `if (item.content.startsWith('{"clientContent"')) return start();\n        const result = audit.before(releaseEvent(c, identity, item.labels, "send", "pending"), start);`, "action", GEMINI],
-            ["daemon-commentary", "c.live.commentary(turn.delegation, item);", "void item;", "action"],
+            ["daemon-commentary", "c.live.commentary(turn.delegation, item) && !Redact.secret(sentence)", "false", "action"],
             ["daemon-router-tools", "c.brainOwner.value.start({ instructions: c.guidance.instructions, tools });",
                 "c.brainOwner.value.start({ instructions: c.guidance.instructions, tools: [] });", "action"],
             ["daemon-router-approval", "router.route(call, { gen: turn.gen, op: turn.op });", "void call;", "action"],

@@ -521,6 +521,24 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
             revision: context.revision, reason: String(reason).replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 180) });
     }
 
+    // One burst of released sentences needs only its last snapshot.
+    // Keep a single pending message through stdout backpressure.
+    let pendingDisplay = null;
+    function writeDisplay() {
+        if (ending || pendingDisplay === null) return;
+        if (process.stdout.writableNeedDrain) {
+            process.stdout.once("drain", writeDisplay);
+            return;
+        }
+        const message = pendingDisplay;
+        pendingDisplay = null;
+        if (message.gen === runner.state.gen && runner.state.voiceMute.kind === "on") write(message);
+    }
+    function display(gen, op, words) {
+        if (pendingDisplay === null) queueMicrotask(writeDisplay);
+        pendingDisplay = { v: 1, type: "display", gen, op, ...words, revision: context.revision };
+    }
+
     function write(message) {
         const wire = JSON.stringify(message);
         Protocol.accept(wire, "daemon");
@@ -1004,6 +1022,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                     engine = ChainedEngine.create({ session: Session, state: () => runner.state, audit, router,
                         accounts: () => new Accounts(state, process.env), request: requests.send,
                         policy: () => ({ profile: "standard", cloudVision: context.settings.cloudVision }), fault,
+                        display,
                         captionLimit: Protocol.TRANSCRIPT_CHARS, dispatch: event => runner.dispatch(event), clock, configured, fatal,
                         log: line => diagnostic(line + "\n"),
                         modelUsed: choice => write({ v: 1, type: "model-fallback", gen: runner.state.gen, revision: context.revision, ...choice }),

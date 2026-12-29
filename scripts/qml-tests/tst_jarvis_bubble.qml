@@ -53,6 +53,7 @@ Item {
     QtObject {
         id: service
         property var sessionState: null
+        property var displayAnswer: null
         property var microphoneMute: ({ kind: "ready", muted: false })
         property bool bubbleWanted: true
         property string focusedOutput: "SMOKE-1"
@@ -128,6 +129,7 @@ Item {
             // focused item stops taking Tab as its fault clears.
             bubble.forceActiveFocus();
             service.sessionState = null;
+            service.displayAnswer = null;
             service.microphoneMute = { kind: "ready", muted: false };
             service.consoleBox = null;
             service.consoleFooter = 0;
@@ -787,6 +789,35 @@ Item {
             service.values = { transcript: { role: "assistant", gen: 0, text: "You have three things today. The design review is at ten." } };
             service.sessionState = conversation({ voiceMute: { kind: "on" }, turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 } });
             settle("back to the answer");
+        }
+
+        function test_muted_duplex_words_run_ahead_of_the_spoken_caption() {
+            compare(UnitTheme.override({ motion: { scale: 1 } }), "ok");
+            QsWindow.window = presentedHost;
+            const speaking = flowRows().find(row => row.tag === "the answer spoken").state;
+            service.sessionState = conversation(Object.assign({ voiceMute: { kind: "on" }, engine: { kind: "duplex" } }, speaking));
+            const words = findChild(bubble, "answerWords");
+            const text = "One. Two. Three.";
+            service.displayAnswer = { gen: 0, op: 4, first: 0, text: text };
+            service.values = { transcript: { role: "assistant", gen: 0, text: "First." } };
+            compare(words.stepDuration, 60);
+            const start = Date.now();
+            const times = [];
+            while (words.count < 3 && Date.now() < start + 2000) {
+                verify(renderedFrame(bubble));
+                if (words.count > times.length) times.push([words.count, Date.now() - start]);
+                compare(words.shown, text.split(" ").slice(0, words.count).join(" "));
+            }
+            compare(words.shown, text, "words drawn at elapsed ms " + JSON.stringify(times));
+            service.values = { transcript: { role: "assistant", gen: 0, text: "First. Second." } };
+            verify(renderedFrame(bubble));
+            compare(words.shown, text);
+            service.displayAnswer = { gen: 0, op: 4, first: 1, text: "Two. Three. Four." };
+            compare(words.shown, "Two. Three.", "the retained words do not replay");
+            tryCompare(words, "shown", "Two. Three. Four.");
+            service.displayAnswer = null;
+            compare(bubble.answerText, "");
+            tryCompare(words, "shown", "", 1000);
         }
 
         // From the Skydive line to a muted answer at the top place, the box

@@ -502,7 +502,7 @@ function selectBrain(settings, accounts, models) {
  * daemon's shell request port, ShellRequests' send, which a dictation row's
  * utterances record through.
  */
-function create({ session, state, audit, router, accounts, policy, fault, captionLimit, harness = null, tasks = null, directories, dispatch, clock, configured = () => {}, fatal = error => { throw error; }, log = () => {}, home = () => ({ kind: "none" }), rejudge, replies = () => null, localTime = null, trace = {}, request = null, modelUsed = () => {}, renewal = () => {}, allow = () => {} }) {
+function create({ session, state, audit, router, accounts, policy, fault, captionLimit, display = () => {}, harness = null, tasks = null, directories, dispatch, clock, configured = () => {}, fatal = error => { throw error; }, log = () => {}, home = () => ({ kind: "none" }), rejudge, replies = () => null, localTime = null, trace = {}, request = null, modelUsed = () => {}, renewal = () => {}, allow = () => {} }) {
     if (!Number.isSafeInteger(captionLimit) || captionLimit < 1) fail("caption-limit");
     const brainText = tracer(trace);
     let plan = unconfigured("engine=starting");
@@ -1203,6 +1203,22 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         };
     }
 
+    // Keep one caption-sized tail, starting at a word boundary. The
+    // overlay uses the absolute word index to continue its reveal.
+    function displayWords(turn, sentence) {
+        const previous = turn.display ?? { first: 0, text: "" };
+        const words = sentence.replace(/[\x00-\x1f\x7f]/g, " ").trim().split(/\s+/);
+        const text = (previous.text ? previous.text + " " : "") + words.join(" ");
+        const excess = text.length - captionLimit;
+        const cut = excess > 0 ? text.indexOf(" ", excess - 1) + 1 : 0;
+        const first = previous.first + (cut ? text.slice(0, cut).trim().split(" ").length : 0);
+        turn.display = { first, text: text.slice(cut || Math.max(0, excess)) };
+        if (state().voiceMute.kind === "on") {
+            turn.displayed = true;
+            display(turn.gen, turn.op, turn.display);
+        }
+    }
+
     function say(c, turn, sentence, labels = [...turn.labels], fromCall = false) {
         if (turn.stopped) return;
         if (turn.fixed !== undefined) {
@@ -1220,7 +1236,11 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         turn.waitingLine = null;
         const item = Policy.item(sentence, labels);
         if (c.live !== null) {
-            c.live.commentary(turn.delegation, item);
+            // The provider's transcript follows playback. Keep the released
+            // words for the muted overlay, separate from the heard account.
+            if (c.live.commentary(turn.delegation, item) && !Redact.secret(sentence)
+                    && Policy.release(item, c.recipients, c.grants).kind === "send")
+                displayWords(turn, sentence);
             return;
         }
         transfer(c, turn, item, () => {
@@ -2370,6 +2390,15 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             const changedHistory = historyEpoch !== null && historyEpoch !== s.history.epoch;
             historyEpoch = s.history.epoch;
             if (changedHistory) forgetBrain();
+            const last = conversation?.last;
+            if (last?.display && s.voiceMute.kind === "on" && s.gen === last.gen && !last.stopped
+                    && s.conversation.kind === "active" && s.fault.kind === "none"
+                    && (conversation.turn === last || conversation.live?.heard(last.delegation)?.pending)
+                    && !last.displayed) {
+                display(last.gen, last.op, last.display);
+                last.displayed = true;
+            }
+            if (last && s.voiceMute.kind === "off") last.displayed = false;
             if (s.voiceMute.kind === "on" && conversation?.last?.relay?.answer) unheard(conversation, conversation.last);
             if (conversation !== null && (s.gen !== conversation.gen || s.conversation.kind === "ended")) end(!changedHistory);
             if (conversation?.collection !== null && conversation?.collection !== undefined
@@ -2545,6 +2574,10 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 // account: the words this interruption drops went unheard.
                 const account = c.heard?.turn === c.last ? null : cut(c, c.last);
                 if (c.last?.relay?.answer) unheard(c, c.last);
+                if (c.last?.display) {
+                    if (c.last.displayed) display(c.last.gen, c.last.op, { first: 0, text: "" });
+                    c.last.display = null;
+                }
                 c.live.port.flush(e);
                 if (account !== null) heard(c, c.last, account.text(null));
             },

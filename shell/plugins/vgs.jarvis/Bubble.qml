@@ -434,7 +434,9 @@ Item {
     // request holds. The caption is the conversation's latest line, the
     // user's or Jarvis's. The status keeps an ended conversation's caption
     // until the next one.
+    readonly property var displayAnswer: service === null ? null : service.displayAnswer ?? null
     readonly property string answerText: state === null || hidden || !voiceMuted || hold !== null ? ""
+        : displayAnswer !== null ? displayAnswer.text
         : caption !== null && caption.role === "assistant" && caption.gen === state.gen && captionKey !== captionSpent ? caption.text : ""
     // The caption that stood while a request held: the question's words,
     // as Jarvis said them. The card shows the question, so those words
@@ -444,7 +446,12 @@ Item {
     property string captionSpent: ""
     // A new caption also ends a gone answer's hold on its words, so a later
     // answer with the same words, as a second "Done.", shows.
+    onDisplayAnswerChanged: {
+        if (displayAnswer === null) captionSpent = captionKey;
+        answerGone = "";
+    }
     onCaptionKeyChanged: {
+        if (displayAnswer !== null) return;
         if (liveHold !== null) captionSpent = captionKey;
         answerGone = "";
     }
@@ -1010,6 +1017,7 @@ Item {
                 // `lines.settle` unseen, and leave the moment they may no
                 // longer show, as when the orb hides.
                 answerText: root.card.body.kind === "answer" ? root.answerShown : ""
+                displayAnswer: answerText !== "" ? root.displayAnswer : null
                 visible: root.cardShown && textCard.drawn
                 x: Math.round(overlay.centre - width / 2)
                 y: root.atTop ? overlay.cardEdge : overlay.cardEdge - height

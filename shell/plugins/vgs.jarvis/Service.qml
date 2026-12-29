@@ -90,6 +90,9 @@ Item {
     // The caption the transcript status holds, kept here so the card's
     // decision reads no status it writes beside.
     property var replyCaption: null
+    // The muted duplex answer belongs only to the overlay. The voice's
+    // transcript alone feeds History and the bar.
+    property var displayAnswer: null
     property string replyDismissed: ""
     property bool replyHovered: false
     readonly property var replyShown: replyWanted !== null && replyWanted.key !== replyDismissed
@@ -533,7 +536,14 @@ Item {
     onTaskTuiRunningChanged: sendTuiState()
     onIndicatorPresentedChanged: queueIndicator()
     onBarIndicatorChanged: queueIndicator()
-    onSessionStateChanged: queueIndicator()
+    onSessionStateChanged: {
+        queueIndicator();
+        if (displayAnswer !== null && (sessionState === null || sessionState.gen !== displayAnswer.gen
+                || sessionState.voiceMute.kind !== "on" || sessionState.fault.kind !== "none"
+                || sessionState.conversation.kind !== "active" || sessionState.turn.kind === "cancelling"
+                || sessionState.turn.kind === "thinking" && sessionState.turn.op !== displayAnswer.op))
+            displayAnswer = null;
+    }
 
     function attachBubble(item) { bubbles = bubbles.concat([item]); }
     function detachBubble(item) { bubbles = bubbles.filter(found => found !== item); }
@@ -1938,6 +1948,16 @@ Item {
                 }
                 if (message.type === "forward-answer") {
                     forwardAnswer(message);
+                    continue;
+                }
+                if (message.type === "display") {
+                    // The engine observes mute before the state snapshot
+                    // reaches us. Bubble gates the words on the snapshot.
+                    if (sessionState !== null && sessionState.gen === message.gen
+                            && (sessionState.turn.kind !== "thinking" || sessionState.turn.op === message.op)) {
+                        if (message.text !== "") displayAnswer = message;
+                        else if (displayAnswer !== null && displayAnswer.op === message.op) displayAnswer = null;
+                    }
                     continue;
                 }
                 if (message.type === "transcript") {

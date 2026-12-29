@@ -48,6 +48,8 @@ Item {
     required property real oldestOpacity
     property int horizontalAlignment: Text.AlignHCenter
     property string text: ""
+    property var displayAnswer: null
+    property var previousAnswer: null
     readonly property var list: text.trim() === "" ? [] : text.trim().split(/\s+/)
     property real progress: 0
     readonly property int count: Math.min(list.length, Math.floor(progress))
@@ -155,9 +157,22 @@ Item {
     }
 
     onListChanged: {
-        const drawn = held.slice(0, Math.min(held.length, Math.floor(progress)));
-        held = list;
         reveal.stop();
+        // A bounded display snapshot can drop words already drawn. Move
+        // the reveal with the window, so the retained words never replay.
+        const next = displayAnswer;
+        const same = next !== null && previousAnswer !== null
+            && next.gen === previousAnswer.gen && next.op === previousAnswer.op;
+        const removed = same ? Math.max(0, next.first - previousAnswer.first) : 0;
+        previousAnswer = next;
+        const drawn = held.slice(removed, Math.min(held.length, Math.floor(progress)));
+        held = list;
+        if (removed > 0) {
+            start = 0;
+            startPiece = 0;
+            dropped = 0;
+            progress = Math.max(0, progress - removed);
+        }
         if (!extendsDrawn(drawn, list)) {
             rise.stop();
             lift = 0;
