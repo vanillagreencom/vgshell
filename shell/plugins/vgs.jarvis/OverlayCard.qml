@@ -44,6 +44,9 @@ Item {
     property var hold: null
     property int holdLeft: 0
     readonly property int holdWarning: 10
+    // The countdown's step in ms, over which the running-out border moves
+    // from one second's length to the next (Bubble's countdown).
+    property int holdStep: 1000
     property string cancelKey: ""
     property string confirmKey: ""
     property string unavailableReason: ""
@@ -294,6 +297,46 @@ Item {
         surface: "jarvis"
         paced: true
         standard: ({ background: box.look.plate.card.base, border: box.look.plate.card.border, radius: box.look.plate.card.radius })
+    }
+
+    // The held request's last ten seconds: the card's own bottom border
+    // runs out in the theme's accent, from the left inside edge, its
+    // length the share of the ten seconds left. It is the card's outline,
+    // drawn at twice the glass rim's width (Glass.js `rim.width`, the
+    // plate's own edge, which the plate's glass look holds with glass on
+    // or off) so it reads as the border and not an underline, and clipped
+    // to the band under the corners, so
+    // it follows the card's corners and its Square shape. The countdown
+    // drives it, one second's length to the next over `holdStep`; at motion
+    // scale 0 it does not run and the number counts alone.
+    readonly property real runOutShare: Math.min(1, Math.max(0, holdLeft / holdWarning))
+    // The plate's glass look (GlassSurface `look`), not this box's look.
+    readonly property var plateGlass: plate.look
+    readonly property real runOutWidth: 2 * plateGlass.rim.width
+    Item {
+        id: runOut
+        objectName: "timeRunOut"
+        readonly property real band: Math.max(plate.corner, box.runOutWidth)
+        visible: box.hold !== null && box.open && box.holdLeft > 0 && box.holdLeft <= box.holdWarning && box.look.motion.scale > 0
+        x: plate.x
+        y: box.height - band
+        width: plate.width * box.runOutShare
+        height: band
+        clip: true
+        Behavior on width {
+            enabled: runOut.visible
+            NumberAnimation { duration: box.holdStep }
+        }
+        Rectangle {
+            objectName: "timeRunOutLine"
+            y: runOut.band - box.height
+            width: plate.width
+            height: box.height
+            radius: plate.corner
+            color: "transparent"
+            border.width: box.runOutWidth
+            border.color: box.look.palette.accent
+        }
     }
 
     // A right click anywhere on the box. A pointer handler takes only the

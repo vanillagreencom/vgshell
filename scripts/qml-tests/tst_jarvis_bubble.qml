@@ -89,6 +89,20 @@ Item {
         service: service
     }
 
+    // The overlay's box alone, held open on a request, whose countdown a
+    // case sets second by second.
+    Component {
+        id: heldCard
+        OverlayCard {
+            look: bubble.look
+            open: true
+            content: ({ kind: "hold", status: "", mark: "", body: { kind: "question", text: "" } })
+            hold: ({ kind: "held", purpose: "action", id: "c1", gen: 0, digest: "d1", tool: "files.delete", verb: "Delete",
+                destructive: true, grantable: false, always: false, label: "", details: "", pressNeeded: false,
+                text: "Delete old-notes.txt?\n/home/sam/Documents/old-notes.txt" })
+        }
+    }
+
     UnitCase {
         name: "jarvisBubble"
         when: windowShown
@@ -651,6 +665,52 @@ Item {
                 verify(renderedFrame(bubble));
                 compare(findChild(bubble, "iconPill").corner, 0, "the capsule is square");
                 compare(stop.width, stop.height, "Stop keeps its round form");
+            } finally {
+                Theme.appearanceInput = "";
+            }
+        }
+
+        // The held request's last ten seconds: before them no running-out
+        // border and no number; then the card's own bottom border runs out
+        // in the accent, full at ten seconds and half at five, inside the
+        // card's outline with its corner, Rounded and Square alike; one
+        // number counts beside it, and with motion off the number alone.
+        function test_the_border_runs_out_in_the_last_ten_seconds_data() {
+            return [{ tag: "rounded", shape: "rounded" }, { tag: "square", shape: "square" }];
+        }
+        function test_the_border_runs_out_in_the_last_ten_seconds(data) {
+            compare(UnitTheme.override({ motion: { scale: 1 } }), "ok");
+            Theme.appearanceInput = JSON.stringify({ cardShape: data.shape });
+            try {
+                tryCompare(bubble.look.shape, "round", data.shape === "square" ? 0 : 1, 1000, "the look takes the shape");
+                const card = createTemporaryObject(heldCard, root, { holdLeft: 60 });
+                verify(card !== null);
+                verify(renderedFrame(card));
+                const line = findChild(card, "timeRunOut");
+                const outline = findChild(card, "timeRunOutLine");
+                const number = findChild(card, "timeLeft");
+                const plate = findChild(card, "textCard");
+                for (const left of [60, 30, 11]) {
+                    card.holdLeft = left;
+                    compare(line.visible, false, left + " s: no running-out border");
+                    compare(number.visible, false, left + " s: no number");
+                }
+                card.holdLeft = 10;
+                verify(line.visible && number.visible, "10 s: the border runs out with its number");
+                fuzzyCompare(line.width, plate.width, 0.5, "10 s: the border runs the card's whole width");
+                card.holdLeft = 5;
+                tryVerify(() => Math.abs(line.width - plate.width / 2) < 0.5, card.holdStep + 1000, "5 s: the border runs half the card's width");
+                compare(number.text, "5 s", "one number counts beside it");
+                compare(String(outline.border.color), String(Qt.color(card.look.palette.accent)), "in the theme's accent");
+                compare(outline.radius, plate.corner, "on the card's own corner");
+                if (data.shape === "square") compare(outline.radius, 0, "square under Square");
+                const box = line.mapToItem(card, 0, 0, line.width, line.height);
+                verify(box.x >= plate.x - 0.5 && box.x + box.width <= plate.x + plate.width + 0.5
+                    && box.y >= -0.5 && box.y + box.height <= card.height + 0.5, "the border lies inside the card's outline: " + JSON.stringify(box));
+                compare(outline.mapToItem(card, 0, outline.height).y, card.height, "on the card's bottom edge, no inset");
+                compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
+                compare(line.visible, false, "with motion off the border does not run");
+                compare(number.visible, true, "the number alone counts");
             } finally {
                 Theme.appearanceInput = "";
             }

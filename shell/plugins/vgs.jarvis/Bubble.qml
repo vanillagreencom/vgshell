@@ -377,6 +377,8 @@ Item {
     property var holdTimed: null
     property int holdLeft: 0
     readonly property int holdWarning: 10
+    // The countdown's step, in ms.
+    readonly property int holdStep: 1000
     function timeHold() {
         if (hold === null) {
             holdTimed = null;
@@ -392,7 +394,7 @@ Item {
         holdLeft = Math.max(0, Math.ceil((Session.APPROVAL_TIMEOUT_MS - (Date.now() - holdArrived)) / 1000));
     }
     Timer {
-        interval: 1000
+        interval: root.holdStep
         repeat: true
         running: root.hold !== null
         onTriggered: root.countHold()
@@ -924,6 +926,7 @@ Item {
                     : overlay.y + overlay.cardEdge - root.look.layout.margin
                 hold: root.hold
                 holdLeft: root.holdLeft
+                holdStep: root.holdStep
                 cancelKey: root.spelledKeys.deny || root.spelledKeys.stop || ""
                 confirmKey: root.spelledKeys.confirm || ""
                 unavailableReason: root.approvalUnavailable ? root.unavailableReason : ""
