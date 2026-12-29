@@ -3446,6 +3446,44 @@ function caseInitializationAdmission(runner) {
     assert.ok(!status(w, runner).conflicts.some(c => c.kind === "removed-locally"));
 }
 
+function caseLocalIdentity(runner) {
+    const w = twoWayWorld();
+    const state = initialize(w);
+    const file = path.join(w.state, "pairs", "docs", "state.json");
+    const identity = [fs.realpathSync(w.mirror), fs.statSync(w.mirror).ino];
+    assert.deepEqual(state.baseline.localIdentity, identity);
+    state.baseline.localIdentity = [identity[0], fs.statSync(w.mirror).dev + 1, identity[1]];
+    write(file, JSON.stringify(state));
+    assert.equal(cli(w, ["run"], runner).stdout, "pair=docs result=idle\n", "remount keeps the pair running");
+    assert.deepEqual(pairState(w).baseline.localIdentity, identity);
+
+    state.state = "initialization-required";
+    state.lastError = { kind: state.state, reason: "identity-changed", at: state.lastAttempt, mayHaveChanged: false };
+    write(file, JSON.stringify(state));
+    status(w);
+    assert.equal(pairState(w).lastError, null);
+    runOk(w);
+    assert.equal(jsonLines(path.join(w.stub, "confirm.calls")).length, 1);
+
+    fs.renameSync(w.mirror, w.mirror + "-old");
+    fs.mkdirSync(w.mirror);
+    write(path.join(w.mirror, "RCLONE_TEST"), "access sentinel\n");
+    const calls = rcloneCalls(w).length;
+    runOk(w, undefined, "initialization-required");
+    assert.equal(pairState(w).lastError.reason, "identity-changed");
+    assert.ok(!rcloneCalls(w).slice(calls).some(call => call.argv[0] === "bisync"));
+}
+
+function caseMissingMount() {
+    const w = twoWayWorld();
+    initialize(w);
+    // Give the empty mount point the recorded inode to exercise the access check alone.
+    for (const name of fs.readdirSync(w.mirror)) fs.unlinkSync(path.join(w.mirror, name));
+    runOk(w, undefined, "error");
+    assert.ok(rcloneCalls(w).at(-1).argv.includes("--check-access"));
+    assert.equal(fs.readdirSync(path.join(w.drive, "Docs")).length, 25);
+}
+
 function caseTwoWayConvergence(runner, only) {
     const rows = [
         { name: "local-delete", side: "local", action: "delete" },
@@ -4723,6 +4761,9 @@ async function twoWayControl(name, from, to, fn, assertion) {
 }
 
 async function controls() {
+    await twoWayControl("device number changes on remount",
+        "localIdentity: [real(pair.local), st.ino]", "localIdentity: [real(pair.local), st.dev, st.ino]",
+        caseLocalIdentity, "remount keeps the pair running");
     await twoWayControl("no session before login",
         'lingering: "none"', 'lingering: "open"',
         caseLoginWait, "lingering: waits");
@@ -4973,6 +5014,8 @@ async function main() {
     caseInitializationOrder();
     caseInitializationClosingRun();
     caseInitializationAdmission();
+    caseLocalIdentity();
+    caseMissingMount();
     caseTwoWayConvergence();
     caseShortcutCopies();
     caseShortcutSetup();

@@ -571,11 +571,19 @@ function readPairState(id) {
     const read = readJson(path.join(pairDir(id), "state.json"));
     const empty = { state: "idle", startedAt: null, lastAttempt: null, lastSuccess: null, lastError: null, changes: null, records: [], baseline: null };
     if (read.kind === "absent") return empty;
-    if (read.kind === "ok" && plain(read.value) && validRecords(read.value.records)
-        && (read.value.shortcuts === undefined || Array.isArray(read.value.shortcuts) && read.value.shortcuts.every(relativePath))
-        && validNotes(read.value))
+    if (read.kind === "ok" && validPairState(read.value))
         return Object.assign(empty, read.value);
     return Object.assign(empty, { state: "error", lastError: { kind: "baseline-evidence-unreadable", at: null, mayHaveChanged: false } });
+}
+
+function validPairState(value) {
+    if (!plain(value) || !validRecords(value.records)
+        || (value.shortcuts !== undefined && (!Array.isArray(value.shortcuts) || !value.shortcuts.every(relativePath)))
+        || !validNotes(value)) return false;
+    if (value.baseline === undefined || value.baseline === null) return true;
+    const identity = value.baseline.localIdentity;
+    return Array.isArray(identity) && identity.length === 2 && typeof identity[0] === "string" && path.isAbsolute(identity[0])
+        && Number.isInteger(identity[1]) && identity[1] >= 0;
 }
 
 function writePairState(id, state) {
@@ -601,8 +609,13 @@ function oldDuplicates(value) {
     return plain(value) && Array.isArray(value.records) && value.records.some(r => plain(r) && r.kind === OLD_DUPLICATE_KIND);
 }
 
+function oldLocalIdentity(value) {
+    const identity = value?.baseline?.localIdentity;
+    return Array.isArray(identity) && identity.length === 3 && Number.isInteger(identity[1]) && identity[1] >= 0;
+}
+
 function pairStateOutdated(value) {
-    return oldPairState(value) || oldDuplicates(value);
+    return oldPairState(value) || oldDuplicates(value) || oldLocalIdentity(value);
 }
 
 function migratePairStateIfNeeded(id) {
@@ -651,6 +664,17 @@ function migratePairStateIfNeeded(id) {
         const dropped = state.records.filter(r => plain(r) && r.kind === OLD_DUPLICATE_KIND).length;
         state.records = state.records.filter(r => !(plain(r) && r.kind === OLD_DUPLICATE_KIND));
         log("migration=pair-state pair=" + id + " dropped=" + OLD_DUPLICATE_KIND + " count=" + dropped);
+    }
+    // A btrfs remount can change the device number of the same directory.
+    // The next run checks the remaining binding before starting bisync.
+    if (oldLocalIdentity(state)) {
+        const [root, , inode] = state.baseline.localIdentity;
+        state.baseline.localIdentity = [root, inode];
+        if (state.state === "initialization-required" && state.lastError?.reason === "identity-changed") {
+            state.state = "idle";
+            state.lastError = null;
+        }
+        if (!validPairState(state)) return;
     }
     writeJson(stateFile, state);
     log("migration=pair-state pair=" + id + " result=written");
@@ -1703,7 +1727,7 @@ function pairIdentity(pair, env, secrets, lock, address) {
         parent = parent === "" ? name : parent + "/" + name;
     }
     return { ok: true, binding: {
-        account: address.toLowerCase(), local: pair.local, localIdentity: [real(pair.local), st.dev, st.ino],
+        account: address.toLowerCase(), local: pair.local, localIdentity: [real(pair.local), st.ino],
         remote: pair.remote, remoteIdentity: remoteIdentity, policy: BISYNC_POLICY
     } };
 }
