@@ -675,7 +675,7 @@ esac
                 const card = w.runner.state.approval;
                 assert.equal(card.text.split("\n")[0], act, tool + ": the act leads");
                 for (const value of Object.values(args)) assert.ok(card.text.includes(Array.isArray(value) ? JSON.stringify(value) : String(value)), tool + ": the card holds " + value);
-                assert.equal(card.label, line, tool + ": Always allow names what its key covers");
+                assert.ok(names(card.label, line), tool + ": Always allow names what its key covers: " + card.label);
                 w.show();
                 w.time(700);
                 w.always();
