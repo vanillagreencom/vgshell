@@ -853,7 +853,10 @@ Item {
             controls.entry.text = "Unsent draft";
             action.forceActiveFocus(Qt.TabFocusReason);
             keyClick(Qt.Key_Return);
-            compare(JSON.stringify(calls), '[["new-conversation",""]]');
+            // The console also reports where its message box stands as the
+            // cleared draft resizes it (Console.qml reportFooter), which is
+            // no action.
+            compare(JSON.stringify(calls.filter(call => call[0] !== "console-footer")), '[["new-conversation",""]]');
             compare(controls.entry.text, "");
             compare(jarvisConsole.problem, "");
             tryCompare(controls.entry, "activeFocus", true, 1000, "the reset returns to the message box");
