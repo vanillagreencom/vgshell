@@ -60,16 +60,18 @@ Item {
     // outer `orb.reach` of its canvas.
     function drawnRadius(size) { return size / 2 - Math.round((1 - look.orb.reach) * size / 2); }
     // The orb's fixed centre in this layer: the normal orb's drawn radius
-    // and the look's `layout.bottom` from the edge its place holds, moved
-    // `rise` toward that edge while it opens or closes. It
-    // reads nothing else: no Minimize, card, capsule, request or console.
+    // and its place's edge gap, the look's `layout.top` or `layout.bottom`,
+    // from the edge its place holds, moved `rise` toward that edge while it
+    // opens or closes. It reads nothing else: no Minimize, card, capsule,
+    // request or console.
     readonly property real orbRadius: drawnRadius(look.orb.size)
-    readonly property real restCentre: atTop ? look.layout.bottom + orbRadius : height - look.layout.bottom - orbRadius
+    readonly property real edgeGap: atTop ? look.layout.top : look.layout.bottom
+    readonly property real restCentre: atTop ? edgeGap + orbRadius : height - edgeGap - orbRadius
     readonly property real centreY: restCentre + (atTop ? -1 : 1) * (1 - rest) * rise
     // The open's and the close's move toward the place's edge: the look's
-    // `orb.rise`, at most the edge's own gap (`layout.bottom`), so the
-    // overlay never leaves the layer and `overlayFits` holds on every frame.
-    readonly property real rise: Math.min(look.orb.rise, look.layout.bottom)
+    // `orb.rise`, at most the edge's own gap (`edgeGap`), so the overlay
+    // never leaves the layer and `overlayFits` holds on every frame.
+    readonly property real rise: Math.min(look.orb.rise, edgeGap)
     // The console shows on this output: it shows the conversation then, so
     // the card keeps only a held request and a shared screen's line.
     readonly property var consoleBox: service === null ? null : service.consoleBox

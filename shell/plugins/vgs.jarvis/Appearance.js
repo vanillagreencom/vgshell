@@ -175,11 +175,15 @@ var TOKENS = {
         // and its top.
         margin: length(12),
         // The gap between what the orb draws at its widest and the layer's
-        // edge its place holds, the bottom or the top, which the bar's
-        // reserved zone already leaves out: small, so the orb stands near
-        // the monitor's edge or the bar (owner), and as wide as the orb's
-        // empty outer rim, so its canvas ends at the edge.
-        bottom: length(16),
+        // edge its place holds, which the bar's reserved zone already leaves
+        // out. At the bottom place the monitor's edge: the small gap the
+        // orb first had, 16, and 25 more of room under it (owner, Slack
+        // 1798510461.486859).
+        bottom: length(41),
+        // At the top place the bar: small, so the orb stands near it
+        // (owner), and as wide as the orb's empty outer rim, so its canvas
+        // ends at the bar.
+        top: length(16),
         // The overlay's width, which holds the orb, its icon row and the
         // widest line under it.
         width: length(480),
@@ -251,8 +255,8 @@ var TOKENS = {
         // The open and the close, one move each: the overlay rises `rise`
         // into its place as it opens and sinks back as it closes, drawn
         // whole on every frame, and hides at the end. The overlay caps the
-        // move at `layout.bottom`, the edge's gap, so it stays inside its
-        // layer (Bubble.qml `rise`).
+        // move at its place's edge gap (`layout.bottom` or `layout.top`), so
+        // it stays inside its layer (Bubble.qml `rise`).
         rise: length(28),
         move: duration(280),
         moveEasing: easing("outCubic")
