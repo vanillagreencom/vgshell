@@ -2552,6 +2552,10 @@ function verifyGlassNamespaces(layer) {
     const stockFiles = JSON.stringify({ wiring: "wired", activeConfig: "default", sourcesClear: true, text });
     same(layer.layerGlassFilesReason(text, stockFiles, false), "active-config", "the stock launch path alone cannot authorize Clear");
     same(layer.layerGlassFilesReason(text, stockFiles, true), "", "the stock path can authorize Clear with a current main-chunk witness");
+    const linked = JSON.stringify({ wiring: "wired", activeConfig: "linked", sourcesClear: true, text });
+    same(layer.layerGlassFilesReason(text, linked, true, true), "", "linked folder with matching main bytes");
+    same(layer.layerGlassFilesReason(text, linked, true, false), "active-config", "retargeted folder");
+    same(layer.layerGlassFilesReason(text, linked, false, true), "active-config", "alternate main chunk");
     const expected = "/config/hypr/hyprland.lua";
     for (const [label, args, selector] of [
         ["explicit default", ["--config", expected], expected],
@@ -2580,7 +2584,9 @@ function verifyClearMainSource(layer) {
     // pinned compositor does. The generated code must decide from the stack.
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "vgs-main-config-"));
     try {
-        const main = path.join(scratch, "hyprland.lua");
+        const folder = path.join(scratch, "hypr");
+        const main = path.join(folder, "hyprland.lua");
+        fs.mkdirSync(folder);
         const generated = path.join(scratch, "vgs.lua");
         fs.writeFileSync(generated, layer.userBindLines(main).join("\n"));
         fs.writeFileSync(main, `assert(pcall(dofile, arg[1]))\nprint(hl.__vgs_binds.report())\n`);
@@ -2597,8 +2603,21 @@ function verifyClearMainSource(layer) {
             });
             assert.ifError(run.error);
             assert.equal(run.status, 0, "generated Lua reports the main config: " + run.stderr);
-            same(run.stdout.trim().split("\n"), ["vgs-user-binds=[]", "vgs-main-config=" + proved], label);
+            same(run.stdout.trim().split("\n"), ["vgs-user-binds=[]", "vgs-main-config=" + proved, "vgs-main-match=" + proved], label);
         }
+        fs.renameSync(folder, path.join(scratch, "first"));
+        fs.symlinkSync("first", folder);
+        fs.mkdirSync(path.join(scratch, "second"));
+        fs.writeFileSync(path.join(scratch, "second", "hyprland.lua"), "-- changed\n");
+        fs.symlinkSync("second", path.join(scratch, "next"));
+        fs.writeFileSync(main, 'dofile(arg[1])\nprint(hl.__vgs_binds.report())\nassert(os.rename(arg[2], arg[3]))\nprint(hl.__vgs_binds.report())\nassert(os.remove(arg[3]))\nprint(hl.__vgs_binds.report())\n');
+        const linked = childProcess.spawnSync("lua", ["-e", "hl = {}", main, generated, path.join(scratch, "next"), folder], {
+            encoding: "utf8", timeout: 10000, env: { PATH: process.env.PATH, VGS_TEST_RUN: "1" }
+        });
+        assert.equal(linked.status, 0, linked.stderr);
+        same(linked.stdout.trim().split("\n"), ["vgs-user-binds=[]", "vgs-main-config=true", "vgs-main-match=true",
+            "vgs-user-binds=[]", "vgs-main-config=true", "vgs-main-match=false",
+            "vgs-user-binds=[]", "vgs-main-config=true", "vgs-main-match=false"], "the same literal chunk after a linked folder moves or disappears");
     } finally {
         fs.rmSync(scratch, { recursive: true, force: true });
     }

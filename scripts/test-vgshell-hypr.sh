@@ -108,6 +108,9 @@ glass_launch "plain XDG login qualifies for live default proof" '"default"' XDG_
 glass_launch "a different compositor config home cannot qualify" false XDG_CONFIG_HOME="$cfg" "$tmp/Hyprland"
 glass_launch "an explicit environment selection cannot qualify" false HYPRLAND_CONFIG="$glassCfg/hypr/hyprland.lua" "$tmp/Hyprland"
 glass_launch "a different executable cannot qualify" false "$copyCat"
+mv -- "$glassCfg/hypr" "$tmp/linked-glass"
+ln -s -- "$tmp/linked-glass" "$glassCfg/hypr"
+glass_launch "linked folder requires live main file evidence" '"linked"' "$tmp/Hyprland"
 inst_env=()
 
 # Refusals: a hyprland.lua that cannot be read, a state directory no Lua

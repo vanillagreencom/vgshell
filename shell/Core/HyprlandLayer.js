@@ -387,7 +387,7 @@ var USER_VALUES = { table: "__vgs_options", verb: "report", key: "vgs-user-value
 // `verb` answers them as one line, `key`, `=` and a JSON list of { file,
 // line, text, modmask, key, keycode } in the order the binds were made,
 // which HyprlandState.js asks for and judges.
-var USER_BINDS = { table: "__vgs_binds", verb: "report", key: "vgs-user-binds", sourceKey: "vgs-main-config" };
+var USER_BINDS = { table: "__vgs_binds", verb: "report", key: "vgs-user-binds", sourceKey: "vgs-main-config", matchKey: "vgs-main-match" };
 
 // The switch a plugin's manifest may map to a boolean setting: a workspace
 // rule, which holds where it stands.
@@ -1338,8 +1338,11 @@ function sessionLockLines() {
 // luaL_loadfile and guardedPCall. Check the outermost chunk to distinguish
 // that path from a sourced file which merely happens to load the layer.
 // A callback, coroutine or tail call can hide the actual root. The report
-// returns the comparison alone, with unknown roots left false.
-// https://github.com/hyprwm/Hyprland/blob/v0.57.1/src/config/lua/ConfigManager.cpp
+// returns comparisons alone, with unknown roots left false. Stock lookup
+// keeps the literal filename even when the hypr directory is a link. Keep
+// the bytes local to the report closure to detect a changed target.
+// https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/config/lua/ConfigManager.cpp
+// https://github.com/hyprwm/hyprutils/blob/v0.14.3/src/path/Path.cpp
 // https://www.lua.org/manual/5.5/manual.html#lua_Debug
 function userBindLines(configFile) {
     var u = USER_BINDS;
@@ -1360,9 +1363,17 @@ function userBindLines(configFile) {
         "        if info.istailcall then break end",
         "        if info.what ~= \"C\" then mainSource = info.what == \"main\" and info.source or nil end",
         "        level = level + 1",
-        "    end"
+        "    end",
+        "    local function mainBytes()",
+        "        local opened, file = pcall(io.open, " + JSON.stringify(configFile) + ", \"rb\")",
+        "        if not opened or file == nil then return nil end",
+        "        local ok, bytes = pcall(file.read, file, \"a\")",
+        "        if file:close() and ok then return bytes end",
+        "    end",
+        "    local loaded = activeDefaultConfig and mainBytes() or nil"
     ];
-    var sourceReply = mainConfig === null ? "" : ' .. "\\n' + u.sourceKey + '=" .. tostring(activeDefaultConfig)';
+    var sourceReply = mainConfig === null ? "" : ' .. "\\n' + u.sourceKey + '=" .. tostring(activeDefaultConfig)'
+        + ' .. "\\n' + u.matchKey + '=" .. tostring(loaded ~= nil and loaded == mainBytes())';
     return [
         "-- User binds: where the user's configuration binds each key, which the shell names beside a key it also binds.",
         "do",
@@ -1956,18 +1967,19 @@ function configArgument(args) {
 
 // HyprlandLayer.qml uses the refusal from this readback to explain why the
 // checked render cannot authorize Clear.
-function layerGlassFilesReason(expected, reply, activeDefaultConfig) {
+function layerGlassFilesReason(expected, reply, activeDefaultConfig, mainMatches) {
     var files;
     try {
         files = JSON.parse(reply);
     } catch (e) {
         return "probe";
     }
-    if (files === null || (typeof files.activeConfig !== "boolean" && files.activeConfig !== "default") || typeof files.sourcesClear !== "boolean"
+    if (files === null || (typeof files.activeConfig !== "boolean" && files.activeConfig !== "default" && files.activeConfig !== "linked") || typeof files.sourcesClear !== "boolean"
         || (files.text !== null && typeof files.text !== "string")) return "probe";
     if (files.wiring === "unwired" || files.wiring === "absent") return "wiring";
     if (files.wiring !== "wired") return "probe";
-    if (files.activeConfig !== true && !(files.activeConfig === "default" && activeDefaultConfig === true)) return "active-config";
+    if (files.activeConfig !== true && !(files.activeConfig === "default" && activeDefaultConfig === true)
+        && !(files.activeConfig === "linked" && activeDefaultConfig === true && mainMatches === true)) return "active-config";
     if (!files.sourcesClear) return "sources";
     if (files.text === null || files.text !== expected) return "layer-bytes";
     return "";

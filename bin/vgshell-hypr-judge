@@ -36,7 +36,8 @@
 // whether the user's sources permit Clear, and the
 // generated layer's exact text. `activeConfig` is true for a proved
 // explicit config, "default" for a stock launch awaiting the live config
-// readback, and false for a launch whose selection cannot be confirmed.
+// readback, "linked" when that readback must also prove matching bytes,
+// and false for a launch whose selection cannot be confirmed.
 // Prints `ok hypr=wired|unwired|unchanged path=<file>` for edits. Every refusal is one
 // line on stderr and exit 1: `vgshell: refused: hypr=wiring-file-absent
 // path=<file>` for `wire` with no hyprland.lua, `hypr=unreadable` or
@@ -154,10 +155,10 @@ function defaultLaunchHome(proc) {
 
 // The CLI resolves the current instance's lock through hyprland-instance.sh.
 // A symlink's current target cannot prove which file Hyprland selected at
-// launch when canonicalizing -c. Apply the same fence to default selection.
+// launch when canonicalizing -c. Stock selection keeps the literal path.
 function activeDefaultConfig(file, source) {
     const pid = process.env.VGS_HYPRLAND_PID || "";
-    if (!/^[1-9][0-9]{0,8}$/.test(pid) || source !== file) return false;
+    if (!/^[1-9][0-9]{0,8}$/.test(pid)) return false;
     try {
         const proc = "/proc/" + pid;
         const before = fs.statSync(proc);
@@ -169,8 +170,10 @@ function activeDefaultConfig(file, source) {
         const defaultHome = explicit === "" ? defaultLaunchHome(proc) : null;
         const after = fs.statSync(proc);
         if (before.dev !== after.dev || before.ino !== after.ino) return false;
-        if (explicit !== "") return explicit === source;
-        return defaultHome !== null && defaultHome + "/hypr/hyprland.lua" === source ? "default" : false;
+        if (explicit !== "") return source === file && explicit === source;
+        if (defaultHome === null || defaultHome + "/hypr/hyprland.lua" !== file) return false;
+        if (source === file) return "default";
+        return fs.lstatSync(path.dirname(file)).isSymbolicLink() && fs.lstatSync(file).isFile() ? "linked" : false;
     } catch (e) {
         return false;
     }

@@ -635,7 +635,7 @@ Scope {
             if (request !== null) {
                 if (root.currentVerification(request)) {
                     const reason = done !== null && done.code === 0
-                        ? Layer.layerGlassFilesReason(request.text, probeOut.text, Capabilities.hyprland.activeDefaultConfig) : "probe";
+                        ? Layer.layerGlassFilesReason(request.text, probeOut.text, Capabilities.hyprland.activeDefaultConfig, Capabilities.hyprland.mainMatches) : "probe";
                     root.layerGlassProof = { candidate: request.candidate, style: request.candidate.style, reason: reason };
                 }
                 Qt.callLater(root.verifyLayerGlass);

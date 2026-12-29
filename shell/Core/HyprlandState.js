@@ -417,6 +417,9 @@ function userBinds(text, hyprDir) {
     var sources = lines.filter(function (l) { return l.indexOf(sourceKey) === 0; });
     var result = { ok: true, binds: out };
     if (sources.length === 1 && sources[0] === sourceKey + "true") result.activeDefaultConfig = true;
+    var matchKey = Layer.USER_BINDS.matchKey + "=";
+    var matches = lines.filter(function (l) { return l.indexOf(matchKey) === 0; });
+    if (matches.length === 1 && matches[0] === matchKey + "true") result.mainMatches = true;
     return result;
 }
 

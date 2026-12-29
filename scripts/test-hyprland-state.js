@@ -197,6 +197,10 @@ function suite(lib, check) {
     check("user binds request: one eval that raises the layer's answer, or none without the layer", lib.USER_BINDS_REQUEST, ["hyprctl", "eval", "error(hl.__vgs_binds == nil and \"vgs-user-binds=[]\" or hl.__vgs_binds.report(), 0)"]);
     const record = (file, line, text, modmask, key, keycode) => ({ file: file, line: line, text: text, modmask: modmask, key: key, keycode: keycode });
     const recorded = rows => "error: vgs-user-binds=" + JSON.stringify(rows) + "\n";
+    for (const [marker, expected] of [["true", true], ["false", false], ["true\nvgs-main-match=true", false]]) {
+        const read = lib.userBinds(recorded([]) + "vgs-main-config=true\nvgs-main-match=" + marker, "/h/.config/hypr");
+        check("linked main evidence " + marker, read.mainMatches === true, expected);
+    }
     const whole = 'hl.bind("SUPER + F7", hl.dsp.exec_cmd("true"))';
     // rows: [name, reply, want]
     const userBindRows = [

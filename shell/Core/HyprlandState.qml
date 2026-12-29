@@ -92,7 +92,9 @@ Scope {
     // The existing post-configerrors bind eval also reports the executed
     // main Lua source. This evidence is usable only with current binds.
     property bool userBindsDefaultConfig: false
+    property bool userBindsMainMatches: false
     readonly property bool activeDefaultConfig: !userBindsPending && userBindsDefaultConfig
+    readonly property bool mainMatches: !userBindsPending && userBindsMainMatches
     // The bind line edit running, { done, said }, or null.
     property var bindEdit: null
     // A bind edit's reload, held while `layerHeld` stands, as the layer
@@ -153,6 +155,7 @@ Scope {
         bindsFailure = "";
         userBindRows = null;
         userBindsDefaultConfig = false;
+        userBindsMainMatches = false;
         bindsPending = false;
         userBindsPending = false;
         userPermissions = null;
@@ -617,6 +620,7 @@ Scope {
             userValueRows = null;
             userBindRows = null;
             userBindsDefaultConfig = false;
+            userBindsMainMatches = false;
             userBindsPending = false;
             userPermissions = { ok: false, error: verdict.error };
             const phase = layerGlassOperation.phase;
@@ -866,6 +870,7 @@ Scope {
             // hyprctl exits 7 for the Lua error carrying this diagnostic.
             // https://github.com/hyprwm/Hyprland/blob/v0.57.1/hyprctl/src/main.cpp#L280-L288
             root.userBindsDefaultConfig = read.ok && read.activeDefaultConfig === true;
+            root.userBindsMainMatches = read.ok && read.mainMatches === true;
             if (!read.ok) {
                 root.userBindRows = null;
                 console.error("hyprland: " + read.error + (failure === "" ? "" : " " + failure));
