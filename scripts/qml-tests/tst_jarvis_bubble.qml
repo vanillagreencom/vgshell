@@ -58,6 +58,8 @@ Item {
         property string focusedOutput: "SMOKE-1"
         property bool callPlaced: true
         property var consoleBox: null
+        // VGS's shared hover delay the service hands the overlay.
+        property int hoverDelay: 200
         // How far the console's message box reaches up from its frame's
         // bottom edge, over the orb's strip (Console.qml reportFooter).
         property real consoleFooter: 0
@@ -714,6 +716,75 @@ Item {
             } finally {
                 Theme.appearanceInput = "";
             }
+        }
+
+        // A pointer resting on the orb names its state in the overlay's one
+        // box, where every box stands, after the shared hover delay
+        // (service.hoverDelay), with the orb's own name, and the name goes
+        // the moment the pointer leaves. No tooltip names it any more.
+        function test_a_resting_pointer_names_the_state_data() {
+            const tool = { turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 },
+                action: { kind: "running", gen: 0, op: 7, tool: "files.list", brain: 4, limit: { kind: "expired" }, cancellation: { kind: "available" } } };
+            return [
+                { tag: "ready", over: {}, name: "Ready" },
+                { tag: "listening", over: { capture: { kind: "open", gen: 1, op: 2, mode: "hold" } }, name: "Listening" },
+                { tag: "thinking", over: { turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 } }, name: "Thinking" },
+                { tag: "working", over: tool, name: "Working" },
+                { tag: "speaking", over: { playback: { kind: "playing", gen: 0, op: 5, source: 4, interruptible: true, admission: { kind: "started" }, deadline: null } }, name: "Speaking" },
+                { tag: "a red orb", over: { fault: { kind: "error", reason: "jarvis-test=unknown", category: "other" } }, name: "" }
+            ];
+        }
+        function test_a_resting_pointer_names_the_state(data) {
+            compare(UnitTheme.override({ motion: { scale: 1 } }), "ok");
+            QsWindow.window = presentedHost;
+            service.sessionState = conversation(data.over);
+            verify(renderedFrame(bubble));
+            const name = data.name === "" ? bubble.orbName : data.name;
+            verify(name !== "", "the orb has a name");
+            compare(bubble.orbName, name, "the orb's one name");
+            const orbHit = findChild(bubble, "orbHit");
+            compare(collect(orbHit, item => item instanceof Tooltip, []).length, 0, "no tooltip names the state");
+            const centre = centreOf(orbOf());
+            mouseMove(root, centre.x, centre.y);
+            verify(renderedFrame(bubble));
+            compare(bubble.card.status, "", "a passing pointer names nothing before the hover delay");
+            tryVerify(() => bubble.card.status === name && findChild(bubble, "statusLine").visible, 2000, "the resting pointer names " + name);
+            const box = findChild(bubble, "textCard").mapToItem(bubble, 0, 0, findChild(bubble, "textCard").width, findChild(bubble, "textCard").height);
+            verify(box.y + box.height <= centre.y - bubble.drawnRadius(orbOf().width) + 0.5, "the name stands where every box stands, above the orb");
+            mouseMove(root, 1, 1);
+            verify(renderedFrame(bubble));
+            compare(bubble.card.status, "", "the name goes at once");
+            compare(bubble.cardShown, false, "and its box with it");
+        }
+
+        // The name stays away while another box is open: his words, a muted
+        // answer, a question and a problem line already say what happens,
+        // and while Skydive works its line stands there and the orb takes no
+        // pointer.
+        function test_a_resting_pointer_keeps_away_from_an_open_box_data() {
+            return [
+                { tag: "his words", over: { turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 } }, values: { transcript: { role: "user", gen: 0, text: "what is on today" } } },
+                { tag: "a muted answer", over: { voiceMute: { kind: "on" } }, values: { transcript: { role: "assistant", gen: 0, text: "You have two meetings." } } },
+                { tag: "a question", hold: true },
+                { tag: "a problem line", over: { fault: { kind: "error", reason: "device-lost target=null from=default microphones=0[]", category: "other" } } },
+                { tag: "the Skydive line", task: true, over: { turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 },
+                    action: { kind: "running", gen: 0, op: 7, tool: "browser", brain: 4, limit: { kind: "expired" }, cancellation: { kind: "available" } } } }
+            ];
+        }
+        function test_a_resting_pointer_keeps_away_from_an_open_box(data) {
+            compare(UnitTheme.override({ motion: { scale: 1 } }), "ok");
+            QsWindow.window = presentedHost;
+            service.values = data.values || {};
+            service.screenTask = data.task ? { name: "Fill in the expense form", phase: "working", sharedWith: "OpenAI" } : null;
+            service.sessionState = data.hold ? held("Delete old-notes.txt?\n/home/sam/Documents/old-notes.txt") : conversation(data.over);
+            tryVerify(() => bubble.cardShown && bubble.card === bubble.cardLive, 2000, "the box is open");
+            const before = JSON.stringify(bubble.card);
+            const centre = centreOf(orbOf());
+            mouseMove(root, centre.x, centre.y);
+            wait(service.hoverDelay + bubble.look.lines.settle + 100);
+            compare(bubble.orbPointed && bubble.card.status === bubble.orbName, false, "the box keeps the place: " + JSON.stringify(bubble.card));
+            compare(JSON.stringify(bubble.card), before, "the open box is unchanged");
+            mouseMove(root, 1, 1);
         }
 
         // The open and the close each move the overlay once, one way, the

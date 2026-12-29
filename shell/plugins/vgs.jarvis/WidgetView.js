@@ -655,7 +655,8 @@ function faultStep(fault) {
 // of content, which the bubble only draws and paces. The orb shows the
 // state, so the card shows only what the orb cannot. `kind` is "none",
 // "hold", "fault", "screen" or "state"; `status` its one line nearest the
-// orb, a screen task's name or, at motion scale 0, the state's name;
+// orb, a screen task's name or the orb's name (orbName): at motion scale
+// 0, and while a pointer rests on the orb with no other box open;
 // `mark` the receiver of a shared screen ("OpenAI"), "" for none; `body`
 // what stands farther from the orb, { kind, text }, its kind "none",
 // "question", "action", "input", "answer" or "heard"; `key` the turn the
@@ -669,6 +670,9 @@ function faultStep(fault) {
 //   heard       the user's words of this turn, until the answer starts
 //   answer      Jarvis's muted words while they show
 //   still       whether the orb stands still (motion scale 0)
+//   pointed     whether a pointer has rested on the orb for the shared
+//               hover delay
+//   micMuted    whether the system microphone is muted, as orbName reads it
 //   consoleOpen whether the console shows on the orb's output
 // The console shows the conversation, so while it is open only a held
 // request and a shared screen's line keep the card; a hidden orb keeps
@@ -696,10 +700,15 @@ function overlayCard(input) {
     if (step !== "" && !input.consoleOpen) return card("fault", "", "", "action", step);
     if (task !== null) return card("screen", task.name, screenMark(task), "none", "");
     if (hidden || input.consoleOpen) return none;
-    var status = input.still && STILL_NAMES.indexOf(phase) !== -1 ? STATE_NAMES[phase] : "";
+    // The one name of the orb's state, which its accessible name reads too.
+    var name = orbName(state, input.fault, input.micMuted === true);
+    var status = input.still && STILL_NAMES.indexOf(phase) !== -1 ? name : "";
     var body = input.inputLine !== "" ? ["input", input.inputLine]
         : input.answer !== "" ? ["answer", input.answer]
         : input.heard !== "" ? ["heard", input.heard] : ["none", ""];
+    // A pointer resting on the orb names its state in the same box, while
+    // no other box stands there: those already say what happens.
+    if (status === "" && body[0] === "none" && input.pointed === true) status = name;
     if (status === "" && body[0] === "none") return none;
     return card("state", status, "", body[0], body[1]);
 }

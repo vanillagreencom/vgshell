@@ -329,7 +329,7 @@ function verifyOverlayCard(view) {
     const stepped = { title: "Jarvis cannot reach the AI model", action: "Check [AI model](page:vgs.jarvis/Settings/brain)." };
     const retried = { title: "The AI model did not answer", action: "Say your request again." };
     const skydive = { name: "Fill in the expense form", phase: "working", sharedWith: "OpenAI" };
-    const base = { held: false, fault: null, inputLine: "", screenTask: null, heard: "", answer: "", still: false, consoleOpen: false };
+    const base = { held: false, fault: null, inputLine: "", screenTask: null, heard: "", answer: "", still: false, pointed: false, micMuted: false, consoleOpen: false };
     const run = (regions, input = {}) => {
         const card = copy(view.overlayCard({ ...base, state: detail(regions).state, ...input }));
         return [card.kind, card.status, card.mark, card.body.kind, card.body.text];
@@ -366,6 +366,20 @@ function verifyOverlayCard(view) {
         ["a still orb names a task", { ...OPEN, ...tool }, { still: true }, ["state", "Working", "", "none", ""]],
         ["a still orb names speaking", { ...OPEN, ...speaking }, { still: true }, ["state", "Speaking", "", "none", ""]],
         ["a still idle orb names nothing", {}, { still: true }, NONE],
+        // A pointer resting on the orb names its state in the same box,
+        // with the orb's own name, and stays away from every other box.
+        ["a pointed orb names listening", OPEN, { pointed: true }, ["state", "Listening", "", "none", ""]],
+        ["a pointed orb names thinking", { ...OPEN, ...THINKING }, { pointed: true }, ["state", "Thinking", "", "none", ""]],
+        ["a pointed orb names a task", { ...OPEN, ...tool }, { pointed: true }, ["state", "Working", "", "none", ""]],
+        ["a pointed orb names speaking", { ...OPEN, ...speaking }, { pointed: true }, ["state", "Speaking", "", "none", ""]],
+        ["a pointed idle orb names Ready", {}, { pointed: true }, ["state", "Ready", "", "none", ""]],
+        ["a pointed red orb names its fault", OPEN, { pointed: true, fault: retried }, ["state", retried.title, "", "none", ""]],
+        ["a pointed muted orb names the mute", OPEN, { pointed: true, micMuted: true }, ["state", "Microphone muted", "", "none", ""]],
+        ["a pointed orb keeps away from his words", OPEN, { pointed: true, heard: "hi" }, ["state", "", "", "heard", "hi"]],
+        ["a pointed orb keeps away from a muted answer", OPEN, { pointed: true, answer: "Yes." }, ["state", "", "", "answer", "Yes."]],
+        ["a pointed orb keeps away from a question", OPEN, { pointed: true, held: true }, ["hold", "", "", "question", ""]],
+        ["a pointed orb keeps away from a problem line", OPEN, { pointed: true, fault: stepped }, ["fault", "", "", "action", stepped.action]],
+        ["a pointed orb keeps away from the Skydive line", OPEN, { pointed: true, screenTask: skydive }, ["screen", skydive.name, "OpenAI", "none", ""]],
     ];
     for (const [label, regions, input, expected] of rows) assert.deepEqual(run(regions, input), expected, label);
     assert.equal(view.overlayCard({ ...base, state: null }).kind, "none", "no state: no card");

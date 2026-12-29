@@ -112,6 +112,10 @@ Item {
         if (replyShown !== null && replyShown.settled && !replyHovered) replyHold.restart();
         else replyHold.stop();
     }
+    // VGS's shared hover delay (Tokens.js `tooltip.delay`): a pointer that
+    // rests on the orb that long names its state (Bubble's orbPointed).
+    // The overlay binds its own look, which reads no other theme value.
+    readonly property int hoverDelay: Theme.tooltip.delay
     Timer {
         id: replyHold
         interval: Theme.replyCard.duration

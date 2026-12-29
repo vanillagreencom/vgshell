@@ -32,6 +32,7 @@ Item {
         property string focusedOutput: "unit"
         property bool callPlaced: true
         property var consoleBox: null
+        property int hoverDelay: 500
         property string consoleKey: ""
         property string placementKey: ""
         property var effectiveKeys: ({ stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y" })

@@ -449,12 +449,33 @@ Item {
     }
 
     // The card's content now, WidgetView's one tagged choice.
-    // The orb stands still at motion scale 0, so the card names its state.
+    // The orb stands still at motion scale 0, so the card names its state;
+    // a pointer resting on the orb has it name the state too.
     readonly property var cardLive: View.overlayCard({ state: state, held: hold !== null, fault: fault, inputLine: inputText,
-        screenTask: screenTask, heard: heardText, answer: answerShown, still: look.motion.scale === 0, consoleOpen: consoleOpen })
-    // The orb's state in words, which a pointer resting on the orb and a
-    // screen reader read (orbHit).
+        screenTask: screenTask, heard: heardText, answer: answerShown, still: look.motion.scale === 0, pointed: orbPointed,
+        micMuted: micMuted, consoleOpen: consoleOpen })
+    // The orb's state in words, which a screen reader reads (orbHit) and
+    // the card shows (WidgetView.overlayCard reads the same orbName).
     readonly property string orbName: View.orbName(state, fault, micMuted)
+    // Whether a pointer has rested on the orb for VGS's shared hover delay
+    // (Service.hoverDelay), so a passing pointer names nothing; it ends
+    // the moment the pointer leaves. The orb takes the pointer only where
+    // it does (orbHit), and none while Skydive works.
+    property bool orbPointed: false
+    readonly property bool orbRested: orbHover.hovered && !skydiving
+    onOrbRestedChanged: {
+        if (orbRested) {
+            pointDelay.restart();
+            return;
+        }
+        pointDelay.stop();
+        orbPointed = false;
+    }
+    Timer {
+        id: pointDelay
+        interval: root.service === null ? 0 : root.service.hoverDelay
+        onTriggered: root.orbPointed = root.orbRested
+    }
     // A card's shape: what it is, its status, its mark and its body's kind.
     // The body's words follow at once within one shape.
     function shapeOf(card) { return [card.kind, card.status, card.mark, card.body.kind].join("\n"); }
@@ -472,9 +493,13 @@ Item {
     // live values when the shape changes, never a binding of its own: the
     // shape's change handler can run before such a binding takes the new
     // state, as `hidden` did, which kept a hidden orb's answer card.
+    // The state's name a resting pointer asks for comes after the hover
+    // delay and goes at once, so it waits out no settle either: a card of
+    // the name alone while the orb moves.
     function cardUrgent() {
+        const named = card => card.kind === "state" && card.body.kind === "none" && look.motion.scale > 0;
         return cardLive.kind === "hold" || cardLive.kind === "fault" || cardHeld.kind === "hold" || cardHeld.kind === "fault"
-            || state !== null && state.visibility.kind === "hidden";
+            || named(cardLive) || named(cardHeld) || state !== null && state.visibility.kind === "hidden";
     }
     readonly property string cardShape: shapeOf(cardLive)
     onCardShapeChanged: {
@@ -794,11 +819,12 @@ Item {
             y: overlay.orbCentre - height / 2
             HoverHandler { id: orbHover }
             PointerCursor {}
-            // The orb's state in words, on a pointer that rests on it and for
-            // a screen reader; it takes no room on the overlay.
+            // The orb's state in words for a screen reader. A pointer that
+            // rests on it shows the same words in the card (orbPointed); the
+            // passive overlay takes no keys (D026), so the orb takes no focus
+            // and needs no focus stop.
             Accessible.role: Accessible.Button
             Accessible.name: root.orbName
-            Tooltip { text: root.orbName }
             // keyboard-path: More's menu holds the bar menu's entries, which the bar widget's menu and the Jarvis shortcuts reach; the Console key opens History's Problems filter
             TapHandler {
                 acceptedButtons: Qt.LeftButton
