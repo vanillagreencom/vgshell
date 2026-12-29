@@ -34,8 +34,9 @@ class Desk(QApplication):
         if kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease) and not event.isAutoRepeat():
             key = event.key()
             if kind == QEvent.Type.KeyPress:
-                held.add(key)
-                record("key", Qt.Key(key).name)
+                if key not in held:
+                    held.add(key)
+                    record("key", Qt.Key(key).name)
             else:
                 held.discard(key)
         return super().notify(receiver, event)
@@ -252,6 +253,7 @@ if __name__ == "__main__":
     app.setFont(QFont("Sans", 17))
     pages = dict(mail=mail, table=table, correction=table, menu=menu, drag=drag, scroll=scroll,
                  slow=slow, popup=popup, windows=notes, file=file, impossible=draft, end=draft)
+    pages["slow-original"] = slow
     if case.startswith("stop-"):
         editor(window("Note"), "note").textChanged.connect(stop_at_input)
     else:

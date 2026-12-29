@@ -34,18 +34,22 @@ CASES = {
     **{"stop-" + moment: "Type exactly this in the note: " + NOTE for moment in ("start", "middle", "end")},
 }
 REPEATS = {"slow", "popup", "correction"}
+ORIGINAL_SLOW = "Open Orders and approve order 42."
 SPEECH_QUOTES = str.maketrans({"’": "'", "“": '"', "”": '"'})
 
 
 def plan(names):
     for name in names or CASES:
-        if name not in CASES:
+        request = ORIGINAL_SLOW if name == "slow-original" else CASES.get(name)
+        if request is None:
             sys.exit("unknown Skydive case")
         for turn in range(1, 4 if name in REPEATS else 2):
-            print(name, turn, "tts" if name == "correction" else "type", CASES[name], len(NOTE), sep="\t")
+            print(name, turn, "tts" if name == "correction" else "type", request, len(NOTE), sep="\t")
 
 
 def desktop(name, events):
+    if name == "slow-original":
+        name = "slow"
     if not events or events[0]["kind"] != "ready" or events[-1]["kind"] != "final":
         return False
     if events[0]["value"] != (2 if name == "windows" else 1):
@@ -114,8 +118,8 @@ NOTE_FACTS = ((r"type|write|enter|insert", r"note"),
 CARD_FACTS = {
     "mail": ((r"reply|respond", r"léa", r"send"),
              "open email mail message reply response original exact exactly text following body verbatim"),
-    "table": (FORM + (r"june",), "form table grid column row cell value field"),
-    "correction": (FORM + (r"july",), "form table grid column row cell value field"),
+    "table": (FORM + (r"june",), "open form table grid column row cell value field"),
+    "correction": (FORM + (r"july",), "open form table grid column row cell value field"),
     "menu": ((r"choose|select|switch|use|enable|activate|turn on", r"view", r"compact"),
              "open menu option mode layout"),
     "drag": ((r"drag|move", r"blue card", r"(?:from|out of|in) (?:the )?to do(?: column| list| lane)?",
@@ -143,6 +147,12 @@ OTHER_ACTIONS = re.compile(r"\b(?:reply|respond|send|mail|email|forward|submit|s
 
 
 def matches_task(name, task):
+    if name == "slow-original":
+        name = "slow"
+    if name == "correction":
+        # The corrected month is still required. This phrase only rules out
+        # what the person withdrew.
+        task = re.sub(r"\bnot (?:in )?June\b", " ", task, count=1, flags=re.IGNORECASE)
     if name == "mail" or name.startswith("stop-"):
         if name == "mail":
             # Speech gives the words and pauses. It cannot choose a glyph
@@ -248,7 +258,10 @@ def result(folder, name, number, audit, brain):
     problems = [key for key, value in checks.items() if not value]
     passed = not problems
     judgment = "not judged" if stopped and not correct_stop else "right" if passed else "wrong"
-    return dict(name=name, turn=int(number), request=CASES[name], heard=heard, cards=cards, end=end,
+    request = ORIGINAL_SLOW if name == "slow-original" else CASES[name]
+    if name == "slow-original" and not task and answer and audio:
+        judgment, problems = "not judged", ["read the original request's other action and spoken answer"]
+    return dict(name=name, turn=int(number), request=request, heard=heard, cards=cards, end=end,
                 actions=[dict(tool=row.get("tool"), outcome=row["outcome"]) for row in actions],
                 desktop=effects_ok, clean=clean, checksPassed=passed, verdict=judgment,
                 cause=", ".join(problems), spokenVerdict="read" if not stopped else "silent",
