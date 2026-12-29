@@ -16,6 +16,11 @@ import "../../shell/plugins/vgs.jarvis"
 Item {
     id: top
 
+    Component {
+        id: refreshNotification
+        SignalSpy { signalName: "refreshed" }
+    }
+
     readonly property var levels: ["low", "medium", "high", "xhigh", "max"]
     // A Claude Code list as its adapter narrows it: the program's own
     // default first, and Haiku 4.5 takes no effort.
@@ -23,6 +28,11 @@ Item {
         { value: "claude-opus-5-5[1m]", label: "Opus 5.5", efforts: levels, effort: "" },
         { value: "claude-fable-5-1", label: "Fable 5.1", efforts: levels, effort: "" },
         { value: "claude-haiku-4-5", label: "Haiku 4.5", efforts: [], effort: "" }] })
+
+    Component {
+        id: keyReader
+        Keys {}
+    }
 
     Component {
         id: world
@@ -97,22 +107,86 @@ Item {
 
         // Each account read that runs, a queued one included, ends with
         // VOICE as the stored cloud voice keys.
-        function read(host, voice) {
+        function read(host, voice, accounts = []) {
             const found = ProcessRegistry.processes.filter(process => process.command.length === 6 && process.command[4] === "presence");
             compare(found.length, 1, "one account read process");
             verify(found[0].running, "an account read runs");
             while (found[0].running) {
-                found[0].stdout.text = JSON.stringify({ accounts: [], brains: [], providers: {}, voiceAccounts: voice, keys: [], apps: [], search: { partial: "" } });
-                found[0].stdout.streamFinished();
-                found[0].exited(0, 0);
-                found[0].running = false;
+                answer(found[0], { accounts, brains: [], providers: {}, voiceAccounts: voice, keys: [], apps: [], search: { partial: "" } });
                 wait(0);
             }
             return host.published.voiceAccounts.map(choice => choice.value);
         }
 
+        function answer(process, value) {
+            verify(process.running, "the metadata read runs");
+            process.stdout.text = JSON.stringify(value);
+            process.stdout.streamFinished();
+            process.exited(0, 0);
+            process.running = false;
+        }
+
         readonly property var work: ({ value: "key-work", label: "OpenAI / work", provider: "openai" })
         readonly property var home: ({ value: "key-home", label: "OpenAI / home", provider: "openai" })
+
+        function test_keyring_changes_republish_keys_accounts_and_voice_choices() {
+            const host = open({ brain: "", voiceProvider: "realtime", voiceAccount: work.value });
+            const keys = createTemporaryObject(keyReader, host, { shell: host.shell });
+            // Service sends hello from these signals. A passive update must
+            // stay on the two presence readers: hello can start a catalog
+            // read that looks up the key and prompts to unlock it.
+            const notifications = [keys, host.reader].map(reader => createTemporaryObject(refreshNotification, host, { target: reader }));
+            const readers = ProcessRegistry.processes.filter(process => process.command[process.command.length - 1] === "presence");
+            compare(readers.length, 1, "one key read process");
+            const readStatus = locked => {
+                const value = locked ? "locked" : "present";
+                answer(readers[0], [{ label: work.label, value }]);
+                compare(read(host, locked ? [] : [work], [{ label: work.label, value, source: "keyring",
+                    state: locked ? "locked" : "found" }]), locked ? [] : [work.value]);
+                compare(host.published.keys[0].value, value);
+                compare(host.published.accounts[0].value, value);
+            };
+            readStatus(true);
+            for (const spy of notifications) {
+                verify(spy.valid);
+                verify(spy.count > 0, "normal startup can reconfigure the daemon");
+                spy.clear();
+            }
+
+            const monitors = ProcessRegistry.processes.filter(process => process.command[0] === "busctl" && process.command.includes("monitor"));
+            compare(monitors.length, 1, "one Secret Service subscription");
+            const monitor = monitors[0];
+            verify(monitor.running);
+            host.reader.keyring = keys;
+            const nextStatus = locked => {
+                tryCompare(readers[0], "running", true);
+                readStatus(locked);
+            };
+            // No signal is delivered for an unlock before BecomeMonitor.
+            // The busctl acknowledgement has to trigger a fresh read.
+            monitor.stderr.read("Monitoring bus message stream.");
+            nextStatus(false);
+
+            // busctl's PropertiesChanged dump nests a changed dictionary
+            // key at depth three, an invalidated name at depth two and a
+            // variant value at depth four. See systemd v263's bus-dump.c.
+            monitor.stdout.read(" ".repeat(26) + 'STRING "Locked";');
+            nextStatus(true);
+            for (const spy of notifications) compare(spy.count, 0, "passive presence refresh sends no daemon hello");
+            compare(ProcessRegistry.processes.filter(process => process.running), [monitor],
+                "the lock event leaves only the monitor running after the presence reads");
+            monitor.stdout.read(" ".repeat(26) + 'STRING "Label";');
+            monitor.stdout.read(" ".repeat(34) + 'STRING "Locked";');
+            wait(0);
+            verify(!readers[0].running, "an unrelated property does not reread key presence");
+
+            monitor.stdout.read("  Sender=:1.9  Path=/org/freedesktop/secrets  Interface=org.freedesktop.Secret.Service  Member=CollectionChanged");
+            nextStatus(false);
+
+            monitor.stdout.read(" ".repeat(18) + 'STRING "Locked";');
+            nextStatus(true);
+            compare(host.writes, [], "lock and unlock keep the selected voice key");
+        }
 
         // A removal cleared the Voice key (KeyEditor.removed): the read it
         // starts no longer offers it, and the sole key left waits for the

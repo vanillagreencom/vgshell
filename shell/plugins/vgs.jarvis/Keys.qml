@@ -4,14 +4,14 @@ import Quickshell.Io
 import qs.Commons
 import "AccountStatus.js" as Words
 
-// One presence reader, refreshed after a key write (KeyEditor.qml calls
-// refresh) and after the core reports the end of the accounts TUI, which
-// can remember a keyring item. It publishes the key list in the page's
-// words; a failure's cause goes to the log alone.
+// One presence reader, refreshed after a key write, an accounts TUI run
+// or a keyring change. It publishes the key list in the page's words.
 Item {
     id: root
     property var shell: null
-    property bool pending: false
+    property var queuedMetadataOnly: null
+    readonly property bool pending: queuedMetadataOnly !== null
+    property bool metadataOnly: false
     property int code: -1
     property string output: ""
     readonly property var accountsState: shell === null ? null : shell.tui.state["accounts"]
@@ -19,13 +19,72 @@ Item {
     readonly property string program: String(Qt.resolvedUrl("backend/keys.js")).replace(/^file:\/\//, "")
     onShellChanged: refresh()
     onAccountsEndedAtChanged: if (accountsEndedAt !== null) refresh()
-    // Emitted once each check has published, whatever it read.
+    // Configuration checks refresh the daemon. Keyring events read metadata only.
     signal refreshed()
+    signal keyringChanged()
 
-    function refresh() {
+    function readKeyring() {
         if (shell === null) return;
-        if (probe.running) { pending = true; return; }
-        pending = false;
+        refresh(true);
+        keyringChanged();
+    }
+
+    // Only metadata broadcasts reach this Process. The bus matches the
+    // Secret Service sender and also reports its arrival or departure, so a
+    // keyring that starts after the shell gets read too. GNOME Keyring emits
+    // CollectionChanged as well as updating the Locked property.
+    // https://github.com/GNOME/gnome-keyring/blob/master/daemon/dbus/gkd-secret-objects.c
+    // https://www.freedesktop.org/software/systemd/man/latest/busctl.html
+    // https://quickshell.org/docs/v0.3.1/types/Quickshell.Io/SplitParser/
+    // https://quickshell.org/docs/v0.3.1/types/Quickshell.Io/Process/
+    Process {
+        id: keyringMonitor
+        command: ["busctl", "--user",
+            "--match=type='signal',sender='org.freedesktop.secrets',path_namespace='/org/freedesktop/secrets',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',arg0namespace='org.freedesktop.Secret'",
+            "--match=type='signal',sender='org.freedesktop.secrets',path='/org/freedesktop/secrets',interface='org.freedesktop.Secret.Service',member='CollectionChanged'",
+            "--match=type='signal',sender='org.freedesktop.DBus',path='/org/freedesktop/DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.secrets'",
+            "monitor"]
+        running: root.shell !== null && !root.shell.requirements.missing.includes("busctl")
+        clearEnvironment: true
+        environment: {
+            const env = { PATH: Quickshell.env("PATH"), LANG: "C.UTF-8", SYSTEMD_COLORS: "0", SYSTEMD_LOG_TARGET: "console" };
+            const runtime = Quickshell.env("XDG_RUNTIME_DIR");
+            const address = Quickshell.env("DBUS_SESSION_BUS_ADDRESS");
+            // sd-bus uses the runtime socket only if no address is set.
+            // https://github.com/systemd/systemd/blob/v263/src/libsystemd/sd-bus/sd-bus.c
+            if (runtime) env.XDG_RUNTIME_DIR = runtime;
+            if (address) env.DBUS_SESSION_BUS_ADDRESS = address;
+            return env;
+        }
+        stdout: SplitParser {
+            // bus-dump prints eight spaces per nesting level plus two for the
+            // header. Locked is either a dictionary key or an invalidated
+            // property. A string value such as a label is nested deeper.
+            // https://github.com/systemd/systemd/blob/v263/src/libsystemd/sd-bus/bus-dump.c
+            onRead: line => {
+                if (/^  Sender=.*  Member=(CollectionChanged|NameOwnerChanged)$/.test(line)
+                        || /^(?: {18}| {26})STRING "Locked";$/.test(line)) Qt.callLater(root.readKeyring);
+            }
+        }
+        stderr: SplitParser {
+            // busctl prints this after BecomeMonitor succeeds, in text mode.
+            // Reread once to cover a change before the match rules took effect.
+            // https://github.com/systemd/systemd/blob/v263/src/busctl/busctl.c
+            onRead: line => { if (line === "Monitoring bus message stream.") Qt.callLater(root.readKeyring); }
+        }
+        onRunningChanged: if (!running && root.shell !== null && !root.shell.requirements.missing.includes("busctl"))
+            console.warn("jarvis-keys: subscription=ended")
+    }
+
+    function refresh(onlyMetadata = false) {
+        if (shell === null) return;
+        if (probe.running) {
+            // A configuration refresh also reads metadata, so it takes precedence.
+            queuedMetadataOnly = queuedMetadataOnly !== false && onlyMetadata;
+            return;
+        }
+        queuedMetadataOnly = null;
+        metadataOnly = onlyMetadata;
         code = -1;
         output = "";
         probe.running = true;
@@ -49,7 +108,7 @@ Item {
             if (replies.some(reply => !shell.status.isOk(reply))) throw new Error("jarvis-keys: status=refused");
         }
         if (replies.some(reply => reply !== "ok")) return false;
-        refreshed();
+        if (!root.metadataOnly) refreshed();
         return true;
     }
     Process {
@@ -68,7 +127,7 @@ Item {
         onExited: (code, status) => root.code = status === 0 ? code : -1
         onRunningChanged: {
             if (running) return;
-            if (root.publish() && root.pending) Qt.callLater(root.refresh);
+            if (root.publish() && root.pending) Qt.callLater(root.refresh, root.queuedMetadataOnly);
         }
     }
 }

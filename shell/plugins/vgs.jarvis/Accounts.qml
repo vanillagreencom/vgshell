@@ -6,8 +6,8 @@ import "AccountProviders.js" as Providers
 import "AccountStatus.js" as Words
 import "SetupGate.js" as Gate
 
-// One metadata reader. An accounts TUI end, a sign-in's end and a key
-// write (KeyEditor.qml calls refresh) invalidate its old discovery. It
+// One metadata reader. An accounts TUI end, a sign-in's end, a key write
+// or a keyring change invalidates its old discovery. It
 // publishes the accounts, the brain choices and the Apps and local models
 // list in the page's words, and holds the stored keys for KeyEditor's
 // Providers and keys list; a failure's safe cause goes to the log alone. A second
@@ -16,7 +16,10 @@ import "SetupGate.js" as Gate
 Item {
     id: root
     property var shell: null
-    property bool pending: false
+    property Item keyring: null
+    property var queuedMetadataOnly: null
+    readonly property bool pending: queuedMetadataOnly !== null
+    property bool metadataOnly: false
     property var completion: ({ kind: "starting" })
     property var diagnostic: ({ kind: "collected", text: "" })
     property string output: ""
@@ -81,8 +84,13 @@ Item {
     onShellChanged: refresh()
     onEndedAtChanged: if (endedAt !== null) keysChanged()
     onSignInEndedAtChanged: if (signInEndedAt !== null) { refresh(); forgetList(); }
-    // Emitted once each check has published, whatever it read.
+    // Configuration checks refresh the daemon. Keyring events read metadata only.
     signal refreshed()
+
+    Connections {
+        target: root.keyring
+        function onKeyringChanged() { root.refresh(true); }
+    }
 
     // Write the model and effort the page's state asks for. A model belongs
     // to its sign-in's list: a sign-in changed on the page drops the saved
@@ -168,10 +176,15 @@ Item {
         listed = Object.assign({ brain: listed.brain }, answer);
     }
 
-    function refresh() {
+    function refresh(onlyMetadata = false) {
         if (shell === null) return;
-        if (probe.running) { pending = true; return; }
-        pending = false;
+        if (probe.running) {
+            // A configuration refresh also reads metadata, so it takes precedence.
+            queuedMetadataOnly = queuedMetadataOnly !== false && onlyMetadata;
+            return;
+        }
+        queuedMetadataOnly = null;
+        metadataOnly = onlyMetadata;
         completion = { kind: "starting" };
         diagnostic = { kind: "collected", text: "" };
         output = "";
@@ -228,7 +241,7 @@ Item {
             if (replies.some(reply => !shell.status.isOk(reply))) throw new Error("jarvis-accounts: status=refused");
             if (replies.some(reply => reply !== "ok")) return false;
         }
-        refreshed();
+        if (!root.metadataOnly) refreshed();
         return true;
     }
     Process {
@@ -251,7 +264,7 @@ Item {
         onExited: (code, status) => root.completion = status === 0 ? { kind: "exited", code: code } : { kind: "crashed" }
         onRunningChanged: {
             if (running) return;
-            if (root.publish() && root.pending) Qt.callLater(root.refresh);
+            if (root.publish() && root.pending) Qt.callLater(root.refresh, root.queuedMetadataOnly);
         }
     }
     Process {

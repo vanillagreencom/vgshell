@@ -2312,5 +2312,5 @@ Item {
     }
     // The Setup summary names a session that cannot start.
     Jarvis.SessionStart { id: sessionStart; shell: root.shell; roleReading: root.roleReading; onResultChanged: root.publishShellSetup() }
-    Jarvis.Accounts { id: accountReader; shell: root.shell; onRefreshed: root.hello() }
+    Jarvis.Accounts { id: accountReader; shell: root.shell; keyring: keyReader; onRefreshed: root.hello() }
 }

@@ -2608,6 +2608,8 @@ world(async () => {
         if (only === "noisy-tail") fs.writeFileSync(captureRoom, "");
         if (["unheard", "aggregate"].includes(only)) fs.writeFileSync(vocabularyStandin,
             `#!/bin/sh\nprintf '%s\\n' '{"replacements":{"BGS":"VGS"}}'\n`, { mode: 0o700 });
+        const keyringMode = only === "keyring-unlock" ? path.join(childEnv.XDG_STATE_HOME, "bus-mode") : null;
+        if (keyringMode !== null) fs.writeFileSync(keyringMode, "locked", { flag: "wx" });
         const child = cp.spawn("node", [runnerFile, "--tree", tree], { env: childEnv, stdio: ["pipe", "pipe", "pipe"] });
         const closed = once(child, "close");
         const deadline = setTimeout(() => child.kill("SIGKILL"), 15000);
@@ -2650,13 +2652,20 @@ world(async () => {
         let releaseReply;
         const heldReply = new Promise(resolve => { releaseReply = resolve; });
         try {
-            send({ type: "hello", settings: { home, sounds: false, holdToTalk: !["unheard", "aggregate", "noisy-tail"].includes(only), microphone: "", speaker: "", brain, model: "fixture-model", effort: "",
+            const hello = { type: "hello", settings: { home, sounds: false, holdToTalk: !["unheard", "aggregate", "noisy-tail"].includes(only), microphone: "", speaker: "", brain, model: "fixture-model", effort: "",
                 fallbacks: only === "failover" ? [{ name: "backup", brain, model: "fixture-model" }] : [], taskTerminal: "auto",
                 safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask",
                     skydive: true,
                     privateWindows: "", weeklyOpenaiCap: 25, alwaysAllow: [], voiceProvider: P.setting, voiceAccount: live, voice: only === "preview" ? P.previewVoice : "", clonedVoice: false, dictation: "" }, directories, locked: false,
                 keys: { talk: "SUPER+J", stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y", deny: null, "confirm-always": null,
-                    console: "SUPER+ALT+C", "voice-mute": "SUPER+CTRL+M" } });
+                    console: "SUPER+ALT+C", "voice-mute": "SUPER+CTRL+M" } };
+            const looked = keyringMode === null ? null : lookups();
+            if (keyringMode !== null) {
+                send({ ...hello, settings: { ...hello.settings, voiceAccount: "" } });
+                await wait(() => messages.some(value => value.type === "status" && value.causes.includes("speech=live-account-unselected")),
+                    "the current daemon waits for a Voice key when none is selected");
+            }
+            send(hello);
             if (only === "wrong-key") {
                 const looked = lookups(), connected = main.conns.length;
                 await wait(() => messages.some(value => value.type === "status" && value.causes.includes("speech=live-key-required")),
@@ -2694,6 +2703,17 @@ world(async () => {
             if (forward) await wait(() => messages.some(m => m.type === "main-reach" && m.reach.kind === "satellite"
                 && m.reach.reachable === true), "the test package offers a reachable main");
             send({ type: "indicator", shown: true, bar: "gone" });
+            if (keyringMode !== null) {
+                const connected = main.conns.length;
+                assert.equal(lookups(), looked, "judging setup does not read the selected key");
+                press();
+                await wait(() => last()?.fault.kind === "voice-connection" && last().capture.kind === "closed",
+                    "Talk fails with the selected key locked");
+                assert.deepEqual([lookups() - looked, main.conns.length - connected, server.requests.length], [1, 0, 0],
+                    "the locked lookup sends no voice connection or brain request");
+                send({ type: "intent", intent: "talk-up" });
+                fs.writeFileSync(keyringMode, "present");
+            }
             if (["unheard", "aggregate"].includes(only)) {
                 for (const [attempt, elapsed] of (only === "unheard" ? [15600, 11186] : [0]).entries()) {
                     press();
@@ -2894,6 +2914,26 @@ world(async () => {
                     [...Array(1 + sets.size).fill(["pending", undefined]), [outcome, cause]], label);
             };
             await release();
+            if (keyringMode !== null) {
+                assert.equal(lookups() - looked, 2, "the same daemon reads the key again on Talk after unlock");
+                const reply = "I can speak again.";
+                conn.voice = [4800];
+                server.replies.push(BrainFixture.text(reply));
+                conn.play("turn");
+                assert.equal(P.words(await conn.event(P.SPEAK)), reply);
+                await wait(() => messages.some(value => value.state?.playback?.kind === "playing") && last().playback.kind === "idle",
+                    "the unlocked turn speaks through the private speaker");
+                const afterReply = messages.length;
+                send({ ...hello, settings: { ...hello.settings, voiceAccount: "" } });
+                await wait(() => last()?.gate.kind === "down" && messages.slice(afterReply)
+                    .some(value => value.type === "status" && value.causes.includes("speech=live-account-unselected")),
+                    "an unlocked key alone does not enable Talk without a selection");
+                send(hello);
+                await wait(() => last()?.gate.kind === "up", "the same daemon admits Talk when the shell selects the unlocked key");
+                child.stdin.end();
+                assert.equal((await closed)[0], 0, stderr);
+                return;
+            }
             if (forwarding) {
                 await wait(() => messages.some(m => m.type === "main-reach" && m.reach.kind === "satellite"),
                     "the stand-in package makes the main available to the asking conversation");
@@ -3304,6 +3344,7 @@ world(async () => {
             clearTimeout(deadline); releaseReply();
             if (["unheard", "aggregate"].includes(only)) fs.rmSync(vocabularyStandin, { force: true });
             if (child.exitCode === null) { child.kill("SIGKILL"); await closed; }
+            if (keyringMode !== null) fs.unlinkSync(keyringMode);
             if (captureSilenceOwned) fs.unlinkSync(captureSilence);
             fs.rmSync(captureSpeech, { force: true });
             fs.rmSync(captureRoom, { force: true });
@@ -3776,7 +3817,7 @@ world(async () => {
         daemonReplacement: kit => daemonDelegation(kit, "replacement"), daemonInterrupt: kit => daemonDelegation(kit, "interrupt"),
         daemonHeard: kit => daemonDelegation(kit, "heard"), daemonPreview: kit => daemonDelegation(kit, "preview"),
         daemonForwardYes: kit => daemonDelegation(kit, "forward-yes"), daemonForwardNo: kit => daemonDelegation(kit, "forward-no"),
-        daemonWrongKey: kit => daemonDelegation(kit, "wrong-key"),
+        daemonWrongKey: kit => daemonDelegation(kit, "wrong-key"), daemonKeyringUnlock: kit => daemonDelegation(kit, "keyring-unlock"),
         daemonForwardedAnswer: kit => daemonDelegation(kit, "forwarded-answer"),
         daemonForwardedAnswerCut: kit => daemonDelegation(kit, "forwarded-answer", REALTIME, "cut"),
         daemonForwardedAnswerStopped: kit => daemonDelegation(kit, "forwarded-answer", REALTIME, "stop"),
