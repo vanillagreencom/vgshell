@@ -665,6 +665,16 @@ for n, line in enumerate(lines):
     match = re.search(r'xdg_popup[@#](\d+)\.grab\(', line)
     if match:
         grabbed.add(match[1])
+    # A popup of a bar joins the bars' focus grab in place of that request
+    # (D159). A closed popup is forgotten here, since its ids are used again.
+    match = re.search(r'hyprland_focus_grab_v1[@#]\d+\.add_surface\(wl_surface[@#](\d+)\)', line)
+    if match:
+        grabbed.update(popup for popup, surface in popups.items() if surface == match[1])
+    gone = re.search(r'xdg_popup[@#](\d+)\.destroy\(\)', line)
+    held = gone is not None and gone[1] in grabbed
+    if gone:
+        popups.pop(gone[1], None)
+        grabbed.discard(gone[1])
     if n < start_line:
         continue
     match = re.search(r'xdg_toplevel[@#](\d+)\.destroy\(\)', line)
@@ -672,8 +682,7 @@ for n, line in enumerate(lines):
         target_destroys.append(n)
     if any(word in line for word in ("xdg_popup", "wl_keyboard")):
         kept.append(f"{n + 1}: {line}")
-    match = re.search(r'xdg_popup[@#](\d+)\.destroy\(\)', line)
-    if match and match[1] in popups and match[1] in grabbed:
+    if held:
         destroyed.append(n)
         stamp = re.search(r'\[(\d\d):(\d\d):(\d\d)\.(\d{6})\]', line)
         if stamp:
