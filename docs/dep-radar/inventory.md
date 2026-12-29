@@ -43,6 +43,7 @@ Run this in the pin-move item the owner approves, for the release `v<V>` that th
 
 1. Download `freefall-v<V>-linux-x86_64.tar.gz` and the release's published SHA-256, and check that they agree. A mismatch stops the move and becomes a report item.
 2. Read what changed since the pinned commit in the lines the client prints, its options, its sign-in file, its calls to `hyprctl` and `grim`, and `freefall-wayland`'s release of held input. `backend/ScreenTask.js` reads and answers each of them.
+   Check every new or renamed input command against `INPUT` in `ScreenTask.js`. A missing name can let Jarvis repeat a task after the client has already acted.
 3. Update `screenTask` in `artifacts.json`: the version, the commit, the URL, the archive's bytes and SHA-256, and the SHA-256 of each of the three programs. Update the version and commit in the header of `ScreenTask.js`.
 4. Run the verify command and the live task: it finishes with Skydive's own `DONE:` line, and Stop leaves no process and no held key.
 
