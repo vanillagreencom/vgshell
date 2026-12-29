@@ -66,7 +66,8 @@ def screen(label, name): return {"label": label, "kind": "screen", "name": name}
 def fault(label, step):
     assert "](page:" in step, step
     return {"label": label, "kind": "fault", "text": step}
-def state(label, name): return {"label": label, "kind": "state", "name": name}
+# Only a pass with motion off takes it, as only then does the product draw it.
+def state(label, name): return {"label": label, "kind": "state", "name": name, "still": True}
 app = "Microsoft Visual Studio Code - Insiders Edition"
 german = "Datenschutzgrundverordnungskonformitätsprüfung"
 two = "The design review moved to ten in the large room, and Priya asked you to bring the printed mock-ups."
@@ -74,7 +75,7 @@ three = two + " Lunch with Sam is still at noon at the Italian place, and he wan
 settings = "[Settings > Jarvis](page:vgs.jarvis/Settings)"
 pages = [
     ("first", [
-        state("one word: state name", "Working"),
+        state("motion off: state name", "Working"),
         release("one line: question", "Send clipboard text to OpenAI?"),
         delete("short: file question", "/home/sam/notes.txt"),
         screen_question("short: screen task", "Reply to Dana and send it", "Reply to Dana's mail about the invoice and send it."),
@@ -84,7 +85,7 @@ pages = [
         fault("one step: fault", "Check " + settings + "."),
     ]),
     ("normal", [
-        state("normal: state name", "Listening"),
+        state("motion off: state name, Listening", "Listening"),
         delete("normal: question", "/home/sam/Documents/old-notes.txt"),
         screen_question("normal: screen task", "Fill in the expense form", "Fill in this week's expense form in the open browser tab with the taxi receipt from Monday."),
         answer("normal: answer", "You have three things today. The design review is at ten, lunch with Sam is at noon, and the dentist is at half past four."),
@@ -178,6 +179,13 @@ PanelWindow {
     property string page: ""
     property var cases: []
     readonly property var look: Theme.appearance(Appearance.TOKENS, Appearance.LIGHT, { surface: "jarvis", clear: Appearance.CLEAR })
+    // The overlay's text widths for this window, as Bubble.qml's `overlay`
+    // derives them from its layer: the card's column (promptWidth) and a
+    // screen task's line (lineWidth), the layer's width inside its margin
+    // and the card's padding, never narrower than the column.
+    readonly property real overlayWidth: Math.min(look.layout.width, Math.max(0, width - 2 * look.layout.margin))
+    readonly property real promptWidth: Math.min(look.layout.prompt, Math.max(0, overlayWidth - 2 * look.plate.card.paddingX))
+    readonly property real lineWidth: Math.max(promptWidth, width - 2 * look.layout.margin - 2 * look.plate.card.paddingX)
     readonly property var keys: View.spelledKeys(service === null ? null : service.effectiveKeys, ShortcutLabels.shortcutText)
     // Whether the page's boxes reach past the layer, so a size that cannot
     // hold a page fails rather than pictures a part of it.
@@ -257,6 +265,8 @@ PanelWindow {
                     look: sheet.look
                     content: sheet.contentOf(cell.modelData)
                     hold: sheet.holdOf(cell.modelData)
+                    maxWidth: sheet.promptWidth
+                    lineMaxWidth: sheet.lineWidth
                     room: sheet.height / 2
                     cancelKey: sheet.keys.deny || sheet.keys.stop || ""
                     confirmKey: sheet.keys.confirm || ""
@@ -312,11 +322,17 @@ print("none" if not rows else "settled" if all(r["settled"] for r in rows) else 
 
   # One pass's sheet pages.
   jcopy_sheet() { # SUFFIX
-    local page reply
+    local page reply still=moving
+    # Both alternative passes run with motion off, so only they take the
+    # motion-off cases.
+    [[ -z $1 ]] || still=still
     reply="$(ipc smoke popupLoad "$sheet" "$sheet_file" service vgs.jarvis '{"service":"@instance"}')" || reply=unreadable
     [[ $reply == ok ]] || { fail "the copy sheet does not build: $reply"; return 1; }
     for page in $pages; do
-      reply="$(python3 -c 'import json,sys; print(json.dumps(next(p for p in json.load(open(sys.argv[1])) if p["page"] == sys.argv[2]), ensure_ascii=False))' "$cases" "$page")" ||
+      reply="$(python3 -c 'import json,sys
+page = next(p for p in json.load(open(sys.argv[1])) if p["page"] == sys.argv[2])
+page["cases"] = [c for c in page["cases"] if sys.argv[3] == "still" or not c.get("still")]
+print(json.dumps(page, ensure_ascii=False))' "$cases" "$page" "$still")" ||
         { fail "the $page cases are unreadable"; continue; }
       expect "the sheet shows the $page cases" ok ipc smoke popupCallWith "$sheet" show "$reply"
       expect_poll "the sheet draws the $page page" "\"$page\"" ipc smoke popupRead "$sheet" page
