@@ -4,6 +4,7 @@ import qs.Core
 import qs.Commons
 import qs.Ui
 import "../Core/Dispatch.js" as Dispatch
+import "../Core/Lifetime.js" as Lifetime
 
 // Keep the shell app-id and plugin title available to window rules.
 // Hyprland owns the frame and placement; the host draws no decoration.
@@ -43,10 +44,13 @@ FloatingWindow {
     implicitHeight: contentHeight
     // callLater coalesces positioner changes and a configure's width and
     // height signals. A size echo only releases an already pending fit.
-    onContentHeightChanged: Qt.callLater(fitContent)
-    onMappedStateChanged: Qt.callLater(fitContent)
-    onWidthChanged: Qt.callLater(fitApplied)
-    onHeightChanged: Qt.callLater(fitApplied)
+    readonly property var fitLifetime: Lifetime.create()
+    readonly property var deferredFitContent: guardedFit(fitContent)
+    readonly property var deferredFitApplied: guardedFit(fitApplied)
+    onContentHeightChanged: Qt.callLater(deferredFitContent)
+    onMappedStateChanged: Qt.callLater(deferredFitContent)
+    onWidthChanged: Qt.callLater(deferredFitApplied)
+    onHeightChanged: Qt.callLater(deferredFitApplied)
     // The glass fill while window glass is on (ThemeLogic `hyprland.glass`),
     // so the window takes glass exactly when other windows do, in the
     // theme's hue under the theme's own text (Glass.js `themed`). The surface
@@ -63,16 +67,26 @@ FloatingWindow {
     onBackingWindowVisibleChanged: {
         if (backingWindowVisible) {
             focusInitial();
-            Qt.callLater(fitContent);
+            Qt.callLater(deferredFitContent);
         } else Compositor.forgetWindow(win);
     }
-    Component.onDestruction: Compositor.forgetWindow(win)
+    Component.onDestruction: {
+        fitLifetime.drain();
+        Compositor.forgetWindow(win);
+    }
 
     Connections {
         target: OverlayState
         function onGrabsChanged() {
-            if (OverlayState.grabs === 0) Qt.callLater(win.fitContent);
+            if (OverlayState.grabs === 0) Qt.callLater(win.deferredFitContent);
         }
+    }
+
+    // Keep one callback per fit step. SummonHost can unload the window
+    // before the next turn, so check its lifetime before reading any state.
+    function guardedFit(update) {
+        const lifetime = fitLifetime;
+        return () => { if (lifetime.active) update(); };
     }
 
     function fitContent() {
