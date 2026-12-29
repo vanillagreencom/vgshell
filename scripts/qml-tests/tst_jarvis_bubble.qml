@@ -345,11 +345,11 @@ Item {
             service.orbPlace = data.place;
             const footer = 120;
             service.consoleFooter = footer;
-            // A console over three quarters of the layer, tall enough to
-            // hold its message box and the question above it.
-            const frame = data.place === "top"
-                ? { output: "SMOKE-1", x: 0, y: 0, width: root.width, height: root.height * 3 / 4 }
-                : { output: "SMOKE-1", x: 0, y: root.height / 4, width: root.width, height: root.height * 3 / 4 };
+            // A console over the whole layer, as a lone tiled console stands:
+            // on a 600 px layer a shorter one leaves the question less room
+            // above its 120 px message box and the orb's strip than the card
+            // takes, since the bottom place's edge gap (41) lifts both.
+            const frame = { output: "SMOKE-1", x: 0, y: 0, width: root.width, height: root.height };
             service.consoleBox = frame;
             service.sessionState = held("Delete old-notes.txt?\n/home/sam/Documents/old-notes.txt");
             tryVerify(() => findChild(bubble, "textCard").visible, 2000, "the question shows over the console");
@@ -632,10 +632,20 @@ Item {
             service.screenTask = null;
             service.values = { transcript: { role: "assistant", gen: 0, text: "You have three things today. The design review is at ten." } };
             service.sessionState = conversation({ turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 }, voiceMute: { kind: "on" } });
+            // The Skydive line's box (two paddings and its one line in the
+            // value role) holds until the answer's shape settles; the answer's
+            // box never stands below two paddings and one body line, and no
+            // frame drops the box below both what it stood at and that floor.
             let frames = 0;
+            let last = box.height;
             do {
                 verify(renderedFrame(bubble));
-                if (box.visible && box.open) verify(box.height >= floor - 0.5, "frame " + frames + ": the open box keeps a line: " + box.height + " of " + floor);
+                if (box.visible && box.open) {
+                    if (bubble.card.body.kind === "answer")
+                        verify(box.height >= floor - 0.5, "frame " + frames + ": the open answer box keeps a line: " + box.height + " of " + floor);
+                    verify(box.height >= Math.min(last, floor) - 0.5, "frame " + frames + ": the box never dips: " + box.height + " after " + last);
+                    last = box.height;
+                }
                 frames++;
             } while (!(bubble.card.body.kind === "answer" && words.count > 0 && words.settled) && frames < 300);
             verify(frames < 300, "the answer is revealed");
