@@ -64,19 +64,70 @@ check "the symlink stays a link to the same file" test "$(readlink -- "$cfg/hypr
 check "the linked file takes the line first" wired_first "$tmp/dotfiles/hyprland.lua" "$tmp/linked-own"
 check "the linked file keeps its mode" test "$(stat -c %a -- "$tmp/dotfiles/hyprland.lua")" == 600
 
-# Clear's wiring check follows a literal include but never executes it.
-# A companion source can veto even though the canonical loader is wired.
-cfg="$tmp/cfg-glass"; mkdir -p -- "$cfg/hypr" "$(dirname -- "$layer")"
+# Clear checks the linked tree without running its Lua. The generated layer
+# is read back separately.
+cfg="$tmp/cfg-glass"; tree="$tmp/glass-tree"
+mkdir -p -- "$cfg" "$tree/config" "$tree/hosts" "$(dirname -- "$layer")"
+ln -s -- "$tree" "$cfg/hypr"
 printf 'generated glass\n' >"$layer"
-printf '%s\n%s\n' "$line" "dofile(\"$cfg/hypr/glass.lua\")" >"$cfg/hypr/hyprland.lua"
-printf '%s\n' 'hg.layer("waybar")' >"$cfg/hypr/glass.lua"
-inst "layer glass reads the exact wired bytes with no proved running instance" "$cfg" "$rt_empty" 0 '{"wiring":"wired","sourcesClear":true,"activeConfig":false,"text":"generated glass\n"}' "" hypr state --layer-glass
-printf '%s\n' 'hg.layer("waybar", { exclude = true })' >"$cfg/hypr/glass.lua"
-inst "layer glass refuses an exclusion in a sourced file" "$cfg" "$rt_empty" 0 '{"wiring":"wired","sourcesClear":false,"activeConfig":false,"text":null}' "" hypr state --layer-glass
-printf '%s\n%s\n' "$line" 'dofile(runtime_glass_path)' >"$cfg/hypr/hyprland.lua"
-inst "layer glass cannot confirm an indirect source" "$cfg" "$rt_empty" 0 '{"wiring":"wired","sourcesClear":false,"activeConfig":false,"text":null}' "" hypr state --layer-glass
-printf '%s\n%s\n' "$line" "dofile(\"$cfg/hypr/absent.lua\")" >"$cfg/hypr/hyprland.lua"
-inst "layer glass cannot confirm an unreadable source" "$cfg" "$rt_empty" 0 '{"wiring":"wired","sourcesClear":false,"activeConfig":false,"text":null}' "" hypr state --layer-glass
+clear='{"wiring":"wired","sourcesClear":true,"activeConfig":false,"text":"generated glass\n"}'
+blocked='{"wiring":"wired","sourcesClear":false,"activeConfig":false,"text":null}'
+glass_sources() {
+  inst "$1" "$cfg" "$rt_empty" 0 "$2" "" hypr state --layer-glass
+}
+printf '%s\n' "$line" >"$tree/hyprland.lua"
+glass_sources "layer glass reads the exact wired bytes with no proved running instance" "$clear"
+printf 'local exclude = true\n' >"$layer"
+glass_sources "the generated layer is outside the source veto" '{"wiring":"wired","sourcesClear":true,"activeConfig":false,"text":"local exclude = true\n"}'
+printf 'generated glass\n' >"$layer"
+for name in {1..14}; do
+  printf "require('config.module%s')\n" "$name" >>"$tree/hyprland.lua"
+  printf 'return {}\n' >"$tree/config/module$name.lua"
+done
+cat >>"$tree/hyprland.lua" <<'EOF'
+pcall(require, 'hosts.' .. tostring(host))
+pcall(dofile, generated)
+local chunk = loadfile(path)
+loadfile(scrollStateFile)
+-- package.path and loadfile are examples
+EOF
+printf '%s\n' 'hg.layer("waybar")' >"$tree/hosts/desktop.lua"
+glass_sources "layer glass checks the folder with modules and dynamic loads" "$clear"
+printf '%s\n' '-- hg.layer("waybar", { exclude = true })' 'local a = 1 -- exclude' >"$tree/config/module1.lua"
+glass_sources "commented exclusions leave the source check clear" "$clear"
+printf '%s\n' "$line" >"$tree/hyprland.lua"
+glass_sources "comments in an unloaded module leave the source check clear" "$clear"
+printf '%s\n' 'hg.layer("waybar", { exclude = true })' >"$tree/hosts/desktop.lua"
+glass_sources "an exclusion in a host file blocks Clear" "$blocked"
+printf '%s\n' 'hg.layer("waybar")' >"$tree/hosts/desktop.lua"
+printf '%s\n' 'hg.layer("waybar", { exclude = true })' >"$tree/config/module2.lua"
+glass_sources "an exclusion in a config module blocks Clear" "$blocked"
+printf 'return {}\n' >"$tree/config/module2.lua"
+printf '%s\n' 'hg.layer("waybar", { exclude = true })' >"$tree/unused.lua"
+glass_sources "an unloaded Lua file can block Clear" "$blocked"
+mv -- "$tree/unused.lua" "$tree/unused.txt"
+printf '%s\n' "pcall(dofile, '$tmp/includes.lua')" >>"$tree/hyprland.lua"
+printf '%s\n' "dofile(\"$tmp/glass.lua\")" "dofile(\"$tree/hyprland.lua\")" >"$tmp/includes.lua"
+printf 'return {}\n' >"$tmp/glass.lua"
+glass_sources "a literal outside include is readable" "$clear"
+printf '%s\n' 'hg.layer("waybar", { exclude = true })' >"$tmp/glass.lua"
+glass_sources "an exclusion outside the folder blocks Clear" "$blocked"
+mv -- "$tmp/glass.lua" "$tmp/old-glass.lua"
+glass_sources "a missing literal include blocks Clear" "$blocked"
+printf 'return {}\n' >"$tmp/glass.lua"
+ln -s -- "$tmp/absent" "$tree/config/unreadable.lua"
+glass_sources "an unreadable module blocks Clear" "$blocked"
+mv -- "$tree/config/unreadable.lua" "$tmp/unreadable.lua"
+truncate -s 1048576 -- "$tree/config/large.lua"
+glass_sources "more than one MiB of Lua blocks Clear" "$blocked"
+mv -- "$tree/config/large.lua" "$tmp/large.lua"
+for name in {1..46}; do : >"$tree/config/extra$name.lua"; done
+glass_sources "64 Lua sources fit the count limit" "$clear"
+: >"$tree/config/extra47.lua"
+glass_sources "more than 64 Lua files blocks Clear" "$blocked"
+mv -- "$tree/config/extra47.lua" "$tmp/extra.lua"
+for name in {1..1024}; do : >"$tree/extra$name.txt"; done
+glass_sources "too many directory entries block Clear" "$blocked"
 
 # Trigger the same /proc and instance-lock reads as a plain login without
 # starting Hyprland. The echo handshake waits for exec to finish. Closing

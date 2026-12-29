@@ -100,24 +100,56 @@ function bindEdit(layer) {
         process.stdout.write("ok hypr=bind-restored path=" + target + " line=" + placed + "\n");
 }
 
-// Do not run Lua to learn what it sources. Follow literal absolute dofile
-// paths; relative, dynamic or module lookups have no verifiable inventory
-// here. Treat any use of an exclusion key as a veto, even if conditional
-// or supplied through an alias of hg.layer.
-function clearSources(file, text, loader, seen) {
-    if (seen.has(file)) return true;
-    if (seen.size >= 64) return false;
-    seen.add(file);
-    for (const raw of text.split(/\r?\n/)) {
-        const line = raw.trim();
-        if (line === loader) continue;
-        if (/\bexclude\b/.test(line)) return false;
-        if (line.startsWith("--")) continue;
-        const source = /^(?:pcall\(\s*dofile\s*,\s*|dofile\s*\(\s*)(["'])(\/[^"'\\]+)\1\s*\)\s*;?\s*$/.exec(line);
-        if (source !== null) {
-            const target = fs.realpathSync(source[2]);
-            if (!fs.statSync(target).isFile() || !clearSources(target, fs.readFileSync(target, "latin1"), "", seen)) return false;
-        } else if (/\b(?:dofile|loadfile|require|package)\b|(?:^|[^.\w])load\b/.test(line)) return false;
+// Hyprglass reports health across layers. Scan even unused Lua files because
+// a dynamic module name can select any of them. Keep the existing 64-source
+// limit and bound both the directory walk and the total source bytes.
+function clearSources(file, source, text, layer) {
+    const root = fs.realpathSync(path.dirname(file));
+    const directories = new Set([root]);
+    const files = new Set([source]);
+    const generated = fs.realpathSync(layer);
+    let entries = 0;
+    let remaining = 1024 * 1024;
+    for (const dir of directories) {
+        const stream = fs.opendirSync(dir);
+        try {
+            for (let entry; (entry = stream.readSync()) !== null;) {
+                if (++entries > 1024) return false;
+                const child = path.join(dir, entry.name);
+                const kind = entry.isSymbolicLink() ? fs.statSync(child) : entry;
+                if (kind.isDirectory()) {
+                    const target = fs.realpathSync(child);
+                    if (target !== root && !target.startsWith(root + path.sep)) return false;
+                    directories.add(target);
+                } else if (entry.name.endsWith(".lua")) {
+                    if (!kind.isFile()) return false;
+                    const target = fs.realpathSync(child);
+                    if (target !== generated) files.add(target);
+                }
+            }
+        } finally {
+            stream.closeSync();
+        }
+    }
+    for (const target of files) {
+        if (files.size > 64) return false;
+        const stat = fs.statSync(target);
+        if (!stat.isFile() || stat.size > remaining) return false;
+        const bytes = target === source ? text : fs.readFileSync(target, "latin1");
+        if (bytes.length !== stat.size) return false;
+        remaining -= bytes.length;
+        for (const rawLine of bytes.split(/[\r\n]/)) {
+            const line = rawLine.split("--", 1)[0].trim();
+            if (/\bexclude\b/.test(line)) return false;
+            const include = /^(?:pcall\(\s*dofile\s*,\s*|dofile\s*\(\s*)(["'])(\/[^"'\\]+)\1\s*\)\s*;?\s*$/.exec(line);
+            if (include !== null) {
+                const raw = Buffer.from(include[2], "latin1");
+                const name = raw.toString("utf8");
+                if (!Buffer.from(name, "utf8").equals(raw)) return false;
+                const included = fs.realpathSync(name);
+                if (included !== generated) files.add(included);
+            }
+        }
     }
     return true;
 }
@@ -179,12 +211,12 @@ function activeDefaultConfig(file, source) {
     }
 }
 
-function layerGlassState(wiring, file, source, text, loader, layer) {
+function layerGlassState(wiring, file, source, text, layer) {
     const result = { wiring, sourcesClear: false, activeConfig: false, text: null };
     if (wiring !== "wired") return result;
     try {
         result.activeConfig = activeDefaultConfig(file, source);
-        result.sourcesClear = clearSources(source, text, loader, new Set());
+        result.sourcesClear = clearSources(file, source, text, layer);
         if (!result.sourcesClear || !fs.lstatSync(layer).isFile()) return result;
         const bytes = fs.readFileSync(layer);
         const decoded = bytes.toString("utf8");
@@ -222,7 +254,7 @@ main(() => {
             refuse("hypr=unreadable path=" + file + " error=" + e.code, "unreadable");
         }
         const wiring = render.wiredText(text, line, undefined) === null ? "wired" : "unwired";
-        process.stdout.write(glassState ? JSON.stringify(layerGlassState(wiring, file, source, text, line, layer)) + "\n"
+        process.stdout.write(glassState ? JSON.stringify(layerGlassState(wiring, file, source, text, layer)) + "\n"
             : "ok hypr=" + wiring + " path=" + file + "\n");
         return;
     }
