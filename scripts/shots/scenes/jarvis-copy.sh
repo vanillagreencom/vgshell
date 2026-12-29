@@ -7,8 +7,9 @@ scene_jarvis-copy_ships() {
 }
 
 # The copy test: every kind of Jarvis box with the owner's text cases, several
-# boxes a picture, then the smallest and the largest real box beside the orb
-# and its buttons, then the Jarvis settings page's Appearance group.
+# boxes a picture, then the largest real boxes beside the orb and its
+# buttons, then the Jarvis settings page's Skydive and Orb place rows. The
+# state's name on hover and the question's last seconds are jarvis-pill's.
 #
 # The sheet is a disposable layer the smoke probe builds (popupLoad) as a
 # child of the Jarvis service, from a QML file written beside the plugin's
@@ -29,7 +30,7 @@ scene_jarvis-copy() { # MODE
   local long_path="/home/sam/Documents/Projects/2026/Quarterly-Reports/Final-Drafts/Reviewed-by-Finance/Expense-Reconciliation-Q4-Version-17-final.xlsx"
   local long_answer="You have three things today, and the afternoon is the busy part. The design review is at ten in the large room on the third floor, and Priya asked you to bring the printed mock-ups. Lunch with Sam is at noon at the Italian place on Market Street; he wants to talk about the hiring plan for next quarter. The dentist is at half past four, so you should leave the office by four. After that the evening is free, except for the reminder to call your mother about the trip in March."
   # The second theme of each mode, drawn with the larger text size.
-  local alt_theme=gruvbox screen_task=false
+  local alt_theme=gruvbox screen_task=false question="What is on my calendar today?"
   [[ $1 != light ]] || alt_theme=catppuccin-latte
   # PluginStatus refuses an undeclared key.
   tree_has shell/plugins/vgs.jarvis/manifest.json '"screenTask"' && screen_task=true
@@ -284,37 +285,6 @@ PanelWindow {
 }
 QMLSHEET
 
-  jcopy_state() { # phase|approvalDrawn|REGION
-    ipc smoke jarvisProcess | py_reply 'import json,sys
-d=json.load(sys.stdin)["status"].get("detail")
-if d is None: print("pending")
-elif sys.argv[1]=="phase": print(d["phase"])
-elif sys.argv[1]=="approvalDrawn":
-    a=d["state"]["approval"]
-    print("drawn" if a["kind"]=="held" and a["shownAt"] is not None else "pending")
-else: print(d["state"][sys.argv[1]]["kind"])' "$1"
-  }
-  jcopy_words() {
-    ipc smoke layerItems vgs.jarvis Words settled,visible | py_reply 'import json,sys
-rows=[r[2] for r in json.load(sys.stdin) if r[2]["visible"]]
-print("none" if not rows else "settled" if all(r["settled"] for r in rows) else "progressing")'
-  }
-  jcopy_voice() { # on|off: Jarvis's voice mute
-    if [[ $(jcopy_state voiceMute) != "$1" ]]; then
-      expect "Jarvis's voice mute turns $1" ok ipc vgs.jarvis invoke voice-mute ''
-    fi
-    expect_poll "Jarvis's voice mute reads $1" "$1" jcopy_state voiceMute
-  }
-  jcopy_say() {
-    expect "the typed turn starts" ok ipc vgs.jarvis invoke say "What is on my calendar today?"
-    expect_poll "the typed turn thinks" thinking jcopy_state phase
-  }
-  jcopy_stop() {
-    expect "Jarvis stops the posed turn" ok ipc vgs.jarvis invoke stop ''
-    expect_poll "Jarvis's posed turn ends" none jcopy_state turn
-    expect_poll "Jarvis's posed playback ends" idle jcopy_state playback
-    expect_poll "Jarvis's posed request ends" none jcopy_state approval
-  }
   # The box's lines fade in over the look's lines.fade (150 ms), and the
   # overlay settles a new state for about a third of a second before it
   # draws it; a picture waits past both.
@@ -344,131 +314,37 @@ print(json.dumps(page, ensure_ascii=False))' "$cases" "$page" "$still")" ||
     expect "the copy sheet closes" ok ipc smoke popupDrop "$sheet"
   }
 
-  # The held request's seconds left as the card counts them, `none` with
-  # none counted.
-  jcopy_hold_left() {
-    ipc smoke layerItems vgs.jarvis Bubble holdLeft | py_reply 'import json,sys
-rows=[r[2]["holdLeft"] for r in json.load(sys.stdin) if r[2]["holdLeft"] > 0]
-print(rows[0] if len(rows)==1 else "none" if not rows else "cards=%d" % len(rows))'
-  }
-  # `held` while a request holds and the card counts 1 to 10 seconds
-  # left, else what holds instead.
-  jcopy_hold_state() {
-    local approval left
-    approval="$(jcopy_state approval)" || return 1
-    left="$(jcopy_hold_left)" || return 1
-    if [[ $approval == held && $left =~ ^[0-9]+$ && $left -ge 1 && $left -le 10 ]]; then printf 'held\n'
-    else printf 'approval=%s left=%s\n' "$approval" "$left"; fi
-  }
-  # NAME, the held question in its last seconds, taken while it still
-  # holds. The card counts Session.APPROVAL_TIMEOUT_MS (60 s) from the
-  # request's arrival on its own clock (Bubble.countHold) and Session's
-  # deadline is the same fixed interval: no daemon message moves either,
-  # and a new request restarts both. A changing frame never settles, so the
-  # take runs with a 1 s settle (shot.sh keeps the last new capture once
-  # SHOT_SETTLE_S passes) from 7 seconds left, and the request is read
-  # again after it, still held with 1 to 10 seconds left.
-  jcopy_timeout_take() { # NAME
-    local left
-    left="$(jcopy_hold_left)" || left=unreadable
-    if [[ $left =~ ^[0-9]+$ ]] && ((left > 8)); then sleep "$((left - 8))"; fi
-    expect_poll "the held question has 7 seconds left" 7 jcopy_hold_left
-    SHOT_SETTLE_S=1 take "$1"
-    expect "the question still holds in its last seconds after its picture" held jcopy_hold_state
-  }
-  # The orb's centre, `X Y`, or `none`.
-  jcopy_orb_point() {
-    local box
-    box="$(control_box vgs:layer vgs.jarvis ParticleOrb active true)" || return 1
-    centre_of "$box"
-  }
-  jcopy_hold() {
-    : >"$gates/approve-action"
-    expect_poll "the scripted request is held" held jcopy_state approval
-    expect_poll "the held-request frame is acknowledged" drawn jcopy_state approvalDrawn
-  }
-  # The real boxes beside the orb and its buttons: the smallest, the state
-  # name the pointer on the orb shows with Stop and More; the largest held
+  # The real boxes beside the orb and its buttons: the largest held
   # question, the scripted request's long path; the screen task's line
   # beside the small orb, while a task runs; and the longest muted answer.
+  # The state's name on hover and the question's last seconds are
+  # jarvis-pill's.
   jcopy_gaps() { # SUFFIX
-    local point x y hold
-    jcopy_say
-    point="$(jcopy_orb_point)" || point=none
-    if [[ $point == none ]]; then
-      fail "the orb has no place for the smallest box"
-    else
-      read -r x y <<<"$point"
-      if ! { hover "$((x - 1))" "$y" && hover "$x" "$y"; }; then fail "the pointer does not reach the orb"; fi
-      jcopy_settle
-      take_posed "jarvis-copy-$mode-gaps-smallest$1"
-      park_pointer
-    fi
-    jcopy_stop
-    jcopy_say
-    jcopy_hold
+    jarvis_capture_say "$question"
+    jarvis_capture_hold
     jcopy_settle
     take "jarvis-copy-$mode-gaps-largest$1"
-    # The same question in its last seconds, its count and accent line drawn.
-    if tree_has shell/plugins/vgs.jarvis/Bubble.qml "property int holdLeft"; then
-      jcopy_timeout_take "jarvis-copy-$mode-gaps-timeout$1"
-    fi
-    jcopy_stop
+    jarvis_capture_stop
     if [[ $screen_task == true ]]; then
-      jcopy_say
+      jarvis_capture_say "$question"
       : >"$gates/hold-tool"
-      jcopy_hold
-      hold="$(ipc smoke jarvisProcess | py_reply 'import json,sys
-a=json.load(sys.stdin)["status"]["detail"]["state"]["approval"]
-print(json.dumps({"args": [{"gen": a["gen"], "id": a["id"], "digest": a["digest"]}, "button"]}))')" || hold=""
-      # Session refuses an answer within APPROVAL_DRAW_MS (700 ms) of the
-      # presented frame that drew the request; this is the call the card's
-      # answer button makes.
-      sleep 1
-      expect "the card's answer allows the held request" "" ipc smoke invokeInstanceArgs service vgs.jarvis confirmApproval "$hold"
-      expect_poll "the allowed task runs" acting jcopy_state phase
+      jarvis_capture_hold
+      jarvis_capture_confirm
       expect "the Jarvis status provider is held for Skydive's task" held ipc smoke holdStatus service vgs.jarvis
       expect "Skydive's task publishes" ok ipc smoke heldStatusSet screenTask '{"name":"Reconcile every expense report since January","phase":"working","sharedWith":"OpenAI"}'
       jcopy_settle
       take "jarvis-copy-$mode-gaps-screen$1"
       expect "Skydive's task clears" ok ipc smoke heldStatusSet screenTask null
-      rm -f -- "${gates:?}/hold-tool"
-      : >"$gates/tool"
-      expect_poll "the task ends" none jcopy_state action
-      jcopy_stop
+      jarvis_capture_release
+      jarvis_capture_stop
     fi
-    jcopy_voice on
-    jcopy_say
-    : >"$gates/brain"
-    expect_poll "the scripted reply speaks" speaking jcopy_state phase
-    expect_poll "the muted reply's words are drawn" settled jcopy_words
+    jarvis_capture_voice on
+    jarvis_capture_say "$question"
+    jarvis_capture_answer
+    expect_poll "the muted reply's words are drawn" settled jarvis_capture_words
     take "jarvis-copy-$mode-gaps-answer$1"
-    jcopy_stop
-    jcopy_voice off
-  }
-
-  # The question with 5 seconds left in the one combination no pass holds:
-  # today's theme and rounded corners with glass off. One setting, one
-  # picture, then the configuration as it was.
-  jcopy_timeout_glass_off() {
-    local before
-    before="$(ipc smoke themeValue appearanceState.values.glassEnabled)" || { fail "the glass choice is unreadable"; return 1; }
-    cp -- "$home/.config/vgshell/shell.json" "$saved/config-glass"
-    user_config_write python3 - "$home/.config/vgshell/shell.json" <<'PYGLASSOFF' || { fail "glass off is not written"; return 1; }
-import json, sys
-value = json.load(open(sys.argv[1]))
-value.setdefault("appearance", {})["glassEnabled"] = False
-print(json.dumps(value))
-PYGLASSOFF
-    expect "glass off reloads" ok ipc shell reloadConfig
-    expect_poll "glass is off" false ipc smoke themeValue appearanceState.values.glassEnabled
-    jcopy_say
-    jcopy_hold
-    jcopy_timeout_take "jarvis-copy-$mode-gaps-timeout-glass-off"
-    jcopy_stop
-    user_config_restore "$saved/config-glass"
-    expect "the glass choice reloads" ok ipc shell reloadConfig
-    expect_poll "the glass choice returns" "$before" ipc smoke themeValue appearanceState.values.glassEnabled
+    jarvis_capture_stop
+    jarvis_capture_voice off
   }
 
   # The Jarvis page's Settings tab with its Safety group's Skydive row and
@@ -585,9 +461,6 @@ PYPATH
     esac
     if ! jcopy_sheet "$suffix"; then fail "the copy sheet$suffix was not captured whole"; fi
     if ! jcopy_gaps "$suffix"; then fail "the real boxes$suffix were not captured whole"; fi
-    if [[ -z $suffix ]] && tree_has shell/plugins/vgs.jarvis/Bubble.qml "property int holdLeft"; then
-      if ! jcopy_timeout_glass_off; then fail "the rounded question with glass off was not captured whole"; fi
-    fi
     if [[ $suffix != -alt-glass ]]; then
       if ! jcopy_settings "$suffix"; then fail "the settings page$suffix was not captured"; fi
     fi
@@ -596,9 +469,8 @@ PYPATH
   expect "Jarvis disables after copy images" ok ipc shell setPluginEnabled vgs.jarvis false
   expect_poll "the copy daemon is gone" absent ipc smoke jarvisProcess
   jarvis_asks_restore
-  cp -- "$saved/daemon" "$plugin/backend/jarvisd.js"
-  cp -- "$saved/engine" "$plugin/backend/ChainedEngine.js"
-  rm -f -- "$plugin/backend/scripted-fixture.js" "$sheet_file" "$home/.local/state/vgshell/jarvis/voice-mute.json"
+  jarvis_scripted_restore "$saved/daemon" "$saved/engine"
+  rm -f -- "${sheet_file:?}"
   user_config_restore "$saved/config"
   expect "the copy capture restores its configuration" ok ipc shell reloadConfig
   cp -- "$saved/theme" "$theme_file.tmp"

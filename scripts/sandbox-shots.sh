@@ -1667,6 +1667,107 @@ jarvis_scripted_restore() {
   rm -f -- "${backend:?}/scripted-fixture.js" "$home/.local/state/vgshell/jarvis/voice-mute.json"
 }
 
+# One talk with the scripted daemon (scripts/fixtures/jarvis/scripted.js),
+# for the scenes that pose Jarvis's states: jarvis-states, jarvis-copy and
+# jarvis-pill. A helper that opens a gate writes it in the calling scene's
+# `gates` folder, the one it handed scripted.js.
+jarvis_capture_state() { # phase|gateReason|approvalDrawn|REGION
+  ipc smoke jarvisProcess | py_reply 'import json,sys
+d=json.load(sys.stdin)["status"].get("detail")
+if d is None: print("pending")
+elif sys.argv[1]=="phase": print(d["phase"])
+elif sys.argv[1]=="gateReason": print(d["state"]["gate"].get("reason", "none"))
+elif sys.argv[1]=="approvalDrawn":
+  a=d["state"]["approval"]
+  print("drawn" if a["kind"]=="held" and a["shownAt"] is not None else "pending")
+else: print(d["state"][sys.argv[1]]["kind"])' "$1"
+}
+jarvis_capture_look() {
+  ipc smoke layerItems vgs.jarvis ParticleOrb active,phase | py_reply 'import json,sys
+rows=[r[2] for r in json.load(sys.stdin) if r[2]["active"]]
+print(rows[0]["phase"] if len(rows)==1 else "absent")'
+}
+# `settled` once a drawn Words view has revealed all the reply's words.
+jarvis_capture_words() {
+  ipc smoke layerItems vgs.jarvis Words settled,visible | py_reply 'import json,sys
+rows=[r[2] for r in json.load(sys.stdin) if r[2]["visible"]]
+print("none" if not rows else "settled" if all(r["settled"] for r in rows) else "progressing")'
+}
+jarvis_capture_intent() { # INTENT
+  expect "Jarvis receives $1 for its image" "" ipc smoke invokeInstance service vgs.jarvis intent "$1"
+}
+jarvis_capture_stop() {
+  expect "Jarvis stops the posed turn" ok ipc vgs.jarvis invoke stop ''
+  expect_poll "Jarvis's posed capture closes" closed jarvis_capture_state capture
+  expect_poll "Jarvis's posed turn ends" none jarvis_capture_state turn
+  expect_poll "Jarvis's posed playback ends" idle jarvis_capture_state playback
+  expect_poll "Jarvis's posed request ends" none jarvis_capture_state approval
+}
+jarvis_capture_voice() { # on|off: Jarvis's voice mute
+  if [[ $(jarvis_capture_state voiceMute) != "$1" ]]; then
+    expect "Jarvis's voice mute turns $1" ok ipc vgs.jarvis invoke voice-mute ''
+  fi
+  expect_poll "Jarvis's voice mute reads $1" "$1" jarvis_capture_state voiceMute
+}
+jarvis_capture_listen() {
+  jarvis_capture_intent talk-down
+  expect_poll "the scripted capture opens after presentation" open jarvis_capture_state capture
+  expect_poll "the listening orb draws" listening jarvis_capture_look
+}
+# The scripted ear's final words end the capture and start the turn.
+jarvis_capture_commit() {
+  : >"$gates/final"
+  expect_poll "the heard turn thinks" thinking jarvis_capture_state phase
+}
+jarvis_capture_say() { # TEXT
+  expect "the real typed-turn entry starts thinking" ok ipc vgs.jarvis invoke say "$1"
+  expect_poll "the typed turn thinks" thinking jarvis_capture_state phase
+}
+# The turn's held request, drawn on a presented frame.
+jarvis_capture_hold() {
+  : >"$gates/approve-action"
+  expect_poll "the scripted request is held" held jarvis_capture_state approval
+  expect_poll "the real held-request view draws" confirming jarvis_capture_look
+  expect_poll "the held-request frame is acknowledged" drawn jarvis_capture_state approvalDrawn
+}
+# The card's Allow, through the call its button makes
+# (Service.confirmApproval with source "button"), so the scene does not
+# depend on how the card draws its answers.
+jarvis_capture_confirm() {
+  local hold
+  hold="$(ipc smoke jarvisProcess | py_reply 'import json,sys
+a=json.load(sys.stdin)["status"]["detail"]["state"]["approval"]
+print(json.dumps({"args": [{"gen": a["gen"], "id": a["id"], "digest": a["digest"]}, "button"]}))')" ||
+    { fail "the held request is unreadable"; return 1; }
+  # Session refuses an answer within APPROVAL_DRAW_MS (700 ms) of the
+  # presented frame that drew the request.
+  sleep 1
+  expect "the card's Allow answers the held request" "" ipc smoke invokeInstanceArgs service vgs.jarvis confirmApproval "$hold"
+  expect_poll "the allowed task runs" acting jarvis_capture_state phase
+}
+# The running action that hold-tool kept open completes.
+jarvis_capture_release() {
+  rm -f -- "${gates:?}/hold-tool"
+  : >"$gates/tool"
+  expect_poll "the task ends" none jarvis_capture_state action
+}
+jarvis_capture_answer() {
+  : >"$gates/brain"
+  expect_poll "the scripted reply speaks" speaking jarvis_capture_state phase
+  expect_poll "the speaking orb draws" speaking jarvis_capture_look
+}
+# A fresh daemon: a fault holds until a new talk, and the scripted
+# capture holds a lost device, so each place and film starts from a new
+# daemon with no gate left from the last.
+jarvis_capture_restart() {
+  expect "Jarvis stops before the next place" ok ipc shell setPluginEnabled vgs.jarvis false
+  expect_poll "the last place's daemon is gone" absent ipc smoke jarvisProcess
+  rm -f -- "${gates:?}"/{device-gone,device-lost,device-back,final,brain,played,tool,hold-tool,approve-action,no-answer,screen-task,fail-brain}
+  expect "Jarvis starts for the next place" ok ipc shell setPluginEnabled vgs.jarvis true
+  expect_poll "the next place's daemon answers" ready jarvis_started
+  close_notices
+}
+
 # voice_dictates: whether the tree's Voice dictates through the core's
 # `dictation` capability, over the daemon the core starts; a tree from
 # before it follows voxtype's status stream itself.

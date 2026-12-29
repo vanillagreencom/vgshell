@@ -18,7 +18,7 @@ scene_jarvis-states_ships() { [[ $manager_scene == settings ]] && ships_plugin v
 # jarvis-states-dark-PLACE-flow.mp4, with each step's time in events.tsv.
 scene_jarvis-states() { # MODE
   local plugin="$repo/shell/plugins/vgs.jarvis" saved="$sandbox/jarvis-states-$1"
-  local gates="$sandbox/jarvis-states-$1-gates" hide_show=false x y box
+  local gates="$sandbox/jarvis-states-$1-gates" hide_show=false
   local mode="$1" place=bottom placed=false skydive=false places=(bottom) recorder=""
   local boxes="$SHOT_DIR/jarvis-orb-boxes-$1.txt"
   local question="What is on my calendar today?"
@@ -77,33 +77,11 @@ PYWORDS
   expect_poll "the empty asks publication is ready" '[0, 0]' jarvis_asks_read counts
   # The scripted brain answers with these words (scripted.js reply-text).
   printf '%s\n' "$answer" >"$gates/reply-text"
-  jarvis_capture_state() { # phase|gateReason|approvalDrawn|REGION
-    ipc smoke jarvisProcess | py_reply 'import json,sys
-d=json.load(sys.stdin)["status"].get("detail")
-if d is None: print("pending")
-elif sys.argv[1]=="phase": print(d["phase"])
-elif sys.argv[1]=="gateReason": print(d["state"]["gate"].get("reason", "none"))
-elif sys.argv[1]=="approvalDrawn":
-    a=d["state"]["approval"]
-    print("drawn" if a["kind"]=="held" and a["shownAt"] is not None else "pending")
-else: print(d["state"][sys.argv[1]]["kind"])' "$1"
-  }
-  jarvis_capture_look() {
-    ipc smoke layerItems vgs.jarvis ParticleOrb active,phase | py_reply 'import json,sys
-rows=[r[2] for r in json.load(sys.stdin) if r[2]["active"]]
-print(rows[0]["phase"] if len(rows)==1 else "absent")'
-  }
   # `heard` once the published caption is the user's words of this talk.
   jarvis_capture_caption() {
     ipc smoke statusValues vgs.jarvis | py_reply 'import json,sys
 t=json.load(sys.stdin).get("transcript")
 print("heard" if t is not None and t["role"]=="user" and t["text"]==sys.argv[1] else "none" if t is None else t["role"])' "$question"
-  }
-  # `settled` once a drawn Words view has revealed all the reply's words.
-  jarvis_capture_words() {
-    ipc smoke layerItems vgs.jarvis Words settled,visible | py_reply 'import json,sys
-rows=[r[2] for r in json.load(sys.stdin) if r[2]["visible"]]
-print("none" if not rows else "settled" if all(r["settled"] for r in rows) else "progressing")'
   }
   # The status line the card draws, after its delay: the first line of the
   # one Bubble's statusKey, `none` with no card.
@@ -165,16 +143,6 @@ print("absent" if r is None else "top" if r[1] + r[3] / 2 < int(sys.argv[2]) / 2
     take_posed "jarvis-states-$1"
     park_pointer
     expect_poll "Jarvis's state tooltip closes" false tooltip_opened vgs.jarvis
-  }
-  jarvis_capture_intent() { # INTENT
-    expect "Jarvis receives $1 for its image" "" ipc smoke invokeInstance service vgs.jarvis intent "$1"
-  }
-  jarvis_capture_stop() {
-    expect "Jarvis stops the posed turn" ok ipc vgs.jarvis invoke stop ''
-    expect_poll "Jarvis's posed capture closes" closed jarvis_capture_state capture
-    expect_poll "Jarvis's posed turn ends" none jarvis_capture_state turn
-    expect_poll "Jarvis's posed playback ends" idle jarvis_capture_state playback
-    expect_poll "Jarvis's posed request ends" none jarvis_capture_state approval
   }
   jarvis_capture_menu_read() { # bar|orb open|entries
     if [[ $1 == bar ]]; then
@@ -242,121 +210,6 @@ print(json.dumps(bool(rows) if sys.argv[1]=="open" else rows[0]["menuTexts"] if 
   # a new state (VGS-2949 design, overseer change 4), so an image taken at
   # once would show the state before.
   jarvis_capture_settle() { sleep 0.5; }
-  jarvis_capture_voice() { # on|off: Jarvis's voice mute
-    if [[ $(jarvis_capture_state voiceMute) != "$1" ]]; then
-      expect "Jarvis's voice mute turns $1" ok ipc vgs.jarvis invoke voice-mute ''
-    fi
-    expect_poll "Jarvis's voice mute reads $1" "$1" jarvis_capture_state voiceMute
-  }
-  jarvis_capture_listen() {
-    jarvis_capture_intent talk-down
-    expect_poll "the scripted capture opens after presentation" open jarvis_capture_state capture
-    expect_poll "the listening orb draws" listening jarvis_capture_look
-  }
-  # The scripted ear's final words end the capture and start the turn.
-  jarvis_capture_commit() {
-    : >"$gates/final"
-    expect_poll "the heard turn thinks" thinking jarvis_capture_state phase
-  }
-  jarvis_capture_say() { # TEXT
-    expect "the real typed-turn entry starts thinking" ok ipc vgs.jarvis invoke say "$1"
-    expect_poll "the typed turn thinks" thinking jarvis_capture_state phase
-  }
-  # The turn's held request, drawn on a presented frame.
-  jarvis_capture_hold() {
-    : >"$gates/approve-action"
-    expect_poll "the scripted request is held" held jarvis_capture_state approval
-    expect_poll "the real held-request view draws" confirming jarvis_capture_look
-    expect_poll "the held-request frame is acknowledged" drawn jarvis_capture_state approvalDrawn
-  }
-  # The card's Allow, through the call its button makes
-  # (Service.confirmApproval with source "button"), so the scene does not
-  # depend on how the card draws its answers.
-  jarvis_capture_confirm() {
-    local hold
-    hold="$(ipc smoke jarvisProcess | py_reply 'import json,sys
-a=json.load(sys.stdin)["status"]["detail"]["state"]["approval"]
-print(json.dumps({"args": [{"gen": a["gen"], "id": a["id"], "digest": a["digest"]}, "button"]}))')" ||
-      { fail "the held request is unreadable"; return 1; }
-    # Session refuses an answer within APPROVAL_DRAW_MS (700 ms) of the
-    # presented frame that drew the request.
-    sleep 1
-    expect "the card's Allow answers the held request" "" ipc smoke invokeInstanceArgs service vgs.jarvis confirmApproval "$hold"
-    expect_poll "the allowed task runs" acting jarvis_capture_state phase
-  }
-  # The running action that hold-tool kept open completes.
-  jarvis_capture_release() {
-    rm -f -- "${gates:?}/hold-tool"
-    : >"$gates/tool"
-    expect_poll "the task ends" none jarvis_capture_state action
-  }
-  jarvis_capture_answer() {
-    : >"$gates/brain"
-    expect_poll "the scripted reply speaks" speaking jarvis_capture_state phase
-    expect_poll "the speaking orb draws" speaking jarvis_capture_look
-  }
-  # The held request's seconds left as the card counts them, `none` with
-  # none counted.
-  jarvis_capture_hold_left() {
-    ipc smoke layerItems vgs.jarvis Bubble holdLeft | py_reply 'import json,sys
-rows=[r[2]["holdLeft"] for r in json.load(sys.stdin) if r[2]["holdLeft"] > 0]
-print(rows[0] if len(rows)==1 else "none" if not rows else "cards=%d" % len(rows))'
-  }
-  # The words of the one open box, `none` with none: the hover pill draws
-  # in the overlay's box, so its open box's line is the pill's word.
-  jarvis_capture_pill_word() {
-    ipc smoke layerItems vgs.jarvis OverlayCard visible,open,content.status | py_reply 'import json,sys
-rows=[r[2]["content.status"] for r in json.load(sys.stdin) if r[2]["visible"] and r[2]["open"]]
-print("none" if not rows else rows[0] or "no-line" if len(rows)==1 else "boxes=%d" % len(rows))'
-  }
-  # The pointer resting on the orb's middle until its pill names STATE's
-  # WORD, past the shared hover delay; then the pointer parks and the pill
-  # goes.
-  jarvis_capture_pill() { # STATE WORD
-    local point x y
-    point="$(control_box vgs:layer vgs.jarvis ParticleOrb active true)" || point=none
-    [[ $point == none || $point == absent ]] || point="$(centre_of "$point")" || point=none
-    if [[ $point == none || $point == absent ]]; then fail "the orb has no middle for the $1 pill"; return 1; fi
-    read -r x y <<<"$point"
-    if ! { hover "$((x - 1))" "$y" && hover "$x" "$y"; }; then fail "the pointer does not reach the orb for the $1 pill"; return 1; fi
-    local word="$2"
-    # A red orb names its fault's title, which the bubble holds.
-    if [[ $word == @fault ]]; then
-      word="$(ipc smoke layerItems vgs.jarvis Bubble fault.title | py_reply 'import json,sys
-titles=[r[2]["fault.title"] for r in json.load(sys.stdin) if r[2]["fault.title"]]
-print(titles[0] if len(titles)==1 else "titles=%d" % len(titles))')" || word=unreadable
-    fi
-    expect_poll "the pointer on the orb shows $word" "$word" jarvis_capture_pill_word
-    take_posed "$(jarvis_capture_name "pill-$1")"
-    park_pointer
-    expect_poll "the $1 pill goes with the pointer" none jarvis_capture_pill_word
-  }
-  # `held` while a request holds and the card counts 1 to 10 seconds
-  # left, else what holds instead.
-  jarvis_capture_hold_state() {
-    local approval left
-    approval="$(jarvis_capture_state approval)" || return 1
-    left="$(jarvis_capture_hold_left)" || return 1
-    if [[ $approval == held && $left =~ ^[0-9]+$ && $left -ge 1 && $left -le 10 ]]; then printf 'held\n'
-    else printf 'approval=%s left=%s\n' "$approval" "$left"; fi
-  }
-  # The question in its last seconds, NAME taken while it still holds. The
-  # card counts Session.APPROVAL_TIMEOUT_MS (60 s) from the request's
-  # arrival on its own clock (Bubble.countHold), and Session's deadline is
-  # the same fixed interval: no daemon message moves either, and a new
-  # request restarts both, so nothing the fixture sends can hold the count.
-  # A changing frame never settles, so the take runs with a 1 s settle
-  # (shot.sh keeps the last new capture once SHOT_SETTLE_S passes): it
-  # starts at 7 seconds left so the picture lands near 5, and the request
-  # is read again after it, still held with 1 to 10 seconds left.
-  jarvis_capture_timeout_take() { # NAME
-    local left
-    left="$(jarvis_capture_hold_left)" || left=unreadable
-    if [[ $left =~ ^[0-9]+$ ]] && ((left > 8)); then sleep "$((left - 8))"; fi
-    expect_poll "the held question has 7 seconds left" 7 jarvis_capture_hold_left
-    SHOT_SETTLE_S=1 jarvis_capture_take "$1"
-    expect "the question still holds in its last seconds after its picture" held jarvis_capture_hold_state
-  }
   jarvis_capture_skydive() { # on|off
     if [[ $1 == on ]]; then
       expect "the Jarvis status provider is held for Skydive's task" held ipc smoke holdStatus service vgs.jarvis
@@ -375,17 +228,6 @@ next(r for r in value["plugins"] if r["id"] == "vgs.jarvis")["orbPlace"] = sys.a
 print(json.dumps(value))
 PYPLACE
     expect "the orb takes the $1 place" ok ipc shell reloadConfig
-  }
-  # A fresh daemon: a fault holds until a new talk, and the scripted
-  # capture holds a lost device, so each place and film starts from a new
-  # daemon with no gate left from the last.
-  jarvis_capture_restart() {
-    expect "Jarvis stops before the next place" ok ipc shell setPluginEnabled vgs.jarvis false
-    expect_poll "the last place's daemon is gone" absent ipc smoke jarvisProcess
-    rm -f -- "${gates:?}"/{device-gone,device-lost,device-back,final,brain,played,tool,hold-tool,approve-action,no-answer,screen-task,fail-brain}
-    expect "Jarvis starts for the next place" ok ipc shell setPluginEnabled vgs.jarvis true
-    expect_poll "the next place's daemon answers" ready jarvis_started
-    close_notices
   }
 
   # The bar's tooltips, menus, hidden orb and asks count, at the bottom
@@ -417,19 +259,6 @@ PYPLACE
       : >"$gates/input-sound"
       expect_poll "the scripted pause ends the report" none jarvis_capture_state sound
     fi
-    box="$(control_box vgs:layer vgs.jarvis ParticleOrb active true)" || return 1
-    box="$(centre_of "$box")" || return 1
-    [[ $box != none ]] || { fail "the Jarvis orb has no hover point"; return 1; }
-    read -r x y <<<"$box"
-    hover "$x" "$y" || return 1
-    # Close moved into More with the Orb place design; an older row holds it.
-    if [[ $placed == true ]]; then
-      expect_poll "the orb hover shows More" 1 ipc smoke layerItemsWith vgs.jarvis RowButton label More
-    else
-      expect_poll "the orb hover shows its icon row" 1 ipc smoke layerItemsWith vgs.jarvis RowButton label "Close Jarvis"
-    fi
-    take_posed "jarvis-states-$1-hover"
-    park_pointer
     if [[ $hide_show == true ]]; then
       expect_poll "the focused-output host has presented the current listening badge" '"listening"' ipc smoke readInstance service vgs.jarvis barIndicator
       jarvis_capture_menu orb "Hide Jarvis" "$1-hide-menu"
@@ -575,45 +404,6 @@ PYPLACE
     jarvis_capture_take muted
     jarvis_capture_stop
     jarvis_capture_voice off
-    # The question with 5 seconds left: its last ten seconds draw the count.
-    if tree_has shell/plugins/vgs.jarvis/Bubble.qml "property int holdLeft"; then
-      jarvis_capture_say "$question"
-      jarvis_capture_hold
-      jarvis_capture_timeout_take permission-5s
-      jarvis_capture_stop
-    fi
-    # The state's name the pointer on the orb shows, in each state where no
-    # other box stands: listening before any words, a task once the
-    # question is answered (it closes his words), thinking after the task,
-    # a spoken answer, rest, and a fault a new talk repairs (the scripted
-    # brain's stream error, which draws no step).
-    if [[ -f $tree/shell/plugins/vgs.jarvis/OverlayCard.qml ]]; then
-      jarvis_capture_listen
-      jarvis_capture_pill listening Listening
-      jarvis_capture_commit
-      : >"$gates/hold-tool"
-      jarvis_capture_hold
-      jarvis_capture_confirm
-      jarvis_capture_pill task Working
-      jarvis_capture_release
-      expect_poll "the turn thinks after its task" thinking jarvis_capture_state phase
-      jarvis_capture_pill thinking Thinking
-      jarvis_capture_answer
-      jarvis_capture_pill speaking Speaking
-      jarvis_capture_stop
-      expect_poll "the conversation reaches idle" idle jarvis_capture_state phase
-      jarvis_capture_pill idle Ready
-      : >"$gates/fail-brain"
-      jarvis_capture_say "$question"
-      : >"$gates/brain"
-      expect_poll "the scripted stream error reaches the fault" error jarvis_capture_state phase
-      rm -f -- "${gates:?}/fail-brain"
-      jarvis_capture_pill fault @fault
-      # A new talk repairs the fault, so the next images start from rest.
-      jarvis_capture_listen
-      jarvis_capture_commit
-      jarvis_capture_stop
-    fi
     if [[ $2 == true ]]; then jarvis_capture_extras "$1" || fail "the bar, menu and hidden images were not captured whole"; fi
     jarvis_capture_listen
     : >"$gates/device-lost"
@@ -710,9 +500,7 @@ PYPLACE
   expect "Jarvis disables after state images" ok ipc shell setPluginEnabled vgs.jarvis false
   expect_poll "the state capture daemon is gone" absent ipc smoke jarvisProcess
   jarvis_asks_restore
-  cp -- "$saved/daemon" "$plugin/backend/jarvisd.js"
-  cp -- "$saved/engine" "$plugin/backend/ChainedEngine.js"
-  rm -f -- "$plugin/backend/scripted-fixture.js" "$home/.local/state/vgshell/jarvis/voice-mute.json"
+  jarvis_scripted_restore "$saved/daemon" "$saved/engine"
   if [[ $hide_show == true ]]; then
     if [[ -f $saved/hidden ]]; then
       cp -p -- "$saved/hidden" "$home/.local/state/vgshell/jarvis/hidden.json"
