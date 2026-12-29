@@ -1066,10 +1066,18 @@ MUTATIONS = {
         AddBinding(OVERLAY_SELECT, "DismissScope", "onSmokeEscaped", "root.smokeMarks += 1", "anchor", parent_id="list"),
         ObjectType(OVERLAY_SELECT, "DismissScope", "DismissScopeNoEscape", parent_id="list"),
     ),
-    "overlays-popover-no-grab": Binding(OVERLAY_POPOVER, "PopupWindow", "grabFocus", "false", "window"),
-    "overlays-menu-no-grab": Binding(OVERLAY_MENU, "PopupWindow", "grabFocus", "false", "window"),
+    # Neither the xdg_popup grab nor the bars' shared one.
+    "overlays-popover-no-grab": (
+        Binding(OVERLAY_POPOVER, "PopupWindow", "grabFocus", "false", "window"),
+        Binding(OVERLAY_POPOVER, "PopupWindow", "sharesGrab", "false", "window"),
+    ),
+    "overlays-menu-no-grab": (
+        Binding(OVERLAY_MENU, "PopupWindow", "grabFocus", "false", "window"),
+        Binding(OVERLAY_MENU, "PopupWindow", "sharesGrab", "false", "window"),
+    ),
     "overlays-select-no-grab": (
         Binding(OVERLAY_SELECT, "PopupWindow", "grabFocus", "false", "list"),
+        Binding(OVERLAY_SELECT, "PopupWindow", "sharesGrab", "false", "list"),
     ),
     "overlays-popover-cap": OVERLAY_POPOVER_CAP,
     "overlays-popover-old-output": (
@@ -1735,8 +1743,10 @@ MUTATIONS = {
     "summon-popup-no-escape": Binding(
         "shell/Hosts/SummonPopup.qml", "PluginSlot", "Keys.onEscapePressed", None, "slot",
     ),
-    "summon-popup-no-grab": Binding(
-        "shell/Hosts/SummonPopup.qml", "PopupWindow", "grabFocus", "false", "popup",
+    # Neither the xdg_popup grab nor the bars' shared one.
+    "summon-popup-no-grab": (
+        Binding("shell/Hosts/SummonPopup.qml", "PopupWindow", "grabFocus", "false", "popup"),
+        Binding("shell/Hosts/SummonPopup.qml", "PopupWindow", "sharesGrab", "false", "popup"),
     ),
     "summon-popup-item-mask": Binding(
         "shell/Hosts/SummonPopup.qml", "PopupWindow", "mask", "Region { item: sized }", "popup",

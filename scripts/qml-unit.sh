@@ -35,8 +35,9 @@
 # singleton, beside stand-in Registry,
 # Capabilities, Notices and Compositor singletons, the last recording the key
 # capture's requests, and
-# a stand-in Quickshell.Hyprland supplies GlobalShortcut and a Hyprland
-# singleton whose events a test emits. Beside UnitTheme, qs.Unit holds
+# a stand-in Quickshell.Hyprland supplies GlobalShortcut, a Hyprland
+# singleton whose events a test emits and a HyprlandFocusGrab whose commits
+# a test reads. Beside UnitTheme, qs.Unit holds
 # UnitCase, the TestCase a test uses to wait for a drawn frame, and
 # UnitPaths, the directory of the module under test, and UnitQt, whose
 # VERSION is the runner's Qt version as the qmlformat beside the runner
@@ -247,7 +248,8 @@ printf 'module Quickshell.Widgets\nClippingRectangle 1.0 ClippingRectangle.qml\n
 mkdir -p -- "$imports/Quickshell/Hyprland"
 cp -- "$tests/stand-ins/GlobalShortcut.qml" "$imports/Quickshell/Hyprland/GlobalShortcut.qml"
 cp -- "$tests/stand-ins/Hyprland.qml" "$imports/Quickshell/Hyprland/Hyprland.qml"
-printf 'module Quickshell.Hyprland\nGlobalShortcut 1.0 GlobalShortcut.qml\nsingleton Hyprland 1.0 Hyprland.qml\n' >"$imports/Quickshell/Hyprland/qmldir"
+cp -- "$tests/stand-ins/HyprlandFocusGrab.qml" "$imports/Quickshell/Hyprland/HyprlandFocusGrab.qml"
+printf 'module Quickshell.Hyprland\nGlobalShortcut 1.0 GlobalShortcut.qml\nHyprlandFocusGrab 1.0 HyprlandFocusGrab.qml\nsingleton Hyprland 1.0 Hyprland.qml\n' >"$imports/Quickshell/Hyprland/qmldir"
 # Jarvis reads the current default source and tracks its ready/audio fields.
 # Tests own these observations; this module connects to no audio service.
 mkdir -p -- "$imports/Quickshell/Services/Pipewire"

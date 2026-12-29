@@ -265,7 +265,8 @@ Item {
             anchor.gravity: Edges.Bottom | Edges.Right
             anchor.adjustment: PopupAdjustment.Flip | PopupAdjustment.Slide
             anchor.margins.bottom: -Theme.menu.gap
-            grabFocus: true
+            readonly property bool sharesGrab: PopupGrab.shares(root.anchorItem)
+            grabFocus: !sharesGrab
             visible: false
             color: "transparent"
             // As wide as the widest entry, rounded up to the whole pixel the

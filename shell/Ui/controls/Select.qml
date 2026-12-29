@@ -254,7 +254,8 @@ T.AbstractButton {
         anchor.gravity: Edges.Bottom | Edges.Right
         anchor.adjustment: PopupAdjustment.Flip | PopupAdjustment.Slide
         anchor.margins.bottom: -Theme.select.gap
-        grabFocus: true
+        readonly property bool sharesGrab: PopupGrab.shares(root)
+        grabFocus: !sharesGrab
         visible: false
         color: "transparent"
         // The field's width, a quiet one's at least a plain one's, never wider

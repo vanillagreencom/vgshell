@@ -5,9 +5,11 @@ import qs.Commons
 import qs.Ui
 
 // The anchor's window owns the popup; the compositor adjusts its position
-// at screen edges. Every anchored surface takes the focus grab: it is what
+// at screen edges. Every anchored surface takes a focus grab: it is what
 // gives the popup keyboard focus under a bar whose layer takes none, and
-// what closes it on a click outside. Losing the anchor closes it too.
+// what closes it on a click outside. A popup opened from a bar shares one
+// grab with the bars (PopupGrab), so one click goes from panel to panel; any
+// other takes the xdg_popup grab. Losing the anchor closes it too.
 PopupWindow {
     id: popup
 
@@ -41,7 +43,10 @@ PopupWindow {
     anchor.edges: Edges.Bottom
     anchor.gravity: Edges.Bottom
     anchor.adjustment: PopupAdjustment.Flip | PopupAdjustment.Slide
-    grabFocus: true
+    // Quickshell reads grabFocus as it makes the backing window (0.3.1
+    // popupwindow.cpp completeWindow), after these bindings first settle.
+    readonly property bool sharesGrab: PopupGrab.shares(anchorItem)
+    grabFocus: !sharesGrab
     visible: anchorItem !== null
     // The room the output leaves, `size.window.gutter` in from each edge: a
     // plugin wider or taller than that is laid out at the room's size, since
@@ -66,7 +71,10 @@ PopupWindow {
     // frame rather than following the translated card.
     // Region's box is whole pixels; the card's height is fractional.
     mask: Region { x: sized.x; y: sized.y; width: Math.ceil(sized.width); height: Math.ceil(sized.height) }
-    Component.onCompleted: Qt.callLater(() => setMotion(1, false))
+    Component.onCompleted: {
+        PopupGrab.enroll(popup);
+        Qt.callLater(() => setMotion(1, false));
+    }
     Component.onDestruction: {
         // Disable/unload can destroy the host without an animated hide.
         // Unmap before releasing its count, not after QObject teardown.
@@ -74,6 +82,7 @@ PopupWindow {
         // dismissal that queues another read of this dying popup.
         destroying = true;
         visible = false;
+        PopupGrab.forget(popup);
         shareGrab(false);
     }
     // QsWindow's backingWindowVisible follows the native QWindow hide,
@@ -89,7 +98,7 @@ PopupWindow {
     // a closing frame.
     onVisibleChanged: {
         if (!visible && !destroying) {
-            // A separate modal layer ends the native popup grab. Keep the
+            // A separate modal layer ends the popup's grab. Keep the
             // plugin alive until the modal releases its hold; the same
             // PopupWindow can then map again and take its grab back.
             // https://quickshell.org/docs/v0.3.1/types/Quickshell/PopupWindow/
@@ -183,6 +192,8 @@ PopupWindow {
         slot.resetCloseState();
         closing = false;
         visible = true;
+        // Another panel can have taken the grab during the close motion.
+        PopupGrab.join(popup);
         setMotion(1, false);
     }
 
