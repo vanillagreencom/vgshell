@@ -329,9 +329,11 @@ Item {
             service.orbPlace = data.place;
             const footer = 120;
             service.consoleFooter = footer;
+            // A console over three quarters of the layer, tall enough to
+            // hold its message box and the question above it.
             const frame = data.place === "top"
-                ? { output: "SMOKE-1", x: 0, y: 0, width: root.width, height: root.height / 2 }
-                : { output: "SMOKE-1", x: 0, y: root.height / 2, width: root.width, height: root.height / 2 };
+                ? { output: "SMOKE-1", x: 0, y: 0, width: root.width, height: root.height * 3 / 4 }
+                : { output: "SMOKE-1", x: 0, y: root.height / 4, width: root.width, height: root.height * 3 / 4 };
             service.consoleBox = frame;
             service.sessionState = held("Delete old-notes.txt?\n/home/sam/Documents/old-notes.txt");
             tryVerify(() => findChild(bubble, "textCard").visible, 2000, "the question shows over the console");
