@@ -22,9 +22,12 @@ PY
 }
 
 skydive_stop() {
-  local reply
+  local reply phase
+  phase="$(ipc smoke readInstance service vgs.jarvis screenTask |
+    py_reply 'import json,sys; print((json.load(sys.stdin) or {}).get("phase", "none"))')" || stopped stop-phase-unread
   printf '%s\n' "$(now_ms)" >"$case_dir/stop-at"
   reply="$(ipc vgs.jarvis invoke stop)" || stopped stop-unread
+  printf '%s\n' "$phase" >"$case_dir/stop-phase"
   printf '%s\n' "$reply" >"$case_dir/stop-reply"
 }
 

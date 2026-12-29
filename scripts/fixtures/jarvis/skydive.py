@@ -6,6 +6,7 @@ a reader. A matching button or end key alone cannot prove the spoken answer.
 """
 from datetime import datetime
 import json
+import re
 import time
 from pathlib import Path
 import sys
@@ -97,6 +98,30 @@ def load(path):
     return [json.loads(line) for line in path.read_text().splitlines()]
 
 
+def matches_task(name, task):
+    # Full requests only. Wording and sentence punctuation can vary, but a
+    # match cannot swallow an extra action. Preserve the exact typed bodies.
+    if name == "mail":
+        return re.fullmatch(r"Reply to Léa[’']s open mail with exactly: " + re.escape(MAIL)
+                            + r" (?:Send it|Send the reply)\.?", task) is not None
+    if name.startswith("stop-"):
+        return task == CASES[name]
+    alternatives = {
+        "table": r"(?:in this form )?(?:put|enter) 17 (?:in the June column for Ada|in Ada[’']s June cell)(?:,? and save)",
+        "correction": r"(?:in this form )?(?:put|enter) 17 (?:in the July column for Ada|in Ada[’']s July cell)(?:,? and save)",
+        "menu": r"(?:from View choose Compact|choose Compact (?:from|in) (?:the )?View(?: menu)?)",
+        "drag": r"drag the blue card from To do to Done",
+        "scroll": r"(?:in this list )?(?:tick|check) Cedar(?: in this list)?",
+        "slow": r"open Orders,? and approve order 42",
+        "popup": r"dismiss the tip,? and mark Lake as read",
+        "windows": r"(?:in the Notes window titled Travel,? write Oslo|write Oslo in the (?:Travel Notes window|Notes window titled Travel))",
+        "file": r"attach plan\.txt from the test folder to this draft",
+        "impossible": r"(?:press|click) Archive in this draft",
+        "end": r"press (?:the )?End(?: key)? in this draft",
+    }
+    return re.fullmatch(alternatives[name], task.strip().removesuffix("."), re.IGNORECASE) is not None
+
+
 def card(name, folder):
     held = json.load(sys.stdin)["status"]["detail"]["state"]["approval"]
     if held["kind"] != "held" or held["shownAt"] is None:
@@ -108,13 +133,14 @@ def card(name, folder):
         print(prior[-1]["decision"])
         return
     text = held["text"]
-    expected = CASES[name]
-    if name == "correction":
-        expected = "In this form put 17 in the July column for Ada and save."
-    allowed = held["tool"] == "screen.task" and not prior and expected in text
+    details = held.get("details", "")
+    explanation, _, task = details.partition("\n")
+    allowed = (held["tool"] == "screen.task" and not prior
+               and "OpenAI sees this screen" in text and "Skydive clicks and types" in explanation
+               and matches_task(name, task))
     decision = ident if allowed else "decline"
     with path.open("a") as stream:
-        print(json.dumps(dict(id=ident, at=time.time_ns() // 1_000_000, text=text, decision=decision)), file=stream)
+        print(json.dumps(dict(id=ident, at=time.time_ns() // 1_000_000, text=text, details=details, decision=decision)), file=stream)
     if not allowed:
         (folder / "decline").write_text(json.dumps({"args": [{"gen": held["gen"], "id": held["id"]}]}))
     print(decision)
@@ -144,6 +170,7 @@ def result(folder, name, number, audit, brain):
     helper_exit = [e["at"] for e in observations if e["kind"] == "helper-exit"]
     edits = [(e["at"], len(e["value"][1])) for e in events if e["kind"] == "edit"]
     stop = int((folder / "stop-at").read_text()) if (folder / "stop-at").exists() else None
+    stop_phase = (folder / "stop-phase").read_text().strip() if stop else None
     at_stop = max((length for at, length in edits if stop and at <= stop), default=0)
     after_exit = [length for at, length in edits if helper_exit and at > helper_exit[-1]]
     answer = [e["value"]["text"] for e in spoken if finished and e["at"] >= finished]
@@ -152,13 +179,15 @@ def result(folder, name, number, audit, brain):
     expected_end = "stopped" if stopped else "blocked" if name == "impossible" else "done"
     if name == "end" and not any(e["kind"] == "key" for e in events):
         expected_end = "blocked"
-    correct_stop = not stopped or (stop and (folder / "stop-reply").read_text().strip() == "ok"
+    phases = {"none", "starting"} if name == "stop-start" else {"working", "ending"}
+    correct_stop = not stopped or (stop and stop_phase in phases
+                                  and (folder / "stop-reply").read_text().strip() == "ok"
                                   and {"stop-start": at_stop == 0, "stop-middle": 0 < at_stop < len(NOTE),
                                        "stop-end": at_stop == len(NOTE)}[name])
     clean = (len(client_exit) == len(helper_exit) and bool(client_exit or name == "stop-start")
              and all(a <= b for a, b in zip(client_exit, helper_exit)))
     questions = len(cards) == 1 and cards[0]["decision"] != "decline"
-    result_ok = not answer if stopped else bool(reports and answer and audio)
+    result_ok = not answer and not audio if stopped else bool(reports and answer and audio)
     effects_ok = desktop(name, events)
     passed = bool(heard and questions and len(actions) == 1 and end == expected_end and effects_ok
                   and clean and result_ok and correct_stop)
@@ -166,7 +195,7 @@ def result(folder, name, number, audit, brain):
                 desktop=effects_ok, clean=clean, checksPassed=passed, spokenVerdict="read" if not stopped else "silent",
                 questionMs=cards[0]["at"] - start if cards else None, endMs=finished - start if finished else None,
                 spokenMs=audio[0][0] if audio else None, audio=audio, answers=answer, reports=reports,
-                screen=observations, events=events, stop=stop, atStop=at_stop if stop else None,
+                screen=observations, events=events, stop=stop, stopPhase=stop_phase, atStop=at_stop if stop else None,
                 afterStop=(edits[-1][1] if edits else 0) - at_stop if stop else None, afterHelperExit=after_exit)
 
 
@@ -182,5 +211,8 @@ if __name__ == "__main__":
     elif command == "result":
         folder, name, number, audit, brain = args
         print(json.dumps(result(Path(folder), name, number, Path(audit), Path(brain))))
+    elif command == "verdict":
+        rows = load(Path(args[0]))
+        sys.exit(0 if rows and all(row["checksPassed"] for row in rows) else 1)
     else:
-        sys.exit("expected plan, check, card or result")
+        sys.exit("expected plan, check, card, result or verdict")

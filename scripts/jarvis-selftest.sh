@@ -6,6 +6,7 @@
 #                                   [--voice local|realtime|gemini|elevenlabs]
 #                                   [--voices DIR]
 #                                   [--home PATH] [--model NAME] [--out DIR]
+#        scripts/jarvis-selftest.sh --skydive INPUT --brain ID --out DIR [--case NAME ...]
 #        scripts/jarvis-selftest.sh (--wav FILE | --tts TEXT | --type TEXT)
 #                                   --brain ID [--home PATH] [--model NAME]
 #                                   [--voice local|realtime|gemini|elevenlabs]
@@ -79,6 +80,15 @@
 # waits for the main's reading to name a satellite. A home whose tracked
 # settings put JARVIS_LOG_DIR outside the sandbox is refused. A case asks
 # for it with "satellite": true; a suite without --home does not run it.
+# --skydive runs the real screen tasks in one nested desktop with the
+# prepared local voice and a signed-in brain. INPUT is a read-only directory
+# with programs/ (the three pinned clients) and sign-in/auth.json (the
+# Codex sign-in the screen client reads in place). It needs PyQt6.
+# Use a fresh absolute DIR under the worktree's tmp/. DIR/results.jsonl
+# holds each turn's checks, released report, application events and timing.
+# Read each spoken answer against its report and events.
+# --case selects named scenarios for a repair. Without it the set runs once,
+# with three turns each for slow, popup and correction. See skydive.py for names.
 # --confirm key confirms each request Jarvis shows as its Confirm key does,
 # with one press a request, made once Session's draw guard has passed;
 # none, the default, answers none, so a request ends on Jarvis's own bound.
@@ -1622,7 +1632,8 @@ selftest_gpu_fence() {
   local world_args=(--vpn-state --net --out "$repo/tmp/display-record" --out "$repo/tmp/selftest-records" --out "$repo/tmp/qml-smoke")
   local output runtimes
   output="$(realpath -m -- "$out")"
-  if [[ -n $suite_name ]]; then world_args+=(--out "$output"); else world_args+=(--out "${output%/*}"); fi
+  if [[ -n $suite_name || -n $skydive_input ]]; then world_args+=(--out "$output"); else world_args+=(--out "${output%/*}"); fi
+  if [[ -n $skydive_input ]]; then world_args+=(--input "$skydive_input"); fi
   if [[ ${brain_kind:-} == cli ]]; then world_args+=(--sign-in "$brain_first" "$brain_second"); fi
   if [[ ${#key_references[@]} -gt 0 || ${copilot_keyring:-false} == true ]]; then world_args+=(--secrets); fi
   export VGSHELL_SELFTEST_ACCOUNTS="${accounts:-}" VGSHELL_SELFTEST_PROGRAM="${brain_program:-}"
@@ -1639,6 +1650,8 @@ selftest_gpu_fence() {
 }
 
 argv=("$@")
+skydive_input=""
+skydive_cases=()
 input_kind=""
 input_value=""
 suite_name=""
@@ -1736,10 +1749,17 @@ selftest_finish() {
   fi
   printf 'selftest=%s record=%s\n' "$end" "$out"
   [[ $verdict == passed ]] || exit 1
+  if [[ -n ${skydive_input:-} ]]; then
+    python3 -I "$skydive_fixture.py" verdict "${out%/*}/results.jsonl" || exit 1
+  fi
   exit 0
 }
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --skydive|--case)
+      [[ $# -ge 2 && -n $2 ]] || refuse "argument=$1 reason=missing"
+      if [[ $1 == --skydive ]]; then skydive_input="$2"; else skydive_cases+=("$2"); fi
+      shift 2 ;;
     --cold)
       [[ $# -ge 2 && $2 =~ ^[1-9][0-9]*$ ]] || refuse "argument=--cold value=${2-}"
       cold_count="$2"; shift 2 ;;
@@ -1775,7 +1795,22 @@ case $voice in
   local|elevenlabs) hears_here=true ;;
   *) hears_here=false ;;
 esac
-if [[ $suite_name == repairs || $suite_name == repairs-screen || -n $repair ]]; then
+if [[ -n $skydive_input ]]; then
+  [[ -z $input_kind && -z $suite_name && -z $repair && -z $home_source && -z $voices_dir &&
+     $cold_count == 0 && $cloned == false && $satellite == false && $voice == local &&
+     -n $brain && -n $out && $confirm_seen == false ]] || refuse "argument=--skydive reason=needs-brain-and-out"
+  skydive_input="$(realpath -e -- "$skydive_input")" || unavailable client-input-unread
+  [[ -f $skydive_input/sign-in/auth.json ]] || unavailable client-sign-in-missing
+  [[ $out == "$repo/tmp/"* ]] || refuse "argument=--out reason=outside-tmp"
+  out="$(realpath -m -- "$out")" || refuse "argument=--out reason=unreadable"
+  [[ $out == "$repo/tmp/"* ]] || refuse "argument=--out reason=outside-tmp"
+  input_kind=tts
+  input_value="$(python3 -I "$repo/scripts/fixtures/jarvis/skydive.py" plan correction | cut -f4 | sort -u)" ||
+    stopped correction-unread
+  confirm=key
+elif (( ${#skydive_cases[@]} )); then
+  refuse "argument=--case reason=needs-skydive"
+elif [[ $suite_name == repairs || $suite_name == repairs-screen || -n $repair ]]; then
   [[ $voice == local && -n $brain && -z $home_source && -z $voices_dir &&
      $cloned == false && $satellite == false && $confirm_seen == false && $cold_count == 0 ]] ||
     refuse "argument=--suite reason=repairs-needs-local-voice-and-claude"
@@ -1887,7 +1922,7 @@ brain_program="${VGSHELL_SELFTEST_PROGRAM:-}"
 key_references=()
 copilot_keyring=false
 case "$brain_kind" in
-  unknown) refuse "argument=--brain value=$brain reason=unknown-account" ;;
+  unknown) refuse "argument=--brain reason=unknown-account" ;;
   cli)
     account_word=("$brain_first=$brain_second")
     # Resolve under the caller's HOME. A host account wrapper can replace
@@ -1975,6 +2010,11 @@ selftest_gpu_fence
 
 # shellcheck disable=SC2034 # the harness sourced below reads both
 keep=false timeout_s=60
+if [[ -n $skydive_input ]]; then
+  # shellcheck disable=SC2034 # harness.sh reads the display size
+  shell_output_size=1440x900
+  source "$repo/scripts/fixtures/jarvis/skydive.sh"
+fi
 if [[ -n $repair ]]; then
   [[ -n ${VGSHELL_WORLD_ROOT:-} && ${CLAUDE_CONFIG_DIR:-} == "$brain_second" ]] || stopped account-not-bound
   # shellcheck disable=SC2034 # harness.sh reads the logical size and scale
@@ -2017,6 +2057,7 @@ stop_shell || stopped shell-not-stopped
 rm -rf -- "${repo:?}/shell/plugins/vgs.jarvis"
 cp -R -- "$plugin" "$repo/shell/plugins/vgs.jarvis"
 install -d -m 700 -- "$home/.local/share/vgshell/jarvis" "$home/.local/state/vgshell/jarvis"
+if [[ -n $skydive_input ]]; then skydive_prepare; fi
 if [[ $hears_here == true ]]; then
   # The prepared setup's marker names its own data root, so the sandbox's
   # data root is a link to it and the sidecar's readiness judge reads the
@@ -2116,15 +2157,17 @@ fi
 # The settings Jarvis starts with, written while it is still disabled.
 # Speech plays to a null sink and never into the feed, and the microphone is
 # the feed's source by name, whatever WirePlumber's defaults are.
-settings="$(python3 - "$home/.config/vgshell/shell.json" "$brain" "$devices_voice_feed_source" "$home_copy" "$voice" "${voice_account:-}" "$cloned" "$model" "$satellite_home" "$repair" <<'PY'
+settings="$(python3 - "$home/.config/vgshell/shell.json" "$brain" "$devices_voice_feed_source" "$home_copy" "$voice" "${voice_account:-}" "$cloned" "$model" "$satellite_home" "$repair" "$skydive_input" <<'PY'
 import json, sys
-path, brain, microphone, home, voice, voice_account, cloned, model, satellite, repair = sys.argv[1:]
+path, brain, microphone, home, voice, voice_account, cloned, model, satellite, repair, skydive = sys.argv[1:]
 config = json.load(open(path))
 row = {"holdToTalk": False, "brain": brain, "voiceProvider": voice, "microphone": microphone, "speaker": "vgs-smoke-speakers"}
 if model:
     row["model"] = model
-if repair == "screen":
+if repair == "screen" or skydive:
     row["effort"] = "low"
+if skydive:
+    row["cloudVision"] = "allow"
 if cloned == "true":
     row["clonedVoice"] = True
 if voice_account:
@@ -2154,7 +2197,14 @@ if [[ -n $repair ]]; then
   if [[ $repair == screen ]]; then selftest_repair_wallpaper; fi
   selftest_repair_account
 fi
-start_shell "$repo" "$sandbox/selftest-shell.log" bar "${account_word[@]}" "VGS_JARVIS_TRACE=$sandbox/selftest-brain.jsonl" || stopped shell-not-started
+brain_trace="$sandbox/selftest-brain.jsonl"
+if [[ -n $skydive_input ]]; then
+  brain_trace="$sandbox/skydive-brain.jsonl"
+  skydive_words=("${account_word[@]}" "VGS_JARVIS_TRACE=$brain_trace")
+  start_shell "$repo" "$sandbox/selftest-shell.log" bar "${skydive_words[@]}" || stopped shell-not-started
+else
+  start_shell "$repo" "$sandbox/selftest-shell.log" bar "${account_word[@]}" "VGS_JARVIS_TRACE=$sandbox/selftest-brain.jsonl" || stopped shell-not-started
+fi
 if [[ -n $repair ]]; then exec {repair_account_fd}<&-; fi
 # The owner's microphone, speakers and buses stay out of reach: the guard
 # reads the shell every Jarvis process descends from.
@@ -2170,7 +2220,7 @@ elif [[ $repair == fault ]]; then
   [[ $(ipc shell setPluginEnabled vgs.agent-debug true) == ok ]] || stopped agent-debug-not-enabled
   selftest_wait 10 True record_exists vgs.agent-debug || stopped agent-debug-not-ready
 fi
-if [[ -n $repair ]]; then
+if [[ -n $repair || -n $skydive_input ]]; then
   # The welcome sits above the wallpaper until the nested compositor's
   # consent step finishes. As in sandbox-shots.sh, connect only in this world.
   selftest_wait 10 true ipc smoke noticeFocused || stopped welcome-not-focused
@@ -2215,6 +2265,10 @@ selftest_dictation_unread="$sandbox/selftest-dictation-unread"
 : >"$selftest_dictation_unread"
 record_kind="$input_kind"
 record_value="$input_value"
+if [[ -n $skydive_input ]]; then
+  skydive_turns
+  out="$out/last.json"
+else
 selftest_open "$input_kind" "$input_value" "${wav:-}" "$input_tail"
 
 turn=waiting
@@ -2234,6 +2288,7 @@ while ((SECONDS < turn_until)); do
   fi
   sleep 0.2
 done
+fi
 phase="$(traced phase)" || phase=unread
 fault="$(ipc smoke jarvisProcess | py_reply 'import json,sys; d=json.load(sys.stdin)["status"].get("detail"); print(d["state"]["fault"].get("reason", "") if d else "")')" || fault=unread
 if [[ $repair == screen ]]; then
@@ -2241,9 +2296,12 @@ if [[ $repair == screen ]]; then
 elif [[ $repair == fault && $turn == ended=error ]]; then
   selftest_repair_fault
 fi
-# Close through Talk so the record ends after capture teardown.
-ipc smoke invokeInstance service vgs.jarvis intent talk-down >/dev/null || stopped talk-not-sent
-ipc smoke invokeInstance service vgs.jarvis intent talk-up >/dev/null || stopped talk-not-sent
+# Skydive closes each listening turn before opening the next one.
+if [[ -z $skydive_input ]]; then
+  # Close through Talk so the record ends after capture teardown.
+  ipc smoke invokeInstance service vgs.jarvis intent talk-down >/dev/null || stopped talk-not-sent
+  ipc smoke invokeInstance service vgs.jarvis intent talk-up >/dev/null || stopped talk-not-sent
+fi
 window_end_ms="$(now_ms)"
 selftest_dictation_sample "$(( window_end_ms - input_started_ms ))" "$selftest_dictation_daemon" "$selftest_dictation_recordings" "$selftest_dictation_unread"
 selftest_wait 10 idle traced phase || true
@@ -2259,4 +2317,4 @@ if [[ $satellite == true ]]; then
 fi
 
 selftest_finish "$turn" "$home_sum" "$auth_log" "$failures" "$sandbox/selftest-trace.json" "$home/.local/state/vgshell/jarvis/audit" "$out" \
-  "$phase" "$fault" "$record_kind" "$record_value" "$brain" "$home_source" "$voice" false "$confirm" "$source_repo" "$home_copy" "$sandbox/selftest-brain.jsonl" "$audio_json" "$dictation_json" "$voxtype_models_sum" "$voxtype_models" "$sidecar_json" "$satellite_json"
+  "$phase" "$fault" "$record_kind" "$record_value" "$brain" "$home_source" "$voice" false "$confirm" "$source_repo" "$home_copy" "$brain_trace" "$audio_json" "$dictation_json" "$voxtype_models_sum" "$voxtype_models" "$sidecar_json" "$satellite_json"
