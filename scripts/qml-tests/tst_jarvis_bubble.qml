@@ -278,7 +278,19 @@ Item {
             verify(renderedFrame(bubble));
             verify(words.text.startsWith("\u2026 "), "the cut stands at the start: " + words.text);
             verify(text.endsWith(words.text.slice(2)), "his newest words stand whole at the end: " + words.text);
-            verify(words.lineCount <= bubble.look.words.lines && !words.truncated, "the last lines fit: " + words.lineCount);
+            // What is drawn: three lines high, the box around them, and the
+            // last line ending on his last word inside the box.
+            compare(words.lineCount, bubble.look.words.lines, "three lines draw");
+            verify(!words.truncated, "no line is cut");
+            verify(words.height >= bubble.look.words.lines * words.lineBox - 0.5, "the label is three lines high: " + words.height);
+            const plate = findChild(bubble, "textCard");
+            const drawn = words.mapToItem(bubble, 0, 0, words.width, words.height);
+            const box = plate.mapToItem(bubble, 0, 0, plate.width, plate.height);
+            verify(drawn.y >= box.y - 0.5 && drawn.y + drawn.height <= box.y + box.height + 0.5
+                && drawn.x >= box.x - 0.5 && drawn.x + drawn.width <= box.x + box.width + 0.5,
+                "the lines stand inside the box: " + JSON.stringify({ drawn: drawn, box: box }));
+            tryVerify(() => words.lastLineText() !== null, 2000, "the last line reads");
+            verify(words.lastLineText().trim().endsWith(text.split(" ").pop()), "the last line ends on his last word: " + words.lastLineText());
         }
 
         // A held request takes the card's body at once: his words, which

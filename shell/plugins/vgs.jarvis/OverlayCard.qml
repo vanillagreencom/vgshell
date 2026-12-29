@@ -149,7 +149,7 @@ Item {
     // limit, so a screen line's wider width never outlasts its task.
     readonly property real contentNatural: Math.min(content.kind === "screen" ? lineMaxWidth : maxWidth, Math.ceil(Math.max(
         content.status !== "" ? statusRow.implicitWidth : 0,
-        content.body.kind === "heard" ? Math.min(heardLine.implicitWidth, heardFit.atWide) : 0,
+        content.body.kind === "heard" ? Math.min(heardMetrics.advanceWidth, heardFit.atWide) : 0,
         content.body.kind === "answer" ? Math.min(answerMetrics.advanceWidth, answerFit.atWide) : 0,
         content.body.kind === "input" ? Math.min(silenceLine.implicitWidth, silenceFit.atWide) : 0,
         content.body.kind === "action" ? Math.min(faultAction.implicitWidth, faultFit.atWide) : 0)))
@@ -207,6 +207,15 @@ Item {
         if (lineKey !== "") lineFadeIn.start();
     }
     NumberAnimation { id: lineFadeIn; target: box; property: "lineFade"; from: 0; to: 1; duration: box.look.lines.fade }
+    // His whole words' one-line width. The label draws their tail, which
+    // follows the label's width, so the box's width never reads the label
+    // back: that read looped through the tail and left the label laid out
+    // on one line.
+    TextMetrics {
+        id: heardMetrics
+        font: heardLine.font
+        text: heardLine.whole
+    }
     TextMetrics {
         id: answerMetrics
         font: heardLine.font
