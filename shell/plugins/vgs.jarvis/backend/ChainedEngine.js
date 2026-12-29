@@ -77,6 +77,10 @@ const PROGRESS_AFTER_MS = 4000;
 // The one sentence a voice preview speaks.
 const PREVIEW_LINE = "This is how I sound when I answer you.";
 const HISTORY_TURNS = 40;
+// Leave the frame at the floor available for a continuation.
+const FIRST_OUTPUT_MS = 1220;
+const VOICE_GROWTH_MS = 6000;
+const VOICE_TURN_CHARS = 65536;
 
 function earcon(kind) {
     const frames = PCM_RATE * (kind === "start" ? 150 : 170) / 1000;
@@ -772,7 +776,8 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         const c = { gen, plan: activePlan, entry, recipients, net, retired: new Set(), speech: null, spoken: null, liveOpen: null, brainOwner: { value: null }, guidance: null, owner: null, fleet: "", grants: [], heard: null, relay: null, retried: null, unmatched: null,
             decisions: new Set(), releasePending: null, late: new Map(), results: [], turn: null, last: null,
             collection: null, answerUtterance: null, rev: 0, quiet: Promise.resolve(), live: null, stream: null,
-            turns: 0, historyLabels: new Set(), failedAccounts, resume: null, selection, prior: null, closingPlayback: null };
+            turns: 0, historyLabels: new Set(), failedAccounts, resume: null, selection, prior: null, closingPlayback: null,
+            voiceTurn: null, voiceCaption: null, captionFlush: null };
         if (savedBrain !== null) {
             const saved = savedBrain;
             savedBrain = null;
@@ -846,6 +851,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         // another live generation. The suspended MCP bridge admits no calls.
         if (keepHistory && c.turn !== null) brain.cancel({ gen: c.gen, target: c.turn.op }, () => {});
         conversation = null;
+        discardVoice(c);
         closeStream(c, null);
         cancelRelease(c);
         c.grants.length = 0;
@@ -1289,7 +1295,10 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             if (items.some(item => Policy.release(item, c.recipients, c.grants).kind !== "send")) return false;
             // A duplex voice captions the words it speaks, as for a reply.
             if (c.live !== null) {
-                for (const item of items) c.live.commentary(turn.delegation, item, { line: true });
+                voiceOutput(c, turn, allowed => {
+                    if (!allowed || turn.speaking || turn.replyStarted) return;
+                    for (const item of items) c.live.commentary(turn.delegation, item, { line: true });
+                });
                 return true;
             }
             for (const [at, item] of items.entries()) {
@@ -1422,6 +1431,16 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
 
     function stop(turn) {
         turn.stopped = true;
+        if (turn.voiceTurn !== undefined) {
+            const voice = turn.voiceTurn;
+            const cancelled = voice.waiting.filter(entry => entry.turn === turn);
+            voice.waiting = voice.waiting.filter(entry => entry.turn !== turn);
+            if (voice.waiting.length === 0 && voice.timer !== null) {
+                clock.clear(voice.timer);
+                voice.timer = null;
+            }
+            for (const entry of cancelled) entry.deliver(false);
+        }
         turn.pendingLine = null;
         turn.waitingLine = null;
         clearProgress(turn);
@@ -1601,6 +1620,132 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         return result.kind === "started" && accepted;
     }
 
+    function voiceOutput(c, turn, deliver, speaks = true) {
+        const voice = turn.voiceTurn;
+        if (voice === undefined || voice.started) { deliver(!turn.stopped); return; }
+        voice.waiting.push({ turn, deliver, speaks });
+        wakeVoice(c, voice);
+    }
+
+    function wakeVoice(c, voice) {
+        if (voice.timer !== null) clock.clear(voice.timer);
+        voice.timer = null;
+        if (voice.waiting.length === 0 || voice.open > 0 || voice.parts.length > 0) return;
+        const left = voice.last + FIRST_OUTPUT_MS - clock.now();
+        if (left > 0) {
+            voice.timer = clock.set(() => wakeVoice(c, voice), left);
+            return;
+        }
+        const waiting = voice.waiting.splice(0);
+        for (const { turn, deliver, speaks } of waiting) {
+            const allowed = conversation === c && c.voiceTurn === voice && c.turn === turn && !turn.stopped;
+            if (allowed && speaks) closeVoice(c, voice);
+            deliver(allowed);
+        }
+    }
+
+    function closeVoice(c, voice) {
+        if (voice.started) return;
+        voice.started = true;
+        if (voice.text !== "") voiceUserCaption(c, voice, "final");
+    }
+
+    function discardVoice(c) {
+        const voice = c.voiceTurn;
+        c.voiceTurn = null;
+        if (voice === null) return;
+        if (voice.timer !== null) clock.clear(voice.timer);
+        voice.timer = null;
+        for (const { deliver } of voice.waiting.splice(0)) deliver(false);
+    }
+
+    function voiceTranscript(c, record) {
+        c.liveOpen?.transcript({ ...record, rev: ++c.rev });
+    }
+
+    function voiceUserCaption(c, voice, stage) {
+        const record = { role: "user", item: voice.id, text: voice.text, stage };
+        if (c.captionFlush === null) voiceTranscript(c, record);
+        else void c.captionFlush.then(() => {
+            if (conversation === c) voiceTranscript(c, record);
+        });
+    }
+
+    function finishVoiceCaption(c, turn, account, report) {
+        if (c.voiceCaption === null || c.voiceCaption !== turn) return;
+        c.voiceCaption = null;
+        voiceTranscript(c, { role: "assistant", item: "reply-" + turn.op, stage: "final", text: account?.text(report, true) ?? "" });
+    }
+
+    function voiceFrame(c, sink) {
+        const now = clock.now();
+        if (sink.inputSegment === undefined) {
+            const previous = c.voiceTurn;
+            if (previous === null || previous.started || now - previous.first >= VOICE_GROWTH_MS) {
+                if (previous !== null) {
+                    closeVoice(c, previous);
+                    // Stop an old answer at the next onset even if its brain
+                    // already finished. Its recorder and native input survive.
+                    dispatch({ type: "interrupt", preserveInput: true });
+                    discardVoice(c);
+                }
+                c.voiceTurn = { first: now, last: now, text: "", id: null, delegation: null, parts: [], open: 0,
+                    started: false, timer: null, waiting: [] };
+            }
+            const voice = c.voiceTurn;
+            sink.inputSegment = { voice, result: null, closed: false };
+            voice.parts.push(sink.inputSegment);
+            voice.open++;
+        }
+        sink.inputSegment.voice.last = now;
+    }
+
+    function voiceEnded(c, sink, committed) {
+        const segment = sink.inputSegment;
+        sink.inputSegment = undefined;
+        if (segment === undefined) return;
+        segment.closed = true;
+        segment.voice.open--;
+        if (!committed && segment.result === null) segment.result = { id: null, text: "" };
+        takeVoiceResults(c, segment.voice);
+    }
+
+    function recognized(c, segment, id, text) {
+        const voice = segment.voice;
+        if (conversation !== c || voice !== c.voiceTurn || segment.result !== null) return;
+        segment.result = { id, text: text.trim() };
+        takeVoiceResults(c, voice);
+    }
+
+    function takeVoiceResults(c, voice) {
+        if (conversation !== c || voice !== c.voiceTurn) return;
+        const old = voice.text;
+        while (voice.parts.length !== 0 && voice.parts[0].closed && voice.parts[0].result !== null) {
+            const result = voice.parts.shift().result;
+            if (result.text === "") continue;
+            if (voice.text.length + result.text.length + (voice.text === "" ? 0 : 1) > VOICE_TURN_CHARS) fail("live=turn-size");
+            voice.id ??= result.id;
+            voice.delegation = result.id;
+            voice.text += (voice.text === "" ? "" : " ") + result.text;
+        }
+        if (voice.text !== old) {
+            if (old !== "") dispatch({ type: "interrupt", preserveInput: true });
+            c.live.select(voice.delegation);
+            voiceUserCaption(c, voice, "partial");
+            c.liveOpen.events.delegation({ id: voice.delegation, text: voice.text, continuing: true });
+        }
+        wakeVoice(c, voice);
+    }
+
+    // Every brain's tool arrives at the router, including a native approval.
+    function admitVoiceTool(identity, release) {
+        const c = conversation;
+        const turn = c?.turn;
+        if (!turn || turn.gen !== identity.gen || turn.op !== identity.op || turn.voiceTurn === undefined || turn.voiceTurn.started) return false;
+        voiceOutput(c, turn, release, false);
+        return true;
+    }
+
     async function respond(c, turn, request) {
         try {
             const answering = c.brainOwner.value;
@@ -1639,6 +1784,8 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 case "text":
                     brainText?.write(turn, event.text);
                     const sentences = text.push(event.text);
+                    if (sentences.length !== 0 && turn.voiceTurn !== undefined && !turn.voiceTurn.started
+                            && !await new Promise(resolve => voiceOutput(c, turn, resolve))) return;
                     if (sentences.length !== 0) turn.replyStarted = true;
                     for (const sentence of sentences) say(c, turn, sentence);
                     stated(c, turn, text);
@@ -1653,6 +1800,8 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                         turn.phase = "routing";
                     }
                     const rest = text.finish();
+                    if ((rest.length !== 0 || event.reason !== "tool-calls") && turn.voiceTurn !== undefined
+                            && !turn.voiceTurn.started && !await new Promise(resolve => voiceOutput(c, turn, resolve))) return;
                     if (rest.length !== 0) turn.replyStarted = true;
                     for (const sentence of rest) say(c, turn, sentence);
                     stated(c, turn, text);
@@ -1754,12 +1903,13 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     // act (failed, or refused) hands the same words to the brain with that
     // account, so the brain can find another way.
     const FAST_LINES = { completed: "Done.", unknown: "I asked for it, but I could not confirm it." };
-    function fastTurn(c, e, done, call) {
+    function fastTurn(c, e, done, call, voice) {
         if (c.turn !== null) fail("brain-busy");
         const request = { kind: "tool-call", id: crypto.randomUUID(), tool: call.id, arguments: call.args, proposer: "matcher" };
         const turn = { gen: e.gen, op: e.op, done, labels: new Set(["desktop"]), speech: null, stopped: false, speaking: false,
             delegation: e.delegation, relay: null, phase: "fast", calls: [request], answers: new Map(),
             routing: request, caption: "", fast: { e } };
+        if (voice !== null) turn.voiceTurn = voice;
         c.turn = turn;
         c.last = turn;
         router.route(request, { gen: turn.gen, op: turn.op });
@@ -1976,9 +2126,11 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 }
             }
             // A fast call that did not act hands its turn back here unmatched.
-            const call = c.unmatched === e.op ? null : Tools.match(e.text);
+            const voice = c.voiceTurn?.delegation === e.delegation ? c.voiceTurn : null;
+            const call = c.unmatched === e.op || (voice !== null && (voice.open > 0 || voice.parts.length > 0)) ? null : Tools.match(e.text);
             if (call !== null) {
-                fastTurn(c, e, done, call);
+                if (voice !== null) closeVoice(c, voice);
+                fastTurn(c, e, done, call, voice);
                 return;
             }
             // A brain keeps the tools it started with, as every driver takes
@@ -2022,6 +2174,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 phase: "queued", calls: [], answers: new Map(), routing: null, caption: "", resendText: e.text, owner: e.owner,
                 routed: false, released: false, replyStarted: false, progressTimer: null, progressDue: false, step: null, lines: new Set(),
                 lineStream: null, pendingLine: null, waitingLine: null, fixed: new Set() };
+            if (voice !== null) turn.voiceTurn = voice;
             if (e.text.trim() === "") {
                 done("brain-done");
                 return;
@@ -2098,7 +2251,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 // A running call's real outcome follows on a later turn,
                 // whichever brain asks next: a fleet-route change may have
                 // replaced this one since.
-                const running = routing ? turn.calls.find(call => turn.routing === call) : undefined;
+                const running = routing && turn.voiceTurn?.started !== false ? turn.calls.find(call => turn.routing === call) : undefined;
                 if (running !== undefined) c.late.set(running.id, { call: running, op: turn.op });
                 // Every call in history gets an answer, so the next request is
                 // valid; a brain closed since keeps no history.
@@ -2188,6 +2341,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                     }
                     if (conversation === c && c?.live) {
                         c.live.played(e.source);
+                        if (turn?.voiceTurn !== undefined) finishVoiceCaption(c, turn, c.live.heard(turn.delegation), null);
                         if (turn?.relay?.answer && !turn.relay.done && c.live.heard(turn.delegation)?.pending === false) {
                             tasks.spoken?.(c.gen, turn.relay.line);
                             turn.relay.done = true;
@@ -2217,8 +2371,16 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 // reports, the reply at the speaker counts as unheard.
                 const account = c?.closingPlayback?.account ?? cut(c, turn);
                 if (account !== null) heard(c, turn, account.text(null));
+                let captionClosed;
+                if (c !== null && c !== undefined && c.voiceCaption === turn)
+                    c.captionFlush = new Promise(resolve => { captionClosed = resolve; });
                 return port.flush(e, report => {
                     if (account !== null && c.last === turn) heard(c, turn, account.text(report));
+                    if (captionClosed !== undefined) {
+                        finishVoiceCaption(c, turn, account, report);
+                        c.captionFlush = null;
+                        captionClosed();
+                    }
                     const own = speaking && c.live === null && c.last === turn && (report === null || report.source === turn.op);
                     if (own && turn.relay === null) heard(c, turn, report === null || flushedLine ? "" : report.heardText);
                     else if (own) unheard(c, turn);
@@ -2387,6 +2549,10 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             return setup.released;
         },
         observe(s) {
+            const active = conversation?.turn;
+            if (active?.voiceTurn !== undefined && s.action.kind === "running"
+                    && s.action.gen === active.gen && s.action.brain === active.op)
+                closeVoice(conversation, active.voiceTurn);
             const changedHistory = historyEpoch !== null && historyEpoch !== s.history.epoch;
             historyEpoch = s.history.epoch;
             if (changedHistory) forgetBrain();
@@ -2483,7 +2649,18 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         captureSink(e) {
             if (e.mode === "check") return spotting(e);
             const c = current(e.gen);
-            if (c.live !== null) return c.live.captureSink(e);
+            if (c.live !== null) {
+                const sink = c.live.captureSink(e);
+                if (sink !== null && e.mode === "conversation") {
+                    router.turnAdmission(admitVoiceTool);
+                    sink.speechFrame = onset => {
+                        if (conversation === c && (sink.inputSegment !== undefined || onset && state().approval.kind !== "held"))
+                            voiceFrame(c, sink);
+                    };
+                    sink.speechEnd = committed => voiceEnded(c, sink, committed);
+                }
+                return sink;
+            }
             const utterance = transcription(c, e);
             const collection = c.collection;
             if (collecting(c, collection) && collection.utterance === null) {
@@ -2537,7 +2714,21 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 // A failover reopens the session for the conversation, which
                 // speaks no preview a second time.
                 const { preview, ...reopen } = e;
-                const own = { ...events, renewal: () => renewal(c.gen), inputEnded: result => {
+                const own = { ...events, renewal: () => renewal(c.gen),
+                    recognized: (part, id, text) => recognized(c, part, id, text),
+                    replacing: () => {
+                        if (state().conversation.kind !== "interrupted"
+                                && (c.turn !== null || cut(c, c.last) !== null))
+                            dispatch({ type: "interrupt", preserveInput: true });
+                    },
+                    transcript: record => {
+                        if (record.role === "assistant" && c.last?.voiceTurn !== undefined) {
+                            if (record.stage === "final") return;
+                            c.voiceCaption = c.last;
+                            record = { ...record, item: "reply-" + c.last.op };
+                        }
+                        voiceTranscript(c, record);
+                    }, inputEnded: result => {
                     // inputEnded is one aggregate per capture, not each native segment.
                     log("jarvis: info input-aggregate=" + (result.empty ? "empty" : "text") + " gen=" + e.gen + " capture=" + result.capture);
                     events.inputEnded(result);
@@ -2560,7 +2751,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                         else heard(c, turn, value.text);
                     }
                 } };
-                c.liveOpen = { e: reopen, events: own };
+                c.liveOpen = { e: reopen, events: own, transcript: events.transcript };
                 c.live.port.open(e, own);
             },
             close(e) {
@@ -2570,6 +2761,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             flush(e) {
                 const c = conversation;
                 if (c === null || c.live === null) return;
+                if (!e.preserveInput) discardVoice(c);
                 // With no reply at the speaker no playback flush read the
                 // account: the words this interruption drops went unheard.
                 const account = c.heard?.turn === c.last ? null : cut(c, c.last);
@@ -2579,6 +2771,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                     c.last.display = null;
                 }
                 c.live.port.flush(e);
+                if (c.captionFlush === null) finishVoiceCaption(c, c.last, account, null);
                 if (account !== null) heard(c, c.last, account.text(null));
             },
             release() {

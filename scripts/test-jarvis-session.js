@@ -2018,7 +2018,7 @@ function invariants(before, e, r) {
         assert.equal(s.visibility.kind === "shown" ? s.indicator.kind === "shown" : s.barIndicator.kind === "listening", true);
         if (s.visibility.kind !== "shown") assert.equal(s.barIndicator.gen, s.gen);
         assert.equal(s.playback.kind === "idle" || s.duplex.kind === "full" && s.engine.kind === "duplex"
-            && s.playback.kind === "playing" && s.input.kind !== "check", true);
+            && ["playing", "flushing"].includes(s.playback.kind) && s.input.kind !== "check", true);
         assert.notEqual(s.fault.kind, "error");
         assert.notEqual(s.turn.kind, "cancelling");
         assert.equal(s.gate.kind === "up" || s.input.kind === "check" && s.gate.reason === "unconfigured", true);

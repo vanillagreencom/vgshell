@@ -1204,7 +1204,7 @@ function accept(line, direction) {
         if (["conversation", "preview", "context-reset"].indexOf(message.source) === -1
                 || message.source === "context-reset" && (message.role !== "user" || message.origin === null || message.stage !== "final"))
             fail("transcript-source");
-        if (message.origin !== null && (message.role !== "user" || !Session.turnOrigin(message.origin))) fail("transcript-origin");
+        if (message.origin !== null && !Session.turnOrigin(message.origin)) fail("transcript-origin");
         if (message.role !== "user" && message.role !== "assistant") fail("transcript-role");
         if (message.stage !== "partial" && message.stage !== "final") fail("transcript-stage");
         const retract = message.origin !== null && message.source === "conversation" && message.stage === "final";

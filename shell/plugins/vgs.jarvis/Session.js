@@ -281,7 +281,7 @@ function captureWanted(s) {
     var checking = s.input.kind === "check" && (s.gate.kind === "up" || s.gate.reason === "unconfigured")
         && s.fault.kind === "none" && ["waiting", "recording"].indexOf(s.check.kind) !== -1;
     return (canEngage(s) || checking)
-        && (s.playback.kind === "idle" || overlapping(s) && s.playback.kind === "playing")
+        && (s.playback.kind === "idle" || overlapping(s) && ["playing", "flushing"].indexOf(s.playback.kind) !== -1)
         && s.cue.kind === "none" && s.turn.kind !== "cancelling"
         && (s.engine.kind === "duplex" || s.turn.kind !== "thinking" || s.approval.kind === "held")
         && ["held", "conversation", "check"].indexOf(s.input.kind) !== -1
@@ -563,15 +563,19 @@ function toolDuration(e) {
         throw new Error("jarvis: session=tool-deadline tool=" + e.tool);
 }
 
-function interrupt(s, effects, at) {
+function interrupt(s, effects, at, preserveInput) {
     if (s.conversation.kind === "ended") return;
     s.conversation = { kind: "interrupted", purpose: s.conversation.purpose };
     cancelTurn(s, effects, at);
+    // A continuing recorder must hear the rest while the old brain cancels.
+    // The engine already serializes the next send on that cancellation.
+    if (preserveInput && s.turn.kind === "cancelling") s.turn = { kind: "none" };
     flushPlayback(s, effects);
     // A duplex engine drops its waiting words and the rest of the interrupted
     // reply. The brain's next turn carries the part Audio reports as heard.
     if (s.speech.kind === "open") {
-        effect(s, effects, "speech-flush", { gen: s.speech.gen, target: s.speech.op });
+        effect(s, effects, "speech-flush", preserveInput
+            ? { gen: s.speech.gen, target: s.speech.op, preserveInput: true } : { gen: s.speech.gen, target: s.speech.op });
         s.speech.reply = { kind: "none" };
     }
     dropApproval(s, effects, "interrupt", at);
@@ -901,7 +905,7 @@ function reduce(state, e, restartFor) {
         break;
     case "interrupt":
         if (["waiting", "recording", "finishing"].indexOf(s.check.kind) !== -1) end(s, effects, e.at, "interrupt", false);
-        interrupt(s, effects, e.at);
+        interrupt(s, effects, e.at, e.preserveInput === true);
         break;
     case "capture-opened":
         if (!live(s, e, "capture", ["opening"])) { stale(s); break; }
@@ -944,7 +948,7 @@ function reduce(state, e, restartFor) {
         if (e.type === "delegation") {
             if (!canDelegate(s, e)) { stale(s); break; }
             cancelTurn(s, effects, e.at);
-            requestToolCancel(s, effects);
+            if (e.continuing !== true) requestToolCancel(s, effects);
             // A new request drops the words the voice held for the old one.
             if (s.speech.reply.kind === "due") s.speech.reply = { kind: "none" };
             if (s.conversation.kind === "interrupted") s.conversation = { kind: "active", purpose: s.conversation.purpose };
@@ -1225,7 +1229,7 @@ function reduce(state, e, restartFor) {
             break;
         }
         effect(s, effects, "transcript", { role: e.role, text: e.text, stage: e.stage, rev: e.rev,
-            origin: e.role === "user" && e.item !== undefined ? nativeOrigin(s, e.item) : null,
+            origin: e.item !== undefined ? nativeOrigin(s, e.item) : null,
             source: previewConversation(s) || (s.turn.kind === "thinking" && s.turn.op === e.op && s.turn.origin === "preview")
                 ? "preview" : "conversation" });
         if (String(e.text).trim() !== "") activity(s, e.at);

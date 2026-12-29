@@ -139,6 +139,7 @@ class Audio {
         this.reads = new Set();
         this.defaults = noDefaults(null);
         this.capture = null;
+        this.resumeCapture = null;
         this.playback = null;
         this.feed = null;
         this.playbackFeed = null;
@@ -156,6 +157,9 @@ class Audio {
                 let result = {};
                 try {
                     if (capture?.gate !== null && capture?.gate !== undefined) {
+                        if (capture.e.mode === "conversation" && this.state.playback.kind === "playing")
+                            this.resumeCapture = { gen: capture.e.gen,
+                                floor: capture.gate.peaks.length === 0 ? 0 : Math.min(...capture.gate.peaks) };
                         if (capture.gate.tail.length && capture.gate.opening === null) {
                             const bytes = capture.gate.tail;
                             const tail = bytes.subarray(0, bytes.length - bytes.length % 2);
@@ -623,9 +627,12 @@ class Audio {
         try {
             await this.release;
             if (!this.allowed("capture")) throw new Error("capture-refused");
+            const resume = this.resumeCapture?.gen === e.gen ? this.resumeCapture : null;
+            this.resumeCapture = null;
             capture = { kind: "opening", owner: null, e, failed, target: null, from: null, sound: "waiting", frames: 0, peak: 0, forwarded: 0,
                 gate: this.state.engine.kind === "duplex" ? { active: false, remaining: 0, committed: false, open: 0, unbroken: false,
-                    peaks: [], next: 0, tail: Buffer.alloc(0), origin: null, opening: [], openingPeak: 0 } : null };
+                    peaks: [], next: 0, tail: Buffer.alloc(0), origin: null, opening: [], openingPeak: 0,
+                    resume, quiet: 0 } : null };
             this.capture = capture;
             await this.discover();
             if (!this.allowed("capture") || this.capture !== capture) return;
@@ -709,7 +716,9 @@ class Audio {
         gate.active = false;
         gate.remaining = 0;
         gate.open = 0;
-        gate.committed = feed.endInput() || gate.committed;
+        const committed = feed.endInput();
+        feed.speechEnd?.(committed);
+        gate.committed = committed || gate.committed;
     }
 
     feedCloudInput(capture, feed, pcm, origin) {
@@ -726,6 +735,14 @@ class Audio {
             const frame = bytes.subarray(offset, offset + CLOUD_FRAME_BYTES);
             const frameOrigin = offset === 0 ? firstOrigin : origin;
             const level = cloudLevel(frame);
+            // After half-duplex playback the first sound could be the tail
+            // of speech the closed recorder missed. Admit a fresh onset only.
+            if (gate.resume !== null) {
+                const threshold = Math.max(CLOUD_SPEECH_PEAK, gate.resume.floor * CLOUD_SPEECH_RATIO);
+                gate.quiet = level < threshold ? gate.quiet + frame.length / 2 : 0;
+                if (gate.quiet < CLOUD_HANGOVER_FRAMES) continue;
+                gate.resume = null;
+            }
             gate.peaks[gate.next] = level;
             gate.next = (gate.next + 1) % (CLOUD_FLOOR_FRAMES * 2 / CLOUD_FRAME_BYTES);
             const floor = Math.min(...gate.peaks);
@@ -754,6 +771,7 @@ class Audio {
         const speech = Math.max(CLOUD_SPEECH_PEAK, floor * CLOUD_SPEECH_RATIO);
         const samples = frame.length / 2;
         if (level >= speech) {
+            feed.speechFrame?.(!gate.active);
             gate.active = true;
             gate.remaining = CLOUD_HANGOVER_FRAMES;
         } else gate.remaining = Math.max(0, gate.remaining - samples);

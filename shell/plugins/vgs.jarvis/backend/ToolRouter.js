@@ -119,6 +119,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
     // The rows marked once and any uncertain screen task, each as "gen:op:tool".
     const spent = new Set();
     let closed = false;
+    let turnAdmission = null;
 
     function sync(s) {
         // A forward or screen task still reading status has proposed no action.
@@ -320,6 +321,16 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         if (request.kind !== "tool-call" && request.kind !== "approval") throw new Error("jarvis: router=request-kind");
         if (request.proposer !== undefined && (request.proposer !== "matcher" || request.kind !== "tool-call"))
             throw new Error("jarvis: router=proposer");
+        // Wait before taking a target, auditing, or judging permission.
+        // Resuming re-enters the same stale-turn check even after cancellation.
+        let resumed;
+        if (request.proposer !== "matcher" && turnAdmission?.(turn, () => { resumed = routeReady(request, value); }))
+            return resumed ?? { kind: "waiting" };
+        return routeReady(request, value);
+    }
+
+    function routeReady(request, value) {
+        const turn = value.turn;
         if (closed) return refuse(value, { reason: "router-closed" });
         // Arriving calls cannot outrun Session's monotonic deadline judge.
         dispatch({ type: "deadline", gen: turn.gen, op: turn.op });
@@ -681,7 +692,8 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
             }
         }
     };
-    return Object.freeze({ register, offer, route, observe, interrupted, ports });
+    return Object.freeze({ register, offer, route, observe, interrupted, ports,
+        turnAdmission(admit) { turnAdmission = admit; } });
 }
 
 module.exports = { create, SCREEN_RETRY };

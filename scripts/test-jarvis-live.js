@@ -2505,18 +2505,67 @@ world(async () => {
         assert.equal(w.logs.some(line => line.includes("example.com") || line.includes("bold")), false);
     }
 
-    // Characterize the unfixed daemon with scripted provider events and PCM.
-    async function pauseTrace({ P, conn, offset, root, server, messages, last, wait }) {
+    // The native programs are the same fixtures their own adapter suites run.
+    function pauseBrain(provider, root, victim) {
+        const account = path.join(process.env.HOME, "." + provider);
+        const standin = path.join(process.env.JARVIS_TEST_ROOT, "standins", provider);
+        const ready = path.join(root, "answer-ready");
+        const fixture = path.join(tree, "scripts/fixtures/jarvis-" + provider);
+        const state = process.env.XDG_STATE_HOME;
+        const logs = file => fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map(JSON.parse) : [];
+        fs.mkdirSync(account);
+        let prompts, cleanup;
+        if (provider === "claude") {
+            fs.copyFileSync(path.join(fixture, "claude"), standin, fs.constants.COPYFILE_EXCL);
+            fs.writeFileSync(path.join(account, "script.json"), JSON.stringify({ tree, turns: [
+                [{ tool: "files_delete", arguments: { path: victim } }],
+                [{ stream: [" "], hold: ready }, { text: "Current answer." }]
+            ] }));
+            prompts = () => logs(path.join(account, "events.jsonl")).filter(row => row.kind === "input" && row.value.type === "user")
+                .map(row => JSON.stringify(row.value.message.content));
+            cleanup = [];
+        } else {
+            const stub = fs.readFileSync(path.join(fixture, "codex-stub.js"), "utf8");
+            const step = "        else if (step.interrupt)";
+            assert.equal(stub.split(step).length, 2);
+            fs.writeFileSync(standin, stub.replace(step, '        else if (step.hold) {\n'
+                + '            while (!fs.existsSync(step.hold)) await new Promise(resolve => setTimeout(resolve, 5));\n'
+                + "        }\n" + step), { mode: 0o700, flag: "wx" });
+            cleanup = ["codex-recorded.ndjson", "codex-scenario.json", "codex-calls", "codex-log"].map(name => path.join(state, name));
+            fs.copyFileSync(path.join(fixture, "recorded.ndjson"), cleanup[0]);
+            const item = { type: "fileChange", id: "old_patch", changes: [{ path: victim, kind: { type: "add" }, diff: "+fixture\n" }], status: "inProgress" };
+            const scope = { threadId: "$THREAD", turnId: "$TURN" };
+            fs.writeFileSync(cleanup[1], JSON.stringify({ turns: [
+                [{ notify: "item/started", params: { ...scope, startedAtMs: 1, item } },
+                    { request: "item/fileChange/requestApproval", params: { ...scope, itemId: item.id, startedAtMs: 1 } }],
+                [{ hold: ready }, { notify: "item/agentMessage/delta", params: { ...scope, itemId: "answer", delta: "Current answer." } },
+                    { complete: "completed" }]
+            ] }));
+            prompts = () => logs(cleanup[3]).filter(row => row.direction === "in" && row.message.method === "turn/start")
+                .map(row => JSON.stringify(row.message.params.input));
+        }
+        return { account, prompts, release: () => fs.writeFileSync(ready, ""), close() {
+            fs.rmSync(account, { recursive: true });
+            for (const file of [standin, ...cleanup]) fs.rmSync(file, { force: true });
+        } };
+    }
+
+    async function pauseTrace({ P, conn, offset, root, server, messages, last, wait, scenario, victim, rows, native }) {
         const first = "This is a test.";
-        const second = "Please ask my main Jarvis what time it is on his computer,";
-        const tail = "and tell me his answer.";
+        const second = "Please ask my main Jarvis what time it is on his computer, and tell me his answer.";
+        const firstEnd = 500;
+        const secondStart = firstEnd + scenario.pause;
+        const secondEnd = secondStart + 400;
+        const split = scenario.pause === 1500;
+        const floor = 1220;
         const pcmFile = path.join(root, "pcm");
         const captureLog = path.join(root, "capture");
+        const outputLog = path.join(root, "first-output");
         const playback = path.join(process.env.HOME, "playback-bytes");
-        const at = time => fs.writeFileSync(offset, String(time));
-        const trace = (event, detail) => console.log(JSON.stringify({
-            voice: P.setting, at: Number(fs.readFileSync(offset, "utf8")), event, detail
-        }));
+        const at = time => {
+            assert.ok(time >= Number(fs.readFileSync(offset, "utf8")), "the trace clock only advances");
+            fs.writeFileSync(offset, String(time));
+        };
         const ends = () => conn.events.filter(event => P === REALTIME ? event.type === "input_audio_buffer.commit"
             : event.realtimeInput?.audioStreamEnd === true).length;
         const read = file => fs.existsSync(file) ? fs.readFileSync(file) : Buffer.alloc(0);
@@ -2532,94 +2581,146 @@ world(async () => {
             await wait(() => read(captureLog).length >= before + PCM_RATE * ms / 1000, "Audio processes the scheduled frames");
             await conn.sync();
         };
-        const played = value => read(playback).includes(Buffer.from([value, value]));
-        const transcript = (role, text) => messages.some(message => message.type === "transcript"
-            && message.role === role && message.text.includes(text));
-        const answer = (name, byte, text) => {
-            P.begin(conn, name);
-            P.chunk(conn, PCM_RATE * 2 / 50, byte, name);
-            P.said(conn, text, name);
-        };
-        await wait(() => last()?.capture.kind === "open", "the quiet recorder opens");
-        trace("microphone-open");
-        await frame(100, 20, true);
-        trace("input-open", first);
-        await frame(500, 380, true);
-        await frame(680, 180, false);
-        await wait(() => P.sent(conn).length === PCM_RATE * 2 * 580 / 1000 * P.rate, "the provider gets all 580 ms so far");
-        assert.equal(ends(), 0);
-        trace("no-boundary", "180 ms of quiet PCM");
-        await frame(700, 20, false);
-        await wait(() => ends() === 1, "the gate commits after 200 ms of quiet PCM");
-        assert.equal(server.requests.length, 0);
-        trace("input-boundary", "200 ms of quiet PCM, before provider result");
-        at(720);
-        P.heard(conn, "pause_first", first);
-        await wait(() => server.requests.length === 1, "the first transcript reaches the brain");
-        trace("turn-1-close", first);
-        const firstReply = await conn.event(P.SPEAK);
-        assert.equal(P.words(firstReply), "First answer.");
-        trace("answer-1-requested", P.words(firstReply));
-
-        await frame(1300, 20, true);
-        trace("input-open", second);
-        await frame(2100, 780, true);
-        await frame(2300, 200, false);
-        await wait(() => ends() === 2, "the gate commits the second segment");
-        trace("input-boundary", "200 ms of quiet PCM");
-        at(2320);
-        answer("pause_old", 17, "First answer.");
-        await wait(() => last()?.capture.kind === "closed" && played(17), "the first reply plays with the microphone closed");
-        const player = last().playback.op;
-        trace("microphone-closed");
-        trace("answer-1-start", "First answer.");
-        at(2340);
-        P.part(conn, "pause_second", second);
-        await conn.sync();
-        trace("turn-2-transcript-open", second);
-        // Leave Google's own turnComplete pending while the old answer streams.
-        if (P === GEMINI) conn.nativeSend({ serverContent: { inputTranscription: { finished: true } } });
-        else P.heard(conn, "pause_second", second);
-        await wait(() => server.requests.length === 2, "the new turn replaces the old brain request");
-        trace("turn-2-close", second);
-        const captured = read(captureLog).length;
-        offer(2640, 300, true);
-        assert.equal(last().capture.kind, "closed");
-        P.chunk(conn, PCM_RATE * 2 / 50, 34, "pause_old");
-        P.said(conn, "Old answer continued.", "pause_old");
-        await wait(() => played(34) && transcript("assistant", "Old answer continued."), "late old audio and caption still reach the desk");
-        assert.equal(read(captureLog).length, captured);
-        assert.equal(ends(), 2);
-        assert.equal(fs.statSync(pcmFile).size, PCM_RATE * 2 * 300 / 1000, "nobody read the offered tail");
-        fs.unlinkSync(pcmFile);
-        trace("input-lost", tail);
-        trace("answer-1-still-playing", "Old answer continued.");
-        at(2700);
-        P.end(conn, "pause_old");
-        await conn.sync();
-        trace("answer-1-audio-end");
-        if (P === GEMINI) {
-            conn.nativeSend({ serverContent: { turnComplete: true } });
+        const heard = async (start, end, count, item, text, providerDelay = 200) => {
+            await frame(start, 20, true);
+            await frame(end, end - start - 20, true);
+            await frame(end + 180, 180, false);
+            assert.equal(ends(), count - 1);
+            await frame(end + 200, 20, false);
+            await wait(() => ends() === count, "Audio sends the native end after 200 ms");
+            at(end + providerDelay);
+            if (split && count === 2 && P === GEMINI) nativeResult(conn, item, text);
+            else P.heard(conn, item, text);
             await conn.sync();
+        };
+        const played = value => read(playback).includes(Buffer.from([value, value]));
+        const transcript = role => messages.filter(message => message.type === "transcript" && message.role === role);
+        const answer = (id, byte, text) => {
+            P.begin(conn, id);
+            P.chunk(conn, PCM_RATE * 2 / 50, byte, id);
+            P.said(conn, text, id);
+        };
+        let releaseFirst, releaseSecond;
+        const firstReady = new Promise(resolve => { releaseFirst = resolve; });
+        const secondReady = new Promise(resolve => { releaseSecond = resolve; });
+        const userText = request => JSON.stringify(request.body.messages.findLast(message => message.role === "user").content);
+        const fast = scenario.quick;
+        const prompts = native?.prompts ?? (() => server.requests.filter(request => request.body !== null).map(userText));
+        if (native === null && !fast) {
+            server.replies.push(scenario.action
+                ? [{ wait: firstReady }, ...BrainFixture.calls({ id: "old_call", name: "files_delete", arguments: { path: victim } })]
+                : BrainFixture.text({ wait: firstReady }, "Kept prefix. Dropped suffix."));
         }
-        at(2720);
-        const secondReply = await conn.event(P.SPEAK);
-        assert.equal(P.words(secondReply), "Second answer.");
-        answer("pause_new", 51, "Second answer.");
-        await wait(() => played(51) && transcript("assistant", "Second answer."), "the second answer reaches the same playback");
-        assert.equal(last().playback.op, player, "the new answer reuses the old player");
-        trace("answer-2-start", P.words(secondReply));
-        at(2740);
-        P.end(conn, "pause_new");
-        await conn.sync();
-        trace("answer-2-audio-end");
-        at(3240);
-        await wait(() => last()?.playback.kind === "idle" && last()?.capture.kind === "open", "the playback gap ends and capture reopens");
-        trace("playback-stop");
-        trace("microphone-open");
-        assert.equal(server.requests.length, 2);
-        assert.equal(conn.count(P.SPEAK), 2, "the replacement drops the still-queued old sentence");
-        assert.ok(!transcript("user", tail));
+        if (native === null) server.replies.push(BrainFixture.text({ wait: secondReady }, "Current answer."));
+        try {
+            await wait(() => last()?.capture.kind === "open", "the recorder opens");
+            await heard(100, firstEnd, 1, "pause_first", fast ? "turn the volume up" : first, fast ? 700 : 200);
+            if (fast) {
+                await wait(() => rows().some(row => row.kind === "action" && row.tool === "media.volumeStep"),
+                    "the exact command acts as soon as the provider reports its words");
+                assert.equal(server.requests.length, 0, "the whole phrase uses the matcher without a brain reply");
+                const confirmation = await conn.event(P.SPEAK);
+                assert.equal(P.words(confirmation), "Done.");
+                P.begin(conn, "quick");
+                P.end(conn, "quick");
+                await conn.sync();
+            } else {
+                await wait(() => prompts().length === 1, "the brain starts at the first segment's recognition");
+                assert.ok(prompts()[0].includes(first));
+            }
+            if (native !== null) {
+                await wait(() => read(outputLog).length > 0, "the native action reaches the floor during the pause");
+                assert.equal(rows().filter(row => row.kind === "action").length, 0);
+            }
+
+            if (!fast && scenario.delay === 300) {
+                const waiting = read(outputLog).length;
+                at(firstEnd + scenario.delay);
+                releaseFirst();
+                await wait(() => read(outputLog).length > waiting, "the fast brain offers output during the pause");
+                assert.equal(conn.count(P.SPEAK), 0, "the answer has not reached the voice");
+                assert.equal(last().approval.kind, "none", "an early action shows no approval before the floor");
+            }
+            if (split) {
+                at(firstEnd + floor);
+                assert.equal(P.words(await conn.event(P.SPEAK)), "Kept prefix.");
+                answer("old_kept", 17, "Kept prefix.");
+                await wait(() => played(17) && transcript("assistant").length > 0, "the prefix is played");
+                P.end(conn, "old_kept");
+                await conn.sync();
+                assert.equal(P.words(await conn.event(P.SPEAK)), "Dropped suffix.");
+                P.begin(conn, "old_late");
+                // Credit the 20 ms completed prefix behind Audio's 80 ms
+                // conservative write allowance. None of this padding is a word.
+                at(1860);
+                P.chunk(conn, PCM_RATE * 2 / 50 * 4, 0, "old_late");
+                await conn.sync();
+                at(1960);
+                await wait(() => read(playback).length >= PCM_RATE * 2 / 10, "Audio writes the whole prefix and padding");
+            }
+
+            await heard(secondStart, secondEnd, 2, "pause_second", second);
+            await wait(() => prompts().length === (fast ? 1 : 2), "the continuation reaches the brain immediately");
+            const joined = !fast && !split;
+            const expected = joined ? first + " " + second : second;
+            assert.ok(prompts().at(-1).includes(expected));
+            assert.equal(transcript("user").filter(message => message.stage === "final").length, joined ? 0 : 1);
+            releaseFirst();
+            if (scenario.action) {
+                assert.equal(last().action.kind, "none");
+                assert.ok(fs.existsSync(victim), "the old speculative action never runs");
+                assert.equal(last().approval.kind, "none");
+            }
+            if (split) {
+                P.chunk(conn, PCM_RATE * 2 / 50, 34, "old_late");
+                P.said(conn, "Dropped suffix.", "old_late");
+                P.end(conn, "old_late");
+                if (P === GEMINI) conn.nativeSend({ serverContent: { turnComplete: true } });
+                await conn.sync();
+                assert.ok(!played(34), "no old PCM reaches the speaker after the new onset");
+                assert.ok(!transcript("assistant").some(message => message.text.includes("Dropped suffix.")),
+                    "no old transcript reaches the conversation after the new onset");
+                assert.deepEqual(transcript("assistant").filter(message => message.stage === "final").map(message => message.text), ["Kept prefix."]);
+            }
+            const secondReadyAt = secondEnd + scenario.delay;
+            if (scenario.delay < floor) {
+                const waiting = read(outputLog).length;
+                at(secondReadyAt);
+                releaseSecond();
+                await wait(() => read(outputLog).length > waiting, "the second reply reaches the floor");
+                assert.equal(conn.count(P.SPEAK), fast ? 1 : split ? 2 : 0);
+            }
+            const answerAt = Math.max(secondReadyAt, secondEnd + floor);
+            at(answerAt);
+            releaseSecond();
+            native?.release();
+            const response = await conn.event(P.SPEAK);
+            assert.equal(P.words(response), "Current answer.");
+            assert.equal(conn.count(P.SPEAK), fast ? 2 : split ? 3 : 1);
+            const users = transcript("user").filter(message => message.stage === "final");
+            assert.equal(users.at(-1).text, expected);
+            assert.equal(new Set(users.map(message => message.origin)).size, joined ? 1 : 2);
+            if (!split && !fast) {
+                answer("current", 51, "Current answer.");
+                await wait(() => last()?.capture.kind === "closed" && played(51), "half-duplex shuts the recorder during the answer");
+                offer(answerAt + 20, 100, true);
+                assert.ok(fs.existsSync(pcmFile), "closed capture cannot read the offered words");
+                fs.unlinkSync(pcmFile);
+                P.end(conn, "current");
+                await conn.sync();
+                at(answerAt + 520);
+                await wait(() => last()?.capture.kind === "open" && last()?.playback.kind === "idle", "playback releases capture");
+                const ended = ends(), forwarded = P.sent(conn).length;
+                await frame(answerAt + 820, 300, true);
+                await frame(answerAt + 1020, 200, false);
+                assert.deepEqual([ends(), P.sent(conn).length], [ended, forwarded], "speech already in progress is skipped after reopening");
+            }
+            console.log(JSON.stringify({ reading: "voice-turn", voice: P.setting, ...scenario,
+                brainReadyMs: scenario.delay, firstWordMs: answerAt - secondEnd, waitMs: Math.max(0, floor - scenario.delay) }));
+        } finally {
+            releaseFirst();
+            releaseSecond();
+        }
     }
 
     // The real daemon selects Accounts, the configured brain, Session,
@@ -2665,15 +2766,29 @@ world(async () => {
         assert.equal(source.split("performance.now()").length - 1, 3, "the daemon clocks share the injected offset");
         source = source.replaceAll("performance.now()", 'performance.now() + Number(fs.readFileSync(' + JSON.stringify(offset) + ', "utf8"))');
         const recordTool = path.join(process.env.JARVIS_TEST_ROOT, "standins/pw-record");
+        const volumeTool = path.join(process.env.JARVIS_TEST_ROOT, "standins/wpctl");
         const ordinaryRecorder = tracingPause ? fs.readFileSync(recordTool) : null;
         if (tracingPause) {
+            if (voiceStage.quick)
+                fs.writeFileSync(volumeTool, "#!/bin/bash\n[[ $1 == set-volume ]]\n", { mode: 0o700, flag: "wx" });
             source = source.replaceAll("performance.now() + Number", "Number");
             const audioFile = path.join(plugin, "backend/Audio.js");
-            const audio = fs.readFileSync(audioFile, "utf8");
+            let audio = fs.readFileSync(audioFile, "utf8");
+            if (voiceStage.pause === 1500) {
+                const echo = 'echoActive(engine = this.state?.engine.kind) {';
+                assert.equal(audio.split(echo).length, 2);
+                audio = audio.replace(echo, echo + ' return engine === "duplex";');
+            }
             const report = 'this.reportLevel(e.gen, "capture", pcm);';
             assert.equal(audio.split(report).length, 2);
             fs.writeFileSync(audioFile, audio.replace(report, report + `
                 require("node:fs").appendFileSync(${JSON.stringify(path.join(root, "capture"))}, "x".repeat(pcm.length / 2));`));
+            const engineFile = path.join(plugin, "backend/ChainedEngine.js");
+            const engineSource = fs.readFileSync(engineFile, "utf8");
+            const output = 'function voiceOutput(c, turn, deliver) {';
+            assert.equal(engineSource.split(output).length, 2);
+            fs.writeFileSync(engineFile, engineSource.replace(output, output + `
+                fs.appendFileSync(${JSON.stringify(path.join(root, "first-output"))}, "x");`));
             fs.writeFileSync(recordTool, `#!/usr/bin/env node
 const fs = require("node:fs");
 const file = ${JSON.stringify(path.join(root, "pcm"))};
@@ -2733,9 +2848,11 @@ setInterval(() => {
         const live = accounts.account(PROVIDERS.find(row => row.id === keyProvider), "fixture", { kind: "found" },
             { kind: "keyring", reference: kit.Secrets.ownReference(keyProvider, "fixture", main.origin) }).id;
         const local = PROVIDERS.find(row => row.id === "ollama");
-        const brain = accounts.account(local, "local", { kind: "found" }, { kind: "local", origin: local.origin }).id;
         const victim = path.join(process.env.HOME, "delegated-file-" + path.basename(root));
         fs.writeFileSync(victim, "fixture", { mode: 0o600 });
+        const native = tracingPause && voiceStage.brain !== undefined ? pauseBrain(voiceStage.brain, root, victim) : null;
+        const brain = native === null ? accounts.account(local, "local", { kind: "found" }, { kind: "local", origin: local.origin }).id
+            : accounts.signInFolders(voiceStage.brain).find(row => row.directory === native.account).id;
         const server = BrainFixture.brain(11434);
         await server.ready;
         const vocabularyStandin = path.join(process.env.JARVIS_TEST_ROOT, "standins/voxtype");
@@ -2795,7 +2912,7 @@ setInterval(() => {
         let releaseReply;
         const heldReply = new Promise(resolve => { releaseReply = resolve; });
         try {
-            const hello = { type: "hello", settings: { home, sounds: false, holdToTalk: !["unheard", "aggregate", "noisy-tail", "pause-trace"].includes(only), microphone: "", speaker: "", brain, model: "fixture-model", effort: "",
+            const hello = { type: "hello", settings: { home, sounds: false, holdToTalk: !["unheard", "aggregate", "noisy-tail", "pause-trace"].includes(only), microphone: "", speaker: "", brain, model: native === null ? "fixture-model" : "", effort: "",
                 fallbacks: only === "failover" ? [{ name: "backup", brain, model: "fixture-model" }] : [], taskTerminal: "auto",
                 safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask",
                     skydive: true,
@@ -2820,7 +2937,7 @@ setInterval(() => {
                 return;
             }
             await wait(() => last()?.gate.kind === "up", "the configured cloud voice raises the daemon gate");
-            assert.ok(server.catalogs.some(request => request.method === "GET" && request.url === "/v1/models"),
+            assert.ok(native !== null || server.catalogs.some(request => request.method === "GET" && request.url === "/v1/models"),
                 "the daemon reads the offered local model before admission");
             assert.equal(last().engine.kind, "duplex");
             // The Voice setting's offers: the selected cloud voice's voices.
@@ -2955,13 +3072,12 @@ setInterval(() => {
                 return;
             }
             if (tracingPause) {
-                server.replies.push(BrainFixture.text("First answer. Waiting old sentence."), BrainFixture.text("Second answer."));
                 press();
                 await wait(() => main.conns.some(conn => conn.rig === null && !conn.taken), "the trace daemon connects");
                 const conn = main.conns.find(conn => conn.rig === null && !conn.taken);
                 conn.taken = true;
                 await P.open(conn);
-                await pauseTrace({ P, conn, offset, root, server, messages, last, wait });
+                await pauseTrace({ P, conn, offset, root, server, messages, last, wait, scenario: voiceStage, victim, rows, native });
                 child.stdin.end();
                 assert.equal((await closed)[0], 0, stderr);
                 return;
@@ -3528,11 +3644,13 @@ setInterval(() => {
             if (child.exitCode === null) { child.kill("SIGKILL"); await closed; }
             if (ordinaryRecorder !== null) {
                 fs.writeFileSync(recordTool, ordinaryRecorder);
+                if (voiceStage.quick) fs.unlinkSync(volumeTool);
                 for (const name of ["playback-record", "playback-bytes"])
                     fs.rmSync(path.join(process.env.HOME, name), { force: true });
             }
             if (keyringMode !== null) fs.unlinkSync(keyringMode);
             if (captureSilenceOwned) fs.unlinkSync(captureSilence);
+            native?.close();
             fs.rmSync(captureSpeech, { force: true });
             fs.rmSync(captureRoom, { force: true });
             server.closeAll(); await server.close();
@@ -4055,11 +4173,18 @@ setInterval(() => {
         console.log("control=" + name + " detected");
     }
     try {
-        if (process.argv.includes("--pause-trace")) {
-            currentCase = "pause-trace";
-            for (const P of [REALTIME, GEMINI]) await daemonDelegation(kitFrom(backend), "pause-trace", P);
-            return;
+        currentCase = "pause-trace";
+        for (const P of [REALTIME, GEMINI]) {
+            for (const pause of [400, 800, 1200]) {
+                for (const delay of [300, 2000])
+                    await daemonDelegation(kitFrom(backend), "pause-trace", P, { pause, delay, action: pause === 800 && delay === 300 });
+            }
+            await daemonDelegation(kitFrom(backend), "pause-trace", P, { pause: 1500, delay: 300 });
+            await daemonDelegation(kitFrom(backend), "pause-trace", P, { pause: 800, delay: 300, quick: true });
         }
+        for (const brain of ["claude", "codex"])
+            await daemonDelegation(kitFrom(backend), "pause-trace", REALTIME, { pause: 800, delay: 2000, brain, action: true });
+        if (process.argv.includes("--pause-trace")) return;
         currentCase = "usageRows";
         await usageRows(kitFrom(backend));
         await control("realtime-usage", 'usage({ call: "realtime", usage: response.usage }, response.id);',
