@@ -1316,6 +1316,41 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
       expect_poll "of two clicks on an $kind window, the closing one $([[ $arrives == 2 ]] && echo arrives too || echo does not arrive)" "$((count + arrives))" bc_owner_under_clicks
     done
   }
+  # The pointer goes from Tailscale's icon along the bar and off it, over
+  # the first output's window and beside the panel. Hyprland can give the
+  # keyboard to the bar there, so the panel takes it back (PopupGrab.qml
+  # barPassed). A key sent before that would miss the panel: the shell's
+  # line for the grab says when to type.
+  bc_owner_past() { # LABEL
+    local lists line='popup grab: popups=1 bars=2 top=vgs\.tailscale$'
+    bc_owner_to vgs.tailscale "$1" && hover 2200 634 || return 1
+    read_count lists "$1: the grab's lines before the pointer leaves the bar" log_lines "$line" || return 1
+    hover 1800 1900 || return 1
+    expect_poll "$1: the panel is listed alone again" "$((lists + 1))" log_lines "$line"
+    bc_owner_escapes vgs.tailscale "$1"
+  }
+  # The bar gets the keyboard over any window under follow_mouse 1 and
+  # mouse_refocus, Hyprland's defaults. The window has the focus already, so
+  # one motion is enough. Under this layout's follow_mouse 2 it takes a
+  # tiled window below the pointer while a floating one has the focus, or
+  # the reverse (v0.57.2 InputManager.cpp mouseMoveUnified).
+  bc_owner_leaves() {
+    local address status=0 start="$failures"
+    bc_owner_rest || return 1
+    expect "Hyprland's default pointer focus applies" ok hypr eval 'hl.config({ input = { follow_mouse = 1, mouse_refocus = true } })'
+    expect "the keyboard follows the pointer" 1 bc_owner_option input:follow_mouse int
+    { bc_owner_focus "$bc_under" "for a pointer that leaves the bar" && bc_owner_past "off the bar under follow_mouse 1"; } || status=1
+    expect "the owner's pointer focus returns" ok hypr eval 'hl.config({ input = { follow_mouse = 2, mouse_refocus = false } })'
+    expect "the pointer follows independently of keyboard focus again" 2 bc_owner_option input:follow_mouse int
+    bc_owner_rest || status=1
+    address="$(other_address)" || return 1
+    expect "the other window floats" ok hypr dispatch "hl.dsp.window.float({ action = \"enable\", window = \"address:$address\" })"
+    expect_poll "one tiled client is left" "1452,660:2984x1640" bc_owner_clients
+    { bc_owner_focus "$other_pid" "for a pointer that leaves the bar" && bc_owner_past "off the bar from a floating window"; } || status=1
+    expect "the other window tiles" ok hypr dispatch "hl.dsp.window.float({ action = \"disable\", window = \"address:$address\" })"
+    expect_poll "the two clients are tiled again" "1452,660:2984x1640 12,40:1416x2508" bc_owner_clients
+    [[ $status == 0 && $start == "$failures" ]]
+  }
   # A panel in a layer, a window and the other output's bar.
   bc_owner_surfaces() {
     bc_owner_rest && bc_owner_to vgs.clock "Clock for the inbox by key" && bc_owner_to vgs.notifications "from Clock by key" &&
@@ -1396,6 +1431,7 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
     bc_owner_menus || status=1
     bc_owner_list || status=1
     bc_owner_closes || status=1
+    bc_owner_leaves || status=1
     bc_owner_surfaces || status=1
     bc_owner_drag || status=1
     bc_owner_lock || status=1

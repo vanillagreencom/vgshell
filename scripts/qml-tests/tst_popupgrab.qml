@@ -16,6 +16,7 @@ Item {
     component Bar: QtObject {
         property string name
         property bool backingWindowVisible: true
+        property bool pointerPast: false
         property var screen: ({ width: 800, height: 600 })
     }
     Bar { id: first; name: "first" }
@@ -99,6 +100,7 @@ Item {
         function init() {
             first.backingWindowVisible = true;
             second.backingWindowVisible = true;
+            first.pointerPast = false;
             PopupGrab.addBar(first);
             PopupGrab.addBar(second);
             commits = [];
@@ -310,6 +312,34 @@ Item {
             if (data.asked !== undefined) verify(data.asked === 0 ? made.asked === 0 : made.asked >= 1);
             if (data.open !== undefined) compare(made.visible, data.open);
             if (data.top !== undefined) compare(PopupGrab.members.map(member => member.name), [data.top]);
+        }
+
+        // Hyprland can give the bar the keyboard there, so the top is
+        // committed alone again. A held press must not see that commit.
+        function test_a_pointer_past_the_bar_gives_the_top_its_keys_back_data() {
+            return [
+                { tag: "a panel", commits: ["panel", "panel,first,second"] },
+                { tag: "a list over a panel", child: true, commits: ["child", "child,panel,first,second"] },
+                { tag: "a held press", held: true, commits: [], released: ["panel", "panel,first,second"] },
+                { tag: "a held press back on the bar", held: true, back: true, commits: [], released: [] },
+                { tag: "a held press that closed the chain", held: true, closed: true, commits: ["first,second"] },
+                { tag: "no chain", none: true }
+            ];
+        }
+        function test_a_pointer_past_the_bar_gives_the_top_its_keys_back(data) {
+            const panel = popup("panel", first, 0), child = menu("child", panel, 0);
+            if (!data.none) panel.show();
+            if (data.child) child.show();
+            if (!data.none) taken();
+            if (data.held) PopupGrab.barPressed(first, Qt.point(5, 5), "panel");
+            if (data.closed) panel.visible = false;
+            first.pointerPast = true;
+            PopupGrab.barPassed();
+            if (data.commits !== undefined) compare(taken(), data.commits);
+            if (data.back) first.pointerPast = false;
+            if (data.held) PopupGrab.barReleased(first);
+            if (data.released !== undefined) compare(taken(), data.released, "the release");
+            if (data.none || data.closed) compare(PopupGrab.grab, null, "no grab without a popup");
         }
 
         // A lock ends the grab during a press, and its release never comes.

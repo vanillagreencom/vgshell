@@ -272,6 +272,27 @@ Item {
                 }
             }
 
+            // Whether the pointer is past the bar's edge while the bar still
+            // gets its motion, as in a grab. A HoverHandler cannot tell this
+            // from a pointer that left the surface: it takes no point outside
+            // its window (Qt 6.12.1 QQuickPointerHandler::parentContains). A
+            // MouseArea does, and a leave clears it. It lies under the bar's
+            // items, since hover reaches no sibling below a hovered one
+            // (QQuickDeliveryAgentPrivate::deliverHoverEventRecursive).
+            readonly property bool pointerPast: around.containsMouse
+                && !contentItem.contains(around.mapToItem(contentItem, around.mouseX, around.mouseY))
+            onPointerPastChanged: if (pointerPast) PopupGrab.barPassed()
+            MouseArea {
+                id: around
+                // Farther than any output layout spans.
+                readonly property int reach: 65536
+                anchors.fill: parent
+                anchors.margins: -reach
+                z: -1
+                hoverEnabled: true
+                acceptedButtons: Qt.NoButton
+            }
+
             // Qt 6.12.1 QQuickDeliveryAgentPrivate::eventTargetsAppend visits
             // the high-z sibling first. QQuickPointHandler::handleEventPoint
             // takes a passive grab and leaves the press for the controls.

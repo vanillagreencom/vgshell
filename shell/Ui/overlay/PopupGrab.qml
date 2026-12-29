@@ -222,9 +222,23 @@ Singleton {
         if (members.length === 0) end();
         else if (pressedRoot !== null) Qt.callLater(closeUntouched, pressedRoot);
         pressedRoot = null;
+        if (window.pointerPast) barPassed();
     }
     function closeUntouched(popup) {
         if (members[0] === popup) dismiss(popup);
+    }
+
+    // The pointer went past the edge of the bar that still has it. Over a
+    // window outside the grab, Hyprland keeps the last pointer surface and
+    // can give it the keyboard, and the grab accepts a bar (v0.57.2
+    // InputManager.cpp mouseMoveUnified, FocusState.cpp rawSurfaceFocus).
+    // Listing the top alone moves the keys and the pointer to it, so the
+    // next motion finds the popup there (SeatManager.cpp CSeatGrab::remove,
+    // refocusGrab). That commit would end a held press, so the release makes
+    // it up. A pointer that leaves the bar's surface must not come here:
+    // each `list(true)` takes it off a bar it rests on and puts it back.
+    function barPassed() {
+        if (pressedBar === null) list(true);
     }
 
     Component {
