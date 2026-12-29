@@ -85,6 +85,30 @@ scripts/jarvis-selftest.sh --suite volume --brain <id>                          
 
 Choose the account id from the `sign-in-folders` output. Prepare local voice inputs before the self-test; it reads that setup rather than installing it. Its header names the additional device-fake and filtered-bus dependencies.
 
+### Jarvis Voice repairs
+
+Run the suite on home from the checkout under test. Use a signed-in Claude Code account with room for one Opus turn and two Haiku turns. Set `claude_id` to the account id from `sign-in-folders`.
+
+Prepare the local voice as above. Install the CPU ONNX build of voxtype and its configured model. The nested harness also needs `grim`, `magick`, `pw-cli` and the DejaVu Sans Bold font. Choose a new output directory for every run.
+
+```bash
+VOXTYPE_MODELS="$HOME/.local/share/voxtype/models" \
+scripts/jarvis-selftest.sh --suite repairs --brain "$claude_id" \
+  --out tmp/voice-repairs
+```
+
+The suite needs a PNG and a JSON record for each case. A failed or missing case gives a nonzero exit. Read the [case list](scripts/jarvis-selftest.sh) in the script header and the [verdict rules](docs/architecture/validation.md#jarvis-self-test) before interpreting the records.
+
+For the old-reader control, copy `4dd2f9d18` and replace its `scripts/jarvis-selftest.sh` with the current script. Run the screen case from that tree with a fresh output directory.
+
+```bash
+VOXTYPE_MODELS="$HOME/.local/share/voxtype/models" \
+scripts/jarvis-selftest.sh --suite repairs-screen --brain "$claude_id" \
+  --out tmp/voice-repairs-old
+```
+
+The control must fail with `brain=harness-line-limit` after Yes. If the old reader stops the program before the newline arrives, `repair.unterminatedBytes` must exceed 1,048,576.
+
 ## Regenerate
 
 ```sh

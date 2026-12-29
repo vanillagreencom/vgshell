@@ -160,41 +160,11 @@ The IPC bound prevents a stuck shell from hanging its row. It leaves headroom ab
 - Never let a wall-clock limit be a pass or fail verdict in a smoke row or a script test: load from another run on a shared core lengthens any time, and a world's CPU pressure does not count every such wait. A check that guards a cost judges a count, an order, a frame index or a blocked stand-in instead. A reading prints with its world CPU pressure and judges nothing. Review holds it.
 - Do keep a bound that only stops a hang, and fail it as a hang, not as slowness: `expect_poll`, `smoke_poll_tries`, `smoke_hold`'s waits, a deadline loop, `tryVerify`. Keep a lower bound, since load only lengthens time. `expect_run_end` in `scripts/smoke/harness.sh` fails a run the core never reads ended at the poll bound, and prints what the record directory holds for it.
 - Do take a quiet-host hold, where a row takes one, before creating the state its window reads, and keep dependent checks within that hold or its in-place downgrade. Record lock waits separately from timed observations.
-- These time checks are gone, each with what it was meant to catch and what catches it now:
-  - harness.sh's `latency_pressure_check` and `latency_pressure_verdict` judged every smoke reading by its world's CPU pressure; no smoke reading is judged.
-  - `scripts/measure-shader.sh`'s stop on a fresh 1 s CPU pressure reading above `latency_pressure_limit` or unread, in check mode and before calibration's first scene, kept a CPU-loaded host from being measured. The run now goes on: GPU timestamps keep CPU waits out of GPU cost, check mode reports a shader not measured when an on scene's world pressure is above the limit or unread, and calibration retakes a loaded window.
-  - `run_end_ceiling_ms`, 500 ms to the core's reading of a run's end, caught a listing read late; a run never read ended fails as a hang.
-  - The notices row's 500 ms install settle caught a repeated scan; each install run's end now starts exactly one scan, by `scanRevision`.
-  - The start row's 706 ms caught `vgshell start` running the runner in the foreground; such a start never returns, and `scripts/qml-smoke.sh`'s no-progress bound fails it as a hang, which `scripts/test-qml-smoke.sh` holds.
-  - The start-order row's 1426 ms first bar caught a slow start; D047's order checks stay, and a slower start is not caught.
-  - The lock row's 3212 ms relock caught a lock gap; the never-unlocked sampler and the takeover checks hold it, and a lock never confirmed fails at the 20 s poll bound.
-  - The launcher-latency row's 212 ms and its slow arm caught repeated hint solving per press; `scripts/qml-tests/tst_hintink.qml` counts the solver's input reads and fails when an equivalent ground, also one asked through `Theme.keyHintInk`, enters the solver again. Its key hold's 100 ms upper bound goes too; the 45 ms lower bound stays, and the down, up and sync log check holds the press order.
-  - The keyhints row's 4478 ms first and 200 ms later opens, and the `keyhints-slow` mutation, caught eager Tooltip window construction; `test_a_tooltip_owns_its_window_only_while_it_shows` in `scripts/qml-tests/tst_tooltip.qml` counts a tooltip's popup windows and fails one built before the tooltip shows. The rows-behind-the-first-frame check and its unbuilt-rows control stay.
-  - The jarvis-bubble row's 29 ms frame gap caught an animation driver not running at the window's first frame; the first-frames check and `scripts/qml-tests/tst_jarvis_bubble.qml` hold it.
-  - The open-split place table, the Power base pair and the Add Widget 50 ms control caught slower builds; no check catches a slower build now. The open-split row judges that System opened on Displays leaves at least one shown FirstView part unbuilt at its first frame, with the `open-split-eager` copy as its control, and its attachment control still proves `attach_ms`. The timing scope, the base export and the slot gate's open-split exclusive ticket and park window went with them.
-  - The theme-latency row's 240 ms warm open, 150 ms wallpaper, 150 ms median and 292 ms single readings caught a late publish, redraw or close; the hide-order, close-on-publish, steps and low-picture checks stay, and a slower apply is not caught.
-  - The notifications row's 116 ms emoji toast and 1376 ms inbox and history caught decode and helper cost; the visible-cards-only and no-helper-run checks hold the panels' card count and the helper, a slower decode of a card's images is not caught, and a reader with no count by the harness's poll bound fails as a hang. Its panel's 140 ms open, 50 ms switches, 98 and 58 ms frame gaps, 400 ms motion reach and retry median caught an eager build; the scroll-height, retention, offscreen, frame-order and motion-active checks hold it.
-  - The settings row's pinned-top frames between heights are no longer excused under pressure; they fail at any.
-  - The notifications hold fixture's late release, a release after the hold's bound, failed as late; it now passes, and its deadline bracket records its release time past the bound as `afterDeadline`. A hold that never releases fails.
-  - `scripts/test-qml-smoke.sh`'s cancellation world still starting at its 60 s readiness bound fails as a hang and prints its readings.
-  - The screensaver row's 6.5 s lock limit caught an idle watch registered at the wrong timeout; the row now reads the timeouts the core registered. The 4.5 s lock and 1.5 s cover lower bounds stay. A compositor that reports idle late is not caught before the row's hang bound.
-  - The jarvis-keys row's 7 s limit on a daemon read, and its early reading for a launcher that ended, caught a read that missed its bound or outwaited its launcher; the read's reported cause, `timeout` or `launcher-ended`, tells them apart, and the held read's lower bound stays.
-  - `scripts/qml-tests/tst_jarvis_orb.qml`'s one second of clock changes against frame ticks caught a paced state that draws too often and an active state that skips frames. The test holds each state's declared rate and that the shader's clock advances. The jarvis-bubble row judges the idle orb's swaps against its rate and speaking's, so a wrong pace in `muting` or `error` and a few skipped frames in an active state are not caught.
-  - `scripts/test-updates-check.sh`'s 3 s check caught probes run one after another; each probe now waits until all four have started. Its 1 s delivery caught a finished source published late; the held system result still proves that the others arrive before it, and a slower delivery is not caught.
-  - `scripts/test-vgshell-reload.sh`'s 3 s apply caught a reload hook that outlived its timeout; the hook now waits on a gate the test keeps shut, and the unbounded control ends only once the gate opens.
-  - `scripts/test-vgshell-tui.sh`'s 1000 ms wait caught a wait that polls for its run's end; the test now reads the wait blocked in `flock`. Its back-to-back wait must exit while the later run's command still holds, its `ssh` launcher must return while the terminal still runs, and its Ctrl-C helper must end with the command's status and not its reader's deadline.
-  - `scripts/test-vgshell-run.sh`'s 2 s and 3.5 s stops caught a runner that waits out its relaunch delay after TERM; the delay is now longer than the hang bound, so that runner still runs there, and the session read is held until TERM is sent.
-  - `scripts/test-vgshell.sh`'s 5 s refusal caught a restart that never reads its run's end; such a restart answers `start=timeout` in place of `start=exited`. A restart that reads the end late, within its own bound, is not caught.
-  - `scripts/test-jarvis-accounts.js`'s 3 s status command caught a missing bound; the stand-in's later signed-out answer shows it. Its 1.5 s email read caught the same; the silent program's SIGKILL shows that the bound, and not the program's own exit, ended the read.
-  - `scripts/test-jarvis-session-control.js`'s 3 s stop caught a run that waits for a child holding its output; the child now holds it past the test's hang bound, and the run's reported cause must be `timeout`.
-  - `scripts/test-jarvis-desktop.js`'s measured time under each executor's `timeoutMs` caught a limit shorter than the executor's own bounds; the test now adds up the bounds a path runs through on a clock of its own. A wait the executor takes outside its injected clock is not caught.
-  - `scripts/test-automations-engine.js`'s 15 s run caught a timeout that misses the command's group; the command records its SIGTERM, and its background child records outliving it.
-  - `scripts/test-smoke-teardown.sh`'s 10 s teardown caught a group signal that misses a running sink; the sink's own TERM record holds it.
-  - `scripts/test-gpu-fence.sh`'s 9 s terminal case caught a fenced command that outlives its terminal; the check for a process left in the namespace holds it, and a slower end is not caught.
-  - `scripts/test-vgshell-pkg-cli.js`'s 11 s stopped and timed-out checks caught a query group that never gets its SIGKILL; the query now sleeps past the test's 60 s hang bound, so such a check fails there as a hang. A grace longer than 5 s that still ends before that bound is not caught.
-  - `scripts/test-smoke-hypr-bound.sh`'s 3, 6 and 7 s cases caught a `hyprctl` call with no bound and calls made after a stall; a call with no bound now fails as a hang at 30 s, and each case holds the most calls that may reach the stand-in. A bound that ends late, before the hang bound, is not caught.
-  - `scripts/test-validate.sh`'s 10 s scratch removal caught a stop that waits for its rows before it removes the run's scratch root; the rows' shared hold, which only their deadline KILL ends, must still block an exclusive take once the root is gone. A slower removal before that KILL is not caught.
-  - `scripts/test-vpn-kill-switch.sh`'s 300 ms refusal caught a blocked TCP connect refused by ICMP, which fails only after it sends its first packet again; the connect must now fail with `ECONNREFUSED` after exactly one refused packet, and an ICMP rule is its control.
+- Keep the minimum launcher key hold, the screensaver cover and lock delays and the held Jarvis daemon wait. The checks in `scripts/smoke/launcher-latency.py` and the `screensaver` and `jarvis-keys` rows reject early completion.
+- A notification hold that releases late passes the timing check. `scripts/fixtures/notifications/hold-native.py` records the release time and `afterDeadline`. An early release fails. A hold that never releases fails as a hang.
+- A slow first bar, window build, theme apply, notification image decode or update delivery can pass. The screensaver row checks the registered timeouts and the order of cover and lock. A late idle report can pass before the hang bound.
+- The orb checks can miss wrong pacing in `muting` or `error` and skipped frames in an active state. The desktop executor test misses waits outside its injected clock.
+- A restart can read the run's end late and still pass. The terminal test checks for surviving processes after shutdown. The package and `hyprctl` tests can miss a longer grace or timeout within their hang bounds. The validator must remove scratch before the deadline KILL.
 - Do name the tool and the run that produced a ceiling's figures beside the ceiling, in the row header or code comment that holds it. Put a run's evidence on its tracker item, never in `docs/architecture/`. A budget without its measurement is a blocker. Review holds it.
 - Do calibrate the actual timed event with its source, engine, fixture, cache and compositor context named; an initial shell start does not establish a later restored shell's distribution. Review holds it.
 - Do record beside a ceiling the machine and the CPU pressure its readings ran under. Review holds it.
@@ -224,7 +194,7 @@ The IPC bound prevents a stuck shell from hanging its row. It leaves headroom ab
 
 ### Jarvis self-test
 
-`scripts/jarvis-selftest.sh` runs one shipped-daemon voice item in the nested sandbox, outside `jarvis_env_run`, and writes one record. The Jarvis rules above bind suites; these bind the self-test.
+`scripts/jarvis-selftest.sh` runs each turn with the shipped daemon in the nested sandbox, outside `jarvis_env_run`, and writes one record per turn. The Jarvis rules above bind suites; these bind the self-test.
 
 - Never select the self-test from `scripts/validate`; a person or a lane runs it by hand, and `validate` holds only its host-side test. Review holds it.
 - Do add a Jarvis voice item's utterance as a case in `scripts/jarvis-selftest-cases/`, run that case once with `scripts/jarvis-selftest.sh --suite <case>`, and report the case record's verdict, first audio and longest gap in `done:`. Recordings of a person's voice are never tracked; the owner's recordings stay on the host and reach a case only through `--voices DIR`. `scripts/test-jarvis-selftest.sh` holds the comparison.
@@ -242,65 +212,7 @@ The IPC bound prevents a stuck shell from hanging its row. It leaves headroom ab
 - Do give the sandbox its own voxtype config for a local voice turn. It points at `VOXTYPE_MODELS` in place, uses the CPU voxtype build, and makes the sandbox voice feed the default source before Jarvis starts. `scripts/test-jarvis-selftest.sh` holds it.
 - Never write the caller's voxtype models folder or talk to the caller's voxtype daemon. `scripts/test-jarvis-selftest.sh` holds the models checksum, and review holds the daemon boundary.
 - Never mark a record passed unless the turn completed and Jarvis committed a user turn. `scripts/test-jarvis-selftest.sh` holds it.
-
-### Jarvis Voice repairs
-
-Run this from the checkout of the commit under test on home. Use a signed-in
-Claude Code account with room for one Opus turn and two Haiku turns, a
-prepared local voice and the CPU voxtype model. The nested harness also needs `grim`,
-`magick`, `pw-cli` and the DejaVu Sans Bold font. Use a new output directory each time.
-
-```bash
-JARVIS_LOCAL_MODELS="$HOME/.local/share/vgshell/jarvis/local/models" \
-JARVIS_LOCAL_PYTHON="$HOME/.local/share/vgshell/jarvis/local/venv/bin/python" \
-VOXTYPE_MODELS="$HOME/.local/share/voxtype/models" \
-scripts/jarvis-selftest.sh --suite repairs --brain cli:e4134110cd83e1263fc5d6d99c1734ce \
-  --out tmp/voice-repairs
-```
-
-The suite selects `claude-opus-5-5` at low effort for Screen and
-`claude-haiku-4-5` for Card and Fault. Each case closes the sandbox
-welcome before speaking one question through the virtual microphone.
-The suite prints the question, what Jarvis heard and answered,
-the screen readings and the verdict. A pass needs three successful cases
-and one PNG and one JSON record for each. A failed or missing case gives
-a nonzero exit. The record's `passed` judges the turn. Its `repair.passed`
-judges the case, including the expected fault.
-
-- **Screen** presses Yes on Send screen content. The actual `vision.screen`
-  capture in the audit must read 2880 by 1800 at scale 2 and exceed
-  1,048,576 bytes. A complete Claude Code stdout line must also exceed
-  that limit. The shim counts bytes up to each newline as the program
-  writes them. It records the longest line and any unfinished tail.
-  `selftest=screen-line-too-short` means the turn never crossed the old
-  reader's limit. The last spoken word must match the word on the wallpaper.
-  The monitor must hear a reply after the final caption starts.
-- **Card** moves the pointer onto and off the orb, opens the three-dot
-  menu and moves into an entry. The card and its layer must stay in place.
-  The controls must stay visible at the same position while the menu is
-  open. The test closes the menu and presses No. The audit must show both
-  the decision to withhold the screen and the withheld transfer.
-- **Fault** removes the sandbox's voice source while Jarvis listens for a
-  reply to Claude Code's screen request. The audit must show a stopped
-  `device-lost` fault and the card must show Send to agent. The test opens the
-  dialog, chooses Claude Code and checks that Run becomes available.
-  Its press must hand the same fault to the harness terminal stand-in.
-
-For the old-reader control, copy `4dd2f9d18` and put the current
-`scripts/jarvis-selftest.sh` over its copy. From that tree, run the
-same screen case with a fresh output directory.
-
-```bash
-JARVIS_LOCAL_MODELS="$HOME/.local/share/vgshell/jarvis/local/models" \
-JARVIS_LOCAL_PYTHON="$HOME/.local/share/vgshell/jarvis/local/venv/bin/python" \
-VOXTYPE_MODELS="$HOME/.local/share/voxtype/models" \
-scripts/jarvis-selftest.sh --suite repairs-screen --brain cli:e4134110cd83e1263fc5d6d99c1734ce \
-  --out tmp/voice-repairs-old
-```
-
-The control must fail with `brain=harness-line-limit` after Yes. The old
-reader can stop the program before the newline arrives. In that case the
-record must show more than 1,048,576 bytes in the unfinished line.
+- Do use synthetic speech for [Jarvis Voice repairs](../../DEVELOPMENT.md#jarvis-voice-repairs). The self-test supplies the questions through `--tts`. The record's `passed` judges the turn. For the case verdict read `repair.passed`, which can pass on an expected failed turn.
 
 ## The canonical example
 
