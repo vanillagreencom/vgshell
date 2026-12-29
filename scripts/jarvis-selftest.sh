@@ -1922,7 +1922,9 @@ brain_program="${VGSHELL_SELFTEST_PROGRAM:-}"
 key_references=()
 copilot_keyring=false
 case "$brain_kind" in
-  unknown) refuse "argument=--brain reason=unknown-account" ;;
+  unknown)
+    [[ -z $skydive_input ]] || refuse "argument=--brain reason=unknown-account"
+    refuse "argument=--brain value=$brain reason=unknown-account" ;;
   cli)
     account_word=("$brain_first=$brain_second")
     # Resolve under the caller's HOME. A host account wrapper can replace
