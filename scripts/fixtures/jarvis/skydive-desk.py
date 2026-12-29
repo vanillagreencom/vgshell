@@ -248,6 +248,7 @@ def stop_at_input():
 
 if __name__ == "__main__":
     app = Desk([])
+    app.setDesktopFileName(Path(__file__).stem)
     app.setFont(QFont("Sans", 17))
     pages = dict(mail=mail, table=table, correction=table, menu=menu, drag=drag, scroll=scroll,
                  slow=slow, popup=popup, windows=notes, file=file, impossible=draft, end=draft)

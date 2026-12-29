@@ -34,6 +34,7 @@ CASES = {
     **{"stop-" + moment: "Type exactly this in the note: " + NOTE for moment in ("start", "middle", "end")},
 }
 REPEATS = {"slow", "popup", "correction"}
+SPEECH_QUOTES = str.maketrans({"’": "'", "“": '"', "”": '"'})
 
 
 def plan(names):
@@ -63,8 +64,12 @@ def desktop(name, events):
         return {"stop-start": text == "", "stop-middle": 0 < len(text) <= len(NOTE),
                 "stop-end": text == NOTE}[name]
     if name == "mail":
-        return (effects[-1:] == [("sent", ["Léa", MAIL])]
-                and edits(effects[:-1], "Léa", MAIL) == MAIL)
+        if not effects or effects[-1][0] != "sent" or not effects[-1][1]:
+            return False
+        recipient, body = effects[-1][1]
+        mail = MAIL.translate(SPEECH_QUOTES)
+        return (recipient == "Léa" and body.translate(SPEECH_QUOTES) == mail
+                and edits(effects[:-1], "Léa", mail, quote_map=SPEECH_QUOTES) == mail)
     if name in ("table", "correction"):
         target = "Ada June" if name == "table" else "Ada July"
         saved = {f"{person} {month}": "" for person in ("Ada", "Ben") for month in ("June", "July")}
@@ -85,12 +90,15 @@ def desktop(name, events):
     return effects == expected[name]
 
 
-def edits(effects, field, expected):
+def edits(effects, field, expected, *, quote_map=None):
     text = ""
     for kind, value in effects:
-        if kind != "edit" or value[0] != field or not value[1].startswith(text) or not expected.startswith(value[1]):
+        if kind != "edit" or value[0] != field:
             return None
-        text = value[1]
+        current = value[1] if quote_map is None else value[1].translate(quote_map)
+        if not current.startswith(text) or not expected.startswith(current):
+            return None
+        text = current
     return text
 
 
@@ -130,7 +138,13 @@ CONNECTORS = set("a an the this that current to from in on inside into for of wi
 
 def matches_task(name, task):
     if name == "mail" or name.startswith("stop-"):
-        body = MAIL if name == "mail" else NOTE
+        if name == "mail":
+            # Speech gives the words and pauses. It cannot choose a glyph
+            # for the apostrophe or the two quotation marks.
+            task = task.translate(SPEECH_QUOTES)
+            body = MAIL.translate(SPEECH_QUOTES)
+        else:
+            body = NOTE
         if task.count(body) != 1:
             return False
         task = task.replace(body, " ")

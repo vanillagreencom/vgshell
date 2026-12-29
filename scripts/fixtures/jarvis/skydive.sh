@@ -16,6 +16,12 @@ PY
   # The client reads the sign-in in place through its own read-only bind.
   account_word+=("CODEX_HOME=$skydive_input/sign-in")
   skydive_fixture="$source_repo/scripts/fixtures/jarvis/skydive"
+  # The compositor identifies a focused application through its desktop
+  # entry. The Wayland app id comes from the fixture's Python filename.
+  local applications="$home/.local/share/applications" app_id="${skydive_fixture##*/}-desk"
+  install -d -m 700 -- "$applications" || stopped fixture-applications-directory
+  printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Skydive test desktop' 'Exec=/usr/bin/python3' \
+    "StartupWMClass=$app_id" 'NoDisplay=true' >"$applications/$app_id.desktop" || stopped fixture-desktop-entry
   python3 -I "$skydive_fixture.py" plan "${skydive_cases[@]}" >"$sandbox/plan" || stopped scenario-plan
   mkdir -p -- "$out" || stopped scenario-output
   [[ ! -e $out/results.jsonl && ! -L $out/results.jsonl ]] || stopped scenario-output-exists
@@ -26,7 +32,7 @@ skydive_stop() {
   phase="$(ipc smoke readInstance service vgs.jarvis screenTask |
     py_reply 'import json,sys; print((json.load(sys.stdin) or {}).get("phase", "none"))')" || stopped stop-phase-unread
   printf '%s\n' "$(now_ms)" >"$case_dir/stop-at"
-  reply="$(ipc vgs.jarvis invoke stop)" || stopped stop-unread
+  reply="$(ipc vgs.jarvis invoke stop '')" || stopped stop-unread
   printf '%s\n' "$phase" >"$case_dir/stop-phase"
   printf '%s\n' "$reply" >"$case_dir/stop-reply"
 }
@@ -34,7 +40,7 @@ skydive_stop() {
 skydive_turn() {
   local name="$1" number="$2" kind="$3" text="$4" case_dir="$sandbox/$1-$2"
   local request=none card="" approved=false stopped_task=false turn=waiting until
-  local window_pid trace="$sandbox/skydive-brain.jsonl" audit="$home/.local/state/vgshell/jarvis/audit"
+  local window_pid conversation trace="$sandbox/skydive-brain.jsonl" audit="$home/.local/state/vgshell/jarvis/audit"
   mkdir -- "$case_dir" || stopped scenario-directory
   spawn_display "$case_dir/window.log" "${shell_env[@]}" QT_QPA_PLATFORM=wayland -- \
     /usr/bin/python3 -I "$skydive_fixture-desk.py" "$name" "$case_dir" "$5" || stopped scenario-window
@@ -94,10 +100,17 @@ skydive_turn() {
     >>"$out/results.jsonl" || stopped scenario-record
   last_turn="$turn"
   record_kind="$kind" record_value="$text"
-  if [[ $turn == ended=listening ]]; then
-    ipc vgs.jarvis invoke close >/dev/null || stopped turn-close
-    selftest_wait 10 idle traced phase || stopped turn-not-closed
+  conversation="$(skydive_conversation)" || stopped turn-state-unread
+  if [[ $conversation != ended ]]; then
+    local reply
+    reply="$(ipc vgs.jarvis invoke close '')" || stopped turn-close "$name" "$number"
+    [[ $reply == ok ]] || stopped turn-close "$name" "$number" "$reply"
+    selftest_wait 10 ended skydive_conversation || stopped turn-not-closed "$name" "$number"
   fi
+}
+
+skydive_conversation() {
+  ipc smoke jarvisProcess | py_reply 'import json,sys; print(json.load(sys.stdin)["status"]["detail"]["state"]["conversation"]["kind"])'
 }
 
 skydive_ready() {
@@ -110,6 +123,7 @@ PY
 
 skydive_turns() {
   local name number kind text length
+  selftest_wait 10 ended skydive_conversation || stopped first-turn-not-closed
   while IFS=$'\t' read -r name number kind text length; do
     skydive_turn "$name" "$number" "$kind" "$text" "$length"
   done <"$sandbox/plan"
