@@ -184,7 +184,13 @@ Item {
     readonly property bool shown: wanted || rest > 0
     readonly property bool closing: shown && !wanted
     onShownChanged: {
-        if (shown) return;
+        // A reopened overlay shows the state's card at once: its shape did
+        // not change while it was closed, so no settle would start, and the
+        // card the close cleared would stay away.
+        if (shown) {
+            cardHeld = cardLive;
+            return;
+        }
         lastPlacement = null;
         polishedPlacement = null;
         synchronizedPlacement = null;
