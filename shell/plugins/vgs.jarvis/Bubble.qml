@@ -573,15 +573,16 @@ Item {
         // never resizes the window; a screen task's line, which may run
         // wider, for that task.
         // Its near edge follows the drawn orb (overlay.drawnGap), so the box
-        // spans every place that edge takes between the small and the
-        // normal orb, and the orb's one motion never resizes the window.
+        // spans the places that edge takes in the orb's motion (gapNear,
+        // gapFar), and the motion never resizes the window. Over the
+        // console's message box the edge stands where the card does.
         if (cardShown) {
             const reach = Math.max(textCard.height, cardReach);
             const wide = Math.max(overlay.promptWidth + 2 * overlay.card.paddingX, textCard.width);
-            const near = Math.max(drawnRadius(look.orb.smallSize), overlay.capsuleRoom) + look.plate.gap;
-            const far = Math.max(orbRadius, overlay.capsuleRoom) + look.plate.gap;
-            const top = atTop ? overlay.orbCentre + near : Math.min(textCard.y + textCard.height - reach, overlay.orbCentre - far - reach);
-            const bottom = atTop ? overlay.orbCentre + far + reach : overlay.orbCentre - near;
+            const top = atTop ? overlay.orbCentre + overlay.gapNear
+                : Math.min(textCard.y + textCard.height - reach, overlay.orbCentre - overlay.gapFar - reach);
+            const bottom = atTop ? Math.max(textCard.y + reach, overlay.orbCentre + overlay.gapFar + reach)
+                : overMessageBox ? textCard.y + textCard.height : overlay.orbCentre - overlay.gapNear;
             boxes.push(Qt.rect(Math.round(overlay.centre - wide / 2), top, wide, bottom - top));
         }
         if (pillShown || capsuleAllowed && cardShown)
@@ -706,6 +707,18 @@ Item {
         readonly property real capsuleRoom: root.skydiving || root.covered ? 0 : iconPill.fullHeight / 2
         readonly property real cardGap: Math.max(root.drawnRadius(root.orbSize), capsuleRoom) + root.look.plate.gap
         readonly property real drawnGap: Math.max(root.drawnRadius(orb.width), capsuleRoom) + root.look.plate.gap
+        // The nearest and farthest places the card's edge takes in the
+        // orb's current motion, from where it stood when the size it moves
+        // to changed to that size; both the gap at rest once the orb draws
+        // it. The plate window spans them, so one motion never resizes it
+        // and a still orb's window fits the card.
+        property real gapNear: cardGap
+        property real gapFar: cardGap
+        onCardGapChanged: {
+            gapNear = Math.min(drawnGap, cardGap);
+            gapFar = Math.max(drawnGap, cardGap);
+        }
+        onDrawnGapChanged: if (Math.abs(drawnGap - cardGap) < 0.5) gapNear = gapFar = cardGap
         readonly property real cardEdge: root.atTop ? orbCentre + drawnGap
             : root.overMessageBox ? Math.min(orbCentre - drawnGap,
                 root.consoleBox.y + root.consoleBox.height - root.consoleStrip - root.service.consoleFooter - root.look.plate.gap - y)

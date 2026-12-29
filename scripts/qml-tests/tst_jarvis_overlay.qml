@@ -464,17 +464,22 @@ Item {
             }
             verify(bubble.inputItems.length > 0, "required content remains actionable");
             // With the orb hidden no hover shows the capsule, so the card's
-            // window keeps no place for it: its sides and its edge nearest the
-            // orb are the card's painted edges, rounded out to a whole pixel,
-            // 0.01 being the sums' own error; the far edge keeps the room the
-            // card took since it opened (plateBounds).
+            // window keeps no place for it: its edge nearest the orb is the
+            // card's painted edge, rounded out to a whole pixel, 0.01 being
+            // the sums' own error. Its sides keep the card's widest width,
+            // the look's prompt width, on purpose: the box fits its text and
+            // moves its width when its state changes, and the window keeps
+            // still through that move (plateBounds). The far edge keeps the
+            // room the card took since it opened.
             const card = named("textCard");
             const box = card.mapToItem(bubble, 0, 0, card.width, card.height);
             const out = card.paintOutset;
             const bounds = bubble.plateBounds;
-            for (const gap of [box.x - out - bounds.x, bounds.x + bounds.width - box.x - box.width - out,
-                    bounds.y + bounds.height - box.y - box.height - out])
-                verify(gap > -0.01 && gap < 1.01, "the card's window stands " + gap + " past its paint");
+            const side = Math.max(0, (named("overlay").promptWidth + 2 * bubble.look.plate.card.paddingX - card.width) / 2);
+            for (const gap of [box.x - out - bounds.x, bounds.x + bounds.width - box.x - box.width - out])
+                verify(gap > -0.01 && gap < side + 1.01, "the card's window stands " + gap + " past its side, " + side + " kept for its widest width");
+            const near = bounds.y + bounds.height - box.y - box.height - out;
+            verify(near > -0.01 && near < 1.01, "the card's window stands " + near + " past its edge nearest the orb");
             verify(box.y - out - bounds.y > -0.01, "the window holds the card's far edge");
             if (data.tag === "held") {
                 verify(bubble.approvalWhole, "the held question still draws whole");
