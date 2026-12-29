@@ -351,6 +351,31 @@ print(json.dumps(page, ensure_ascii=False))' "$cases" "$page" "$still")" ||
 rows=[r[2]["holdLeft"] for r in json.load(sys.stdin) if r[2]["holdLeft"] > 0]
 print(rows[0] if len(rows)==1 else "none" if not rows else "cards=%d" % len(rows))'
   }
+  # `held` while a request holds and the card counts 1 to 10 seconds
+  # left, else what holds instead.
+  jcopy_hold_state() {
+    local approval left
+    approval="$(jcopy_state approval)" || return 1
+    left="$(jcopy_hold_left)" || return 1
+    if [[ $approval == held && $left =~ ^[0-9]+$ && $left -ge 1 && $left -le 10 ]]; then printf 'held\n'
+    else printf 'approval=%s left=%s\n' "$approval" "$left"; fi
+  }
+  # NAME, the held question in its last seconds, taken while it still
+  # holds. The card counts Session.APPROVAL_TIMEOUT_MS (60 s) from the
+  # request's arrival on its own clock (Bubble.countHold) and Session's
+  # deadline is the same fixed interval: no daemon message moves either,
+  # and a new request restarts both. A changing frame never settles, so the
+  # take runs with a 1 s settle (shot.sh keeps the last new capture once
+  # SHOT_SETTLE_S passes) from 7 seconds left, and the request is read
+  # again after it, still held with 1 to 10 seconds left.
+  jcopy_timeout_take() { # NAME
+    local left
+    left="$(jcopy_hold_left)" || left=unreadable
+    if [[ $left =~ ^[0-9]+$ ]] && ((left > 8)); then sleep "$((left - 8))"; fi
+    expect_poll "the held question has 7 seconds left" 7 jcopy_hold_left
+    SHOT_SETTLE_S=1 take "$1"
+    expect "the question still holds in its last seconds after its picture" held jcopy_hold_state
+  }
   # The orb's centre, `X Y`, or `none`.
   jcopy_orb_point() {
     local box
@@ -384,15 +409,9 @@ print(rows[0] if len(rows)==1 else "none" if not rows else "cards=%d" % len(rows
     jcopy_hold
     jcopy_settle
     take "jarvis-copy-$mode-gaps-largest$1"
-    # The same question with 5 seconds left, its count and accent line
-    # drawn. The card counts Session.APPROVAL_TIMEOUT_MS (60 s) from the
-    # request's arrival (Bubble.countHold) and no fixture input shortens it
-    # (the approval's timeoutMs is the tool's run limit), so the scene waits
-    # out the real time: 50 s to the last ten, then the count's 5.
+    # The same question in its last seconds, its count and accent line drawn.
     if tree_has shell/plugins/vgs.jarvis/Bubble.qml "property int holdLeft"; then
-      sleep 50
-      expect_poll "the held question has 5 seconds left" 5 jcopy_hold_left
-      take "jarvis-copy-$mode-gaps-timeout$1"
+      jcopy_timeout_take "jarvis-copy-$mode-gaps-timeout$1"
     fi
     jcopy_stop
     if [[ $screen_task == true ]]; then
@@ -445,10 +464,7 @@ PYGLASSOFF
     expect_poll "glass is off" false ipc smoke themeValue appearanceState.values.glassEnabled
     jcopy_say
     jcopy_hold
-    # As jcopy_gaps waits for gaps-timeout: Session's fixed 60 s.
-    sleep 50
-    expect_poll "the held question has 5 seconds left" 5 jcopy_hold_left
-    take "jarvis-copy-$mode-gaps-timeout-glass-off"
+    jcopy_timeout_take "jarvis-copy-$mode-gaps-timeout-glass-off"
     jcopy_stop
     user_config_restore "$saved/config-glass"
     expect "the glass choice reloads" ok ipc shell reloadConfig

@@ -302,11 +302,6 @@ print(json.dumps({"args": [{"gen": a["gen"], "id": a["id"], "digest": a["digest"
 rows=[r[2]["holdLeft"] for r in json.load(sys.stdin) if r[2]["holdLeft"] > 0]
 print(rows[0] if len(rows)==1 else "none" if not rows else "cards=%d" % len(rows))'
   }
-  # The card counts Session.APPROVAL_TIMEOUT_MS (60 s) from the request's
-  # arrival (Bubble.countHold), and Session's deadline is the same fixed
-  # interval; no fixture input shortens either (the approval's timeoutMs is
-  # the tool's run limit), so the scene waits out the real time: 50 s to
-  # the last ten, then the count's 5.
   # The words of the one open box, `none` with none: the hover pill draws
   # in the overlay's box, so its open box's line is the pill's word.
   jarvis_capture_pill_word() {
@@ -324,14 +319,43 @@ print("none" if not rows else rows[0] or "no-line" if len(rows)==1 else "boxes=%
     if [[ $point == none || $point == absent ]]; then fail "the orb has no middle for the $1 pill"; return 1; fi
     read -r x y <<<"$point"
     if ! { hover "$((x - 1))" "$y" && hover "$x" "$y"; }; then fail "the pointer does not reach the orb for the $1 pill"; return 1; fi
-    expect_poll "the pointer on the orb shows $2" "$2" jarvis_capture_pill_word
+    local word="$2"
+    # A red orb names its fault's title, which the bubble holds.
+    if [[ $word == @fault ]]; then
+      word="$(ipc smoke layerItems vgs.jarvis Bubble fault.title | py_reply 'import json,sys
+titles=[r[2]["fault.title"] for r in json.load(sys.stdin) if r[2]["fault.title"]]
+print(titles[0] if len(titles)==1 else "titles=%d" % len(titles))')" || word=unreadable
+    fi
+    expect_poll "the pointer on the orb shows $word" "$word" jarvis_capture_pill_word
     take_posed "$(jarvis_capture_name "pill-$1")"
     park_pointer
     expect_poll "the $1 pill goes with the pointer" none jarvis_capture_pill_word
   }
-  jarvis_capture_hold_wait() {
-    sleep 50
-    expect_poll "the held question has 5 seconds left" 5 jarvis_capture_hold_left
+  # `held` while a request holds and the card counts 1 to 10 seconds
+  # left, else what holds instead.
+  jarvis_capture_hold_state() {
+    local approval left
+    approval="$(jarvis_capture_state approval)" || return 1
+    left="$(jarvis_capture_hold_left)" || return 1
+    if [[ $approval == held && $left =~ ^[0-9]+$ && $left -ge 1 && $left -le 10 ]]; then printf 'held\n'
+    else printf 'approval=%s left=%s\n' "$approval" "$left"; fi
+  }
+  # The question in its last seconds, NAME taken while it still holds. The
+  # card counts Session.APPROVAL_TIMEOUT_MS (60 s) from the request's
+  # arrival on its own clock (Bubble.countHold), and Session's deadline is
+  # the same fixed interval: no daemon message moves either, and a new
+  # request restarts both, so nothing the fixture sends can hold the count.
+  # A changing frame never settles, so the take runs with a 1 s settle
+  # (shot.sh keeps the last new capture once SHOT_SETTLE_S passes): it
+  # starts at 7 seconds left so the picture lands near 5, and the request
+  # is read again after it, still held with 1 to 10 seconds left.
+  jarvis_capture_timeout_take() { # NAME
+    local left
+    left="$(jarvis_capture_hold_left)" || left=unreadable
+    if [[ $left =~ ^[0-9]+$ ]] && ((left > 8)); then sleep "$((left - 8))"; fi
+    expect_poll "the held question has 7 seconds left" 7 jarvis_capture_hold_left
+    SHOT_SETTLE_S=1 jarvis_capture_take "$1"
+    expect "the question still holds in its last seconds after its picture" held jarvis_capture_hold_state
   }
   jarvis_capture_skydive() { # on|off
     if [[ $1 == on ]]; then
@@ -555,8 +579,7 @@ PYPLACE
     if tree_has shell/plugins/vgs.jarvis/Bubble.qml "property int holdLeft"; then
       jarvis_capture_say "$question"
       jarvis_capture_hold
-      jarvis_capture_hold_wait
-      jarvis_capture_take permission-5s
+      jarvis_capture_timeout_take permission-5s
       jarvis_capture_stop
     fi
     # The state's name the pointer on the orb shows, in each state where no
@@ -585,7 +608,7 @@ PYPLACE
       : >"$gates/brain"
       expect_poll "the scripted stream error reaches the fault" error jarvis_capture_state phase
       rm -f -- "${gates:?}/fail-brain"
-      jarvis_capture_pill fault Problem
+      jarvis_capture_pill fault @fault
       # A new talk repairs the fault, so the next images start from rest.
       jarvis_capture_listen
       jarvis_capture_commit
