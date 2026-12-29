@@ -307,6 +307,28 @@ print(rows[0] if len(rows)==1 else "none" if not rows else "cards=%d" % len(rows
   # interval; no fixture input shortens either (the approval's timeoutMs is
   # the tool's run limit), so the scene waits out the real time: 50 s to
   # the last ten, then the count's 5.
+  # The words of the one open box, `none` with none: the hover pill draws
+  # in the overlay's box, so its open box's line is the pill's word.
+  jarvis_capture_pill_word() {
+    ipc smoke layerItems vgs.jarvis OverlayCard visible,open,content.status | py_reply 'import json,sys
+rows=[r[2]["content.status"] for r in json.load(sys.stdin) if r[2]["visible"] and r[2]["open"]]
+print("none" if not rows else rows[0] or "no-line" if len(rows)==1 else "boxes=%d" % len(rows))'
+  }
+  # The pointer resting on the orb's middle until its pill names STATE's
+  # WORD, past the shared hover delay; then the pointer parks and the pill
+  # goes.
+  jarvis_capture_pill() { # STATE WORD
+    local point x y
+    point="$(control_box vgs:layer vgs.jarvis ParticleOrb active true)" || point=none
+    [[ $point == none || $point == absent ]] || point="$(centre_of "$point")" || point=none
+    if [[ $point == none || $point == absent ]]; then fail "the orb has no middle for the $1 pill"; return 1; fi
+    read -r x y <<<"$point"
+    if ! { hover "$((x - 1))" "$y" && hover "$x" "$y"; }; then fail "the pointer does not reach the orb for the $1 pill"; return 1; fi
+    expect_poll "the pointer on the orb shows $2" "$2" jarvis_capture_pill_word
+    take_posed "$(jarvis_capture_name "pill-$1")"
+    park_pointer
+    expect_poll "the $1 pill goes with the pointer" none jarvis_capture_pill_word
+  }
   jarvis_capture_hold_wait() {
     sleep 50
     expect_poll "the held question has 5 seconds left" 5 jarvis_capture_hold_left
@@ -336,7 +358,7 @@ PYPLACE
   jarvis_capture_restart() {
     expect "Jarvis stops before the next place" ok ipc shell setPluginEnabled vgs.jarvis false
     expect_poll "the last place's daemon is gone" absent ipc smoke jarvisProcess
-    rm -f -- "${gates:?}"/{device-gone,device-lost,device-back,final,brain,played,tool,hold-tool,approve-action,no-answer,screen-task}
+    rm -f -- "${gates:?}"/{device-gone,device-lost,device-back,final,brain,played,tool,hold-tool,approve-action,no-answer,screen-task,fail-brain}
     expect "Jarvis starts for the next place" ok ipc shell setPluginEnabled vgs.jarvis true
     expect_poll "the next place's daemon answers" ready jarvis_started
     close_notices
@@ -535,6 +557,38 @@ PYPLACE
       jarvis_capture_hold
       jarvis_capture_hold_wait
       jarvis_capture_take permission-5s
+      jarvis_capture_stop
+    fi
+    # The state's name the pointer on the orb shows, in each state where no
+    # other box stands: listening before any words, a task once the
+    # question is answered (it closes his words), thinking after the task,
+    # a spoken answer, rest, and a fault a new talk repairs (the scripted
+    # brain's stream error, which draws no step).
+    if [[ -f $tree/shell/plugins/vgs.jarvis/OverlayCard.qml ]]; then
+      jarvis_capture_listen
+      jarvis_capture_pill listening Listening
+      jarvis_capture_commit
+      : >"$gates/hold-tool"
+      jarvis_capture_hold
+      jarvis_capture_confirm
+      jarvis_capture_pill task Working
+      jarvis_capture_release
+      expect_poll "the turn thinks after its task" thinking jarvis_capture_state phase
+      jarvis_capture_pill thinking Thinking
+      jarvis_capture_answer
+      jarvis_capture_pill speaking Speaking
+      jarvis_capture_stop
+      expect_poll "the conversation reaches idle" idle jarvis_capture_state phase
+      jarvis_capture_pill idle Ready
+      : >"$gates/fail-brain"
+      jarvis_capture_say "$question"
+      : >"$gates/brain"
+      expect_poll "the scripted stream error reaches the fault" error jarvis_capture_state phase
+      rm -f -- "${gates:?}/fail-brain"
+      jarvis_capture_pill fault Problem
+      # A new talk repairs the fault, so the next images start from rest.
+      jarvis_capture_listen
+      jarvis_capture_commit
       jarvis_capture_stop
     fi
     if [[ $2 == true ]]; then jarvis_capture_extras "$1" || fail "the bar, menu and hidden images were not captured whole"; fi
