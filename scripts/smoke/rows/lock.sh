@@ -77,8 +77,8 @@
 # loads: shell/plugins/vgs.settings/manifest.json -- a catalog read of every plugin's manifest
 # loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan -- loads past the mutation process the row runs
 set -euo pipefail
-# Only this row consumes the second locker. Keep its build with that input
-# contract rather than paying for it in every world's startup.
+# This row and bar-controls consume the second locker. Each builds it itself
+# rather than every world's startup paying for it.
 build_helper lock-client lock-client "$repo/scripts/smoke/lock/lock-client.c" "$repo/scripts/smoke/lock/ext-session-lock-v1.xml"
 lock_user_config="$home/.config/vgshell/shell.json"
 lock_hypr_lua="$home/.config/hypr/hyprland.lua"

@@ -197,7 +197,10 @@ Item {
     // popup of that window (Quickshell 0.3.1 PopupWindow, an xdg_popup)
     // that follows the pointer on the bar and off it. grabFocus false makes
     // no grab and an empty mask takes no input, so the press stays with the
-    // bar. LazyLoader destroys the popup when the drag ends.
+    // bar. LazyLoader destroys the popup when the drag ends, on a later turn.
+    // Until then the drop takes the widget out of its window and back
+    // (Plugins.positionBar), which hides and shows a popup anchored there,
+    // so the popup shows only while the bar holds the widget.
     LazyLoader {
         id: dragImage
         active: root.dragHeld
@@ -219,10 +222,18 @@ Item {
             color: "transparent"
             implicitWidth: Math.max(1, Math.ceil(root.width))
             implicitHeight: Math.max(1, Math.ceil(root.height))
-            visible: grab !== null
+            visible: grab !== null && root.dragHeld
 
             Image {
                 anchors.fill: parent
+                // Quickshell sets the empty mask after the first commit, and
+                // a surface mapped under the pointer before that takes it.
+                // The flag makes the first input region empty too, as in
+                // Tooltip.
+                Window.onWindowChanged: {
+                    const backer = Window.window;
+                    if (backer !== null) backer.flags |= Qt.WindowTransparentForInput;
+                }
                 source: image.grab !== null ? image.grab.url : ""
             }
 

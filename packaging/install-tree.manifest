@@ -305,6 +305,7 @@ f share/vgshell/shell/Ui/overlay/ModalDialog.qml
 f share/vgshell/shell/Ui/overlay/OverlayState.qml
 f share/vgshell/shell/Ui/overlay/PassivePopup.qml
 f share/vgshell/shell/Ui/overlay/Popover.qml
+f share/vgshell/shell/Ui/overlay/PopupGrab.qml
 f share/vgshell/shell/Ui/overlay/Tooltip.qml
 f share/vgshell/shell/Ui/qmldir
 f share/vgshell/shell/assets/fonts/InterVariable-OFL.txt
