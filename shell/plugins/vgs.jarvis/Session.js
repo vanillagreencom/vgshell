@@ -28,7 +28,7 @@ var TRANSCRIPT_CHARS = 4096;
 // plain words (WidgetView.FAULT_WORDS).
 var FAULT_CATEGORIES = ["connection", "reply-cut", "service", "app-stopped", "account", "model", "setup", "other", "voice", "audio", "slow", "dictation"];
 var EVENTS = [
-    "snapshot", "indicator", "hide", "show", "hidden", "minimize", "restore", "talk-down", "talk-up", "talk-cancel", "close", "voice-mute", "voice-mute-toggle",
+    "snapshot", "indicator", "hide", "show", "hidden", "minimize", "restore", "talk-down", "talk-up", "talk-cancel", "talk-timeout", "close", "voice-mute", "voice-mute-toggle",
     "stop", "cancel", "interrupt", "capture-opened", "capture-closed", "capture-failed", "playback-failed", "partial",
     "final", "say", "collect-heard", "collect-failed", "brain-done", "brain-failed", "cancelled", "play", "played",
     "flushed", "tool", "tool-done", "approval", "shown", "always", "confirm", "approval-cancel", "approval-input-failed", "deadline", "lease-ended",
@@ -293,6 +293,20 @@ function canCapture(s) {
     // handoff the current generation's presented listening bar still owns it.
     return captureWanted(s) && (s.visibility.kind !== "shown"
         ? barPresented(s) && s.barIndicator.kind === "listening" : s.indicator.kind === "shown");
+}
+
+// A pending Talk can outlive its first frame or a retired device. Use the
+// same admission checks as reconcile, including the listening bar during Show.
+function talkWait(s) {
+    if (s === null || !canEngage(s) || (s.input.kind !== "held" && s.input.kind !== "conversation")
+            || s.capture.kind === "open") return null;
+    if (s.capture.kind === "opening") return "capture-opening";
+    if (s.capture.kind === "closing") return "capture-closing";
+    if (s.turn.kind === "cancelling") return "cancelling";
+    if (s.playback.kind === "flushing") return "playback-flushing";
+    if (!captureWanted(s)) return s.playback.kind === "idle" ? "thinking" : "playback";
+    if (!canCapture(s)) return s.visibility.kind === "shown" ? "orb" : "bar";
+    return null;
 }
 
 function barPresented(s) {
@@ -570,18 +584,41 @@ function recover(s, effects, at) {
     closeCall(s, effects, at, "recovery");
 }
 
-// A press within the debounce interval is a bounce, not a press: it
-// leaves the fault shown.
-function bounced(s, at) { return s.toggleAt !== null && at - s.toggleAt < TOGGLE_DEBOUNCE_MS; }
-
 function toggle(s, effects, at) {
-    if (bounced(s, at)) return;
-    recover(s, effects, at);
-    if (!canEngage(s)) return;
     s.toggleAt = at;
-    if (s.conversation.kind === "ended") start(s, effects, "conversation", at, true);
-    else if (!previewConversation(s) && phaseOf(s) === "listening") finishInput(s, effects, at);
-    else closeCall(s, effects, at, "close");
+    if (s.conversation.kind === "ended") {
+        start(s, effects, "conversation", at, true);
+        return { outcome: "started" };
+    }
+    if (!previewConversation(s) && phaseOf(s) === "listening") {
+        finishInput(s, effects, at);
+        return { outcome: "finished" };
+    }
+    closeCall(s, effects, at, "close");
+    return { outcome: "closed" };
+}
+
+// The diagnostic belongs to this press, outside the state and effect stream.
+// A bounce leaves any fault visible. A fresh press can recover that fault.
+function talkDown(s, effects, at) {
+    if (s.gate.kind === "down") return { outcome: "refused", reason: s.gate.reason };
+    if (s.input.kind === "held") return { outcome: "refused", reason: "held" };
+    if (s.toggleAt !== null && at - s.toggleAt < TOGGLE_DEBOUNCE_MS)
+        return { outcome: "refused", reason: "debounce" };
+    recover(s, effects, at);
+    if (s.approval.kind === "held") {
+        // A spoken answer can cut a line that holds no reply. A reply, or
+        // a line it waits behind, plays out before captureWanted admits it.
+        if (s.playback.kind === "feedback" && s.playback.cue === "line" && s.playback.reply.kind === "none")
+            flushPlayback(s, effects);
+        closeCapture(s, effects);
+    } else {
+        if (s.settings.holdToTalk !== true) return toggle(s, effects, at);
+        interrupt(s, effects, at);
+        requestToolCancel(s, effects);
+    }
+    start(s, effects, "held", at);
+    return { outcome: "started" };
 }
 
 function expire(s, effects, at, restartFor) {
@@ -636,6 +673,7 @@ function reduce(state, e, restartFor) {
     if (!Number.isFinite(e.at) || e.at < 0) throw new Error("jarvis: session=clock");
     var s = JSON.parse(JSON.stringify(state));
     var effects = [];
+    var talk;
     var expiredApproval = s.approval.kind === "held" && e.at >= s.approval.deadline
         ? s.approval : null;
     // A late callback cannot outrun a delayed event-loop timer.
@@ -676,10 +714,18 @@ function reduce(state, e, restartFor) {
         if (s.settings.sounds !== true && s.playback.kind === "feedback" && s.playback.cue !== "line") flushPlayback(s, effects);
         s.engine = { kind: e.engine };
         s.duplex = { kind: e.engine === "duplex" && e.echoCancel === true ? "full" : "half" };
-        if (e.locked !== false || !e.configured) {
-            if (e.locked !== false || e.checkReady !== true || ["waiting", "recording", "finishing"].indexOf(s.check.kind) === -1) end(s, effects, e.at, "gate", true);
-            s.gate = { kind: "down", reason: e.locked === null ? "lock-unknown"
-                : e.locked ? "locked" : "unconfigured" };
+        if (e.locked !== false) {
+            // A new press after unlock belongs to a new call. Its debounce
+            // and presentation must never come from the locked desktop.
+            end(s, effects, e.at, "gate", true);
+            s.toggleAt = null;
+            s.indicator = { kind: "gone" };
+            s.barIndicator = { kind: "gone" };
+            s.gate = { kind: "down", reason: e.locked === null ? "lock-unknown" : "locked" };
+        } else if (!e.configured) {
+            if (e.checkReady !== true || ["waiting", "recording", "finishing"].indexOf(s.check.kind) === -1)
+                end(s, effects, e.at, "gate", true);
+            s.gate = { kind: "down", reason: "unconfigured" };
         } else s.gate = { kind: "up" };
         // A voice that cannot check, a cloud one, keeps a check that ended,
         // so a change of voice provider on the same devices keeps its result.
@@ -691,6 +737,7 @@ function reduce(state, e, restartFor) {
         break;
     }
     case "indicator":
+        if (s.gate.reason === "locked" || s.gate.reason === "lock-unknown") break;
         s.indicator = { kind: e.shown ? "shown" : "gone" };
         if (["gone", "present", "listening"].indexOf(e.bar) === -1) throw new Error("jarvis: session=bar-indicator");
         // A loss always withdraws; a positive frame belongs to the
@@ -738,31 +785,19 @@ function reduce(state, e, restartFor) {
         s.check = { kind: "failed", reason: e.reason, device: s.checkSource };
         break;
     case "talk-down":
-        if (s.approval.kind === "held") {
-            if (s.input.kind !== "held" && !bounced(s, e.at)) {
-                // In toggle mode Talk replaces automatic answer capture
-                // with capture for this press once the old recorder closes.
-                // Talk to answer cuts a line that holds no reply, as a
-                // barge-in does; a reply, or a line a reply waits behind,
-                // plays out, and the answer's capture opens once playback is
-                // idle (captureWanted). The card itself cuts nothing.
-                if (s.playback.kind === "feedback" && s.playback.cue === "line" && s.playback.reply.kind === "none")
-                    flushPlayback(s, effects);
-                closeCapture(s, effects);
-                start(s, effects, "held", e.at);
-            }
-            break;
-        }
-        if (s.settings.holdToTalk !== true) { toggle(s, effects, e.at); break; }
-        if (s.input.kind === "held") break;
-        if (bounced(s, e.at)) break;
-        recover(s, effects, e.at);
-        interrupt(s, effects, e.at);
-        // The new turn has no use for the old turn's tool, and Talk is the
-        // user's word to stop what it does.
-        requestToolCancel(s, effects);
-        start(s, effects, "held", e.at);
+        talk = talkDown(s, effects, e.at);
         break;
+    case "talk-timeout": {
+        if (e.gen !== s.gen) { stale(s); break; }
+        // A late deadline cannot close a recorder that has since acquired
+        // its indicator, or a call still waiting for device cleanup.
+        var wait = talkWait(s);
+        if (wait !== "orb" && wait !== "bar") break;
+        var fault = { kind: "error", reason: "capture-indicator-timeout" };
+        failConversation(s, effects, { type: e.type, at: e.at, reason: fault.reason,
+            restart: { kind: "none", category: "audio" } }, fault);
+        break;
+    }
     case "talk-up":
         if (s.settings.holdToTalk !== true && s.approval.kind !== "held") break;
         if (s.input.kind !== "held") break;
@@ -1263,7 +1298,7 @@ function reduce(state, e, restartFor) {
         break;
     }
     reconcile(s, effects, e.at);
-    return { state: s, effects: effects };
+    return talk === undefined ? { state: s, effects: effects } : { state: s, effects: effects, talk: talk };
 }
 
 // The state wire contains this exact record. This table is its sole region

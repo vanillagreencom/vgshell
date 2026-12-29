@@ -98,6 +98,9 @@ elif sys.argv[1] == "stale":
     print(d["state"]["stale"])
 elif sys.argv[1] == "holdToTalk":
     print(str(d["state"]["settings"]["holdToTalk"]).lower())
+elif sys.argv[1] == "gate":
+    gate=d["state"]["gate"]
+    print(gate["kind"] if gate["kind"]=="up" else gate["reason"])
 else:
     print(d["state"][sys.argv[1]]["kind"])
 ' "$1"
@@ -155,6 +158,41 @@ jarvis_key_talk_down() {
 jarvis_key_talk_up() { hold_send "up 44" "up 133"; }
 jarvis_key_tap() { jarvis_key_talk_down; jarvis_key_talk_up; }
 jarvis_key_down_count() { wc -l <"$jarvis_key_downs"; }
+jarvis_key_lock() {
+  expect "Lock takes the nested session" ok ipc vgs.lock invoke lock ''
+  expect_poll "the compositor confirms the lock" true ipc smoke readInstance service vgs.lock secure
+  expect "the shell reads locked" true ipc shell locked
+  expect_poll "the daemon's locked hello retires Talk" locked jarvis_key_state gate
+  expect "the lock ends the hold" released jarvis_key_state input
+  expect_poll "the lock closes capture" closed jarvis_key_state capture
+}
+jarvis_key_after_unlock() { # delegate|ordinary
+  local opens downs start elapsed cpu host
+  opens="$(jarvis_key_effects capture-open)"
+  downs="$(jarvis_key_down_count)"
+  if [[ $1 == delegate ]]; then
+    expect "the delegate gets temporary access" ok ipc vgs.lock invoke delegate-unlock '{"seconds":60}'
+  else
+    # The Probe takes the successful authentication path at SessionLock.unlock.
+    expect "the ordinary unlock releases the session" ok ipc smoke sessionUnlock
+  fi
+  expect_poll "$1 unlock reaches Jarvis's session reader" false ipc smoke readInstance service vgs.jarvis locked
+  cpu="$(cpu_some_us)"
+  host="$(host_cpu_some_us)"
+  start="$(now_ms)"
+  # Match the reported 2–4 s gap. The daemon's answer must not gate the press.
+  jarvis_key_wait_past "$start" 2500
+  jarvis_key_talk_down
+  elapsed=$((jarvis_key_down_at - start))
+  printf 'jarvis-keys: unlock=%s press_ms=%s cpu_some_pct=%s %s\n' "$1" "$elapsed" \
+    "$(cpu_some_pct "$cpu" "$(cpu_some_us)" "$elapsed")" "$(host_notes "$host" "$elapsed")"
+  hold_barrier
+  expect "$1 unlock: the daemon's hello opens the gate" up jarvis_key_state gate
+  expect_poll "$1 unlock: the first press starts listening" listening jarvis_key_state phase
+  expect "$1 unlock: the first press reaches Session" "$((downs + 1))" jarvis_key_down_count
+  expect "$1 unlock: the first press opens one capture" "$((opens + 1))" jarvis_key_effects capture-open
+  expect "$1 unlock: the orb is shown" shown jarvis_key_state indicator
+}
 jarvis_key_check_pair() { # distinct|inside
   expect_poll "both $1 physical presses reach the Session reducer" 2 jarvis_key_down_count
   if python3 - "$jarvis_key_downs" "$1" <<'PY'
@@ -525,11 +563,20 @@ expect_poll "a long silent release retires its recorder" closed jarvis_key_state
 # A separate pair comes from the same physical keyboard, with no spacing
 # inside it. Its second press must reach Session and leave it unchanged.
 : >"$jarvis_key_downs"
+jarvis_key_talk_log='jarvis: stderr=jarvis: info talk='
+jarvis_key_log_before="$(log_lines "$jarvis_key_talk_log")"
+jarvis_key_started_log="${jarvis_key_talk_log}started time=[0-9T:.-]+Z$"
+jarvis_key_refused_log="${jarvis_key_talk_log}refused reason=debounce time=[0-9T:.-]+Z$"
+jarvis_key_started_before="$(log_lines "$jarvis_key_started_log")"
+jarvis_key_refused_before="$(log_lines "$jarvis_key_refused_log")"
 jarvis_key_gate silent-capture
 jarvis_key_tap
 hold_send "down 133" "down 44" "up 44" "up 133"
 jarvis_key_check_pair inside
 expect_poll "the inside-bound pair leaves a closed conversation" ended jarvis_key_state conversation
+expect_log "the ignored press logs its fixed reason" "$((jarvis_key_refused_before + 1))" "$jarvis_key_refused_log"
+expect "the earlier press logs a start" "$((jarvis_key_started_before + 1))" log_lines "$jarvis_key_started_log"
+expect "the pair logs exactly one outcome per press" "$((jarvis_key_log_before + 2))" log_lines "$jarvis_key_talk_log"
 jarvis_key_hold false
 jarvis_key_talk_down
 expect_poll "default Talk opens a conversation" listening jarvis_key_state phase
@@ -569,6 +616,51 @@ expect_poll "default Talk also closes during a reply" ended jarvis_key_state con
 expect_poll "closing during a reply releases capture" closed jarvis_key_state capture
 expect_poll "closing during a reply flushes playback" idle jarvis_key_state playback
 expect "closing during a reply is no fault" none jarvis_key_state fault
+
+# The fixture holds the exclusive lock capability. Keep the sleep hook off
+# before enabling Lock, and restore the saved configuration after the probes.
+cp -- "$jarvis_key_config" "$sandbox/jarvis-key-before-lock.json"
+jarvis_key_probe_before="$(plugin_enabled acme.probe)"
+case "$jarvis_key_probe_before" in
+  True) expect "the fixture releases the lock capability" ok ipc shell setPluginEnabled acme.probe false ;;
+  False|absent) ;;
+  *) fail "the lock fixture's enablement is unreadable"; return 1 ;;
+esac
+user_config_write python3 - "$jarvis_key_config" <<'PY'
+import json,sys
+config=json.load(open(sys.argv[1]))
+rows=config.setdefault("plugins", [])
+row=next((r for r in rows if r["id"]=="vgs.lock"),None)
+if row is None:
+    row={"id":"vgs.lock"}
+    rows.append(row)
+row.update(idleLockSeconds=0, lockBeforeSleep=False, allowDelegateUnlock=True)
+print(json.dumps(config))
+PY
+expect "load the private lock settings" ok ipc shell reloadConfig
+notes_on "the temporary unlock notice"
+leak_name_wait org.freedesktop.Notifications shell || { fail "the lock notice has no notification server"; return 1; }
+expect "enable the nested lock" ok ipc shell setPluginEnabled vgs.lock true
+expect_poll "the lock allows delegate access" true ipc smoke readInstance service vgs.lock delegateAllowed
+jarvis_key_hold true
+jarvis_key_lock
+jarvis_key_after_unlock delegate
+# Relock before key-up. The next stroke must work even when Hyprland
+# drops the physical release behind the lock.
+jarvis_key_lock
+jarvis_key_releases="$(log_lines '^up 133$' "$hold_keyboard_log")"
+jarvis_key_received_before="$(jarvis_key_received count)"
+jarvis_key_talk_up
+expect_poll "the physical release lands under the lock" "$((jarvis_key_releases + 1))" log_lines '^up 133$' "$hold_keyboard_log"
+expect "the locked release sends no intent to Jarvis" "$jarvis_key_received_before" jarvis_key_received count
+jarvis_key_after_unlock ordinary
+jarvis_key_talk_up
+hold_barrier
+expect "disable the nested lock" ok ipc shell setPluginEnabled vgs.lock false
+notes_off "the temporary unlock notice"
+user_config_restore "$sandbox/jarvis-key-before-lock.json"
+expect "restore the configuration before the Stop controls" ok ipc shell reloadConfig
+expect_poll "restore the fixture's enablement" "$jarvis_key_probe_before" plugin_enabled acme.probe
 
 # Preserve both registration and wire dispatch. Misroute only Stop.
 jarvis_disable

@@ -6,6 +6,11 @@ import QtQml
 // `hyprland` and `monitors` hold the members the Hyprland layer reads and
 // writes on the real providers.
 QtObject {
+    readonly property QtObject sessionLock: QtObject {
+        property bool locked: false
+        function sessionProvider(ctx) { return { locked: locked }; }
+    }
+
     readonly property QtObject hyprland: QtObject {
         property int keymapRevision: 0
         property var foreignKeys: []

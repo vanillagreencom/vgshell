@@ -31,6 +31,7 @@ Item {
         }
 
         function cleanup() {
+            Capabilities.sessionLock.locked = false;
             for (const dispose of root.disposers) dispose();
             root.disposers = [];
             wait(0); // QObject.destroy() completes after the current event turn.
@@ -72,6 +73,21 @@ Item {
             talk.pressed();
             talk.companion.released();
             compare(JSON.stringify(root.edges), '["talk-down","talk-up","talk-down","talk-up"]');
+        }
+
+        function test_locked_press_leaves_the_next_hold_free() {
+            const talk = hold("talk").object;
+            Capabilities.sessionLock.locked = true;
+            talk.pressed();
+            compare(talk.stroke.kind, "idle");
+            compare(talk.holdDeadline.running, false);
+            compare(root.edges, []);
+
+            Capabilities.sessionLock.locked = false;
+            talk.pressed();
+            compare(talk.stroke.kind, "held");
+            talk.companion.released();
+            compare(root.edges, ["talk-down", "talk-up"]);
         }
 
         function test_key_changes_cancel_hold() {

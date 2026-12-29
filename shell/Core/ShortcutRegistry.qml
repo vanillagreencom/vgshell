@@ -165,6 +165,13 @@ Scope {
         }
     }
 
+    // The lock can take the release. Cancel rather than submit the recording,
+    // even if this runs before the locked hello.
+    function cancelHolds() {
+        for (const shortcut of Object.values(shortcuts))
+            if (shortcut.stroke.kind === "held") shortcut.finish("idle", true);
+    }
+
     function releaseShortcut(key, shortcut) {
         const rest = Object.assign({}, root.shortcuts);
         delete rest[key];
@@ -183,7 +190,6 @@ Scope {
             property var releaseHandler: null
             property var companion: null
             property var stroke: ({ kind: "idle" })
-            readonly property var loggedPressDrops: ({})
             readonly property var effectiveKey: Layer.shortcutKeys(Registry.hyprlandSections, appid, Registry.hyprlandBindPlan)[name]
             readonly property Timer holdDeadline: Timer {
                 // Bound a missing release to the shipped voxtype recording limit.
@@ -195,8 +201,6 @@ Scope {
             }
 
             function logHoldEvent(reason) {
-                if (loggedPressDrops[reason]) return;
-                loggedPressDrops[reason] = true;
                 console.info("shortcuts: global=" + appid + ":" + name + " hold=" + reason);
             }
 
@@ -215,6 +219,11 @@ Scope {
             onPressed: {
                 if (stroke.kind === "disposed") { logHoldEvent("disposed"); return; }
                 if (releaseHandler === null) { handler(); return; }
+                // A queued press can arrive after the lock has cancelled holds.
+                if (Capabilities.sessionLock.sessionProvider({}).locked) {
+                    logHoldEvent("locked");
+                    return;
+                }
                 if (stroke.kind === "held") { logHoldEvent("duplicate-press"); return; }
                 // Registry can change before Hyprland replaces its old binds.
                 const key = Layer.shortcutKeys(Registry.hyprlandSections, appid, Registry.hyprlandBindPlan)[name];

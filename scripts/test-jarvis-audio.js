@@ -271,6 +271,34 @@ function cloudRig(Implementation, mode = "conversation") {
     return { audio, owner, feed, writes, ends, readings, failures, captures, finish, pcm, send, read, open, sent, close };
 }
 
+async function waitingOwners() {
+    const rig = cloudRig(Audio);
+    let at = 0, finishFeed;
+    rig.audio.clock.now = () => at;
+    rig.audio.captureSink = () => new Writable({
+        write(frame, encoding, done) { done(); },
+        destroy(error, done) { finishFeed = () => { finishFeed = undefined; done(error); }; }
+    });
+    try {
+        await rig.open();
+        const ending = rig.audio.teardown("test-end", ["capture"]);
+        at = 3000.5;
+        assert.deepEqual(rig.audio.waitingOwners(), [
+            { kind: "capture-child", ageMs: 3000 }, { kind: "capture-feed", ageMs: 3000 }
+        ]);
+        rig.finish();
+        await rig.owner.closed;
+        assert.deepEqual(rig.audio.waitingOwners(), [{ kind: "capture-feed", ageMs: 3000 }]);
+        finishFeed();
+        await ending;
+        assert.deepEqual(rig.audio.waitingOwners(), []);
+    } finally {
+        rig.finish();
+        finishFeed?.();
+        await rig.audio.close("test-end");
+    }
+}
+
 async function cloudInput(Implementation = Audio) {
     const { audio, owner, feed, writes, ends, readings, failures, captures, finish, pcm, send, open } = cloudRig(Implementation);
     try {
@@ -504,6 +532,7 @@ async function inside() {
             await until(() => w.runner.state.capture.kind === "open", "capture starts after feedback drains");
         } finally { w.runner.close(); await w.audio.close("test-end"); }
     }
+    await waitingOwners();
     await cloudInput();
     await noisyInput();
     await noisyInput(Audio, { offset: -5500, roomMin: 150, roomRange: 100, voice: 4000 });
@@ -746,8 +775,14 @@ async function inside() {
             assert.deepEqual(w.levels.at(-1).value, { capture: 0, playback: 0.25 });
             for (let i = 1; i < w.levels.length; i++)
                 assert.ok(w.levels[i].at - w.levels[i - 1].at >= 1000 / 30, "combined channel rate");
+            assert.deepEqual(w.audio.waitingOwners().map(owner => owner.kind), ["playback-child", "playback-feed"]);
             w.dispatch("interrupt");
+            w.tick(3000);
+            assert.deepEqual(w.audio.waitingOwners(), [
+                { kind: "playback-child", ageMs: 3000 }, { kind: "playback-feed", ageMs: 3000 }
+            ]);
             await until(() => w.runner.state.playback.kind === "idle", "interrupt waits for playback exit");
+            assert.deepEqual(w.audio.waitingOwners(), []);
             assert.equal(unlocked(), true, "interrupt kills detached playback descendants");
             assert.equal(source.destroyed, true, "interrupt ends the provider audio feed");
             const calls = fs.readFileSync(path.join(process.env.HOME, "audio-argv"), "utf8").trim().split("\n").map(JSON.parse);

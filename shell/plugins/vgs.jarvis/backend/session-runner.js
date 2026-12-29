@@ -7,6 +7,9 @@
 
 // Effects whose value must already survive a daemon restart when published.
 const STORES = ["voice-mute-store", "hidden-store"];
+// Recovery bound for a missing indicator. VGS-2961-rows-1798530522-31280
+// measured 33–53 ms to the orb's first frame (jarvis_orb_open).
+const TALK_WAIT_MS = 3000;
 
 class SessionRunner {
     constructor(session, ports, clock, publish) {
@@ -16,6 +19,7 @@ class SessionRunner {
         this.publish = publish;
         this.state = session.initial();
         this.timer = null;
+        this.talkDeadline = null;
         this.queue = [];
         this.draining = false;
         this.lifetime = { kind: "open" };
@@ -27,8 +31,15 @@ class SessionRunner {
         this.draining = true;
         try {
             while (this.queue.length) {
-                const result = this.session.reduce(this.state, this.queue.shift(), this.ports.restart);
+                const next = this.queue.shift();
+                const result = this.session.reduce(this.state, next, this.ports.restart);
+                if (result.talk?.outcome === "started")
+                    this.talkDeadline = { deadline: next.at + TALK_WAIT_MS };
+                else if (result.state.gen !== this.state.gen)
+                    this.talkDeadline = null;
                 this.state = result.state;
+                if (this.talkDeadline !== null && this.session.talkWait(this.state) === null)
+                    this.talkDeadline = null;
                 this.ports.tools.sync(this.state);
                 let persistence = { kind: "stored" };
                 try {
@@ -36,7 +47,7 @@ class SessionRunner {
                         if (STORES.includes(effect.kind)) this.consume(effect);
                 } catch (error) { persistence = { kind: "failed", error }; }
                 if (persistence.kind === "stored")
-                    this.publish(this.state, this.session.phaseOf(this.state));
+                    this.publish(this.state, this.session.phaseOf(this.state), result.talk);
                 for (const effect of result.effects)
                     if (!STORES.includes(effect.kind)) this.consume(effect);
                 if (persistence.kind === "failed") throw persistence.error;
@@ -99,12 +110,21 @@ class SessionRunner {
         const action = this.state.action;
         const toolDeadline = action.kind === "running" && action.limit.kind === "pending"
             ? { gen: action.gen, op: action.op, deadline: action.limit.deadline } : {};
-        const owners = [this.state.turn, this.state.playback, this.state.approval, this.state.check, this.state.quiet, toolDeadline]
-            .filter(owner => Number.isFinite(owner.deadline));
+        const owners = [this.state.turn, this.state.playback, this.state.approval, this.state.check, this.state.quiet, toolDeadline,
+            this.talkDeadline].filter(owner => owner !== null && Number.isFinite(owner.deadline));
         if (owners.length === 0) return;
         const owner = owners.reduce((a, b) => a.deadline <= b.deadline ? a : b);
         this.timer = this.clock.set(() => {
             this.timer = null;
+            if (owner === this.talkDeadline) {
+                this.talkDeadline = null;
+                const reason = this.session.talkWait(this.state);
+                this.ports.talkWaiting?.(reason);
+                if (reason === "orb" || reason === "bar")
+                    this.dispatch({ type: "talk-timeout", gen: this.state.gen });
+                else this.schedule();
+                return;
+            }
             this.dispatch({ type: "deadline", gen: owner.gen, op: owner.op });
         }, Math.max(0, owner.deadline - this.clock.now()));
     }

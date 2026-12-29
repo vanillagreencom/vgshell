@@ -24,7 +24,12 @@ Singleton {
     IpcRegistry { id: commands }
     HandoffRegistry { id: handoffs; manifests: Registry.manifests; enabledIds: Registry.enabledIds }
     NotificationHub { id: notifications; active: root.notificationsHeld }
-    SessionLock { id: sessionLock; idle: idleWatches; covers: coverPresentation }
+    SessionLock {
+        id: sessionLock
+        idle: idleWatches
+        covers: coverPresentation
+        onLockRequestedChanged: if (lockRequested) shortcuts.cancelHolds()
+    }
     CoverPresentation { id: coverPresentation; idle: idleWatches; sessionLock: sessionLock }
     Component { id: screencopyPreview; ScreencopyPreview {} }
     ThemeRunner { id: themes; notificationHub: notifications }

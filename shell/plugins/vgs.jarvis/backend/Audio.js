@@ -127,6 +127,7 @@ class Audio {
         this.echoFile = { state: "absent", path: "", reason: "not-installed" };
         this.echoRoute = { state: "absent", path: "", reason: "not-installed" };
         this.children = new Map();
+        this.closingFeeds = new Set();
         this.state = null;
         this.lifetime = { kind: "open" };
         this.devices = { microphones: [], speakers: [] };
@@ -200,7 +201,7 @@ class Audio {
             path.join(__dirname, "audio-child.py"), "outer", String(process.pid), command, ...args], {
             env: this.environment, stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"]
         });
-        const owner = { child, kind, stopping: false, diagnostic: "", exit: null,
+        const owner = { child, kind, stopping: false, since: this.clock.now(), diagnostic: "", exit: null,
             target: args.includes("--target") ? args[args.indexOf("--target") + 1] : null };
         this.children.set(child, owner);
         child.stdin.on("error", error => {
@@ -1076,10 +1077,40 @@ class Audio {
     // Mark an owner before closing its pipes so its callbacks cannot treat a
     // requested stop as a device failure or reopen capture.
     stop(owner) {
+        if (!owner.stopping) owner.since = this.clock.now();
         owner.stopping = true;
         owner.child.stdio[3].end();
         owner.child.stdin.destroy();
         return owner.closed;
+    }
+
+    // A destroyed feed still holds release until its close event. Keep the
+    // same receipt for teardown and the waiting-Talk diagnostic.
+    closeFeed(kind, feed) {
+        const owner = { kind, since: this.clock.now() };
+        this.closingFeeds.add(owner);
+        return new Promise(resolve => feed.once("close", () => {
+            this.closingFeeds.delete(owner);
+            resolve();
+        }));
+    }
+
+    waitingOwners() {
+        const now = this.clock.now();
+        const owners = [];
+        for (const child of this.children.values()) {
+            if (child.kind !== "capture" && child.kind !== "playback") continue;
+            const ageMs = Math.floor(now - child.since);
+            owners.push({ kind: child.kind + "-child", ageMs });
+            // The live feed was handed to this operation before it spawned.
+            // Once stopping, the feed's own close receipt supplies its age.
+            const feed = child.kind === "capture" ? this.feed : this.playbackFeed;
+            if (!child.stopping && feed !== null && !feed.closed)
+                owners.push({ kind: child.kind + "-feed", ageMs });
+        }
+        for (const feed of this.closingFeeds)
+            owners.push({ kind: feed.kind + "-feed", ageMs: Math.floor(now - feed.since) });
+        return owners;
     }
 
     // The release path for every owner of KINDS and the state they feed.
@@ -1093,7 +1124,7 @@ class Audio {
             if (this.capture !== null && this.capture.kind !== "failed") this.capture.kind = "retired";
             this.capture = null;
             if (this.feed !== null) {
-                if (!this.feed.closed) feeds.push(new Promise(resolve => this.feed.once("close", resolve)));
+                if (!this.feed.closed) feeds.push(this.closeFeed("capture", this.feed));
                 this.feed.destroy();
                 this.feed = null;
             }
@@ -1109,7 +1140,7 @@ class Audio {
             }
             this.playback = null;
             if (this.playbackFeed !== null) {
-                if (!this.playbackFeed.closed) feeds.push(new Promise(resolve => this.playbackFeed.once("close", resolve)));
+                if (!this.playbackFeed.closed) feeds.push(this.closeFeed("playback", this.playbackFeed));
                 this.playbackFeed.destroy();
                 this.playbackFeed = null;
             }

@@ -23,6 +23,7 @@ function world(implementation = Owner, synchronous = false, session = Session) {
         if (synchronous && done && ["open", "close"].includes(name)) done();
     };
     const runner = new implementation.SessionRunner(session, {
+        talkWaiting: reason => calls.push({ name: "talk-wait", reason }),
         voiceMute: { store: value => calls.push({ name: "voice-mute-store", value }) },
         hidden: { store: value => calls.push({ name: "hidden-store", value }) },
         transcript: port("transcript"),
@@ -61,8 +62,8 @@ function world(implementation = Owner, synchronous = false, session = Session) {
             return timer;
         },
         clear: timer => timers.delete(timer)
-    }, (s, phase) => {
-        published.push({ s: JSON.parse(JSON.stringify(s)), phase });
+    }, (s, phase, talk) => {
+        published.push({ s: JSON.parse(JSON.stringify(s)), phase, talk });
         trace.push("publish:" + s.capture.kind);
     });
     const dispatch = (type, values = {}) => runner.dispatch({ type, ...values });
@@ -383,6 +384,57 @@ const tests = [
         assert.equal(w.runner.state.quiet.kind, "waiting");
         w.runner.close();
         assert.equal(w.timers.size, 0);
+    }],
+    ["talk-wait", impl => {
+        const w = world(impl);
+        w.dispatch("indicator", { gen: w.runner.state.gen, shown: false, bar: "gone" });
+        w.dispatch("talk-down");
+        const waits = () => w.calls.filter(c => c.name === "talk-wait").map(c => c.reason);
+        w.tick(2999);
+        assert.deepEqual(waits(), []);
+        w.tick(3000);
+        assert.deepEqual(waits(), ["orb"]);
+        assert.equal(w.runner.state.fault.reason, "capture-indicator-timeout");
+        assert.equal(w.runner.state.conversation.kind, "ended");
+        assert.equal(w.calls.some(c => c.name === "open"), false);
+        w.tick(6000);
+        w.dispatch("talk-down");
+        w.dispatch("indicator", { gen: w.runner.state.gen, shown: true, bar: "gone" });
+        w.pending.open();
+        w.tick(9000);
+        assert.equal(w.runner.state.capture.kind, "open");
+        assert.deepEqual(waits(), ["orb"]);
+        assert.deepEqual(w.published.filter(p => p.talk).map(p => p.talk.outcome), ["started", "started"]);
+        w.runner.close();
+    }],
+    ["talk-wait-retired", impl => {
+        for (const event of ["snapshot", "talk-up", "new-conversation"]) {
+            const w = world(impl);
+            w.dispatch("indicator", { gen: w.runner.state.gen, shown: false, bar: "gone" });
+            w.dispatch("talk-down");
+            w.dispatch(event, { locked: true, engine: "chained", configured: true, settings: w.runner.state.settings });
+            w.tick(3000);
+            assert.equal(w.calls.some(c => c.name === "talk-wait"), false, event);
+            assert.equal(w.runner.state.fault.kind, "none", event);
+            w.runner.close();
+        }
+    }],
+    ["talk-wait-recorder", impl => {
+        const w = world(impl);
+        w.dispatch("talk-down");
+        w.pending.open();
+        w.dispatch("talk-up");
+        w.tick(300);
+        w.dispatch("talk-down");
+        w.tick(3300);
+        w.tick(6300);
+        assert.deepEqual(w.calls.filter(c => c.name === "talk-wait").map(c => c.reason), ["capture-closing"]);
+        assert.equal(w.runner.state.fault.kind, "none");
+        assert.equal(w.runner.state.capture.kind, "closing");
+        w.pending.close();
+        w.pending.open();
+        assert.equal(w.runner.state.capture.kind, "open");
+        w.runner.close();
     }],
     ["deadlines", impl => {
         const w = world(impl);

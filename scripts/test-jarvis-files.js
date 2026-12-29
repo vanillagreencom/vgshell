@@ -1018,8 +1018,10 @@ world(async () => {
             // The package in this home has no session program, so the
             // owner's tasks cannot be read there.
             const warned = refused ?? (homeSetting === "~/daemon-home" ? "owner-asks=list cause=home-blocked=package" : null);
-            assert.equal(keyed, warned === null ? "" : "jarvis: warn " + warned + "\n");
-            if (warned !== null) assert.notEqual(keyed, stderr, "daemon warnings carry wall time");
+            // The driver opens one turn and routes all calls through it.
+            const warning = warned === null ? "" : "jarvis: warn " + warned + "\n";
+            assert.equal(keyed, warning + "jarvis: info talk=started\n");
+            assert.notEqual(keyed, stderr, "daemon diagnostics carry wall time");
         } finally {
             clearTimeout(timeout);
             if (child.exitCode === null) { child.kill("SIGKILL"); await closed; }

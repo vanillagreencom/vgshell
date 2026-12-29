@@ -91,6 +91,7 @@ var FAULT_KINDS = [
     // (ElevenLabs.js), which Audio carries behind its source prefix.
     [/^(?:playback-source: jarvis: )?speech=elevenlabs-/, "elevenlabs"],
     [/^speech=/, "voice"],
+    [/^capture-indicator-timeout$/, "indicator"],
     [/^(audio-start|device-probe|capture|playback)/, "audio"]
 ];
 // A stopped fault names its user action. Automatic recovery is reported
@@ -122,7 +123,8 @@ var FAULT_TEXT = {
     "audio": { title: "The microphone or speaker stopped working", action: ASK_AGAIN },
     // A cloud voice refused the key at its handshake; the next key clears it.
     "keyRefused": { title: "The voice service refused your key", action: KEY_REFUSED_ACTION, step: KEY_REFUSED_STEP },
-    "other": { title: "Jarvis stopped after a problem", action: ASK_AGAIN }
+    "other": { title: "Jarvis stopped after a problem", action: ASK_AGAIN },
+    "indicator": { title: "Jarvis could not open the microphone", action: "Try again.", step: "Try again." }
 };
 // What went wrong, in plain words, for each cause category the engine
 // names (Session.FAULT_CATEGORIES): the title of the restart line, the

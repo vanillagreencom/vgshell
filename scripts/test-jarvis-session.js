@@ -442,13 +442,16 @@ const table = [
         for (const settings of [{}, { holdToTalk: false }]) {
             const s = ready(logic, settings);
             const pressed = step(logic, s, event("talk-down", 100));
+            assert.deepEqual(pressed.talk, { outcome: "started" });
             assert.deepEqual([pressed.state.input.kind, pressed.state.conversation.kind, pressed.state.capture.kind],
                 ["conversation", "active", "opening"]);
             const opened = step(logic, pressed.state, callback("capture-opened", pressed.state.capture, 101));
             const released = step(logic, opened.state, event("talk-up", 102));
             assert.deepEqual(released, { state: opened.state, effects: [] }, "default release leaves listening demand");
-            assert.deepEqual(step(logic, released.state, event("talk-down", 349)), released, "repeat inside debounce is inert");
+            assert.deepEqual(step(logic, released.state, event("talk-down", 349)),
+                { ...released, talk: { outcome: "refused", reason: "debounce" } }, "repeat inside debounce is inert");
             const finishing = step(logic, released.state, event("talk-down", 350));
+            assert.deepEqual(finishing.talk, { outcome: "finished" });
             assert.deepEqual([finishing.state.conversation.kind, finishing.state.capture.kind], ["active", "closing"]);
             for (const text of ["", "Captured words"]) {
                 const result = step(logic, finishing.state, callback("final", finishing.state.turn, 351, { text }));
@@ -459,6 +462,7 @@ const table = [
         }
         for (const s of [thinking(logic, false), speaking(logic, false)]) {
             const closed = step(logic, s, event("talk-down", 400));
+            assert.deepEqual(closed.talk, { outcome: "closed" });
             assert.equal(closed.state.conversation.kind, "ended", "default Talk closes during reply or work");
             assert.equal(has(closed, "brain-cancel"), true);
             assert.equal(has(closed, "capture-open"), false);
@@ -499,7 +503,8 @@ const table = [
         for (const engine of ["chained", "dictation", "duplex"]) {
             const s = listening(logic, true, engine, { sounds: true });
             assert.deepEqual(s.input, { kind: "held", since: 10, heard: false }, "new hold has no native nonempty result");
-            assert.deepEqual(step(logic, s, event("talk-down", 21)), { state: s, effects: [] }, "held repeat is inert");
+            assert.deepEqual(step(logic, s, event("talk-down", 21)),
+                { state: s, effects: [], talk: { outcome: "refused", reason: "held" } }, "held repeat is inert");
             const released = step(logic, s, event("talk-up", 610));
             assert.deepEqual([released.state.input.kind, released.state.capture.kind, released.state.conversation.kind, released.state.gen],
                 ["finishing-input", "closing", "active", s.gen], engine + ": release waits for its final");
@@ -524,10 +529,64 @@ const table = [
     ["hold-bounce", logic => {
         const held = listening(logic, true);
         const finishing = step(logic, held, event("talk-up", 40)).state;
-        assert.deepEqual(step(logic, finishing, event("talk-down", 41)), {state: finishing, effects: []});
+        const bounce = { outcome: "refused", reason: "debounce" };
+        assert.deepEqual(step(logic, finishing, event("talk-down", 41)), {state: finishing, effects: [], talk: bounce});
         const ended = step(logic, finishing, callback("final", finishing.turn, 42, {text: ""})).state;
-        assert.deepEqual(step(logic, ended, event("talk-down", 43)), {state: ended, effects: []});
+        assert.deepEqual(step(logic, ended, event("talk-down", 43)), {state: ended, effects: [], talk: bounce});
         assert.equal(step(logic, ended, event("talk-down", 260)).state.conversation.kind, "active");
+    }],
+    ["talk-after-lock", logic => {
+        const before = listening(logic, false);
+        const gate = (at, locked) => snapshot({ at, locked, settings: before.settings });
+        const locked = step(logic, before, gate(21, true)).state;
+        assert.deepEqual(locked.history, before.history);
+        const stale = step(logic, locked, event("indicator", 22, { shown: true, gen: before.gen })).state;
+        const unlocked = step(logic, stale, gate(23, false)).state;
+        const pressed = step(logic, unlocked, event("talk-down", 24));
+        assert.deepEqual(pressed.talk, { outcome: "started" });
+        assert.equal(logic.talkWait(pressed.state), "capture-closing");
+        const retired = step(logic, pressed.state, callback("capture-closed", locked.capture, 25));
+        assert.equal(has(retired, "capture-open"), false);
+        assert.equal(logic.talkWait(retired.state), "orb");
+        const frame = step(logic, retired.state, event("indicator", 26, { shown: true }));
+        assert.equal(has(frame, "capture-open"), true);
+        assert.equal(logic.talkWait(frame.state), "capture-opening");
+        assert.equal(logic.talkWait(step(logic, frame.state, callback("capture-opened", frame.state.capture, 27)).state), null);
+    }],
+    ["lock-after-quiet", logic => {
+        const initial = copy(logic.initial());
+        const first = step(logic, initial, snapshot({ locked: true })).state;
+        assert.deepEqual(first.history, initial.history);
+        const s = listening(logic, false, "chained", { sounds: true });
+        const quiet = step(logic, s, callback("deadline", s.quiet, s.quiet.deadline)).state;
+        assert.equal(quiet.conversation.kind, "ended");
+        assert.equal(quiet.playback.cue, "stop");
+        const lock = snapshot({ at: s.quiet.deadline + 1, locked: true, settings: s.settings });
+        const locked = step(logic, quiet, lock);
+        assert.deepEqual(locked.state.history, quiet.history);
+        assert.equal(locked.state.playback.kind, "flushing");
+        assert.equal(record(locked, "playback-flush").length, 1);
+        const repeated = step(logic, locked.state, { ...lock, at: lock.at + 1 });
+        assert.deepEqual(repeated.state, locked.state);
+        assert.deepEqual(repeated.effects, []);
+    }],
+    ["talk-indicator-timeout", logic => {
+        for (const hidden of [false, true]) {
+            let s = step(logic, logic.initial(), snapshot()).state;
+            if (hidden) s = step(logic, s, event("hidden", 1)).state;
+            s = step(logic, s, event("talk-down", 10)).state;
+            assert.equal(logic.talkWait(s), hidden ? "bar" : "orb");
+            const timeout = event("talk-timeout", 3010, { gen: s.gen });
+            const failed = step(logic, s, timeout);
+            assert.deepEqual(failed.state.fault, { kind: "error", category: "audio", reason: "capture-indicator-timeout" });
+            assert.equal(failed.state.conversation.kind, "ended");
+            const retry = step(logic, failed.state, event("talk-down", 3020)).state;
+            const late = step(logic, retry, { ...timeout, at: 3030 });
+            assert.equal(late.state.conversation.kind, "active");
+            assert.equal(late.state.fault.kind, "none");
+            const shown = step(logic, s, event("indicator", 20, { shown: !hidden, bar: hidden ? "listening" : "gone" })).state;
+            assert.equal(step(logic, shown, timeout).state.capture.kind, "opening");
+        }
     }],
     ["hold-interrupt", logic => {
         for (const s of [speaking(logic), duplexSpeaking(logic)]) {
@@ -850,9 +909,10 @@ const table = [
             const closed = step(logic, ended, callback("capture-closed", ended.capture, 401));
             assert.equal(logic.indicatorWanted(closed.state), false);
         }
-        for (const locked of [null, true, false]) {
+        for (const [locked, reason] of [[null, "lock-unknown"], [true, "locked"], [false, "unconfigured"]]) {
             const s = step(logic, logic.initial(), snapshot({ locked, configured: false })).state;
-            assert.equal(has(step(logic, s, event("talk-down")), "capture-open"), false);
+            assert.deepEqual(step(logic, s, event("talk-down")),
+                { state: s, effects: [], talk: { outcome: "refused", reason } });
         }
     }],
     ["half-duplex", logic => {
@@ -2021,8 +2081,8 @@ try {
             's.fault = { kind: "voice-connection", reason: e.reason }; end(s, effects, e.at, "speech-failed", false);', "voice-restart-once"],
         ["voice-restart-permanent", 'e.restart.kind === "restart" && s.failures.indexOf(key) === -1',
             's.failures.indexOf(key) === -1', "voice-restart-once"],
-        ["default-toggle", 'if (s.settings.holdToTalk !== true) { toggle(s, effects, e.at); break; }', 'if (false) { toggle(s, effects, e.at); break; }', "default-talk"],
-        ["hold-repeat", 'if (s.input.kind === "held") break;', 'if (false) break;', "hold-release"],
+        ["default-toggle", 'if (s.settings.holdToTalk !== true) return toggle(s, effects, at);', 'if (false) return toggle(s, effects, at);', "default-talk"],
+        ["hold-repeat", 'if (s.input.kind === "held") return { outcome: "refused", reason: "held" };', 'if (false) return { outcome: "refused", reason: "held" };', "hold-release"],
         ["silent-tap-empty", 'if (e.empty) closeCall(s, effects, e.at, "recording-ended");', 'if (false) closeCall(s, effects, e.at, "recording-ended");', "silent-tap-cloud"],
         ["tap-capture-identity", ' || s.input.source !== e.capture', '', "silent-tap-cloud"],
         ["automatic-native-finish", 'if (s.input.heard) {', 'if (false) {', "automatic-native-result"],

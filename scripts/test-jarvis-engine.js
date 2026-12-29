@@ -547,6 +547,8 @@ async function daemonSpeech(server, edits = [], scenario = "ready", firstEnding 
             assert.equal(w.s().capture.kind, "closed");
             assert.equal(w.s().conversation.kind, "ended");
             w.runner.dispatch({ type: "snapshot", locked: false, engine: w.engine.engine(), configured: true, settings: w.s().settings });
+            // The unknown lock retired the prior frame. Present the fresh orb.
+            w.runner.dispatch({ type: "indicator", gen: w.s().gen, shown: true, bar: "gone" });
             w.runner.dispatch({ type: "talk-down" });
             await until(() => w.s().capture.kind === "open", "bounded loading capture opens");
             release(w);
@@ -4798,9 +4800,9 @@ async function groupTasks(root, server) {
     const toggleKit = Fixture.copy(root);
     const sessionFile = path.join(toggleKit.folder, "Session.js");
     const sessionSource = fs.readFileSync(sessionFile, "utf8");
-    const closeNeedle = '                closeCapture(s, effects);\n                start(s, effects, "held", e.at);';
+    const closeNeedle = '            flushPlayback(s, effects);\n        closeCapture(s, effects);\n    } else {';
     assert.equal(sessionSource.split(closeNeedle).length, 2, "one held-answer capture control match");
-    fs.writeFileSync(sessionFile, sessionSource.replace(closeNeedle, '                start(s, effects, "held", e.at);'));
+    fs.writeFileSync(sessionFile, sessionSource.replace(closeNeedle, '            flushPlayback(s, effects);\n    } else {'));
     await assert.rejects(() => cases(toggleKit, server, "voice-toggle-held-answer", true), assert.AssertionError,
         "retaining the automatic answer capture must fail the fresh-answer assertion");
     console.log("control=voice-toggle-held-answer detected");

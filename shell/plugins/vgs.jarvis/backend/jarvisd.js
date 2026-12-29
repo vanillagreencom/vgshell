@@ -592,6 +592,10 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
         }
     });
     const ports = unavailable();
+    ports.talkWaiting = reason => {
+        const owners = audio.waitingOwners().map(owner => owner.kind + "_ms=" + owner.ageMs);
+        diagnostic(["jarvis: info talk-wait=" + reason, ...owners].join(" "));
+    };
     ports.capture = { ...ports.capture, ...audio.capturePort };
     ports.playback = audio.playbackPort;
     ports.voiceMute = { store: storeVoiceMute };
@@ -609,7 +613,12 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
     };
     const runner = new SessionRunner(Session, ports, {
         now: () => performance.now(), set: (fn, ms) => setTimeout(fn, ms), clear: timer => clearTimeout(timer)
-    }, (state, phase) => {
+    }, (state, phase, talk) => {
+        // Only the reducer's fixed outcome and refusal code belong in the log.
+        if (talk !== undefined) {
+            const reason = talk.outcome === "refused" ? " reason=" + talk.reason : "";
+            diagnostic("jarvis: info talk=" + talk.outcome + reason);
+        }
         audio.observe(state);
         if (engine !== null) engine.observe(state);
         if (voice !== null) voice.session(state);
