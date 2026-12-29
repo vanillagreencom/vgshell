@@ -1406,29 +1406,41 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
   }
   # The grab waits for a held button's release before it ends. Another
   # client's lock ends it first and takes that release, so the grab must not
-  # wait for it, nor a later panel's grab. The press holds Tailscale's own
-  # icon, which leaves the panel open until the lock.
+  # wait for it, nor a later panel's grab. The press holds the empty bar,
+  # which closes the panel and has no click for Hyprland's release to finish;
+  # an icon can open its panel again (D159). The grab also ends by itself,
+  # with no `cleared` line, once the bars were alone in it for the platform's
+  # press-and-hold interval: 800 ms (qtbase v6.12.1 QPlatformTheme::
+  # defaultThemeHint). So the lock client waits on a pipe before the press,
+  # and its cue follows the line that says the bars are alone.
   bc_owner_lock() {
-    local x y presses pid input locker log="$sandbox/bar-owner-lock.log"
+    local presses alone ends pid input cue locker log="$sandbox/bar-owner-lock.log" gate="$sandbox/bar-owner-lock.cue"
     build_helper lock-client lock-client "$repo/scripts/smoke/lock/lock-client.c" "$repo/scripts/smoke/lock/ext-session-lock-v1.xml"
     bc_owner_rest && bc_owner_to vgs.tailscale "for the lock" || return 1
-    read_count presses "Tailscale presses before the lock" log_lines 'bar: press plugin=vgs\.tailscale$' || return 1
-    read -r x y <<<"$pointer_at"
-    coproc bc_held { pointer_dispatch "$x" "$y" drag "$x" "$y" hold; }
+    # Open for both ends, so neither side waits for the other to open it.
+    mkfifo -- "$gate" && exec {cue}<>"$gate" || return 1
+    spawn_display "$log" "${shell_env[@]}" -- "$BASH" -c 'echo waiting; read -r _ <"$1" && exec "$2"' _ "$gate" "$sandbox/lock-client" || return 1
+    locker="$spawn_pid"
+    expect_poll "another client waits to lock the session" 1 log_lines '^waiting$' "$log"
+    read_count presses "presses on the empty bar before the lock" log_lines 'bar: press plugin=none$' || return 1
+    read_count alone "the grabs of the bars alone before the lock" log_lines 'popup grab: popups=0 ' || return 1
+    read_count ends "the ended grabs of the bars alone before the lock" log_lines 'popup grab: cleared popups=0$' || return 1
+    coproc bc_held { pointer_dispatch 2200 634 drag 2200 634 hold; }
     pid="${bc_held_PID:-}" input="${bc_held[1]:-}"
     [[ -n $pid && -n $input ]] || return 1
-    expect_poll "the held press reaches the bar" "$((presses + 1))" log_lines 'bar: press plugin=vgs\.tailscale$'
-    expect "Tailscale is open under the held press" open bc_state vgs.tailscale
-    spawn_display "$log" "${shell_env[@]}" -- "$sandbox/lock-client" || return 1
-    locker="$spawn_pid"
+    expect_poll "the held press closes Tailscale and leaves the bars in the grab" "$((alone + 1))" log_lines 'popup grab: popups=0 '
+    printf '\n' >&"$cue" || return 1
+    expect_poll "the lock ends the grab under the held press" "$((ends + 1))" log_lines 'popup grab: cleared popups=0$'
+    exec {cue}>&-
+    expect "the held press is on the empty bar" "$((presses + 1))" log_lines 'bar: press plugin=none$'
     expect_poll "another client locks the session" 1 log_lines '^locked$' "$log"
     exec {input}>&-
     wait "$pid" || return 1
-    pointer_at="$x $y"
+    pointer_at="2200 634"
     kill -TERM "$locker" || return 1
     expect_poll "that client unlocks the session" 1 log_lines '^unlocked$' "$log"
     wait "$locker" || return 1
-    expect_poll "the lock closed Tailscale and nothing opened" none bc_others ""
+    expect_poll "neither the lock nor the release opened anything" none bc_others ""
     bc_owner_free "after the lock" && bc_owner_to vgs.clock "after the lock" || return 1
     type_keys -k Escape || return 1
     expect_poll "Escape closes the panel opened after the lock" closed bc_state vgs.clock
