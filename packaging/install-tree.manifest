@@ -478,6 +478,7 @@ f share/vgshell/shell/plugins/vgs.jarvis/KeyEditor.qml
 f share/vgshell/shell/plugins/vgs.jarvis/Keys.qml
 f share/vgshell/shell/plugins/vgs.jarvis/LocalRuntime.qml
 f share/vgshell/shell/plugins/vgs.jarvis/LocalTier.qml
+f share/vgshell/shell/plugins/vgs.jarvis/OverlayCard.qml
 f share/vgshell/shell/plugins/vgs.jarvis/OwnerTasks.qml
 f share/vgshell/shell/plugins/vgs.jarvis/ParticleOrb.qml
 f share/vgshell/shell/plugins/vgs.jarvis/ReplyCard.qml
