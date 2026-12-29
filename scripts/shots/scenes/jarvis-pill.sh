@@ -156,10 +156,9 @@ PYSET
     expect_poll "the scripted stream error reaches the fault" error jarvis_capture_state phase
     rm -f -- "${gates:?}/fail-brain"
     jpill_pill fault @fault
-    # A new talk repairs the fault.
-    jarvis_capture_listen
-    jarvis_capture_commit
-    jarvis_capture_stop
+    # A fresh daemon clears the fault, as between places: a talk-down
+    # while it stands leaves the capture closed and the orb red.
+    jarvis_capture_restart
     expect_poll "the theme's motion runs for the running-out line" on jpill_motion
     if [[ $place != bottom ]]; then
       jpill_timeout timeout
