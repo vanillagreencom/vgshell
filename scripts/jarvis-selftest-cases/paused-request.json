@@ -1,0 +1,1 @@
+{"input": {"tts": "This is a test. Please ask my main Jarvis what time it is on his computer, and tell me his answer."}, "confirm": "key", "heard": ["this", "is", "a", "test", "please", "ask", "my", "main", "Jarvis", "what", "time", "it", "is", "on", "his", "computer", "and", "tell", "me", "his", "answer"], "tool": "fleet.forward", "said": ["main"], "satellite": true}
