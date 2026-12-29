@@ -137,6 +137,13 @@ Item {
     readonly property bool stopShown: face.kind === "screen" && stopKey !== ""
     readonly property bool markShown: face.mark !== "" || stopShown
     readonly property real statusHeight: open && face.status !== "" ? statusRow.height : 0
+    // The status line's width from its own parts, as its Rows lay them
+    // out: a Row sizes itself only at its polish (qquickpositioners.cpp),
+    // after the turn that opens the box, so a width read from it there
+    // would move the plate as the box opens.
+    readonly property real markWidth: (face.mark !== "" ? look.mark.icon + look.mark.gap + markLabel.implicitWidth : 0)
+        + (face.mark !== "" && stopShown ? look.mark.lead : 0) + (stopShown ? stopHint.implicitWidth : 0)
+    readonly property real statusWidth: statusLine.width + (markShown ? look.mark.lead + markWidth : 0)
     readonly property real bodyHeight: {
         switch (face.body.kind) {
         case "question": return approvalText.measuredHeight;
@@ -168,7 +175,7 @@ Item {
     // held while the box shows. The held width keeps the current kind's
     // limit, so a screen line's wider width never outlasts its task.
     readonly property real contentNatural: Math.min(face.kind === "screen" ? lineMaxWidth : maxWidth, Math.ceil(Math.max(
-        face.status !== "" ? statusRow.implicitWidth : 0,
+        face.status !== "" ? statusWidth : 0,
         face.body.kind === "heard" ? Math.min(heardMetrics.advanceWidth, heardFit.atWide) : 0,
         face.body.kind === "answer" ? Math.min(answerMetrics.advanceWidth, answerFit.atWide) : 0,
         face.body.kind === "input" ? Math.min(silenceLine.implicitWidth, silenceFit.atWide) : 0,
@@ -452,7 +459,7 @@ Item {
                     objectName: "statusLine"
                     anchors.verticalCenter: parent.verticalCenter
                     width: Math.min(implicitWidth, (statusRow.screen ? box.lineMaxWidth : box.maxWidth)
-                        - (box.markShown ? markRow.implicitWidth + statusRow.spacing : 0))
+                        - (box.markShown ? box.markWidth + statusRow.spacing : 0))
                     role: "value"
                     color: box.look.ink.state
                     text: box.face.status
@@ -482,6 +489,7 @@ Item {
                             color: box.look.ink.state
                         }
                         Label {
+                            id: markLabel
                             anchors.verticalCenter: parent.verticalCenter
                             role: "value"
                             color: box.look.ink.state
