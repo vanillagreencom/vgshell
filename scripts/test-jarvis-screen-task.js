@@ -187,7 +187,7 @@ async function main() {
     }
 
     /** The daemon's own wiring, with one conversation and one thinking turn. */
-    async function make(folder, mode, { profile = "standard", cloudVision = "ask", sends = false, clock = CLOCK, installed = programs(mode), focus = MAIL, hides = true } = {}) {
+    async function make(folder, mode, { profile = "standard", cloudVision = "ask", sends = false, clock = CLOCK, installed = programs(mode), focus = MAIL, hides = true, environment = ENVIRONMENT } = {}) {
         suite.told.length = 0;
         const Router = require(path.join(folder, "ToolRouter.js"));
         const Executors = require(path.join(folder, "Executors.js"));
@@ -219,7 +219,7 @@ async function main() {
             router.register(id, executor);
         },
             observe(turn, labels) { observed.push(labels); router.observe(turn, labels); } },
-        { find: commandFile, environment: ENVIRONMENT, clock,
+        { find: commandFile, environment, clock,
             desktop: { Dispatch, Launch, request: (kind, args, ms, done) => { observe(kind, args, facts, done); }, clock: CLOCK, commands: [],
                 environment: { PATH: process.env.PATH, LANG: "C.UTF-8", XDG_RUNTIME_DIR: runtime } },
             vision: { directory: path.join(runtime, "vgshell/jarvis/vision"), state: () => runner.state, route: () => "text", privateWindows: () => "" },
@@ -540,6 +540,24 @@ async function main() {
                 assert.match(value.text, /"Pressed the End key\."$/);
                 assert.doesNotMatch(value.text, /final button|sent|send/i);
             });
+        }],
+        ["screen-trace", async folder => {
+            show([plain()]);
+            const file = path.join(root, "skydive-brain.jsonl");
+            const run = async (marker, sends) => {
+                const environment = { ...ENVIRONMENT, VGS_TEST_RUN: marker, VGS_JARVIS_TRACE: file };
+                return within(folder, "end-key", { environment, sends }, w => w.run());
+            };
+            const ordinary = await run("0", true);
+            assert.equal(fs.existsSync(file + ".screen"), false);
+            assert.deepEqual(await run("1", true), ordinary);
+            const read = () => fs.readFileSync(file + ".screen", "utf8").trim().split("\n").map(JSON.parse);
+            const events = read();
+            assert.deepEqual(events.map(event => event.kind), ["computer.text", "client-exit", "helper-exit", "report"]);
+            assert.ok(events.every(event => Number.isSafeInteger(event.at)));
+            assert.deepEqual(events.map(event => event.report), [undefined, undefined, undefined, "Pressed the End key."]);
+            await run("1", false);
+            assert.deepEqual(read().slice(events.length).map(event => event.kind), ["computer.text", "client-exit", "helper-exit"]);
         }],
         ["second-card", async folder => {
             show([plain()]);

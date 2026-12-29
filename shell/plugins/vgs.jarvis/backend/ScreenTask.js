@@ -129,7 +129,7 @@ const SUPERVISOR = "exec 3<&0 0</dev/null\n"
  * descriptor 5 bwrap names the first process of the sandbox. The sandbox does
  * not die with the daemon: its supervisor ends it, held keys first.
  */
-function start({ programs, names, system, signIn, socket, control, monitor }) {
+function start({ programs, names, system, signIn, socket, control, monitor, trace }) {
     const args = ["--unshare-all", "--share-net", "--as-pid-1", "--new-session", "--cap-drop", "ALL", "--clearenv",
         "--ro-bind", "/usr", "/usr"];
     for (const [name, target] of system)
@@ -145,7 +145,9 @@ function start({ programs, names, system, signIn, socket, control, monitor }) {
         PATH: CONTROL + "/bin:" + INNER + "/programs:/usr/bin", LANG: "C.UTF-8", XDG_RUNTIME_DIR: INNER, WAYLAND_DISPLAY: "wayland-0",
         HYPRLAND_INSTANCE_SIGNATURE: "vgs", XDG_CURRENT_DESKTOP: "Hyprland", XDG_SESSION_TYPE: "wayland" }))
         args.push("--setenv", name, value);
-    args.push("--chdir", HOME, "--info-fd", "5", "--", "/usr/bin/sh", "-c", SUPERVISOR, "screen-task", INNER + "/programs/freefall",
+    const supervisor = trace ? SUPERVISOR.replace("status=$?", "status=$?\necho client-exit >&2")
+        .replace('exit "$status"', 'echo helper-exit >&2\nexit "$status"') : SUPERVISOR;
+    args.push("--chdir", HOME, "--info-fd", "5", "--", "/usr/bin/sh", "-c", supervisor, "screen-task", INNER + "/programs/freefall",
         "--mode", "linux", "--transport", "rust", "--interactive", "--no-mic", "--no-auto-update", "--no-wake-word",
         "--no-planner", "--no-task-memory", "--no-hyprland-bindings", "--monitors=" + monitor,
         // Without a value the client ends after 35 s. This owner's limit acts first.
@@ -182,18 +184,21 @@ function cause(line) {
 const INPUT = new Set(["computer.text", "computer.click", "computer.press", "computer.hold", "computer.release",
     "computer.hotkey", "computer.drag", "computer.scroll", "computer.move"]);
 
-function mayHaveActed(raw) {
+function mayHaveActed(raw, trace) {
     let batch;
     try { batch = JSON.parse(raw); }
-    catch { return true; }
-    return !Array.isArray(batch?.updates) || batch.updates.some(update => update?.op === "ready" && INPUT.has(update.command?.type));
+    catch { trace?.("cut-batch"); return true; }
+    if (!Array.isArray(batch?.updates)) return true;
+    const inputs = batch.updates.filter(update => update?.op === "ready" && INPUT.has(update.command?.type));
+    if (trace) for (const input of inputs) trace(input.command.type);
+    return inputs.length !== 0;
 }
 
 /** The tagged event of one stdout line, or null. */
-function event(line) {
+function event(line, trace) {
     if (/^\[\s*[\d.]+s\] \[SKYDIVE -> CLIENT\] session\.created:/.test(line)) return { kind: "created" };
     const batch = /^\[\s*[\d.]+s\] \[SKYDIVE -> CLIENT\] computer\.commands:(.*)$/.exec(line);
-    if (batch !== null) return { kind: "command", mayHaveActed: mayHaveActed(batch[1]) };
+    if (batch !== null) return { kind: "command", mayHaveActed: mayHaveActed(batch[1], trace) };
     if (/^\[\s*[\d.]+s\] \[CLIENT -> SKYDIVE\] computer\.command\.results /.test(line))
         return { kind: "command", mayHaveActed: false };
     if (line.startsWith("[READY] ")) return { kind: "ready" };
@@ -364,6 +369,12 @@ function create({ environment, read, captureHidden, directory, client, state, se
     // The router runs one call at a time.
     let running = null;
     const verified = new Map();
+    // Only the Skydive self-test consumes this companion to the brain trace.
+    const file = environment.VGS_JARVIS_TRACE;
+    const trace = environment.VGS_TEST_RUN === "1" && file?.endsWith("/skydive-brain.jsonl") && path.isAbsolute(file)
+        ? (kind, report) => fs.appendFileSync(file + ".screen", JSON.stringify({ at: Date.now(), kind, report }) + "\n",
+            { mode: 0o600, flag: fs.constants.O_APPEND | fs.constants.O_CREAT | fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW })
+        : null;
 
     // null, or the end that names why the programs cannot run. A program is
     // hashed again when its file changed.
@@ -529,7 +540,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
         function stdout(line) {
             // A second sandbox can fail before its supervisor starts Freefall.
             if (line === STARTED && task.shared) task.repeated = true;
-            const found = event(line);
+            const found = event(line, trace);
             if (found === null) return;
             switch (found.kind) {
             case "created": seen.created = true; task.phase("working"); break;
@@ -552,7 +563,10 @@ function create({ environment, read, captureHidden, directory, client, state, se
             default: throw new Error("jarvis: screen-task=event " + found.kind);
             }
         }
-        function stderr(line) { seen.cause ??= cause(line); }
+        function stderr(line) {
+            if (trace && (line === "client-exit" || line === "helper-exit")) trace(line);
+            seen.cause ??= cause(line);
+        }
         const result = await Child.run(command.file, command.args, {
             env: { PATH: "/usr/bin", LANG: "C.UTF-8" }, cwd: "/", limit: OUTPUT_BYTES, deadline, group: true, extra: 3,
             signal: task.abort.signal, clock,
@@ -675,7 +689,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
         try {
             prepare(control, view);
             const command = start({ programs, names: Object.keys(pins), system: systemLinks(), signIn: auth, socket: wayland, control,
-                monitor: view.monitor.name });
+                monitor: view.monitor.name, trace });
             const now = clock.now();
             task.deadline ??= now + BOUNDS.limit;
             const remaining = task.deadline - now;
@@ -711,7 +725,10 @@ function create({ environment, read, captureHidden, directory, client, state, se
         if (words !== "") {
             const labels = ["desktop", "screen"];
             const content = answer.content + " It reported: " + JSON.stringify(words);
-            if (released(Policy.item(content, labels))) return { ...answer, content, labels };
+            if (released(Policy.item(content, labels))) {
+                trace?.("report", words);
+                return { ...answer, content, labels };
+            }
         }
         return answer;
     }
