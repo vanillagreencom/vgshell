@@ -281,497 +281,515 @@ Item {
         standard: ({ background: box.look.plate.card.base, border: box.look.plate.card.border, radius: box.look.plate.card.radius })
     }
 
-    // The held request's last ten seconds: a small count in the
-    // card's top corner, inside its padding, so nothing moves.
-    Label {
-        id: timeLeft
-        objectName: "timeLeft"
-        visible: box.hold !== null && box.open && box.holdLeft > 0 && box.holdLeft <= box.holdWarning
-        x: box.width - box.padding / 2 - width
-        y: (box.padding - height) / 2
-        role: "hint"
-        color: box.look.ink.path
-        text: box.holdLeft + " s"
-        textFormat: Text.PlainText
-        Accessible.name: box.holdLeft + " seconds left to answer"
-    }
+    // Every line stands inside the plate as its width moves: the box
+    // takes its new width at once, the plate over the look's
+    // `lines.fade`, and nothing the box holds draws past the plate's
+    // border. The plate stays outside, so its outset still draws.
+    Item {
+        id: contentClip
+        objectName: "cardContent"
+        x: plate.x
+        width: plate.width
+        height: box.height
+        clip: true
+        Item {
+            x: -contentClip.x
+            width: box.width
+            height: box.height
 
-    // The status line, centred, in the card's one ink at the value
-    // role's size, in sentence case: the label role draws capitals
-    // (Tokens.js TEXT.label). A shared screen's line never wraps: its
-    // task's name gives way, cut short at its end, before the
-    // screen's receiver and the Stop key that follow it.
-    Row {
-        id: statusRow
-        objectName: "statusRow"
-        readonly property bool screen: box.content.kind === "screen"
-        visible: box.open && box.content.status !== ""
-        opacity: box.lineFade
-        x: Math.round(box.width / 2 - width / 2)
-        y: box.statusTop
-        spacing: box.look.mark.lead
-        Label {
-            id: statusLine
-            objectName: "statusLine"
-            anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(implicitWidth, (statusRow.screen ? box.lineMaxWidth : box.maxWidth)
-                - (box.markShown ? markRow.implicitWidth + statusRow.spacing : 0))
-            role: "value"
-            color: box.look.ink.state
-            text: box.content.status
-            textFormat: Text.PlainText
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: statusRow.screen ? Text.NoWrap : Text.Wrap
-            elide: statusRow.screen ? Text.ElideRight : Text.ElideNone
-        }
-        Row {
-            id: markRow
-            objectName: "markRow"
-            anchors.verticalCenter: parent.verticalCenter
-            visible: box.markShown
-            spacing: box.look.mark.lead
+            // The held request's last ten seconds: a small count in the
+            // card's top corner, inside its padding, so nothing moves.
+            Label {
+                id: timeLeft
+                objectName: "timeLeft"
+                visible: box.hold !== null && box.open && box.holdLeft > 0 && box.holdLeft <= box.holdWarning
+                x: box.width - box.padding / 2 - width
+                y: (box.padding - height) / 2
+                role: "hint"
+                color: box.look.ink.path
+                text: box.holdLeft + " s"
+                textFormat: Text.PlainText
+                Accessible.name: box.holdLeft + " seconds left to answer"
+            }
+
+            // The status line, centred, in the card's one ink at the value
+            // role's size, in sentence case: the label role draws capitals
+            // (Tokens.js TEXT.label). A shared screen's line never wraps: its
+            // task's name gives way, cut short at its end, before the
+            // screen's receiver and the Stop key that follow it.
             Row {
-                id: skydiveMark
-                objectName: "skydiveMark"
-                visible: box.content.mark !== ""
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: box.look.mark.gap
-                Accessible.role: Accessible.StaticText
-                Accessible.name: "Your screen is shared with " + box.content.mark
-                Icon {
-                    anchors.verticalCenter: parent.verticalCenter
-                    name: "screen-share"
-                    size: box.look.mark.icon
-                    color: box.look.ink.state
-                }
+                id: statusRow
+                objectName: "statusRow"
+                readonly property bool screen: box.content.kind === "screen"
+                visible: box.open && box.content.status !== ""
+                opacity: box.lineFade
+                x: Math.round(box.width / 2 - width / 2)
+                y: box.statusTop
+                spacing: box.look.mark.lead
                 Label {
+                    id: statusLine
+                    objectName: "statusLine"
                     anchors.verticalCenter: parent.verticalCenter
+                    width: Math.min(implicitWidth, (statusRow.screen ? box.lineMaxWidth : box.maxWidth)
+                        - (box.markShown ? markRow.implicitWidth + statusRow.spacing : 0))
                     role: "value"
                     color: box.look.ink.state
-                    text: box.content.mark
+                    text: box.content.status
                     textFormat: Text.PlainText
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: statusRow.screen ? Text.NoWrap : Text.Wrap
+                    elide: statusRow.screen ? Text.ElideRight : Text.ElideNone
                 }
-                HoverHandler {}
-                Tooltip { text: skydiveMark.Accessible.name }
+                Row {
+                    id: markRow
+                    objectName: "markRow"
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: box.markShown
+                    spacing: box.look.mark.lead
+                    Row {
+                        id: skydiveMark
+                        objectName: "skydiveMark"
+                        visible: box.content.mark !== ""
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: box.look.mark.gap
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: "Your screen is shared with " + box.content.mark
+                        Icon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: "screen-share"
+                            size: box.look.mark.icon
+                            color: box.look.ink.state
+                        }
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            role: "value"
+                            color: box.look.ink.state
+                            text: box.content.mark
+                            textFormat: Text.PlainText
+                        }
+                        HoverHandler {}
+                        Tooltip { text: skydiveMark.Accessible.name }
+                    }
+                    // Skydive's Stop: the Stop key, since the overlay takes no
+                    // pointer while Skydive works.
+                    Label {
+                        id: stopHint
+                        objectName: "stopHint"
+                        visible: box.stopShown
+                        anchors.verticalCenter: parent.verticalCenter
+                        role: "value"
+                        color: box.look.ink.state
+                        text: "Stop " + box.stopKey
+                        textFormat: Text.PlainText
+                    }
+                }
             }
-            // Skydive's Stop: the Stop key, since the overlay takes no
-            // pointer while Skydive works.
+
+            // The user's words until the answer starts; the answer's words
+            // take their place in one cross-fade.
             Label {
-                id: stopHint
-                objectName: "stopHint"
-                visible: box.stopShown
-                anchors.verticalCenter: parent.verticalCenter
-                role: "value"
-                color: box.look.ink.state
-                text: "Stop " + box.stopKey
-                textFormat: Text.PlainText
-            }
-        }
-    }
-
-    // The user's words until the answer starts; the answer's words
-    // take their place in one cross-fade.
-    Label {
-        id: heardLine
-        objectName: "heardLine"
-        x: box.width / 2 - width / 2
-        y: box.atTop ? box.bodyTop : box.bodyTop + box.bodyHeight - height
-        width: Math.min(box.contentWidth, heardFit.atNarrow)
-        role: "body"
-        color: box.look.ink.words
-        // His words whole; the label draws their last lines (heardTail).
-        readonly property string whole: box.content.body.kind === "heard" ? box.content.body.text : heldText
-        // The words that fade out, kept while they go.
-        property string heldText: ""
-        onWholeChanged: if (box.content.body.kind === "heard") heldText = whole
-        text: heardTail.shown
-        textFormat: Text.PlainText
-        horizontalAlignment: Text.AlignHCenter
-        wrapMode: Text.Wrap
-        // The tail breaks at spaces as LineBreak.rows does, and Qt's wrap
-        // fills a line at least as far, so it takes at most these lines;
-        // a word wider than the box, which Qt breaks within, ends in an
-        // ellipsis rather than run past them
-        // (https://doc.qt.io/qt-6/qml-qtquick-text.html#elide-prop).
-        maximumLineCount: box.look.words.lines
-        elide: Text.ElideRight
-        // A held request takes the body at once: no fading word stands
-        // over a frame that may acknowledge it.
-        visible: box.open && box.hold === null && opacity > 0 && text !== ""
-        opacity: box.content.body.kind === "heard" ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: box.look.lines.fade } }
-    }
-
-    // Jarvis's words while its voice is muted, the newest line
-    // nearest the orb's side of the body.
-    Words {
-        id: words
-        objectName: "answerWords"
-        window: box.look.words.lines
-        stepDuration: box.look.words.step
-        fadeDuration: box.look.words.fade
-        liftDuration: box.atTop ? 0 : box.look.words.lift
-        newestInk: box.look.ink.words
-        olderInk: box.look.ink.words
-        newestOpacity: box.look.words.newest
-        middleOpacity: box.look.words.middle
-        oldestOpacity: box.look.words.oldest
-        x: box.width / 2 - width / 2
-        y: box.atTop ? box.bodyTop + box.wordsExtent(words) - height : box.bodyTop + box.bodyHeight - height
-        width: box.contentWidth
-        height: implicitHeight
-        text: box.answerText
-        opacity: box.open && box.content.body.kind === "answer" ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: box.look.lines.fade } }
-    }
-
-    // What keeps the microphone from hearing, with its link to Sound.
-    LinkText {
-        id: silenceLine
-        // The overlay takes no keys (D026), so its link draws no ring and
-        // keeps no gap before its words (LinkText `ringless`).
-        activeFocusOnTab: false
-        x: box.width / 2 - width / 2
-        y: box.bodyTop
-        width: Math.min(box.contentWidth, silenceFit.atNarrow)
-        visible: box.open && box.content.body.kind === "input"
-        opacity: box.lineFade
-        role: "body"
-        color: box.look.ink.action
-        linkColor: box.look.ink.link
-        text: box.content.body.kind === "input" ? box.content.body.text : ""
-        horizontalAlignment: Text.AlignHCenter
-        wrapMode: Text.Wrap
-        onPageActivated: (page, tab) => box.inputPageActivated(page, tab)
-    }
-
-    // A fault's step, its page reference drawn as a link that opens
-    // the page (design-system.md § Copy): the card's one action.
-    LinkText {
-        id: faultAction
-        // The overlay takes no keys (D026), so its link draws no ring and
-        // keeps no gap before its words (LinkText `ringless`).
-        activeFocusOnTab: false
-        x: box.width / 2 - width / 2
-        y: box.bodyTop
-        width: Math.min(box.contentWidth, faultFit.atNarrow)
-        visible: box.open && box.content.body.kind === "action"
-        opacity: box.lineFade
-        role: "body"
-        color: box.look.ink.action
-        linkColor: box.look.ink.link
-        text: box.content.body.kind === "action" ? box.content.body.text : ""
-        horizontalAlignment: Text.AlignHCenter
-        wrapMode: Text.Wrap
-        onPageActivated: (page, tab) => box.pageActivated(page, tab)
-    }
-
-    // The held request's wrapped lines (Fit).
-    Fit {
-        id: questionFit
-        text: approvalText.nameShort ? "" : question.text
-        font: question.font
-        wide: box.maxWidth
-        narrow: approvalText.width
-    }
-    Fit {
-        id: moreFit
-        text: approvalText.hasMore ? questionMore.text : ""
-        font: questionMore.font
-        wide: box.maxWidth
-        narrow: approvalText.width
-    }
-    Fit {
-        id: scopeFit
-        text: scopeLine.text
-        font: scopeLine.font
-        wide: box.maxWidth
-        narrow: approvalText.width
-    }
-    Fit {
-        id: noteFit
-        text: noteLine.text
-        font: noteLine.font
-        wide: box.maxWidth
-        narrow: approvalText.width
-    }
-    Fit {
-        id: detailsFit
-        text: approvalText.detailsOpen ? detailsText.text : ""
-        font: detailsText.font
-        wide: box.maxWidth
-        narrow: approvalText.width
-    }
-    Column {
-        id: approvalText
-        readonly property bool pathShown: fullPath.text !== ""
-        // A file's title stays one line, its name shortened in its middle,
-        // since the whole path stands under it.
-        readonly property bool nameShort: pathShown && prompt !== null && prompt.filePrompt
-        readonly property bool payloadShown: payload.text !== ""
-        readonly property bool alwaysShown: box.hold !== null && box.hold.grantable === true
-        // The question runs past its first line, as a screen task's or a
-        // command's does.
-        readonly property bool hasMore: prompt !== null && prompt.question.indexOf("\n") !== -1
-        // What Always allow saves where the card does not say it, as any
-        // command in a folder, any text written to a file or a release's
-        // recipients: the key's line (D139). A delete's and a move's line
-        // repeat their title and path line (Policy.js `standing`).
-        // Why Confirm takes no answer now, which the user must see without
-        // a pointer on it: a refused spoken Yes on a physical request, or
-        // the reason Confirm is locked.
-        readonly property string note: box.hold === null ? "" : box.hold.pressNeeded === true ? "Use the button or shortcut to approve."
-            : box.unavailableReason
-        readonly property bool pathSays: prompt !== null && prompt.filePrompt && box.hold !== null
-            && (box.hold.tool === "files.delete" || box.hold.tool === "files.move")
-        readonly property string scope: box.hold === null || prompt === null || pathSays
-            || typeof box.hold.label !== "string" || box.hold.label === ""
-            || prompt.question.indexOf(box.hold.label) !== -1 ? "" : box.hold.label
-        // A screen task's whole text, which More opens under the
-        // question; the question alone is the consent text, so the
-        // details neither count toward nor gate the acknowledgement. A
-        // tainted turn's question already holds them (ToolRouter.js), so
-        // there More has nothing more to open.
-        readonly property string details: box.hold === null || typeof box.hold.details !== "string"
-            || prompt === null || prompt.question.indexOf(box.hold.details) !== -1 ? "" : box.hold.details
-        property var detailsOpenFor: null
-        readonly property bool detailsOpen: details !== "" && box.hold !== null && detailsOpenFor === box.hold.id
-        readonly property var leading: [question, approvalText.hasMore ? questionMore : null, pathShown ? fullPath : null,
-            scope !== "" ? scopeLine : null, note !== "" ? noteLine : null, details !== "" ? detailsToggle : null, detailsOpen ? detailsText : null]
-        readonly property var trailing: [alwaysShown ? alwaysRow : null, answerButtons]
-        // The column's own width: its widest line, at least both
-        // answers side by side, at most the look's prompt width.
-        readonly property real natural: Math.min(box.maxWidth, Math.max(
-            2 * Math.max(cancel.implicitWidth, confirm.implicitWidth) + answerButtons.spacing,
-            Math.min(question.implicitWidth, questionFit.atWide), approvalText.hasMore ? Math.min(questionMore.implicitWidth, moreFit.atWide) : 0,
-            pathShown ? fullPath.implicitWidth : 0, scope !== "" ? Math.min(scopeLine.implicitWidth, scopeFit.atWide) : 0,
-            note !== "" ? Math.min(noteLine.implicitWidth, noteFit.atWide) : 0,
-            payloadShown ? payload.implicitWidth + payloadArea.rightInset * 2 : 0,
-            detailsOpen ? Math.min(detailsText.implicitWidth, detailsFit.atWide) : 0, alwaysShown ? alwaysContent.implicitWidth : 0))
-        readonly property real measuredHeight: Math.max(0, box.columnExtent(leading.concat(
-            [payloadShown ? payloadArea : null], trailing), spacing) - spacing)
-        x: box.width / 2 - width / 2
-        y: box.bodyTop
-        width: Math.ceil(natural)
-        visible: box.hold !== null
-        spacing: box.look.layout.gap
-        readonly property var prompt: View.approvalPrompt(box.hold)
-        // Recombine the actual drawn labels for the existing frame
-        // identity check; a missing path or detail cannot acknowledge.
-        readonly property string text: height < measuredHeight ? "" : question.text
-            + (approvalText.hasMore ? "\n" + questionMore.text : "") + (prompt !== null && prompt.filePrompt ? "\n" + (fullPath.visible ? fullPath.text : "")
-            + (prompt.detail ? "\n" + (payload.visible ? payload.text : "") : "") : "")
-        // The question's first line is the card's title; at most one
-        // muted line follows: its further lines, as a screen task's
-        // sentence, a file's path, or what the yes covers.
-        Label {
-            id: question
-            x: (parent.width - width) / 2
-            width: Math.min(parent.width, questionFit.atNarrow)
-            role: "bodyStrong"
-            color: box.look.ink.question
-            text: approvalText.prompt === null ? "" : approvalText.prompt.question.split("\n")[0]
-            textFormat: Text.PlainText
-            horizontalAlignment: Text.AlignHCenter
-            // The elide keeps `text` whole, which the consent check reads
-            // (https://doc.qt.io/qt-6/qml-qtquick-text.html#truncated-prop).
-            wrapMode: approvalText.nameShort ? Text.NoWrap : Text.Wrap
-            elide: approvalText.nameShort ? Text.ElideMiddle : Text.ElideNone
-        }
-        Label {
-            id: questionMore
-            x: (parent.width - width) / 2
-            width: Math.min(parent.width, moreFit.atNarrow)
-            visible: approvalText.hasMore
-            role: "hint"
-            color: box.look.ink.question
-            text: approvalText.prompt === null ? "" : approvalText.prompt.question.split("\n").slice(1).join("\n")
-            textFormat: Text.PlainText
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
-        }
-        // More opens the screen task's whole text in the card, which
-        // grows away from the orb; Less folds it again.
-        LinkText {
-            id: detailsToggle
-            objectName: "requestMore"
-            x: (parent.width - width) / 2
-            width: Math.min(implicitWidth, parent.width)
-            visible: approvalText.details !== ""
-            // A quiet link, at the muted line's size and ink.
-            role: "hint"
-            color: box.look.ink.path
-            linkColor: box.look.ink.path
-            text: approvalText.detailsOpen ? "Less" : "More"
-            link: text
-            onActivated: approvalText.detailsOpenFor = approvalText.detailsOpen || box.hold === null ? null : box.hold.id
-        }
-        Label {
-            id: detailsText
-            objectName: "requestDetails"
-            x: (parent.width - width) / 2
-            width: Math.min(parent.width, detailsFit.atNarrow)
-            visible: approvalText.detailsOpen
-            role: "body"
-            color: box.look.ink.payload
-            text: approvalText.details
-            textFormat: Text.PlainText
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
-        }
-        Label {
-            id: fullPath
-            width: parent.width
-            visible: approvalText.pathShown
-            role: "hint"
-            color: box.look.ink.path
-            text: approvalText.prompt === null ? "" : approvalText.prompt.path
-            textFormat: Text.PlainText
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
-        }
-        Label {
-            id: scopeLine
-            objectName: "requestScope"
-            x: (parent.width - width) / 2
-            width: Math.min(parent.width, scopeFit.atNarrow)
-            visible: approvalText.scope !== ""
-            role: "hint"
-            color: box.look.ink.path
-            text: approvalText.scope
-            textFormat: Text.PlainText
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
-        }
-        Label {
-            id: noteLine
-            objectName: "requestNote"
-            x: (parent.width - width) / 2
-            width: Math.min(parent.width, noteFit.atNarrow)
-            visible: approvalText.note !== ""
-            role: "hint"
-            color: box.look.ink.path
-            text: approvalText.note
-            textFormat: Text.PlainText
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
-        }
-        // The payload, whole while it fits the room the layer leaves it
-        // on the orb's free side, beside the column's other lines and
-        // the answers, so a keyboard user, whom this passive layer gives
-        // no keys (D026), reads every line Confirm confirms. A payload
-        // past that room scrolls in the larger of the room and the look's
-        // `layout.payload`, keeping the answers on the screen; it takes
-        // the wheel and a touchpad swipe while the overlay takes the
-        // pointer. On a layer shorter than that floor the column leaves
-        // the layer, and `approvalWhole` holds the request unanswered.
-        ScrollArea {
-            id: payloadArea
-            // The card's other lines and gaps: Column lays out only an
-            // item that is visible and whose width and height are not 0, with
-            // one spacing between each two it lays out
-            // (https://doc.qt.io/qt-6/qml-qtquick-column.html).
-            readonly property real room: box.room - 2 * box.padding - box.statusHeight - box.look.layout.gap
-                - box.columnExtent(approvalText.leading.concat(approvalText.trailing), approvalText.spacing)
-            width: parent.width
-            height: Math.min(payload.implicitHeight, Math.max(box.look.layout.payload, Math.floor(room)))
-            // The payload's own text, not its visible, which reads false
-            // while this area hides it
-            // (https://doc.qt.io/qt-6/qml-qtquick-item.html#visible-prop).
-            visible: approvalText.payloadShown
-            Label {
-                id: payload
-                width: parent.width
-                // The area keeps its bar's inset on the right; the same
-                // inset on the left centres the lines on the column.
-                leftPadding: payloadArea.rightInset
-                visible: text !== ""
+                id: heardLine
+                objectName: "heardLine"
+                x: box.width / 2 - width / 2
+                y: box.atTop ? box.bodyTop : box.bodyTop + box.bodyHeight - height
+                width: Math.min(box.contentWidth, heardFit.atNarrow)
                 role: "body"
-                color: box.look.ink.payload
-                text: approvalText.prompt === null ? "" : approvalText.prompt.payload
+                color: box.look.ink.words
+                // His words whole; the label draws their last lines (heardTail).
+                readonly property string whole: box.content.body.kind === "heard" ? box.content.body.text : heldText
+                // The words that fade out, kept while they go.
+                property string heldText: ""
+                onWholeChanged: if (box.content.body.kind === "heard") heldText = whole
+                text: heardTail.shown
                 textFormat: Text.PlainText
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
+                // The tail breaks at spaces as LineBreak.rows does, and Qt's wrap
+                // fills a line at least as far, so it takes at most these lines;
+                // a word wider than the box, which Qt breaks within, ends in an
+                // ellipsis rather than run past them
+                // (https://doc.qt.io/qt-6/qml-qtquick-text.html#elide-prop).
+                maximumLineCount: box.look.words.lines
+                elide: Text.ElideRight
+                // A held request takes the body at once: no fading word stands
+                // over a frame that may acknowledge it.
+                visible: box.open && box.hold === null && opacity > 0 && text !== ""
+                opacity: box.content.body.kind === "heard" ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: box.look.lines.fade } }
             }
-        }
-        // Always allow: checked with a Yes, the daemon saves the
-        // request's key, and that kind of request asks no more in any
-        // turn: a physical step, a tainted turn's request, an external
-        // one and a release alike (D139). The title and its line above
-        // say what it covers (approvalText.scope), so the box says
-        // Always allow alone. A hold without a savable key shows no box.
-        Item {
-            id: alwaysRow
-            objectName: "alwaysAllow"
-            readonly property bool checked: box.hold !== null && box.hold.always === true
-            width: parent.width
-            height: alwaysContent.height
-            visible: approvalText.alwaysShown
-            Row {
-                id: alwaysContent
-                anchors.horizontalCenter: parent.horizontalCenter
-                spacing: box.look.always.gap
-                // The box stands on the label's capital centre, where the eye
-                // reads the line's middle, not on its taller line box.
-                Rectangle {
-                    y: Math.round(alwaysLabel.capCentre - height / 2)
-                    width: box.look.always.box
-                    height: width
-                    radius: box.look.always.radius
-                    color: alwaysRow.checked ? box.look.always.fill : box.look.answer.clear
-                    border.width: alwaysRow.checked ? 0 : box.look.always.line
-                    border.color: box.look.always.border
-                    Icon {
-                        anchors.centerIn: parent
-                        name: "check"
-                        size: box.look.always.check
-                        color: box.look.always.mark
-                        visible: alwaysRow.checked
-                    }
+
+            // Jarvis's words while its voice is muted, the newest line
+            // nearest the orb's side of the body.
+            Words {
+                id: words
+                objectName: "answerWords"
+                window: box.look.words.lines
+                stepDuration: box.look.words.step
+                fadeDuration: box.look.words.fade
+                liftDuration: box.atTop ? 0 : box.look.words.lift
+                newestInk: box.look.ink.words
+                olderInk: box.look.ink.words
+                newestOpacity: box.look.words.newest
+                middleOpacity: box.look.words.middle
+                oldestOpacity: box.look.words.oldest
+                x: box.width / 2 - width / 2
+                y: box.atTop ? box.bodyTop + box.wordsExtent(words) - height : box.bodyTop + box.bodyHeight - height
+                width: box.contentWidth
+                height: implicitHeight
+                text: box.answerText
+                opacity: box.open && box.content.body.kind === "answer" ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: box.look.lines.fade } }
+            }
+
+            // What keeps the microphone from hearing, with its link to Sound.
+            LinkText {
+                id: silenceLine
+                // The overlay takes no keys (D026), so its link draws no ring and
+                // keeps no gap before its words (LinkText `ringless`).
+                activeFocusOnTab: false
+                x: box.width / 2 - width / 2
+                y: box.bodyTop
+                width: Math.min(box.contentWidth, silenceFit.atNarrow)
+                visible: box.open && box.content.body.kind === "input"
+                opacity: box.lineFade
+                role: "body"
+                color: box.look.ink.action
+                linkColor: box.look.ink.link
+                text: box.content.body.kind === "input" ? box.content.body.text : ""
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                onPageActivated: (page, tab) => box.inputPageActivated(page, tab)
+            }
+
+            // A fault's step, its page reference drawn as a link that opens
+            // the page (design-system.md § Copy): the card's one action.
+            LinkText {
+                id: faultAction
+                // The overlay takes no keys (D026), so its link draws no ring and
+                // keeps no gap before its words (LinkText `ringless`).
+                activeFocusOnTab: false
+                x: box.width / 2 - width / 2
+                y: box.bodyTop
+                width: Math.min(box.contentWidth, faultFit.atNarrow)
+                visible: box.open && box.content.body.kind === "action"
+                opacity: box.lineFade
+                role: "body"
+                color: box.look.ink.action
+                linkColor: box.look.ink.link
+                text: box.content.body.kind === "action" ? box.content.body.text : ""
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                onPageActivated: (page, tab) => box.pageActivated(page, tab)
+            }
+
+            // The held request's wrapped lines (Fit).
+            Fit {
+                id: questionFit
+                text: approvalText.nameShort ? "" : question.text
+                font: question.font
+                wide: box.maxWidth
+                narrow: approvalText.width
+            }
+            Fit {
+                id: moreFit
+                text: approvalText.hasMore ? questionMore.text : ""
+                font: questionMore.font
+                wide: box.maxWidth
+                narrow: approvalText.width
+            }
+            Fit {
+                id: scopeFit
+                text: scopeLine.text
+                font: scopeLine.font
+                wide: box.maxWidth
+                narrow: approvalText.width
+            }
+            Fit {
+                id: noteFit
+                text: noteLine.text
+                font: noteLine.font
+                wide: box.maxWidth
+                narrow: approvalText.width
+            }
+            Fit {
+                id: detailsFit
+                text: approvalText.detailsOpen ? detailsText.text : ""
+                font: detailsText.font
+                wide: box.maxWidth
+                narrow: approvalText.width
+            }
+            Column {
+                id: approvalText
+                readonly property bool pathShown: fullPath.text !== ""
+                // A file's title stays one line, its name shortened in its middle,
+                // since the whole path stands under it.
+                readonly property bool nameShort: pathShown && prompt !== null && prompt.filePrompt
+                readonly property bool payloadShown: payload.text !== ""
+                readonly property bool alwaysShown: box.hold !== null && box.hold.grantable === true
+                // The question runs past its first line, as a screen task's or a
+                // command's does.
+                readonly property bool hasMore: prompt !== null && prompt.question.indexOf("\n") !== -1
+                // What Always allow saves where the card does not say it, as any
+                // command in a folder, any text written to a file or a release's
+                // recipients: the key's line (D139). A delete's and a move's line
+                // repeat their title and path line (Policy.js `standing`).
+                // Why Confirm takes no answer now, which the user must see without
+                // a pointer on it: a refused spoken Yes on a physical request, or
+                // the reason Confirm is locked.
+                readonly property string note: box.hold === null ? "" : box.hold.pressNeeded === true ? "Use the button or shortcut to approve."
+                    : box.unavailableReason
+                readonly property bool pathSays: prompt !== null && prompt.filePrompt && box.hold !== null
+                    && (box.hold.tool === "files.delete" || box.hold.tool === "files.move")
+                readonly property string scope: box.hold === null || prompt === null || pathSays
+                    || typeof box.hold.label !== "string" || box.hold.label === ""
+                    || prompt.question.indexOf(box.hold.label) !== -1 ? "" : box.hold.label
+                // A screen task's whole text, which More opens under the
+                // question; the question alone is the consent text, so the
+                // details neither count toward nor gate the acknowledgement. A
+                // tainted turn's question already holds them (ToolRouter.js), so
+                // there More has nothing more to open.
+                readonly property string details: box.hold === null || typeof box.hold.details !== "string"
+                    || prompt === null || prompt.question.indexOf(box.hold.details) !== -1 ? "" : box.hold.details
+                property var detailsOpenFor: null
+                readonly property bool detailsOpen: details !== "" && box.hold !== null && detailsOpenFor === box.hold.id
+                readonly property var leading: [question, approvalText.hasMore ? questionMore : null, pathShown ? fullPath : null,
+                    scope !== "" ? scopeLine : null, note !== "" ? noteLine : null, details !== "" ? detailsToggle : null, detailsOpen ? detailsText : null]
+                readonly property var trailing: [alwaysShown ? alwaysRow : null, answerButtons]
+                // The column's own width: its widest line, at least both
+                // answers side by side, at most the look's prompt width.
+                readonly property real natural: Math.min(box.maxWidth, Math.max(
+                    2 * Math.max(cancel.implicitWidth, confirm.implicitWidth) + answerButtons.spacing,
+                    Math.min(question.implicitWidth, questionFit.atWide), approvalText.hasMore ? Math.min(questionMore.implicitWidth, moreFit.atWide) : 0,
+                    pathShown ? fullPath.implicitWidth : 0, scope !== "" ? Math.min(scopeLine.implicitWidth, scopeFit.atWide) : 0,
+                    note !== "" ? Math.min(noteLine.implicitWidth, noteFit.atWide) : 0,
+                    payloadShown ? payload.implicitWidth + payloadArea.rightInset * 2 : 0,
+                    detailsOpen ? Math.min(detailsText.implicitWidth, detailsFit.atWide) : 0, alwaysShown ? alwaysContent.implicitWidth : 0))
+                readonly property real measuredHeight: Math.max(0, box.columnExtent(leading.concat(
+                    [payloadShown ? payloadArea : null], trailing), spacing) - spacing)
+                x: box.width / 2 - width / 2
+                y: box.bodyTop
+                width: Math.ceil(natural)
+                visible: box.hold !== null
+                spacing: box.look.layout.gap
+                readonly property var prompt: View.approvalPrompt(box.hold)
+                // Recombine the actual drawn labels for the existing frame
+                // identity check; a missing path or detail cannot acknowledge.
+                readonly property string text: height < measuredHeight ? "" : question.text
+                    + (approvalText.hasMore ? "\n" + questionMore.text : "") + (prompt !== null && prompt.filePrompt ? "\n" + (fullPath.visible ? fullPath.text : "")
+                    + (prompt.detail ? "\n" + (payload.visible ? payload.text : "") : "") : "")
+                // The question's first line is the card's title; at most one
+                // muted line follows: its further lines, as a screen task's
+                // sentence, a file's path, or what the yes covers.
+                Label {
+                    id: question
+                    x: (parent.width - width) / 2
+                    width: Math.min(parent.width, questionFit.atNarrow)
+                    role: "bodyStrong"
+                    color: box.look.ink.question
+                    text: approvalText.prompt === null ? "" : approvalText.prompt.question.split("\n")[0]
+                    textFormat: Text.PlainText
+                    horizontalAlignment: Text.AlignHCenter
+                    // The elide keeps `text` whole, which the consent check reads
+                    // (https://doc.qt.io/qt-6/qml-qtquick-text.html#truncated-prop).
+                    wrapMode: approvalText.nameShort ? Text.NoWrap : Text.Wrap
+                    elide: approvalText.nameShort ? Text.ElideMiddle : Text.ElideNone
                 }
                 Label {
-                    id: alwaysLabel
-                    width: Math.min(implicitWidth, alwaysRow.width - box.look.always.box - alwaysContent.spacing)
+                    id: questionMore
+                    x: (parent.width - width) / 2
+                    width: Math.min(parent.width, moreFit.atNarrow)
+                    visible: approvalText.hasMore
+                    role: "hint"
+                    color: box.look.ink.question
+                    text: approvalText.prompt === null ? "" : approvalText.prompt.question.split("\n").slice(1).join("\n")
+                    textFormat: Text.PlainText
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                }
+                // More opens the screen task's whole text in the card, which
+                // grows away from the orb; Less folds it again.
+                LinkText {
+                    id: detailsToggle
+                    objectName: "requestMore"
+                    x: (parent.width - width) / 2
+                    width: Math.min(implicitWidth, parent.width)
+                    visible: approvalText.details !== ""
+                    // A quiet link, at the muted line's size and ink.
                     role: "hint"
                     color: box.look.ink.path
-                    text: "Always allow"
-                    textFormat: Text.PlainText
-                    elide: Text.ElideRight
+                    linkColor: box.look.ink.path
+                    text: approvalText.detailsOpen ? "Less" : "More"
+                    link: text
+                    onActivated: approvalText.detailsOpenFor = approvalText.detailsOpen || box.hold === null ? null : box.hold.id
                 }
-            }
-            PointerCursor {}
-            // keyboard-path: the Always allow Jarvis shortcut answers Yes with the box checked
-            TapHandler {
-                acceptedButtons: Qt.LeftButton
-                onTapped: box.alwaysToggled(!alwaysRow.checked)
-            }
-        }
-        Row {
-            id: answerButtons
-            width: parent.width
-            topPadding: box.look.answer.gap
-            spacing: box.look.answer.gap
-            // keyboard-path: the effective Confirm and Stop shortcuts.
-            Answer {
-                id: cancel
-                look: box.look
-                shortcut: box.cancelKey
-                variant: "ghost"
-                quiet: true
-                width: (answerButtons.width - answerButtons.spacing) / 2
-                text: box.hold !== null && box.hold.purpose === "release" ? "No" : "Cancel"
-                onClicked: box.cancelled()
-            }
-            Answer {
-                id: confirm
-                look: box.look
-                shortcut: box.confirmKey
-                variant: box.hold !== null && box.hold.destructive ? "danger" : "secondary"
-                iconName: variant === "danger" ? "circle-alert" : ""
-                width: (answerButtons.width - answerButtons.spacing) / 2
-                text: box.hold === null ? "" : box.hold.purpose === "release" ? "Yes" : box.hold.verb
-                disabledReason: box.unavailableReason
-                onClicked: box.confirmed()
+                Label {
+                    id: detailsText
+                    objectName: "requestDetails"
+                    x: (parent.width - width) / 2
+                    width: Math.min(parent.width, detailsFit.atNarrow)
+                    visible: approvalText.detailsOpen
+                    role: "body"
+                    color: box.look.ink.payload
+                    text: approvalText.details
+                    textFormat: Text.PlainText
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                }
+                Label {
+                    id: fullPath
+                    width: parent.width
+                    visible: approvalText.pathShown
+                    role: "hint"
+                    color: box.look.ink.path
+                    text: approvalText.prompt === null ? "" : approvalText.prompt.path
+                    textFormat: Text.PlainText
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                }
+                Label {
+                    id: scopeLine
+                    objectName: "requestScope"
+                    x: (parent.width - width) / 2
+                    width: Math.min(parent.width, scopeFit.atNarrow)
+                    visible: approvalText.scope !== ""
+                    role: "hint"
+                    color: box.look.ink.path
+                    text: approvalText.scope
+                    textFormat: Text.PlainText
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                }
+                Label {
+                    id: noteLine
+                    objectName: "requestNote"
+                    x: (parent.width - width) / 2
+                    width: Math.min(parent.width, noteFit.atNarrow)
+                    visible: approvalText.note !== ""
+                    role: "hint"
+                    color: box.look.ink.path
+                    text: approvalText.note
+                    textFormat: Text.PlainText
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                }
+                // The payload, whole while it fits the room the layer leaves it
+                // on the orb's free side, beside the column's other lines and
+                // the answers, so a keyboard user, whom this passive layer gives
+                // no keys (D026), reads every line Confirm confirms. A payload
+                // past that room scrolls in the larger of the room and the look's
+                // `layout.payload`, keeping the answers on the screen; it takes
+                // the wheel and a touchpad swipe while the overlay takes the
+                // pointer. On a layer shorter than that floor the column leaves
+                // the layer, and `approvalWhole` holds the request unanswered.
+                ScrollArea {
+                    id: payloadArea
+                    // The card's other lines and gaps: Column lays out only an
+                    // item that is visible and whose width and height are not 0, with
+                    // one spacing between each two it lays out
+                    // (https://doc.qt.io/qt-6/qml-qtquick-column.html).
+                    readonly property real room: box.room - 2 * box.padding - box.statusHeight - box.look.layout.gap
+                        - box.columnExtent(approvalText.leading.concat(approvalText.trailing), approvalText.spacing)
+                    width: parent.width
+                    height: Math.min(payload.implicitHeight, Math.max(box.look.layout.payload, Math.floor(room)))
+                    // The payload's own text, not its visible, which reads false
+                    // while this area hides it
+                    // (https://doc.qt.io/qt-6/qml-qtquick-item.html#visible-prop).
+                    visible: approvalText.payloadShown
+                    Label {
+                        id: payload
+                        width: parent.width
+                        // The area keeps its bar's inset on the right; the same
+                        // inset on the left centres the lines on the column.
+                        leftPadding: payloadArea.rightInset
+                        visible: text !== ""
+                        role: "body"
+                        color: box.look.ink.payload
+                        text: approvalText.prompt === null ? "" : approvalText.prompt.payload
+                        textFormat: Text.PlainText
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                    }
+                }
+                // Always allow: checked with a Yes, the daemon saves the
+                // request's key, and that kind of request asks no more in any
+                // turn: a physical step, a tainted turn's request, an external
+                // one and a release alike (D139). The title and its line above
+                // say what it covers (approvalText.scope), so the box says
+                // Always allow alone. A hold without a savable key shows no box.
+                Item {
+                    id: alwaysRow
+                    objectName: "alwaysAllow"
+                    readonly property bool checked: box.hold !== null && box.hold.always === true
+                    width: parent.width
+                    height: alwaysContent.height
+                    visible: approvalText.alwaysShown
+                    Row {
+                        id: alwaysContent
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: box.look.always.gap
+                        // The box stands on the label's capital centre, where the eye
+                        // reads the line's middle, not on its taller line box.
+                        Rectangle {
+                            y: Math.round(alwaysLabel.capCentre - height / 2)
+                            width: box.look.always.box
+                            height: width
+                            radius: box.look.always.radius
+                            color: alwaysRow.checked ? box.look.always.fill : box.look.answer.clear
+                            border.width: alwaysRow.checked ? 0 : box.look.always.line
+                            border.color: box.look.always.border
+                            Icon {
+                                anchors.centerIn: parent
+                                name: "check"
+                                size: box.look.always.check
+                                color: box.look.always.mark
+                                visible: alwaysRow.checked
+                            }
+                        }
+                        Label {
+                            id: alwaysLabel
+                            width: Math.min(implicitWidth, alwaysRow.width - box.look.always.box - alwaysContent.spacing)
+                            role: "hint"
+                            color: box.look.ink.path
+                            text: "Always allow"
+                            textFormat: Text.PlainText
+                            elide: Text.ElideRight
+                        }
+                    }
+                    PointerCursor {}
+                    // keyboard-path: the Always allow Jarvis shortcut answers Yes with the box checked
+                    TapHandler {
+                        acceptedButtons: Qt.LeftButton
+                        onTapped: box.alwaysToggled(!alwaysRow.checked)
+                    }
+                }
+                Row {
+                    id: answerButtons
+                    width: parent.width
+                    topPadding: box.look.answer.gap
+                    spacing: box.look.answer.gap
+                    // keyboard-path: the effective Confirm and Stop shortcuts.
+                    Answer {
+                        id: cancel
+                        look: box.look
+                        shortcut: box.cancelKey
+                        variant: "ghost"
+                        quiet: true
+                        width: (answerButtons.width - answerButtons.spacing) / 2
+                        text: box.hold !== null && box.hold.purpose === "release" ? "No" : "Cancel"
+                        onClicked: box.cancelled()
+                    }
+                    Answer {
+                        id: confirm
+                        look: box.look
+                        shortcut: box.confirmKey
+                        variant: box.hold !== null && box.hold.destructive ? "danger" : "secondary"
+                        iconName: variant === "danger" ? "circle-alert" : ""
+                        width: (answerButtons.width - answerButtons.spacing) / 2
+                        text: box.hold === null ? "" : box.hold.purpose === "release" ? "Yes" : box.hold.verb
+                        disabledReason: box.unavailableReason
+                        onClicked: box.confirmed()
+                    }
+                }
             }
         }
     }

@@ -517,6 +517,64 @@ Item {
             verify(step.width <= card.maxWidth + 0.5, "the step keeps the card's usual width: " + step.width + " of " + card.maxWidth);
         }
 
+        // Into Skydive and back, at both places, at every frame of the
+        // orb's one motion and the box's width move: the box's edge follows
+        // the orb as it draws, so the two never overlap, and every line the
+        // box draws stands inside the plate's border, so no word draws
+        // outside it.
+        function test_the_box_follows_the_drawn_orb_data() {
+            return [{ tag: "bottom", place: "bottom" }, { tag: "top", place: "top" }];
+        }
+        function test_the_box_follows_the_drawn_orb(data) {
+            compare(UnitTheme.override({ motion: { scale: 1 } }), "ok");
+            QsWindow.window = presentedHost;
+            root.width = 1440;
+            root.height = 900;
+            service.orbPlace = data.place;
+            service.effectiveKeys = { stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y" };
+            service.sessionState = held("Delete old-notes.txt?\n/home/sam/Documents/old-notes.txt");
+            const orb = orbOf();
+            const plate = findChild(bubble, "textCard");
+            const content = findChild(bubble, "cardContent");
+            const box = findChild(bubble, "overlayCard");
+            tryVerify(() => plate.visible && orb.width === bubble.look.orb.size, 2000, "the question shows beside the normal orb");
+            verify(renderedFrame(bubble));
+            const check = label => {
+                const at = centreOf(orb);
+                const reach = bubble.drawnRadius(orb.width);
+                const rect = plate.mapToItem(bubble, 0, 0, plate.width, plate.height);
+                verify(data.place === "top" ? rect.y >= at.y + reach - 0.5 : rect.y + rect.height <= at.y - reach + 0.5,
+                    label + ": the box clears the drawn orb: " + JSON.stringify({ box: [rect.y, rect.height], centre: at.y, reach: reach }));
+                const clip = content.mapToItem(bubble, 0, 0, content.width, content.height);
+                verify(content.clip && Math.abs(clip.x - rect.x) < 0.5 && Math.abs(clip.width - rect.width) < 0.5,
+                    label + ": the box's lines are clipped to the plate: " + JSON.stringify({ clip: [clip.x, clip.width], plate: [rect.x, rect.width] }));
+                for (const item of displayedTextItems(bubble).filter(n => n.visible && n.opacity > 0 && displayedText(n) !== "")) {
+                    let inside = false;
+                    for (let at = item; at !== null; at = at.parent) if (at === content) inside = true;
+                    if (box.textItems.indexOf(item) !== -1 || inside) verify(inside, label + ": a line stands outside the clip: " + displayedText(item));
+                }
+            };
+            const settle = label => {
+                let frames = 0;
+                do {
+                    verify(renderedFrame(bubble));
+                    check(label + " frame " + frames);
+                    frames++;
+                } while ((bubble.card !== bubble.cardLive || Math.abs(plate.width - box.width) > 0.5
+                    || orb.width !== (bubble.skydiving ? bubble.look.orb.smallSize : bubble.look.orb.size)) && frames < 200);
+                verify(frames < 200, label + ": the motion ends");
+            };
+            const running = { turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 },
+                action: { kind: "running", gen: 0, op: 7, tool: "browser", brain: 4, limit: { kind: "expired" }, cancellation: { kind: "available" } } };
+            service.screenTask = { name: "Fill in the expense form", phase: "working", sharedWith: "OpenAI" };
+            service.sessionState = conversation(running);
+            settle("into Skydive");
+            service.screenTask = null;
+            service.values = { transcript: { role: "assistant", gen: 0, text: "You have three things today. The design review is at ten." } };
+            service.sessionState = conversation({ voiceMute: { kind: "on" }, turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 } });
+            settle("back to the answer");
+        }
+
         // The open and the close each move the overlay once, one way, the
         // close keeping it drawn while it moves, presenting nothing and
         // taking no pointer, and then hiding it. Both draw the orb whole on
