@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "id": "vgs.screen-mirroring",
+  "name": "Screen mirroring",
+  "version": "0.1.0",
+  "author": "VanillaGreen",
+  "description": "Share your screen with a TV on this network.",
+  "license": "MIT",
+  "icon": "cast",
+  "kinds": ["service", "bar-widget", "panel", "pane"],
+  "entryPoints": { "service": "Service.qml", "bar-widget": "Widget.qml", "panel": "Panel.qml", "pane": "Pane.qml" },
+  "capabilities": ["configure", "ipc", "layers", "requirements", "session", "shortcut", "status", "surfaces", "system"],
+  "capabilityKinds": {
+    "configure": ["panel", "pane"], "ipc": ["service", "panel", "pane"],
+    "layers": ["service"], "requirements": ["service", "panel", "pane"],
+    "session": ["service"], "shortcut": ["service"], "surfaces": ["bar-widget"], "system": ["service"]
+  },
+  "defaultSection": "right",
+  "unplacedSection": "right",
+  "pane": { "group": "Connectivity", "order": 30 },
+  "requirements": [
+    { "command": "cast-helper", "packages": { "aur": "cast-helper" }, "optional": true, "purpose": "Finds TVs and shares your screen with Google Cast" },
+    { "command": "doubletake", "packages": { "aur": "doubletake" }, "optional": true, "purpose": "Shares your screen with AirPlay" },
+    { "command": "avahi-browse", "packages": { "pacman": "avahi", "apt": "avahi-utils", "dnf": "avahi-tools", "nix": "avahi" }, "optional": true, "purpose": "Finds TVs on this network" },
+    { "command": "python3", "packages": { "pacman": "python", "apt": "python3", "dnf": "python3", "nix": "python3" }, "optional": true, "purpose": "Checks whether this computer can reach the TV" }
+  ],
+  "systemSteps": ["service-avahi", "airplay-send-ports"],
+  "status": {
+    "mirror": { "type": "data", "label": "Screen sharing" },
+    "devices": { "type": "data", "label": "TVs" },
+    "discovery": { "type": "state", "label": "Find TVs", "setup": "optional", "action": { "label": "Turn on", "system": "service-avahi" } },
+    "firewall": { "type": "state", "label": "AirPlay", "setup": "optional", "action": { "label": "Allow AirPlay", "system": "airplay-send-ports" } }
+  },
+  "settings": { "bestFor": "film", "sound": "tv" },
+  "schema": {
+    "bestFor": { "type": "enum", "label": "Best for", "options": [{ "value": "film", "label": "Film" }, { "value": "desktop", "label": "Desktop" }] },
+    "sound": { "type": "enum", "label": "Sound", "options": [{ "value": "tv", "label": "On the TV" }, { "value": "local", "label": "Here" }] }
+  },
+  "menu": {
+    "stop-mirroring": { "label": "Stop mirroring", "icon": "cast", "shortcut": "stop" }
+  },
+  "hyprland": {
+    "binds": [{ "shortcut": "stop", "key": "SUPER+ALT+M", "info": "Stops sharing your screen with the TV." }]
+  }
+}

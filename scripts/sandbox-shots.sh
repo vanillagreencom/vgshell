@@ -710,7 +710,7 @@ shell_output_scale="$scale"
 # bridge (harness.sh's shell_hidden_commands); a scene that dictates stands
 # the smoke's stand-in in the shell's own directory.
 
-shell_hidden_commands=(voxtype voxtype-audio-bridge)
+shell_hidden_commands=(voxtype voxtype-audio-bridge cast-helper doubletake avahi-browse)
 # The Settings setup buttons appear only when these commands are absent.
 hide_setup_tools() { shell_hidden_commands+=(vsys mise vgshell-browser-policy); }
 for scene in "${scenes[@]}"; do scene_hook "$scene" prelaunch; done

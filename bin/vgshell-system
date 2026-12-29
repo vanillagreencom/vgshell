@@ -40,6 +40,7 @@
 #                        own udev rule and modules-load.d file grant the access and
 #                        load it at boot
 #   service-bluetooth    `systemctl enable --now bluetooth.service`
+#   service-avahi        `systemctl enable --now avahi-daemon.service`
 #   service-tailscaled   `systemctl enable --now tailscaled.service`
 #   service-cups         `systemctl enable --now cups.service`; the probe reads
 #                        ready while cups.service or cups.socket is active,
@@ -95,6 +96,11 @@
 #                        `ufw show added`. Undo removes only the interface
 #                        and the rules the record names, and keeps the
 #                        record until their removal is confirmed.
+#   airplay-send-ports   When UFW is active, allow UDP 60000, 60001 and 60002
+#                        from the three private IPv4 networks. Each port and
+#                        source has its own rule. Undo removes only the rules
+#                        VGS added. The same firewall checks as wifi-hotspot
+#                        apply. With UFW off the step reads ready.
 #   bandwhich-capture    grant cap_sys_ptrace, cap_dac_read_search, cap_net_raw
 #                        and cap_net_admin, effective and permitted, on the
 #                        resolved, root-owned bandwhich binary; undo removes
@@ -250,6 +256,9 @@
 # While replacing an owned override, `prior-dropin=<sha256>` also names the
 # file being replaced until publication succeeds, so a failed write leaves
 # either owned version available to undo or retry.
+# The AirPlay record names the UFW comment's `ufw-id`. Its `ufw-stamp`
+# follows confirmation of all nine rules. A partial apply keeps the comment
+# identity so undo can remove just the rules already written.
 # `undo` reverts only the recorded change: it removes the rule
 # and the greeter's files only while their bytes still hash to the record,
 # the reboot notice's link only while it still links to /dev/null,
@@ -424,7 +433,7 @@ declare -A dns_ipv4=([cloudflare]='1.1.1.1#cloudflare-dns.com,1.0.0.1#cloudflare
 declare -A dns_ipv6=([cloudflare]='2606:4700:4700::1111#cloudflare-dns.com,2606:4700:4700::1001#cloudflare-dns.com' [google]='2001:4860:4860::8888#dns.google,2001:4860:4860::8844#dns.google')
 
 # The closed table, in the order status prints it.
-steps=(apple-displays disk-sleep i2c-dev service-bluetooth service-tailscaled service-cups service-sshd tailscale-operator tailscale-account-add greeter bandwhich-capture reboot-notice voxtype-engine vgs-quickshell-repository wake-sources dns-cloudflare dns-google dns-custom vpn-kill-switch power-key lid-switch wifi-hotspot)
+steps=(apple-displays disk-sleep i2c-dev service-bluetooth service-avahi service-tailscaled service-cups service-sshd tailscale-operator tailscale-account-add greeter bandwhich-capture reboot-notice voxtype-engine vgs-quickshell-repository wake-sources dns-cloudflare dns-google dns-custom vpn-kill-switch power-key lid-switch wifi-hotspot airplay-send-ports)
 # Only this table owns accepted action values. Shell consumers read it from
 # status --json; neither a manifest nor plugin text supplies root commands.
 declare -A step_values=([power-key]='poweroff suspend hibernate ignore' [lid-switch]='suspend hibernate ignore')
@@ -446,6 +455,8 @@ declare -A step_description=(
   [undo:i2c-dev]='Remove the display control access that VGS enabled during this start of the computer. This removes that access to external display controls.'
   [apply:service-bluetooth]='Start Bluetooth and enable it when the computer starts. This lets VGS connect your Bluetooth devices.'
   [undo:service-bluetooth]='Undo the Bluetooth service changes that VGS made. This restores when the service starts.'
+  [apply:service-avahi]='Start Avahi now and at startup so VGS can find TVs on this network.'
+  [undo:service-avahi]='Restore the Avahi service settings that VGS changed.'
   [apply:service-tailscaled]='Start Tailscale and enable it when the computer starts. This lets VGS connect this computer to your private network.'
   [undo:service-tailscaled]='Undo the Tailscale service changes that VGS made. This restores when the service starts.'
   [apply:service-cups]='Start the print service and enable it when the computer starts. This lets VGS manage your printers and print jobs.'
@@ -474,6 +485,8 @@ declare -A step_description=(
   [undo:dns-google]='Return address lookups to the network default. Each network gets back the DNS servers it had before VGS changed them.'
   [apply:dns-custom]='Use the DNS servers you typed on every Wi-Fi and wired network this computer knows now. A network you join later uses its own DNS until you choose them again.'
   [undo:dns-custom]='Return address lookups to the network default. Each network gets back the DNS servers it had before VGS changed them.'
+  [apply:airplay-send-ports]='Let devices on private networks send AirPlay traffic to this computer on three UDP ports. These firewall rules stay after you stop mirroring.'
+  [undo:airplay-send-ports]='Remove the AirPlay firewall rules that VGS added.'
   [apply:wifi-hotspot]='Set up a separate Wi-Fi interface for the hotspot. If UFW is active, allow hotspot clients to get an address, look up names and reach the network.'
   [undo:wifi-hotspot]='Remove the separate hotspot interface and the UFW rules VGS added for it. This stops the hotspot.'
 )
@@ -530,6 +543,7 @@ value_valid() { # STEP VALUE
 unit_of() { # STEP
   case "$1" in
     service-bluetooth) unit=bluetooth.service ;;
+    service-avahi) unit=avahi-daemon.service ;;
     service-tailscaled) unit=tailscaled.service ;;
     service-cups) unit=cups.service ;;
     service-sshd)
@@ -1592,7 +1606,7 @@ hotspot_read_ufw() {
 
 # NetworkManager puts a shared profile with no zone in firewalld's nm-shared
 # zone, whose upstream data/nm-shared.xml admits ssh. VGS leaves firewalld
-# zones to their owner and refuses the hotspot instead. Sets
+# zones to their owner and refuses the hotspot and AirPlay steps. Sets
 # hotspot_firewalld to active or inactive; an unanswered query returns 1.
 hotspot_read_firewalld() {
   case "$(hotspot_unit_state firewalld.service)" in
@@ -1613,6 +1627,24 @@ hotspot_ufw_stamp() {
   printf '%s' "${stamp%% *}"
 }
 
+probe_firewall() {
+  hotspot_read_ufw || { set_probe unknown firewall-unreadable; return 1; }
+  hotspot_read_firewalld || { set_probe unknown firewall-unreadable; return 1; }
+  if [[ $hotspot_firewalld == active ]]; then set_probe denied firewalld-active; return 1; fi
+}
+
+probe_airplay_ports() {
+  local code=0 stamp
+  probe_firewall || return 0
+  if [[ $hotspot_ufw != active ]]; then set_probe ready firewall-off; return; fi
+  if detect_system && [[ $detected_system == nix ]]; then set_probe denied nixos-unsupported; return; fi
+  read_record airplay-send-ports probe || code=$?
+  if ((code == 2)); then set_probe denied other-account; return; fi
+  stamp="$(hotspot_ufw_stamp)" || { set_probe unknown firewall-unreadable; return; }
+  if [[ $stamp == "${record[ufw-stamp]-}" ]]; then set_probe ready configured; return; fi
+  set_probe needed setup
+}
+
 probe_hotspot() {
   local -a phys=("$sys"/class/ieee80211/phy*)
   local code=0 capability stamp
@@ -1624,9 +1656,7 @@ probe_hotspot() {
     2) set_probe unknown radio-unreadable; return ;;
     3) set_probe unknown ambiguous-radio; return ;;
   esac
-  hotspot_read_ufw || { set_probe unknown firewall-unreadable; return; }
-  hotspot_read_firewalld || { set_probe unknown firewall-unreadable; return; }
-  if [[ $hotspot_firewalld == active ]]; then set_probe denied firewalld-active; return; fi
+  probe_firewall || return 0
   code=0
   read_record wifi-hotspot probe || code=$?
   if ((code == 2)); then set_probe denied other-account; return; fi
@@ -1666,7 +1696,7 @@ probe() { # STEP
     wake-sources) probe_wake_sources ;;
     power-key|lid-switch) probe_logind "$1" ;;
     i2c-dev) probe_i2c_dev ;;
-    service-bluetooth|service-tailscaled) unit_of "$1"; probe_service "$unit" ;;
+    service-bluetooth|service-avahi|service-tailscaled) unit_of "$1"; probe_service "$unit" ;;
     service-cups) probe_cups ;;
     service-sshd) probe_sshd ;;
     tailscale-operator) probe_tailscale_operator ;;
@@ -1678,6 +1708,7 @@ probe() { # STEP
     greeter) probe_greeter ;;
     vpn-kill-switch) probe_vpn_kill_switch ;;
     wifi-hotspot) probe_hotspot ;;
+    airplay-send-ports) probe_airplay_ports ;;
     bandwhich-capture) probe_bandwhich_capture ;;
     reboot-notice) probe_reboot_notice ;;
     voxtype-engine) probe_voxtype_engine ;;
@@ -1732,6 +1763,7 @@ nixos_snippet() { # STEP
     voxtype-engine) printf 'environment.systemPackages = [ pkgs.voxtype ];\n' ;;
     i2c-dev) printf 'boot.kernelModules = [ "i2c-dev" ];\n' ;;
     service-bluetooth) printf 'hardware.bluetooth.enable = true;\n' ;;
+    service-avahi) printf 'services.avahi.enable = true;\n' ;;
     service-tailscaled) printf 'services.tailscale.enable = true;\n' ;;
     service-cups) printf 'services.printing.enable = true;\n' ;;
     service-sshd) printf 'services.openssh.enable = true;\n' ;;
@@ -1795,6 +1827,7 @@ read_record() { # STEP [probe]
     bandwhich-capture) allowed=' uid binary hash ' ;;
     reboot-notice) allowed=' uid link hooks-dir ' ;;
     voxtype-engine|vgs-quickshell-repository) allowed=' uid enabled ' ;;
+    airplay-send-ports) allowed=' uid ufw-id ufw-stamp ' ;;
     wifi-hotspot) allowed=' uid boot phy ifindex wdev ufw-id ufw-stamp ' ;;
     dns) allowed=' uid provider ipv4 ipv6 dropin dropin-dir ' ;;
     power-key|lid-switch) allowed=' uid value dropin prior-dropin ' ;;
@@ -1823,6 +1856,9 @@ read_record() { # STEP [probe]
     record[$key]="$value"
   done <"$file" || refuse 1 "record=unreadable path=$file"
   [[ -n ${record[uid]+set} ]] || refuse 1 "record=malformed path=$file"
+  if [[ $name == airplay-send-ports && -z ${record[ufw-id]-} ]]; then
+    refuse 1 "record=malformed path=$file"
+  fi
   if [[ -n ${step_values[$name]-} ]]; then
     [[ -n ${record[value]-} && -n ${record[dropin]-} ]] || refuse 1 "record=malformed path=$file"
   fi
@@ -2591,7 +2627,14 @@ hotspot_record() { # TEXT
   fi
 }
 
-hotspot_firewall_rule() { # KEY
+firewall_rule_of() { # KEY
+  # UFW accepts only one source per rule. A port range would require
+  # multiport support, so each private network gets three single ports.
+  if [[ $1 == *:* ]]; then
+    firewall_rule=(allow from "${1%:*}" to any port "${1#*:}" proto udp comment "$firewall_comment")
+    firewall_added="allow from ${1%:*} to any port ${1#*:} proto udp"
+    return
+  fi
   local any=0.0.0.0/0 from="$hotspot_subnet" to="$hotspot_address"
   firewall_rule=(allow in on "$hotspot_interface")
   # The rule as UFW 0.36.2's parser.py get_command prints it in
@@ -2621,7 +2664,7 @@ hotspot_firewall_rule() { # KEY
 # get_show_added merges equal lines, so a row VGS does not own with the
 # same selector may be another family's rule: it conflicts, and is never
 # taken as this rule or as its absence.
-hotspot_firewall_match() {
+firewall_match() {
   awk -v want="$firewall_added" -v comment="$firewall_comment" -v iface="$hotspot_interface" '
     function split_rule(line, parts) {
       parts["route"] = substr(line, 1, 6) == "route "
@@ -2630,6 +2673,7 @@ hotspot_firewall_match() {
       sub(/ .*/, "", parts["action"])
       parts["rest"] = substr(line, length(parts["action"]) + 2)
       parts["logged"] = sub("^in on " iface " log(-all)? ", "in on " iface " ", parts["rest"])
+      if (sub(/^log(-all)? /, "", parts["rest"])) parts["logged"] = 1
     }
     BEGIN { split_rule(want, wanted) }
     NR == 1 || $0 == "(None)" { next }
@@ -2642,7 +2686,7 @@ hotspot_firewall_match() {
       }
       split_rule(line, seen)
       if (seen["route"] != wanted["route"] || seen["rest"] != wanted["rest"]) next
-      if (seen["action"] == "allow" && !seen["logged"] && note == comment) owned++
+      if (comment != "" && seen["action"] == "allow" && !seen["logged"] && note == comment) owned++
       else foreign = 1
     }
     END {
@@ -2654,7 +2698,7 @@ hotspot_firewall_match() {
 }
 
 # A report of any other shape is unreadable, never an empty rule set.
-hotspot_firewall_read() {
+firewall_read() {
   local before line first=1 none=0
   before="$(hotspot_ufw_stamp)" || refuse 1 'firewall=unreadable'
   firewall_contents="$(sudo -- "$env" LC_ALL=C "$ufw" show added 2>/dev/null)" || refuse 1 'firewall=unreadable'
@@ -2674,9 +2718,16 @@ hotspot_firewall_read() {
 # check reads UFW and refuses a conflict; apply adds the missing rules and
 # undo deletes the owned ones, each confirmed by a fresh report. A conflict
 # refuses before any change, so the record stays for a later undo.
-hotspot_firewall() { # check|apply|undo UFW_ID
-  local verb="$1" ufw env rule match status firewall_contents firewall_comment="vgs-hotspot-$2" firewall_added want
-  local -a firewall_rule command
+firewall() { # check|apply|undo hotspot|airplay UFW_ID
+  local verb="$1" ufw env rule match status firewall_contents firewall_comment= firewall_added want source port
+  local -a firewall_rule command rules=(dhcp udp tcp route)
+  if [[ -n $3 ]]; then firewall_comment="vgs-$2-$3"; fi
+  if [[ $2 == airplay ]]; then
+    rules=()
+    for source in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+      for port in 60000 60001 60002; do rules+=("$source:$port"); done
+    done
+  fi
   program ufw ufw
   program env env
   if [[ $verb == check ]]; then
@@ -2687,18 +2738,18 @@ hotspot_firewall() { # check|apply|undo UFW_ID
     fi
   fi
   if [[ $mode == show ]]; then cmd "$env" LC_ALL=C "$ufw" show added
-  else hotspot_firewall_read
+  else firewall_read
   fi
   if [[ $mode == run ]]; then
-    for rule in dhcp udp tcp route; do
-      hotspot_firewall_rule "$rule"
-      [[ $(hotspot_firewall_match) != conflict ]] ||
-        refuse 1 "firewall=conflict rule=$rule" "Another UFW rule on the hotspot interface matches the one VGS needs. Nothing changed in UFW."
+    for rule in "${rules[@]}"; do
+      firewall_rule_of "$rule"
+      [[ $(firewall_match) != conflict ]] ||
+        refuse 1 "firewall=conflict rule=$rule" "Another UFW rule matches the one VGS needs. Nothing changed in UFW."
     done
   fi
   [[ $verb != check ]] || return 0
-  for rule in dhcp udp tcp route; do
-    hotspot_firewall_rule "$rule"
+  for rule in "${rules[@]}"; do
+    firewall_rule_of "$rule"
     command=("$ufw" "${firewall_rule[@]}")
     if [[ $verb == undo ]]; then
       if [[ $rule == route ]]; then command=("$ufw" route delete "${firewall_rule[@]:1}")
@@ -2706,10 +2757,10 @@ hotspot_firewall() { # check|apply|undo UFW_ID
       fi
     fi
     if [[ $mode == show ]]; then cmd "${command[@]}"; continue; fi
-    match="$(hotspot_firewall_match)"
+    match="$(firewall_match)"
     if [[ $verb == apply && $match == missing ]] || [[ $verb == undo && $match == owned ]]; then
       cmd "${command[@]}"
-      hotspot_firewall_read
+      firewall_read
     fi
   done
   [[ $mode == run ]] || return 0
@@ -2717,9 +2768,9 @@ hotspot_firewall() { # check|apply|undo UFW_ID
   # completes the step; the record outlives any other answer.
   want=owned
   [[ $verb == apply ]] || want=missing
-  for rule in dhcp udp tcp route; do
-    hotspot_firewall_rule "$rule"
-    match="$(hotspot_firewall_match)"
+  for rule in "${rules[@]}"; do
+    firewall_rule_of "$rule"
+    match="$(firewall_match)"
     [[ $match == "$want" ]] || refuse 1 "firewall=unverified rule=$rule"
   done
 }
@@ -2767,7 +2818,7 @@ apply_hotspot() {
   hotspot_record "$text"
   # An unreadable or conflicting UFW report refuses before the radio
   # changes, and a failed interface check rolls back before any rule does.
-  if [[ $hotspot_ufw == active ]]; then hotspot_firewall check "$ufw_id"; fi
+  if [[ $hotspot_ufw == active ]]; then firewall check hotspot "$ufw_id"; fi
   if ((add)); then
     cmd "$iw" dev "$hotspot_station" interface add "$hotspot_interface" type __ap
     hotspot_verify_added
@@ -2775,7 +2826,7 @@ apply_hotspot() {
     hotspot_record "$text"
   fi
   if [[ $hotspot_ufw == active ]]; then
-    hotspot_firewall apply "$ufw_id"
+    firewall apply hotspot "$ufw_id"
     hotspot_record "$text"$'\n'"ufw-stamp=${firewall_stamp-}"
   fi
 }
@@ -2795,9 +2846,31 @@ undo_hotspot() {
   # The authorized read decides, so an /etc/ufw the caller cannot read
   # keeps the record instead of losing VGS's rules.
   if [[ -n ${record[ufw-id]-} ]]; then
-    hotspot_firewall undo "${record[ufw-id]}"
+    firewall undo hotspot "${record[ufw-id]}"
   fi
   record_drop wifi-hotspot
+}
+
+apply_airplay_ports() {
+  local firewall_stamp ufw_id text
+  probe_airplay_ports
+  [[ $probe_state == needed && $probe_reason == setup ]] ||
+    refuse 1 "state=$probe_state reason=$probe_reason step=airplay-send-ports"
+  ufw_id="${record[ufw-id]:-$boot}"
+  text="uid=$uid"$'\n'"ufw-id=$ufw_id"
+  # An unrecorded rule always conflicts, even with a matching comment.
+  firewall check airplay "${record[ufw-id]-}"
+  record_put airplay-send-ports "$text"
+  firewall apply airplay "$ufw_id"
+  record_put airplay-send-ports "$text"$'\n'"ufw-stamp=${firewall_stamp-}"
+}
+
+undo_airplay_ports() {
+  local firewall_stamp
+  read_record airplay-send-ports || refuse 1 'record=changed step=airplay-send-ports'
+  if [[ $mode == show ]]; then shown+="${record[ufw-id]}"$'\n'; fi
+  firewall undo airplay "${record[ufw-id]}"
+  record_drop airplay-send-ports
 }
 
 # Calls VERB's plan for STEP in the current mode.
@@ -2807,10 +2880,11 @@ plan() { # VERB STEP
     disk-sleep) "$1_disk_sleep" ;;
     power-key|lid-switch) "$1_logind" "$2" ;;
     i2c-dev) "$1_i2c_dev" ;;
-    service-bluetooth|service-tailscaled|service-cups|service-sshd) "$1_service" "$2" ;;
+    service-bluetooth|service-avahi|service-tailscaled|service-cups|service-sshd) "$1_service" "$2" ;;
     greeter) "$1_greeter" ;;
     vpn-kill-switch) "$1_vpn_kill_switch" ;;
     wifi-hotspot) "${1}_hotspot" ;;
+    airplay-send-ports) "${1}_airplay_ports" ;;
     bandwhich-capture) "$1_bandwhich_capture" ;;
     reboot-notice) "$1_reboot_notice" ;;
     voxtype-engine) "$1_voxtype_engine" ;;
@@ -2954,7 +3028,7 @@ json_status() {
 # not install it.
 nixos_grants() { # STEP
   if [[ -n ${step_values[$1]-} && $probe_state == ready ]]; then return 0; fi
-  [[ $1 != tailscale-account-add && $1 != wifi-hotspot ]] || return 1
+  [[ $1 != tailscale-account-add && $1 != wifi-hotspot && $1 != airplay-send-ports ]] || return 1
   [[ $probe_state != needed ]] || return 0
   case "$1 $probe_state $probe_reason" in
     "service-"*" absent unit-missing") return 0 ;;

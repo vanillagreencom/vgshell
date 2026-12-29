@@ -146,6 +146,9 @@ core-drift
 # Its control restarts the shell, so it runs with the tail rows that do
 # the same.
 remote-desktop
+# Mirroring restarts the shell for the stop controls and restores its
+# private receiver and notification fixtures before the closing judges.
+screen-mirroring
 # The latency row owns disposable copies and restores its fixture inputs
 # before it leaves an ordinary harness shell for the closing judges.
 launcher-latency

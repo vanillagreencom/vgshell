@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Services.Notifications
+import Quickshell.Services.Pipewire
 import qs.Commons
 import "Appearance.js" as Appearance
 import "NotificationLogic.js" as Logic
@@ -45,6 +46,40 @@ Item {
     // draws the sender's own images; a restored or panel row draws the copies.
     property alias rows: rowModel
     ListModel { id: rowModel }
+
+    // xdph v1.4.1 (src/portals/Screencopy.cpp) gives each share this
+    // media.name, as bin/vgshell-share-picker reads it. Track non-audio
+    // nodes for their lifetime, including pauses between video frames.
+    // PwNode exposes properties when bound (Quickshell 0.3.1,
+    // https://quickshell.org/docs/v0.3.1/types/Quickshell.Services.Pipewire/PwNode/).
+    property var videoNodes: []
+    readonly property bool screenShared: videoNodes.some(node => {
+        if (node === null || !node.ready) return false;
+        const props = node.properties;
+        const name = props && props["media.name"];
+        return typeof name === "string" && name.startsWith("xdph-streaming-");
+    })
+    PwObjectTracker { objects: root.videoNodes }
+    Connections {
+        target: Pipewire.nodes
+        // Rebinding during a removal dispatch can invalidate the registry.
+        function onValuesChanged() { Qt.callLater(root.refreshVideoNodes); }
+    }
+    Component.onCompleted: refreshVideoNodes()
+    function refreshVideoNodes() {
+        videoNodes = Pipewire.nodes.values.filter(node => node !== null && node.audio === null);
+    }
+
+    onScreenSharedChanged: {
+        if (!screenShared) return;
+        noActionClock.stop();
+        rowNotice = null;
+        refusalCaption = "";
+        // Expire into history, preserving the sender's actions. Drop any
+        // exit animation too, so a short share cannot reveal an old card.
+        for (const key of Object.keys(exits)) removeRow(key);
+        for (const key of rowKeys(() => true)) leave(key, "expire");
+    }
 
     // key -> { notification, links }: the notification objects the service
     // holds, kept out of the model, since a model role holding an object the
@@ -118,7 +153,7 @@ Item {
     // the inbox opens closes the inbox for that window before it maps; and
     // a stack built again as the inbox closes plays each card's entrance
     // again.
-    readonly property bool wanted: look !== null && (rowModel.count > 0 || refusalCaption !== "" || (panelOpen && layerRelease !== null))
+    readonly property bool wanted: !screenShared && look !== null && (rowModel.count > 0 || refusalCaption !== "" || (panelOpen && layerRelease !== null))
     onWantedChanged: syncLayer()
 
     Store {
@@ -376,6 +411,7 @@ Item {
         const entry = key === "" ? null : entryFor(key);
         if (entry === null) {
             console.info("notifications: act refused=no-notification");
+            if (screenShared) return;
             rowNotice = null;
             refusalCaption = "No notification";
             noActionClock.restart();
@@ -383,6 +419,7 @@ Item {
         }
         if (!Logic.actReaches(entry, offered(key).map(a => a.identifier), Logic.senderWindows(windows(), entry).length > 0)) {
             console.info("notifications: act refused=no-action");
+            if (screenShared) return;
             const at = indexOf(key);
             const shown = at !== -1 && rowModel.get(at).leaving === "";
             rowNotice = shown ? { key: key, text: "No action" } : null;
@@ -443,7 +480,7 @@ Item {
         // A second copy of a message that stays out is not kept.
         if (!keepCopy(entry)) return false;
         wantWorkspace(entry);
-        if (store.dnd && !Logic.bypassesSilence(fields.appName, fields.urgency, fields.hints)) {
+        if (screenShared || (store.dnd && !Logic.bypassesSilence(fields.appName, fields.urgency, fields.hints))) {
             n.tracked = true;
             silence(n, entry);
             return true;
@@ -697,6 +734,10 @@ Item {
     // The previous toasts come back on their saved clock plan. The ones
     // whose time ran out meanwhile go into the history.
     function restore() {
+        if (screenShared) {
+            for (const entry of store.live) store.dropLive(entry.key);
+            return;
+        }
         const now = Date.now();
         const plan = Logic.restorePlan(store.live, now, root.normalLifetime);
         for (const entry of plan.expired) store.dropLive(entry.key);
@@ -810,6 +851,7 @@ Item {
             if (fate === null) console.error("notifications: refused: leave=" + reason + " want=expire|invoke|dismiss|closed");
             else if (fate !== "keep") unlink(key, fate);
         }
+        if (screenShared) return removeRow(key);
         const timer = exitTimer.createObject(root, { key: key, interval: Math.max(1, exitTime) });
         timer.triggered.connect(() => root.removeRow(key));
         const next = Object.assign({}, exits);

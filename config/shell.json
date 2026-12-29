@@ -86,7 +86,8 @@
         { "id": "vgs.tailscale" },
         { "id": "vgs.network" },
         { "id": "vgs.updates" },
-        { "id": "vgs.notifications" }
+        { "id": "vgs.notifications" },
+        { "id": "vgs.screen-mirroring" }
       ]
     }
   },

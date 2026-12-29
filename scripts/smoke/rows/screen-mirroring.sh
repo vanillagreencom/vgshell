@@ -1,0 +1,375 @@
+# vgs.screen-mirroring over loopback and private stand-ins. No discovery,
+# capture, TV or audio device is real. A held lock belongs to one helper
+# generation, so the row reads release without looking up or signalling a PID.
+# Pending and ready Cast sessions meet the same stop paths. The controls
+# let a late casting reply through and skip the lock stop. A synthetic PIN
+# goes through the nested seat and stdin only. State polls use 200 ms steps.
+# loads: scripts/smoke/fixtures/mirroring.py -- a fixture a harness function the row calls starts or reads
+# loads: shell/plugins/vgs.screen-mirroring/Service.qml -- a load past a process the row runs, or a copy
+# loads: shell/Hosts/SummonPopup.qml shell/Hosts/SummonHost.qml shell/Hosts/PaneHost.qml -- a startup file the row observes
+set -euo pipefail
+devices_ready screen-mirroring || return 0
+source "$source_repo/scripts/smoke/fixtures/screen-mirroring/setup.sh"
+local sm_saved="$sandbox/mirror-shell.json" sm_config="$home/.config/vgshell/shell.json"
+local sm_credentials="$home/.local/state/vgshell/screen-mirroring/credentials.json"
+local sm_pid="" sm_control="" sm_before="$devices_dir/replies/systemctl.json"
+local sm_stream=false
+if [[ -e $sm_credentials || -L $sm_credentials ]]; then
+  fail "The pairing fixture needs a fresh store"
+  return 1
+fi
+cp -- "$sm_config" "$sm_saved"
+if [[ -f $sm_before ]]; then cp -- "$sm_before" "$sandbox/mirror-systemctl.json"; fi
+sm_restore() {
+  if [[ $sm_stream == true ]]; then
+    "${shell_env[@]}" pw-cli destroy vgs-smoke-mirror || return
+    sm_stream=false
+  fi
+  if [[ -n $sm_control ]]; then
+    stop_shell || return
+    start_shell "$repo" "$sandbox/mirror-restored.log" || return
+    sm_control=""
+  fi
+  ipc smoke sessionUnlock >/dev/null || :
+  ipc vgs.bar invoke reveal '' >/dev/null || :
+  ipc shell hide panel "$sm_id" >/dev/null || :
+  ipc shell hide window vgs.system >/dev/null || :
+  ipc shell setPluginEnabled vgs.notifications false >/dev/null || :
+  ipc shell setPluginEnabled "$sm_id" false >/dev/null || :
+  sm_cleanup || return
+  if [[ -f $sm_credentials ]]; then rm -- "$sm_credentials" || return; fi
+  if [[ -f $sandbox/mirror-systemctl.json ]]; then
+    cp -- "$sandbox/mirror-systemctl.json" "$sm_before" || return
+  fi
+  cp -- "$sm_saved" "$sm_config.next" && mv -T -- "$sm_config.next" "$sm_config" || return
+  ipc shell reloadConfig >/dev/null || return
+  expect_poll "The original plugin settings are restored" true ipc smoke configSettled
+}
+smoke_row_abandon=(sm_restore)
+sm_setup "$source_repo" || return 1
+
+sm_status() {
+  ipc smoke statusValues "$sm_id" | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["mirror"][sys.argv[1]]))' "$1"
+}
+sm_helper() {
+  local outcome=0
+  [[ -f $sm_dir/$1 ]] || { echo missing; return; }
+  flock -n -E 75 "$sm_dir/$1" true || outcome=$?
+  case $outcome in
+    0) echo ended ;;
+    75) echo running ;;
+    *) return 1 ;;
+  esac
+}
+sm_close() {
+  expect "The panel closes" ok ipc shell hide panel "$sm_id"
+  expect_poll "The panel is gone" absent sm_read panel optionsOpen
+}
+sm_idle() {
+  expect_poll "The session ends" '"idle"' sm_status phase
+  expect_poll "The helper has left" false sm_read service helperRunning
+  expect_poll "The stand-in releases its lifetime lock" ended sm_helper "$1"
+}
+sm_cast_profile() {
+  py_reply 'import json,sys; d=json.load(sys.stdin); print(d["delay"],d["audio"])' <"$sm_dir/cast-start"
+}
+sm_start() {
+  sm_open
+  rm -f -- "$sm_dir/cast-start"
+  if [[ $1 == connecting ]]; then touch "$sm_dir/picker"; fi
+  expect "The dual TV chooses Cast" true sm_action choose chromecast:abc
+  expect_poll "Cast receives the start command" ready sm_file cast-start
+  expect_poll "The selected session reaches $1" "\"$1\"" sm_status phase
+  expect_poll "The Cast stand-in holds its lock" running sm_helper cast-helper
+  sm_close
+  expect "Closing the panel keeps the session" "\"$1\"" sm_status phase
+  rm -f -- "$sm_dir/picker"
+}
+
+# The unanchored IPC path also proves the layer, independent of the popup
+# anchored to the bar. The service's search must end with the last view.
+expect "The panel opens over IPC" ok ipc shell summon panel "$sm_id" '{"zone":"right"}'
+expect_poll "The panel maps a surface" 1 layer_count vgs:panel
+expect_poll "The panel has drawn" drawn ipc smoke windowDrawn panel "$sm_id"
+expect_poll "Discovery starts with the panel" running sm_helper cast-helper
+expect "The panel starts with Options closed" false sm_read panel optionsOpen
+sm_action toggleOptions >/dev/null
+expect_poll "Options opens" true sm_read panel optionsOpen
+sm_choices() {
+  py_reply 'import json,sys
+row=next((p for p in json.load(sys.stdin)["plugins"] if p["id"]=="vgs.screen-mirroring"),{})
+print(row.get("bestFor"),row.get("sound"))' <"$sm_config"
+}
+# The unanchored panel is a layer. As in themes.sh, use its compositor
+# position with the window-local box and let point_item settle the hover.
+sm_segment_box() {
+  local rect layer
+  rect="$(ipc smoke windowGeometry panel "$sm_id" QQuickButton "$1")" || return 1
+  if [[ $rect == absent ]]; then echo absent; return; fi
+  layer="$(surface_box vgs:panel)" || return 1
+  python3 -c 'import json,sys; l,r=map(json.loads,sys.argv[1:]); print(json.dumps([l[0]+r[0],l[1]+r[1],r[2],r[3]]))' "$layer" "$rect"
+}
+sm_segment_ready() {
+  sm_segment_box "$1" | py_reply 'import sys; print(sys.stdin.read().startswith("["))'
+}
+sm_segment_click() {
+  expect_poll "The $1 segment appears" True sm_segment_ready "$1"
+  (
+    smoke_poll_scope=$((smoke_poll_scope + 1))
+    control_box() { sm_segment_box "$4"; }
+    click_item panel "$sm_id" QQuickButton "$1" && exit 0
+    printf 'Mirror: refused segment=%s box=%s hovered=%s pointer=[%s]\n' "$1" \
+      "$(sm_segment_box "$1")" "$(control_hovered panel "$sm_id" QQuickButton "$1")" "$(hypr cursorpos)" >&2
+    exit 1
+  )
+}
+sm_segment_click Desktop
+sm_segment_click Here
+expect_poll "Options saves both choices" "desktop local" sm_choices
+sm_close
+expect_poll "The panel surface is gone" 0 layer_count vgs:panel
+sm_idle cast-helper
+leak_plugin_setup vgs.system true
+expect "System Settings opens the pane" ok ipc shell summon window vgs.system '{"pane":"vgs.screen-mirroring"}'
+sm_pane_devices() {
+  ipc smoke readDescendant window "$sm_id" MirrorBody devices | py_reply 'import json,sys; print(json.dumps([x["id"] for x in json.load(sys.stdin)]))'
+}
+expect_poll "The pane reads both TV rows" '["chromecast:abc", "airplay:aa:bb:cc:dd:ee:ff"]' sm_pane_devices
+expect "System Settings closes" ok ipc shell hide window vgs.system
+sm_idle cast-helper
+
+# Without cast-helper, Avahi must still merge the two advertisements on
+# the Sony's address. The separate Roku keeps its AirPlay route.
+mv -- "$shim/cast-helper" "$sm_dir/cast-hidden"
+expect "The hidden helper has no host substitute" none shell_resolves cast-helper
+rescan "The shell reads the missing Cast helper"
+expect_poll "Discovery switches to Avahi" false sm_read service castAvailable
+expect "The panel opens without Cast" ok ipc shell summon panel "$sm_id" '{}'
+sm_avahi_routes() {
+  sm_read panel devices | py_reply 'import json,sys
+print(json.dumps(sorted([d["id"],d["protocol"]] for d in json.load(sys.stdin))))'
+}
+expect_poll "Avahi keeps the dual TV on Cast and the Roku on AirPlay" \
+  '[["airplay:aa:bb:cc:dd:ee:ff", "airplay"], ["chromecast:abc", "chromecast"]]' sm_avahi_routes
+sm_close
+mv -- "$sm_dir/cast-hidden" "$shim/cast-helper"
+rescan "The shell reads the restored Cast stand-in"
+expect_poll "The Cast stand-in is available again" true sm_read service castAvailable
+
+sm_open
+expect "Reopening resets Options" false sm_read panel optionsOpen
+touch "$sm_dir/closed"
+expect "The closed port gets a preflight" true sm_action choose chromecast:abc
+expect_poll "The closed port produces the unreachable state" '"unreachable"' sm_status problem
+expect "Preflight refuses before the Cast command" waiting sm_file cast-start
+rm -- "$sm_dir/closed"
+sm_close
+sm_idle cast-helper
+
+sm_start mirroring
+expect "Cast reads the selected screen and sound choices" "500 local" sm_cast_profile
+expect "The widget shows an active mirror" true sm_read "$(bar_key)" sharing
+open_toplevel "$sandbox/sm-film.log" smoke.mirror "Film"
+local sm_window
+sm_window="$(toplevel_address "$toplevel_pid")"
+expect "The film covers the bar" ok hypr dispatch "hl.dsp.window.fullscreen({ mode = \"fullscreen\", action = \"set\", window = \"address:$sm_window\" })"
+sm_fullscreen() {
+  hypr -j clients | py_reply 'import json,sys; print(next(c["fullscreen"] for c in json.load(sys.stdin) if c["address"]==sys.argv[1]))' "$sm_window"
+}
+expect_poll "The film is fullscreen" 2 sm_fullscreen
+expect "A fullscreen film keeps sharing" '"mirroring"' sm_status phase
+close_toplevel "$toplevel_pid" "The film window exits"
+expect "The user hides the widget" ok ipc shell setPluginPlaced "$sm_id" false
+expect_poll "The active indicator returns to the bar" true sm_read service barPresented
+expect "The user restores placement" ok ipc shell setPluginPlaced "$sm_id" true
+expect "The shortcut route stops the session" ok ipc "$sm_id" invoke stop ''
+sm_idle cast-helper
+
+sm_lock() {
+  expect "The nested session locks" ok ipc smoke sessionLockBare
+  expect_poll "The service reads the lock" true sm_read service locked
+  expect_poll "A lock ends an unknown share" '"idle"' sm_status phase
+  expect "The nested session unlocks" ok ipc smoke sessionUnlock
+  expect_poll "The service reads the unlock" false sm_read service locked
+}
+sm_late() {
+  touch "$sm_dir/late" "$sm_dir/stuck"
+  expect "Stop cancels selection" ok ipc "$sm_id" invoke stop ''
+  expect_poll "The helper sent a late casting state" yes sm_late_sent
+  expect "The late casting state cannot revive the session" '"stopping"' sm_status phase
+  sm_idle cast-helper
+  rm -- "$sm_dir/late" "$sm_dir/stuck" "$sm_dir/late-sent"
+}
+sm_late_sent() { [[ -f $sm_dir/late-sent ]] && echo yes || echo no; }
+
+for sm_phase in connecting mirroring; do
+  sm_start "$sm_phase"
+  sm_lock
+  sm_idle cast-helper
+  sm_start "$sm_phase"
+  expect "The whole bar hides" ok ipc vgs.bar invoke hide ''
+  expect_poll "The bar withdraws its presentation" false sm_read service barPresented
+  sm_idle cast-helper
+  expect "The menu opens without the bar" ok ipc shell summon panel "$sm_id" '{}'
+  expect_poll "The TVs appear without the bar" true sm_read service ready
+  expect "Starting without an indicator is refused" false sm_action choose chromecast:abc
+  expect "The refusal names the bar" '"bar"' sm_status problem
+  sm_close
+  expect "The bar returns" ok ipc vgs.bar invoke reveal ''
+  expect_poll "The widget is presented again" true sm_read service barPresented
+  sm_start "$sm_phase"
+  expect "Disabling the plugin stops the session" ok ipc shell setPluginEnabled "$sm_id" false
+  expect_poll "Disabling removes the service" False record_exists "$sm_id"
+  expect_poll "Disabling withdraws the status" '{}' ipc smoke statusValues "$sm_id"
+  expect_poll "Disabling releases the helper" ended sm_helper cast-helper
+  expect "The plugin enables again" ok ipc shell setPluginEnabled "$sm_id" true
+  expect_poll "The enabled plugin shows its widget" true sm_read service barPresented
+  sm_start "$sm_phase"
+  stop_shell
+  expect_poll "Shell exit releases the helper" ended sm_helper cast-helper
+  start_shell "$repo" "$sandbox/mirror-$sm_phase.log"
+  expect_poll "The restarted shell presents the widget" true sm_read service barPresented
+  expect "Restart leaves no mirror" false sm_read service helperRunning
+  expect "The saved choices survive restart" "desktop local" sm_choices
+done
+sm_start connecting
+sm_late
+
+# Supply a synthetic PIN through wtype's stdin. The test checks only the
+# stand-in's receipt, and passes the marker to the privacy reader via stdin.
+sm_open
+expect "The AirPlay TV accepts a start" true sm_action choose airplay:aa:bb:cc:dd:ee:ff
+expect_poll "A fresh receiver asks for the code" '"code"' sm_status phase
+expect_poll "The code field is drawn" drawn ipc smoke windowDrawn panel "$sm_id"
+expect_poll "The panel receives keyboard input" true ipc smoke activeFocusIn panel "$sm_id"
+sm_pin_received() { [[ -f $sm_dir/pin-accepted ]] && echo yes || echo no; }
+local sm_pin
+# Avoid matching an unrelated PID, port or timestamp already in the log.
+sm_pin="$(python3 -c 'from pathlib import Path
+import sys
+seen=b" ".join(Path(p).read_bytes() for p in sys.argv[1:])
+print(next(n for n in range(9000,10000) if str(n).encode() not in seen))' \
+  "$instance_log" "$shell_log" "$sandbox/ipc.log")"
+printf '%s' "$sm_pin" | type_keys -
+expect_poll "The stand-in accepts four digits on stdin" yes sm_pin_received
+expect_poll "The paired session is ready" '"mirroring"' sm_status phase
+expect "The first connection pairs" first cat -- "$sm_dir/starts"
+expect "Pairing is private" 600 stat -c %a -- "$sm_credentials"
+sm_code_private() {
+  local status
+  status="$(ipc smoke statusValues "$sm_id")" || return
+  # py_reply echoes the input on failure. This reader handles only bytes
+  # and reports a verdict, including on unreadable logs.
+  printf '%s\n%s' "$sm_pin" "$status" | python3 -c 'import pathlib,sys
+marker=sys.stdin.buffer.readline().strip()
+files=[pathlib.Path(p) for p in sys.argv[1:]]
+try:
+    print("private" if marker not in sys.stdin.buffer.read() and all(marker not in f.read_bytes() for f in files) else "leaked")
+except OSError:
+    print("unreadable")' \
+    "$sm_credentials" "$instance_log" "$shell_log" "$sandbox/ipc.log"
+}
+expect "The synthetic marker is absent from status, logs and pairing" private sm_code_private
+unset sm_pin
+sm_close
+expect "Stop ends AirPlay" ok ipc "$sm_id" invoke stop ''
+sm_idle doubletake
+touch "$sm_dir/lose"
+sm_open
+expect "The paired TV starts again" true sm_action choose airplay:aa:bb:cc:dd:ee:ff
+expect_poll "A lost session schedules retries" '"reconnecting"' sm_status phase
+expect_poll "Three attempts exhaust the retry budget" '"idle"' sm_status phase
+expect "Initial pairing, a new session and three retries" 5 awk 'END {print NR}' "$sm_dir/starts"
+rm -- "$sm_dir/retry-fails"
+expect "A new session can reconnect" true sm_action choose airplay:aa:bb:cc:dd:ee:ff
+expect_poll "The next loss schedules a retry" '"reconnecting"' sm_status phase
+expect "Stop cancels the retry" ok ipc "$sm_id" invoke stop ''
+sm_close
+sm_idle doubletake
+rm -- "$sm_dir/lose" "$sm_dir/retry-fails"
+
+# Test both real assertions on one disposable copy. The first fault lets
+# the late state replace stopping. The second exempts an unknown source.
+sm_control=mirror-control
+copy_tree "$sm_control"
+python3 - "$sandbox/tree-$sm_control/shell/plugins/$sm_id/Service.qml" <<'PY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+source = path.read_text()
+for old, new in [
+    ('Logic.survivesLock(phase, "unknown")', 'Logic.survivesLock(phase, "screen")'),
+    ('if (finder.closing || phase === "stopping") return;',
+     'if (phase === "stopping" && line.includes(\'"casting"\')) phase = "mirroring";\n        ' +
+     'if (finder.closing || phase === "stopping") return;')
+]:
+    assert source.count(old) == 1
+    source = source.replace(old, new)
+path.write_text(source)
+PY
+stop_shell
+start_shell "$sandbox/tree-$sm_control" "$sandbox/mirror-control.log"
+expect_poll "The control widget is presented" true sm_read service barPresented
+sm_control_check() {
+  local log="$sandbox/mirror-$1.log"
+  (failures=0
+   "$1" >"$log"
+   echo "$failures") >"$log.count"
+  control_output "$log"
+  expect "The control fails exactly once" 1 cat -- "$log.count"
+  expect "The control fails at the expected assertion" 1 grep -cF "FAIL  $2" "$log"
+}
+sm_start connecting
+sm_control_check sm_late "The late casting state cannot revive"
+sm_start mirroring
+sm_control_check sm_lock "A lock ends an unknown share"
+expect "The control mirror stops" ok ipc "$sm_id" invoke stop ''
+sm_idle cast-helper
+stop_shell
+start_shell "$repo" "$sandbox/mirror-real.log"
+sm_control=""
+
+# The private graph's adapter has no device or media data. The properties
+# match xdph's video source (bin/vgshell-share-picker). devices.sh uses
+# the same null adapter and object.linger for its private Bluetooth sink.
+sm_note() {
+  "${shell_env[@]}" gdbus call --session --dest org.freedesktop.Notifications \
+    --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.Notify \
+    smoke-mirror 0 "" "$1" "" '[]' "{'urgency': <byte 2>}" 0 >/dev/null
+}
+sm_toast() {
+  ipc smoke modelRows vgs.notifications rows summary,leaving | py_reply 'import json,sys
+print(any(s==sys.argv[1] and not leaving for s,leaving in json.load(sys.stdin)))' "$1"
+}
+sm_shared() { ipc smoke readInstance service vgs.notifications screenShared; }
+leak_plugin_setup vgs.notifications true
+expect_poll "The Notifications service is built" True record_exists vgs.notifications
+expect_poll "No share is present yet" false sm_shared
+sm_note "Shown before sharing"
+expect_poll "A critical toast is on screen" True sm_toast "Shown before sharing"
+"${shell_env[@]}" pw-cli create-node adapter '{
+  factory.name = support.null-audio-sink
+  node.name = vgs-smoke-mirror
+  media.name = xdph-streaming-smoke
+  media.class = Video/Source
+  object.linger = true
+}' >/dev/null
+sm_stream=true
+expect_poll "Notifications sees the private source" true sm_shared
+expect_poll "Sharing hides the shown toast" False sm_toast "Shown before sharing"
+sm_note "While sharing"
+expect_poll "The new critical toast stays off screen" False sm_toast "While sharing"
+expect_poll "Sharing leaves no toast layer" 0 layer_count vgs:layer
+stop_shell
+start_shell "$repo" "$sandbox/mirror-toasts.log"
+expect_poll "The new service sees the same share" true sm_shared
+expect_poll "Restored toasts stay hidden" 0 ipc smoke readInstance service vgs.notifications shownCount
+"${shell_env[@]}" pw-cli destroy vgs-smoke-mirror >/dev/null
+sm_stream=false
+expect_poll "Notifications sees the end of sharing" false sm_shared
+sm_note "After sharing"
+expect_poll "The next new toast shows" True sm_toast "After sharing"
+expect "The old notifications stay in the inbox" False sm_toast "While sharing"
+
+sm_restore
+smoke_row_abandon=()

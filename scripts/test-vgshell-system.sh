@@ -612,7 +612,7 @@ last_out_is() { test "$(tail -n 1 "$tmp/out")" == "$1"; }
 sudo_calls() { cat -- "$tmp/sudo.log" 2>/dev/null; }
 no_sudo() { test ! -e "$tmp/sudo.log"; }
 state_json() { # STATE-REASON per step, table order
-  printf '{"steps":{"apple-displays":{"state":"%s","reason":"%s"},"disk-sleep":{"state":"absent","reason":"no-disk"},"i2c-dev":{"state":"%s","reason":"%s"},"service-bluetooth":{"state":"%s","reason":"%s"},"service-tailscaled":{"state":"%s","reason":"%s"},"service-cups":{"state":"%s","reason":"%s"},"service-sshd":{"state":"%s","reason":"%s"},"tailscale-operator":{"state":"%s","reason":"%s"},"tailscale-account-add":{"state":"needed","reason":"account-add"},"greeter":{"state":"%s","reason":"%s"},"bandwhich-capture":{"state":"absent","reason":"bandwhich-missing"},"reboot-notice":{"state":"absent","reason":"hook-missing"},"voxtype-engine":{"state":"absent","reason":"command-missing"},"vgs-quickshell-repository":{"state":"absent","reason":"command-missing"},"wake-sources":{"state":"absent","reason":"no-device"},"dns-cloudflare":{"state":"absent","reason":"networkmanager-missing"},"dns-google":{"state":"absent","reason":"networkmanager-missing"},"dns-custom":{"state":"absent","reason":"networkmanager-missing"},"vpn-kill-switch":{"state":"%s","reason":"%s"},"power-key":{"state":"unknown","reason":"logind-unavailable","values":["poweroff","suspend","hibernate","ignore"],"value":null,"present":true},"lid-switch":{"state":"unknown","reason":"logind-unavailable","values":["suspend","hibernate","ignore"],"value":null,"present":false},"wifi-hotspot":{"state":"absent","reason":"wifi-missing"}}}' "$@"
+  printf '{"steps":{"apple-displays":{"state":"%s","reason":"%s"},"disk-sleep":{"state":"absent","reason":"no-disk"},"i2c-dev":{"state":"%s","reason":"%s"},"service-bluetooth":{"state":"%s","reason":"%s"},"service-avahi":{"state":"%s","reason":"%s"},"service-tailscaled":{"state":"%s","reason":"%s"},"service-cups":{"state":"%s","reason":"%s"},"service-sshd":{"state":"%s","reason":"%s"},"tailscale-operator":{"state":"%s","reason":"%s"},"tailscale-account-add":{"state":"needed","reason":"account-add"},"greeter":{"state":"%s","reason":"%s"},"bandwhich-capture":{"state":"absent","reason":"bandwhich-missing"},"reboot-notice":{"state":"absent","reason":"hook-missing"},"voxtype-engine":{"state":"absent","reason":"command-missing"},"vgs-quickshell-repository":{"state":"absent","reason":"command-missing"},"wake-sources":{"state":"absent","reason":"no-device"},"dns-cloudflare":{"state":"absent","reason":"networkmanager-missing"},"dns-google":{"state":"absent","reason":"networkmanager-missing"},"dns-custom":{"state":"absent","reason":"networkmanager-missing"},"vpn-kill-switch":{"state":"%s","reason":"%s"},"power-key":{"state":"unknown","reason":"logind-unavailable","values":["poweroff","suspend","hibernate","ignore"],"value":null,"present":true},"lid-switch":{"state":"unknown","reason":"logind-unavailable","values":["suspend","hibernate","ignore"],"value":null,"present":false},"wifi-hotspot":{"state":"absent","reason":"wifi-missing"},"airplay-send-ports":{"state":"ready","reason":"firewall-off"}}}' "$@"
 }
 step_state() { # STEP: the state status --json reads for it
   "${row_env[@]}" "$vgs/bin/vgshell" system status --json </dev/null 2>/dev/null |
@@ -884,7 +884,7 @@ check "invalid values never ask a root question" test ! -e "$tmp/gum.log"
 
 # status: each probe reads real access, in table order.
 run "status reads every step" 0 "" status --json
-check "status names each step's state and reason" out_is "$(state_json needed hidraw-denied needed module-not-loaded needed inactive absent unit-missing needed inactive needed inactive needed operator-unset needed not-set-up needed not-set-up)"
+check "status names each step's state and reason" out_is "$(state_json needed hidraw-denied needed module-not-loaded needed inactive needed inactive absent unit-missing needed inactive needed inactive needed operator-unset needed not-set-up needed not-set-up)"
 # The manifest judge names steps from PluginLogic.SYSTEM_STEPS; the
 # script's own table must be that list, in that order.
 table_keys() { python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["steps"]))' "$tmp/out"; }
@@ -1377,6 +1377,11 @@ run "apply refuses a unit that is not installed" 1 "vgs-system: refused: state=a
 touch "$tmp/units/bluetooth.service.masked"
 run "apply refuses a masked unit" 1 "vgs-system: refused: state=denied reason=unit-masked step=service-bluetooth" apply service-bluetooth
 check "a refused step runs no sudo" no_sudo
+fresh
+run_tty "apply service-avahi succeeds" 0 apply service-avahi
+check "service-avahi starts the discovery service" grep -qxF -- "-- $(p systemctl) enable --now avahi-daemon.service" "$tmp/sudo.log"
+run_tty "undo service-avahi succeeds" 0 undo service-avahi
+check "undo stops the service it started" test ! -e "$tmp/units/avahi-daemon.service.active"
 fresh; rm -f -- "$tmp/units/tailscaled.service.missing"
 run_tty "apply service-tailscaled succeeds" 0 apply service-tailscaled
 check "service-tailscaled enables its unit now" grep -qxF -- "-- $(p systemctl) enable --now tailscaled.service" "$tmp/sudo.log"
@@ -2173,7 +2178,7 @@ check "root is refused" caller_root
 # written and no sudo runs.
 fresh
 run_nixos "nixos status" 0 "" "$nixos_path:$caller:/usr/bin:/bin" status --json
-check "nixos reads each needed step and the missing tailscaled.service as nixos" out_is "$(state_json nixos hidraw-denied nixos module-not-loaded nixos inactive nixos unit-missing nixos inactive nixos inactive nixos operator-unset nixos not-set-up denied nixos-unsupported)"
+check "nixos reads each needed step and the missing tailscaled.service as nixos" out_is "$(state_json nixos hidraw-denied nixos module-not-loaded nixos inactive nixos inactive nixos unit-missing nixos inactive nixos inactive nixos operator-unset nixos not-set-up denied nixos-unsupported)"
 check "nixos status writes nothing" untouched
 run_nixos "nixos apply prints the configuration" 0 "" "$nixos_path:$caller:/usr/bin:/bin" apply apple-displays
 check "nixos apply reports the skip first" test "$(head -n 1 "$tmp/out")" == "ok system=apple-displays skipped=nixos-config"
@@ -2216,6 +2221,7 @@ while IFS='|' read -r step unit snippet; do
   check "nixos apply of a missing $unit runs no sudo" no_sudo
 done <<'ROWS'
 service-bluetooth|bluetooth.service|hardware.bluetooth.enable = true;
+service-avahi|avahi-daemon.service|services.avahi.enable = true;
 service-tailscaled|tailscaled.service|services.tailscale.enable = true;
 service-cups|cups.service|services.printing.enable = true;
 service-sshd|sshd.service|services.openssh.enable = true;
@@ -2228,7 +2234,7 @@ check "nixos undo runs no sudo" no_sudo
 run_nixos "a failed detection fails apply" 1 "vgs-system: refused: system=undetected exit=127" "$nixos_path:$no_node_path" apply apple-displays
 check "a failed detection writes nothing" untouched
 run_nixos "a failed detection reads needed steps unknown" 0 "" "$nixos_path:$no_node_path" status --json
-check "an undetected system never reads needed as ready" out_is "$(state_json unknown system-undetected unknown system-undetected unknown system-undetected absent unit-missing unknown system-undetected unknown system-undetected unknown system-undetected unknown system-undetected unknown system-undetected)"
+check "an undetected system never reads needed as ready" out_is "$(state_json unknown system-undetected unknown system-undetected unknown system-undetected unknown system-undetected absent unit-missing unknown system-undetected unknown system-undetected unknown system-undetected unknown system-undetected unknown system-undetected)"
 check "an undetected system runs no sudo" no_sudo
 
 # DNS steps: NetworkManager's profiles and devices are $tmp/nm.json behind
@@ -2942,11 +2948,20 @@ route = args[:1] == ["route"]
 args = args[route:]
 delete = args[:1] == ["delete"]
 args = args[delete:]
-action, words = args[0], dict(zip(args[4::2], args[5::2]))
-if action != "allow" or args[1:3] != ["in", "on"]:
+action = args[0]
+if action != "allow":
     sys.exit(64)
-words["on"] = args[3]
-key = [words.get("proto", "any"), words.get("port", "any"), words["to"], "any", words["from"], "in_" + words["on"]]
+if args[1:3] == ["in", "on"]:
+    direction = "in_" + args[3]
+    words = dict(zip(args[4::2], args[5::2]))
+elif args[1] == "from":
+    direction = "in"
+    words = dict(zip(args[1::2], args[2::2]))
+    if words["to"] == "any":
+        words["to"] = "0.0.0.0/0"
+else:
+    sys.exit(64)
+key = [words.get("proto", "any"), words.get("port", "any"), words["to"], "any", words["from"], direction]
 note = " comment=" + words["comment"].encode().hex() if "comment" in words else ""
 tuple_ = " ".join(["### tuple ###", ("route:" if route else "") + action, *key]) + note
 def same(line):
@@ -2998,6 +3013,31 @@ PY
 }
 # UFW stores a comment as hex; this one is the user's.
 user_comment="comment=$(printf 'mine' | od -An -v -tx1 | tr -d ' \n')"
+place "$source_file"; fresh; ufw_fixture no
+check "inactive UFW needs no AirPlay rules" test "$(step_state airplay-send-ports)" == "ready firewall-off"
+run "inactive UFW needs no change" 0 "" apply airplay-send-ports
+check "inactive UFW runs no root command" no_sudo
+fresh; ufw_fixture yes; touch "$tmp/units/firewalld.service.active"
+check "firewalld blocks AirPlay setup" test "$(step_state airplay-send-ports)" == "denied firewalld-active"
+fresh; ufw_fixture yes
+check "active UFW needs AirPlay rules" test "$(step_state airplay-send-ports)" == "needed setup"
+run_tty "apply AirPlay ports" 0 apply airplay-send-ports
+check "the AirPlay record confirms the active rules" test "$(step_state airplay-send-ports)" == "ready configured"
+check "only the nine private AirPlay selectors were added" test "$(grep -c '^### tuple ### allow udp ' "$hotspot_rules")" == 9
+for network in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+  for port in 60000 60001 60002; do
+    check "AirPlay UDP $port from $network" grep -qF "### tuple ### allow udp $port 0.0.0.0/0 any $network in comment=" "$hotspot_rules"
+  done
+done
+run_tty "undo AirPlay ports" 0 undo airplay-send-ports
+check "undo keeps the user's rule" user_rules_kept
+check "undo removes only the AirPlay rules" test "$(grep -c '^### tuple ### ' "$hotspot_rules")" == 1
+check "undo drops the AirPlay record" test ! -e "$records/airplay-send-ports"
+fresh; ufw_fixture yes
+ufw_user_rule "### tuple ### deny udp 60002 0.0.0.0/0 any 192.168.0.0/16 in $user_comment"
+run_tty "a foreign rule blocks AirPlay setup" 1 apply airplay-send-ports
+check "the conflict leaves both user rules alone" test "$(grep -c '^### tuple ### ' "$hotspot_rules")" == 2
+check "a conflict leaves no ownership record" test ! -e "$records/airplay-send-ports"
 place "$source_file"; fresh
 mkdir -p "$root/sys/class/ieee80211/phy0"
 check "a radio without iw reads absent" test "$(step_state wifi-hotspot)" == "absent iw-missing"

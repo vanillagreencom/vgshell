@@ -106,6 +106,7 @@ Recommends:     kf6-ki18n
 Recommends:     inotify-tools
 Recommends:     rsync
 Recommends:     unison
+Recommends:     avahi-tools
 # end runtime dependencies
 
 %description

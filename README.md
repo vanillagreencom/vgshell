@@ -120,6 +120,7 @@ VGS starts with Hyprland and draws the bar, panels and windows on each screen. E
 | [Printers](shell/plugins/vgs.printers/README.md) | Add or remove printers and set your default. |
 | [Remote desktop](shell/plugins/vgs.remote-desktop/README.md) | Use your other computers from this one. |
 | [Scratchpads](shell/plugins/vgs.scratchpads/README.md) | Show and hide an app with one key. |
+| [Screen mirroring](shell/plugins/vgs.screen-mirroring/README.md) | Share your screen with a TV on this network. |
 | [Screensaver](shell/plugins/vgs.screensaver/README.md) | Show animated text art when the desktop is inactive. |
 | [Plugins](shell/plugins/vgs.settings/README.md) | Manage your plugins, settings and shortcuts. |
 | [Sound](shell/plugins/vgs.sound/README.md) | Set the volume, the sound devices and each app's volume. |
