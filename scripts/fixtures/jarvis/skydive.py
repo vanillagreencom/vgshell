@@ -144,6 +144,9 @@ OTHER_ACTIONS = re.compile(r"\b(?:reply|respond|send|mail|email|forward|submit|s
                            r"put|set|fill|select|choose|press|hit|click|tick|check|mark|dismiss|close|open|"
                            r"move|drag|drop|approve|reject|attach|add|remove|delete|replace|clear|sort|copy|paste|"
                            r"cut|scroll|switch|launch|download|upload|print|read)\b", re.IGNORECASE)
+ROUTE_NARRATION = re.compile(r"\bthe (?:user|person) (?:corrected|asked|wants?)\b|"
+                             r"\bi (?:should |will |need to )?(?:use|used|call|called) (?:the )?screen[ .]task\b",
+                             re.IGNORECASE)
 
 
 def matches_task(name, task):
@@ -254,7 +257,8 @@ def result(folder, name, number, audit, brain):
     effects_ok = desktop(name, events)
     checks = {"transcript": heard, "card": questions, "actions": len(actions) == 1,
               "end": end == expected_end, "desktop": effects_ok, "cleanup": clean,
-              "reply": result_ok, "stop-phase": correct_stop}
+              "reply": result_ok, "spoken-reasoning": not any(ROUTE_NARRATION.search(line) for line in answer),
+              "stop-phase": correct_stop}
     problems = [key for key, value in checks.items() if not value]
     passed = not problems
     judgment = "not judged" if stopped and not correct_stop else "right" if passed else "wrong"
