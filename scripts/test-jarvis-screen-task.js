@@ -700,7 +700,9 @@ async function main() {
                 ["stays-after-report", null, "completed", /finished/]]) {
                 show([plain()]);
                 const armed = [];
-                const clock = { ...CLOCK, set: (fn, wanted) => wanted === ms ? (armed.push(fn), {}) : setTimeout(fn, wanted),
+                // Drive the deadline on an exact clock. Adding the limit to a
+                // fractional performance.now() and subtracting it can miss ms.
+                const clock = { ...CLOCK, now: () => 0, set: (fn, wanted) => wanted === ms ? (armed.push(fn), {}) : setTimeout(fn, wanted),
                     clear: timer => { if (timer?.hasRef !== undefined) clearTimeout(timer); } };
                 await within(folder, mode, { clock }, async w => {
                     const { answered } = await w.propose(); w.yes();
