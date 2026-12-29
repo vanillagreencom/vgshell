@@ -152,6 +152,14 @@ Item {
     readonly property real statusTop: bodyHeight === 0 ? Math.round(height / 2 - statusLine.y - statusLine.capCentre)
         : atTop ? padding : height - padding - statusHeight
     readonly property real bodyTop: atTop ? padding + statusHeight + between : padding
+    // The body's lines stand so the air from the box's edge to their first
+    // capitals equals the air from their last baseline to the other edge,
+    // one line or more: a body line box holds more under its baseline than
+    // over its capitals, so the body moves down by half the difference,
+    // one reading of the body's font
+    // (Label.capTop, baselineOffset, lineBox), at any text size. A held
+    // request's column keeps its form.
+    readonly property real inkShift: Math.round((heardLine.lineBox - heardLine.baselineOffset - heardLine.capTop()) / 2)
     // The text's width: its widest line, a streaming answer's as its words
     // come, at most `maxWidth`, or `lineMaxWidth` for a screen task's line,
     // held while the box shows. The held width keeps the current kind's
@@ -486,7 +494,7 @@ Item {
                 id: heardLine
                 objectName: "heardLine"
                 x: box.width / 2 - width / 2
-                y: box.atTop ? box.bodyTop : box.bodyTop + box.bodyHeight - height
+                y: (box.atTop ? box.bodyTop : box.bodyTop + box.bodyHeight - height) + box.inkShift
                 width: Math.min(box.contentWidth, heardFit.atNarrow)
                 role: "body"
                 color: box.look.ink.words
@@ -528,7 +536,7 @@ Item {
                 middleOpacity: box.look.words.middle
                 oldestOpacity: box.look.words.oldest
                 x: box.width / 2 - width / 2
-                y: box.atTop ? box.bodyTop + box.wordsExtent(words) - height : box.bodyTop + box.bodyHeight - height
+                y: (box.atTop ? box.bodyTop + box.wordsExtent(words) - height : box.bodyTop + box.bodyHeight - height) + box.inkShift
                 width: box.contentWidth
                 height: implicitHeight
                 text: box.answerText
@@ -543,7 +551,7 @@ Item {
                 // keeps no gap before its words (LinkText `ringless`).
                 activeFocusOnTab: false
                 x: box.width / 2 - width / 2
-                y: box.bodyTop
+                y: box.bodyTop + box.inkShift
                 width: Math.min(box.contentWidth, silenceFit.atNarrow)
                 visible: box.open && box.content.body.kind === "input"
                 opacity: box.lineFade
@@ -564,7 +572,7 @@ Item {
                 // keeps no gap before its words (LinkText `ringless`).
                 activeFocusOnTab: false
                 x: box.width / 2 - width / 2
-                y: box.bodyTop
+                y: box.bodyTop + box.inkShift
                 width: Math.min(box.contentWidth, faultFit.atNarrow)
                 visible: box.open && box.content.body.kind === "action"
                 opacity: box.lineFade

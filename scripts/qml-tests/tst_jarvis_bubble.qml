@@ -91,6 +91,15 @@ Item {
         service: service
     }
 
+    // The overlay's box alone, open on a content a case hands it.
+    Component {
+        id: textBox
+        OverlayCard {
+            look: bubble.look
+            open: true
+        }
+    }
+
     // The overlay's box alone, held open on a request, whose countdown a
     // case sets second by second.
     Component {
@@ -907,6 +916,43 @@ Item {
                 frames++;
             } while (!(bubble.card.body.kind === "answer" && words.count > 0 && words.settled) && frames < 300);
             verify(frames < 300, "the answer is revealed");
+        }
+
+        // Every text box keeps even air: from its top edge to its first
+        // line's capitals as from its last baseline to its bottom edge, one
+        // line or three, his words, an answer and a fault's step, at the
+        // usual and a larger text size, within a logical pixel.
+        function test_text_boxes_keep_even_air_data() {
+            const three = "The design review moved to ten in the large room, and Priya asked you to bring the printed mock-ups. Lunch with Sam is at noon.";
+            const rows = [];
+            for (const size of [15, 28])
+                for (const [tag, body, answer] of [
+                    ["his words", { kind: "heard", text: "What is on my calendar today?" }, ""],
+                    ["a one-line answer", { kind: "answer", text: "Yes." }, "Yes."],
+                    ["a three-line answer", { kind: "answer", text: three }, three],
+                    ["a fault's step", { kind: "action", text: "Reconnect your microphone or speaker in [Settings](page:vgs.jarvis/Settings)." }, ""]
+                ]) rows.push({ tag: tag + " at " + size, size: size, body: body, answer: answer });
+            return rows;
+        }
+        function test_text_boxes_keep_even_air(data) {
+            compare(UnitTheme.override({ font: { size: data.size }, motion: { scale: 0 } }), "ok");
+            const content = { kind: data.body.kind === "action" ? "fault" : "state", status: "", mark: "", body: data.body };
+            const card = createTemporaryObject(textBox, root, { content: content, answerText: data.answer });
+            verify(card !== null);
+            if (data.answer !== "") tryVerify(() => findChild(card, "answerWords").settled && findChild(card, "answerWords").count > 0, 2000, "the answer shows");
+            verify(renderedFrame(card));
+            const plate = findChild(card, "textCard").mapToItem(card, 0, 0, findChild(card, "textCard").width, findChild(card, "textCard").height);
+            const ink = collect(card, item => item.capTop !== undefined && item.lastBaseline !== undefined && item.visible
+                && item.text !== "" && item.width > 0, []);
+            verify(ink.length > 0, "the box draws its lines");
+            let top = Infinity, bottom = -Infinity;
+            for (const item of ink) {
+                const at = item.mapToItem(card, 0, 0);
+                top = Math.min(top, at.y + item.capTop());
+                bottom = Math.max(bottom, at.y + item.lastBaseline());
+            }
+            const above = top - plate.y, below = plate.y + plate.height - bottom;
+            verify(Math.abs(above - below) <= 1, data.tag + ": even air, " + above + " over the capitals and " + below + " under the baseline");
         }
 
         // The open and the close each move the overlay once, one way, the
