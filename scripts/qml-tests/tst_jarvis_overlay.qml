@@ -141,7 +141,8 @@ Item {
 
         // The orb draws at the look's canvas, 204 px, 20% under the 255 px
         // before it (owner), and the icon row's capsule stands the plates'
-        // gap right of what the orb draws, at the orb's height.
+        // gap right of what the orb draws. Stop is level with the orb.
+        // More keeps the next place down even when it stands alone.
         function test_the_orb_draws_at_204_px() {
             compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
             put(root.listening);
@@ -155,7 +156,18 @@ Item {
             // the look's reach, a whole number of pixels.
             const inset = Math.round((1 - root.look.orb.reach) * orb().width / 2);
             compare(capsule.x, orb().x + orb().width - inset + root.look.plate.gap);
-            fuzzyCompare(capsule.mapToItem(root, 0, capsule.height / 2).y, centre.y, 0.5);
+            const stop = named("orbStop");
+            const more = named("orbMore");
+            const middle = item => item.mapToItem(root, 0, item.height / 2).y;
+            compare(stop.visible, false);
+            compare(more.visible, true);
+            fuzzyCompare(middle(capsule), centre.y + stop.height, 0.5);
+            fuzzyCompare(middle(more), centre.y + stop.height, 0.5);
+            put(root.session({ conversation: root.listening.conversation,
+                turn: { kind: "thinking", gen: 1, op: 3, deadline: 70 } }));
+            tryCompare(stop, "visible", true);
+            fuzzyCompare(middle(stop), centre.y, 0.5);
+            fuzzyCompare(middle(more), centre.y + stop.height, 0.5);
         }
 
         // The icon row shows while the pointer rests on the orb in an
@@ -250,7 +262,7 @@ Item {
                 const button = icon(data.intent);
                 verify(button !== undefined && button.visible, "Stop stands on the capsule with no hover");
                 compare(button.label, data.label);
-                verify(renderedFrame(iconRow()), "the column has positioned the available controls");
+                verify(renderedFrame(iconRow()), "the available controls draw");
                 mouseClick(button);
                 compare(JSON.stringify(root.intents), JSON.stringify([data.intent]));
                 return;
@@ -287,8 +299,7 @@ Item {
             tryCompare(bubble, "iconOpacity", 1);
             verify(!icon("stop").visible, "a listening call offers no Stop");
             verify(bubble.menuEntries.some(entry => entry.intent === "close"), "Close remains available while listening");
-            // The capsule's column places More at its next polish.
-            verify(renderedFrame(iconRow()), "the column has positioned the available controls");
+            verify(renderedFrame(iconRow()), "the available controls draw");
             if (data.more) mouseClick(icon("more"));
             else mouseClick(root, centre.x, centre.y, Qt.RightButton);
             const open = menu();
