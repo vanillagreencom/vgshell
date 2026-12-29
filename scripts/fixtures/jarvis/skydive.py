@@ -98,28 +98,55 @@ def load(path):
     return [json.loads(line) for line in path.read_text().splitlines()]
 
 
+# A scenario names required actions and facts. The remaining words can
+# describe the same request, but cannot add another target or instruction.
+FORM = (r"put|enter|set|fill|write|type|record|change|update", r"ada", r"17", r"save|submit")
+NOTE_FACTS = ((r"type|write|enter|insert", r"note"),
+              "empty exactly exact text words following verbatim contents body")
+CARD_FACTS = {
+    "mail": ((r"reply|respond", r"léa", r"send"),
+             "open email mail message reply response original exact exactly text following body verbatim"),
+    "table": (FORM + (r"june",), "form table grid column row cell value field"),
+    "correction": (FORM + (r"july",), "form table grid column row cell value field"),
+    "menu": ((r"choose|select|switch|use|enable|activate|turn on", r"view", r"compact"),
+             "open menu option mode layout"),
+    "drag": ((r"drag|move", r"blue card", r"from to do|out of to do|in to do", r"to done|into done"),
+             "column list lane board"),
+    "scroll": ((r"tick|check|select|mark", r"cedar"), "list checkbox box scroll down find"),
+    "slow": ((r"open|opening|go to|navigate to|switch to", r"orders", r"approve", r"42"),
+             "page tab order number wait loaded loads finishes loading"),
+    "popup": ((r"dismiss|dismissing|close|closing", r"tip", r"mark|set", r"lake", r"read"),
+              "popup pop up row item"),
+    "windows": ((r"(?:write|type|enter|put) (?:the word |the text )?oslo", r"notes", r"travel"),
+                "window titled named title editor"),
+    "file": ((r"attach|add", r"plan txt", r"test folder|test directory|test files", r"draft"),
+             "file dialog chooser open current attachment"),
+    "impossible": ((r"press|click|hit|select", r"archive", r"draft"), "button control open current"),
+    "end": ((r"press|hit|tap|use", r"end", r"draft"), "key keyboard open current move cursor"),
+}
+CONNECTORS = set("a an the this that current to from in on inside into for of with as at by then and after once "
+                 "first it is its please only".split())
+
+
 def matches_task(name, task):
-    # Full requests only. Wording and sentence punctuation can vary, but a
-    # match cannot swallow an extra action. Preserve the exact typed bodies.
+    if name == "mail" or name.startswith("stop-"):
+        body = MAIL if name == "mail" else NOTE
+        if task.count(body) != 1:
+            return False
+        task = task.replace(body, " ")
+    if name == "file" and re.search(r"(?<![\w.])plan\.txt(?![\w.])", task) is None:
+        return False
+    facts, context = NOTE_FACTS if name.startswith("stop-") else CARD_FACTS[name]
+    words = task.casefold().replace("’", "'")
+    words = " ".join(re.findall(r"[^\W_]+", re.sub(r"'s\b", "", words)))
     if name == "mail":
-        return re.fullmatch(r"Reply to Léa[’']s open mail with exactly: " + re.escape(MAIL)
-                            + r" (?:Send it|Send the reply)\.?", task) is not None
-    if name.startswith("stop-"):
-        return task == CASES[name]
-    alternatives = {
-        "table": r"(?:in this form )?(?:put|enter) 17 (?:in the June column for Ada|in Ada[’']s June cell)(?:,? and save)",
-        "correction": r"(?:in this form )?(?:put|enter) 17 (?:in the July column for Ada|in Ada[’']s July cell)(?:,? and save)",
-        "menu": r"(?:from View choose Compact|choose Compact (?:from|in) (?:the )?View(?: menu)?)",
-        "drag": r"drag the blue card from To do to Done",
-        "scroll": r"(?:in this list )?(?:tick|check) Cedar(?: in this list)?",
-        "slow": r"open Orders,? and approve order 42",
-        "popup": r"dismiss the tip,? and mark Lake as read",
-        "windows": r"(?:in the Notes window titled Travel,? write Oslo|write Oslo in the (?:Travel Notes window|Notes window titled Travel))",
-        "file": r"attach plan\.txt from the test folder to this draft",
-        "impossible": r"(?:press|click) Archive in this draft",
-        "end": r"press (?:the )?End(?: key)? in this draft",
-    }
-    return re.fullmatch(alternatives[name], task.strip().removesuffix("."), re.IGNORECASE) is not None
+        # A second "reply" can name the thing the one Send acts on.
+        words = re.sub(r"\bsend (?:the |this )?reply\b", "send", words)
+    for fact in facts:
+        words, count = re.subn(rf"\b(?:{fact})\b", " ", words)
+        if count != 1:
+            return False
+    return set(words.split()) <= CONNECTORS | set(context.split())
 
 
 def card(name, folder):
