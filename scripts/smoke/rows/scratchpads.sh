@@ -576,7 +576,9 @@ sp_press || fail "typing the pad's key to hide the changed pad failed"
 expect_poll "the key hides the changed pad" hidden sp_state
 settings_page_open "$sp_id"
 expect "the pad's motion editor takes none" applied sp_field motion '"none"'
+expect_poll "the pad's motion reaches shell.json" '"none"' sp_pad_field motion
 expect "the pad's position editor takes center" applied sp_field position '"center"'
+expect_poll "the pad's position reaches shell.json" '"center"' sp_pad_field position
 expect "the Settings window is hidden after the motion change" ok ipc shell hide window vgs.settings
 expect_poll "the layer holds the motionless pad" yes sp_layer_has 'motion = "none" }'
 expect_poll "Hyprland loads the motionless pad's layer" loaded sp_pad_loaded 'pad.x == "center" and pad.y == "center" and pad.motion == "none"'
