@@ -194,6 +194,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
             observeLabels(labels);
         const item = answer(content, labels);
         result({ gen: value.turn.gen, op: value.turn.op, outcome, final, kind: "tool-results",
+            effect: value.refined?.effect,
             results: [{ id: value.request, item, ...(image === undefined ? {}
                 : { image: Object.freeze({ type: image.type, item: Policy.item(image.bytes, item.labels) }) }),
                 ...(line === undefined ? {} : { line }) }] });

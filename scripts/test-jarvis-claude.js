@@ -136,6 +136,7 @@ world(async () => {
         // The bridge stand-in forwards what the adapter opens with, so the real
         // bridge judges the session's generation and recipients.
         const harness = ClaudeCode.create({ model: options.model ?? "", effort: options.effort ?? "", recipients,
+            traceTool: options.traceTool,
             modelFallback: options.modelFallback ?? false, modelUsed: options.modelUsed,
             account: { kind: "cli", directory: a.directory }, gen: runner.state.gen,
             harness: { bridge: { open: async value => { opened = await bridge.open(value); return opened; } },
@@ -240,24 +241,33 @@ world(async () => {
             const w = await make(folder, { turns: [[{ stream: parts, hold: gate }]] }, { manual: true });
             const reply = w.say("fixture");
             try {
-                const first = await w.read(reply, texts => texts.length === parts.length);
-                assert.equal(first.reason, null);
-                assert.equal(Buffer.byteLength(first.texts.join("")), 14);
-                assert.deepEqual(first.texts.map(text => Buffer.byteLength(text)), [7, 7]);
-                assert.deepEqual(w.timers.map(timer => timer.cleared), [true], "a second sentence releases the first");
+                // A missing partial flag fails the timer check first. The
+                // harness then cancels the outstanding read during cleanup.
+                const pending = reply.events.next().catch(error => error);
+                await w.until(() => w.timers.length === 1, "the opening timer");
+                w.advance();
+                const first = await bounded(pending, "first partial");
+                assert.deepEqual(first.value, { kind: "text", text: parts[0] });
+                assert.deepEqual(await w.read(reply, texts => texts.length === 1), { texts: parts.slice(1), reason: null });
+                assert.deepEqual(w.timers.map(timer => timer.cleared), [true], "the deadline releases both sentences");
                 assert.equal(fs.existsSync(gate), false);
                 fs.writeFileSync(gate, "");
                 assert.deepEqual(await w.read(reply), { texts: [], reason: "stop" });
             } finally { fs.writeFileSync(gate, ""); }
         }],
         ["stream-tool-note", async folder => {
-            const note = ["The u", "ser names the open browser window and says what is on the screen, ",
+            const note = ["The u", "ser names the open browser window. The request concerns the screen, ",
                 "so this goes to the screen tool."];
             const answer = ["The browser ", "is open."];
+            const timing = [];
             const w = await make(folder, { turns: [[...toolStream(note),
-                { streamBlocks: [{ thinking: "fixture" }, { stream: answer, duplicate: true }] }]] }, { manual: true });
+                { streamBlocks: [{ thinking: "fixture" }, { stream: answer, duplicate: true }] }]] },
+                { manual: true, traceTool: value => timing.push(value) });
             assert.deepEqual(await w.read(w.say("What is on the screen?")), { texts: answer, reason: "stop" });
             assert.deepEqual(w.timers.map(timer => timer.cleared), [true, true]);
+            assert.equal(timing.length, 1);
+            assert.equal(timing[0].late, false);
+            assert.ok(Number.isInteger(timing[0].gapMs) && timing[0].gapMs >= 0);
         }],
         ["stream-tool-step", async folder => {
             const step = "<step>Reading the open windows</step>";
@@ -1088,6 +1098,8 @@ world(async () => {
             ["one-process", 'record = process_.kind === "running" ? process_ : await spawn();', "record = await spawn();", "replay"],
             ["partial-flag", '"--verbose", "--include-partial-messages",', '"--verbose",', "streaming"],
             ["partial-repeat", 'const remainder = block.text.slice(consumed);', 'const remainder = block.text;', "streaming"],
+            ["tool-preface", 'if (opening.timer !== null || !/[.!?](?=\\s|$)/u.test(text)) return;',
+                'if (opening.timer !== null) return finishOpening(true); if (!/[.!?](?=\\s|$)/u.test(text)) return;', "stream-tool-note"],
             ["block-identity", 'if (streamed !== null) streamed.text = completed;', 'streaming = null;', "stream-blocks"],
             ["completed-prefix", 'if (streamed !== null) streamed.text = completed;', '', "stream-blocks"],
             ["bridge-gen", "launch = await bridge.open({ gen, recipients, tools: context.tools });", "launch = await bridge.open({ recipients, tools: context.tools });", "replay"],

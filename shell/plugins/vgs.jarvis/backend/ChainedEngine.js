@@ -250,7 +250,8 @@ function clockLine(date) {
 }
 
 // A test run's record of what a brain wrote: one {gen, op, text} line for
-// each text event, before Speakable reads it. trace is {marker, file}, the
+// each text event, before Speakable reads it. Claude tool blocks add an
+// empty text with timing metadata. trace is {marker, file}, the
 // daemon's VGS_TEST_RUN and VGS_JARVIS_TRACE. Only the test-run marker with a
 // path opens the file, so no session of a user's writes a transcript to disk
 // (docs/architecture/jarvis.md § Capture and records). The file is the
@@ -266,8 +267,8 @@ function tracer(trace) {
     try { fd = fs.openSync(trace.file, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, 0o600); }
     catch (error) { failed("open", error); }
     return {
-        write(turn, text) {
-            try { fs.writeSync(fd, JSON.stringify({ gen: turn.gen, op: turn.op, text }) + "\n"); }
+        write(turn, text, detail) {
+            try { fs.writeSync(fd, JSON.stringify({ gen: turn.gen, op: turn.op, text, ...detail }) + "\n"); }
             catch (error) { failed("write", error); }
         },
         // Teardown can run again after a failure inside it.
@@ -1517,6 +1518,9 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             model: c.plan.brain.model, effort: c.plan.brain.effort, net: c.net, recipients: c.recipients, key: c.plan.brain.key,
             usage,
             account: c.plan.brain.account, gen: c.gen, harness,
+            traceTool: brainText === null ? undefined : timing => {
+                if (c.turn?.phase === "streaming") brainText.write(c.turn, "", { kind: "tool-prefix", ...timing });
+            },
             modelFallback: nextBrain(c) === -1, modelUsed });
         const tools = router.offer();
         c.fleet = fleetRoute(tools);
@@ -1809,6 +1813,12 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                     if (turn.stopped) return;
                     if (event.reason === "tool-calls") next(c, turn);
                     else {
+                        // A harness or wire brain can finish without any words.
+                        // Only a known final result can stand in for its reply.
+                        if (!turn.speaking && !turn.replyStarted && turn.completion !== undefined) {
+                            if (state().voiceMute.kind === "on") caption(c, turn, turn.completion);
+                            else say(c, turn, turn.completion, ["desktop"], true);
+                        }
                         clearProgress(turn);
                         turn.phase = "done";
                         c.turn = null;
@@ -1946,9 +1956,18 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     const RETRY_KEY = normalizedLine(SCREEN_RETRY.message);
     const READINESS_KEYS = new Set(Object.values(ScreenTask.READINESS_LINES).map(normalizedLine));
     function callLine(c, turn, tool, value) {
+        const result = value.results?.[0];
+        // A read can check the action's effect without replacing its result.
+        if (value.effect !== "read") turn.completion = undefined;
+        if (value.final && tool === "screen.task") {
+            turn.completion = ScreenTask.completionLine(value.outcome, result.item.content);
+        } else if (value.final && value.outcome === "completed"
+                && ["files.write", "files.mkdir", "files.move", "files.delete"].includes(tool)) {
+            turn.completion = FAST_LINES.completed;
+        }
         const text = value.kind === "safety-refusal" ? value.message
-            : value.results[0].line === SCREEN_RETRY.line ? SCREEN_RETRY.message
-            : CALL_LINES[tool]?.[value.results[0].line ?? value.outcome];
+            : result.line === SCREEN_RETRY.line ? SCREEN_RETRY.message
+            : CALL_LINES[tool]?.[result.line ?? value.outcome];
         if (text === undefined) return true;
         try {
             const speakable = Speakable.create(LANGUAGE);

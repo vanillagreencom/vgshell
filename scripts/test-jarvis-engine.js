@@ -162,6 +162,16 @@ function rig(kit, server, options = {}) {
         preflight: async () => () => ({ outcome: "failed", content: options.unready.text, line: options.unready.end,
             screenTask: { end: options.unready.end } }),
         start() { assert.fail("an unready screen task cannot start"); } });
+    if (options.screenResult) router.register("screen-task", { commands: [], timeoutMs: 30000, cancellable: false,
+        start(call, done) {
+            executions.push(call);
+            done(options.screenResult);
+        } });
+    if (options.checkWindows) router.register("windows", { commands: ["hyprctl"], timeoutMs: 30000, cancellable: false,
+        start(call, done) {
+            executions.push(call);
+            done({ outcome: "completed", content: "Draft window" });
+        } });
     if (options.fleet) router.register("guidance", { commands: [], timeoutMs: 30000, cancellable: false, fleet: () => true,
         start(call, done) {
             executions.push(call);
@@ -2070,6 +2080,48 @@ async function cases(kit, server, only = null, mutation = false) {
         assert.equal(assistantCaptions(w).filter(row => row[2] === "final").at(-1)[4], control.spoken.join(" "));
         assert.deepEqual(w.faults, []);
     }, { unready: { end, text: line } });
+
+    const completedScreen = { outcome: "completed", content: 'Skydive finished the task. It reported: "Saved the draft."',
+        labels: ["desktop", "screen"], screenTask: { end: "done" } };
+    for (const [name, result, answer, expected] of [
+        ["silent", completedScreen, "", "Skydive finished the task."],
+        ["read-after", completedScreen, "", "Skydive finished the task."],
+        ["refined-read", completedScreen, "", "Skydive finished the task."],
+        ["muted", completedScreen, "", "Skydive finished the task."],
+        ["spoken", completedScreen, "The draft is saved.", "The draft is saved."],
+        ["blocked", { outcome: "failed", content: "Skydive could not finish the task.", screenTask: { end: "blocked" } },
+            "", "Skydive could not finish the task."],
+        ["folder", null, "", "Done."],
+        ["stop", completedScreen, "", ""]
+    ]) await run("completion-" + name, async w => {
+        if (name === "muted") w.runner.dispatch({ type: "voice-mute-toggle" });
+        const first = await say(w, utterance("Please finish the requested work."));
+        const call = result === null
+            ? { id: "folder", name: "files_mkdir", arguments: { path: path.join(w.workspace, "new") } }
+            : { id: "screen", name: "screen_task", arguments: { task: "Save the draft.", name: "Save draft" } };
+        const end = gate();
+        server.replies.push(calls(call));
+        const read = name === "read-after" ? { id: "check", name: "windows_list", arguments: {} }
+            : name === "refined-read" ? { id: "check", name: "shell_argv", arguments: { argv: ["pwd"], cwd: w.workspace, network: false } }
+            : null;
+        if (read) server.replies.push(calls(read));
+        server.replies.push(name === "stop" ? pause(end) : text(answer));
+        // Standard safety admits a new folder without a card.
+        if (result !== null) await confirmRelease(w);
+        await requested(w, first + (read ? 3 : 2), "the brain receives the result");
+        const expectedCalls = [result ? "screen.task" : "files.mkdir"];
+        if (read) expectedCalls.push(read.name.replace("_", "."));
+        assert.deepEqual(w.executions.map(call => call.id), expectedCalls);
+        if (name === "stop") {
+            w.runner.dispatch({ type: "stop" });
+            end.open();
+        }
+        await until(() => w.s().turn.kind === "none", "the turn ends");
+        await playOut(w);
+        assert.deepEqual(control.spoken, name === "muted" || expected === "" ? [] : [expected]);
+        assert.deepEqual(assistantCaptions(w).filter(row => row[2] === "final").map(row => row[4]), expected ? [expected] : []);
+        assert.deepEqual(w.faults, []);
+    }, { screenResult: result, actionApproval: true, filesExecutor: true, checkWindows: name === "read-after" });
 
     await run("screen-setup-answer", async w => {
         await say(w, utterance("How do I use Skydive?"));
@@ -4751,10 +4803,11 @@ async function groupPlants(root, server) {
         ["late-replaced-brain", "if (running !== null) c.late.set(", "if (false) c.late.set(", "stale-outcome-replaced"],
         ["late-result", "c.results.push(lateItem(late.call, value.outcome, item));", "void lateItem;", "stale-outcome"],
         ["fleet-line-absent", "CALL_LINES[tool]?.", "CALL_LINES[tool === 'fleet.request' ? '' : tool]?.", "fleet-request-completed-silent"],
-        ["remember-line-absent", "value.results[0].line ?? value.outcome", "value.outcome", "fleet-forward-remember-delivered"],
+        ["remember-line-absent", "result.line ?? value.outcome", "value.outcome", "fleet-forward-remember-delivered"],
         ["fleet-route-kept", "fleetRoute(router.offer()) !== c.fleet", "false", "fleet-route"],
         ["fleet-resume-route-kept", "fleetRoute(router.offer()) !== c.fleet", "c.owner === e.owner && fleetRoute(router.offer()) !== c.fleet", "fleet-route-resume"],
         ["fixed-line-repeated", "            if (turn.fixed.has(key)) return;\n", "", "screen-signed-out"],
+        ["silent-completion", "if (!turn.speaking && !turn.replyStarted && turn.completion !== undefined)", "if (false)", "completion-silent"],
         ["fleet-line-early", "            if (!fromCall && key === HANDOFF_KEY) return;\n", "", "fleet-request-before-and-after"],
         ["fast-match", "whole ? Tools.match(e.text) : null;", "null;", "fast-path"],
         ["fast-account", "c.results.push(fastAccount(turn.fast.e.text, call, outcome, item));", "", "fast-path"],
@@ -4768,8 +4821,8 @@ async function groupPlants(root, server) {
         ["history-taint", "router.observe(turn, labels);", "void reply;", "history-taint"],
         ["toggle-detection", 'transcribe(frames, { detect: e.mode !== "hold" })',
             'transcribe(frames, { detect: false })', "toggle-turns"],
-        ["speech-gates-brain", 'if (event.reason === "tool-calls") next(c, turn);\n                    else {\n                        clearProgress(turn);\n                        turn.phase = "done";\n                        c.turn = null;\n                        turn.speech?.end();\n                        concluded(c, turn);',
-            'if (event.reason === "tool-calls") next(c, turn);\n                    else {\n                        clearProgress(turn);\n                        turn.phase = "done";\n                        c.turn = null;\n                        turn.speech?.end();\n                        await new Promise(resolve => turn.speech.readable.once("close", resolve));\n                        concluded(c, turn);', "long-speech"],
+        ["speech-gates-brain", '                        clearProgress(turn);\n                        turn.phase = "done";\n                        c.turn = null;\n                        turn.speech?.end();\n                        concluded(c, turn);',
+            '                        clearProgress(turn);\n                        turn.phase = "done";\n                        c.turn = null;\n                        turn.speech?.end();\n                        await new Promise(resolve => turn.speech.readable.once("close", resolve));\n                        concluded(c, turn);', "long-speech"],
         ["net-not-closed", "        c.retired.clear();\n        c.net.close();\n        retired = { gen: c.gen, closed: quiet, context: c };",
             "        c.retired.clear();\n        retired = { gen: c.gen, closed: quiet, context: c };", "conversation-end"],
         ["observe-teardown", "if (conversation !== null && (s.gen !== conversation.gen || s.conversation.kind === \"ended\")) end(!changedHistory);", "void s;", "settings-change"],
@@ -4793,8 +4846,8 @@ async function groupPlants(root, server) {
         ["audit-skipped", '"pending"), start);\n        if (result.kind !== "started") fail("audit-write");\n        return result.value;',
             '"pending"), () => {});\n        void result;\n        return start();', "audit-refusal-line"],
         ["caption-dropped", "        caption(c, turn, sentence);\n", "", "turn-loop"],
-        ["caption-final", 'else {\n                        clearProgress(turn);\n                        turn.phase = "done";\n                        c.turn = null;\n                        turn.speech?.end();\n                        concluded(c, turn);\n                        turn.done("brain-done");',
-            'else {\n                        clearProgress(turn);\n                        turn.phase = "done";\n                        c.turn = null;\n                        turn.speech?.end();\n                        turn.done("brain-done");', "turn-loop"],
+        ["caption-final", '                        clearProgress(turn);\n                        turn.phase = "done";\n                        c.turn = null;\n                        turn.speech?.end();\n                        concluded(c, turn);\n                        turn.done("brain-done");',
+            '                        clearProgress(turn);\n                        turn.phase = "done";\n                        c.turn = null;\n                        turn.speech?.end();\n                        turn.done("brain-done");', "turn-loop"],
         ["caption-separator", "        if (turn.caption.length + 1 >= captionLimit) concluded(c, turn);\n", "", "caption-segments"],
         ["caption-bound", "const room = captionLimit - turn.caption.length;", "const room = Infinity;", "caption-segments"],
         ["caption-failure-final", "        concluded(c, turn);\n        const reason = keyed(error);", "        const reason = keyed(error);", "caption-segments"],

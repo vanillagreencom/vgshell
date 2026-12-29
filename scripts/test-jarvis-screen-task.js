@@ -70,6 +70,7 @@ def report(line):
 def hangup():
     say("[DISCONNECTED] Remote hangup"); say("[DONE] Session ended by model"); leave()
 if mode == "finished": report("DONE: Sent the answer to Ann."); hangup()
+if mode == "end-key": report("DONE: Pressed the End key."); hangup()
 if mode == "blocked-crash": report("BLOCKED: Cannot send."); sys.exit(1)
 if mode == "blocked": report("BLOCKED: The mail asks for a password."); hangup()
 if mode == "silent-end": report("I think that is all."); hangup()
@@ -87,6 +88,7 @@ for line in sys.stdin:
     tell(kind="input", line=line.rstrip("\\n"))
     if mode == "confirm" and line == "/deny\\n": report("BLOCKED: No permission to send."); hangup()
 tell(kind="input", line=None)
+if mode == "late-done": report("DONE: Sent the answer to Ann."); hangup()
 while mode == "captures-on": time.sleep(0.02); capture()
 if mode in ("ignores-stop", "helper-hangs"): time.sleep(60)
 leave("[DISCONNECTED] Disconnected")
@@ -171,11 +173,12 @@ async function main() {
 
     // The shell's answer to input.observe, as Dispatch.inputTarget gives it.
     const MAIL = { target: { kind: "application", id: "mail", window: "0xb2" }, cursor: { x: 0, y: 0 } };
-    function observe(kind, args, { focus, hides, locked }, done) {
+    function observe(kind, args, { focus, hides, locked, onRestore }, done) {
         if (kind === "compositor.hideFromCapture") {
             const refused = Protocol.lockedRefusal(kind, locked, args);
             if (refused !== "") { setImmediate(() => done({ kind: "answer", answer: refused, data: null })); return; }
             if (hides) fs.writeFileSync(PROPS, JSON.stringify(hidden().filter(address => address !== args[0]).concat(args[1] === "set" ? [args[0]] : [])));
+            if (args[1] === "unset") onRestore?.();
             setImmediate(() => done({ kind: "answer", answer: "ok", data: null }));
             return;
         }
@@ -185,7 +188,7 @@ async function main() {
     }
 
     /** The daemon's own wiring, with one conversation and one thinking turn. */
-    async function make(folder, mode, { profile = "standard", cloudVision = "ask", sends = false, clock = CLOCK, installed = programs(mode), focus = MAIL, hides = true } = {}) {
+    async function make(folder, mode, { profile = "standard", cloudVision = "ask", sends = false, clock = CLOCK, installed = programs(mode), focus = MAIL, hides = true, environment = ENVIRONMENT } = {}) {
         suite.told.length = 0;
         const Router = require(path.join(folder, "ToolRouter.js"));
         const Executors = require(path.join(folder, "Executors.js"));
@@ -217,7 +220,7 @@ async function main() {
             router.register(id, executor);
         },
             observe(turn, labels) { observed.push(labels); router.observe(turn, labels); } },
-        { find: commandFile, environment: ENVIRONMENT, clock,
+        { find: commandFile, environment, clock,
             desktop: { Dispatch, Launch, request: (kind, args, ms, done) => { observe(kind, args, facts, done); }, clock: CLOCK, commands: [],
                 environment: { PATH: process.env.PATH, LANG: "C.UTF-8", XDG_RUNTIME_DIR: runtime } },
             vision: { directory: path.join(runtime, "vgshell/jarvis/vision"), state: () => runner.state, route: () => "text", privateWindows: () => "" },
@@ -529,6 +532,36 @@ async function main() {
                 });
             }
         }],
+        ["screen-trace", async folder => {
+            show([plain()]);
+            const file = path.join(root, "skydive-brain.jsonl");
+            const run = async (marker, sends) => {
+                const environment = { ...ENVIRONMENT, VGS_TEST_RUN: marker, VGS_JARVIS_TRACE: file };
+                return within(folder, "end-key", { environment, sends }, w => w.run());
+            };
+            const ordinary = await run("0", true);
+            assert.equal(fs.existsSync(file + ".screen"), false);
+            assert.deepEqual(await run("1", true), ordinary);
+            const read = () => fs.readFileSync(file + ".screen", "utf8").trim().split("\n").map(JSON.parse);
+            const events = read();
+            assert.deepEqual(events.map(event => event.kind), ["computer.text", "client-exit", "helper-exit", "report"]);
+            assert.ok(events.every(event => Number.isSafeInteger(event.at)));
+            assert.deepEqual(events.map(event => event.report), [undefined, undefined, undefined, "Pressed the End key."]);
+            await run("1", false);
+            assert.deepEqual(read().slice(events.length).map(event => event.kind), ["computer.text", "client-exit", "helper-exit"]);
+        }],
+        ["second-card", async folder => {
+            show([plain()]);
+            await within(folder, "finished", { sends: true }, async w => {
+                assert.equal((await w.run()).outcome, "completed");
+                const { routed, answered } = await w.propose();
+                assert.equal(routed.kind, "held");
+                assert.equal(w.runner.state.approval.kind, "held");
+                w.expire();
+                assert.equal((await answered).outcome, "cancelled");
+                assert.equal(told("client").length, 1);
+            });
+        }],
         ["card", async folder => {
             for (const profile of ["cautious", "standard", "trusted"]) {
                 show([plain()]);
@@ -604,6 +637,31 @@ async function main() {
                     assert.deepEqual([value.outcome, /^The task on the screen was stopped\./.test(value.results[0].item.content)], ["unknown", true], name);
                     const rows = fs.readFileSync(path.join(w.auditRoot, "audit/2026-12-28.jsonl"), "utf8").split("\n").filter(Boolean).map(JSON.parse).filter(row => row.kind === "action");
                     assert.deepEqual([rows.at(-1).decision, rows.at(-1).outcome], ["confirm", "unknown"], name + ": the audit's last row");
+                });
+            }
+        }],
+        ["late-done", async folder => {
+            for (const mode of ["late-done", "finished"]) {
+                const restoring = mode === "finished";
+                show(restoring ? [plain(), secret()] : [plain()]);
+                await within(folder, mode, { sends: true }, async w => {
+                    const stop = () => w.runner.dispatch({ type: "stop" });
+                    if (restoring) w.facts.onRestore = stop;
+                    const { answered } = await w.propose();
+                    w.yes();
+                    if (!restoring) {
+                        await until(() => told("input").length === 2, "the client read the request");
+                        stop();
+                    }
+                    const value = await answered;
+                    await clean(w, mode);
+                    if (!restoring) assert.equal(told("input").at(-1).line, null);
+                    assert.deepEqual(hidden(), []);
+                    assert.equal(told("released").length, 1);
+                    assert.equal(w.answers[0].screenTask.end, "stopped");
+                    assert.equal(value.outcome, "unknown");
+                    assert.doesNotMatch(value.results[0].item.content, /finished|Sent the answer/);
+                    assert.deepEqual(w.judged, []);
                 });
             }
         }],
@@ -1034,6 +1092,7 @@ async function main() {
 
     // [name, text, replacement, the case that must notice]
     const CONTROLS = [
+        ["report-after-stop", 'if (task.abort.signal.aborted && value.refusal === undefined) value = { end: "stopped", text: "" };', "", "late-done"],
         ["restart-after-action", 'end === "blocked" && !seen.mayHaveActed && seen.created', 'end === "blocked" && seen.created', "possible-input"],
         ["missed-input", "seen.mayHaveActed ||= found.mayHaveActed;", "seen.mayHaveActed = found.mayHaveActed;", "possible-input"],
         ["wait-for-audio", "The user's request always comes as typed text.", "Wait for a spoken request.", "context"],
