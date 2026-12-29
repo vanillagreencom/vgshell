@@ -295,6 +295,22 @@ print(json.dumps({"args": [{"gen": a["gen"], "id": a["id"], "digest": a["digest"
     expect_poll "the scripted reply speaks" speaking jarvis_capture_state phase
     expect_poll "the speaking orb draws" speaking jarvis_capture_look
   }
+  # The held request's seconds left as the card counts them, `none` with
+  # none counted.
+  jarvis_capture_hold_left() {
+    ipc smoke layerItems vgs.jarvis Bubble holdLeft | py_reply 'import json,sys
+rows=[r[2]["holdLeft"] for r in json.load(sys.stdin) if r[2]["holdLeft"] > 0]
+print(rows[0] if len(rows)==1 else "none" if not rows else "cards=%d" % len(rows))'
+  }
+  # The card counts Session.APPROVAL_TIMEOUT_MS (60 s) from the request's
+  # arrival (Bubble.countHold), and Session's deadline is the same fixed
+  # interval; no fixture input shortens either (the approval's timeoutMs is
+  # the tool's run limit), so the scene waits out the real time: 50 s to
+  # the last ten, then the count's 5.
+  jarvis_capture_hold_wait() {
+    sleep 50
+    expect_poll "the held question has 5 seconds left" 5 jarvis_capture_hold_left
+  }
   jarvis_capture_skydive() { # on|off
     if [[ $1 == on ]]; then
       expect "the Jarvis status provider is held for Skydive's task" held ipc smoke holdStatus service vgs.jarvis
@@ -513,6 +529,14 @@ PYPLACE
     jarvis_capture_take muted
     jarvis_capture_stop
     jarvis_capture_voice off
+    # The question with 5 seconds left: its last ten seconds draw the count.
+    if tree_has shell/plugins/vgs.jarvis/Bubble.qml "property int holdLeft"; then
+      jarvis_capture_say "$question"
+      jarvis_capture_hold
+      jarvis_capture_hold_wait
+      jarvis_capture_take permission-5s
+      jarvis_capture_stop
+    fi
     if [[ $2 == true ]]; then jarvis_capture_extras "$1" || fail "the bar, menu and hidden images were not captured whole"; fi
     jarvis_capture_listen
     : >"$gates/device-lost"

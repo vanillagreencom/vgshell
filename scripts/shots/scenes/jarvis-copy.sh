@@ -344,6 +344,13 @@ print(json.dumps(page, ensure_ascii=False))' "$cases" "$page" "$still")" ||
     expect "the copy sheet closes" ok ipc smoke popupDrop "$sheet"
   }
 
+  # The held request's seconds left as the card counts them, `none` with
+  # none counted.
+  jcopy_hold_left() {
+    ipc smoke layerItems vgs.jarvis Bubble holdLeft | py_reply 'import json,sys
+rows=[r[2]["holdLeft"] for r in json.load(sys.stdin) if r[2]["holdLeft"] > 0]
+print(rows[0] if len(rows)==1 else "none" if not rows else "cards=%d" % len(rows))'
+  }
   # The orb's centre, `X Y`, or `none`.
   jcopy_orb_point() {
     local box
@@ -377,6 +384,16 @@ print(json.dumps(page, ensure_ascii=False))' "$cases" "$page" "$still")" ||
     jcopy_hold
     jcopy_settle
     take "jarvis-copy-$mode-gaps-largest$1"
+    # The same question with 5 seconds left, its count and accent line
+    # drawn. The card counts Session.APPROVAL_TIMEOUT_MS (60 s) from the
+    # request's arrival (Bubble.countHold) and no fixture input shortens it
+    # (the approval's timeoutMs is the tool's run limit), so the scene waits
+    # out the real time: 50 s to the last ten, then the count's 5.
+    if tree_has shell/plugins/vgs.jarvis/Bubble.qml "property int holdLeft"; then
+      sleep 50
+      expect_poll "the held question has 5 seconds left" 5 jcopy_hold_left
+      take "jarvis-copy-$mode-gaps-timeout$1"
+    fi
     jcopy_stop
     if [[ $screen_task == true ]]; then
       jcopy_say
