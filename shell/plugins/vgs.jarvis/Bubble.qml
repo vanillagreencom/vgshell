@@ -959,7 +959,7 @@ Item {
                 visible: root.pillShown
                 surface: "jarvis"
                 paced: true
-                standard: ({ background: overlay.card.base, border: overlay.card.border, radius: root.look.plate.full })
+                standard: ({ background: overlay.card.base, border: overlay.card.border, radius: root.look.plate.pill.radius })
                 // The pointer between two icons still rests on the row.
                 HoverHandler { id: pillHover }
             }

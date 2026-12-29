@@ -625,6 +625,37 @@ Item {
             verify(frames < 300, "the answer is revealed");
         }
 
+        // Under the user's Square card shape (Appearance > UI, cardShape),
+        // as the notification and launcher cards take it, no box, answer or
+        // Always allow box of the overlay rounds, the capsule beside the orb
+        // included; the Stop it holds is a mark and keeps its round form.
+        function test_square_cards_square_every_box() {
+            QsWindow.window = presentedHost;
+            Theme.appearanceInput = JSON.stringify({ cardShape: "square" });
+            try {
+                tryCompare(bubble.look.shape, "round", 0, 1000, "the look takes the Square shape");
+                service.sessionState = held("Delete old-notes.txt?\n/home/sam/Documents/old-notes.txt");
+                tryVerify(() => findChild(bubble, "textCard").visible, 2000, "the question shows");
+                verify(renderedFrame(bubble));
+                compare(findChild(bubble, "textCard").corner, 0, "the card is square");
+                const answers = findChild(bubble, "overlayCard").answerItems.filter(item => item.radius !== undefined && item.text !== undefined);
+                verify(answers.length >= 2, "the answers draw");
+                for (const answer of answers) compare(answer.radius, 0, answer.text + " is square");
+                const box = collect(findChild(bubble, "alwaysAllow"), item => item.border !== undefined && item.radius !== undefined, [])[0];
+                verify(box !== undefined, "Always allow draws its box");
+                compare(box.radius, 0, "Always allow's box is square");
+                service.sessionState = conversation({ turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 },
+                    action: { kind: "running", gen: 0, op: 7, tool: "files.list", brain: 4, limit: { kind: "expired" }, cancellation: { kind: "available" } } });
+                const stop = findChild(bubble, "orbStop");
+                tryVerify(() => stop.visible, 2000, "Stop shows beside the orb");
+                verify(renderedFrame(bubble));
+                compare(findChild(bubble, "iconPill").corner, 0, "the capsule is square");
+                compare(stop.width, stop.height, "Stop keeps its round form");
+            } finally {
+                Theme.appearanceInput = "";
+            }
+        }
+
         // The open and the close each move the overlay once, one way, the
         // close keeping it drawn while it moves, presenting nothing and
         // taking no pointer, and then hiding it. Both draw the orb whole on

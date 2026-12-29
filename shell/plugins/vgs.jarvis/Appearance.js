@@ -295,6 +295,14 @@ var TOKENS = {
         easing: easing("inOutQuad"),
         hold: number(250, 0, 1000)
     },
+    // 1 while the user's card shape is Rounded, 0 under Square
+    // (ThemeLogic.SHAPE_INPUT), as the notification and launcher cards
+    // take it: every corner of the overlay's boxes, their answers and their
+    // Always allow box is multiplied by it, so under Square nothing is a
+    // capsule. The orb and the round Stop beside it are marks and stay round.
+    shape: {
+        round: share(1)
+    },
     // Each line's ink on the text card, one plain ink a plate: weight and
     // size carry the hierarchy, since a dimmer ink would need a stronger
     // tint. The look hands a Label its colour alone, in both modes.
@@ -316,7 +324,7 @@ var TOKENS = {
     answer: {
         height: length(36),
         paddingX: length(16),
-        radius: length(18),
+        radius: length("mul(18, {shape.round})"),
         gap: length(8),
         // No border on either.
         clear: color("alpha(#ffffff, 0)"),
@@ -347,7 +355,7 @@ var TOKENS = {
         box: length(14),
         check: length(12),
         line: length(1),
-        radius: length(4),
+        radius: length("mul(4, {shape.round})"),
         gap: length(6),
         border: color("alpha(#ffffff, 0.55)"),
         fill: color("{palette.accent}"),
@@ -375,7 +383,7 @@ var TOKENS = {
         card: {
             base: color("#000000"),
             border: color("#34343a"),
-            radius: length(26),
+            radius: length("mul(26, {shape.round})"),
             // One padding on every side of every box (VGS-2949).
             paddingX: length(16),
             paddingY: length(16)
@@ -384,7 +392,8 @@ var TOKENS = {
         // beside the orb, top to bottom: one padding on every side, so Stop
         // alone stands on a circle.
         pill: {
-            padding: length(9)
+            padding: length(9),
+            radius: length("mul({plate.full}, {shape.round})")
         }
     },
     // Jarvis's words while its voice is muted: one more word each step
