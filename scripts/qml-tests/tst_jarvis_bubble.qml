@@ -1010,7 +1010,8 @@ Item {
         // Stop beside the orb waits out the card's settle: a phase in which
         // nothing can be stopped, shorter than `lines.settle`, as a turn
         // passes between two steps, neither hides nor shows it on any
-        // frame; a held request's Cancel takes its place at once.
+        // frame; a held request's Cancel takes its place at once, and a
+        // Stop that ends the request draws it on no frame after.
         function test_stop_waits_out_a_brief_phase() {
             compare(UnitTheme.override({ motion: { scale: 1 } }), "ok");
             QsWindow.window = presentedHost;
@@ -1033,6 +1034,14 @@ Item {
             service.sessionState = held("Delete old-notes.txt?\n/home/sam/Documents/old-notes.txt");
             verify(renderedFrame(bubble));
             compare(stop.visible, false, "a held request's Cancel takes Stop's place at once");
+            // The Stop key ends the request with the turn (Session.js `stop`,
+            // interrupt): the turn cancels and the request drops.
+            service.sessionState = conversation({ turn: { kind: "cancelling", gen: 0, op: 4, deadline: 2070 } });
+            const stopped = Date.now() + bubble.look.lines.settle + 100;
+            for (let frame = 0; Date.now() < stopped; frame++) {
+                verify(renderedFrame(bubble));
+                verify(!stop.visible, "frame " + frame + " after a Stop ended the request draws no Stop");
+            }
         }
 
         // Every text box keeps even air: from its top edge to its first

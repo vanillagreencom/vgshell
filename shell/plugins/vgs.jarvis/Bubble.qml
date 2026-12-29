@@ -561,13 +561,26 @@ Item {
     // (Service.qml), at once.
     readonly property bool canStopLive: Session.canStop(state)
     property bool canStopHeld: false
-    onCanStopLiveChanged: if (canStopLive === canStopHeld) stopSettle.stop(); else stopSettle.restart()
+    // Whether nothing else keeps Stop away. Whether work can be stopped
+    // settles only while Stop could draw: while something else hides it,
+    // the held value follows the live one, so it is current when that
+    // lifts, as after a Stop that ended a held request. The handler reads the state itself, never
+    // canStopLive, which may not have taken the same state yet.
+    readonly property bool stopAllowed: capsuleAllowed && !skydiving && hold === null && state.fault.kind === "none"
+    onStopAllowedChanged: {
+        stopSettle.stop();
+        canStopHeld = Session.canStop(state);
+    }
+    onCanStopLiveChanged: {
+        if (!stopAllowed) canStopHeld = canStopLive;
+        if (canStopLive === canStopHeld) stopSettle.stop(); else stopSettle.restart();
+    }
     Timer {
         id: stopSettle
         interval: root.look.lines.settle
         onTriggered: root.canStopHeld = root.canStopLive
     }
-    readonly property bool stopShown: capsuleAllowed && !skydiving && hold === null && canStopHeld && state.fault.kind === "none"
+    readonly property bool stopShown: stopAllowed && canStopHeld
     // The pointer rests on the orb, the bridge, the icon capsule or an icon;
     // More stays `icon.hold` after it leaves them all. Qt delivers a
     // hover only to the topmost item with a HoverHandler under the
