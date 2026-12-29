@@ -70,6 +70,13 @@ AGENT_RUNTIME_ACCOUNT_DIRS = ".claude:.1claude:.2claude:.3claude:.4claude:.5clau
 # Accounts the judge measures and never picks.
 AGENT_RUNTIME_ACCOUNT_EXCLUDE = "sclaude,claude-work,1codex,2codex,copilot,scodex"
 AGENT_RUNTIME_CODEX_CREDIT_FLOOR = "0"
+# The owner's rule: a Codex account runs to 100 percent of its week, because
+# its reset is offered only at the limit (Jarvis notes 1797209086 and
+# 1798583782). A lane's turn end hands off only at the limit. Both keys apply
+# to every account, so the overseer starts no Claude worker on an account
+# above 90 percent of its week while they hold.
+AGENT_RUNTIME_ACCOUNT_MAX_PCT = "100"
+ORCH_HANDOFF_HEADROOM_PCT = "0"
 
 # Execute the audit's accepted creations and cancellations without a question.
 PM_CREATE_AUTONOMY = "auto"
