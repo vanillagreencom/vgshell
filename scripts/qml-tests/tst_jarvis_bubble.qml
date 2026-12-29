@@ -748,6 +748,9 @@ Item {
             compare(UnitTheme.override({ motion: { scale: 1 } }), "ok");
             QsWindow.window = presentedHost;
             service.sessionState = conversation(data.over);
+            // The card a case before left settles first (the look's
+            // lines.settle), so it reads no box but its own.
+            tryVerify(() => bubble.card === bubble.cardLive, 2000, "the card settles");
             verify(renderedFrame(bubble));
             const name = data.name === "" ? bubble.orbName : data.name;
             verify(name !== "", "the orb has a name");
