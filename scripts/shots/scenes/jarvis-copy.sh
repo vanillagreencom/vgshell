@@ -428,6 +428,33 @@ print(json.dumps({"args": [{"gen": a["gen"], "id": a["id"], "digest": a["digest"
     jcopy_voice off
   }
 
+  # The question with 5 seconds left in the one combination no pass holds:
+  # today's theme and rounded corners with glass off. One setting, one
+  # picture, then the configuration as it was.
+  jcopy_timeout_glass_off() {
+    local before
+    before="$(ipc smoke themeValue appearanceState.values.glassEnabled)" || { fail "the glass choice is unreadable"; return 1; }
+    cp -- "$home/.config/vgshell/shell.json" "$saved/config-glass"
+    user_config_write python3 - "$home/.config/vgshell/shell.json" <<'PYGLASSOFF' || { fail "glass off is not written"; return 1; }
+import json, sys
+value = json.load(open(sys.argv[1]))
+value.setdefault("appearance", {})["glassEnabled"] = False
+print(json.dumps(value))
+PYGLASSOFF
+    expect "glass off reloads" ok ipc shell reloadConfig
+    expect_poll "glass is off" false ipc smoke themeValue appearanceState.values.glassEnabled
+    jcopy_say
+    jcopy_hold
+    # As jcopy_gaps waits for gaps-timeout: Session's fixed 60 s.
+    sleep 50
+    expect_poll "the held question has 5 seconds left" 5 jcopy_hold_left
+    take "jarvis-copy-$mode-gaps-timeout-glass-off"
+    jcopy_stop
+    user_config_restore "$saved/config-glass"
+    expect "the glass choice reloads" ok ipc shell reloadConfig
+    expect_poll "the glass choice returns" "$before" ipc smoke themeValue appearanceState.values.glassEnabled
+  }
+
   # The Jarvis page's Settings tab with its Safety group's Skydive row and
   # its Appearance group's Orb place row: one picture from the upper row's
   # group heading (96 px above its label) when the lower row and its line
@@ -542,6 +569,9 @@ PYPATH
     esac
     if ! jcopy_sheet "$suffix"; then fail "the copy sheet$suffix was not captured whole"; fi
     if ! jcopy_gaps "$suffix"; then fail "the real boxes$suffix were not captured whole"; fi
+    if [[ -z $suffix ]] && tree_has shell/plugins/vgs.jarvis/Bubble.qml "property int holdLeft"; then
+      if ! jcopy_timeout_glass_off; then fail "the rounded question with glass off was not captured whole"; fi
+    fi
     if [[ $suffix != -alt-glass ]]; then
       if ! jcopy_settings "$suffix"; then fail "the settings page$suffix was not captured"; fi
     fi
