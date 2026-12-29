@@ -70,6 +70,7 @@ def report(line):
 def hangup():
     say("[DISCONNECTED] Remote hangup"); say("[DONE] Session ended by model"); leave()
 if mode == "finished": report("DONE: Sent the answer to Ann."); hangup()
+if mode == "end-key": report("DONE: Pressed the End key."); hangup()
 if mode == "blocked-crash": report("BLOCKED: Cannot send."); sys.exit(1)
 if mode == "blocked": report("BLOCKED: The mail asks for a password."); hangup()
 if mode == "silent-end": report("I think that is all."); hangup()
@@ -87,6 +88,7 @@ for line in sys.stdin:
     tell(kind="input", line=line.rstrip("\\n"))
     if mode == "confirm" and line == "/deny\\n": report("BLOCKED: No permission to send."); hangup()
 tell(kind="input", line=None)
+if mode == "late-done": report("DONE: Sent the answer to Ann."); hangup()
 while mode == "captures-on": time.sleep(0.02); capture()
 if mode in ("ignores-stop", "helper-hangs"): time.sleep(60)
 leave("[DISCONNECTED] Disconnected")
@@ -529,6 +531,28 @@ async function main() {
                 });
             }
         }],
+        ["end-key", async folder => {
+            show([plain()]);
+            await within(folder, "end-key", { sends: true }, async w => {
+                const value = await w.run({ task: "Press End in this draft.", name: "Press End" });
+                assert.equal(value.outcome, "completed");
+                assert.deepEqual(value.labels, ["desktop", "screen"]);
+                assert.match(value.text, /"Pressed the End key\."$/);
+                assert.doesNotMatch(value.text, /final button|sent|send/i);
+            });
+        }],
+        ["second-card", async folder => {
+            show([plain()]);
+            await within(folder, "finished", { sends: true }, async w => {
+                assert.equal((await w.run()).outcome, "completed");
+                const { routed, answered } = await w.propose();
+                assert.equal(routed.kind, "held");
+                assert.equal(w.runner.state.approval.kind, "held");
+                w.expire();
+                assert.equal((await answered).outcome, "cancelled");
+                assert.equal(told("client").length, 1);
+            });
+        }],
         ["card", async folder => {
             for (const profile of ["cautious", "standard", "trusted"]) {
                 show([plain()]);
@@ -606,6 +630,23 @@ async function main() {
                     assert.deepEqual([rows.at(-1).decision, rows.at(-1).outcome], ["confirm", "unknown"], name + ": the audit's last row");
                 });
             }
+        }],
+        ["late-done", async folder => {
+            show([plain()]);
+            await within(folder, "late-done", { sends: true }, async w => {
+                const { answered } = await w.propose();
+                w.yes();
+                await until(() => told("input").length === 2, "the client read the request");
+                w.runner.dispatch({ type: "stop" });
+                const value = await answered;
+                await clean(w, "late-done");
+                assert.equal(told("input").at(-1).line, null);
+                assert.equal(told("released").length, 1);
+                assert.equal(w.answers[0].screenTask.end, "stopped");
+                assert.equal(value.outcome, "unknown");
+                assert.doesNotMatch(value.results[0].item.content, /finished|Sent the answer/);
+                assert.deepEqual(w.judged, []);
+            });
         }],
         // A client that does not leave is killed alone, so its helper still
         // releases what it holds.
@@ -1034,6 +1075,7 @@ async function main() {
 
     // [name, text, replacement, the case that must notice]
     const CONTROLS = [
+        ["report-after-stop", 'if (task.abort.signal.aborted) return { end: "stopped", text: "" };', "", "late-done"],
         ["restart-after-action", 'end === "blocked" && !seen.mayHaveActed && seen.created', 'end === "blocked" && seen.created', "possible-input"],
         ["missed-input", "seen.mayHaveActed ||= found.mayHaveActed;", "seen.mayHaveActed = found.mayHaveActed;", "possible-input"],
         ["wait-for-audio", "The user's request always comes as typed text.", "Wait for a spoken request.", "context"],

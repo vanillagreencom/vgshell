@@ -605,6 +605,8 @@ function create({ environment, read, captureHidden, directory, client, state, se
         watching.abort();
         await watcher;
         if (seen.created) task.shared = true;
+        // Stop can arrive while the client is draining its last report.
+        if (task.abort.signal.aborted) return { end: "stopped", text: "" };
         if (seen.report !== null) {
             const end = seen.report.state === "blocked" && seen.denied ? "denied" : seen.report.state;
             // A report alone cannot make a failed or interrupted client safe to repeat.
@@ -617,7 +619,6 @@ function create({ environment, read, captureHidden, directory, client, state, se
         switch (result.kind) {
         case "stopped":
             switch (result.reason) {
-            case "cancelled": return { end: "stopped", text: "" };
             case "timeout": return { end: "limit", text: "" };
             case "quiet":
             case "ended": return unreported;
