@@ -37,9 +37,17 @@ skydive_turn() {
   local window_pid trace="$sandbox/skydive-brain.jsonl" audit="$home/.local/state/vgshell/jarvis/audit"
   mkdir -- "$case_dir" || stopped scenario-directory
   spawn_display "$case_dir/window.log" "${shell_env[@]}" QT_QPA_PLATFORM=wayland -- \
-    python3 -I "$skydive_fixture-desk.py" "$name" "$case_dir" "$5" || stopped scenario-window
+    /usr/bin/python3 -I "$skydive_fixture-desk.py" "$name" "$case_dir" "$5" || stopped scenario-window
   window_pid=$spawn_pid
-  selftest_wait 10 ready skydive_ready "$case_dir" || stopped window-not-ready
+  if ! selftest_wait 10 ready skydive_ready "$case_dir"; then
+    local path
+    for path in "$case_dir/window.log" "$case_dir/events"; do
+      [[ -s $path ]] || continue
+      printf '%s\n' "--- ${path##*/}" >&2
+      tail -n 25 -- "$path" >&2 || true
+    done
+    stopped window-not-ready "$name" "$number"
+  fi
   if [[ $kind == tts ]]; then
     selftest_open tts "$text" "$wav" "$input_tail"
   else

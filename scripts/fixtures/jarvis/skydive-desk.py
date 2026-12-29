@@ -15,7 +15,8 @@ from PyQt6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QGridLayout, 
                              QVBoxLayout, QWidget)
 
 
-case, folder = sys.argv[1:]
+case, folder, note_length = sys.argv[1:]
+note_length = int(note_length)
 root = Path(folder)
 events = (root / "events").open("x", encoding="utf-8")
 windows = []
@@ -241,7 +242,7 @@ def finish():
 
 def stop_at_input():
     note = fields["note"].toPlainText()
-    if note and (case == "stop-middle" or case == "stop-end" and len(note) >= int(sys.argv[3])):
+    if note and (case == "stop-middle" or case == "stop-end" and len(note) >= note_length):
         (root / "stop").touch()
 
 
