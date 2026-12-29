@@ -459,16 +459,24 @@ Item {
     // thinking, and each would close and open the card or swap its words. A
     // held request and a fault come and go at once.
     property var cardHeld: View.overlayCard({ state: null })
-    readonly property var card: shapeOf(cardLive) === shapeOf(cardHeld) ? cardLive : cardHeld
-    // A hidden orb's card follows at once too: no words of Jarvis's stay
-    // on it while it hides.
-    readonly property bool cardUrgent: cardLive.kind === "hold" || cardLive.kind === "fault"
-        || cardHeld.kind === "hold" || cardHeld.kind === "fault" || hidden
+    // A hidden orb shows the live card, whatever the handler below has
+    // settled, so its card never outlasts the hide.
+    readonly property var card: hidden || shapeOf(cardLive) === shapeOf(cardHeld) ? cardLive : cardHeld
+    // Whether the card takes its new shape at once: a held request and a
+    // fault come and go at once, and a hidden orb's card follows at once
+    // too, so no words of Jarvis's stay on it while it hides. It reads the
+    // live values when the shape changes, never a binding of its own: the
+    // shape's change handler can run before such a binding takes the new
+    // state, as `hidden` did, which kept a hidden orb's answer card.
+    function cardUrgent() {
+        return cardLive.kind === "hold" || cardLive.kind === "fault" || cardHeld.kind === "hold" || cardHeld.kind === "fault"
+            || state !== null && state.visibility.kind === "hidden";
+    }
     readonly property string cardShape: shapeOf(cardLive)
     onCardShapeChanged: {
         if (cardShape === shapeOf(cardHeld)) {
             statusTimer.stop();
-        } else if (cardUrgent) {
+        } else if (cardUrgent()) {
             statusTimer.stop();
             cardHeld = cardLive;
         } else {
