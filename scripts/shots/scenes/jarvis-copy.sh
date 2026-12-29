@@ -411,15 +411,35 @@ print(json.dumps({"args": [{"gen": a["gen"], "id": a["id"], "digest": a["digest"
     jcopy_voice off
   }
 
-  # The Jarvis page's Settings tab at its Appearance group's Orb place row.
+  # The Jarvis page's Settings tab with its Safety group's Skydive row and
+  # its Appearance group's Orb place row: one picture from the upper row's
+  # group heading (96 px above its label) when the lower row and its line
+  # (160 px under its label) fit the scroll area's height, else one each.
   jcopy_settings() { # SUFFIX
+    local skydive place area plan
     expect "the Settings window opens for the Jarvis page" ok ipc shell summon "$settings_kind" vgs.settings '{}'
     expect_poll "the Settings window maps for the Jarvis page" 1 settings_count
     expect "the window opens the Jarvis page" ok ipc smoke invokeInstance "$settings_kind" vgs.settings openPlugin vgs.jarvis
     expect_poll "the Jarvis page is shown" '"vgs.jarvis"' settings_page
     settings_tab_click Settings || fail "the click on the Settings tab failed"
     expect_poll "the Jarvis page shows Settings" Settings settings_tab_text
-    jarvis_label_shot "jarvis-copy-$mode-settings$1" "Orb place" 96
+    if skydive="$(jarvis_anchor DisplayedText Skydive)" && place="$(jarvis_anchor DisplayedText "Orb place")" &&
+      area="$(settings_scroll)" && [[ $area == \{* ]]; then
+      plan="$(python3 -c 'import json,sys
+skydive, place, height = int(sys.argv[1]), int(sys.argv[2]), json.loads(sys.argv[3])["height"]
+upper = "Skydive" if skydive <= place else "Orb place"
+print(("one " + upper) if abs(place - skydive) + 96 + 160 <= height else "two")' "$skydive" "$place" "$area")" || plan=unreadable
+    else
+      plan="unreadable: Skydive=${skydive:-} Orb place=${place:-} area=${area:-}"
+    fi
+    case $plan in
+      "one Skydive") jarvis_label_shot "jarvis-copy-$mode-settings$1" Skydive 96 ;;
+      "one Orb place") jarvis_label_shot "jarvis-copy-$mode-settings$1" "Orb place" 96 ;;
+      two)
+        jarvis_label_shot "jarvis-copy-$mode-settings-skydive$1" Skydive 96
+        jarvis_label_shot "jarvis-copy-$mode-settings-place$1" "Orb place" 96 ;;
+      *) fail "the Jarvis settings rows are unreadable: $plan" ;;
+    esac
     settings_close
   }
 
