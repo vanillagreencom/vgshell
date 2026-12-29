@@ -120,6 +120,9 @@ Item {
     signal pageActivated(string page, string tab)
     // The microphone line's link, which may name the Sound page.
     signal inputPageActivated(string page, string tab)
+    // A right click on the box, at AT in the box's coordinates: its owner
+    // opens the Jarvis menu there.
+    signal menuRequested(point at)
 
     readonly property real padding: look.plate.card.paddingY
     // A screen task's line: its receiver's mark and the Stop key follow the
@@ -288,6 +291,16 @@ Item {
         surface: "jarvis"
         paced: true
         standard: ({ background: box.look.plate.card.base, border: box.look.plate.card.border, radius: box.look.plate.card.radius })
+    }
+
+    // A right click anywhere on the box. A pointer handler takes only the
+    // points inside its parent's bounds (Qt Quick TapHandler), and the box
+    // stands outside the overlay's own box, so the box holds its own.
+    // pointer-cursor-exempt: a right click on Jarvis's text, which shows no control
+    // keyboard-path: voice mute and Stop have shortcuts; the bar widget's menu holds the same system microphone action
+    TapHandler {
+        acceptedButtons: Qt.RightButton
+        onTapped: eventPoint => box.menuRequested(eventPoint.position)
     }
 
     // Every line stands inside the plate as its width moves: the box

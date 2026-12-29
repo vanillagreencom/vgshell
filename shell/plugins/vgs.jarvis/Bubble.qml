@@ -909,6 +909,7 @@ Item {
                 onAlwaysToggled: checked => { if (root.service !== null) root.service.alwaysApproval(root.displayedHold, checked); }
                 onPageActivated: (page, tab) => { if (root.service !== null && root.service.shell !== null) root.service.shell.surfaces.openPage(page, tab); }
                 onInputPageActivated: (page, tab) => root.openInputPage(page, tab)
+                onMenuRequested: at => { if (root.active) root.openMenu(plateBox, textCard.mapToItem(plateBox, at.x, at.y)); }
             }
 
             // The capsule beside the orb on its right, at the orb's middle
@@ -965,8 +966,10 @@ Item {
                 }
             }
 
-            // A right click on a plate opens the Jarvis menu, as one on the
-            // orb does; the box shares the overlay's coordinates.
+            // A right click on the capsule's plate opens the Jarvis menu, as
+            // one on the orb does; the box shares the overlay's coordinates.
+            // The card, which stands outside this box, takes its own
+            // (OverlayCard menuRequested).
             // pointer-cursor-exempt: a right click on Jarvis's text, which shows no control
             // keyboard-path: voice mute and Stop have shortcuts; the bar widget's menu holds the same system microphone action
             TapHandler {
