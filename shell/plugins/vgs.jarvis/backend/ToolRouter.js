@@ -127,6 +127,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
     // The rows marked once and any uncertain screen task, each as "gen:op:tool".
     const spent = new Set();
     let closed = false;
+    let turnAdmission = null;
 
     function sync(s) {
         // A forward or screen task still reading status has proposed no action.
@@ -330,11 +331,21 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         if (request.kind !== "tool-call" && request.kind !== "approval") throw new Error("jarvis: router=request-kind");
         if (request.proposer !== undefined && (request.proposer !== "matcher" || request.kind !== "tool-call"))
             throw new Error("jarvis: router=proposer");
+        // Wait before taking a target, auditing, or judging permission.
+        // Resuming re-enters the same stale-turn check even after cancellation.
+        let resumed;
+        if (request.proposer !== "matcher" && turnAdmission?.(turn, live => { resumed = routeReady(request, value, live); }))
+            return resumed ?? { kind: "waiting" };
+        return routeReady(request, value);
+    }
+
+    function routeReady(request, value, live = true) {
+        const turn = value.turn;
         if (closed) return refuse(value, { reason: "router-closed" });
         // Arriving calls cannot outrun Session's monotonic deadline judge.
         dispatch({ type: "deadline", gen: turn.gen, op: turn.op });
         const s = state();
-        if (s.gen !== turn.gen || s.turn.kind !== "thinking" || s.turn.gen !== turn.gen || s.turn.op !== turn.op)
+        if (!live || s.gen !== turn.gen || s.turn.kind !== "thinking" || s.turn.gen !== turn.gen || s.turn.op !== turn.op)
             return refuse(value, { reason: "stale-turn" });
         // pending reserves a proposal queued by a synchronous runner callback.
         if (!session.canPropose(s) || pending !== null) return refuse(value, { reason: "busy" });
@@ -692,7 +703,8 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
             }
         }
     };
-    return Object.freeze({ register, offer, route, observe, interrupted, ports });
+    return Object.freeze({ register, offer, route, observe, interrupted, ports,
+        turnAdmission(admit) { turnAdmission = admit; } });
 }
 
 module.exports = { create, SCREEN_RETRY };

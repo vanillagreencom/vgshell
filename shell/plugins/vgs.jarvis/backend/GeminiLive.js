@@ -268,7 +268,8 @@ function create({ provider, clock, conversation, captionLimit, log }) {
         if (forced) {
             const interrupted = (session.capture?.inputRecord.bytes ?? 0) !== 0
                 || session.pending.length !== 0 || session.commits.length !== 0 || session.inputText !== "";
-            const discarded = new Set([...session.commits, ...session.pending.map(entry => entry.capture)]
+            const lost = [...session.commits, ...session.pending];
+            const discarded = new Set(lost.map(entry => entry.capture)
                 .filter(capture => capture?.committed && !capture.reported && !capture.discarded));
             session.commits = [];
             session.pending = [];
@@ -279,7 +280,9 @@ function create({ provider, clock, conversation, captionLimit, log }) {
             session.hold = false;
             clear(session, "hold");
             if (interrupted) {
-                session.capture?.discardInput();
+                if ((session.capture?.inputRecord.bytes ?? 0) !== 0) session.capture.discardInput();
+                for (const { segment } of lost)
+                    if (segment !== undefined) session.events.segmentDiscarded(segment);
                 for (const capture of discarded) {
                     capture.discarded = true;
                     session.events.inputDiscarded(capture.op);
@@ -353,7 +356,7 @@ function create({ provider, clock, conversation, captionLimit, log }) {
                         // Automatic transcription can finish before the local
                         // hangover ends, so bind its result before sending PCM.
                         if (session.commits.length >= 128) fail("input-results-overflow");
-                        session.commits.push(queued.capture);
+                        session.commits.push(queued);
                     } else {
                         send(session, { realtimeInput: { audioStreamEnd: true } });
                         session.carry = Buffer.alloc(0);
@@ -531,6 +534,7 @@ function create({ provider, clock, conversation, captionLimit, log }) {
         if (turn === null || turn.delegated) return;
         turn.delegated = true;
         if (turn.text.trim() === "" || !session.events.canDelegate()) return;
+        session.events.replacing?.();
         // Words still waiting answer the request this one replaces. A
         // playing reply left with none to wait for ends after its gap, which
         // the voice's own turn's end starts.
@@ -550,17 +554,22 @@ function create({ provider, clock, conversation, captionLimit, log }) {
     function content(session, event) {
         const active = session.speech.active;
         const currentInput = session.commits[0];
-        const discarded = currentInput === undefined || currentInput.discarded;
+        const discarded = currentInput === undefined || currentInput.capture.discarded;
+        const segment = currentInput?.segment;
         if (!discarded && event.heard !== "") {
             if (session.inputText.length + event.heard.length > TURN_CHARS) fail("turn-size");
             session.inputText += event.heard;
-            hearing(session, event.heard);
+            if (segment === undefined) hearing(session, event.heard);
+            else session.hold = true;
         }
         if (event.finished) {
-            const capture = session.commits.shift();
+            const capture = session.commits.shift()?.capture;
             inputResult(session, capture, session.inputText);
+            if (!discarded && segment !== undefined && !currentInput.recognized)
+                session.events.recognized(segment, "turn-" + ++turns,
+                    session.events.canDelegate() ? clean(session.inputText) : "");
             session.inputText = "";
-            if (!discarded) delegate(session);
+            if (!discarded && segment === undefined) delegate(session);
             if (session.state.kind === "ended") return;
         }
         if (event.model) {
@@ -584,7 +593,11 @@ function create({ provider, clock, conversation, captionLimit, log }) {
         if (event.interrupted && active !== null) active.discarded = true;
         if (!event.complete) return;
         if (active === null) {
-            delegate(session);
+            if (!discarded && segment !== undefined && !event.finished && session.inputText !== "" && !currentInput.recognized) {
+                currentInput.recognized = true;
+                session.events.recognized(segment, "turn-" + ++turns,
+                    session.events.canDelegate() ? clean(session.inputText) : "");
+            } else if (segment === undefined) delegate(session);
             if (session.state.kind === "ended") return;
             if (session.turn !== null) conclude(session, "user");
             session.turn = null;
@@ -745,12 +758,14 @@ function create({ provider, clock, conversation, captionLimit, log }) {
         flush(e) {
             const session = live;
             if (session === null || session.op !== e.target) return;
-            for (const capture of session.commits) capture.discarded = true;
-            if (session.capture !== null) session.capture.inputRecord.discarded = true;
-            session.pending = [];
-            session.pendingBytes = 0;
-            session.inputText = "";
-            session.turn = null;
+            if (!e.preserveInput) {
+                for (const { capture } of session.commits) capture.discarded = true;
+                if (session.capture !== null) session.capture.inputRecord.discarded = true;
+                session.pending = [];
+                session.pendingBytes = 0;
+                session.inputText = "";
+                session.turn = null;
+            }
             session.delegation = null;
             conclude(session, "assistant");
             session.speech.queue = [];
@@ -825,7 +840,7 @@ function create({ provider, clock, conversation, captionLimit, log }) {
                 if (discarding) { done(); return; }
                 if (capture.bytes === 0 && pcm.length !== 0) {
                     capture.pending++;
-                    session.pending.push({ start: true, capture });
+                    session.pending.push({ start: true, capture, segment: sink.inputSegment });
                 }
                 capture.bytes += pcm.length;
                 input(session, pcm);
@@ -887,6 +902,7 @@ function create({ provider, clock, conversation, captionLimit, log }) {
         const session = live;
         if (session === null || session.op !== source || session.taken === null) return;
         session.said.push(...session.taken.marks);
+        if (session.events.recognized !== undefined) conclude(session, "assistant");
         if (session.cut?.reply === session.taken) reportCut(session);
         session.taken = null;
         boundary(session);
@@ -912,17 +928,22 @@ function create({ provider, clock, conversation, captionLimit, log }) {
         const { said, taken, op } = session;
         return Object.freeze({
             pending: replyPending(session),
-            text(report) {
-                const bytes = report !== null && report.source === op ? report.heardFrames * 2 : 0;
-                return [...said, ...(taken === null ? [] : taken.marks.filter(mark => mark.end <= bytes))]
+            text(report, { caption = false, played = false } = {}) {
+                const bytes = played ? Infinity : report !== null && report.source === op ? report.heardFrames * 2 : 0;
+                return [...(caption ? [] : said), ...(taken === null ? [] : taken.marks.filter(mark => mark.end <= bytes))]
                     .filter(mark => mark.request === id)
-                    .filter(mark => !mark.line)
+                    .filter(mark => caption || !mark.line)
                     .reduce((all, mark) => all + (all === "" || all.endsWith(" ") ? "" : " ") + mark.text, "").trimEnd();
             }
         });
     }
 
-    return Object.freeze({ port: Object.freeze(port), captureSink, playbackSource, played, commentary, beginRelay, heard: heardOf });
+    return Object.freeze({ port: Object.freeze(port), captureSink, playbackSource, played, commentary, beginRelay, heard: heardOf,
+        select(id) {
+            if (live === null) return;
+            live.delegation = id;
+            live.said = [];
+        } });
 }
 
 module.exports = { create, VOICES };

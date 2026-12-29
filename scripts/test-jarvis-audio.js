@@ -445,7 +445,7 @@ async function openingSpeech(Implementation = Audio) {
 }
 
 // Sound with no pause the level rule can find: 180 ms above the room's
-// level, then 20 ms at it, again and again. After six seconds of one input,
+// level, then 20 ms at it, again and again. After fifteen seconds of one input,
 // an open conversation reports it once, with its capture facts for the
 // audit, and the next pause ends the report. A held Talk reports nothing.
 async function unbrokenInput(Implementation = Audio) {
@@ -455,12 +455,17 @@ async function unbrokenInput(Implementation = Audio) {
     try {
         await open.open();
         open.send(600, 1);
-        sound(open, 299);
-        assert.deepEqual([open.writes.length, reports(open).length, open.captures.length], [299, 0, 0], "under six seconds reports nothing");
+        let frames = 0;
+        for (const count of [400, 600, 749]) {
+            sound(open, count - frames);
+            frames = count;
+            assert.deepEqual([open.writes.length, reports(open).length, open.captures.length], [count, 0, 0],
+                "no warning after " + count * 20 + " ms of continuous speech");
+        }
         open.send(12000, 1);
         assert.deepEqual(reports(open), [{ type: "input-unbroken", gen: 3, op: 7, device: "fixture.mic" }],
-            "six seconds of one input report it to the conversation");
-        assert.deepEqual(open.captures, [{ gen: 3, op: 7, frames: 301 * 480, peak: 12000, forwarded: 300 * 480, unbroken: true }],
+            "fifteen seconds of one input report it to the conversation");
+        assert.deepEqual(open.captures, [{ gen: 3, op: 7, frames: 751 * 480, peak: 12000, forwarded: 750 * 480, unbroken: true }],
             "the audit takes the capture's facts so far");
         sound(open, 200);
         assert.deepEqual([reports(open).length, open.captures.length, open.ends.length], [1, 1, 0], "one input reports once");
@@ -468,7 +473,7 @@ async function unbrokenInput(Implementation = Audio) {
         assert.equal(open.ends.length, 1, "a pause ends the input");
         assert.deepEqual(open.readings.map(value => value.type), ["input-unbroken", "input-sound"], "the pause ends the report");
         assert.deepEqual(open.readings.at(-1), { type: "input-sound", gen: 3, op: 7, device: "fixture.mic" });
-        sound(open, 300);
+        sound(open, 750);
         assert.deepEqual([reports(open).length, open.captures.length], [2, 2], "the next input with no pause reports again");
         await open.close();
         assert.equal(open.captures.at(-1).unbroken, undefined, "the close records the capture as any other");
@@ -480,11 +485,13 @@ async function unbrokenInput(Implementation = Audio) {
             await loud.open();
             loud.send(16384, 150);
             loud.send(-32768, 1);
-            loud.send(16384, 180);
+            loud.send(16384, 598);
+            assert.equal(reports(loud).length, 0, "noise below fifteen seconds gives no warning");
+            loud.send(16384, 32);
             assert.equal(loud.sent(), 0, "an overloaded room stays local");
             assert.equal(reports(loud).length, mode === "conversation" ? 1 : 0, "an unreachable speech threshold is reported once in tap mode");
             if (mode === "conversation") {
-                assert.deepEqual(loud.captures, [{ gen: 3, op: 7, frames: 300 * 480, peak: 32768, forwarded: 0, unbroken: true }]);
+                assert.deepEqual(loud.captures, [{ gen: 3, op: 7, frames: 750 * 480, peak: 32768, forwarded: 0, unbroken: true }]);
                 loud.send(600, 1);
                 assert.equal(loud.readings.at(-1).type, "input-sound", "the recovered floor clears its diagnostic");
             }
@@ -494,8 +501,8 @@ async function unbrokenInput(Implementation = Audio) {
     try {
         await held.open();
         held.send(600, 1);
-        sound(held, 400);
-        assert.deepEqual([held.writes.length, held.readings, held.captures], [400, [], []],
+        sound(held, 800);
+        assert.deepEqual([held.writes.length, held.readings, held.captures], [800, [], []],
             "a held Talk ends its turn at the release, so its input reports nothing");
     } finally { held.finish(); await held.audio.close("test-end"); }
 }

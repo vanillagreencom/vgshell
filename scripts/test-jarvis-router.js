@@ -140,6 +140,24 @@ world(async () => {
             allow: value => { allowed = value; }, saved, keep: value => { confirmations = value; },
             builds: () => builds };
     }
+    for (const replaced of [false, true]) {
+        const w = make();
+        let release;
+        w.router.turnAdmission((_turn, start) => { release = start; return true; });
+        assert.deepEqual(w.call("windows.list"), { kind: "waiting" });
+        assert.equal(w.starts.length, 0);
+        assert.deepEqual(w.rows(), [], "admission takes no permission decision and writes no action row");
+        if (replaced) {
+            w.dispatch({ type: "stop" });
+            w.newTurn();
+        }
+        release();
+        assert.equal(w.starts.length, replaced ? 0 : 1);
+        if (replaced) {
+            assert.equal(w.refusal().reason, "stale-turn");
+            assert.deepEqual(w.rows().map(row => row.refusal), ["stale-turn"]);
+        }
+    }
     // A package that accepts no standing record, as Satellite.js reads it.
     const ON_ROUTE = Object.freeze({ home: "/fixture/home", main: "main:/fixture/home", mode: "on", standing: null });
     const OFF_ROUTE = Object.freeze({ ...ON_ROUTE, mode: "off" });
@@ -905,12 +923,17 @@ esac
             fs.unlinkSync(folder);
         }],
         ["spoken-input", implementation => {
+            const scroll = Tools.match("scroll down", true);
+            assert.deepEqual(scroll, { id: "input.scroll", args: { direction: "down", steps: 1 } });
+            assert.equal(Tools.match("scroll down to the part about prices", true), null);
             for (const [proposer, spoken, expect] of [
                 [undefined, true, "held"], ["matcher", false, "held"], ["matcher", true, "proposed"]
             ]) {
                 const w = make(implementation, Session, { profile: "cautious" });
-                const action = { kind: "tool-call", id: "scroll", tool: "input.scroll", proposer,
-                    arguments: { direction: "down", steps: 1 }, spoken: true };
+                if (proposer === "matcher" && spoken)
+                    w.router.turnAdmission(() => assert.fail("the whole-phrase matcher does not wait"));
+                const action = { kind: "tool-call", id: "scroll", tool: scroll.id, proposer,
+                    arguments: scroll.args, spoken: true };
                 assert.equal(w.router.route(action, w.runner.state.turn, { spoken }).kind, expect);
                 assert.equal(w.starts.length, expect === "held" ? 0 : 1);
             }

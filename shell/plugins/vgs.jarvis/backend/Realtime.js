@@ -361,14 +361,17 @@ function create({ provider, clock, conversation, captionLimit, log, answerAtStar
         if (forced) {
             const interrupted = (session.capture?.inputRecord.bytes ?? 0) !== 0
                 || session.pending.length !== 0 || session.commits.length !== 0 || session.inputs.size !== 0;
-            const discarded = new Set([...session.commits, ...session.inputs.values(), ...session.pending]
-                .map(entry => entry.capture).filter(capture => capture?.committed && !capture.reported && !capture.discarded));
+            const lost = [...session.commits, ...session.inputs.values(), ...session.pending];
+            const discarded = new Set(lost.map(entry => entry.capture)
+                .filter(capture => capture?.committed && !capture.reported && !capture.discarded));
             session.commits = [];
             session.inputs.clear();
             session.pending = [];
             session.pendingBytes = 0;
             if (interrupted) {
-                session.capture?.discardInput();
+                if ((session.capture?.inputRecord.bytes ?? 0) !== 0) session.capture.discardInput();
+                for (const { segment } of lost)
+                    if (segment !== undefined) session.events.segmentDiscarded(segment);
                 for (const capture of discarded) {
                     capture.discarded = true;
                     session.events.inputDiscarded(capture.op);
@@ -637,9 +640,10 @@ function create({ provider, clock, conversation, captionLimit, log, answerAtStar
                 const early = session.early.get(event.item);
                 session.early.delete(event.item);
                 if (capture === undefined) break;
-                session.inputs.set(event.item, { capture, answer: input.answer, partial: "" });
+                session.inputs.set(event.item, { capture, answer: input.answer, segment: input.segment, partial: "" });
                 // The held text opens the turn's caption, as its later text extends it.
                 if (early === undefined || capture.discarded) break;
+                if (input.segment !== undefined) break;
                 concludeAssistant(session);
                 userCaption(session, event.item, early);
                 break;
@@ -647,6 +651,7 @@ function create({ provider, clock, conversation, captionLimit, log, answerAtStar
             case "hearing":
                 if (!session.inputs.has(event.item)) { hold(session, event.item, event.text); break; }
                 if (session.inputs.get(event.item).capture.discarded) break;
+                if (session.inputs.get(event.item).segment !== undefined) break;
 
                 concludeAssistant(session);
                 userCaption(session, event.item, event.text);
@@ -657,6 +662,14 @@ function create({ provider, clock, conversation, captionLimit, log, answerAtStar
                 session.early.delete(event.item);
                 session.inputs.delete(event.item);
                 if (capture === undefined || capture.discarded) break;
+                if (item.segment !== undefined) {
+                    const text = clean(event.text);
+                    inputResult(session, capture, text);
+                    const accepted = session.state.kind !== "ended" && item.answer !== RETIRED_ANSWER
+                        && !answerHeld(item.answer, text) && session.events.canDelegate();
+                    session.events.recognized(item.segment, event.item, accepted ? text : "");
+                    break;
+                }
                 concludeAssistant(session);
                 const transcript = clean(event.text);
                 if (transcript.trim() !== "") {
@@ -667,6 +680,7 @@ function create({ provider, clock, conversation, captionLimit, log, answerAtStar
                 // this item's provisional caption while its owner is live.
                 inputResult(session, capture, event.text);
                 if (session.state.kind === "ended" || event.text.trim() === "" || item.answer === RETIRED_ANSWER || answerHeld(item.answer, event.text)) break;
+                session.events.replacing?.();
                 // Words still waiting answer the request this one replaces.
                 session.speech.queue = [];
                 session.speech.chars = 0;
@@ -816,15 +830,17 @@ function create({ provider, clock, conversation, captionLimit, log, answerAtStar
         flush(e) {
             const session = live;
             if (session === null || session.op !== e.target) return;
-            for (const { capture } of session.commits) capture.discarded = true;
-            for (const { capture } of session.inputs.values()) capture.discarded = true;
-            if (session.capture !== null) session.capture.inputRecord.discarded = true;
-            session.pending = [];
-            session.pendingBytes = 0;
-            session.early.clear();
-            if (session.state.kind === "running") {
-                try { send(session, { type: "input_audio_buffer.clear" }); }
-                catch (error) { failed(session, reasonOf(error)); return; }
+            if (!e.preserveInput) {
+                for (const { capture } of session.commits) capture.discarded = true;
+                for (const { capture } of session.inputs.values()) capture.discarded = true;
+                if (session.capture !== null) session.capture.inputRecord.discarded = true;
+                session.pending = [];
+                session.pendingBytes = 0;
+                session.early.clear();
+                if (session.state.kind === "running") {
+                    try { send(session, { type: "input_audio_buffer.clear" }); }
+                    catch (error) { failed(session, reasonOf(error)); return; }
+                }
             }
             session.delegation = null;
             concludeAssistant(session);
@@ -950,7 +966,7 @@ function create({ provider, clock, conversation, captionLimit, log, answerAtStar
             }
             capture.committed = true;
             capture.pending++;
-            session.pending.push({ capture, answer });
+            session.pending.push({ capture, answer, segment: sink.inputSegment });
             pump(session);
             return true;
         };
@@ -988,6 +1004,7 @@ function create({ provider, clock, conversation, captionLimit, log, answerAtStar
         const session = live;
         if (session === null || session.op !== source || session.taken === null) return;
         session.said.push(...session.taken.marks);
+        if (session.events.recognized !== undefined) concludeAssistant(session);
         if (session.cut?.reply === session.taken) reportCut(session);
         session.taken = null;
         boundary(session);
@@ -1013,17 +1030,22 @@ function create({ provider, clock, conversation, captionLimit, log, answerAtStar
         const { said, taken, op } = session;
         return Object.freeze({
             pending: replyPending(session),
-            text(report) {
-                const bytes = report !== null && report.source === op ? report.heardFrames * 2 : 0;
-                return [...said, ...(taken === null ? [] : taken.marks.filter(mark => mark.end <= bytes))]
+            text(report, { caption = false, played = false } = {}) {
+                const bytes = played ? Infinity : report !== null && report.source === op ? report.heardFrames * 2 : 0;
+                return [...(caption ? [] : said), ...(taken === null ? [] : taken.marks.filter(mark => mark.end <= bytes))]
                     .filter(mark => mark.request === id)
-                    .filter(mark => !mark.line)
+                    .filter(mark => caption || !mark.line)
                     .reduce((all, mark) => all + (all === "" || all.endsWith(" ") ? "" : " ") + mark.text, "").trimEnd();
             }
         });
     }
 
-    return Object.freeze({ port: Object.freeze(port), captureSink, playbackSource, played, commentary, beginRelay, heard });
+    return Object.freeze({ port: Object.freeze(port), captureSink, playbackSource, played, commentary, beginRelay, heard,
+        select(id) {
+            if (live === null) return;
+            live.delegation = id;
+            live.said = [];
+        } });
 }
 
 module.exports = { create, VOICES };
