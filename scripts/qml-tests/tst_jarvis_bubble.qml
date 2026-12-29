@@ -596,6 +596,35 @@ Item {
             settle("back to the answer");
         }
 
+        // From the Skydive line to a muted answer at the top place, the open
+        // box never drops below one line's height while it waits for the
+        // answer's first word, at every frame of the reveal.
+        function test_an_answer_box_keeps_a_line_before_its_first_word() {
+            compare(UnitTheme.override({ motion: { scale: 1 } }), "ok");
+            QsWindow.window = presentedHost;
+            service.orbPlace = "top";
+            service.effectiveKeys = { stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y" };
+            const running = { turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 }, voiceMute: { kind: "on" },
+                action: { kind: "running", gen: 0, op: 7, tool: "browser", brain: 4, limit: { kind: "expired" }, cancellation: { kind: "available" } } };
+            service.screenTask = { name: "Fill in the expense form", phase: "working", sharedWith: "OpenAI" };
+            service.sessionState = conversation(running);
+            tryVerify(() => bubble.card.kind === "screen", 2000, "the Skydive line shows");
+            verify(renderedFrame(bubble));
+            const box = findChild(bubble, "overlayCard");
+            const words = findChild(bubble, "answerWords");
+            const floor = 2 * box.padding + words.lineBox;
+            service.screenTask = null;
+            service.values = { transcript: { role: "assistant", gen: 0, text: "You have three things today. The design review is at ten." } };
+            service.sessionState = conversation({ turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 }, voiceMute: { kind: "on" } });
+            let frames = 0;
+            do {
+                verify(renderedFrame(bubble));
+                if (box.visible && box.open) verify(box.height >= floor - 0.5, "frame " + frames + ": the open box keeps a line: " + box.height + " of " + floor);
+                frames++;
+            } while (!(bubble.card.body.kind === "answer" && words.count > 0 && words.settled) && frames < 300);
+            verify(frames < 300, "the answer is revealed");
+        }
+
         // The open and the close each move the overlay once, one way, the
         // close keeping it drawn while it moves, presenting nothing and
         // taking no pointer, and then hiding it. Both draw the orb whole on

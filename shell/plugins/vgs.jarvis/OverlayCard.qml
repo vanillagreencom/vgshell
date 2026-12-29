@@ -136,7 +136,10 @@ Item {
         case "question": return approvalText.measuredHeight;
         case "action": return faultAction.height;
         case "input": return silenceLine.height;
-        default: return Math.max(heardLine.opacity > 0 && heardLine.text !== "" ? heardLine.height : 0, wordsExtent(words));
+        // An open answer box keeps one line's height while it waits for
+        // its first word, so it never drops below a line and grows back.
+        default: return Math.max(heardLine.opacity > 0 && heardLine.text !== "" ? heardLine.height : 0, wordsExtent(words),
+            open && content.body.kind === "answer" ? words.lineBox : 0);
         }
     }
     readonly property real between: statusHeight > 0 && bodyHeight > 0 ? look.layout.gap : 0
