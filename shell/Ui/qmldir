@@ -115,6 +115,7 @@ internal ListCursorRow layout/ListCursorRow.qml
 internal AvatarFace feedback/AvatarFace.qml
 internal LevelLabel feedback/LevelLabel.qml
 singleton OverlayState 1.0 overlay/OverlayState.qml
+singleton PopupGrab 1.0 overlay/PopupGrab.qml
 singleton ImagePool 1.0 foundation/ImagePool.qml
 singleton DescenderInk 1.0 foundation/DescenderInk.qml
 ModalDialog 1.0 overlay/ModalDialog.qml

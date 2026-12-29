@@ -80,7 +80,8 @@ Item {
         anchor.gravity: Edges.Bottom | Edges.Right
         anchor.adjustment: PopupAdjustment.Flip | PopupAdjustment.Slide
         anchor.margins.bottom: -Theme.popover.gap
-        grabFocus: true
+        readonly property bool sharesGrab: PopupGrab.shares(root.anchorItem)
+        grabFocus: !sharesGrab
         visible: false
         color: "transparent"
         implicitWidth: Math.max(1, root.width > 0 ? root.width : pane.implicitWidth)

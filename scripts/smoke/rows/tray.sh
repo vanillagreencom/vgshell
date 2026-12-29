@@ -3,13 +3,13 @@
 # private session bus with vgs.tray enabled and placed, so both icons sit
 # in the drawer. A right click opens Smoke Tray A's menu, which holds the
 # drawer open, and Escape closes it; a second menu closes on a click on
-# the arrow; a third is open while a second copy of the apps registers and
-# rebuilds the drawer, as a second Slack does. After each, a click on the
-# arrow holds the drawer, which stays open once the pointer leaves, and a
-# second click releases it, which shuts it. Every click is a real one on
-# the drawn item through the pointer helper. The row stops the apps,
-# restores the user file and puts the pointer back. No latency budget:
-# reads poll state.
+# the arrow, which also holds the drawer; a third is open while a second
+# copy of the apps registers and rebuilds the drawer, as a second Slack
+# does. After each, a click on the arrow holds the drawer, which stays
+# open once the pointer leaves, and a second click releases it, which
+# shuts it. Every click is a real one on the drawn item through the
+# pointer helper. The row stops the apps, restores the user file and
+# puts the pointer back. No latency budget: reads poll state.
 # loads: scripts/smoke/fixtures/tray/* -- a fixture the row starts
 set -euo pipefail
 tray_file="$home/.config/vgshell/shell.json"
@@ -79,6 +79,9 @@ tray_menu_opens "the arrow"
 tray_click_arrow || fail "the click on the arrow over the open menu failed"
 expect_poll "a click on the arrow closes the menu" absent tray_popup MenuItem Open
 expect_poll "the menu closed by the arrow releases the drawer" false tray_read drawerMenuOpen
+expect_poll "that click also holds the drawer" true tray_read held
+tray_click_arrow || fail "the click releasing the arrow after the menu failed"
+expect_poll "a second click on the arrow releases the drawer after the menu" false tray_read held
 rest_pointer || fail "moving the pointer off the tray after the menu failed"
 expect_poll "the drawer shuts once the menu and the pointer leave" 0 tray_read revealProgress
 tray_arrow_cycle "after the arrow closed the menu"

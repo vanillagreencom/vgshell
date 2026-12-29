@@ -185,6 +185,15 @@ FocusScope {
     // the panel's own focus loss, so a window event that comes first closes
     // nothing yet. rawEvent: Quickshell 0.3.1 HyprlandEvent,
     // https://quickshell.org/docs/v0.3.1/types/Quickshell.Hyprland/HyprlandEvent
+    //
+    // A window event before this panel's layer is up took nothing from the
+    // panel: a bar panel's focus grab that ends as the inbox opens hands the
+    // keyboard to the window first. The layer takes the keyboard as it maps
+    // and Hyprland posts openlayer after that (v0.57.2 LayerSurface.cpp
+    // onMap, SeatManager.cpp setGrab), so the event socket's own order tells
+    // the two apart. activeFocus cannot: it comes over the Wayland
+    // connection, in no fixed order with the socket.
+    property bool layerUp: false
     property bool windowTook: false
     property var previousEvent: null
 
@@ -203,11 +212,14 @@ FocusScope {
         function onRawEvent(event) {
             if (event.name === "activewindow" || event.name === "submap") return;
             if (event.name !== "activewindowv2") {
+                // The namespaces SummonLayer gives a panel.
+                if (event.name === "openlayer" && (event.data === "vgs:panel" || event.data === "vgs:panel-glass")) root.layerUp = true;
                 root.previousEvent = { name: event.name, data: event.data };
                 return;
             }
             const before = root.previousEvent;
             root.previousEvent = null;
+            if (!root.layerUp) return;
             if (before !== null && before.name === "windowtitlev2" && before.data.split(",")[0] === event.data) return;
             if (before !== null && before.name === "closelayer" && !before.data.startsWith("vgs:")) return;
             root.windowTook = true;

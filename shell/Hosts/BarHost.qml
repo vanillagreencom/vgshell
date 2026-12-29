@@ -96,9 +96,11 @@ Item {
             }
             Component.onCompleted: {
                 observationHost = host.hostKey;
+                PopupGrab.addBar(barWindow);
                 widgetSetChanged();
             }
             Component.onDestruction: {
+                PopupGrab.removeBar(barWindow);
                 invalidateFrame();
                 Layers.setBarCovers(observationHost, []);
             }
@@ -252,21 +254,72 @@ Item {
                 return null;
             }
 
+            // A panel with no anchor, such as the notifications inbox, is a
+            // layer beside the bar and in no popup grab, so a click on the
+            // bar closes it here, but for its own icon's, which toggles it.
+            // It goes at the release: a layer that unmaps with the keyboard
+            // makes Hyprland release a held button (v0.57.2 LayerSurface.cpp
+            // onUnmap, InputManager.cpp refocusLastWindow).
+            function closeLayers(plugin) {
+                for (const kind of ["panel", "menu"]) {
+                    // A bar can show before the hosts have registered.
+                    if (!PluginLogic.hasOwn(Plugins.hosts, kind)) continue;
+                    const summoned = Plugins.hosts[kind];
+                    for (const id of summoned.openIds.slice()) {
+                        const request = summoned.requests[id];
+                        if (id !== plugin && PluginLogic.summonSurface(kind, request.anchored, request.presentation) === "layer") summoned.hide(id);
+                    }
+                }
+            }
+
+            // Whether the pointer is past the bar's edge while the bar still
+            // gets its motion, as in a grab. A HoverHandler cannot tell this
+            // from a pointer that left the surface: it takes no point outside
+            // its window (Qt 6.12.1 QQuickPointerHandler::parentContains). A
+            // MouseArea does, and a leave clears it. It lies under the bar's
+            // items, since hover reaches no sibling below a hovered one
+            // (QQuickDeliveryAgentPrivate::deliverHoverEventRecursive).
+            readonly property bool pointerPast: around.containsMouse
+                && !contentItem.contains(around.mapToItem(contentItem, around.mouseX, around.mouseY))
+            onPointerPastChanged: if (pointerPast) PopupGrab.barPassed()
+            MouseArea {
+                id: around
+                // Farther than any output layout spans.
+                readonly property int reach: 65536
+                anchors.fill: parent
+                anchors.margins: -reach
+                z: -1
+                hoverEnabled: true
+                acceptedButtons: Qt.NoButton
+            }
+
             // Qt 6.12.1 QQuickDeliveryAgentPrivate::eventTargetsAppend visits
             // the high-z sibling first. QQuickPointHandler::handleEventPoint
             // takes a passive grab and leaves the press for the controls.
             Item {
                 anchors.fill: parent
                 z: Number.MAX_VALUE
+                // One handler for the log and the popup grab: Qt gives a
+                // press to one PointHandler of an item (wantsEventPoint).
+                // Any button or touch closes an open panel. A button's click
+                // runs before this handler's release, since Qt delivers a
+                // release to the exclusive grabber first
+                // (deliverUpdatedPoints).
                 PointHandler {
-                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                    acceptedButtons: Qt.LeftButton
+                    property string plugin: "none"
+                    acceptedButtons: Qt.AllButtons
                     onActiveChanged: {
-                        if (!active) return;
-                        // The owner can compare presses that reach the bar
+                        if (!active) {
+                            PopupGrab.barReleased(barWindow);
+                            barWindow.closeLayers(plugin);
+                            return;
+                        }
+                        plugin = barWindow.pluginAt(slot.instance, point.scenePosition) || "none";
+                        // The owner can compare left presses that reach the bar
                         // with summon host toggles. A drag, a workspace switch
                         // or a tray action can leave a press without a toggle.
-                        console.info("bar: press plugin=" + (barWindow.pluginAt(slot.instance, point.scenePosition) || "none"));
+                        if (point.pressedButtons & Qt.LeftButton) console.info("bar: press plugin=" + plugin);
+                        PopupGrab.barPressed(barWindow, point.scenePosition, plugin);
                     }
                 }
             }

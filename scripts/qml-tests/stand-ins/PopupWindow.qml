@@ -67,6 +67,21 @@ Window {
             windowConnected();
         }
     }
+    // Quickshell's backingWindowVisible reads QWindow::isVisible, which is
+    // true from visibleChanged on, and sends its own signal only once the
+    // window has a surface (proxywindow.hpp backingWindowVisible,
+    // proxywindow.cpp setVisibleDirect, 0.3.1). Qt tells visibilityChanged
+    // after every reader of visibleChanged ran (qtbase v6.12.1
+    // QWindowPrivate::setVisible), so the surface comes there. The property
+    // reads true before the first show, where nothing reads it.
+    property bool surface: false
+    property bool backingWindowVisible: true
+    onVisibilityChanged: {
+        if (visible === surface) return;
+        surface = visible;
+        if (visible && backingWindowVisible) backingWindowVisibleChanged();
+        else backingWindowVisible = visible;
+    }
     property QtObject mask: null
     property int implicitWidth: 0
     property int implicitHeight: 0

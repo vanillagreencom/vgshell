@@ -2149,6 +2149,33 @@ PopupWindow {
         self.assertIn("tracker.skipCommit = true;", popup_text)
         self.assertIn("if (!skipCommit && window !== null) window.update();", tracker.read_text(encoding="utf-8"))
 
+    def test_holds_the_opening_motion_and_keeps_the_rest_of_the_popup_start(self):
+        # A popup of a bar that never enrolls joins no grab, so the copy
+        # would open without the keyboard (PopupGrab.qml).
+        name = "summon-popup-fade-held"
+        target = self.sandbox / f"tree-{name}/shell/Hosts/SummonPopup.qml"
+        target.parent.mkdir(parents=True)
+        source = """PopupWindow {
+    id: popup
+    property real motionProgress: 0
+    Component.onCompleted: {
+        PopupGrab.enroll(popup);
+        Qt.callLater(() => MOTION);
+        later();
+    }
+}
+"""
+        target.write_text(source.replace("MOTION", "setMotion(1, false)"), encoding="utf-8")
+        reply = self.invoke(name=name)
+
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        start = source.index("    Component.onCompleted")
+        before, after = source[start:].split("MOTION")
+        text = target.read_text(encoding="utf-8")
+        self.assertIn(before, text)
+        self.assertTrue(text.endswith(after), text)
+        self.assertIn("flyoutMotion.stop(); motionProgress = (start + 1) / 2;", text)
+
     def test_adds_the_overlay_signal_only_to_the_named_scope(self):
         name = "overlays-select-no-catch"
         tree = self.sandbox / f"tree-{name}/shell/Ui"

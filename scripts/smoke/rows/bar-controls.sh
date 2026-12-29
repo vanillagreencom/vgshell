@@ -1026,8 +1026,8 @@ clients={c["pid"]:c for c in json.load(sys.stdin) if c["mapped"] and c["visible"
 print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if (c:=clients.get(int(pid))) is not None))' "$bc_under" "$other_pid"
   }
   bc_owner_cursor() { hypr -j cursorpos | py_reply 'import json,sys; p=json.load(sys.stdin); print(p["x"],p["y"])'; }
-  bc_owner_point() {
-    ipc smoke instanceGeometry "bar:$bc_first" "$1" | py_reply 'import json,sys; x,y,w,h=json.load(sys.stdin); print(int(x+w/2),int(y+h/2))'
+  bc_owner_point() { # ID [BAR]
+    ipc smoke instanceGeometry "${2:-bar:$bc_first}" "$1" | py_reply 'import json,sys; x,y,w,h=json.load(sys.stdin); print(int(x+w/2),int(y+h/2))'
   }
   # The window host can log a stacking read before its decision. Require
   # one decision of the right kind and its effect for each stationary press.
@@ -1061,9 +1061,9 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
     expect_poll "the two tiled clients lie under the bars" "1452,660:2984x1640 12,40:1416x2508" bc_owner_clients
     address="$(other_address)" || return 1
     [[ $address == 0x* && $start == "$failures" ]] || return 1
-    # Ten clicks per icon. Jarvis toggles twice at the same point. A popup
-    # grab can dismiss the panel before another press reaches its button,
-    # so count only opens and dismiss each on the other output.
+    # Ten clicks per icon. Jarvis toggles twice at the same point. Each
+    # panel closes on the other output, so every trial opens from nothing;
+    # bc_owner_panels clicks from one panel to the next.
     for id in vgs.jarvis vgs.clock vgs.notifications; do
       host=panel
       if [[ $id == vgs.jarvis ]]; then host=window; fi
@@ -1145,6 +1145,320 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
     expect "neither interrupted press toggles Jarvis" 10 log_lines 'summon host: toggle vgs\.jarvis (summon|hide|raise|refused|ignored) '
     [[ $start == "$failures" ]]
   }
+  # The rest of VGS-2941: what a press does while a panel, a menu or a list
+  # of the bar is open. Hyprland admits no layer to an xdg_popup's grab, so
+  # before the bars shared one grab with their popups (PopupGrab.qml) that
+  # press closed the popup and reached no icon: 0 of 11 on the owner's
+  # layout. No reading waits a fixed time: a click that must not arrive is
+  # counted after a later one that must.
+  bc_owner_other_keys() { log_lines '^key ' "$other_log"; }
+  bc_owner_under_clicks() { log_lines '^button 272 pressed$' "$sandbox/bar-owner-under.log"; }
+  bc_owner_focus() { # PID LABEL
+    local address
+    address="$(toplevel_address "$1")" || return 1
+    expect "$2: a window takes the focus" ok hypr dispatch "hl.dsp.focus({ window = \"address:$address\" })"
+  }
+  # No grab is left when a window can take the keyboard: Hyprland gives it
+  # to no surface outside a grab (v0.57.2 FocusState.cpp rawSurfaceFocus).
+  bc_owner_free() { # LABEL
+    local keys start="$failures"
+    expect_poll "$1: no popup holds a grab" True bc_owner_grabs
+    bc_owner_focus "$other_pid" "$1" || return 1
+    expect_poll "$1: the other client has the keyboard" enter awk '/^keyboard / {last=$2} END {print last}' "$other_log"
+    read_count keys "$1: the other client's keys" bc_owner_other_keys || return 1
+    type_keys -k a || return 1
+    expect_poll "$1: a key reaches the other client" "$((keys + 2))" bc_owner_other_keys
+    [[ $start == "$failures" ]]
+  }
+  # Nothing open, the pointer off the bars and the other client focused.
+  bc_owner_rest() {
+    local id
+    for id in vgs.tailscale vgs.sound vgs.displays vgs.clock vgs.notifications vgs.jarvis; do bc_close "$id" || return 1; done
+    hover 720 1200 || return 1
+    expect_poll "no panel is open before the next case" none bc_others ""
+    bc_owner_free "before the next case"
+  }
+  # One click on ID's icon opens it, closes whatever was open and gives it
+  # the focus. That last reading is Qt's own: a popup's item reads focused
+  # while the bar under it holds the keyboard. So each panel here also
+  # answers a key below, by bc_owner_types or bc_owner_escapes.
+  bc_owner_to() { # ID LABEL [BAR [HOST]]
+    local id="$1" label="$2: one click on $1" host="${4:-panel}" presses x y start="$failures"
+    read_count presses "$label: the presses before it" log_lines "bar: press plugin=${id/./\\.}$" || return 1
+    read -r x y < <(bc_owner_point "$id" "${3:-bar:$bc_first}") || return 1
+    click "$x" "$y" || return 1
+    expect_poll "$label reaches the bar" "$((presses + 1))" log_lines "bar: press plugin=${id/./\\.}$"
+    [[ $start == "$failures" ]] || return 1
+    expect_poll "$label opens it" drawn ipc smoke windowDrawn "$host" "$id"
+    expect_poll "$label closes every other surface" none bc_others "$id"
+    expect_poll "$label gives it the focus" true ipc smoke windowFocused "$host" "$id"
+    [[ $start == "$failures" ]]
+  }
+  bc_owner_moved() { # ID FOCUSED
+    local now
+    now="$(ipc smoke focused panel "$1")" || return 1
+    if [[ $now == \[* && $now != "$2" ]]; then echo moved; else printf '%s\n' "$now"; fi
+  }
+  bc_owner_types() { # ID LABEL
+    local was
+    was="$(ipc smoke focused panel "$1")" && type_keys -k Tab || return 1
+    expect_poll "$2: Tab moves the focus in $1" moved bc_owner_moved "$1" "$was"
+  }
+  bc_owner_escapes() { # ID LABEL
+    type_keys -k Escape || return 1
+    expect_poll "$2: Escape reaches $1 and closes it" closed bc_state "$1"
+  }
+  bc_owner_menu() { ipc smoke readInstance "bar:$bc_first" "$1" frameMenuOpen; }
+  bc_owner_tray() { ipc smoke popupItemGeometry "bar:$bc_first" vgs.tray "" "" MenuItem Open | py_reply 'import sys; print("absent" if sys.stdin.read().strip() == "absent" else "drawn")'; }
+  bc_owner_tray_menu() { # LABEL: Smoke Tray A's menu, its icon's place left in bc_tray_at
+    local key="bar:$bc_first" x y start="$failures"
+    read -r x y < <(centre_of_labelled "$key" vgs.tray BarItem "Tray icons") && hover "$x" "$y" || return 1
+    expect_poll "$1: the tray drawer opens under the pointer" 1 ipc smoke readInstance "$key" vgs.tray revealProgress
+    bc_tray_at="$(centre_of_labelled "$key" vgs.tray TrayButton "Smoke Tray A")" && read -r x y <<<"$bc_tray_at" && right_click "$x" "$y" || return 1
+    expect_poll "$1: the tray icon's menu opens" drawn bc_owner_tray
+    [[ $start == "$failures" ]]
+  }
+  centre_of_labelled() { # HOST ID TYPE LABEL
+    ipc smoke labelledGeometry "$@" | py_reply 'import json,sys; x,y,w,h=json.load(sys.stdin); print(int(x+w/2), int(y+h/2))'
+  }
+  bc_owner_pairs() {
+    local n a b label
+    # Displays draws no icon until a display is assigned to its output, as
+    # in rows/displays.sh.
+    bc_assignments="$home/.local/state/vgshell/plugins/vgs.displays/assignments.json"
+    [[ ! -e $bc_assignments ]] || { fail "a display is already assigned"; return 1; }
+    n="$(ipc smoke readInstance service vgs.displays outputs | py_reply 'import json,sys; print([o["identifier"] for o in json.load(sys.stdin) if o["name"] == sys.argv[1]][0])' "$bc_first")" || return 1
+    bc_assigned=true
+    expect "the XDR is put on the first output" ok ipc vgs.displays invoke assign "{\"device\":\"usb:class/hidraw/hidraw0/device#VGSSMOKEXDR01\",\"output\":\"$n\"}"
+    for label in "vgs.tailscale vgs.sound" "vgs.sound vgs.displays"; do
+      read -r a b <<<"$label"
+      expect_poll "$a shows in the first bar" shown bc_shown "$a" "bar:$bc_first"
+      expect_poll "$b shows in the first bar" shown bc_shown "$b" "bar:$bc_first"
+      bc_owner_rest && bc_owner_to "$a" "$a from nothing" || return 1
+      for n in {1..5}; do
+        bc_owner_to "$b" "$a to $b, click $((2 * n - 1)) of 10" || return 1
+        bc_owner_to "$a" "$b to $a, click $((2 * n)) of 10" || return 1
+        bc_owner_types "$a" "after click $((2 * n)) of 10" || return 1
+      done
+      bc_owner_to "$b" "$a to $b for a key" && bc_owner_escapes "$b" "after $a" && bc_owner_to "$a" "$a after $b's Escape" || return 1
+    done
+    expect "an icon shows no tooltip over its open panel" '""' ipc smoke readDescendant "bar:$bc_first" vgs.sound Tooltip text
+  }
+  bc_owner_menus() {
+    local x y
+    # A menu that takes no key still opens and closes by clicks, so each of
+    # the two menus first answers Escape: from nothing and over a panel.
+    bc_owner_rest && read -r x y < <(bc_owner_point vgs.clock) || return 1
+    right_click "$x" "$y" || return 1
+    expect_poll "a right click opens Clock's menu from nothing" true bc_owner_menu vgs.clock
+    type_keys -k Escape || return 1
+    expect_poll "Escape reaches Clock's menu and closes it" false bc_owner_menu vgs.clock
+    bc_owner_to vgs.tailscale "for Clock's menu" && right_click "$x" "$y" || return 1
+    expect_poll "a right click opens Clock's menu over a panel" true bc_owner_menu vgs.clock
+    expect_poll "Clock's menu closed the panel" none bc_others ""
+    type_keys -k Escape || return 1
+    expect_poll "Escape reaches the menu that replaced a panel" false bc_owner_menu vgs.clock
+    bc_owner_rest && right_click "$x" "$y" || return 1
+    expect_poll "a right click opens Clock's menu" true bc_owner_menu vgs.clock
+    bc_owner_to vgs.tailscale "from Clock's menu" || return 1
+    expect_poll "Clock's menu is closed" false bc_owner_menu vgs.clock
+    bc_owner_escapes vgs.tailscale "from Clock's menu" || return 1
+    bc_owner_rest && right_click "$x" "$y" || return 1
+    expect_poll "a right click opens Clock's menu again" true bc_owner_menu vgs.clock
+    right_click "$x" "$y" || return 1
+    expect_poll "a second right click on Clock closes its menu" false bc_owner_menu vgs.clock
+    bc_owner_free "after Clock's menu" || return 1
+    bc_owner_tray_menu "tray by key" && type_keys -k Escape || return 1
+    expect_poll "Escape reaches the tray menu and closes it" absent bc_owner_tray
+    bc_owner_rest && bc_owner_tray_menu "tray to panel" && bc_owner_to vgs.tailscale "from a tray menu" || return 1
+    expect_poll "the tray menu is closed" absent bc_owner_tray
+    bc_owner_rest && bc_owner_tray_menu "tray twice" && read -r x y <<<"$bc_tray_at" && right_click "$x" "$y" || return 1
+    expect_poll "a second right click on the tray icon closes its menu" absent bc_owner_tray
+    bc_owner_free "after the tray menu"
+  }
+  bc_owner_list() {
+    bc_owner_rest && bc_owner_to vgs.sound "Sound for its list" || return 1
+    type_keys -k space || return 1
+    expect_poll "Space opens Sound's output list" true ipc smoke readDescendant panel vgs.sound Select listOpen
+    expect "Sound stays open under its list" open bc_state vgs.sound
+    type_keys -k Escape || return 1
+    expect_poll "Escape closes the list" false ipc smoke readDescendant panel vgs.sound Select listOpen
+    expect_poll "Sound has the keyboard again" true ipc smoke windowFocused panel vgs.sound
+    expect "Sound stays open after its list" open bc_state vgs.sound
+    bc_owner_types vgs.sound "after its list" || return 1
+    type_keys -M shift -k Tab -m shift -k space || return 1
+    expect_poll "Space opens the list again" true ipc smoke readDescendant panel vgs.sound Select listOpen
+    bc_owner_to vgs.tailscale "over Sound's open list"
+  }
+  bc_owner_closes() {
+    local x y count pid
+    bc_owner_rest && bc_owner_to vgs.tailscale "for its own icon" || return 1
+    read -r x y <<<"$pointer_at"
+    click "$x" "$y" || return 1
+    expect_poll "a second click on Tailscale closes it" closed bc_state vgs.tailscale
+    bc_owner_free "after its own icon" && bc_owner_to vgs.tailscale "for the empty bar" || return 1
+    read_count count "presses on the empty bar" log_lines 'bar: press plugin=none$' || return 1
+    click 2200 634 || return 1
+    expect_poll "the empty bar takes the press" "$((count + 1))" log_lines 'bar: press plugin=none$'
+    expect_poll "a click on the empty bar closes Tailscale and opens nothing" none bc_others ""
+    # The compositor hands the closing click to a window it activates with
+    # that click, and to no window that is active already. A click after it
+    # arrives either way.
+    for pid in "$bc_under" "$other_pid"; do
+      local kind=active arrives=1
+      if [[ $pid == "$other_pid" ]]; then kind=inactive arrives=2; fi
+      bc_owner_rest && bc_owner_focus "$pid" "a click on an $kind window" && bc_owner_to vgs.tailscale "for an $kind window" || return 1
+      read_count count "clicks in the $kind window" bc_owner_under_clicks || return 1
+      click 1800 1900 || return 1
+      expect_poll "a click on an $kind window closes Tailscale" closed bc_state vgs.tailscale
+      expect_poll "a click on an $kind window leaves no grab" True bc_owner_grabs
+      click 1810 1900 || return 1
+      expect_poll "of two clicks on an $kind window, the closing one $([[ $arrives == 2 ]] && echo arrives too || echo does not arrive)" "$((count + arrives))" bc_owner_under_clicks
+    done
+  }
+  # The pointer goes from Tailscale's icon along the bar and off it, over
+  # the first output's window and beside the panel. Hyprland can give the
+  # keyboard to the bar there, so the panel takes it back (PopupGrab.qml
+  # barPassed). A key sent before that would miss the panel: the shell's
+  # line for the grab says when to type.
+  bc_owner_past() { # LABEL
+    local lists line='popup grab: popups=1 bars=2 top=vgs\.tailscale$'
+    bc_owner_to vgs.tailscale "$1" && hover 2200 634 || return 1
+    read_count lists "$1: the grab's lines before the pointer leaves the bar" log_lines "$line" || return 1
+    hover 1800 1900 || return 1
+    expect_poll "$1: the panel is listed alone again" "$((lists + 1))" log_lines "$line"
+    bc_owner_escapes vgs.tailscale "$1"
+  }
+  # The bar gets the keyboard over any window under follow_mouse 1 and
+  # mouse_refocus, Hyprland's defaults. The window has the focus already, so
+  # one motion is enough. Under this layout's follow_mouse 2 it takes a
+  # tiled window below the pointer while a floating one has the focus, or
+  # the reverse (v0.57.2 InputManager.cpp mouseMoveUnified).
+  bc_owner_leaves() {
+    local address status=0 start="$failures"
+    bc_owner_rest || return 1
+    expect "Hyprland's default pointer focus applies" ok hypr eval 'hl.config({ input = { follow_mouse = 1, mouse_refocus = true } })'
+    expect "the keyboard follows the pointer" 1 bc_owner_option input:follow_mouse int
+    { bc_owner_focus "$bc_under" "for a pointer that leaves the bar" && bc_owner_past "off the bar under follow_mouse 1"; } || status=1
+    expect "the owner's pointer focus returns" ok hypr eval 'hl.config({ input = { follow_mouse = 2, mouse_refocus = false } })'
+    expect "the pointer follows independently of keyboard focus again" 2 bc_owner_option input:follow_mouse int
+    bc_owner_rest || status=1
+    address="$(other_address)" || return 1
+    expect "the other window floats" ok hypr dispatch "hl.dsp.window.float({ action = \"enable\", window = \"address:$address\" })"
+    expect_poll "one tiled client is left" "1452,660:2984x1640" bc_owner_clients
+    { bc_owner_focus "$other_pid" "for a pointer that leaves the bar" && bc_owner_past "off the bar from a floating window"; } || status=1
+    expect "the other window tiles" ok hypr dispatch "hl.dsp.window.float({ action = \"disable\", window = \"address:$address\" })"
+    expect_poll "the two clients are tiled again" "1452,660:2984x1640 12,40:1416x2508" bc_owner_clients
+    [[ $status == 0 && $start == "$failures" ]]
+  }
+  # A panel in a layer, a window and the other output's bar.
+  bc_owner_surfaces() {
+    bc_owner_rest && bc_owner_to vgs.clock "Clock for the inbox by key" && bc_owner_to vgs.notifications "from Clock by key" &&
+      bc_owner_escapes vgs.notifications "from Clock" &&
+      bc_owner_to vgs.clock "Clock for the inbox" && bc_owner_to vgs.notifications "from Clock" &&
+      bc_owner_to vgs.clock "from the inbox" && bc_owner_escapes vgs.clock "from the inbox" &&
+      bc_owner_to vgs.tailscale "Tailscale for the other bar by key" &&
+      bc_owner_to vgs.clock "from the first bar to the other by key" "bar:$bc_second" && bc_owner_escapes vgs.clock "on the other bar" &&
+      bc_owner_to vgs.tailscale "Tailscale for the other bar" &&
+      bc_owner_to vgs.clock "from the first bar to the other" "bar:$bc_second" &&
+      bc_owner_to vgs.tailscale "from the other bar to the first" || return 1
+    expect "Jarvis returns to the bar" ok ipc shell setPluginPlaced vgs.jarvis true
+    expect_poll "Jarvis shows in the first bar" shown bc_shown vgs.jarvis "bar:$bc_first"
+    bc_owner_to vgs.jarvis "from Tailscale to a window" "bar:$bc_first" window
+  }
+  # A drag's own grab ends the one the bars share with an open panel, and
+  # under this layout's follow_mouse 2 Hyprland then releases the held
+  # button (v0.57.2 SeatManager.cpp setGrab, InputManager.cpp
+  # refocusLastWindow). So the first drag only closes the panel, and the
+  # next one drags (D159). That release drops Clock where the pointer is by
+  # then, so the first drag stays on the bar with the button held until its
+  # end is read, and it goes left, where the first widget of the centre
+  # section keeps its place.
+  bc_owner_drag() {
+    local x y presses ends pid input key="bar:$bc_first" start="$failures"
+    bc_owner_rest && bc_owner_to vgs.tailscale "for a drag of Clock" && read -r x y < <(bc_owner_point vgs.clock) || return 1
+    offbar_saved="$sandbox/bar-owner-saved.json"
+    cp -- "$home/.config/vgshell/shell.json" "$offbar_saved" || return 1
+    read_count presses "Clock presses before the drags" log_lines 'bar: press plugin=vgs\.clock$' || return 1
+    read_count ends "the bars' ended grabs before the drags" log_lines 'popup grab: cleared ' || return 1
+    coproc bc_held { pointer_dispatch "$x" "$y" drag "$((x - 24))" "$y" hold; }
+    pid="${bc_held_PID:-}" input="${bc_held[1]:-}"
+    [[ -n $pid && -n $input ]] || return 1
+    expect_poll "the drag over an open panel presses Clock" "$((presses + 1))" log_lines 'bar: press plugin=vgs\.clock$'
+    expect_poll "the drag over an open panel starts and ends the bars' grab" "$((ends + 1))" log_lines 'popup grab: cleared '
+    expect_poll "the drag over an open panel closes Tailscale" closed bc_state vgs.tailscale
+    expect_poll "the drag over an open panel is over with the button held" false ipc smoke readInstance "$key" vgs.clock frameDragging
+    exec {input}>&-
+    wait "$pid" || return 1
+    pointer_at="$((x - 24)) $y"
+    expect "the drag over an open panel opens no surface" none bc_others ""
+    expect "the drag over an open panel asks nothing" false ipc smoke readInstance "$key" vgs.clock frameDialogOpen
+    expect "the drag over an open panel leaves the bar's order" unchanged offbar_unchanged
+    bc_owner_free "after the drag over an open panel" || return 1
+    pointer_dispatch "$x" "$y" drag "$((x + 24))" "$y" "$x" 1500 || return 1
+    pointer_at="$x 1500"
+    expect_poll "the next drag presses Clock" "$((presses + 2))" log_lines 'bar: press plugin=vgs\.clock$'
+    expect_poll "the next drag off the bar asks to remove Clock" true ipc smoke readInstance "$key" vgs.clock frameDialogOpen
+    type_keys -k Escape || return 1
+    expect_poll "Escape closes the question" false ipc smoke readInstance "$key" vgs.clock frameDialogOpen
+    bc_owner_free "after the next drag" || return 1
+    [[ $start == "$failures" ]]
+  }
+  # The grab waits for a held button's release before it ends. Another
+  # client's lock ends it first and takes that release, so the grab must not
+  # wait for it, nor a later panel's grab. The press holds the empty bar,
+  # which closes the panel and has no click for Hyprland's release to finish;
+  # an icon can open its panel again (D159). The grab also ends by itself,
+  # with no `cleared` line, once the bars were alone in it for the platform's
+  # press-and-hold interval: 800 ms (qtbase v6.12.1 QPlatformTheme::
+  # defaultThemeHint). So the lock client waits on a pipe before the press,
+  # and its cue follows the line that says the bars are alone.
+  bc_owner_lock() {
+    local presses alone ends pid input cue locker log="$sandbox/bar-owner-lock.log" gate="$sandbox/bar-owner-lock.cue"
+    build_helper lock-client lock-client "$repo/scripts/smoke/lock/lock-client.c" "$repo/scripts/smoke/lock/ext-session-lock-v1.xml"
+    bc_owner_rest && bc_owner_to vgs.tailscale "for the lock" || return 1
+    # Open for both ends, so neither side waits for the other to open it.
+    mkfifo -- "$gate" && exec {cue}<>"$gate" || return 1
+    spawn_display "$log" "${shell_env[@]}" -- "$BASH" -c 'echo waiting; read -r _ <"$1" && exec "$2"' _ "$gate" "$sandbox/lock-client" || return 1
+    locker="$spawn_pid"
+    expect_poll "another client waits to lock the session" 1 log_lines '^waiting$' "$log"
+    read_count presses "presses on the empty bar before the lock" log_lines 'bar: press plugin=none$' || return 1
+    read_count alone "the grabs of the bars alone before the lock" log_lines 'popup grab: popups=0 ' || return 1
+    read_count ends "the ended grabs of the bars alone before the lock" log_lines 'popup grab: cleared popups=0$' || return 1
+    coproc bc_held { pointer_dispatch 2200 634 drag 2200 634 hold; }
+    pid="${bc_held_PID:-}" input="${bc_held[1]:-}"
+    [[ -n $pid && -n $input ]] || return 1
+    expect_poll "the held press closes Tailscale and leaves the bars in the grab" "$((alone + 1))" log_lines 'popup grab: popups=0 '
+    printf '\n' >&"$cue" || return 1
+    expect_poll "the lock ends the grab under the held press" "$((ends + 1))" log_lines 'popup grab: cleared popups=0$'
+    exec {cue}>&-
+    expect "the held press is on the empty bar" "$((presses + 1))" log_lines 'bar: press plugin=none$'
+    expect_poll "another client locks the session" 1 log_lines '^locked$' "$log"
+    exec {input}>&-
+    wait "$pid" || return 1
+    pointer_at="2200 634"
+    kill -TERM "$locker" || return 1
+    expect_poll "that client unlocks the session" 1 log_lines '^unlocked$' "$log"
+    wait "$locker" || return 1
+    expect_poll "neither the lock nor the release opened anything" none bc_others ""
+    bc_owner_free "after the lock" && bc_owner_to vgs.clock "after the lock" || return 1
+    type_keys -k Escape || return 1
+    expect_poll "Escape closes the panel opened after the lock" closed bc_state vgs.clock
+    bc_owner_free "after the panel that followed the lock"
+  }
+  bc_owner_panels() {
+    local status=0
+    bc_owner_pairs || status=1
+    bc_owner_menus || status=1
+    bc_owner_list || status=1
+    bc_owner_closes || status=1
+    bc_owner_leaves || status=1
+    bc_owner_surfaces || status=1
+    bc_owner_drag || status=1
+    bc_owner_lock || status=1
+    bc_owner_rest || status=1
+    return "$status"
+  }
   bc_owner_setup() {
     local turned="hl.monitor({ output = \"$bc_second\", mode = \"5120x2880@60\", position = \"0x0\", scale = 2, transform = 1 })"
     local first_rule start="$failures"
@@ -1196,6 +1510,7 @@ PY
     if [[ -n $bc_under ]]; then close_toplevel "$bc_under" "the first client exits" || status=1; fi
     if [[ -n $other_pid ]]; then close_other "the turned client exits" || status=1; fi
     if [[ -n $shell_pid ]]; then stop_shell || status=1; fi
+    if [[ $bc_assigned == true ]]; then rm -f -- "${bc_assignments:?}" || status=1; fi
     hypr_lua_restore bar-owner || status=1
     if [[ $bc_output_owned == true ]]; then create_output_remove "$bc_second" || status=1; fi
     resume_run_base "the owner's layout ends"
@@ -1233,12 +1548,13 @@ PY
     bc_first="$(first_name)" || return 1
     bc_second=VGS-BAR-TURNED
     bc_layout='6016x3384@1440,620:0:2:28 5120x2880@0,0:1:2:28'
-    bc_under="" bc_output_owned=false
+    bc_under="" bc_output_owned=false bc_assigned=false
     hypr_lua_save bar-owner || return 1
     suspend_run_base "the owner's outputs"
     smoke_row_abandon=(bc_owner_restore)
     if ! bc_owner_setup || ! bc_owner_trials; then fail "the owner's ten clicks per icon did not complete"
-    elif ! bc_owner_press_checks; then fail "the owner's extra press checks did not complete"; fi
+    elif ! bc_owner_press_checks; then fail "the owner's extra press checks did not complete"
+    elif ! bc_owner_panels; then fail "the owner's clicks from panel to panel did not complete"; fi
     bc_owner_restore || fail "the owner's two-output fixture did not restore"
   else
     fail "the client-focused drag phase could not prepare its copy"
@@ -1684,8 +2000,13 @@ except (ValueError,KeyError,TypeError,StopIteration): print("unreadable")' "$@"
   fi
   wheel "$zone_wx" "$zone_wy" 20 || fail "the wheel over the right zone failed"
   geometry expect_poll "the zone returns to its end" "$zone_rest" zone_shown right
+  # The popups of the bars are one chain, so a second menu closes the first
+  # at once, and only the log keeps both (PopupGrab.qml).
+  zone_menu_joins() { log_lines 'popup grab: popups=1 .* top=list$'; }
+  read_count zone_joins "the menus opened before the right click on the clock" zone_menu_joins || zone_joins=0
   if zone_clock_click "a right click on the clock over clipped widgets"; then
     expect_poll "a right click on the clock over clipped widgets opens the clock's menu alone" '[true, false]' zone_menus
+    expect "that right click opens one menu" "$((zone_joins + 1))" zone_menu_joins
     type_keys -k Escape || fail "Escape to the clock's menu failed"
     expect_poll "Escape closes the clock's menu" '[false, false]' zone_menus
   fi
@@ -1764,8 +2085,9 @@ except (ValueError,KeyError,TypeError,StopIteration): print("unreadable")' "$@"
   if zone_mutation_control clip; then
     zone_under_clock clip
     geometry expect_poll "control: a zone that does not clip draws over the centre" True zone_pick "bool(d['right']['over'])"
+    read_count zone_joins "control clip: the menus opened before the right click" zone_menu_joins || zone_joins=0
     if zone_clock_click "control: a right click on the clock over unclipped widgets"; then
-      geometry expect "control: without the clip the hidden widget under the clock opens its menu too" True zone_ever_true 1 ipc smoke readInstance "$(bar_key)" "$zone_under" frameMenuOpen
+      geometry expect_poll "control: without the clip the hidden widget under the clock opens its menu too" "$((zone_joins + 2))" zone_menu_joins
     fi
   fi
   if zone_mutation_control empty; then
