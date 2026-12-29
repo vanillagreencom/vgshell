@@ -416,8 +416,10 @@ Item {
         }
 
         // The longest request on the smallest display: neither the orb nor
-        // the answers move, a long payload scrolls, and a question taller
-        // than the layer is never acceptable, since it cannot draw whole.
+        // the answers' row move (the box takes its text's width, so an
+        // answer's x follows the box's width), a long payload scrolls, and a
+        // question taller than the layer is never acceptable, since it
+        // cannot draw whole.
         function test_a_long_request_moves_neither_the_orb_nor_its_answers() {
             QsWindow.window = presentedHost;
             root.width = 1280;
@@ -436,14 +438,15 @@ Item {
                     text: "Write notes.txt?\n/home/sam/notes.txt\n" + body.join("\n") }) });
             verify(renderedFrame(bubble));
             compare([centreOf(orb).x, centreOf(orb).y], [orbAt.x, orbAt.y], "a long payload leaves the orb");
-            compare([centreOf(cancel).x, centreOf(cancel).y], [cancelAt.x, cancelAt.y], "a long payload leaves the answers");
+            compare(centreOf(cancel).y, cancelAt.y, "a long payload leaves the answers' row");
+            verify(cancel.mapToItem(bubble, 0, 0).x >= 0, "the answers stay on the layer");
             verify(bubble.approvalWhole, "the payload scrolls inside the layer and the request stays whole");
             const question = body.join(" and ");
             service.sessionState = held(question, { approval: Object.assign({}, held("").approval, { id: "a3", digest: "d3", purpose: "release",
                 tool: "release", text: question }) });
             verify(renderedFrame(bubble));
             compare([centreOf(orb).x, centreOf(orb).y], [orbAt.x, orbAt.y], "a question past the layer leaves the orb");
-            compare([centreOf(cancel).x, centreOf(cancel).y], [cancelAt.x, cancelAt.y], "a question past the layer leaves the answers");
+            compare(centreOf(cancel).y, cancelAt.y, "a question past the layer leaves the answers' row");
             compare(bubble.approvalWhole, false, "a question the layer cannot draw whole is not acceptable");
         }
 
