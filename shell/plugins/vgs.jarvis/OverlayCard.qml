@@ -165,7 +165,21 @@ Item {
     property real contentHeld: 0
     readonly property real contentWidth: Math.min(content.kind === "screen" ? lineMaxWidth : maxWidth, Math.max(contentHeld, contentNatural))
     onContentNaturalChanged: if (open && contentNatural > contentHeld) contentHeld = contentNatural
-    onOpenChanged: contentHeld = open ? contentNatural : 0
+    onOpenChanged: {
+        contentHeld = open ? contentNatural : 0;
+        if (!open) stood = false;
+    }
+    // Whether the box has text to draw: an answer opens with its first
+    // word, not before. `drawn` is what its owner shows: an open box with
+    // text, or a box that already stood with text and now waits for an
+    // answer's first word, which keeps its place and its line (bodyHeight)
+    // rather than close and open again.
+    readonly property bool waitsForWord: content.body.kind === "answer" && content.status === "" && words.count === 0
+    readonly property bool hasText: open && !waitsForWord
+    property bool stood: false
+    onHasTextChanged: if (hasText) stood = true
+    Component.onCompleted: if (hasText) stood = true
+    readonly property bool drawn: open && (hasText || stood)
 
     // What its owner reads: the drawn request and its column, the lines that
     // take the pointer, the answers, and whether the answer's words caught up.

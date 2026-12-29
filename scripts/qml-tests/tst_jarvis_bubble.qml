@@ -870,6 +870,45 @@ Item {
             tryVerify(() => bubble.card.body.kind === "answer" && bubble.card.body.text === "Deleted it.", 2000, "Jarvis's next words show");
         }
 
+        // An answer box opens with its first word, never empty: from an orb
+        // alone no frame draws a box that holds no text, and in every change
+        // an answer's box that did not already stand with text waits for
+        // its first word; one that stood, as his words' or a question's,
+        // keeps its place (no dip) until that word.
+        function test_no_box_draws_without_text_data() {
+            return [
+                { tag: "from the orb alone", before: {}, values: {} },
+                { tag: "from his words", before: { turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 } },
+                    values: { transcript: { role: "user", gen: 0, text: "what is on today" } } },
+                { tag: "after a held request", hold: true, values: {} }
+            ];
+        }
+        function test_no_box_draws_without_text(data) {
+            compare(UnitTheme.override({ motion: { scale: 1 } }), "ok");
+            QsWindow.window = presentedHost;
+            const muted = { voiceMute: { kind: "on" } };
+            service.values = data.values;
+            service.sessionState = data.hold ? held("Delete old-notes.txt?\n/home/sam/Documents/old-notes.txt", muted)
+                : conversation(Object.assign({}, muted, data.before));
+            tryVerify(() => bubble.card === bubble.cardLive, 2000, "the state before settles");
+            verify(renderedFrame(bubble));
+            const card = findChild(bubble, "overlayCard");
+            const words = findChild(bubble, "answerWords");
+            service.values = { transcript: { role: "assistant", gen: 0, text: "You have three things today." } };
+            service.sessionState = conversation(Object.assign({}, muted, { turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 } }));
+            let frames = 0;
+            do {
+                verify(renderedFrame(bubble));
+                const text = displayedTextItems(card).filter(item => item.visible && item.opacity > 0 && displayedText(item) !== "");
+                if (card.visible && !data.hold && data.tag === "from the orb alone")
+                    verify(text.length > 0 || words.count > 0, "frame " + frames + ": a drawn box holds text");
+                if (card.visible && bubble.card.body.kind === "answer" && !card.stood)
+                    verify(words.count > 0, "frame " + frames + ": an answer box opens with its first word");
+                frames++;
+            } while (!(bubble.card.body.kind === "answer" && words.count > 0 && words.settled) && frames < 300);
+            verify(frames < 300, "the answer is revealed");
+        }
+
         // The open and the close each move the overlay once, one way, the
         // close keeping it drawn while it moves, presenting nothing and
         // taking no pointer, and then hiding it. Both draw the orb whole on

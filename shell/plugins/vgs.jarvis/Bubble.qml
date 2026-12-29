@@ -970,7 +970,7 @@ Item {
                 // longer show, as when the orb hides.
                 answerText: root.card.body.kind === "answer" ? root.answerShown : ""
                 stopKey: root.spelledKeys.stop || ""
-                visible: root.cardShown
+                visible: root.cardShown && textCard.drawn
                 x: Math.round(overlay.centre - width / 2)
                 y: root.atTop ? overlay.cardEdge : overlay.cardEdge - height
                 onCancelled: if (root.service !== null) root.service.cancelApproval(root.displayedHold)
