@@ -22,6 +22,7 @@ dispatch_client() { # ADDRESS FIELD
 c = next((c for c in json.load(sys.stdin) if c["address"] == sys.argv[1]), None)
 print("absent" if c is None else json.dumps(c[sys.argv[2]]))' "$1" "$2"
 }
+dispatch_capture_hidden() { hypr getprop "address:$1" no_screen_share; }
 dispatch_monitor() {
   hypr -j monitors | py_reply 'import json,sys
 print(next((m["name"] for m in json.load(sys.stdin) if m["focused"]), "absent"))'
@@ -297,6 +298,14 @@ if open_toplevel "$sandbox/dispatch-target.log" smoke.dispatch target; then
     expect_poll "float unset tiles the target" false dispatch_client "$dispatch_target" floating
     expect "float toggle is accepted" ok probe dispatch "floatWindow $dispatch_target toggle"
     expect_poll "float toggle floats the target again" true dispatch_client "$dispatch_target" floating
+
+    expect "the target starts visible to captures" false dispatch_capture_hidden "$dispatch_target"
+    dispatch_noop_control "hideFromCapture $dispatch_target set" true dispatch_capture_hidden "$dispatch_target"
+    expect "hiding from captures is accepted" ok probe dispatch "hideFromCapture $dispatch_target set"
+    expect_poll "the addressed window is hidden from captures" true dispatch_capture_hidden "$dispatch_target"
+    expect "the other window stays visible to captures" false dispatch_capture_hidden "$dispatch_other"
+    expect "showing to captures again is accepted" ok probe dispatch "hideFromCapture $dispatch_target unset"
+    expect_poll "the addressed window is visible to captures again" false dispatch_capture_hidden "$dispatch_target"
 
     expect "the target gets a known starting position" ok probe dispatch "moveWindow $dispatch_target $dispatch_move_start_x $dispatch_move_start_y"
     geometry expect_poll "the starting position is read back" "[$dispatch_move_start_x, $dispatch_move_start_y]" dispatch_client "$dispatch_target" at

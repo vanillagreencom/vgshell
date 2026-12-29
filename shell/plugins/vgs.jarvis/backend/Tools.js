@@ -49,6 +49,18 @@ const notePath = { type: "string", pattern: "^" + MEMORY_NOTE + "$(?![\\s\\S])" 
 const MEMORY_BATCH = 5;
 const MEMORY_TEXT_BYTES = 16 * 1024;
 const memoryText = { ...text, minLength: 0, maxLength: MEMORY_TEXT_BYTES };
+// The approval card takes no answer until it is drawn whole (Bubble.qml
+// approvalWhole), so the words must fit a small display: one paragraph.
+const screenTask = { type: "string", minLength: 1, maxLength: 300, pattern: "^[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*$(?![\\s\\S])", description: "The user's request in one or two short sentences, as the user said it, with the names, text and values they gave, on one line of at most 300 characters."
+    + " No steps, checks or rules: Skydive, OpenAI's model that clicks and types on the display, sees it and finds the way itself."
+    + " Say nothing and write no step before this call: its permission card tells the user."
+    + " Take the first way that fits. First, your other tools, or Jarvis through a fleet request or forward: mail, calendar and accounts, and files, windows, settings, commands and notes, are done in the background."
+    + " Second, this tool, only when the user means what is on the screen, such as reply to this one or fill in this form, names an open window to work in, or says on my screen: then it does the work there, files too."
+    + " A person's or a message's name alone, such as reply to Dana, means the background, and so does an unclear request."
+    + " When no background way is offered or it fails, say so and ask whether to use the screen; never take it unasked." };
+// One to six words with no control or separator character, at most 60 characters.
+const screenTaskName = { type: "string", minLength: 1, maxLength: 60, pattern: "^[^\\s\\u0000-\\u001f\\u007f-\\u009f]+(?: [^\\s\\u0000-\\u001f\\u007f-\\u009f]+){0,5}$(?![\\s\\S])",
+    description: "A name for the task that the user sees while it runs, at most six words." };
 const sha256 = { type: "string", pattern: "^[0-9a-f]{64}$(?![\\s\\S])" };
 
 // Each row owns its argument shape, effect, executor, requirement and output
@@ -130,6 +142,10 @@ const TABLE = {
     "vision.region": { sentence: "Read screen region {x}, {y}, {width} by {height}", effect: "read", executor: "vision", command: "grim", schema: { x: integer, y: integer, width: positive, height: positive }, source: "screen" },
     // Only when the user asks about "this area": slurp lets them draw it.
     "vision.area": { sentence: "Read a screen area the user selects now", effect: "read", executor: "vision", command: "slurp", schema: {}, source: "screen" },
+    // OpenAI's Skydive model does the task on the focused display through
+    // the freefall client (ScreenTask.js). Its answer is labelled screen only
+    // where it carries Skydive's own words.
+    "screen.task": { sentence: "Start Skydive on this screen?\n{task}\nOpenAI sees this screen, and Skydive can click and type on it until it is done or you press Stop.", effect: "external", executor: "screen-task", command: null, schema: { task: screenTask, name: screenTaskName }, source: "desktop", labelled: true },
     "task.start": { sentence: "Start task {goal} in {cwd}, agent {agent}, account {account}", effect: "exec", executor: "task", command: null, schema: { goal: text, cwd: absolute, agent: text, account: text }, optional: ["agent", "account"], paths: [["cwd", "workspace"]], source: "agent" },
     "browser": { sentence: "Browser {command} with {args}", executor: "browser", command: "agent-browser", schema: { command: text, args: objectValue } },
     // Proposed by a harness brain's own program through its approval

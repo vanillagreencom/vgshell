@@ -255,11 +255,11 @@ function failConversation(s, effects, e, fault) {
         action: restarting ? "restarted" : "stopped" });
     if (!restarting) {
         s.fault = Object.assign({}, fault, { category: e.restart.category });
-        end(s, effects, e.at, "brain-failed", false);
+        end(s, effects, e.at, "brain-failed", true);
         return;
     }
     var failures = s.failures.concat([key]);
-    end(s, effects, e.at, "brain-failed", false);
+    end(s, effects, e.at, "brain-failed", true);
     closeBrain(s, effects);
     s.fault = { kind: "none" };
     if (open) start(s, effects, "conversation", e.at);
@@ -662,7 +662,7 @@ function reduce(state, e, restartFor) {
             s.fault = { kind: "none" };
         if (settingsChanged || devicesChanged && ["waiting", "recording", "finishing"].indexOf(s.check.kind) !== -1) {
             var before = s.gen;
-            end(s, effects, e.at, "settings", false);
+            end(s, effects, e.at, "settings", true);
             if (s.gen === before) s.gen++;
             s.fault = { kind: "none" };
             if (settingsChanged) {
@@ -677,7 +677,7 @@ function reduce(state, e, restartFor) {
         s.engine = { kind: e.engine };
         s.duplex = { kind: e.engine === "duplex" && e.echoCancel === true ? "full" : "half" };
         if (e.locked !== false || !e.configured) {
-            if (e.locked !== false || e.checkReady !== true || ["waiting", "recording", "finishing"].indexOf(s.check.kind) === -1) end(s, effects, e.at, "gate", false);
+            if (e.locked !== false || e.checkReady !== true || ["waiting", "recording", "finishing"].indexOf(s.check.kind) === -1) end(s, effects, e.at, "gate", true);
             s.gate = { kind: "down", reason: e.locked === null ? "lock-unknown"
                 : e.locked ? "locked" : "unconfigured" };
         } else s.gate = { kind: "up" };
@@ -758,6 +758,9 @@ function reduce(state, e, restartFor) {
         if (bounced(s, e.at)) break;
         recover(s, effects, e.at);
         interrupt(s, effects, e.at);
+        // The new turn has no use for the old turn's tool, and Talk is the
+        // user's word to stop what it does.
+        requestToolCancel(s, effects);
         start(s, effects, "held", e.at);
         break;
     case "talk-up":
@@ -906,6 +909,7 @@ function reduce(state, e, restartFor) {
         if (e.type === "delegation") {
             if (!canDelegate(s, e)) { stale(s); break; }
             cancelTurn(s, effects, e.at);
+            requestToolCancel(s, effects);
             // A new request drops the words the voice held for the old one.
             if (s.speech.reply.kind === "due") s.speech.reply = { kind: "none" };
             if (s.conversation.kind === "interrupted") s.conversation = { kind: "active", purpose: s.conversation.purpose };

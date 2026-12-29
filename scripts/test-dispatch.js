@@ -42,6 +42,8 @@ const formRows = [
     ["moveWindow", ["0xabc", -40, 0], 'hl.dsp.window.move({ x = -40, y = 0, relative = false, window = "address:0xabc" })', "movewindowpixel exact -40 0,address:0xabc"],
     ["resizeWindow", ["0xabc", 640, "480"], 'hl.dsp.window.resize({ x = 640, y = 480, relative = false, window = "address:0xabc" })', "resizewindowpixel exact 640 480,address:0xabc"],
     ["resizeWindow", ["0xABC", 1, 2147483647], 'hl.dsp.window.resize({ x = 1, y = 2147483647, relative = false, window = "address:0xABC" })', "resizewindowpixel exact 1 2147483647,address:0xABC"],
+    ["hideFromCapture", ["0xabc", "set"], 'hl.dsp.window.set_prop({ prop = "no_screen_share", value = "1", window = "address:0xabc" })', "setprop address:0xabc no_screen_share 1"],
+    ["hideFromCapture", ["0xabc", "unset"], 'hl.dsp.window.set_prop({ prop = "no_screen_share", value = "unset", window = "address:0xabc" })', "setprop address:0xabc no_screen_share unset"],
     ["focusMonitor", ["DP-1"], 'hl.dsp.focus({ monitor = "DP-1" })', "focusmonitor DP-1"],
     ["focusMonitor", [0], 'hl.dsp.focus({ monitor = "0" })', "focusmonitor 0"],
     ["focusMonitor", ["+1"], 'hl.dsp.focus({ monitor = "+1" })', "focusmonitor +1"],
@@ -87,6 +89,8 @@ const refusalRows = [
     ["resize height must be positive", "resizeWindow", ["0xabc", 640, -1], "refused: dispatcher=resizeWindow argument=2 value=-1"],
     ["resize width must be an integer", "resizeWindow", ["0xabc", "1.5", 480], 'refused: dispatcher=resizeWindow argument=1 value="1.5"'],
     ["resize height cannot add an argument", "resizeWindow", ["0xabc", 640, "480,address:0xdef"], 'refused: dispatcher=resizeWindow argument=2 value="480,address:0xdef"'],
+    ["capture address is checked", "hideFromCapture", ["class:mail", "set"], 'refused: dispatcher=hideFromCapture argument=0 value="class:mail"'],
+    ["capture action is a word", "hideFromCapture", ["0xabc", "toggle"], 'refused: dispatcher=hideFromCapture argument=1 value="toggle"'],
     ["monitor cannot end a Lua string", "focusMonitor", ['DP-1"'], 'refused: dispatcher=focusMonitor argument=0 value="DP-1\\\""'],
     ["monitor cannot add a classic argument", "focusMonitor", ["DP-1 DP-2"], 'refused: dispatcher=focusMonitor argument=0 value="DP-1 DP-2"'],
     ["empty monitor is refused", "focusMonitor", [""], 'refused: dispatcher=focusMonitor argument=0 value=""'],
@@ -120,7 +124,7 @@ function verifyDispatch(lib, report, forms = formRows) {
     for (const name of lib.PLUGIN_DISPATCHERS)
         row("plugin dispatcher " + name + " has a form row", forms.some(r => r[0] === name), true);
     row("the provider exposes every supported operation", lib.PLUGIN_DISPATCHERS.slice().sort(),
-        ["closeWindow", "displayPower", "floatWindow", "focusMonitor", "focusWindow", "focusWorkspace", "fullscreenWindow", "lockActiveGroup", "moveCursor", "moveWindow", "moveWindowToWorkspace", "resizeWindow", "sendShortcut", "toggleSpecialWorkspace"]);
+        ["closeWindow", "displayPower", "floatWindow", "focusMonitor", "focusWindow", "focusWorkspace", "fullscreenWindow", "hideFromCapture", "lockActiveGroup", "moveCursor", "moveWindow", "moveWindowToWorkspace", "resizeWindow", "sendShortcut", "toggleSpecialWorkspace"]);
     for (const [name, dispatcher, args, want] of refusalRows) {
         for (const lua of [true, false]) {
             const r = lib.request(dispatcher, args, lua);

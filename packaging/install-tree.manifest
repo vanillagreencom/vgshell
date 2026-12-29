@@ -535,6 +535,7 @@ f share/vgshell/shell/plugins/vgs.jarvis/backend/Replies.js
 f share/vgshell/shell/plugins/vgs.jarvis/backend/Sandbox.js
 f share/vgshell/shell/plugins/vgs.jarvis/backend/Satellite.js
 f share/vgshell/shell/plugins/vgs.jarvis/backend/Screen.js
+f share/vgshell/shell/plugins/vgs.jarvis/backend/ScreenTask.js
 f share/vgshell/shell/plugins/vgs.jarvis/backend/Secrets.js
 f share/vgshell/shell/plugins/vgs.jarvis/backend/SessionCommand.js
 f share/vgshell/shell/plugins/vgs.jarvis/backend/Shell.js
@@ -619,6 +620,7 @@ f share/vgshell/shell/plugins/vgs.jarvis/tui/setup-echo-cancel.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/setup-home.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/setup-input.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/setup-local.sh
+f share/vgshell/shell/plugins/vgs.jarvis/tui/setup-screen.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/sign-in.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/start-session.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/stop-session.sh

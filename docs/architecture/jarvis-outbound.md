@@ -28,6 +28,26 @@ Speech receives what the brain already got, so a per-destination check leaks acr
 - Do set `request.ref` to the forward's own audit reference, `vgs-audit:<time>#<gen>:<op>`. Omit `confirmation` when the request needs none. Quote the request text on an individual card and write its confirmation reference, time and method, with no session or scope field. A session-scoped record adds the originating session identity, name, main and live lease. It cites the original accepted session confirmation with its scope. A standing record cites the confirmation its saved Always allow row holds, with scope `standing`, the setting `vgs.jarvis.alwaysAllow` and the key, and no session ([D148](../decisions/D148-standing-forward-consent.md)). `scripts/test-jarvis-router.js` and `scripts/test-jarvis-satellite.js` pin the confirmation and record.
 - Do keep the live lease check at the package's send boundary, including retries. After revocation the package closes unsent work with a Stop cause and leaves delivered work at main. [D134](../decisions/D134-live-session-forwarding-consent.md) governs the lease.
 
+### Screen tasks
+
+- Do start the `freefall` client, which connects to OpenAI's Skydive model, only from `backend/ScreenTask.js` and only after the user's Yes on that task's own card ([D158](../decisions/D158-screen-tasks-run-through-skydive.md)). The client opens its own sockets, as a harness program does. OpenAI receives the task's text and pictures of the focused display from the client's connection until the task ends. The card says so, and the published `screenTask` value names the recipient while the client runs. `scripts/test-jarvis-screen-task.js` pins the card and the value.
+- Never start a task while the Screen to cloud setting reads Never send or the Skydive setting is off. Off also withdraws the tool and stops a running task. `scripts/test-jarvis-screen-task.js` pins both.
+- Do hide every window that matches Private windows from captures before the first frame, through the shell's `hideFromCapture` dispatch, and read Hyprland's own answer back. A window that cannot be hidden ends the task or keeps it from starting. Read the property again at every reading, since a new window can take a closed one's address. Show each window again at every end while the daemon runs, and leave a window that the user's own rules hide as it is. The windows hidden stand in a file in the runtime directory before each is hidden, so the next daemon shows what the last one left. A new daemon shuts the frames of a client that is still leaving, and offers the tool only once that client is gone. `scripts/test-jarvis-screen-task.js` pins each.
+- Do keep the frames shut before the first good reading of the windows, while a reading fails or is late, and while a private window is not yet hidden. A stand-in `grim` in the sandbox is the client's only way to a picture. `scripts/test-jarvis-screen-task.js` pins the gate.
+- Do hand the client only the files its start names: the sign-in file of the user's Codex, read-only and never opened by the daemon, the Wayland socket and the system files for TLS and names. It gets no home folder, session bus, Hyprland socket or `DISPLAY`. `scripts/test-jarvis-screen-task.js` reads the whole start.
+- Write the task's text to the client's input, never into its arguments, which every program of the computer can read. `scripts/test-jarvis-screen-task.js` pins it.
+- Never log, audit or answer with the client's output or the provider's text. The router's audit row holds the confirmed task. The brain gets one fixed sentence. Skydive's own report joins it, labelled `screen`, only when the release judge already sends screen content in this conversation. A saved Always allow key for screen content counts once the conversation has used it. The turn counts as one that met screen content either way. `scripts/test-jarvis-screen-task.js` pins the sentences, the labels and the audit.
+
+These limits are known:
+
+- The client shares the network namespace, so it can reach loopback ports and abstract sockets, the X server's among them.
+- When the daemon ends during a task, by a crash or because the user turns Jarvis off, no shell answers it any more. The hidden windows then stay black in every capture, the user's own included, until a daemon starts again or the window closes.
+- Skydive can click on a hidden window, which it sees as black. It cannot type there.
+- A reading runs every 250 ms. A private window that opens or a guarded keyboard focus that appears between two readings can be seen or typed into until the next one.
+- A click that takes no keyboard focus, such as one on the VGS bar, is not observed.
+- An input helper that hangs is killed with what it holds. A fresh one then clears the modifiers, but a character key can stay held until it is pressed again.
+- Skydive gets none of the user's Hyprland shortcuts, so it opens applications by what it sees.
+
 ## The canonical example
 
 `shell/plugins/vgs.jarvis/backend/net.js` for the door, and `Realtime.js` for an adapter that sends through it. Copy them.

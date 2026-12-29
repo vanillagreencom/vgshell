@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Jarvis Voice can do work inside an application's window for you, such as answering a mail or filling in a form. Skydive, an OpenAI model, sees the display you are on and clicks and types there. Jarvis asks once before each task and says what came of it. Stop, the lock screen and the end of the conversation end it at once. OpenAI sees a window from Private windows as a black area. Install it with Set up Skydive on the Jarvis page in Settings, where the Skydive setting turns it off.
+
+- Locking the screen, pressing Talk, changing a Jarvis setting or a failure of the AI model now also stops whatever Jarvis Voice is still doing, if it can be stopped. Before, a search or a command went on until it was done.
+
+- When you do not answer a permission card in time, Jarvis Voice now says that nothing was started. Before, it could say that the tool had timed out.
+
 - Printers does everything in VGS and no longer opens a separate Print Settings program. An empty list reads "No printers added" with Add printer, where it used to show an error, and Printers shows Setup needed only when printing is not installed or is off. Each printer shows whether it is ready, printing, paused, stopped or offline, and has a page with its waiting jobs, Cancel job, Paper size, Two-sided, Color and Quality. Add printer searches your network with no password and lists a printer that needs its maker's driver as one VGS cannot add. Remove asks first, and a change asks for your password once.
 
 - Bluetooth searches for classic and Low Energy devices in turn while Nearby is open. Earbuds that advertise a separate Fast Pair entry can now show one row with Pair on the classic device.

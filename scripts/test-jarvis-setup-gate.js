@@ -1590,7 +1590,7 @@ function verifySatellite(gate, sessionSource) {
     const doneStep = { tone: "ok", text: "Done", action: false };
     const satelliteValues = { setupHome: doneStep, setupModel: doneStep, setupVoice: doneStep, jarvisMain: gate.jarvisMain(satellite({})),
         sessionStart: gate.sessionStart(true, { kind: "answer", state: "stopped", reason: "never-started", detail: "", names: null }, "satellite") };
-    for (const key of ["echoCancel", "clonedVoiceSetup", "instructions", "browser", "input", "setupFleet", "setupPackage", "startText"]) satelliteValues[key] = { hidden: true };
+    for (const key of ["echoCancel", "clonedVoiceSetup", "instructions", "browser", "screenSetup", "input", "setupFleet", "setupPackage", "startText"]) satelliteValues[key] = { hidden: true };
     const ordered = settingsRows(settings.setupSections(judge.listedTuis(manifest), judge.statusRows(manifest, plain(satelliteValues))))
         .filter(item => item.step && !(item.entry.value && item.entry.value.hidden === true));
     assert.equal(ordered[0].key, "jarvisMain", "on a satellite, the Jarvis main row is the first row Setup shows: " + ordered.map(item => item.key).join(","));
@@ -1879,6 +1879,13 @@ function verifyEchoCancellation(gate, serviceSource) {
         }
     }
     assert.equal(manifest.status.echoCancel.setup, "optional");
+    // The Skydive row: setup-local's answer while the setting is on.
+    const skydive = { tone: "info", text: "Not set up", action: true };
+    for (const [on, want] of [[true, ["Not set up", true]], [false, ["Off", false]]]) {
+        const row = plain(gate.skydiveStep(skydive, on));
+        assert.deepEqual([row.text, row.action], want);
+        assert.equal(judge.statusWrite(manifest, {}, "screenSetup", row).ok, true);
+    }
     assert.equal(manifest.status.echoCancel.action.tui, "setup-echo-cancel");
     assert.equal(manifest.tui["setup-echo-cancel"].script, "tui/setup-echo-cancel.sh");
     assert.deepEqual(Array.from(manifest.tui["setup-echo-cancel"].args), [], "no page text becomes installer arguments");

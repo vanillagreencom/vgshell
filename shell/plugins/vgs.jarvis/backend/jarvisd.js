@@ -228,7 +228,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
         if (shell !== null) shell.close();
         runner.close();
         if (engine !== null) engine.close();
-        if (executors !== null) executors.close();
+        const executorsClosed = executors?.close();
         if (input !== null) input.close();
         if (files !== null) files.close();
         if (browser !== null) {
@@ -244,7 +244,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
         const released = audio.close(reason);
         if (audit !== null) audit.close();
         if (tasks !== null) tasks.close();
-        return Promise.all([released, repliesClosed]);
+        return Promise.all([released, repliesClosed, executorsClosed]);
     }
 
     function fatal(error) {
@@ -884,7 +884,15 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                             cap: () => context.settings.weeklyOpenaiCap },
                         vision: { directory: path.join(context.directories.runtime, "vision"), state: () => runner.state,
                             route: () => engine.images() ? "image" : "text",
-                            privateWindows: () => context.settings.privateWindows } });
+                            privateWindows: () => context.settings.privateWindows },
+                        // The present release judge alone decides whether
+                        // Skydive's words may go to the brain with no question.
+                        screen: { directory: path.join(context.directories.runtime, "screen"), data: context.directories.data,
+                            state: () => runner.state, settings: () => context.settings, locked: () => context.locked !== false, request: requests.send,
+                            released: item => engine.release.search()?.release(item).kind === "send",
+                            publish: value => {
+                                if (!ending) write({ v: 1, type: "screen-task", gen: runner.state.gen, revision: context.revision, screenTask: value });
+                            } } });
                     const environment = hyprctlEnvironment();
                     for (const name of ["WAYLAND_DISPLAY", "YDOTOOL_SOCKET"])
                         if (process.env[name] !== undefined) environment[name] = process.env[name];

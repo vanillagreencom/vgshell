@@ -357,7 +357,22 @@ function create({ Dispatch, Launch, request, environment, clock, bounds = BOUNDS
         });
     }
 
-    return Object.freeze({ records, probe: state, reading, close });
+    // Whether captures show each window of ADDRESSES black now, in their
+    // order and in one hyprctl call: true, false, or null where Hyprland does
+    // not say, as for a window that is closed. A batch's replies are joined as
+    // Dispatch.batchReplies splits them.
+    async function captureHidden(addresses) {
+        const reads = addresses.map(address => ["getprop", "address:" + address, "no_screen_share"]);
+        const unread = addresses.map(() => null);
+        let text;
+        try { text = await hyprctl(reads.length === 1 ? reads[0] : ["--batch", reads.map(read => read.join(" ")).join(";")]); }
+        catch { return unread; }
+        const parts = text.split("\n\n\n").map(part => part.trim()).filter(part => part !== "");
+        if (parts.length !== addresses.length) return unread;
+        return parts.map(part => part === "true" ? true : part === "false" ? false : null);
+    }
+
+    return Object.freeze({ records, probe: state, reading, captureHidden, close });
 }
 
 /**
@@ -366,7 +381,7 @@ function create({ Dispatch, Launch, request, environment, clock, bounds = BOUNDS
  * those tools stay unoffered. The lifetime
  * lends its reader to the vision executor: ready resolves whether the probe
  * registered the Hyprland executors, read is create's reading, readMs one
- * read's bound.
+ * read's bound, and captureHidden create's own, for the screen task.
  */
 function install({ router, ...options }) {
     const desktop = create(options);
@@ -380,7 +395,7 @@ function install({ router, ...options }) {
         // command's do. The router refuses a call for them as unavailable.
         return false;
     });
-    return { ready, read: desktop.reading, readMs: (options.bounds || BOUNDS).hyprctlMs,
+    return { ready, read: desktop.reading, captureHidden: desktop.captureHidden, readMs: (options.bounds || BOUNDS).hyprctlMs,
         close() { lifetime = "closed"; desktop.close(); } };
 }
 

@@ -1,6 +1,6 @@
 # What leaves my computer when I use Jarvis Voice?
 
-Your request goes to the AI model you choose, over the network when that model runs elsewhere. What the voice provider receives depends on which one you choose: Local voice keeps your speech on your computer, and a cloud voice receives your speech, the reply text or both. A screen image leaves only as Screen to cloud allows, and a forward sends only your request's words to Jarvis main.
+Your request goes to the AI model you choose, over the network when that model runs elsewhere. What the voice provider receives depends on which one you choose: Local voice keeps your speech on your computer, and a cloud voice receives your speech, the reply text or both. A screen image leaves only as Screen to cloud allows or while a Skydive task you allowed runs, and a forward sends only your request's words to Jarvis main.
 
 ```mermaid
 flowchart LR
@@ -22,6 +22,10 @@ Local voice keeps speech on your computer. OpenAI Realtime sends speech to OpenA
 ## Screen reads
 
 Screen to cloud on Settings chooses Ask me first, Send without asking or Never send for sending screen images or text outside your computer. Private windows chooses which windows Jarvis Voice paints black before it sends a screenshot.
+
+## Skydive
+
+When you allow a task for Skydive, OpenAI receives the task's words and sees the display you are on until the task ends. Skydive then clicks and types there with your own mouse and keyboard. Jarvis Voice asks before each task. With Screen to cloud at Never send, Skydive does not start. OpenAI sees your private windows as black areas. The connection uses the Codex sign-in on this computer. Skydive on Settings turns it off.
 
 ## Web search
 

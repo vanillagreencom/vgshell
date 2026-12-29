@@ -11,7 +11,9 @@ const { freshSuite } = require("./fixtures/jarvis/prepare.js");
 const file = path.join(__dirname, "../shell/plugins/vgs.jarvis/JarvisProtocol.js");
 const Protocol = load(file);
 const hello = { v: 1, type: "hello", gen: 0, settings: { home: "", sounds: false, holdToTalk: false, microphone: "", speaker: "", brain: "", model: "", effort: "", fallbacks: [], taskTerminal: "auto", voiceProvider: "local", voiceAccount: "", voice: "", clonedVoice: false, dictation: "",
-    safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask", privateWindows: "bitwarden, incognito", weeklyOpenaiCap: 25, alwaysAllow: [] }, directories: {
+    safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask",
+        skydive: true,
+        privateWindows: "bitwarden, incognito", weeklyOpenaiCap: 25, alwaysAllow: [] }, directories: {
     state: "/private/state", data: "/private/data", runtime: "/private/runtime"
 }, revision: "a".repeat(64), locked: false,
 keys: { talk: "SUPER+code:44", deny: null, "confirm-always": null, stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y", console: "SUPER+ALT+C", "voice-mute": "SUPER+CTRL+M" } };
@@ -285,6 +287,7 @@ const cases = [
     ["audio-fault-direction", JSON.stringify(audioFault), "shell", "direction-audio-fault"],
     ["audio-fault", changed(audioFault, { reason: "" }), "daemon", "audio-fault"],
     ["device-setting", changed(hello, { settings: { ...hello.settings, microphone: 1 } }), "shell", "setting-microphone"],
+    ["skydive-setting", changed(hello, { settings: { ...hello.settings, skydive: "on" } }), "shell", "setting-skydive"],
     ["devices-direction", JSON.stringify(devices), "shell", "direction-devices"],
     ["echo-direction", JSON.stringify(echoCancel), "shell", "direction-echo-cancel"],
     ["echo-refresh-direction", JSON.stringify(echoRefresh), "daemon", "direction-echo-cancel-refresh"],
@@ -812,7 +815,7 @@ assert.equal(Protocol.desktopEntry(shellEntry("tool"), true).terminal, false);
 // nothing else. Expected kinds are written by hand.
 const acting = ["compositor.focusWorkspace", "compositor.focusWindow", "compositor.moveWindowToWorkspace",
     "compositor.toggleSpecialWorkspace", "compositor.closeWindow", "compositor.fullscreenWindow", "compositor.floatWindow",
-    "compositor.moveWindow", "compositor.moveCursor", "compositor.resizeWindow", "compositor.focusMonitor", "compositor.reveal", "run.detached", "desktop.launch", "tui.run"];
+    "compositor.moveWindow", "compositor.moveCursor", "compositor.resizeWindow", "compositor.focusMonitor", "compositor.hideFromCapture", "compositor.reveal", "run.detached", "desktop.launch", "tui.run"];
 function lockedRows(logic) {
     assert.deepEqual(Object.keys(logic.REQUESTS).sort(), [...acting, "desktop.list", "input.observe", "input.keys",
         "dictation.start", "dictation.stop", "dictation.cancel"].sort(), "the request kinds");

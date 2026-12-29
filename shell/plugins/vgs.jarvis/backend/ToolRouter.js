@@ -7,6 +7,8 @@ const Tools = require("./Tools.js");
 const Policy = require("./Policy.js");
 const RESULT_BYTES = 16 * 1024;
 const GRANT_SCOPES = 64;
+// The bare reason reads as a tool that ran out of time.
+const UNANSWERED = "The user did not answer the permission card in time, so no permission was given and nothing was started.";
 
 function canonical(value) {
     if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
@@ -192,7 +194,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
     function refuse(value, { reason, safetyLevel, message }, final = true) {
         const written = record(value, "refuse", "cancelled", reason);
         const refusal = written.kind === "refuse" ? { kind: "refuse", reason: written.reason }
-            : { kind: "refuse", reason, ...(safetyLevel === undefined ? {} : { safetyLevel, message }) };
+            : { kind: "refuse", reason, ...(safetyLevel === undefined ? {} : { safetyLevel }), ...(message === undefined ? {} : { message }) };
         deliver(value, "cancelled", JSON.stringify(refusal), [], final);
         return refusal;
     }
@@ -232,7 +234,8 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
      * Input executors supply observe(call) for fresh trusted target/key facts.
      * Desktop input calls synchronous authorize(input) during preparation.
      * Both input executors call it immediately before delivery.
-     * optional available() must return literal true at offer, route and start.
+     * optional available() must return literal true at offer, route and start;
+     * optional withheld is the sentence a call gets while it does not.
      * The guidance executor's optional topics() lists the help topics it can
      * read now, each one the help row's own rule admits, and its optional
      * fleet() must return literal true at offer for the fleet.request row.
@@ -314,6 +317,8 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         // One request a turn reaches the Jarvis session.
         if (row.once === true && spent.has(turn.gen + ":" + turn.op + ":" + value.call.id)) return refuse(value, { reason: "turn-limit" });
         value.executor = available(refined);
+        const withheld = registry.get(refined.executor)?.withheld;
+        if (value.executor === null && withheld !== undefined) return refuse(value, { reason: "executor-unavailable", message: withheld });
         if (value.executor === null) return refuse(value, { reason: "executor-unavailable" });
         if (row.forward === true) {
             pending = value;
@@ -416,7 +421,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         const value = pending;
         if (value === null || value.id !== e.id) throw new Error("jarvis: router=start-identity");
         if (available(value.refined) !== value.executor) {
-            value.refusal = { reason: "executor-unavailable" };
+            value.refusal = { reason: "executor-unavailable", message: value.executor.withheld };
             done("failed");
             return;
         }
@@ -617,7 +622,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
             },
             end(e) {
                 if (pending === null || pending.id !== e.id) throw new Error("jarvis: router=approval-identity");
-                refuse(pending, e);
+                refuse(pending, e.reason === "timeout" ? { ...e, message: UNANSWERED } : e);
                 pending = null;
             },
             refused(e) {

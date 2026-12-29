@@ -64,6 +64,7 @@ world(() => {
         ["vision.region", { x: 0, y: 0, width: 1, height: 1 }, "read", "screen"],
         ["vision.area", {}, "read", "screen"],
         ["task.start", { goal: "synthetic task", cwd: project }, "exec", "agent"],
+        ["screen.task", { task: "Answer the open mail.", name: "Answer mail" }, "external", "desktop"],
         ["browser", { command: "open", args: { url: "https://example.test/" } }, "read", "web"],
         ["browser", { command: "read", args: {} }, "read", "web"],
         ["browser", { command: "click", args: { ref: "@e1" } }, "input", "web", "browser"],
@@ -79,11 +80,23 @@ world(() => {
     };
     for (const row of cases) check(Tools, row);
     check(Tools, ["memory.search", { query: "team", title: "Facts", alias: "crew", since: "2026-01-01", until: "2026-12-31" }, "read", "home"]);
+    check(Tools, ["screen.task", { task: "x".repeat(300), name: "Answer mail" }, "external", "desktop"]);
     check(Tools, ["task.start", { goal: "task", cwd: project, agent: "claude", account: "work" }, "exec", "agent"]);
+    // The text a model picks the tool by: the background comes first, this
+    // tool only for what is on the screen, never unasked, and no step is
+    // spoken before it.
+    const { description } = Tools.TABLE["screen.task"].schema.properties.task;
+    const [background, onScreen, unclear, asks] = [/First, [^.]*fleet request or forward: mail, calendar and accounts, and files, windows, settings, commands and notes, [^.]*background\./,
+        /Second, this tool, only when [^.]*what is on the screen[^.]*names an open window[^.]*on my screen[^.]*files too\./, /name alone, such as reply to Dana, means the background, and so does an unclear request\./,
+        /no background way is offered or it fails, say so and ask [^.]*screen; never take it unasked\./]
+        .map(pattern => description.search(pattern));
+    assert.ok(background !== -1 && background < onScreen && onScreen < unclear && unclear < asks,
+        "the two ways in their order, the name alone and the unclear case, and the question before the screen");
+    assert.match(description, /Say nothing and write no step before this call/);
     assert.doesNotThrow(() => JSON.parse(JSON.stringify(Tools.TABLE)));
     assert.doesNotThrow(() => JSON.parse(JSON.stringify(Tools.BROWSER)));
     const schemaKeywords = new Set(["type", "properties", "required", "additionalProperties", "minLength",
-        "maxLength", "pattern", "enum", "format", "minimum", "maximum", "minItems", "maxItems", "items"]);
+        "maxLength", "pattern", "enum", "format", "minimum", "maximum", "minItems", "maxItems", "items", "description"]);
     function checkSchemaKeywords(value, at = "schema") {
         assert.equal(value !== null && typeof value === "object" && !Array.isArray(value), true, at + " is an object");
         for (const [key, child] of Object.entries(value)) {
@@ -120,6 +133,12 @@ world(() => {
         ["shell.argv", { argv: [], cwd: project, network: false }],
         ["shell.argv", { argv: ["date"], cwd: "relative", network: false }],
         ["task.start", { goal: "synthetic task" }], ["harness.command", { command: "ls" }],
+        ["screen.task", { task: "Answer the open mail." }], ["screen.task", { task: "", name: "Answer mail" }],
+        ["screen.task", { task: "x".repeat(301), name: "Answer mail" }],
+        ...["\n", "\r", "\t", "\u0085", "\u2028"].map(mark => ["screen.task", { task: "Open the mail." + mark + "Answer it.", name: "Answer mail" }]),
+        ["screen.task", { task: "Answer it.\n", name: "Answer mail" }],
+        ["screen.task", { task: "Answer it.", name: "one two three four five six seven" }],
+        ["screen.task", { task: "Answer it.", name: "Answer\nmail" }], ["screen.task", { task: "Answer it.", name: "x".repeat(61) }],
         ["files.read", { path: target, effect: "read" }],
         ["fleet.request", { text: "" }], ["fleet.request", { text: "request", to: "overseer" }],
         ["files.read", { path: target + "\n" }], ["files.write", { path: target }],
@@ -309,7 +328,7 @@ world(() => {
         "const memoryText = { ...text, minLength: 0, maxLength: MEMORY_TEXT_BYTES, maxBytes: MEMORY_TEXT_BYTES };",
         logic => {
             const schemaKeywords = new Set(["type", "properties", "required", "additionalProperties", "minLength",
-                "maxLength", "pattern", "enum", "format", "minimum", "maximum", "minItems", "maxItems", "items"]);
+                "maxLength", "pattern", "enum", "format", "minimum", "maximum", "minItems", "maxItems", "items", "description"]);
             function walk(value) {
                 for (const [key, child] of Object.entries(value)) {
                     assert.equal(schemaKeywords.has(key), true, "keyword " + key);

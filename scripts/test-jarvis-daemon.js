@@ -46,7 +46,9 @@ function diagnosticPayload(stderr) {
 const daemon = path.join(tree, "shell/plugins/vgs.jarvis/backend/jarvisd.js");
 const source = fs.readFileSync(daemon, "utf8");
 const hello = { v: 1, type: "hello", gen: 0, settings: { home: "", sounds: false, holdToTalk: true, microphone: "", speaker: "", brain: "", model: "", effort: "", fallbacks: [], taskTerminal: "auto", voiceProvider: "local", voiceAccount: "", voice: "", clonedVoice: false, dictation: "",
-    safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask", privateWindows: "bitwarden", weeklyOpenaiCap: 25, alwaysAllow: [] }, directories: {
+    safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask",
+        skydive: true,
+        privateWindows: "bitwarden", weeklyOpenaiCap: 25, alwaysAllow: [] }, directories: {
     state: "/private/state", data: "/private/data", runtime: "/private/runtime"
 }, revision: "a".repeat(64), locked: false,
 keys: { talk: "SUPER+code:44", deny: null, "confirm-always": null, stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y", console: "SUPER+ALT+C", "voice-mute": "SUPER+CTRL+M" } };
@@ -2122,7 +2124,15 @@ async function inside() {
         + '                            cap: () => context.settings.weeklyOpenaiCap },\n'
         + '                        vision: { directory: path.join(context.directories.runtime, "vision"), state: () => runner.state,\n'
         + '                            route: () => engine.images() ? "image" : "text",\n'
-        + "                            privateWindows: () => context.settings.privateWindows } });";
+        + "                            privateWindows: () => context.settings.privateWindows },\n"
+        + "                        // The present release judge alone decides whether\n"
+        + "                        // Skydive's words may go to the brain with no question.\n"
+        + '                        screen: { directory: path.join(context.directories.runtime, "screen"), data: context.directories.data,\n'
+        + "                            state: () => runner.state, settings: () => context.settings, locked: () => context.locked !== false, request: requests.send,\n"
+        + '                            released: item => engine.release.search()?.release(item).kind === "send",\n'
+        + "                            publish: value => {\n"
+        + '                                if (!ending) write({ v: 1, type: "screen-task", gen: runner.state.gen, revision: context.revision, screenTask: value });\n'
+        + "                            } } });";
     await assert.rejects(() => routed(desktopDaemon("desktop-unregistered", [[register, "void Executors;"]])),
         assert.AssertionError, "a daemon that registers no executor must fail the routed call");
     controls++;

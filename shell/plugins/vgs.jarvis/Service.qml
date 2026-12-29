@@ -627,6 +627,8 @@ Item {
         const result = StatusPublication.write(shell.status, "detail", null);
         if (!shell.status.isOk(result)) throw new Error("jarvis: " + result);
         if (result !== "ok") return;
+        const noTask = StatusPublication.write(shell.status, "screenTask", null);
+        if (!shell.status.isOk(noTask)) throw new Error("jarvis: " + noTask);
         for (const key of ["microphones", "speakers", "voices"]) {
             const cleared = StatusPublication.write(shell.status, key, []);
             if (!shell.status.isOk(cleared)) throw new Error("jarvis: " + cleared);
@@ -1605,7 +1607,7 @@ Item {
         if (requests === null) requests = requestHandlers();
         const handler = requests[message.kind];
         if (handler === undefined) throw new Error("jarvis: request=unserved kind=" + message.kind);
-        let result = { answer: Protocol.lockedRefusal(message.kind, lockObservation()), data: null };
+        let result = { answer: Protocol.lockedRefusal(message.kind, lockObservation(), message.args), data: null };
         if (result.answer === "") {
             try { result = handler(message.args); }
             catch (error) {
@@ -1860,6 +1862,12 @@ Item {
                     if (reply !== "ok") return;
                     continue;
                 }
+                if (message.type === "screen-task") {
+                    const reply = StatusPublication.write(shell.status, "screenTask", message.screenTask);
+                    if (!shell.status.isOk(reply)) throw new Error("jarvis: " + reply);
+                    if (reply !== "ok") return;
+                    continue;
+                }
                 if (message.type === "memory-inbox") {
                     const reply = StatusPublication.write(shell.status, "memoryInbox", message.entries);
                     if (!shell.status.isOk(reply)) throw new Error("jarvis: " + reply);
@@ -1993,6 +2001,9 @@ Item {
         const stale = StatusPublication.write(shell.status, "detail", null);
         if (!shell.status.isOk(stale)) throw new Error("jarvis: " + stale);
         if (stale !== "ok") return;
+        // A screen task ends itself within seconds of the daemon's end.
+        const noTask = StatusPublication.write(shell.status, "screenTask", null);
+        if (!shell.status.isOk(noTask)) throw new Error("jarvis: " + noTask);
         // No one reads the owner's tasks now; the last list stays under a
         // notice that says so.
         if (!publishOwnerAsks({ type: "owner-asks", snapshot: { kind: "unavailable", reason: "stopped",
@@ -2242,6 +2253,15 @@ Item {
         onRefreshed: root.hello()
     }
     Jarvis.BrowserRuntime { shell: root.shell }
+    // The screen task's client, read by the same setup status reader.
+    Jarvis.LocalRuntime {
+        shell: root.shell
+        statusKey: "screenSetup"
+        tuiName: "setup-screen"
+        requires: ["curl"]
+        command: ["python3", "-I", program, "screen", "status"]
+        shape: value => Gate.skydiveStep(value, shell.settings.skydive)
+    }
     Jarvis.FleetRuntime {
         id: fleetRuntime
         shell: root.shell

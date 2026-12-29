@@ -104,6 +104,16 @@ var DISPATCHERS = {
         lua: function (a) { return "hl.dsp.window.resize({ x = " + a[1] + ", y = " + a[2] + ", relative = false, window = \"address:" + a[0] + "\" })"; },
         classic: function (a) { return "resizewindowpixel exact " + a[1] + " " + a[2] + ",address:" + a[0]; }
     },
+    // Whether captures show the window black. `unset` returns it to what the
+    // user's own rules say. `hyprctl getprop <window> no_screen_share` reads
+    // the effect: true and false (nested Hyprland 0.57.2, VGS-2948,
+    // 2026-12-28). The classic form is setprop of
+    // https://wiki.hypr.land/0.54.0/Configuring/Dispatchers/.
+    hideFromCapture: {
+        args: [ADDRESS, /^(set|unset)$/],
+        lua: function (a) { return "hl.dsp.window.set_prop({ prop = \"no_screen_share\", value = \"" + (a[1] === "set" ? "1" : "unset") + "\", window = \"address:" + a[0] + "\" })"; },
+        classic: function (a) { return "setprop address:" + a[0] + " no_screen_share " + (a[1] === "set" ? "1" : "unset"); }
+    },
     focusMonitor: {
         args: [WORKSPACE],
         lua: function (a) { return "hl.dsp.focus({ monitor = \"" + a[0] + "\" })"; },

@@ -1016,6 +1016,12 @@ function voiceRoute(setting, voice) {
     return { tone: "info", text: voice === null ? "Local" : voice.product, hint: VOICE_ROUTES[setting] };
 }
 
+// The Skydive setup row for VALUE, `setup-local screen status`'s answer, and
+// ON, the Skydive setting: while it is off nothing is left to set up.
+function skydiveStep(value, on) {
+    return on ? value : { tone: "info", text: "Off", action: false };
+}
+
 // Installation and route health come from Audio's one judgement. A current
 // file alone cannot keep the microphone open during a reply.
 function echoCancellation(provider, reading) {

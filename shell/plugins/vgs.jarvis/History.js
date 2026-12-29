@@ -45,7 +45,8 @@ function operation(row) {
         "files.write": "Writing a file", "files.move": "Moving a file", "files.delete": "Deleting a file",
         "vision.screen": "Reading the screen", "vision.monitor": "Reading a monitor", "vision.window": "Reading a window",
         "vision.region": "Reading a screen region", "vision.area": "Reading a selected screen area",
-        "task.start": "Starting a coding task", "harness.files": "Changing files through the brain's program",
+        "task.start": "Starting a coding task", "screen.task": "Running a Skydive task",
+        "harness.files": "Changing files through the brain's program",
         "harness.command": "Running a command through the brain's program", "release": "Sending content"
     };
     if (row.tool === "browser") return row.effect === "read" ? "Reading a web page"

@@ -61,6 +61,7 @@ var REQUESTS = {
     "compositor.resizeWindow": { args: ["text", "integer", "integer"], data: "none", acts: true },
     "compositor.focusMonitor": { args: ["text"], data: "none", acts: true },
     "compositor.moveCursor": { args: ["integer", "integer"], data: "none", acts: true },
+    "compositor.hideFromCapture": { args: ["text", "text"], data: "none", acts: true },
     "input.observe": { args: "input-point", data: "input", acts: false },
     "input.keys": { args: "argv", data: "keys", acts: false },
     "compositor.reveal": { args: ["text"], data: "none", acts: true },
@@ -440,8 +441,10 @@ function desktopEntries(entries) {
 // The service's answer to KIND before any capability runs: a keyed refusal
 // for a request that changes the desktop while the session is locked, else
 // "". Policy judged the lock when the action started; a lock observed since
-// stops the requests that remain.
-function lockedRefusal(kind, locked) {
+// stops the requests that remain. A lock also ends the screen task that hid
+// a window from captures, so a locked session still takes that back.
+function lockedRefusal(kind, locked, args = []) {
+    if (kind === "compositor.hideFromCapture" && args[1] === "unset") return "";
     return locked !== false && REQUESTS[kind].acts ? "refused: locked" : "";
 }
 
@@ -704,7 +707,8 @@ function accept(line, direction) {
     case "hello":
         if (direction !== "shell") fail("direction-hello");
         keys(message, ["v", "type", "gen", "settings", "directories", "revision", "locked", "keys"], "hello");
-        keys(message.settings, ["holdToTalk", "sounds", "microphone", "speaker", "brain", "model", "effort", "fallbacks", "taskTerminal", "safetyLevel", "cloudVision", "memoryNotes", "privateWindows", "voiceProvider", "voiceAccount", "voice", "clonedVoice", "home", "dictation", "weeklyOpenaiCap", "alwaysAllow"], "settings");
+        keys(message.settings, ["holdToTalk", "sounds", "microphone", "speaker", "brain", "model", "effort", "fallbacks", "taskTerminal", "safetyLevel", "cloudVision", "memoryNotes", "privateWindows", "voiceProvider", "voiceAccount", "voice", "clonedVoice", "home", "dictation", "weeklyOpenaiCap", "alwaysAllow",
+            "skydive"], "settings");
         // A settings value the hello refuses names its plugin setting
         // (settingFail), so the service can name the setting to fix;
         // `sounds` and `dictation` are the service's own readings.
@@ -740,6 +744,7 @@ function accept(line, direction) {
         if (TASK_TERMINALS.indexOf(message.settings.taskTerminal) === -1) settingFail("taskTerminal");
         if (["cautious", "standard", "trusted"].indexOf(message.settings.safetyLevel) === -1) settingFail("safetyLevel");
         if (CLOUD_VISION.indexOf(message.settings.cloudVision) === -1) settingFail("cloudVision");
+        if (typeof message.settings.skydive !== "boolean") settingFail("skydive");
         if (MEMORY_NOTES.indexOf(message.settings.memoryNotes) === -1) settingFail("memoryNotes");
         if (typeof message.settings.privateWindows !== "string"
                 || !/^[^\x00-\x1f\x7f]{0,1024}$/.test(message.settings.privateWindows)) settingFail("privateWindows");
@@ -963,6 +968,16 @@ function accept(line, direction) {
         if (!Array.isArray(message.entries) || message.entries.length > MEMORY_INBOX_MAX
                 || bytes(JSON.stringify(message.entries)) > MEMORY_INBOX_BYTES) fail("memory-inbox");
         for (var entry of message.entries) memoryEntry(entry);
+        break;
+    // The running screen task, null for none (ScreenTask.js).
+    case "screen-task":
+        if (direction !== "daemon") fail("direction-screen-task");
+        keys(message, ["v", "type", "gen", "revision", "screenTask"], "screen-task");
+        if (message.screenTask === null) break;
+        if (!object(message.screenTask)) fail("screen-task");
+        keys(message.screenTask, ["name", "phase", "sharedWith"], "screen-task");
+        if (!printable(message.screenTask.name, 1, 60) || message.screenTask.sharedWith !== "OpenAI"
+                || ["starting", "working", "ending"].indexOf(message.screenTask.phase) === -1) fail("screen-task");
         break;
     case "task-prompts":
         if (direction !== "daemon") fail("direction-task-prompts");

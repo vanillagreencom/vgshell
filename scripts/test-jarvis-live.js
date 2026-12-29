@@ -2652,7 +2652,9 @@ world(async () => {
         try {
             send({ type: "hello", settings: { home, sounds: false, holdToTalk: !["unheard", "aggregate", "noisy-tail"].includes(only), microphone: "", speaker: "", brain, model: "fixture-model", effort: "",
                 fallbacks: only === "failover" ? [{ name: "backup", brain, model: "fixture-model" }] : [], taskTerminal: "auto",
-                safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask", privateWindows: "", weeklyOpenaiCap: 25, alwaysAllow: [], voiceProvider: P.setting, voiceAccount: live, voice: only === "preview" ? P.previewVoice : "", clonedVoice: false, dictation: "" }, directories, locked: false,
+                safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask",
+                    skydive: true,
+                    privateWindows: "", weeklyOpenaiCap: 25, alwaysAllow: [], voiceProvider: P.setting, voiceAccount: live, voice: only === "preview" ? P.previewVoice : "", clonedVoice: false, dictation: "" }, directories, locked: false,
                 keys: { talk: "SUPER+J", stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y", deny: null, "confirm-always": null,
                     console: "SUPER+ALT+C", "voice-mute": "SUPER+CTRL+M" } });
             if (only === "wrong-key") {
@@ -3121,8 +3123,11 @@ world(async () => {
                     }
                     conn.socket.destroy();
                     const restarted = voiceStage === "played";
-                    await wait(() => rows().filter(row => row.kind === "fault").length === 1,
-                        "the voice fault records its output boundary");
+                    // The daemon publishes the state before it writes the row,
+                    // but the pipe can bring the state after the row is read.
+                    await wait(() => (last().fault.kind !== "none" || last().restart.kind !== "none")
+                        && rows().filter(row => row.kind === "fault").length === 1,
+                        "the voice fault publishes its outcome and records its output boundary");
                     assert.equal(last().restart.kind, restarted ? "restarted" : "none",
                         "only a fully played acted result permits the idle voice restart");
                     assert.equal(last().fault.kind, restarted ? "none" : "voice-connection");

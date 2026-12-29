@@ -22,6 +22,10 @@ can run the clone, `install` builds its environment and fetches its model beside
 graphics card tier, `record` stores the reference read on stdin and
 publishes after a probe, `probe` runs only inside a network namespace,
 `remove` deletes the recording and `status` emits clonedVoiceSetup's value.
+
+`screen` holds the verbs of the screen task client, under a lock of its own:
+`plan` prints the window's header line and question, `install` fetches the one
+pinned release and publishes its programs, and `status` prints one state value.
 """
 import argparse
 from array import array
@@ -35,6 +39,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import signal
@@ -118,6 +123,12 @@ CLONE_V1_LOCKS = (
     ("a70d9d488b692dfd44584538d11503e6089a21bc87e749cfaacea1846bf80e41",
      "a6afa6d2ad875f41284bf0d252f22368d0dfa57f775837f2dfc49da2a439a1f1"),
 )
+# The screen task client: its folder in the data root, which backend/
+# ScreenTask.js reads by version, and its lock in the state root. Its release
+# holds programs for x86-64 alone.
+SCREEN = "screen"
+SCREEN_LOCK = "screen-setup.lock"
+SCREEN_AGAIN = "Skydive setup did not finish: {}. Then set up Skydive again on the Setup tab of the Jarvis page."
 # The reference: mono s16 at the speech encoder's 24000 Hz. VGS-1384's
 # reference was 8.54 s; the TUI records 10 s. Shorter than 5 s leaves the
 # encoder little of the voice, longer than 15 s is not what the TUI records.
@@ -372,8 +383,10 @@ def remove_runtime(data, names=RUNTIME):
             path.unlink(missing_ok=True)
 
 
-def download(url, target, digest, judge, data, log=None):
-    """curl writes a private partial; only verified bytes get their final name."""
+def download(url, target, digest, judge, data, log=None, full=None, damaged=None):
+    """curl writes a private partial; only verified bytes get their final name.
+    FULL and DAMAGED are the plain lines of a full disk and of other bytes,
+    the local voice's own when absent."""
     partial = target.with_name(target.name + ".partial")
     try:
         try:
@@ -382,10 +395,10 @@ def download(url, target, digest, judge, data, log=None):
         except ChildFailed as error:
             if error.code != CURL_WRITE_ERROR:
                 raise
-            raise ValueError(f"disk=full file={target.name}\n{DISK_FULL}") from None
+            raise ValueError(f"disk=full file={target.name}\n{full or DISK_FULL}") from None
         if judge.sha256(partial) != digest:
-            raise ValueError(f"download=hash-mismatch file={target.name}\n"
-                             "Local voice setup did not finish: a download was damaged. Press Set up local voice to download it again.")
+            raise ValueError(f"download=hash-mismatch file={target.name}\n" + (damaged
+                             or "Local voice setup did not finish: a download was damaged. Press Set up local voice to download it again."))
         partial.replace(target)
     finally:
         partial.unlink(missing_ok=True)
@@ -553,16 +566,19 @@ def holders(path):
 
 
 @contextmanager
-def exclusive(path):
-    """Hold the lock at PATH alone, waiting LOCK_WAIT for its readers."""
+def exclusive(path, wait=LOCK_WAIT, busy=None):
+    """Hold the lock at PATH alone, waiting WAIT seconds for its holders. Then
+    raise BUSY, or without one the refusal that names the holders."""
     with path.open("a") as lock:
-        deadline = time.monotonic() + LOCK_WAIT
+        deadline = time.monotonic() + wait
         while True:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
+                    if busy is not None:
+                        raise busy from None
                     named = "".join(" " + holder for holder in holders(path))
                     raise ValueError(f"setup=busy{named}\n"
                                      f"Local voice setup did not start: the local voice is still in use. {BACK}") from None
@@ -1226,12 +1242,81 @@ def clone_status(judge, state, data, tier):
         return report("ok", "Ready")
 
 
+def screen_ready(judge, row, target):
+    """Whether TARGET holds exactly the programs ROW pins."""
+    return (target.is_dir() and {path.name for path in target.iterdir()} == set(row["programs"])
+            and all((target / name).is_file() and judge.sha256(target / name) == digest
+                    for name, digest in row["programs"].items()))
+
+
+def screen_plan(judge, row, root):
+    """The setup window's header line and question; an installed client asks nothing."""
+    ready = screen_ready(judge, row, root / row["version"])
+    return ["Skydive, an OpenAI model, can click and type for you while OpenAI sees your screen. Jarvis asks you before each task.",
+            "" if ready else f"Download freefall {row['version']}, the program that connects to Skydive, {size(row['bytes'])}?"]
+
+
+def screen_status(judge, row, state, root):
+    """One state value: Ready, or what the setup would do."""
+    if platform.machine() != "x86_64":
+        return {"tone": "info", "text": "Not available on this computer", "action": False}
+    if (state / SCREEN_LOCK).exists():
+        with shared(state / SCREEN_LOCK) as held:
+            if not held:
+                return {"tone": "info", "text": "Setting up", "action": False}
+    if screen_ready(judge, row, root / row["version"]):
+        return {"tone": "ok", "text": "Ready", "action": False}
+    stale = root.is_dir() and any(root.iterdir())
+    return {"tone": "warning" if stale else "info", "text": "Needs an update" if stale else "Not set up", "action": True}
+
+
+def screen_install(judge, row, state, root):
+    """Publish the pinned programs under their version with one rename, and
+    remove every other version. A running task keeps the files it holds."""
+    if platform.machine() != "x86_64":
+        raise Unmet("screen=architecture\nSkydive needs a computer with an x86-64 processor.")
+    state.mkdir(parents=True, exist_ok=True, mode=0o700)
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    target = root / row["version"]
+    with exclusive(state / SCREEN_LOCK, wait=0,
+                   busy=Unmet("screen=busy\nAnother window is setting up Skydive. Wait until it is done.")):
+        if not screen_ready(judge, row, target):
+            with tempfile.TemporaryDirectory(prefix=".setup-", dir=root) as scratch:
+                archive, programs = Path(scratch) / "release.tar.gz", Path(scratch) / "programs"
+                programs.mkdir(mode=0o700)
+                print("jarvis-setup: step=screen-download", flush=True)
+                print("Downloading Skydive's program.", flush=True)
+                try:
+                    download(row["url"], archive, row["sha256"], judge, root, full=SCREEN_AGAIN.format("the disk is full. Free some space"),
+                             damaged=SCREEN_AGAIN.format("the download was damaged. Check your network"))
+                except ChildFailed as error:
+                    raise ValueError(f"screen=download code={error.code}\n"
+                                     + SCREEN_AGAIN.format("the download stopped. Check your network")) from None
+                # Only the pinned programs leave the release, each by its own hash.
+                with tarfile.open(archive) as bundle:
+                    members = {Path(member.name).name: member for member in bundle if member.isfile()}
+                    for name, digest in row["programs"].items():
+                        with bundle.extractfile(members[name]) as source, (programs / name).open("wb") as output:
+                            shutil.copyfileobj(source, output)
+                        (programs / name).chmod(0o755)
+                        if judge.sha256(programs / name) != digest:
+                            raise ValueError(f"screen=program-mismatch file={name}")
+                if target.exists():
+                    shutil.rmtree(target)
+                programs.rename(target)
+        for other in root.iterdir():
+            if other != target:
+                shutil.rmtree(other) if other.is_dir() and not other.is_symlink() else other.unlink()
+    print("jarvis-setup: screen=installed", flush=True)
+    print("Skydive is ready.", flush=True)
+
+
 def main():
     """Keep chosen tiers within the producer's current declaration."""
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("verb", choices=("choices", "plan", "release", "install", "status", "update", "probe", "clone"))
-    parser.add_argument("tier", nargs="?", help="the tier; after clone, its verb; after release, bin/vgshell")
+    parser.add_argument("verb", choices=("choices", "plan", "release", "install", "status", "update", "probe", "clone", "screen"))
+    parser.add_argument("tier", nargs="?", help="the tier; after clone or screen, its verb; after release, bin/vgshell")
     args = parser.parse_args()
     judge = measurement()
     state, data = roots()
@@ -1252,6 +1337,17 @@ def main():
             print(json.dumps(clone_status(judge, state, data, tier)))
         else:
             parser.error("clone takes check, install, record, probe, remove or status")
+        return
+    if args.verb == "screen":
+        row, root = judge.manifest(HERE / "artifacts.json")["screenTask"], data.parent / SCREEN
+        if args.tier == "plan":
+            print("\n".join(screen_plan(judge, row, root)))
+        elif args.tier == "install":
+            screen_install(judge, row, state, root)
+        elif args.tier == "status":
+            print(json.dumps(screen_status(judge, row, state, root)))
+        else:
+            parser.error("screen takes plan, install or status")
         return
     if args.verb in ("choices", "status", "update") and args.tier is not None:
         parser.error(f"{args.verb} takes no tier")
