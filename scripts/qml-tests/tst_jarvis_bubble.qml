@@ -494,7 +494,11 @@ Item {
             verify(renderedFrame(bubble));
             const name = findChild(bubble, "statusLine");
             verify(!name.truncated, "the short name stays whole: " + name.width + " of " + name.implicitWidth);
-            service.screenTask = { name: "Reconcile every expense report since January ".repeat(8).trim(), phase: "working", sharedWith: "OpenAI" };
+            // Wider than a 3008 wide layer at the smaller size; the card's
+            // shape settles before its new name shows (the look's lines.settle).
+            const long = "Reconcile every expense report since January ".repeat(16).trim();
+            service.screenTask = { name: long, phase: "working", sharedWith: "OpenAI" };
+            tryCompare(name, "text", long, 2000, "the long name takes the line");
             verify(renderedFrame(bubble));
             verify(name.truncated, "a long name gives way");
             const card = findChild(bubble, "textCard");
@@ -799,10 +803,12 @@ Item {
         }
 
         // Faults whose action names a page, each with the reference's words
-        // and the page and tab it names.
+        // and the page and tab it names. A fault that asking again repairs
+        // is the orb's red look alone (WidgetView.faultStep): its words and
+        // link stand in the orb's name and the console, not on a card.
         function test_a_fault_action_draws_its_page_reference_as_a_link_data() {
             return [
-                { tag: "stopped", engine: "chained", reason: "jarvis-test=unknown", page: "vgs.jarvis", tab: "Settings" },
+                { tag: "stopped", engine: "chained", reason: "jarvis-test=unknown", page: "vgs.jarvis", tab: "Settings", card: false },
                 { tag: "default device", engine: "dictation", reason: "device-lost target=null from=default microphones=0[]", page: "vgs.sound", tab: "" }
             ];
         }
@@ -812,6 +818,11 @@ Item {
                 { gate: { kind: "up" }, engine: { kind: data.engine }, fault: { kind: "error", reason: data.reason, category: "other" } });
             compare(bubble.phase, "error");
             const drawn = shownText();
+            if (data.card === false) {
+                compare(JSON.stringify(drawn), "[]", "a fault asking again repairs draws no card");
+                compare(links().filter(n => n.visible).length, 0, "and no link");
+                return;
+            }
             verify(drawn.length > 0, "the card draws text");
             for (const text of drawn)
                 verify(!/\]\((page|file):/.test(text), "no drawn text shows a reference's raw form: " + text);
