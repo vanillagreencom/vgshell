@@ -742,6 +742,38 @@ ok=bool(opens) and all(r.get("barIndicator")=={"kind":"listening","gen":r.get("g
 print("framed-before-open" if ok else "unframed")
 PY
 }
+jarvis_bubble_point() { # LABEL
+  local lookup=(vgs:layer-glass vgs.jarvis RowButton label "$1")
+  local box previous="" hovered point x y i
+  smoke_poll_tries 100 1
+  for ((i = 1; i <= smoke_poll_n; i++)); do
+    box="$(control_box "${lookup[@]}")" || return 1
+    if [[ $box == absent ]]; then
+      # A missed move can let the capsule hide. Only the orb can show it again.
+      previous=""
+      point="$(jarvis_bubble_orb_centre)" || return 1
+      read -r x y <<<"$point" || return 1
+      hover "$x" "$y" || return 1
+    else
+      point="$(python3 -c 'import json,sys; x,y,w,h=json.loads(sys.argv[1]); print(int(x+w/2), int(y+h/2))' "$box")" || return 1
+      read -r x y <<<"$point" || return 1
+      x=$((x + i % 2))
+      hover "$x" "$y" || return 1
+      hovered="$(control_hovered "${lookup[@]}")" || return 1
+      if [[ $hovered == true && $previous == "$box" ]]; then
+        point="$(control_box "${lookup[@]}")" || return 1
+        if [[ $point == "$box" ]]; then
+          printf '%s %s\n' "$x" "$y"
+          return 0
+        fi
+      fi
+      previous=""
+      if [[ $hovered == true ]]; then previous="$box"; fi
+    fi
+    sleep 0.1
+  done
+  return 1
+}
 jarvis_bubble_click() { # LABEL
   local point x y
   if ! point="$(jarvis_bubble_orb_centre)"; then
@@ -751,7 +783,7 @@ jarvis_bubble_click() { # LABEL
   read -r x y <<<"$point"
   hover "$x" "$y" || { fail "the pointer reaches the orb under the $1 button"; return 0; }
   expect_poll "the pointer on the orb shows the $1 button" 1 jarvis_bubble_buttons "$1"
-  if ! point="$(point_item vgs:layer-glass vgs.jarvis RowButton label "$1")"; then
+  if ! point="$(jarvis_bubble_point "$1")"; then
     fail "the labelled $1 button reports hover before click"
     printf 'jarvis-bubble: pointer-not-ready=%s\n' "$1"
     ipc smoke layerItems vgs.jarvis RowButton label,hovered,visible >&2 || true
