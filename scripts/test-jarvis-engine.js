@@ -5,6 +5,7 @@
 "use strict";
 const { assert, fs, path, cp, tree, world, until: wait } = require("./fixtures/jarvis/audio.js");
 const { EventEmitter, once } = require("node:events");
+const diagnostics = require("node:diagnostics_channel");
 const http = require("node:http");
 const net = require("node:net");
 const { clock, turn } = require("./fixtures/jarvis/playback.js");
@@ -29,6 +30,25 @@ function gate() {
     let open;
     const wait = new Promise(resolve => { open = resolve; });
     return { wait, open };
+}
+
+// The connections this process's fetch holds open for reuse. undici publishes
+// each one on undici:client:connected (undici docs/api/DiagnosticsChannel.md);
+// checked on Node 26.15.1.
+const pooled = new Set();
+diagnostics.subscribe("undici:client:connected", ({ socket }) => {
+    pooled.add(socket);
+    socket.once("close", () => pooled.delete(socket));
+});
+// Ends a case's connections on both sides. A connection only the server
+// closed stays in the client's pool until the client reads its end, and a
+// next case that sends at once fails on it with net=request.
+async function dropConnections(server) {
+    server.closeAll();
+    await Promise.all([...pooled].map(socket => new Promise(resolve => {
+        socket.once("close", resolve);
+        socket.destroy();
+    })));
 }
 
 // The shipped daemon's audit port, which Session's fault records reach.
@@ -1002,7 +1022,7 @@ async function cases(kit, server, only = null, mutation = false) {
         const w = rig(kit, server, { ...options, mutation });
         try { await check(w); } finally {
             await w.close();
-            server.closeAll();
+            await dropConnections(server);
         }
     };
 
@@ -4541,7 +4561,7 @@ async function accountRefusal(kit, root, server) {
                 assert.deepEqual(models(), ["primary"]);
                 assert.equal(server.requests.length, before + 2);
             }
-        } finally { global.fetch = originalFetch; await w.close(); server.closeAll(); server.replies.length = 0; }
+        } finally { global.fetch = originalFetch; await w.close(); await dropConnections(server); server.replies.length = 0; }
     }
 }
 
@@ -4808,6 +4828,12 @@ async function groupSelection(root, server) {
         console.log("control=" + name + " detected");
         controls++;
     }
+    assert.deepEqual(server.faults, [], "selection requests matched the pinned schema");
+    return controls + await keyRefusedGroup(root);
+}
+
+async function groupCases(root, server) {
+    let controls = 0;
     await cases(Fixture.copy(root), server);
     for (const scenario of ["feedback-silenced-text", "spoken-lines", "progress-one-waits",
         "progress-after-refused-line", "progress-line-labels-timer", "progress-line-labels-late", "voice-preview"]) {
@@ -4842,11 +4868,11 @@ async function groupSelection(root, server) {
         console.log("control=home-memory-refusal detected");
         controls++;
     }
-    assert.deepEqual(server.faults, [], "selection requests matched the pinned schema");
-    return controls + await keyRefusedGroup(root);
+    assert.deepEqual(server.faults, [], "case requests matched the pinned schema");
+    return controls;
 }
 
-async function groupDaemonSpeech(root, server) {
+async function daemonSpeechOnce(server) {
     let controls = 0;
     await daemonSpeech(server);
     await daemonSpeech(server, [], "ready", "brain-failed");
@@ -4871,7 +4897,12 @@ async function groupDaemonSpeech(root, server) {
         console.log("control=" + name + " detected");
         controls++;
     }
-    for (const [name, edits] of [
+    return controls;
+}
+
+async function groupDaemonSpeech(root, server, mine, last) {
+    let controls = last ? await daemonSpeechOnce(server) : 0;
+    for (const [name, edits] of mine([
         ["ready before model load", [['speechState.kind === "new" || published) startSpeech(plan.speech);', 'false) startSpeech(plan.speech);']]],
         ["new arguments keep the sidecar", [['|| speechState.kind === "new" || speechIdentity === plan.speech.identity) return;', '|| true) return;']]],
         ["replaced sidecar kept", [['        daemonSpeech?.close();\n        startSpeech(plan.speech);\n    }', '        startSpeech(plan.speech);\n    }']]],
@@ -4882,17 +4913,19 @@ async function groupDaemonSpeech(root, server) {
         ["admission refusal admitted", [['{ kind: "refused", error, publication: row.publication }', '{ kind: "unloaded" }']]],
         ["ordinary hello retries refusal", [['speechState.publication !== plan.speech.publication', 'true']]],
         ["setup publication ignored", [['speechState.publication !== plan.speech.publication', 'false']]]
-    ]) {
+    ])) {
         await assert.rejects(() => daemonSpeech(server, edits, ["admission refusal admitted", "ordinary hello retries refusal", "setup publication ignored"].includes(name) ? "not-ready" : "ready"),
             assert.AssertionError, name + " control must fail");
         console.log("control=" + name + " detected");
         controls++;
     }
-    await assert.rejects(() => daemonSpeech(server,
-        [['if (c.plan.speech.lifetime !== "daemon") c.speech.close();', 'c.speech.close();']], "ready", "brain-failed"),
-        assert.AssertionError, "conversation fault unload control must fail");
-    console.log("control=conversation fault unloads local speech detected");
-    controls++;
+    if (last) {
+        await assert.rejects(() => daemonSpeech(server,
+            [['if (c.plan.speech.lifetime !== "daemon") c.speech.close();', 'c.speech.close();']], "ready", "brain-failed"),
+            assert.AssertionError, "conversation fault unload control must fail");
+        console.log("control=conversation fault unloads local speech detected");
+        controls++;
+    }
     assert.deepEqual(server.faults, [], "daemon-speech requests matched the pinned schema");
     return controls;
 }
@@ -4922,7 +4955,7 @@ async function groupDaemonLoading(root, server) {
     return controls;
 }
 
-async function groupPlants(root, server) {
+async function groupPlants(root, server, mine, last) {
     let controls = 0;
     // Each control plants one defect in a disposable engine copy.
     const plants = [
@@ -5072,7 +5105,7 @@ async function groupPlants(root, server) {
             'remote: recipient.kind === "network" && Net.endpoint(recipient.origin).loopback', "restart-none-loopback-request"],
         ["restart-answer-dropped", 'done("brain-failed", { reason, restart });', 'done("brain-failed", { reason, restart: unrestarted(reason) });', "restart-after-cut-reply"],
     ];
-    for (const [name, needle, replacement, scenario] of plants) {
+    for (const [name, needle, replacement, scenario] of mine(plants)) {
         // The copy asserts its match outside the measured run.
         const kit = Fixture.copy(root, [[needle, replacement]]);
         let failure = null;
@@ -5082,6 +5115,7 @@ async function groupPlants(root, server) {
         console.log("control=" + name + " detected operator=" + failure.operator + ": " + failure.message.split("\n")[0]);
         controls++;
     }
+    if (!last) return controls;
     // Without the daemon's bridge answer port a harness program's request
     // never reaches the engine's fixed line.
     const bridgeKit = Fixture.copy(root);
@@ -5418,7 +5452,7 @@ async function groupToggleSpeech(root, server) {
                 assert.deepEqual(w.faults, []);
             } finally {
                 await w.close();
-                server.closeAll();
+                await dropConnections(server);
             }
         }
     }
@@ -5560,7 +5594,7 @@ async function elevenCases(kit, server, eleven, only = null) {
         w.logs = logs;
         try { await check(w); } finally {
             await w.close();
-            server.closeAll();
+            await dropConnections(server);
         }
     };
     const spoken = () => eleven.posts().map(record => record.text);
@@ -5710,22 +5744,22 @@ async function elevenCases(kit, server, eleven, only = null) {
 }
 
 const FLUSH_RETURNS = ["void output?.return?.(); });", "});"];
-async function groupElevenLabs(root, server) {
+async function groupElevenLabs(root, server, mine, last) {
     let controls = 0;
     const eleven = elevenStandIn();
     await eleven.ready;
     try {
-        await spokenSelection(elevenKit(root, [PLAN]).Engine, eleven);
-        for (const [name, needle, replacement] of SPOKEN_CONTROLS) {
+        if (last) await spokenSelection(elevenKit(root, [PLAN]).Engine, eleven);
+        for (const [name, needle, replacement] of mine(SPOKEN_CONTROLS)) {
             await assert.rejects(() => spokenSelection(elevenKit(root, [PLAN, [needle, replacement]]).Engine, eleven), assert.AssertionError, name + " must turn red");
             console.log("control=" + name + " detected");
             controls++;
         }
-        await elevenCases(elevenKit(root), server, eleven);
+        if (last) await elevenCases(elevenKit(root), server, eleven);
         // Closing flushes playback too: the end closes the request in
         // flight on its own, which the end control below takes away.
-        await elevenCases(elevenKit(root, [FLUSH_RETURNS]), server, eleven, "elevenlabs-end");
-        for (const [name, scenario, engine, backend] of [
+        if (last) await elevenCases(elevenKit(root, [FLUSH_RETURNS]), server, eleven, "elevenlabs-end");
+        for (const [name, scenario, engine, backend] of mine([
             ["elevenlabs-voices-unread", "elevenlabs-voices", [["            if (plan.list !== null && plan.list !== undefined) readVoices(plan.list);\n", ""]], []],
             ["elevenlabs-preview-voice", "elevenlabs-voices", [[".speak(sentenceInput, speaker ?? c.plan.speech.speaker)", '.speak(sentenceInput, "VoiceB")']], []],
             ["elevenlabs-list-unaudited", "elevenlabs-voices", [['const result = audit.before(releaseEvent({ recipients }, identityOf, item.labels, "send", "pending"), start);',
@@ -5739,7 +5773,7 @@ async function groupElevenLabs(root, server) {
                 "yield { pcm: held, sentence: { text: item.content, frames: held.length / 2 } };", "yield { pcm: held };"]]],
             ["elevenlabs-flush-keeps-request", "elevenlabs-barge-in", [FLUSH_RETURNS], []],
             ["elevenlabs-end-keeps-request", "elevenlabs-end", [FLUSH_RETURNS, ["        c.spoken?.close();\n        for (const door of c.retired) door.close();\n        c.retired.clear();\n        c.net.close();\n", ""]], []],
-            ["elevenlabs-failover-closes-voice", "elevenlabs-failover", [["        retire(c, c.net);\n", "        c.net.close();\n"]], []]]) {
+            ["elevenlabs-failover-closes-voice", "elevenlabs-failover", [["        retire(c, c.net);\n", "        c.net.close();\n"]], []]])) {
             await assert.rejects(() => elevenCases(elevenKit(root, engine, backend), server, eleven, scenario), error => {
                 assert.ok(error instanceof assert.AssertionError, name + " must turn " + scenario + " red: " + error);
                 console.log("control=" + name + " detected by=" + JSON.stringify(error.message.split("\n")[0]));
@@ -5751,8 +5785,16 @@ async function groupElevenLabs(root, server) {
     return controls;
 }
 
-const GROUPS = Object.freeze({ selection: groupSelection, "daemon-speech": groupDaemonSpeech, "daemon-loading": groupDaemonLoading, plants: groupPlants, tasks: groupTasks,
-    elevenlabs: groupElevenLabs, "toggle-speech": groupToggleSpeech });
+// NAME's planted faults over COUNT groups, each in a world of its own: most of
+// their time waits out OBSERVE_MS for an observation the fault withholds, so
+// side by side they add no processor load. RUN takes each table through mine,
+// which deals every row to one part, and does its other work in the last part.
+const parts = (name, run, count) => Object.fromEntries(Array.from({ length: count }, (_, part) => [name + "-" + (part + 1),
+    (root, server) => run(root, server, rows => rows.filter((_, row) => row % count === part), part === count - 1)]));
+
+const GROUPS = Object.freeze({ selection: groupSelection, cases: groupCases, ...parts("daemon-speech", groupDaemonSpeech, 2),
+    "daemon-loading": groupDaemonLoading, ...parts("plants", groupPlants, 5), tasks: groupTasks,
+    ...parts("elevenlabs", groupElevenLabs, 2), "toggle-speech": groupToggleSpeech });
 
 async function runGroup(name) {
     await runGroupWithServer(name, GROUPS[name]);
