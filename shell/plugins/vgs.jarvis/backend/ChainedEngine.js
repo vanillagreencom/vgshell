@@ -1958,7 +1958,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     function callLine(c, turn, tool, value) {
         const result = value.results?.[0];
         // A read can check the action's effect without replacing its result.
-        if (Tools.TABLE[tool]?.effect !== "read") turn.completion = undefined;
+        if (value.effect !== "read") turn.completion = undefined;
         if (value.final && tool === "screen.task") {
             turn.completion = ScreenTask.completionLine(value.outcome, result.item.content);
         } else if (value.final && value.outcome === "completed"

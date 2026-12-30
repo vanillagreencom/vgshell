@@ -2086,6 +2086,7 @@ async function cases(kit, server, only = null, mutation = false) {
     for (const [name, result, answer, expected] of [
         ["silent", completedScreen, "", "Skydive finished the task."],
         ["read-after", completedScreen, "", "Skydive finished the task."],
+        ["refined-read", completedScreen, "", "Skydive finished the task."],
         ["muted", completedScreen, "", "Skydive finished the task."],
         ["spoken", completedScreen, "The draft is saved.", "The draft is saved."],
         ["blocked", { outcome: "failed", content: "Skydive could not finish the task.", screenTask: { end: "blocked" } },
@@ -2100,12 +2101,16 @@ async function cases(kit, server, only = null, mutation = false) {
             : { id: "screen", name: "screen_task", arguments: { task: "Save the draft.", name: "Save draft" } };
         const end = gate();
         server.replies.push(calls(call));
-        if (name === "read-after") server.replies.push(calls({ id: "check", name: "windows_list", arguments: {} }));
+        const read = name === "read-after" ? { id: "check", name: "windows_list", arguments: {} }
+            : name === "refined-read" ? { id: "check", name: "shell_argv", arguments: { argv: ["pwd"], cwd: w.workspace, network: false } }
+            : null;
+        if (read) server.replies.push(calls(read));
         server.replies.push(name === "stop" ? pause(end) : text(answer));
         await confirmRelease(w);
-        await requested(w, first + (name === "read-after" ? 3 : 2), "the brain receives the result");
-        assert.deepEqual(w.executions.map(call => call.id),
-            name === "read-after" ? ["screen.task", "windows.list"] : [result ? "screen.task" : "files.mkdir"]);
+        await requested(w, first + (read ? 3 : 2), "the brain receives the result");
+        const expectedCalls = [result ? "screen.task" : "files.mkdir"];
+        if (read) expectedCalls.push(read.name.replace("_", "."));
+        assert.deepEqual(w.executions.map(call => call.id), expectedCalls);
         if (name === "stop") {
             w.runner.dispatch({ type: "stop" });
             end.open();
