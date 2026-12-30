@@ -61,10 +61,13 @@ function evidenceDir(prefix) {
 
 // The version COMMAND reports, `paru v2.1.0 ...` or `makepkg (pacman)
 // 7.1.0`, or null when it cannot say.
-function versionOf(command) {
+function versionOf(command, exact = false) {
     const r = cp.spawnSync(command, ["--version"], { encoding: "utf8", timeout: VERSION_TIMEOUT * 1000, stdio: ["ignore", "pipe", "ignore"],
         cwd: process.env.HOME || "/", env: { ...process.env, LC_ALL: "C" } });
     if (r.error !== undefined || r.status !== 0) return null;
+    // paru 2.2.1 config.rs:1213–1218. A git build reports the same
+    // release number but need not have that release's hook contract.
+    if (exact) return /^paru v(\S+(?: \+git)?) - libalpm v\S+\s*$/.exec(r.stdout)?.[1] ?? null;
     const m = /^(?:\S+ v|makepkg \(pacman\) )([0-9]+\.[0-9]+\.[0-9]+)\b/.exec(r.stdout);
     return m === null ? null : m[1];
 }
@@ -249,4 +252,4 @@ function report(outcome, status) {
     if (failure !== null) process.stderr.write("vgshell: package-outcome=unwritten reason=" + failure + "\n");
 }
 
-module.exports = { afterFailure, claim, consumed, evidenceDir, failed, hold, report, reporting, retireHeld, retryPlan, stepInterval };
+module.exports = { afterFailure, claim, consumed, evidenceDir, failed, hold, report, reporting, retireHeld, retryPlan, stepInterval, versionOf };

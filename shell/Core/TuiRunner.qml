@@ -86,6 +86,14 @@ Scope {
         };
     }
 
+    function autoUpdateProvider(ctx) {
+        return {
+            get state() { return root.frozen(Logic.autoUpdateState(root.runs, root.pending.map(p => p.key))); },
+            run: () => root.start(Logic.tuiAutoUpdate(ctx, Registry.isEnabled(ctx.id),
+                Registry.sourceOf(ctx.manifest), root.runner()), ctx, undefined)
+        };
+    }
+
     // run: one of the calling plugin's own declared scripts, from the
     // snapshot of the revision its instance runs. `done`, when given,
     // receives { code, reason, package } once the run ends or its launcher
@@ -525,7 +533,9 @@ Scope {
     function finish(process, stderr) {
         const line = Logic.tuiLaunchOutcome(process.key, process.completion, stderr);
         if (line !== "") console.error(line);
-        launcher = Logic.tuiLauncherAfter(launcher, process.completion);
+        // A detached run says nothing about the terminal launcher.
+        if (process.key !== Logic.AUTO_UPDATE_KEY)
+            launcher = Logic.tuiLauncherAfter(launcher, process.completion);
         launching = launching.filter(p => p !== process);
         const failed = Logic.tuiLaunchDone(process.completion);
         if (failed !== null) {

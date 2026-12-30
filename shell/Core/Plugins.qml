@@ -284,7 +284,7 @@ Singleton {
         const url = Registry.entryUrl(id, kind);
         if (url === "") return failed("declares no " + kind + " entry point");
         const manifest = Registry.manifests[id];
-        const lent = Logic.lendRefusal(Capabilities.exclusiveHolders(), manifest);
+        const lent = Logic.lendRefusal(Capabilities.exclusiveHolders(), manifest, Registry.sourceOf(manifest));
         if (lent !== "") { console.error("plugins: " + id + " " + lent); return refused; }
         const component = Qt.createComponent(url);
         if (component.status !== Component.Ready) return failed("failed to load: " + component.errorString());
@@ -759,7 +759,7 @@ Singleton {
         const holders = Capabilities.exclusiveHolders();
         const pool = ConfigLogic.SECTIONS.reduce((entries, section) => entries.concat(mount.sections[section].entries), []);
         for (const section of ConfigLogic.SECTIONS) {
-            const wanted = layout[section].filter(e => !Logic.hasOwn(manifests, e.id) || Logic.lendRefusal(holders, manifests[e.id]) === "");
+            const wanted = layout[section].filter(e => !Logic.hasOwn(manifests, e.id) || Logic.lendRefusal(holders, manifests[e.id], Registry.sourceOf(manifests[e.id])) === "");
             const container = sectionContainer(mount.row, section);
             const entries = [];
             for (let i = 0; container !== null && i < wanted.length; ++i) {

@@ -245,6 +245,10 @@ import json, pathlib, sys
 plugin = pathlib.Path(sys.argv[1])
 manifest = plugin / "manifest.json"
 doc = json.loads(manifest.read_text())
+# This installed copy drives the attended path. Only bundled services
+# may hold the capability that starts the saved daily operation.
+doc["capabilities"].remove("autoUpdate")
+del doc["capabilityKinds"]["autoUpdate"]
 assert "finish" not in doc["tui"], doc["tui"]
 doc["tui"]["finish"] = {"script": "tui/finish.sh", "title": "Updates smoke", "size": "default", "presentation": "plain", "entry": {"label": "Updates smoke", "icon": "terminal", "group": "Smoke"}}
 manifest.write_text(json.dumps(doc))

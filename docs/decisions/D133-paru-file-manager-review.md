@@ -8,9 +8,11 @@
 
 **Research**: [VGS-2482](https://linear.app/vanillagreen/issue/VGS-2482/package-review-the-aur-review-runs-inside-parus-own-review-step), [VGS-2472 approved design](https://linear.app/vanillagreen/issue/VGS-2472), [approval through Jarvis under the owner's delegated authority](https://linear.app/vanillagreen/issue/VGS-2482#comment-d72a05e4-4179-44d9-89ba-da9dc65a50c6)
 
-**Decision**: Paru installs and updates use its file-manager review step for the agent review. The agent reads a private copy of the tracked recipe files and the comparison with paru's last accepted commit in the same clone. Paru builds the clones it supplied to that step. VGS keeps no receipt or later binding check. Yay keeps its own review menus.
+**Decision**: Attended paru installs and updates use its file-manager review step for the agent review. The agent reads a private copy of the tracked recipe files and the comparison with paru's last accepted commit in the same clone. Paru builds the clones it supplied to that step. Yay keeps its own review menus.
 
-**Why**: A review before paru fetched its recipes could approve different files from those it built. Later comparisons stopped updates when mirrors or AUR metadata changed, yet version comparisons missed recipe changes without a version increase. Paru owns the reviewed clones and the build order. The private copy keeps agent writes away from those clones and from the run's verdict store. A named skip repeats paru's two review questions once so a changed recipe still receives review.
+[VGS-2625](https://linear.app/vanillagreen/issue/VGS-2625) uses paru's `PreBuildCommand` for Auto update because `--noconfirm` suppresses the file-manager review. Every base, including VGS, requires a clean verdict on that clone. The build guard checks the reviewed tree. A rejected hook stops preparation before builds and dependency installation. The package owner can prepare again only after excluding a new base and its dependents.
+
+**Why**: A review before paru fetched its recipes could approve different files from those it built. Later comparisons stopped updates when mirrors or AUR metadata changed, yet version comparisons missed recipe changes without a version increase. Paru owns the reviewed clones and the build order. The private copy keeps agent writes away from those clones and from the run's verdict store. [D155](D155-skip-builds-through-a-guard.md) owns the attended Skip.
 
 **Rejected**: Gathering a separate recipe copy and admitting later package steps with a receipt. That adds a second content judge without proving that paru builds the reviewed commit.
 

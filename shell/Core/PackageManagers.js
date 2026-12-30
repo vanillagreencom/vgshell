@@ -677,7 +677,7 @@ function parseBuildOrder(text) {
         var row = /^(REPO|AUR) (TARGET|DEP|MAKE) (\S+) ([A-Za-z0-9@_+.-]+(?: [A-Za-z0-9@_+.-]+)*)$/.exec(rows[i]);
         if (row === null || (row[1] === "REPO" && row[4].indexOf(" ") >= 0)
             || (row[1] === "AUR" && !/^[A-Za-z0-9@_+.-]+$/.test(row[3]))) return unreadable(i);
-        row[4].split(" ").forEach(function (name) { packages.push({ origin: row[1], kind: row[2], name: name }); });
+        row[4].split(" ").forEach(function (name) { packages.push({ origin: row[1], kind: row[2], base: row[3], name: name }); });
     }
     return { ok: true, packages: packages };
 }
@@ -703,6 +703,28 @@ function reviewedBuild(plan, reviewCommand, skipReview, config, buildCommand) {
     });
     plan.steps.push([plan.binary].concat(config === undefined ? [] : ["--config", config], PARU_TRACKING));
     return plan;
+}
+
+// VGS-2625. Only the detached Updates presenter calls these plans. Neither
+// is a pkg run action. The guard is mandatory even for a cached package.
+function autoSystem(onPath) {
+    var result = plan("pacman", "upgrade", [], onPath);
+    if (!result.ok) return result;
+    return { ok: true, argv: ["sudo", "-n"].concat(result.plan.steps[0], ["--noconfirm"]) };
+}
+
+function autoAur(onPath, ignored, config, guard, action) {
+    var names = action === "engine-rebuild" ? [ENGINE_REBUILD_TARGET] : action === "reinstall" ? ["vgshell-git"] : [];
+    var result = plan("aur", action, names, onPath, ignored, config);
+    if (!result.ok) return result;
+    if (result.plan.binary !== "paru" || !guard) return { ok: false, error: "aur=unsupported-helper" };
+    var step = result.plan.steps[0];
+    // paru 2.2.1 command_line.rs:176–195,286–295,317–318,335 and
+    // exec.rs:180–184. SudoFlags append, so the config reader refuses
+    // conflicting flags before forming this command.
+    step.splice(1, 0, "--noconfirm", "--nosudoloop", "--batchinstall", "--nofailfast",
+        "--sudo", "sudo", "--sudoflags=-n", "--makepkg", guard);
+    return { ok: true, argv: step, completion: ["paru", "--config", config, PARU_TRACKING] };
 }
 // The helper bootstrap's build of paru's recipe, in the tree the package
 // owner cloned: makepkg(8) -s installs its build dependencies and -i the

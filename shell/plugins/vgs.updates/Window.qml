@@ -59,7 +59,7 @@ FocusScope {
         const request = Logic.tuiRequest(action, source);
         const reply = answered(action === "all" ? shell.ipc.call("update-all", "") : shell.tui.run(request.name, request.args));
         // Hiding destroys this summoned instance; finish its reply first.
-        if (reply === "ok" && action !== "log") shell.surfaces.hide("window");
+        if (reply === "ok" && action !== "log" && action !== "auto-log") shell.surfaces.hide("window");
         return reply;
     }
 
@@ -159,6 +159,19 @@ FocusScope {
                             color: Theme.color.textMuted
                         }
                     }
+                }
+                Callout {
+                    objectName: "updates-auto"
+                    readonly property var notice: Logic.autoNotice(root.values.lastAuto, Time.now.getTime(), Timestamp.text)
+                    width: parent.width
+                    visible: notice !== null
+                    tone: visible ? notice.tone : "info"
+                    title: visible ? notice.title : ""
+                    text: visible ? notice.text : ""
+                    plain: visible && notice.plain
+                    linkText: visible && notice.logRun ? "See log" : ""
+                    onActivated: root.run("auto-log", notice.logRun)
+                    onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
                 }
                 // Why the check did not finish; Refresh is its action.
                 Callout {

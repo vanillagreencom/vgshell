@@ -14,6 +14,10 @@
 #   vgshell-tui check
 #       Check that xdg-terminal-exec is installed.
 #   vgshell-tui reap
+#   vgshell-tui auto-update --run <run>
+#       Start the sole saved daily operation, detached and with closed input.
+#       The presenter writes core/auto-update's starting, running and ended
+#       records. No caller supplies a command, plugin path or package name.
 #       Update the saved results for tasks whose terminal has closed.
 #   vgshell-tui wait --record <key> --run <run>
 #       Wait for a task to end and print its saved result.
@@ -728,7 +732,7 @@ record_start() {
   # Holding the key lock proves every earlier presenter of the key is gone;
   # a lock name one left is only a name, and a waiter that holds its inode
   # keeps it.
-  for stale in "$window_dir/$stem@"*.running.json "$window_dir/$stem@"*.lock; do
+  for stale in "$window_dir/$stem@"*.starting.json "$window_dir/$stem@"*.running.json "$window_dir/$stem@"*.lock; do
     if [[ -e $stale ]]; then rm -f -- "$stale"; fi
   done
   # A waiter for this run starts only once the running record below is
@@ -740,9 +744,41 @@ record_start() {
   flock -n "$run_fd" || { refusal="record=$record_key run=$record_run reason=run-held"; return 1; }
   run_lock="$window_dir/$stem@$record_run.lock"
   started_at="$(record_now)"
-  put_record "$window_dir" "$stem@$record_run.running.json" "$(record_text running null null)" ||
+  local phase="${1:-running}"
+  put_record "$window_dir" "$stem@$record_run.$phase.json" "$(record_text "$phase" null null)" ||
     { refusal="record=$window_dir/$stem@$record_run.running.json reason=unwritable"; return 1; }
   record_active=1
+}
+
+# A closed operation keeps the shell marker and has no terminal to inherit.
+# The presenter alone owns the key and completion locks, including while
+# waiting for systemd-inhibit and the package owner to finish.
+auto_update() {
+  [[ $# == 2 && $1 == --run && $2 =~ $record_run_rule ]] || bad_invocation "auto-update=arguments"
+  record_key=core/auto-update record_run="$2"
+  if [[ $verb == auto-update ]]; then
+    setsid -f "$self" auto-present --run "$record_run" </dev/null >/dev/null 2>&1
+    await_record
+    return
+  fi
+  umask 077
+  window_dir="$record_dir" window_app_id=vgs-auto-update window_title="Auto update"
+  copy_dir="" fail_marker="" mark_file="" outcome_file="" package_outcome="" record_active=0 run_lock="" ran_code=""
+  trap present_exit EXIT
+  record_start starting || exit 1
+  outcome_file="$(mktemp -p "$rt_dir" vgs-tui-outcome.XXXXXXXX)"
+  export VGS_TUI_OUTCOME="$outcome_file" VGS_TUI_OUTCOME_PID=$$ VGS_TUI_RECORD_KEY="$record_key" VGS_TUI_RECORD_RUN="$record_run"
+  VGS_AUTO_LOCK_STATUS=0
+  vgs_tui_lock updates || VGS_AUTO_LOCK_STATUS=$?
+  export VGS_AUTO_LOCK_STATUS
+  put_record "$window_dir" "$stem@$record_run.running.json" "$(record_text running null null)" || exit 1
+  # The fixed owner and its inhibited child hold the same open descriptions.
+  # A lost presenter cannot expose a still-running transaction as idle.
+  if [[ $VGS_AUTO_LOCK_STATUS == 0 ]]; then
+    "$root/bin/vgshell-pkg" auto-update 3>&"$record_fd" 4>&"$run_fd" 5>&"$_vgs_tui_lock_fd" 8>&- 9>&-
+  else
+    "$root/bin/vgshell-pkg" auto-update 3>&"$record_fd" 4>&"$run_fd" 8>&- 9>&-
+  fi
 }
 
 # Writes this run's ended record with CODE, then removes every older ended
@@ -846,7 +882,8 @@ end_running_record() { # FILE STEM RUN REFUSAL_KEY
     printf 'vgshell-tui: refused: %s reason=unreadable\nVGS cannot read the task result. Check whether the task succeeded before trying it again.\n' "$refusal_key" >&2
     return 1
   fi
-  ended="${text/\"state\":\"running\"/\"state\":\"ended\"}"
+  ended="${text/\"state\":\"starting\"/\"state\":\"ended\"}"
+  ended="${ended/\"state\":\"running\"/\"state\":\"ended\"}"
   ended="${ended/\"endedAt\":null/\"endedAt\":\"$(record_now)\"}"
   if [[ $ended != *'"state":"ended"'* || $ended == *'"endedAt":null'* || $ended == *'"state":"running"'* ]]; then
     printf 'vgshell-tui: refused: %s reason=malformed\nVGS cannot read the task result. Check whether the task succeeded before trying it again.\n' "$refusal_key" >&2
@@ -864,10 +901,10 @@ end_running_record() { # FILE STEM RUN REFUSAL_KEY
 # with a null code and the time it was found.
 reap() {
   local file name stem run fd status failed=0 ended_record_text
-  for file in "$record_dir"/*.running.json; do
+  for file in "$record_dir"/*.running.json "$record_dir"/*.starting.json; do
     [[ -e $file ]] || continue
     name="${file##*/}"
-    name="${name%.running.json}"
+    name="${name%.*.json}"
     stem="${name%@*}" run="${name##*@}"
     if ! { exec {fd}>>"$record_dir/$stem.lock"; } 2>/dev/null; then
       printf 'vgshell-tui: refused: reap=%s reason=lock-unopenable\nVGS cannot check a closed task. Restart VGS. If it still fails, report the details above.\n' "$file" >&2
@@ -911,6 +948,7 @@ wait_read() { # STEM
   local stem="$1" ended file key_fd status=0 ended_record_text=""
   ended="$record_dir/$stem@$record_run.ended.json"
   file="$record_dir/$stem@$record_run.running.json"
+  if [[ ! -e $file ]]; then file="$record_dir/$stem@$record_run.starting.json"; fi
   if [[ ! -e $ended && -e $file ]]; then
     # The presenter is gone without its ended record, or it held no run
     # lock. The key lock orders this end against reap and a later run of
@@ -953,6 +991,7 @@ wait_record() {
 verb="${1:-}"
 [[ $# -gt 0 ]] && shift
 case "$verb" in
+  auto-update|auto-present) auto_update "$@" ;;
   launch) parse "$verb" "$@"; check_common; launch ;;
   present) parse "$verb" "$@"; check_common; check_window; present ;;
   check) [[ $# -eq 0 ]] || bad_invocation "argument=$1"; require_terminal ;;

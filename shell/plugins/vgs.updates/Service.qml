@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import qs.Commons
 import "UpdatesLogic.js" as Logic
 
 // Owns vgs.updates runtime state: cached snapshot readback, the last update
@@ -43,6 +44,7 @@ Item {
     // The last update run's outcome, UpdatesLogic.runOutcome of
     // outcome.json, null before one is read.
     property var lastRun: null
+    property var lastAuto: null
     readonly property var shellStartedAt: /^\d+$/.test(Quickshell.env("VGSHELL_STARTED_AT")) ? Number(Quickshell.env("VGSHELL_STARTED_AT")) : null
     // The TUI state this instance last read, null before the first read.
     property var lastTuiState: null
@@ -52,6 +54,7 @@ Item {
     readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/vgshell/updates"
     readonly property string statusPath: stateDir + "/status.json"
     readonly property string outcomePath: stateDir + "/outcome.json"
+    readonly property string autoDir: stateDir + "/auto"
     readonly property string bootPath: "/proc/stat"
     readonly property string bootIdPath: "/proc/sys/kernel/random/boot_id"
     readonly property string restartMarkerPath: stateDir + "/restart-owed"
@@ -80,12 +83,19 @@ Item {
     readonly property string connectivityPath: Quickshell.shellDir + "/../bin/lib/connectivity.js"
     readonly property int currentIntervalMs: Logic.intervalMs(shell === null ? null : shell.settings)
     readonly property var currentTuiState: shell === null || shell.tui === undefined ? ({}) : shell.tui.state
+    readonly property var autoState: shell?.autoUpdate?.state
+    readonly property string autoEnd: autoState?.endedRun ?? ""
+    readonly property string autoTime: shell?.autoUpdate && shell.settings.autoUpdate === true ? shell.settings.autoTime : ""
+    readonly property string grantState: shell?.sudo?.state?.state ?? "unknown"
+    property double autoDue: 0
     // Whether an install run of this plugin's TUIs (shell.tui.state is keyed
     // by script name) has not yet asked its own check: until then its
     // transactions are its own, and that check, which tui/pipeline.sh asks
     // after its last package step, covers them. The log viewer installs
     // nothing.
-    readonly property bool installing: !runChecked && ["update", "update-source"].some(name => (currentTuiState[name] || {}).running === true)
+    // Auto update has its own record and never asks for a check mid-run.
+    readonly property bool installing: autoState?.running === true
+        || (!runChecked && ["update", "update-source"].some(name => (currentTuiState[name] || {}).running === true))
     // The reboot-notice system step, which the core probes again after its
     // run in core/system and after each plugin scan.
     readonly property var rebootStep: shell === null ? null : shell.system.state["reboot-notice"]
@@ -104,6 +114,12 @@ Item {
         offerRebootNotice();
     }
     onCurrentIntervalMsChanged: schedule()
+    onAutoTimeChanged: {
+        autoDue = Logic.nextAutoSlot(autoTime, Date.now());
+        publishNow();
+    }
+    onGrantStateChanged: publishNow()
+    onAutoEndChanged: if (registered && autoEnd !== "") readAutoOutcome()
     onRebootStepChanged: {
         publishNow();
         offerRebootNotice();
@@ -141,6 +157,36 @@ Item {
         lastTuiState = state;
     }
 
+    // A prior ended record may arrive during a live run's restoration.
+    // Only the end of the live run can release its transactions for a check.
+    property var lastAutoState: null
+    onAutoStateChanged: {
+        if (!autoState) return;
+        const state = { auto: autoState };
+        const ended = Logic.tuiRunEnded(lastAutoState, state);
+        lastAutoState = state;
+        if (!ended || autoState.running) return;
+        rebasePackageLog();
+        requestCheck("tui");
+    }
+
+    // Time is the shared wall clock. Consume the slot before asking the
+    // presenter, even on refusal. It claims the local date across restarts.
+    Connections {
+        target: Time
+        enabled: root.autoTime !== ""
+        function onNowChanged() { root.autoTick(Time.now.getTime()); }
+    }
+
+    function autoTick(now) {
+        if (autoDue === 0 || now < autoDue) return;
+        const due = autoDue;
+        autoDue = Logic.nextAutoSlot(autoTime, now);
+        if (now - due >= 60000) return;
+        const reply = shell.autoUpdate.run();
+        if (reply !== "ok") console.warn("updates: " + reply);
+    }
+
     function start() {
         if (shell === null || registered) return;
         registered = true;
@@ -162,8 +208,14 @@ Item {
         // handleChoice reports only the user's Settings press, never a
         // config edit or reload (plugin API, status.handleChoice).
         shell.status.handleChoice("rebootNotice", value => root.takeRebootRequest(value));
+        shell.status.handleActions(press => {
+            if (press.key !== "autoAccess" || !Logic.autoAccess(root.autoTime !== "", root.grantState, root.lastAuto).action)
+                return "refused: action=autoAccess reason=unavailable";
+            return root.shell.tui.open("core/sudo-grant");
+        });
         cacheReader.path = statusPath;
         readOutcome();
+        if (shell.autoUpdate) readAutoOutcome();
         bootReader.path = bootPath;
         bootIdReader.path = bootIdPath;
         packageLogWatch.path = packageLogPath;
@@ -195,6 +247,10 @@ Item {
     }
 
     function updateAll() {
+        if (autoState?.running) {
+            const start = Date.parse(autoState.startedAt);
+            return "refused: auto-update=running" + (isFinite(start) ? " since=" + Timestamp.clock(start) : "");
+        }
         if (rebootSetupRunning) return "busy";
         updateAfterRebootNotice = true;
         if (!Logic.offerRebootNotice(rebootStep, shell.settings.rebootNoticeAnswered)) return finishUpdateOffer();
@@ -484,6 +540,12 @@ Item {
         outcomeReader.running = true;
     }
 
+    function readAutoOutcome() {
+        if (autoReader.running) { autoReader.queued = true; return; }
+        autoReader.command = factsCommand.concat(["auto-outcome", autoDir, autoEnd, autoState?.endedAt ?? ""]);
+        autoReader.running = true;
+    }
+
     function publishNow(completed) {
         if (shell === null) return false;
         const notice = Logic.rebootNoticeValue(rebootStep);
@@ -493,6 +555,8 @@ Item {
         const retry = { source: checkSource, failures: retryFailures };
         const values = Object.assign(Logic.publishValues(snapshot, completed !== true && checking, Date.now(), currentIntervalMs, checkFailure, aurCommand, admission, reading, retry),
             { lastRun: Logic.pendingOutcome(lastRun, shellStartedAt, bootedAt),
+                lastAuto: lastAuto,
+                autoAccess: Logic.autoAccess(autoTime !== "", grantState, lastAuto),
                 restartReading: { owed: restartOwed, unread: restartUnread || restartMarkerUnread } },
             { rebootNotice: notice, rebootNotices: Logic.rebootNoticeChoices(notice), rebootNoticeOwner: Logic.rebootNoticeOwnerValue(rebootStep) });
         const writes = Logic.statusWrites(reported, values);
@@ -548,6 +612,33 @@ Item {
                 else root.takeOutcome(Logic.runOutcome(outcomeOut.text));
             } else console.warn("updates: outcome unreadable: " + (done === null ? "start=failed" : "exit=" + done.code) + " " + outcomeErr.text.trim());
             if (queued) { queued = false; root.readOutcome(); }
+        }
+    }
+
+    // The presenter replaces the outcome before publishing the end record.
+    // Drop a startup read overtaken by that end, then take the newer answer.
+    Process {
+        id: autoReader
+        property bool queued: false
+        property var completion: null
+        stdout: StdioCollector { id: autoOut }
+        onExited: (code, status) => { completion = { code: code, status: status }; }
+        onRunningChanged: {
+            if (running) return;
+            const done = completion;
+            completion = null;
+            if (queued) {
+                queued = false;
+                root.readAutoOutcome();
+                return;
+            }
+            try {
+                if (done === null || done.code !== 0 || done.status !== 0) throw new Error("unreadable");
+                root.lastAuto = JSON.parse(autoOut.text);
+            } catch (error) {
+                root.lastAuto = Logic.autoOutcome(undefined, root.autoEnd, null, null);
+            }
+            root.publishNow();
         }
     }
 

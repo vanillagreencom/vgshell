@@ -25,7 +25,7 @@ Item {
         shortcut: { register: () => "ok" }, surfaces: { hide: () => "ok" },
         ipc: { handle: (name, run) => { root.handlers[name] = run; return "ok"; },
             call: (name, arg) => root.handlers[name] === undefined ? "unknown: " + name : root.handlers[name](arg) },
-        status: { viewed: false, handleChoice: () => "ok", isOk: PluginLogic.statusReplyOk,
+        status: { viewed: false, handleChoice: () => "ok", handleActions: handler => { root.handlers.setup = handler; return "ok"; }, isOk: PluginLogic.statusReplyOk,
             get values() { return root.values; },
             set: (key, value) => {
                 if (key === root.refuseKey) return "refused: status=test-unavailable";
@@ -36,6 +36,7 @@ Item {
     })
     Component { id: serviceComponent; Updates.Service {} }
     Component { id: windowComponent; Updates.Window {} }
+    Component { id: settingComponent; SettingField { width: 480 } }
     UnitCase {
         id: tests
         name: "updates_refresh"
@@ -753,6 +754,146 @@ Item {
 
         function startTui(name) {
             service.shell = Object.assign({}, root.facade, { tui: { state: { [name]: { running: true, endedAt: null } } } });
+        }
+        function test_daily_schedule_data() {
+            return [{ tag: "shipped fields", control: false }, { tag: "without Auto update", control: true }];
+        }
+        function test_daily_schedule(data) {
+            const request = new XMLHttpRequest();
+            request.open("GET", Qt.resolvedUrl("../../shell/plugins/vgs.updates/manifest.json"), false);
+            request.send();
+            const raw = JSON.parse(request.responseText);
+            if (data.control) {
+                delete raw.schema.autoUpdate;
+                delete raw.schema.autoTime;
+                delete raw.settings.autoUpdate;
+                delete raw.settings.autoTime;
+            }
+            const judged = PluginLogic.validateManifest(raw, "/updates");
+            verify(judged.ok, judged.error);
+            const manifest = judged.manifest;
+            if (data.control) expectFailContinue("", "the previous Schedule has no switch or time");
+            compare([manifest.schema.autoUpdate?.type, manifest.schema.autoTime?.type], ["boolean", "enum"]);
+            if (data.control) return;
+            let user = {};
+            let runs = 0;
+            const grants = [];
+            const facade = Object.assign({}, root.facade, {
+                autoUpdate: { run: () => { runs += 1; return "ok"; } },
+                sudo: { state: { state: "inactive" } },
+                tui: { state: {}, open: key => { grants.push(key); return "ok"; } }
+            });
+            const toggle = createTemporaryObject(settingComponent, root, { key: "autoUpdate" });
+            const time = createTemporaryObject(settingComponent, root, { key: "autoTime" });
+            toggle.spec = manifest.schema.autoUpdate;
+            time.spec = manifest.schema.autoTime;
+            function deliver() {
+                const settings = PluginLogic.deliveredSettings(user, manifest).settings;
+                service.shell = Object.assign({}, facade, { settings: settings });
+                toggle.value = settings.autoUpdate;
+                time.value = settings.autoTime;
+                time.visible = !PluginLogic.withheldFields(manifest, root.values, settings).includes(time.key);
+            }
+            function save(key, value) {
+                compare(PluginLogic.settingRefusal(manifest, key, value), "");
+                user = PluginLogic.withSetting(user, manifest, key, value, {});
+                deliver();
+            }
+            toggle.apply.connect(value => save(toggle.key, value));
+            time.apply.connect(value => save(time.key, value));
+            deliver();
+            const control = descendants(toggle).find(item => item instanceof Switch);
+            const selector = descendants(time).find(item => item instanceof Select);
+            compare([control.checked, time.visible, service.autoDue], [false, false, 0]);
+            control.click();
+            compare([control.checked, time.visible, time.value, runs], [true, true, "03:00", 0]);
+            compare(selector.model[selector.currentIndex].value, "03:00");
+            verify(service.autoDue > Date.now());
+            compare(grants, []);
+            const access = PluginLogic.statusRows(manifest, root.values).find(row => row.key === "autoAccess");
+            compare([access.setup, access.action.offered], ["optional", true]);
+            const press = PluginLogic.statusActionRequest(manifest, manifest.id, true, root.values, access.key);
+            compare(press.kind, "handler");
+            compare(root.handlers.setup(press), "ok");
+            compare(grants, ["core/sudo-grant"]);
+            selector.activated(selector.model.findIndex(row => row.value === "16:00"));
+            compare([time.value, runs, new Date(service.autoDue).getHours()], ["16:00", 0, 16]);
+            const due = service.autoDue;
+            control.click();
+            compare([control.checked, time.visible, service.autoDue], [false, false, 0]);
+            const originalClock = Time.now;
+            Time.now = new Date(due);
+            compare(runs, 0);
+            control.click();
+            compare([time.value, runs], ["16:00", 0]);
+            const first = service.autoDue;
+            Time.now = new Date(first - 60000);
+            compare(runs, 0);
+            Time.now = new Date(first);
+            Time.now = new Date(first + 1000);
+            compare(runs, 1);
+            const missed = service.autoDue;
+            Time.now = new Date(missed + 60000);
+            compare(runs, 1);
+            verify(service.autoDue > Time.now.getTime());
+            Time.now = originalClock;
+        }
+        function test_auto_notice_keeps_its_own_log() {
+            const opened = [];
+            const facade = Object.assign({}, root.facade, {
+                tui: { state: {}, run: (name, args) => { opened.push([name, args]); return "ok"; } },
+                autoUpdate: { state: { running: false, endedRun: "7-1", endedAt: "2026-11-21T12:00:00.000Z" } }
+            });
+            service.shell = facade;
+            view.shell = facade;
+            const reader = process("auto-outcome");
+            compare(reader.command.slice(-2), ["7-1", "2026-11-21T12:00:00.000Z"]);
+            const summary = { status: "finished", unchanged: 3, endedAt: Time.now.getTime(), logRun: "7-1",
+                reasons: ["excluded", "build-failed", "test-failed"] };
+            reader.finish(0, 0, JSON.stringify(summary), "");
+            const banner = findChild(view, "updates-auto");
+            compare([banner.visible, banner.tone, banner.linkText], [true, "warning", "See log"]);
+            verify(banner.title.includes("3 packages"));
+            verify(banner.text.includes(Timestamp.text(summary.endedAt, Time.now.getTime())));
+            process("outcome").finish(0, 0, JSON.stringify({ version: 1, ended: "failed", title: "Update failed", text: "Try again.", remedy: "", endedAt: 10 }), "");
+            compare(findChild(view, "updates-run").visible, true);
+            banner.activated();
+            view.run("log");
+            compare(opened, [["log", ["auto", "7-1"]], ["log", []]]);
+            service.readAutoOutcome();
+            process("auto-outcome").finish(0, 0, "null", "");
+            compare(banner.visible, false);
+        }
+        function test_auto_update_holds_checks_through_its_last_transaction() {
+            startup();
+            let log = completed(21);
+            readPackageLog(log);
+            const started = new Date(2026, 10, 21, 3, 0).toISOString();
+            const auto = { running: true, startedAt: started, endedAt: null, code: null };
+            service.shell = Object.assign({}, root.facade, { autoUpdate: { state: auto } });
+            compare(service.installing, true);
+            const prior = Object.assign({}, auto, { endedAt: "2026-11-20T12:00:00.000Z", code: 0 });
+            service.shell = Object.assign({}, service.shell, { autoUpdate: { state: prior } });
+            compare(requests(), 0, "a previous day's ended record cannot release the live run");
+            const refusal = service.updateAll();
+            compare(refusal, "refused: auto-update=running since=" + Timestamp.clock(Date.parse(started)));
+            verify(Logic.replyLine(refusal).includes(Timestamp.clock(Date.parse(started))));
+            for (const second of [30, 40]) {
+                log += completed(second);
+                packageLogView(true).change();
+                settle(false);
+                readPackageLog(log);
+                compare(requests(), 0);
+            }
+            const ended = { running: false, startedAt: null, endedAt: "2026-11-21T12:00:00.000Z", code: 0 };
+            service.shell = Object.assign({}, root.facade, { autoUpdate: { state: ended } });
+            compare(service.installing, false);
+            readPackageLog(log);
+            compare(requests(), 1);
+            admission("online");
+            finishCheck(1);
+            service.shell = Object.assign({}, service.shell);
+            compare(requests(), 0);
         }
         // Later leaves the completed run to send its normal end-of-run
         // check. That read must also carry the restart into the window.

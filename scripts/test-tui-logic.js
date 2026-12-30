@@ -192,6 +192,21 @@ function suite(ctx, check) {
     ];
     const running = Object.assign({ __revision: "r1" }, normal);
     const runner = (launcher, busy) => ({ launcher: launcher, busy: busy, run: "7-1" });
+    const service = { id: "acme.updates", kind: "service", active: true, manifest: { capabilities: ["autoUpdate"], capabilityKinds: {} } };
+    for (const [name, caller, enabled, source, busy, refusal] of [
+        ["the bundled service", service, true, "bundled", [], ""],
+        ["another plugin without the capability", { ...service, id: "acme.other", manifest: { capabilities: ["tui"], capabilityKinds: {} } }, true, "bundled", [], "owner"],
+        ["an installed replacement", service, true, "installed", [], "owner"],
+        ["a disabled service", service, false, "bundled", [], "owner"],
+        ["a released service", { ...service, active: false }, true, "bundled", [], "owner"],
+        ["a window", { ...service, kind: "window" }, true, "bundled", [], "owner"],
+        ["a live run", service, true, "bundled", ["core/auto-update"], "busy"]
+    ]) {
+        const launch = ctx.tuiAutoUpdate(caller, enabled, source, runner("missing", busy));
+        check("Auto update: " + name, launch, refusal
+            ? { ok: false, answer: "refused: tui=auto-update reason=" + refusal, action: "none", key: null }
+            : { ok: true, key: "core/auto-update", run: "7-1", argv: ["auto-update", "--run", "7-1"] });
+    }
     for (const [name, enabled, launcher, busy, script, args, want] of runRows) {
         const r = ctx.tuiRun(running, enabled, "/run/src", runner(launcher, busy), script, args);
         check("tuiRun: " + name, r.ok ? r.argv : [r.answer, r.action], want);
@@ -614,7 +629,8 @@ function suite(ctx, check) {
         ["a key with two slashes", Object.assign({}, runningRecord, { key: "acme.tui/a/b" }), "record key \"acme.tui/a/b\" is not a launch key"],
         ["a run that is a number", Object.assign({}, runningRecord, { run: 7 }), "record run 7 is malformed"],
         ["a run with a slash", Object.assign({}, runningRecord, { run: "7/1" }), "record run \"7/1\" is malformed"],
-        ["an unknown state", Object.assign({}, runningRecord, { state: "paused" }), "record state \"paused\" is not one of running, ended"],
+        ["an unknown state", Object.assign({}, runningRecord, { state: "paused" }), "record state \"paused\" is not one of starting, running, ended"],
+        ["only Auto update has a starting record", Object.assign({}, runningRecord, { state: "starting" }), "record starting requires core/auto-update"],
         ["a running record with a code", Object.assign({}, runningRecord, { code: 0 }), "record code 0 does not fit state running"],
         ["an ended record with a fractional code", Object.assign({}, endedRecord, { code: 1.5 }), "record code 1.5 does not fit state ended"],
         ["an ended record with a string code", Object.assign({}, endedRecord, { code: "0" }), "record code \"0\" does not fit state ended"],
@@ -683,6 +699,27 @@ function suite(ctx, check) {
     check("tuiRuns: no record, no key", ctx.tuiRuns([]), { runs: {}, keys: {} });
     check("tuiBusyKeys: running keys and launching keys, once each", ctx.tuiBusyKeys(runs, ["core/doctor", "acme.tui/hello"]), ["acme.tui/hello", "core/doctor"]);
     check("tuiBusyKeys: a key whose runs all ended is free", ctx.tuiBusyKeys(runs, []).indexOf("acme.tui/update"), -1);
+    const auto = ["starting", "running", "ended"].map(state => {
+        const row = rec("core/auto-update", "10-1", state, state === "ended" ? 0 : null, "08", state === "ended" ? "10" : null);
+        row.window = { appId: "vgs-auto-update", title: "Auto update" };
+        return ctx.tuiRecord(recText(row)).record;
+    });
+    for (const [records, state] of [
+        [[auto[0]], "starting"],
+        [[auto[1], auto[0]], "running"],
+        [[auto[0], auto[1]], "running"],
+        [[auto[2], auto[0], auto[1]], "ended"],
+        [[auto[0], auto[1], auto[2]], "ended"]
+    ]) {
+        const restored = ctx.tuiRuns(records);
+        const live = state !== "ended";
+        check("Auto update restores " + state, restored.runs["10-1"].state, state);
+        check("Auto update holds the restart gate at " + state, ctx.tuiBusyKeys(restored, []), live ? ["core/auto-update"] : []);
+        check("Auto update resumes its lock wait at " + state, ctx.tuiWaitRuns(restored, []),
+            live ? [{ key: "core/auto-update", run: "10-1" }] : []);
+        check("Auto update holds the log gate at " + state, ctx.autoUpdateState(restored, []),
+            { running: live, code: live ? null : 0, endedAt: live ? null : at("10"), startedAt: live ? at("08") : null, endedRun: live ? null : "10-1" });
+    }
     check("tuiState: the plugin's own names, running and last ended", ctx.tuiState(runs, "acme.tui", ["hello", "update", "never"], []), {
         hello: { running: true, code: 0, endedAt: at("02") },
         update: { running: false, code: null, endedAt: at("09") },
@@ -1891,7 +1928,7 @@ const CONTROLS = [
     ["entries sort by key", "return rows.sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; });", "return rows;"],
     ["a label is quoted unless one visible word", "/^[\\x21-\\x7e]+$/.test(name)", "true"],
     ["a crashed launcher is a failure", "if (completion.status === 0 && completion.code === 0)", "if (completion.code === 0)"],
-    ["exit 69 is launcher-missing", "if (completion.status === 0 && completion.code === TUI_LAUNCHER_MISSING)\n        return \"tui: refused: tui=\"", "if (false)\n        return \"tui: refused: tui=\""],
+    ["exit 69 is launcher-missing", "if (key !== AUTO_UPDATE_KEY && completion.status === 0 && completion.code === TUI_LAUNCHER_MISSING)\n        return \"tui: refused: tui=\"", "if (false)\n        return \"tui: refused: tui=\""],
     ["a busy key refuses", "if (runner.busy.indexOf(key) !== -1) {", "if (false) {"],
     ["a busy key asks for its window", "        refusal.action = \"focus\";\n", ""],
     ["a missing launcher refuses", "} else if (runner.launcher === \"missing\") {", "} else if (false) {"],
@@ -1917,7 +1954,7 @@ const CONTROLS = [
     ["a record has a startedAt", "if (typeof value.startedAt !== \"string\" || value.startedAt.length === 0)", "if (false)"],
     ["a record's endedAt fits its state", "if (ended ? typeof value.endedAt !== \"string\" || value.endedAt.length === 0 : value.endedAt !== null)", "if (false)"],
     ["a record's window has an app-id and a title", "if (!isPlainObject(value.window) || typeof value.window.appId !== \"string\" || typeof value.window.title !== \"string\")", "if (!isPlainObject(value.window))"],
-    ["an ended record wins over its run's running one", "if (!hasOwn(runs, record.run) || record.state === \"ended\")", "if (true)"],
+    ["an ended record wins over its run's running one", "if (!hasOwn(runs, record.run) || TUI_RECORD_STATES.indexOf(record.state) > TUI_RECORD_STATES.indexOf(runs[record.run].state))", "if (true)"],
     ["the live run is the one that started last", "if (slot.running === null || record.startedAt > slot.running.startedAt)", "if (slot.running === null)"],
     ["the ended run is the one that started last", "} else if (slot.ended === null || record.startedAt > slot.ended.startedAt) {", "} else if (slot.ended === null) {"],
     ["the ended run is not the one that ended last", "} else if (slot.ended === null || record.startedAt > slot.ended.startedAt) {", "} else if (slot.ended === null || record.endedAt > slot.ended.endedAt) {"],

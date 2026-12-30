@@ -351,6 +351,7 @@ Singleton {
         }),
         theme: themes.provider,
         tui: tuis.provider,
+        autoUpdate: tuis.autoUpdateProvider,
         system: systemSteps.provider,
         sudo: sudoGrant.provider,
         bluetoothAgent: bluetoothAgent.provider,

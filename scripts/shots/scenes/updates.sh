@@ -1,12 +1,11 @@
 # Sourced by scripts/sandbox-shots.sh.
 
 scene_updates_ships() { [[ $manager_scene == settings ]] && ships_plugin vgs.updates && tree_has shell/plugins/vgs.settings/PluginPage.qml "detailScreens"; }
+scene_updates_plan() { scene_use setup-tab; need_setup updates; }
 
 scene_updates_init() {
-  # The Updates page with every tool it requires found: its tab strip holds
-  # Settings and Details alone. Each
-  # requirement command the shell does not find, optional ones included,
-  # since any tool not present gives the page its Setup tab, is stood in by
+  # The Updates page with every tool it requires found. Setup keeps
+  # its completed Tools rows. Each missing command is stood in by
   # a stand-in no step runs: the service reads the planted snapshot
   # (updates_snapshot_plant), so it starts no check, and it only looks the
   # review agents up on the PATH. The smoke set starts Updates turned off
@@ -31,10 +30,84 @@ PY
 
 updates_last_run() { ipc vgs.updates invoke status '' | py_reply 'import json,sys; v=json.load(sys.stdin).get("lastRun"); print(v["ended"] if isinstance(v, dict) else "none")'; }
 
-updates_tabs() { ipc smoke itemValues "$settings_kind" vgs.settings TabPages model | py_reply 'import json,sys; v=json.load(sys.stdin); print(json.dumps(v[0]["model"]) if len(v) == 1 else "tabs=%d" % len(v))'; }
+updates_setup_reading() {
+  ipc smoke setupRows "$settings_kind" vgs.settings | py_reply 'import json,sys
+rows = json.load(sys.stdin)
+tools = [row for row in rows if row["key"] in ("required-tools", "optional-tools")]
+if not tools or any(not row["chips"] for row in tools):
+    print("pending")
+elif any(row["chips"][0][0] != "Done" for row in tools):
+    print(json.dumps(tools))
+else:
+    access = next((row for row in rows if row["key"] == "autoAccess"), None)
+    if access is None:
+        print("tools ready")
+    else:
+        print(" / ".join(button["text"] for button in access["buttons"] if button["enabled"]))'
+}
+
+updates_auto_time() {
+  ipc smoke invokeInstance "$settings_kind" vgs.settings fieldChoice '{"id":"vgs.updates","key":"autoTime"}' |
+    py_reply 'import json,sys; text=sys.stdin.read().strip(); print(json.loads(text)["value"] if text.startswith("{") else text)'
+}
+
+updates_access_step() {
+  status_row vgs.updates autoAccess | py_reply 'import json,sys; print(json.load(sys.stdin)["setup"])'
+}
+
+updates_auto_settings() { # MODE
+  local box
+  expect "the time is hidden while Auto update is off" absent updates_auto_time
+  shots_baseline_safety expect "the schedule fixture turns Auto update on" ok ipc smoke invokeInstance "$settings_kind" vgs.settings applySetting '{"id":"vgs.updates","key":"autoUpdate","value":true}'
+  expect_poll "the daily time reads its default" 03:00 updates_auto_time
+  park_pointer
+  take "updates-$1-settings-on"
+  box="$(surface_box "$settings_surface")" || return 1
+  record_item "updates-$1-settings-on" "$box"
+  settings_setup
+  expect_poll "Setup offers access for Auto update" "Set up access" updates_setup_reading
+  expect "the access step is optional" optional updates_access_step
+  settings_scroll_to 0 || return 1
+  take "updates-$1-setup"
+  box="$(surface_box "$settings_surface")" || return 1
+  record_item "updates-$1-setup" "$box"
+  settings_tab_click Settings || return 1
+  expect_poll "Settings returns after the access shot" Settings settings_tab_text
+  shots_baseline_safety expect "the schedule fixture turns Auto update off" ok ipc smoke invokeInstance "$settings_kind" vgs.settings applySetting '{"id":"vgs.updates","key":"autoUpdate","value":false}'
+  expect_poll "the daily time is hidden again" absent updates_auto_time
+}
+
+updates_auto_notice() { # MODE
+  local dir="$home/.local/state/vgshell/updates/auto" box
+  python3 - "$dir" <<'PY' || return 1
+import json, pathlib, sys, time
+folder = pathlib.Path(sys.argv[1])
+run = "shots-1"
+log = folder / run / "update.log"
+log.parent.mkdir(parents=True)
+log.write_text("Auto update\n")
+now = int(time.time() * 1000)
+packages = [dict(name=name, source="aur", pending=True, result=result, cause="")
+            for name, result in [("first", "excluded"), ("second", "build-failed"), ("third", "test-failed")]]
+result = dict(run=run, startedAt=now-900000, endedAt=now-720000, status="finished", cause="",
+              packages=packages, unchanged=3, incomplete=False, snapshot="taken", restart=False, log=run+"/update.log")
+(folder / "outcome.json").write_text(json.dumps(result))
+PY
+  ipc smoke invokeInstance service vgs.updates readAutoOutcome '' >/dev/null || return 1
+  expect_poll "the notice offers the bound log" '"See log"' ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto linkText
+  park_pointer
+  take "updates-$1-auto"
+  box="$(surface_box window:Updates)" || return 1
+  record_item "updates-$1-auto" "$box"
+  rm -f -- "$dir/outcome.json" "$dir/shots-1/update.log"
+  rmdir -- "$dir/shots-1" "$dir"
+  ipc smoke invokeInstance service vgs.updates readAutoOutcome '' >/dev/null || return 1
+  expect_poll "the notice fixture is gone" false ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto visible
+}
 
 scene_updates() { # MODE
-  local command commands at fixture box
+  local command commands at fixture box power_fixture=false
+  devices_ready updates-shot || return 0
   updates_requirement_standins=()
   commands="$(python3 -c 'import json,sys; print("\n".join(r["command"] for r in json.load(open(sys.argv[1]))["requirements"] if "command" in r))' "$repo/shell/plugins/vgs.updates/manifest.json")" ||
     fail "the Updates requirements are unreadable"
@@ -43,6 +116,10 @@ scene_updates() { # MODE
     printf '#!/bin/sh\nexit 99\n' >"$shim/$command" && chmod 755 "$shim/$command" || fail "the $command stand-in is not written"
     updates_requirement_standins+=("$command")
   done <<<"$commands"
+  if tree_has shell/plugins/vgs.updates/manifest.json '"org.freedesktop.UPower"' && [[ $(power_bus_has org.freedesktop.UPower) == false ]]; then
+    power_start_mocks shots-updates
+    power_fixture=true
+  fi
   updates_snapshot_plant
   tree_rescan "the Updates requirement stand-ins are scanned"
   expect "enabling vgs.updates for its page shots is allowed" ok ipc shell setPluginEnabled vgs.updates true
@@ -53,13 +130,22 @@ scene_updates() { # MODE
   expect_poll "the Settings window maps for the Updates page" 1 settings_count
   setup_tab_page vgs.updates
   park_pointer
-  expect_poll "the Updates page draws no Setup tab before its Settings shot" '["Settings", "Details"]' updates_tabs
+  settings_setup
+  expect_poll "Setup shows completed tools with no access request" "tools ready" updates_setup_reading
+  expect "Setup has no warning with Auto update off" clear setup_tab_warning
+  settings_tab_click Settings || return 1
+  expect_poll "Settings returns after the tools reading" Settings settings_tab_text
   take "updates-$1-settings"
+  box="$(surface_box "$settings_surface")" || return 1
+  record_item "updates-$1-settings" "$box"
+  if tree_has shell/plugins/vgs.updates/manifest.json '"autoTime"'; then
+    updates_auto_settings "$1" || fail "the Auto update setting shots failed"
+  fi
   page_details
   at="$(ipc smoke scrollTo "$settings_kind" vgs.settings 0)" || at=""
   [[ $at == "["* ]] || fail "the Updates Details tab did not scroll to its top: ${at:-no reply}"
   park_pointer
-  expect_poll "the Updates page draws no Setup tab before its Details shot" '["Settings", "Details"]' updates_tabs
+  expect "Setup has no warning before the Details shot" clear setup_tab_warning
   take "updates-$1-details"
   settings_close
   # The window after a run that stopped with nothing left to do.
@@ -70,10 +156,20 @@ scene_updates() { # MODE
   expect_poll "the Updates window maps after a stopped run" open updates_window
   park_pointer
   take "updates-$1-window"
-  fixture="$(python3 - "$home/.local/state/vgshell/updates/status.json" <<'PY'
-import json, sys
+  box="$(surface_box window:Updates)" || return 1
+  record_item "updates-$1-window" "$box"
+  if tree_has shell/plugins/vgs.updates/Service.qml 'function readAutoOutcome()'; then
+    updates_auto_notice "$1" || fail "the Auto update notice shot failed"
+  fi
+  # A refresh can replace the cache while the window is open. Build the
+  # partial check from the known packages with a fresh timestamp.
+  fixture="$(python3 - "$checkout/scripts/smoke/fixtures/updates-status.json" <<'PY'
+import json, sys, time
 with open(sys.argv[1]) as source:
     snapshot = json.load(source)
+snapshot["checkedAt"] = int(time.time() * 1000)
+for row in snapshot["sources"]:
+    row["checkedAt"] = snapshot["checkedAt"]
 aur = next(row for row in snapshot["sources"] if row["source"] == "aur")
 aur["unchecked"] = 2
 print(json.dumps({"args": [json.dumps(snapshot)]}))
@@ -95,6 +191,7 @@ PY
   for command in "${updates_requirement_standins[@]}"; do
     rm -f -- "${shim:?}/$command"
   done
+  if "$power_fixture"; then power_stop_mocks; fi
   tree_rescan "the Updates requirement stand-ins are removed"
 }
 

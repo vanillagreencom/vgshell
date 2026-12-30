@@ -363,6 +363,62 @@ launch_row "vgshell tui present" "$(lines --app-id=org.vgs.tui "--title=VGS · e
 launch_row "vgshell tui present with a title and a size" "$(lines --app-id=org.vgs.tui.tall "--title=VGS · Up" -- "$subject" present --presentation full -- "$stubs/exits" 1)" \
   "$repo/bin/vgshell" tui present --title Up --size tall -- "$stubs/exits" 1
 
+# The headless presenter retains the shell marker and private channel and
+# launch cannot supply a command. Only the test copy's package stand-in runs.
+auto_root="$tmp/auto"
+mkdir -p "$auto_root/bin"
+cp -- "$subject" "$auto_root/bin/"
+ln -s -- "$repo/bin/lib" "$auto_root/bin/lib"
+cat >"$auto_root/bin/vgshell-pkg" <<'SH'
+#!/bin/sh
+test "$#" = 1 && test "$1" = auto-update && test "$VGSHELL_RUNNER_PID" = 4242 || exit 2
+test -f "$VGS_TUI_OUTCOME" && test "$VGS_TUI_RECORD_KEY" = core/auto-update || exit 3
+if read -r line; then exit 4; fi
+exit 9
+SH
+chmod +x "$auto_root/bin/vgshell-pkg"
+plain_run env VGSHELL_RUNNER_PID=4242 "$auto_root/bin/vgshell-tui" auto-update --run auto-1 -- record
+check "a command appended to Auto update is refused" test "$plain_status" == 2
+# setsid -f reports the fork, not the presenter's exit. Run the child
+# synchronously in this private stub so its records are ready to read.
+cat >"$auto_root/bin/setsid" <<'SH'
+#!/bin/sh
+test "$1" = -f || exit 2
+shift
+"$@"
+exit 0
+SH
+chmod +x "$auto_root/bin/setsid"
+plain_run env PATH="$auto_root/bin:$stubs:$base_path" VGSHELL_RUNNER_PID=4242 "$auto_root/bin/vgshell-tui" auto-update --run auto-1
+check "the launcher waited for the headless presenter" test "$plain_status" == 0
+auto_record="$rt/vgshell/tui/core@auto-update@auto-1"
+check "the presenter retains each state and the command's exit" python3 - "$auto_record" <<'PY'
+import json, sys
+for state in ('starting', 'running', 'ended'):
+    with open(sys.argv[1] + '.' + state + '.json') as stream:
+        record = json.load(stream)
+    assert record['state'] == state and record['run'] == 'auto-1'
+    assert record['code'] == (9 if state == 'ended' else None)
+PY
+# An interrupted presenter can leave only its first record.
+mv -- "$auto_record.starting.json" "$auto_record-crash.starting.json"
+python3 - "$auto_record-crash.starting.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as stream:
+    record = json.load(stream)
+record['run'] = 'auto-1-crash'
+with open(sys.argv[1], 'w') as stream:
+    json.dump(record, stream, separators=(',', ':'))
+PY
+plain_run "$subject" reap
+check "an interrupted start ends without a success code" python3 - "$auto_record-crash.ended.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as stream:
+    record = json.load(stream)
+assert record['state'] == 'ended' and record['code'] is None
+PY
+rm -f -- "$auto_record".*.json "$auto_record-crash.ended.json" "$rt/vgshell/tui/core@auto-update.lock"
+
 # The exit record: present writes the running record before the command
 # runs and the ended record, with the command's code, after it, and holds
 # the key's lock meanwhile.

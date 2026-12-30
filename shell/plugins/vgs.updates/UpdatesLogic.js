@@ -547,7 +547,7 @@ function statusRecordBytes(values) {
 function statusWrites(previous, next) {
     var before = previous || {};
     var out = [];
-    var keys = ["restartReading", "lastRun", "pending", "lastCheck", "checkState", "sources", "admission", "rebootNotice", "rebootNotices", "rebootNoticeOwner"];
+    var keys = ["restartReading", "lastRun", "lastAuto", "autoAccess", "pending", "lastCheck", "checkState", "sources", "admission", "rebootNotice", "rebootNotices", "rebootNoticeOwner"];
     // Readers see each write. Mask before entry and unmask only after all
     // fields belong to the complete accepted result or qualified history.
     if (next.checking === true) keys.unshift("checking");
@@ -555,9 +555,9 @@ function statusWrites(previous, next) {
     for (var i = 0; i < keys.length; i++) {
         var key = keys[i];
         if (next[key] === undefined) continue;
-        // A null is no reading yet, except lastRun's: no outcome to show,
+        // A null is no reading yet, except the two outcomes: no result to show,
         // which withdraws one an expiry or an absent file no longer keeps.
-        if (next[key] === null && (key !== "lastRun" || !hasOwn(before, key) || before[key] === null)) continue;
+        if (next[key] === null && (["lastRun", "lastAuto"].indexOf(key) === -1 || !hasOwn(before, key) || before[key] === null)) continue;
         if (!hasOwn(before, key) || !sameJson(before[key], next[key])) out.push({ key: key, value: clone(next[key]) });
     }
     return out;
@@ -625,6 +625,32 @@ function nextTimerDelay(snapshot, checking, now, interval, failedAt, cacheRead, 
 
 function shouldRunCheck(snapshot, checking, now, interval, failedAt, bootedAt) {
     return !checking && nextCheckDelay(snapshot, false, now, interval, failedAt, bootedAt) === 0;
+}
+
+// The first future occurrence of the saved local HH:MM. A switch press or
+// reload during the chosen minute arms tomorrow. A spring clock change can
+// normalize a missing hour to a different one, which is a missed slot.
+function nextAutoSlot(time, now) {
+    if (time === "") return 0;
+    var today = new Date(now);
+    var hour = Number(time.slice(0, 2));
+    var minute = Number(time.slice(3));
+    var slot = new Date(today.getFullYear(), today.getMonth(), today.getDate(), hour, minute);
+    if (slot.getTime() <= now || slot.getHours() !== hour || slot.getMinutes() !== minute)
+        slot = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1, hour, minute);
+    return slot.getTime();
+}
+
+function autoAccessNeeded(outcome) {
+    return outcome && outcome.status === "failed" && outcome.cause === "System updates need permission. Set up access in Updates.";
+}
+
+function autoAccess(enabled, grant, outcome) {
+    if (!enabled && !autoAccessNeeded(outcome)) return { hidden: true };
+    if (grant === "active") return { tone: "ok", text: "System updates have permission" };
+    if (grant === "nixos") return { tone: "info", text: "VGS cannot grant access on NixOS", available: false,
+        hint: "Auto update needs pacman and sudo" };
+    return { tone: "warning", text: "System updates need permission", action: true };
 }
 
 // Whether a run of one of the plugin's TUIs ended between PREVIOUS and
@@ -1027,6 +1053,99 @@ function windowNotice(values) {
     return { tone: tone, title: title, text: check.hint === undefined ? "" : RETRY_ENDINGS[checkHintRow(check.hint)[1]].window };
 }
 
+// bin/vgshell-pkg publishes the run and its immutable log together. A
+// reaped presenter can leave the previous result in place. Never show it
+// as the answer of a different run, or infer a count from partial evidence.
+function autoOutcome(value, endedRun, endedAt, logRun) {
+    if (value === null && !endedRun) return null;
+    var partial = { status: "incomplete", endedAt: endedAt, logRun: logRun, cause: "", unchanged: null };
+    if (!isPlainObject(value) || typeof value.run !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(value.run)
+            || (endedRun && endedRun !== value.run) || value.log !== value.run + "/update.log"
+            || !Number.isSafeInteger(value.endedAt) || value.endedAt < 0
+            || ["finished", "failed", "skipped", "incomplete"].indexOf(value.status) < 0
+            || typeof value.cause !== "string" || typeof value.incomplete !== "boolean" || !Array.isArray(value.packages))
+        return partial;
+    var result = { status: value.status, endedAt: value.endedAt, logRun: logRun, cause: value.cause.slice(0, 200),
+        unchanged: null, updated: 0, reasons: [] };
+    if (value.status === "skipped") return result;
+    var incomplete = value.incomplete || value.status === "incomplete" || (Array.isArray(value.inventory) && value.inventory.length > 0);
+    var names = Object.create(null);
+    var unchanged = 0;
+    for (var i = 0; i < value.packages.length; i++) {
+        var pkg = value.packages[i];
+        if (!isPlainObject(pkg) || typeof pkg.name !== "string" || pkg.name === "" || hasOwn(names, pkg.name)
+                || typeof pkg.pending !== "boolean" || ["updated", "unchanged", "excluded", "build-failed", "test-failed", "install-failed", "unattempted", "unknown"].indexOf(pkg.result) < 0)
+            return partial;
+        names[pkg.name] = true;
+        if (!pkg.pending) continue;
+        if (pkg.result === "unknown") incomplete = true;
+        else if (pkg.result === "updated") result.updated++;
+        else {
+            unchanged++;
+            if (result.reasons.indexOf(pkg.result) < 0) result.reasons.push(pkg.result);
+        }
+    }
+    // A failed engine repair still needs attention after any AUR build
+    // failure. Keep the runner's cause and the Update all recovery path.
+    if (value.engine && (value.engine.cause || ["mismatch", "unread"].indexOf(value.engine.state) >= 0)) {
+        result.status = "failed";
+        result.engineRepair = true;
+        return result;
+    }
+    if (incomplete) {
+        if (value.status !== "failed") result.status = "incomplete";
+        return result;
+    }
+    if (value.status === "failed" && (value.systemExit !== 0 || !result.reasons.some(function (reason) {
+        return reason === "build-failed" || reason === "test-failed";
+    }))) return result;
+    if (unchanged !== value.unchanged) return partial;
+    // A system upgrade that finished can leave a failed build or test
+    // behind. The package-level warning names what remains.
+    result.status = "finished";
+    result.unchanged = unchanged;
+    return result;
+}
+
+function autoNotice(outcome, now, timeText) {
+    if (!isPlainObject(outcome)) return null;
+    var time = Number.isSafeInteger(outcome.endedAt) ? timeText(outcome.endedAt, now) : "";
+    var when = time === "" ? "" : " · " + time;
+    var notice = { tone: "info", title: "Last Auto update" + when, text: "", logRun: outcome.logRun, plain: true };
+    if (outcome.status === "skipped") {
+        notice.title = "Auto update skipped" + when;
+        notice.text = outcome.cause;
+    } else if (outcome.status === "failed") {
+        notice.tone = "danger";
+        notice.title = "Auto update failed" + when;
+        notice.text = outcome.cause || "Refresh to check which updates are available.";
+        if (outcome.engineRepair) notice.text += "\nRun Update all before restarting VGS.";
+        if (autoAccessNeeded(outcome)) {
+            notice.plain = false;
+            notice.text = "System updates need permission. [Set up access in Updates](page:vgs.updates/Setup/autoAccess).";
+        }
+    } else if (outcome.status === "incomplete") {
+        notice.tone = "warning";
+        notice.title = "Auto update incomplete" + when;
+        notice.text = "Some updates could not be checked. " + (outcome.updated > 0
+            ? "Updated " + countText(outcome.updated, "package") + "." : "Refresh to see what is still available.");
+    } else if (outcome.unchanged > 0) {
+        notice.tone = "warning";
+        notice.title = "Last Auto update left " + countText(outcome.unchanged, "package") + " unchanged";
+        var reasons = [];
+        if (outcome.reasons.indexOf("excluded") >= 0) reasons.push("A recipe review");
+        if (outcome.reasons.indexOf("build-failed") >= 0) reasons.push("a build");
+        if (outcome.reasons.indexOf("test-failed") >= 0) reasons.push("a package test");
+        if (reasons.length === 3) notice.text = "A recipe review, a build and a package test did not pass.";
+        else if (reasons.length > 0) notice.text = reasons[0].charAt(0).toUpperCase() + reasons[0].slice(1) + " did not pass.";
+        else notice.text = "The package manager left updates for the next run.";
+        if (time !== "") notice.text += "\n" + time;
+    } else {
+        notice.text = outcome.updated > 0 ? "Updated " + countText(outcome.updated, "package") + "." : "The packages were already up to date.";
+    }
+    return notice;
+}
+
 // One plain Callout keeps the result and the next step together. Engine
 // repair must finish first; a restart remedy already gives the step. A
 // stop with no remedy leaves the user nothing to do, and the rows already
@@ -1301,7 +1420,10 @@ function tuiRequest(action, source) {
         if (typeof source !== "string" || source === "") throw new Error("updates: action source needs a source");
         return { name: "update-source", args: [source] };
     case "log": return { name: "log", args: [] };
-    default: throw new Error("updates: action " + JSON.stringify(action) + " is not one of all, source, log");
+    case "auto-log":
+        if (typeof source !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(source)) throw new Error("updates: invalid Auto update run");
+        return { name: "log", args: ["auto", source] };
+    default: throw new Error("updates: action " + JSON.stringify(action) + " is not one of all, source, log, auto-log");
     }
 }
 
@@ -1309,6 +1431,9 @@ function tuiRequest(action, source) {
 // answers `check` gives, `started` and `queued`.
 function replyLine(reply) {
     if (reply === "ok" || reply === "started" || reply === "queued" || reply === "busy" || /^refused: tui=\S+ reason=busy$/.test(reply)) return "";
+    var auto = /^refused: auto-update=running(?: since=(\d\d?:\d\d(?: [AP]M)?))?$/.exec(reply);
+    if (auto) return (auto[1] ? "Auto update has been running since " + auto[1] : "Auto update is running")
+        + ". See the result in Updates when it finishes.";
     if (/reason=launcher-missing/.test(reply)) return "The setup window could not open. VGS is missing its terminal launcher, xdg-terminal-exec. Reinstall VGS to restore it.";
     return "VGS could not open the update action. Try again.";
 }

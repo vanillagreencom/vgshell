@@ -510,7 +510,7 @@ Singleton {
         if (enable !== "") return enable;
         const monitorRefusal = Logic.monitorRuleRefusal(manifests, enabledIds, holders, id);
         if (monitorRefusal !== "") return monitorRefusal;
-        return Logic.lendRefusal(holders, manifests[id]);
+        return Logic.lendRefusal(holders, manifests[id], sourceOf(manifests[id]));
     }
 
     // The key a slot loads plugin `id` under: its id and source revision

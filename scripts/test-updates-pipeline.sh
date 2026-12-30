@@ -2284,6 +2284,25 @@ row_log() {
   assert "the log TUI leaves the window to the pager with no prompt" out_lacks "Press any key"
   log_tui yes extra
   assert "the log TUI refuses an argument" test "$status:$(first_line)" == "2:This update request is invalid. Open Updates and try again."
+  local auto="$state/vgshell/updates/auto"
+  mkdir -p -- "$auto/7-1"
+  printf 'Auto update\n' >"$auto/7-1/update.log"
+  printf '%s\n' '{"run":"7-1","endedAt":1000,"status":"finished","cause":"","incomplete":false,"log":"7-1/update.log","packages":[],"unchanged":0}' >"$auto/outcome.json"
+  log_tui yes auto 7-1
+  assert "See log opens the bound Auto update log after an attended run" seq_is "less -R +G -- $auto/7-1/update.log"
+  log_tui yes auto ../other
+  assert "See log rejects an argument outside the run id" test "$status" == 2
+  log_tui yes auto 7-2
+  assert "a missing log never opens another run's log" test ! -s "$tmp/seq"
+  assert "the outcome reader keeps its log and reports a partial result after interruption" "${base_env[@]}" "$node_bin" - "${PLUGIN:-$plugin}/bin/facts" "$tree/bin/lib/qml-library.js" "$auto" <<'JS'
+const [facts, loader, dir] = process.argv.slice(2);
+const assert = require("node:assert/strict");
+const read = (run) => JSON.parse(require("node:child_process").execFileSync(process.execPath, [facts, loader, "auto-outcome", dir, run, ""], { encoding: "utf8" }));
+assert.deepEqual([read("7-1").status, read("7-1").logRun], ["finished", "7-1"]);
+assert.deepEqual([read("7-2").status, read("7-2").logRun], ["incomplete", null]);
+require("node:fs").writeFileSync(dir + "/outcome.json", "{");
+assert.deepEqual([read("7-1").status, read("7-1").logRun], ["incomplete", "7-1"]);
+JS
 }
 
 # Read the pipeline's argv at the package-owner boundary, without config

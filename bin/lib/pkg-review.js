@@ -281,8 +281,8 @@ async function ui(kind, ...args) {
 // The package owner's effective helper-config adapter's answer for
 // BINARY: { answer: { config, explicit, chroot } }, or { answer: null,
 // cause } with the adapter's refusal key when it refused.
-function helperConfig(binary) {
-    const r = query([process.execPath, path.join(__dirname, "pkg-config.js"), binary]);
+function helperConfig(binary, automatic = false) {
+    const r = query([process.execPath, path.join(__dirname, "pkg-config.js"), binary, ...(automatic ? ["--auto"] : [])]);
     if (!r.error && r.status === 0) return { answer: JSON.parse(r.stdout) };
     const key = /refused: (\S+(?: error=\S+)?)/.exec(r.stderr || "");
     return { answer: null, cause: key ? key[1] : "adapter=" + (r.error?.code || r.status || r.signal) };
@@ -516,11 +516,11 @@ function assertCloneOutsideWriteRoots(clone, evidence) {
 // aur-fetch 0.11.3 Fetch::make_view supplies clone symlinks, convenience
 // .PKGBUILD/.SRCINFO links and optional .diff links; only clones are bases.
 // https://docs.rs/crate/aur-fetch/0.11.3/source/src/fetch.rs
-function copyView(view, evidence, bootstrapClone) {
-    const sources = bootstrapClone ? [["paru", bootstrapClone]] : fs.readdirSync(view)
+function copyView(view, evidence, single, automatic = false) {
+    const sources = single ? [single] : fs.readdirSync(view)
         .filter(name => fs.statSync(path.join(view, name)).isDirectory()).map(name => [name, path.join(view, name)]);
     if (!sources.length) throw new Error("Paru supplied no AUR build files to review.");
-    const published = publishedPackages();
+    const published = automatic ? null : publishedPackages();
     const bases = [], links = [];
     fs.mkdirSync(path.join(evidence, "build"), { mode: 0o700 });
     fs.mkdirSync(path.join(evidence, "recipe"), { mode: 0o700 });
@@ -533,7 +533,7 @@ function copyView(view, evidence, bootstrapClone) {
         const folder = path.join(evidence, "build", base);
         fs.mkdirSync(folder, { mode: 0o700 });
         const delta = path.join(evidence, "recipe", base + ".diff");
-        const copied = query([commandFile("python3"), path.join(__dirname, "pkg-review-copy.py"), clone, folder, ...(bootstrapClone ? [] : [delta])]);
+        const copied = query([commandFile("python3"), path.join(__dirname, "pkg-review-copy.py"), clone, folder, ...(single ? [] : [delta])]);
         if (copied.error || copied.status !== 0)
             throw new Error("The tracked AUR build files could not be copied.", { cause: copied.error ? "copy=unstarted error=" + copied.error.code : copied.stderr.trim() || "copy=failed status=" + (copied.status ?? copied.signal) });
         const snapshot = JSON.parse(copied.stdout);
@@ -543,7 +543,7 @@ function copyView(view, evidence, bootstrapClone) {
         if (!same(declared, [base]) || !names.length || names.some(name => dependencyName(name) !== name)) throw new Error("An AUR recipe has unreadable package names.");
         if (!snapshot.files.includes("PKGBUILD")) throw new Error("An AUR recipe has no tracked PKGBUILD.");
         // A base is exempt only when every split package has the publisher.
-        const own = names.every(name => judge.publisher(name, true, published.names) === "vgs");
+        const own = !automatic && names.every(name => judge.publisher(name, true, published.names) === "vgs");
         if (own) {
             fs.rmSync(folder, { recursive: true });
             if (snapshot.compared) fs.unlinkSync(delta);
@@ -586,6 +586,24 @@ function installedVersions(names, config) {
 }
 // DB is the configuration's DBPath and INSTALLED installedVersions' answer,
 // each read once per review.
+function recipeEvidence(pending, config, pristine) {
+    const lines = [], deterministic = [];
+    const db = output(["pacman-conf", "--config", config, "DBPath"]).trim();
+    if (!path.isAbsolute(db)) throw new Error("The installed package scripts could not be located.");
+    const installed = installedVersions(pending.flatMap(base => base.names), config);
+    for (const base of pending) {
+        lines.push(...base.names.map(name => "aur " + name + " ? ?"));
+        const first = base.names.filter(name => installed.get(name) === null);
+        lines.push("recipe " + base.base + " " + (first.length === base.names.length ? "new" : base.compared ? "compared" : "unbased"));
+        if (first.length < base.names.length) lines.push(...first.map(name => "first-install " + name));
+        const scripts = installEvidence(base, installed, db, pristine);
+        lines.push(...scripts.lines);
+        deterministic.push(...scripts.risks);
+    }
+    fs.writeFileSync(path.join(pristine, "packages.txt"), lines.join("\n") + "\n", { mode: 0o600 });
+    return deterministic;
+}
+
 function installEvidence(base, installed, db, evidence) {
     const risks = [], lines = [];
     for (const name of base.names) {
@@ -1000,7 +1018,7 @@ function dropReviewAuthorizations() {
 // be interactive and keeps the terminal. Shown messages say why a run
 // failed, so the log line stands in only without them. The exit status is
 // judged before the verdict, so a run that failed gives none.
-async function agentAttempt(run, pristine, plan, names, account) {
+async function agentAttempt(run, pristine, plan, names, account, automatic = false) {
     const diagnostic = fields => process.stderr.write("vgshell: review-diagnostic: agent=" + (plan.agent || "command") + " " + fields + "\n");
     if (account.state === "missing") {
         diagnostic("account=missing");
@@ -1014,21 +1032,23 @@ async function agentAttempt(run, pristine, plan, names, account) {
         const prompt = fs.readFileSync(path.join(__dirname, "review/third-party.md"), "utf8").replaceAll("{review_dir}", evidence);
         const launch = judge.reviewCommand(plan, { home: agentHome(), evidence });
         const env = agentEnvironment(plan.agent, account, process.env);
-        const shown = await ui("show", "Reviewing AUR build files as your user" + (account.state === "account" ? ", on the account in " + shownFolder(account.directory) : ""), ...launch.argv);
-        if (shown.cancelled) return shown;
+        if (!automatic) {
+            const shown = await ui("show", "Reviewing AUR build files as your user" + (account.state === "account" ? ", on the account in " + shownFolder(account.directory) : ""), ...launch.argv);
+            if (shown.cancelled) return shown;
+        }
         const ended = await interactive([...launch.argv, prompt + launch.promptEnd], { cwd: launch.cwd, env, streams: held.length ? streams : undefined });
         const stopped = stoppedStatus(ended);
         if (stopped !== null) return { cancelled: true, status: stopped };
         const unrun = Boolean(ended.error) || ended.status !== 0;
         const verdict = unrun ? null : readVerdict(path.join(evidence, "verdict"), names);
         const messages = held.length ? judge.agentMessages(plan.agent, ...held.map(file => fs.readFileSync(file, "utf8")), !verdict?.ok) : [];
-        if (messages.length) {
+        if (!automatic && messages.length) {
             const told = await ui("messages", "Messages from " + plan.label, messages.join("\n"));
             if (told.cancelled) return told;
         }
         if (verdict?.ok) return { verdict };
         if (!unrun || !messages.length) diagnostic(unrun ? "status=" + (ended.error ? "unstarted error=" + ended.error : ended.status ?? ended.signal) : "verdict=" + JSON.stringify(verdict.problem));
-        return { failure: failureSentence(plan, account, unrun ? "unrun" : "no-verdict"), unrun };
+        return { failure: failureSentence(plan, account, unrun ? "unrun" : "no-verdict"), unrun, ...(automatic ? { problem: verdict?.problem || messages.join(" ") } : {}) };
     } finally {
         fs.rmSync(evidence, { recursive: true, force: true });
         for (const stream of streams) fs.closeSync(stream);
@@ -1055,7 +1075,7 @@ async function reviewFiles(run, view, config, bootstrapClone = null) {
     // A failed agent may change its copy; a fallback gets these bytes again.
     const pristine = fs.mkdtempSync(path.join(run, "snapshot-"));
     try {
-        const bases = copyView(view, pristine, bootstrapClone);
+        const bases = copyView(view, pristine, bootstrapClone ? ["paru", bootstrapClone] : null);
         writeJson(path.join(run, "view.json"), bases.map(base => ({ base: base.base, tree: base.tree, names: base.names, clone: base.clone })));
         const track = built => writeJson(path.join(run, "tracking.json"), built.map(base => develBase(base.fields)).filter(base => base !== null));
         track(bases);
@@ -1071,19 +1091,7 @@ async function reviewFiles(run, view, config, bootstrapClone = null) {
         const pending = bases.filter(base => !Object.hasOwn(store, key(base)));
         if (!pending.length) return 0;
         const names = pending.flatMap(base => base.names);
-        const lines = [], deterministic = [];
-        const db = output(["pacman-conf", "--config", config, "DBPath"]).trim();
-        if (!path.isAbsolute(db)) throw new Error("The installed package scripts could not be located.");
-        const installed = installedVersions(names, config);
-        for (const base of pending) {
-            lines.push(...base.names.map(name => "aur " + name + " ? ?"));
-            const first = base.names.filter(name => installed.get(name) === null);
-            lines.push("recipe " + base.base + " " + (first.length === base.names.length ? "new" : base.compared ? "compared" : "unbased"));
-            if (first.length < base.names.length) lines.push(...first.map(name => "first-install " + name));
-            const scripts = installEvidence(base, installed, db, pristine);
-            lines.push(...scripts.lines); deterministic.push(...scripts.risks);
-        }
-        fs.writeFileSync(path.join(pristine, "packages.txt"), lines.join("\n") + "\n", { mode: 0o600 });
+        const deterministic = recipeEvidence(pending, config, pristine);
         const snapshot = settingsRead(), settings = snapshot.settings;
         const initial = judge.initialChoice(settings, foundAgents(settings));
         let answer = !initial.ask ? { value: initial.action === "review" ? "Review" : "Install without review" }
@@ -1340,6 +1348,77 @@ function guardRecords(run) {
 // The bases of the last view paru handed RUN's review: { base, tree,
 // names, clone }, clone the real path paru builds it in.
 function viewBases(run) { return readJson(path.join(run, "view.json")); }
+
+// The saved review command and the attended publisher exemption cannot
+// authorize a background build. The only headless command with versioned
+// evidence for the confinement flags is PackageReview's codex-cli 0.180.0.
+function autoAgent() {
+    const settings = settingsRead().settings;
+    const plan = judge.reviewPlan(settings, foundAgents(settings));
+    if (plan.state !== "agent") throw new Error(plan.state === "command" ? "Custom review commands need a terminal." : "The review agent is unavailable.");
+    if (plan.agent !== "codex" || output([plan.agent, "--version"]).trim() !== "codex-cli 0.180.0")
+        throw new Error("This version of " + plan.label + " is unavailable for Auto update.");
+    const account = judge.reviewAccount(plan.agent, settings.account || "", discoveredFolders().folders);
+    if (account.state !== "account") throw new Error("The review account is unavailable.");
+    return { plan, account };
+}
+
+// paru 2.2.0 and 2.2.1 (f3448894 install.rs:1173–1190,1698–1709)
+// run this fixed callback in the fetched clone. A nonzero exit stops the
+// entire preparation before either repo_install or build_install_pkgbuilds.
+async function autoHook(run) {
+    reviewRun(run);
+    const state = readJson(path.join(run, "auto.json"));
+    const base = process.env.PKGBASE, clone = fs.realpathSync(process.cwd());
+    const expected = state.order.filter(row => row.base === base);
+    const names = expected.map(row => row.name);
+    if (!managers.validName(base) || path.basename(clone) !== base || !process.env.VERSION ||
+        !names.length || names.some(name => state.ignored.includes(name))) {
+        writeJson(path.join(run, "rejected.json"), { reason: "The AUR build order changed." });
+        return 1;
+    }
+    const pristine = fs.mkdtempSync(path.join(run, "snapshot-"));
+    const store = readJson(path.join(run, "verdicts.json"));
+    const record = { base, names, clone, tree: null, agent: null, verdict: "unavailable", concerns: [] };
+    try {
+        const [recipe] = copyView(null, pristine, [base, clone], true);
+        record.names = recipe.names;
+        record.tree = recipe.tree;
+        if (!names.every(name => recipe.names.includes(name)) || recipe.names.some(name => state.ignored.includes(name)))
+            throw new Error("The recipe's package names changed.");
+        const key = base + ":" + recipe.tree;
+        if (store[key]?.verdict === "clean" && store[key].clone === clone) return 0;
+        const risks = recipeEvidence([recipe], state.config, pristine);
+        dropReviewAuthorizations();
+        const { plan, account } = autoAgent();
+        record.agent = plan.agent;
+        const answer = await agentAttempt(run, pristine, plan, recipe.names, account, true);
+        record.verdict = answer.verdict?.verdict || "unavailable";
+        record.concerns = [...risks.map(risk => risk.sentence), ...(answer.verdict?.flags || []).map(flag => flag.name + " " + flag.concern)]
+            .map(text => judge.failureLines(text).join(" "));
+        if (answer.cancelled) throw new Error("The review was interrupted.");
+        if (!answer.verdict) throw new Error(answer.problem || answer.failure);
+        if (record.concerns.length) throw new Error(record.concerns.join(" "));
+        if (record.verdict !== "clean") throw new Error("The review did not give a clean verdict.");
+        record.decision = "accepted";
+        store[key] = record;
+        writeJson(path.join(run, "verdicts.json"), store);
+        writeJson(path.join(run, "view.json"), Object.values(store).filter(entry => entry.decision === "accepted"));
+        const tracking = viewTracking(run);
+        const devel = develBase(recipe.fields);
+        if (devel !== null && !tracking.includes(devel)) writeJson(path.join(run, "tracking.json"), tracking.concat(devel));
+        return 0;
+    } catch (error) {
+        record.reason = judge.failureLines(error.message).join(" ");
+        record.decision = "skipped";
+        store[base + ":" + record.tree] = record;
+        writeJson(path.join(run, "verdicts.json"), store);
+        writeJson(path.join(run, "rejected.json"), record);
+        return 1;
+    } finally {
+        fs.rmSync(pristine, { recursive: true, force: true });
+    }
+}
 // The tree of CLONE's HEAD commit, as pkg-review-copy.py reads the
 // reviewed tree, with the same hardening: no inherited GIT_ variable, no
 // system or global configuration, replacement object, hook or fsmonitor.
@@ -1394,6 +1473,9 @@ async function reviewBuild(run, words) {
             const entry = reviewRunStorage(() => readJson(path.join(run, "verdicts.json")))[base + ":" + tree];
             decision = typeof entry?.decision === "string" ? entry.decision : null;
             if (decision !== "accepted") cause = decision === "skipped" ? "skipped" : "not-reviewed";
+            else if (fs.existsSync(path.join(run, "auto.json")) && (entry.verdict !== "clean" || entry.concerns.length ||
+                words.some(word => ["--nocheck", "--skipinteg", "--skipchecksums", "--skippgpcheck", "--config", "-d", "--nodeps"].includes(word))))
+                cause = "auto-guard";
         }
     }
     if (cause !== null) {
@@ -1478,6 +1560,106 @@ function outsideReview(run) {
 // pending, the package names helperReviewCovered read, which name an
 // upgrade's failed package for its retry; null when unread or the review
 // is turned off.
+// A failed hook stops before mutation. Only a new exclusion may restart
+// preparation, and only within the first complete native build order.
+function autoExclusions(order, rejected, ignored, targets) {
+    if (!rejected.base || !rejected.names?.length || rejected.names.some(name => ignored.includes(name)))
+        throw new Error(rejected.reason || "The AUR build order changed.");
+    const bases = [];
+    for (const base of new Set(order.map(row => row.base))) {
+        const names = order.filter(row => row.base === base).map(row => row.name);
+        const file = path.join(path.dirname(rejected.clone), base, ".SRCINFO");
+        const fields = judge.srcinfoFields(fs.readFileSync(file, "utf8"));
+        if (!fields.some(field => field.key === "pkgbase" && field.value === base) ||
+            !names.every(name => fields.some(field => field.key === "pkgname" && field.value === name)))
+            throw new Error("The AUR dependency list is incomplete.");
+        bases.push({ base, names, fields });
+    }
+    const skipped = skipDependents(bases, rejected.names);
+    const excluded = skipNeeded(bases, skipped, targets);
+    return excluded.filter(name => !ignored.includes(name)).map(name => ({
+        name, result: "excluded", cause: rejected.names.includes(name) ? rejected.reason :
+            skipped.includes(name) ? "Depends on " + rejected.base + "." : "Only needed by excluded packages."
+    }));
+}
+
+// The release tag, not the version prefix, binds the native hook contract.
+// paru 2.2.1 f3448894: config.rs:665–684,972–1000,1054–1061,
+// exec.rs:96–101, install.rs:1169–1190,1226–1255,1698–1709,2320–2323.
+// The fixed string is the only sh -c input. The path travels in the
+// environment and the hook reads PKGBASE and VERSION as data.
+async function autoAur(targets, ignored, action, execute, result) {
+    const version = require("./pkg-retry.js").versionOf("paru", true);
+    if (!["2.2.0", "2.2.1"].includes(version))
+        throw new Error("Auto update cannot review packages with paru " + (version || "(unknown version)") + ".");
+    const { answer, cause } = helperConfig("paru", true);
+    if (!answer) throw new Error("AUR configuration unavailable. " + cause);
+    const { config, selected } = answer;
+    const run = newRun();
+    try {
+        const guard = launcher(run, "build", ["review-build", "--run", run, "--"]);
+        const hook = launcher(run, "hook", ["auto-review", "--run", run]);
+        const conf = path.join(run, "paru.conf");
+        fs.writeFileSync(conf, (selected ? "Include = " + selected + "\n" : "") +
+            '[bin]\nPreBuildCommand = "$VGS_AUTO_REVIEW"\n', { mode: 0o600, flag: "wx" });
+        const env = { ...process.env, LC_ALL: "C", PARU_CONF: conf, VGS_AUTO_REVIEW: hook };
+        const named = action === "engine-rebuild" ? [managers.ENGINE_REBUILD_TARGET] : targets;
+        const command = ["paru", "--config", config, "-Po", "--", ...named];
+        const read = query(command, env);
+        const parsed = managers.parseBuildOrder(read.stdout || "");
+        if (read.error || read.status !== 0 || read.stderr || !parsed.ok)
+            throw new Error("Paru could not read the complete AUR build order.");
+        const order = parsed.packages.filter(row => row.origin === "AUR");
+        if (!targets.every(name => order.some(row => row.name === name)))
+            throw new Error("Paru did not list every pending package.");
+        const limit = new Set(order.map(row => row.base)).size;
+        for (let attempt = 0; attempt <= limit; attempt++) {
+            const plan = managers.autoAur(onPath, ignored, config, guard, action);
+            if (!plan.ok) throw new Error(plan.error);
+            const rejectedFile = path.join(run, "rejected.json");
+            fs.rmSync(rejectedFile, { force: true });
+            writeJson(path.join(run, "auto.json"), { config, order, ignored });
+            const ended = await execute(plan.argv, env);
+            const builds = guardRecords(run);
+            if (fs.existsSync(rejectedFile)) {
+                if (ended.status === 0 || builds.length !== 0) throw new Error("Paru continued after a refused review.");
+                const rejected = readJson(rejectedFile);
+                const excluded = autoExclusions(order, rejected, ignored, targets);
+                if (!excluded.length) throw new Error("No new AUR package could be excluded.");
+                result.exclusions.push(...excluded);
+                ignored.push(...excluded.map(item => item.name));
+                if (targets.every(name => ignored.includes(name))) return;
+                continue;
+            }
+            const verdict = judge.classifyInstallFailure({ builder: "paru", env, status: ended.status, signal: ended.signal,
+                versions: { paru: version, makepkg: require("./pkg-retry.js").versionOf("makepkg") },
+                targets: order.map(row => row.name), skipped: ignored, interval: ended.interval });
+            const failures = builds.filter(row => ["failed", "refused"].includes(row.result));
+            for (const failure of failures) {
+                const names = order.filter(row => row.base === failure.base).map(row => row.name);
+                const tested = verdict.kind === "check-only" && verdict.base === failure.base;
+                for (const name of names) result.exclusions.push({ name, result: tested ? "test-failed" : "build-failed",
+                    cause: tested ? "The package tests failed." : failure.cause || ended.cause, status: failure.status ?? ended.status });
+            }
+            if (ended.status !== 0) {
+                result.incomplete ||= !failures.length;
+                throw new Error(ended.cause);
+            }
+            if (failures.length) throw new Error("A guarded build failed.");
+            const accepted = Object.values(readJson(path.join(run, "verdicts.json"))).filter(entry => entry.decision === "accepted");
+            if (!targets.every(name => ignored.includes(name) || accepted.some(entry => entry.names.includes(name))))
+                throw new Error("Paru did not review every pending package.");
+            const tracking = await execute(plan.completion, env);
+            if (tracking.status !== 0 || tracking.errorLine) result.tracking = "Paru could not update its list of development packages.";
+            return;
+        }
+        throw new Error("The AUR build order kept changing.");
+    } finally {
+        result.reviews.push(...Object.values(readJson(path.join(run, "verdicts.json"))).map(({ clone, ...entry }) => entry));
+        fs.rmSync(run, { recursive: true, force: true });
+    }
+}
+
 async function withReview(action, manager, names, ignored = [], installs = [], config, execute) {
     const original = { names, ignored, installs, config };
     if (manager !== "aur" || action === "remove") return execute(original);
@@ -1540,5 +1722,5 @@ async function bootstrap(tree) {
         return result === null ? null : finalOutcome("aur", "makepkg", result, ["paru"]);
     } finally { fs.rmSync(run, { recursive: true, force: true }); }
 }
-module.exports = { accountChoices, available, savedAccount, bootstrap, buildRoot, customMode, judge, settingsRead, settingsWrite, createRun, withReview, reviewFiles, reviewBuild,
+module.exports = { accountChoices, available, savedAccount, bootstrap, buildRoot, customMode, judge, settingsRead, settingsWrite, createRun, withReview, reviewFiles, reviewBuild, autoHook, autoAur,
     refuseFileManagerFlags, resultLine, runOwnedQuery, signInHere, terminalChild, workRoot, ownedDirectory, privateFile, ui, orphanInfo, unavailableCustom };

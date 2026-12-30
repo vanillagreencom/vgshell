@@ -2786,7 +2786,7 @@ const { load } = require(path.join(checkout, "bin/lib/qml-library.js"));
 const logic = load(path.join(tree, "shell/Core/PluginLogic.js"));
 const probe = JSON.parse(fs.readFileSync(fixture, "utf8"));
 const held = Object.fromEntries(probe.capabilities.map(name => [name, probe.id]));
-console.log(ids.filter(id => logic.lendRefusal(held, JSON.parse(fs.readFileSync(path.join(tree, "shell/plugins", id, "manifest.json"), "utf8"))) !== "").join(","));
+console.log(ids.filter(id => logic.lendRefusal(held, JSON.parse(fs.readFileSync(path.join(tree, "shell/plugins", id, "manifest.json"), "utf8")), "bundled") !== "").join(","));
 JS
   )" || { fail "the requested providers' fixture conflicts are unreadable"; return 1; }
   [[ -n $conflicts ]] || return 0

@@ -260,6 +260,18 @@ function verify(logic) {
   const failedPkg = probeSnapshot(logic, { pkg: probe("", 1, "vgshell: refused: lock=failed"), self: probe(SELF_CURRENT), plugins: probe([]), themes: probe([]) }, now);
   same(failedPkg.sources[0], { source: "packages", label: "Packages", count: null, packages: [], checkedAt: null, error: "exit=1 lock=failed", note: null });
 
+  const local = (day, hour, minute) => new Date(2026, 10, day, hour, minute).getTime();
+  for (const [time, now, expected] of [
+    ["", local(21, 2, 59), 0],
+    ["03:00", local(21, 2, 59), local(21, 3, 0)],
+    ["03:00", local(21, 3, 0), local(22, 3, 0)],
+    ["03:00", local(21, 3, 1), local(22, 3, 0)],
+    ["00:00", local(30, 23, 59), local(31, 0, 0)]
+  ]) assert.equal(logic.nextAutoSlot(time, now), expected);
+  for (const [enabled, grant, offered] of [
+    [false, "inactive", false], [true, "active", false], [true, "inactive", true],
+    [true, "unknown", true], [true, "nixos", false]
+  ]) assert.equal(logic.autoAccess(enabled, grant).action === true, offered);
   assert.equal(logic.tuiRunEnded({}, {}), false);
   assert.equal(logic.tuiRunEnded(null, { update: { running: false, code: 0, endedAt: "2026-10-05T03:30:10.000Z" } }), false);
   assert.equal(logic.tuiRunEnded({}, { update: { running: false, code: 0, endedAt: "2026-10-05T03:30:10.000Z" } }), true);
@@ -274,6 +286,36 @@ function verify(logic) {
   // A withdrawn outcome clears the published one; other nulls write nothing.
   same(logic.statusWrites({ lastRun: { ended: "failed" } }, { lastRun: null }), [{ key: "lastRun", value: null }], "a withdrawn outcome clears the banner");
   same(logic.statusWrites({}, { lastRun: null }), [], "no outcome before one was published writes nothing");
+  same(logic.statusWrites({ lastAuto: { status: "finished" } }, { lastAuto: null }), [{ key: "lastAuto", value: null }]);
+  same(logic.statusWrites({}, { autoAccess: { hidden: true } }), [{ key: "autoAccess", value: { hidden: true } }]);
+  const pkg = (name, result, pending = true) => ({ name, result, pending, source: "aur", cause: "" });
+  const autoReport = { run: "7-1", endedAt: 10, status: "finished", cause: "", incomplete: false,
+    log: "7-1/update.log", unchanged: 3, packages: [pkg("one", "excluded"), pkg("two", "build-failed"),
+      pkg("three", "test-failed"), pkg("dependency", "excluded", false), pkg("replaced", "updated")] };
+  for (const [label, value, ended, tone, count] of [
+    ["three starting targets", autoReport, "7-1", "warning", 3],
+    ["a failed test after the system upgrade", { ...autoReport, status: "failed", systemExit: 0 }, "7-1", "warning", 3],
+    ["a failed test and engine repair", { ...autoReport, status: "failed", systemExit: 0, engine: { state: "mismatch", cause: "Quickshell needs a rebuild.", repaired: false } }, "7-1", "danger", null],
+    ["an unread engine", { ...autoReport, status: "failed", systemExit: 0, engine: { state: "unread", cause: "VGS could not check Quickshell compatibility.", repaired: false } }, "7-1", "danger", null],
+    ["an inventory error", { ...autoReport, inventory: [{ source: "aur", error: "unreadable" }] }, "7-1", "warning", null],
+    ["ready", { ...autoReport, packages: [pkg("one", "updated")], unchanged: 0 }, "7-1", "info", 0],
+    ["skipped", { ...autoReport, status: "skipped", cause: "Another update was running." }, "7-1", "info", null],
+    ["permission", { ...autoReport, status: "failed", cause: "System updates need permission. Set up access in Updates." }, "7-1", "danger", null],
+    ["partial list", { ...autoReport, incomplete: true }, "7-1", "warning", null],
+    ["duplicate package", { ...autoReport, packages: autoReport.packages.concat(pkg("one", "excluded")) }, "7-1", "warning", null],
+    ["wrong count", { ...autoReport, unchanged: 4 }, "7-1", "warning", null],
+    ["foreign log", { ...autoReport, log: "8-1/update.log" }, "7-1", "warning", null],
+    ["interrupted run", autoReport, "8-1", "warning", null],
+    ["unreadable result", undefined, "7-1", "warning", null]
+  ]) {
+    const outcome = logic.autoOutcome(value, ended, 12, ended);
+    const notice = logic.autoNotice(outcome, 20, Timestamp.text);
+    same([notice.tone, outcome.unchanged, notice.logRun], [tone, count, ended], label);
+    if (notice.tone === "warning" && count === null) assert.equal(outcome.status, "incomplete", label);
+  }
+  assert.equal(logic.autoOutcome(null, "", null, null), null);
+  same(logic.tuiRequest("auto-log", "7-1"), { name: "log", args: ["auto", "7-1"] });
+  assert.throws(() => logic.tuiRequest("auto-log", "../log"));
   same(logic.statusWrites({ pending: 1 }, { pending: null }), [], "an unknown count keeps the published one");
   // The last run's outcome.json: a valid file is the published value, a
   // malformed one none.
@@ -835,6 +877,8 @@ try {
 }
 
 const controls = [
+  ["an interrupted Auto update cannot inherit a previous result", "(endedRun && endedRun !== value.run)", "false"],
+  ["the scheduled minute is already past at activation", "slot.getTime() <= now", "slot.getTime() < now"],
   ["git update rows show the commit target", 'pkg.new !== null && /-git$/.test(pkg.name) ? "latest commit" : pkg.new', 'pkg.new'],
   ["a missing launcher needs installation repair", 'if (/reason=launcher-missing/.test(reply))', 'if (false)'],
     ["diagnostics stay out of display text", 'function errorText(reason, causeOnly) {', 'function errorText(reason, causeOnly) { return String(reason);'],
@@ -948,7 +992,7 @@ const controls = [
   ["a newer boot clears restart-only results", 'if (typeof bootedAt === "number" && bootedAt > outcome.endedAt) return null;', ""],
   ["other failures survive a restart", 'if (outcome === null || (outcome.remedy !== "shell-restart" && outcome.remedy !== "computer-restart")) return outcome;', 'if (outcome === null || (outcome.remedy !== "shell-restart" && outcome.remedy !== "computer-restart" && outcome.remedy !== "")) return outcome;'],
   ["a computer restart remedy does not repeat the step", 'if (run.remedy !== "update-all" && run.remedy !== "computer-restart") {', 'if (run.remedy !== "update-all") {'],
-  ["a withdrawn outcome is written", 'if (next[key] === null && (key !== "lastRun" || !hasOwn(before, key) || before[key] === null)) continue;', "if (next[key] === null) continue;"],
+  ["a withdrawn outcome is written", 'if (next[key] === null && (["lastRun", "lastAuto"].indexOf(key) === -1 || !hasOwn(before, key) || before[key] === null)) continue;', "if (next[key] === null) continue;"],
   ["failed probe is reported", "if (!probe || probe.status !== 0) return { ok: false, error: commandError(name, probe || { status: null, stderr: \"\" }) };", "if (!probe || probe.status !== 0) return { ok: true, value: [] };"],
 ];
 

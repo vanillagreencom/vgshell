@@ -49,6 +49,8 @@
 //       state, optional user-facing cause and sanitized diagnostic
 //   facts <loader> outcome <file>   the last run's outcome JSON; converts
 //       older saved outcomes in place before judging the current format
+//   facts <loader> auto-outcome <directory> <ended-run> <ended-at>
+//       the latest Auto update summary and its available log, or null
 //   facts <loader> outcome-write <file> <ended> <title> <text> <remedy> <0|1>
 //       the pipeline's outcome. Keep a pending engine repair unless this
 //       run reports a newer repair failure or confirms the engine is settled.
@@ -152,6 +154,36 @@ case "engine-qt": {
         const detail = read.detail === "" ? "" : " detail=" + read.detail;
         line("diagnostic", "updates: engine-qt=unread reason=" + read.reason + status + detail);
     }
+    break;
+}
+case "auto-outcome": {
+    if (!source || !path.isAbsolute(source) || args.length !== 2) refuse("auto-outcome=arguments", 2);
+    const [endedRun, timestamp] = args;
+    const endedAt = Date.parse(timestamp);
+    let value;
+    try {
+        const fd = fs.openSync(path.join(source, "outcome.json"), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+        try {
+            const stat = fs.fstatSync(fd);
+            if (!stat.isFile() || stat.uid !== process.getuid()) throw new Error("unsafe");
+            value = JSON.parse(fs.readFileSync(fd, "utf8"));
+            if (value === null) value = undefined;
+        } finally { fs.closeSync(fd); }
+    } catch (error) {
+        if (error.code === "ENOENT") value = null;
+    }
+    // Keep the log of an interrupted run if the presenter published it
+    // before the outcome. Never resolve a filename from the result's text.
+    const run = endedRun || value?.run;
+    let logRun = null;
+    if (typeof run === "string" && /^[a-z0-9][a-z0-9-]*$/.test(run)) {
+        try {
+            const folder = path.join(source, run);
+            const log = fs.lstatSync(path.join(folder, "update.log"));
+            if (fs.lstatSync(folder).isDirectory() && log.isFile() && log.uid === process.getuid()) logRun = run;
+        } catch {}
+    }
+    process.stdout.write(JSON.stringify(logic().autoOutcome(value, endedRun, Number.isFinite(endedAt) ? endedAt : null, logRun)) + "\n");
     break;
 }
 case "outcome":

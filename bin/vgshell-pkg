@@ -214,7 +214,7 @@ const path = require("path");
 
 const repo = path.join(__dirname, "..");
 const table = require(path.join(__dirname, "lib", "qml-library.js")).load(path.join(repo, "shell", "Core", "PackageManagers.js"));
-const { Refusal, refuse, main, commandFile, onPath, readConfig, readUserConfig, refuseOutsideTerminal, shellWord, lockFile } = require(path.join(__dirname, "lib", "judge-files.js"));
+const { Refusal, refuse, main, commandFile, onPath, readConfig, readUserConfig, refuseOutsideTerminal, shellWord, lockFile, readJson, replaceFile } = require(path.join(__dirname, "lib", "judge-files.js"));
 
 const OS_RELEASE = ["/etc/os-release", "/usr/lib/os-release"];
 const RUNNER = path.join(__dirname, "lib", "pkg-run.sh");
@@ -288,12 +288,24 @@ function aurAvailability(names) {
     return { machine, packages };
 }
 
-// Take the check lock, held until this process exits; the queries do not
-// inherit it (bin/lib/judge-files.js lockFile).
-function holdCheckLock(dir) {
-    const file = path.join(dir, "pkg-check.lock");
+// The inventory lock belongs to the reads, including Auto update's
+// starting inventory. It never reaches the package transaction.
+async function checkEntries(entries, emit) {
+    if (!process.env.XDG_RUNTIME_DIR) refuse("runtime-dir=unset");
+    const file = path.join(process.env.XDG_RUNTIME_DIR, "vgshell", "pkg-check.lock");
     const lock = lockFile(file, true);
     if (lock.state !== "held") refuse("lock=failed path=" + file + " error=" + lock.error);
+    try {
+        for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => stopQueries(signal));
+        const rows = await Promise.all(entries.map(async entry => {
+            const row = await checkSource(entry);
+            if (emit) emit({ kind: "source", source: entry.id, row });
+            return row;
+        }));
+        return rows.filter(row => row !== null);
+    } finally {
+        lock.release();
+    }
 }
 
 // Every running query's process group: its leader's pid mapped to the
@@ -448,12 +460,16 @@ const SHELL_CALLER = "the shell never changes a package; run this in a terminal 
 // The effective shell.json's `packages.elevate`, or undefined: the shipped
 // layer merged with the user's as the shell merges them, each judged by
 // ConfigLogic.configError, which accepts only one of the table's ELEVATORS.
-function configuredElevator() {
+function effectiveConfig() {
     const logic = require(path.join(__dirname, "lib", "qml-library.js")).load(path.join(repo, "shell", "Core", "ConfigLogic.js"));
     const configHome = process.env.XDG_CONFIG_HOME || path.join(process.env.HOME || os.homedir(), ".config");
     const shipped = readConfig(logic, SHIPPED_CONFIG, "shipped-config");
     const user = readUserConfig(logic, path.join(configHome, "vgshell", "shell.json"), "user-config", shipped);
-    const packages = logic.effectiveConfig(shipped, user).packages;
+    return logic.effectiveConfig(shipped, user);
+}
+
+function configuredElevator() {
+    const packages = effectiveConfig().packages;
     return packages === undefined ? undefined : packages.elevate;
 }
 
@@ -783,9 +799,393 @@ function pick(action, manager) {
     ], listed(spec.list));
 }
 
+// VGS-2625. The presenter supplies a private run channel, never a plan.
+// Read the sole bundled service's saved consent with the same manifest,
+// configuration and enablement judges the shell uses.
+function autoSettings() {
+    const logic = pluginLogic();
+    const root = path.join(repo, "shell/plugins");
+    const owners = [];
+    for (const name of fs.readdirSync(root)) {
+        const dir = path.join(root, name);
+        const raw = readJson(path.join(dir, "manifest.json"), "manifest", true);
+        if (!raw?.capabilities?.includes("autoUpdate")) continue;
+        const judged = logic.validateManifest(raw, dir);
+        if (!judged.ok || !logic.instanceCapabilities(judged.manifest, "service").includes("autoUpdate"))
+            refuse("auto-update=invalid-owner");
+        owners.push({ dir, manifest: judged.manifest });
+    }
+    if (owners.length !== 1) refuse("auto-update=owner");
+    const { dir, manifest } = owners[0];
+    const config = effectiveConfig();
+    const { settings, withheld } = logic.deliveredSettings(config, manifest);
+    if (!logic.isEnabled(config, manifest, "") || withheld.length || settings.autoUpdate !== true)
+        refuse("auto-update=consent");
+    return { dir, settings };
+}
+
+function pluginLogic() {
+    return require("./lib/qml-library.js").load(path.join(repo, "shell/Core/PluginLogic.js"));
+}
+
+function autoChannel() {
+    const { VGS_TUI_RECORD_KEY: key, VGS_TUI_RECORD_RUN: run, VGS_TUI_OUTCOME: file, XDG_RUNTIME_DIR: runtime } = process.env;
+    if (key !== "core/auto-update" || !process.env.VGSHELL_RUNNER_PID || !/^[a-z0-9][a-z0-9-]*$/.test(run) || !runtime || !file ||
+        path.dirname(file) !== runtime || !/^vgs-tui-outcome\.[A-Za-z0-9]+$/.test(path.basename(file)))
+        refuse("auto-update=presenter");
+    const review = require("./lib/pkg-review.js");
+    const channel = review.privateFile(file);
+    // The running record and its two inherited locks must name this run.
+    const stem = path.join(runtime, "vgshell/tui/core@auto-update");
+    const record = readJson(stem + "@" + run + ".running.json", "record");
+    if (record.key !== key || record.run !== run || record.state !== "running") refuse("auto-update=record");
+    // systemd-inhibit closes extra descriptors in its child but holds
+    // them itself until that child ends (systemd v259 src/login/inhibit.c).
+    const locks = [stem + ".lock", stem + "@" + run + ".lock"];
+    if (process.env.VGS_AUTO_LOCK_STATUS === "0") locks.push(path.join(runtime, "vgs-tui-updates.lock"));
+    for (const [index, lock] of locks.entries()) {
+        const fd = index + 3;
+        const actual = verb === "auto-update" ? fs.fstatSync(fd) : fs.statSync("/proc/" + process.ppid + "/fd/" + fd);
+        const expected = fs.statSync(lock);
+        if (actual.dev !== expected.dev || actual.ino !== expected.ino) refuse("auto-update=lock");
+    }
+    return { run, file, channel, startedAt: Date.parse(record.startedAt) };
+}
+
+function autoState() {
+    return path.join(process.env.XDG_STATE_HOME || path.join(process.env.HOME, ".local/state"), "vgshell/updates/auto");
+}
+
+// The presenter holds its key lock across the read and rename, including
+// skipped slots. Local dates survive restart and the repeated autumn hour.
+function claimAutoSlot(run, time, now) {
+    const pad = value => String(value).padStart(2, "0");
+    const date = [now.getFullYear(), pad(now.getMonth() + 1), pad(now.getDate())].join("-");
+    if (time !== pad(now.getHours()) + ":" + pad(now.getMinutes())) refuse("auto-update=not-due");
+    const file = path.join(autoState(), "slot.json");
+    const last = readJson(file, "auto-slot", true);
+    if (last !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(last.date) || last.date >= date))
+        refuse("auto-update=claimed");
+    replaceFile(file, JSON.stringify({ date, run, time }) + "\n", "auto-slot", 0o600);
+}
+
+function autoProbe(argv, input) {
+    return childProcess.spawnSync(argv[0], argv.slice(1), { cwd: process.env.HOME, encoding: "utf8",
+        input, timeout: QUERY_TIMEOUT * 1000, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], env: { ...process.env, LC_ALL: "C" } });
+}
+
+function autoAccess() {
+    const system = table.plan("pacman", "upgrade", [], onPath);
+    const elevator = system.ok && planElevator(system.plan);
+    if (primaryId() !== "pacman" || !elevator?.ok || elevator.command !== "sudo")
+        throw new Error("Auto update needs pacman and sudo.");
+    const grant = autoProbe([path.join(__dirname, "vgshell-sudo-grant"), "status"]);
+    const report = pluginLogic().sudoReport(grant.error ? null : { status: 0, code: grant.status }, grant.stdout, grant.stderr);
+    if (report.state !== "active" || (report.until !== "indefinite" && !(Date.parse(report.until) > Date.now())))
+        throw new Error("System updates need permission. Set up access in Updates.");
+}
+
+function autoPower() {
+    // UPower's OnBattery property is a D-Bus boolean. An unavailable
+    // service cannot attest external power.
+    const power = autoProbe(["busctl", "--system", "get-property", "org.freedesktop.UPower",
+        "/org/freedesktop/UPower", "org.freedesktop.UPower", "OnBattery"]);
+    if (power.status !== 0 || !/^b (?:true|false)\n$/.test(power.stdout)) throw new Error("VGS could not check the power source.");
+    return power.stdout === "b true\n";
+}
+
+// Each mutation gets a private, complete interval on one open description.
+// Its exit and the whole interval feed the existing build failure judge.
+// Only the masked transcript leaves the temporary run directory.
+function autoStep(argv, env, raw, channel) {
+    const fd = fs.openSync(raw, "a", 0o600);
+    let answer, start, end;
+    try {
+        start = fs.fstatSync(fd).size;
+        const stdio = ["ignore", fd, fd];
+        if (channel !== undefined) stdio.push(channel);
+        answer = childProcess.spawnSync(argv[0], argv.slice(1), { cwd: process.env.HOME, env, stdio });
+        end = fs.fstatSync(fd).size;
+    } finally {
+        fs.closeSync(fd);
+    }
+    const { judge } = require("./lib/pkg-review.js");
+    const interval = { complete: false, text: "" };
+    if (end - start <= judge.FAILURE_INTERVAL_MAX) {
+        const read = fs.openSync(raw, "r");
+        try {
+            const data = Buffer.alloc(end - start);
+            interval.complete = fs.readSync(read, data, 0, data.length, start) === data.length;
+            interval.text = data.toString("utf8");
+        } finally {
+            fs.closeSync(read);
+        }
+    }
+    const status = answer.status ?? 1;
+    const cause = judge.failureLines(interval.text).filter(Boolean).at(-1) || "The package step ended with status " + status + ".";
+    return { status, signal: answer.signal, interval, cause, errorLine: judge.transcriptLines(interval.text).some(line => line.startsWith("error:")) };
+}
+
+// pacman -Q lists only actual installed names. A removed or replaced
+// target is therefore a change, even if its provider now satisfies it.
+function autoInstalled() {
+    const reply = autoProbe(["pacman", "-Q"]);
+    if (reply.status !== 0 || reply.stderr || !reply.stdout.trim()) return null;
+    const versions = new Map();
+    for (const row of reply.stdout.trimEnd().split("\n")) {
+        const match = /^(\S+) (\S+)$/.exec(row);
+        if (!match || !table.validName(match[1]) || versions.has(match[1])) return null;
+        versions.set(match[1], match[2]);
+    }
+    return versions;
+}
+
+async function autoPending(owner, result) {
+    const managers = table.detect(osRelease(), onPath);
+    const aur = managers.overlays.find(entry => entry.id === "aur");
+    const rows = await checkEntries([managers.primary, ...(aur ? [aur] : [])]);
+    const aurRow = rows.find(row => row.source === "aur") || null;
+    const { load } = require("./lib/qml-library.js");
+    const PageReference = load(path.join(repo, "shell/Commons/PageReference.js"));
+    const updates = load(path.join(owner.dir, "UpdatesLogic.js"), { "qs.Commons 1.0": { PageReference } });
+    const probe = autoProbe([path.join(__dirname, "vgshell"), "self", "status", "--json", "--aur-result"], JSON.stringify(aurRow));
+    const self = updates.normalizeSelf(probe, new Date().toISOString(), rows);
+    const route = probe.status === 0 && self.error === null ? JSON.parse(probe.stdout) : null;
+    for (const row of rows) {
+        if (row.error || row.unchecked > 0) result.inventory.push({ source: row.source, error: row.error || "unchecked=" + row.unchecked });
+    }
+    if (!route) {
+        const { judge } = require("./lib/pkg-review.js");
+        result.inventory.push({ source: "vgs", error: judge.failureLines(self.error || "unreadable").join(" ") });
+    }
+    result.incomplete ||= result.inventory.length > 0;
+    const pending = new Map();
+    for (const row of rows) {
+        for (const pkg of row.packages) pending.set(pkg.name, row.source);
+    }
+    if (route?.package === "vgshell-git" && route.behind) pending.set(route.package, "aur");
+    return { pending, route, aur, aurError: aurRow?.error || (aurRow?.unchecked > 0 ? "unchecked=" + aurRow.unchecked : null) };
+}
+// A same-version engine can become incompatible when only qt6-base
+// changed. Record the debt even after a failed transaction. Only a
+// confirmed mismatch after successful pacman may start a reviewed rebuild.
+async function autoEngine(owner, aur, execute, result) {
+    const engine = require("./lib/engine.js");
+    const read = engine.checkArchQt();
+    result.engine = { state: read.state, cause: "", repaired: false };
+    if (read.state === "absent" || read.state === "match") return;
+    if (read.state === "unread") throw new Error("VGS could not check Quickshell compatibility. " + read.reason);
+    if (result.systemExit !== 0) throw new Error("Quickshell needs a rebuild after the system update failed.");
+    if (aur?.binary !== "paru" || owner.settings.aurCommand) throw new Error("Quickshell needs a reviewed rebuild in Update all.");
+    autoAccess();
+    const target = table.ENGINE_REBUILD_TARGET.split("/").pop();
+    await require("./lib/pkg-review.js").autoAur([target], [], "engine-rebuild", execute, result);
+    const verified = engine.checkArchQt();
+    result.engine.state = verified.state;
+    if (verified.state !== "match") throw new Error("VGS could not verify the Quickshell rebuild. " + (verified.reason || verified.state));
+    result.engine.repaired = true;
+}
+
+function autoResults(result, pending, before, after) {
+    result.incomplete ||= !before || !after;
+    const names = new Set([...pending.keys(), ...result.exclusions.map(item => item.name)]);
+    for (const name of names) {
+        const source = pending.get(name) || "aur";
+        const exclusion = result.exclusions.find(item => item.name === name);
+        const known = before?.has(name) && after !== null;
+        const changed = known && before.get(name) !== after.get(name);
+        const entry = { name, source, pending: pending.has(name), result: "unknown", cause: "" };
+        if (changed) entry.result = "updated";
+        else if (exclusion) Object.assign(entry, exclusion);
+        else if (known) {
+            entry.result = result.status === "failed" ? "unattempted" : "unchanged";
+            entry.cause = result.cause || "The package manager left this package unchanged.";
+        }
+        if (!known && pending.has(name)) result.incomplete = true;
+        result.packages.push(entry);
+    }
+    result.unchanged = result.incomplete ? null : result.packages.filter(pkg => pkg.pending && pkg.result !== "updated").length;
+    result.restart = result.engine?.repaired === true || Boolean(before && after && ["vgshell", "vgshell-git", "vgshell-quickshell"].some(name => before.get(name) !== after.get(name)));
+}
+
+async function autoPackages(channel) {
+    const { file, run } = channel;
+    const ticket = JSON.parse(channel.channel);
+    const slot = readJson(path.join(autoState(), "slot.json"), "auto-slot");
+    const owner = autoSettings();
+    if (ticket.run !== run || ticket.result?.run !== run || ticket.result.log !== run + "/update.log" || slot.run !== run || owner.settings.autoTime !== slot.time ||
+        process.env.VGS_AUTO_LOCK_STATUS !== "0") refuse("auto-update=claim");
+    // A second call cannot consume the one private handoff. From here on
+    // the channel can hold only the package result, never a new request.
+    replaceFile(file, "", "auto-channel", 0o600, Buffer.from(channel.channel));
+    const result = ticket.result;
+    const raw = file + ".output";
+    const execute = (argv, env = process.env) => autoStep(argv, env, raw);
+    const review = require("./lib/pkg-review.js");
+    const { pending, route, aur, aurError } = await autoPending(owner, result);
+    const before = autoInstalled();
+    try {
+        autoAccess();
+        if (autoPower()) {
+            result.status = "skipped";
+            result.cause = "The computer is running on battery.";
+            return;
+        }
+        if (owner.settings.snapshot === "auto") {
+            const proof = fs.openSync(file, "r");
+            try {
+                const snapshot = autoStep([commandFile("bash"), path.join(owner.dir, "tui/pipeline.sh"), "auto-snapshot"],
+                    { ...process.env, VGS_TUI_LIB: path.join(__dirname, "lib/tui.sh"), VGS_AUTO_SNAPSHOT_PID: String(process.pid) }, raw, proof);
+                result.snapshot = snapshot.status === 0 ? "taken" : snapshot.status === 3 ? "unavailable" : "failed";
+            } finally {
+                fs.closeSync(proof);
+            }
+        }
+        autoAccess();
+        const system = table.autoSystem(onPath);
+        if (!system.ok) throw new Error(system.error);
+        const ended = execute(system.argv);
+        if (ended.status !== 0) {
+            result.systemExit = ended.status;
+            throw new Error(ended.cause);
+        }
+        result.systemExit = 0;
+        // The next source belongs after the package transaction. VGS's
+        // tracked upgrade belongs to AUR, a separate rebuild needs its own
+        // clean review, and a current VGS stays out of paru's devel upgrade.
+        const targets = [...pending].filter(([name, source]) => source === "aur" && !(name === "vgshell-git" && route?.step === "rebuild")).map(([name]) => name);
+        const rebuild = route?.step === "rebuild";
+        if (!aur && !rebuild && targets.length === 0) return;
+        if (aur?.binary !== "paru") throw new Error("Auto update needs paru to review AUR packages.");
+        if (owner.settings.aurCommand) throw new Error("Custom AUR commands need a terminal.");
+        if (aurError) throw new Error("VGS could not read the complete AUR update list. " + aurError);
+        if (!route) throw new Error("VGS could not check its own update route.");
+        const ignored = route.package === "vgshell-git" && (route.behind === false || rebuild) ? ["vgshell-git"] : [];
+        if (targets.length) {
+            autoAccess();
+            await review.autoAur(targets, ignored, "upgrade", execute, result);
+        }
+        if (rebuild) {
+            autoAccess();
+            await review.autoAur(["vgshell-git"], ignored.filter(name => name !== "vgshell-git"), "reinstall", execute, result);
+        }
+    } catch (error) {
+        result.status = "failed";
+        result.cause = review.judge.failureLines(error.message).join(" ");
+    } finally {
+        if (result.systemExit !== undefined) {
+            try {
+                await autoEngine(owner, aur, execute, result);
+            } catch (error) {
+                result.status = "failed";
+                const cause = review.judge.failureLines(error.message).join(" ");
+                result.engine = { state: "unread", repaired: false, ...result.engine, cause };
+                result.cause = [result.cause, cause].filter(Boolean).join(" ");
+            }
+        }
+        autoResults(result, pending, before, autoInstalled());
+        replaceFile(file, JSON.stringify(result), "auto-result", 0o600);
+    }
+}
+
+// A run keeps one immutable log. Publish its binding by rename before
+// retiring earlier logs. A later attended run writes a different slot.
+async function publishAuto(result, raw) {
+    const dir = autoState();
+    const { judge } = require("./lib/pkg-review.js");
+    const log = path.join(dir, result.log);
+    fs.mkdirSync(path.dirname(log), { mode: 0o700 });
+    const fd = fs.openSync(log, "wx", 0o600);
+    try {
+        const header = ["Auto update " + new Date(result.startedAt).toLocaleString(), "System and reviewed AUR packages",
+            result.cause, ...result.inventory.map(row => row.source + " " + row.error),
+            ...result.packages.map(pkg => [pkg.name, pkg.result, pkg.cause].join(" ")),
+            "Snapshot " + result.snapshot, "Restart needed " + (result.restart ? "yes" : "no"),
+            result.engine ? "Quickshell " + result.engine.state + (result.engine.repaired ? " rebuilt" : "") + " " + result.engine.cause : "",
+            result.tracking || "", ...result.reviews.map(row => JSON.stringify(row)), ""];
+        fs.writeFileSync(fd, header.join("\n") + "\n");
+        if (fs.existsSync(raw)) {
+            const lines = require("node:readline").createInterface({ input: fs.createReadStream(raw), crlfDelay: Infinity });
+            for await (const line of lines) fs.writeFileSync(fd, judge.maskedLines(line, Infinity).join("\n") + "\n");
+        }
+    } finally {
+        fs.closeSync(fd);
+    }
+    replaceFile(path.join(dir, "outcome.json"), JSON.stringify(result) + "\n", "auto-outcome", 0o600);
+    for (const name of fs.readdirSync(dir)) {
+        if (name === result.run || !/^[a-z0-9][a-z0-9-]*$/.test(name)) continue;
+        const former = path.join(dir, name);
+        if (!fs.lstatSync(former).isDirectory()) continue;
+        fs.rmSync(path.join(former, "update.log"), { force: true });
+        fs.rmdirSync(former);
+    }
+}
+
+async function autoUpdate() {
+    const channel = autoChannel();
+    const { run, file, startedAt } = channel;
+    if (Number(process.env.VGS_TUI_OUTCOME_PID) !== process.ppid || channel.channel !== "" || !Number.isFinite(startedAt))
+        refuse("auto-update=presenter");
+    const owner = autoSettings();
+    claimAutoSlot(run, owner.settings.autoTime, new Date());
+    let result = { run, startedAt, status: "finished", cause: "", packages: [], reviews: [], exclusions: [], inventory: [],
+        snapshot: owner.settings.snapshot === "auto" ? "unavailable" : "off", restart: false, incomplete: false, unchanged: null, log: run + "/update.log" };
+    const raw = file + ".output";
+    try {
+        if (process.env.VGS_AUTO_LOCK_STATUS === "75") {
+            result.status = "skipped";
+            result.cause = "Another update was running.";
+        } else {
+            if (process.env.VGS_AUTO_LOCK_STATUS !== "0") throw new Error("VGS could not lock Updates.");
+            autoAccess();
+            if (autoPower()) {
+                result.status = "skipped";
+                result.cause = "The computer is running on battery.";
+            } else {
+                replaceFile(file, JSON.stringify({ run, result }), "auto-channel", 0o600);
+                const fd = fs.openSync(raw, "wx", 0o600);
+                let reply;
+                try {
+                    // systemd-inhibit(1) takes the block before invoking the
+                    // fixed child and holds it through the last package step.
+                    reply = childProcess.spawnSync("systemd-inhibit", ["--no-ask-password", "--what=sleep:shutdown", "--mode=block",
+                        "--who=VGS", "--why=Auto update is installing packages", "--", __filename, "auto-packages"],
+                        { cwd: process.env.HOME, stdio: ["ignore", fd, fd, 3, 4, 5] });
+                } finally {
+                    fs.closeSync(fd);
+                }
+                const ended = readJson(file, "auto-result");
+                if (reply.status !== 0 || ended.run !== run || !ended.status) throw new Error("Auto update could not finish with sleep and shutdown blocked.");
+                result = ended;
+            }
+        }
+    } catch (error) {
+        result.status = "failed";
+        result.cause = require("./lib/pkg-review.js").judge.failureLines(error.message).join(" ");
+        result.incomplete = true;
+    }
+    result.endedAt = Date.now();
+    if (result.status === "finished" && result.incomplete) result.status = "incomplete";
+    try {
+        await publishAuto(result, raw);
+    } finally {
+        fs.rmSync(raw, { force: true });
+    }
+    process.exitCode = result.status === "finished" || result.status === "skipped" ? 0 : 1;
+}
 const [verb, ...args] = process.argv.slice(2);
 main(async () => {
     switch (verb) {
+    case "auto-update":
+        if (args.length) usage("auto-update=arguments");
+        return autoUpdate();
+    case "auto-packages":
+        if (args.length) usage("auto-packages=arguments");
+        return autoPackages(autoChannel());
+    case "auto-review":
+        if (args.length !== 2 || args[0] !== "--run") usage("auto-review=arguments");
+        process.exitCode = await require("./lib/pkg-review.js").autoHook(args[1]);
+        break;
     case "availability":
         if (!args.length || args.some(name => !table.validName(name))) usage("availability=names");
         process.stdout.write(JSON.stringify(aurAvailability([...new Set(args)])) + "\n");
@@ -1019,21 +1419,12 @@ main(async () => {
             entries = (found.primary === null ? [] : [found.primary]).concat(found.overlays, found.sources);
         }
         if (!process.env.XDG_RUNTIME_DIR) refuse("runtime-dir=unset");
-        const dir = path.join(process.env.XDG_RUNTIME_DIR, "vgshell");
         const emit = event => process.stdout.write(JSON.stringify(event) + "\n");
         // Updates can report non-package results even while another
         // check holds the package lock.
         if (format === "stream") emit({ kind: "start", sources: entries.map(entry => entry.id) });
-        holdCheckLock(dir);
-        for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => stopQueries(signal));
-        if (format === "stream") {
-            return Promise.all(entries.map(async entry => {
-                const row = await checkSource(entry);
-                emit({ kind: "source", source: entry.id, row });
-            }));
-        }
-        Promise.all(entries.map(entry => checkSource(entry))).then(all => {
-            const rows = all.filter(r => r !== null);
+        return checkEntries(entries, format === "stream" ? emit : null).then(rows => {
+            if (format === "stream") return;
             if (format === "json") {
                 process.stdout.write(JSON.stringify(rows) + "\n");
                 return;
@@ -1046,7 +1437,6 @@ main(async () => {
             }
             if (lines.length > 0) process.stdout.write(lines.join("\n") + "\n");
         });
-        break;
     }
     case "file-check": {
         if (args.length !== 1 || table.managerRow(args[0])?.files === undefined) usage("file-check=manager");

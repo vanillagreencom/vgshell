@@ -618,7 +618,23 @@ vgs_tui_lock() { # NAME
   flock -n -E 75 "$_vgs_tui_lock_fd" || status=$?
   case "$status" in
     0) ;;
-    75) _vgs_tui_refuse 75 "lock=$name reason=busy" "This task is already running. Finish or close its other window first." ;;
+    75)
+      local message="This task is already running. Finish or close its other window first."
+      if [[ $name == updates ]]; then
+        local record stamp
+        for record in "${path%/*}/vgshell/tui/core@auto-update@"*.running.json; do
+          [[ -f $record && ! -e ${record%.running.json}.ended.json ]] || continue
+          if stamp="$(node -e '
+            const record = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+            if (record.key !== "core/auto-update" || record.state !== "running") process.exit(1);
+            process.stdout.write(new Date(record.startedAt).toLocaleString());
+          ' "$record" 2>/dev/null)"; then
+            message="Auto update has been running since $stamp. Its result will appear in Updates when it ends."
+          fi
+        done
+      fi
+      _vgs_tui_refuse 75 "lock=$name reason=busy" "$message"
+      ;;
     *) _vgs_tui_refuse 1 "lock=$name reason=flock-failed path=$path" "VGS cannot check whether this task is already running. Close it and try again." ;;
   esac
 }

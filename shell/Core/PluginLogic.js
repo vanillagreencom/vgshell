@@ -24,7 +24,7 @@ var KINDS = ["bar-widget", "bar", "panel", "overlay", "menu", "window", "pane", 
 
 // Capabilities the core can hand a plugin. A manifest naming another one is
 // refused. Capabilities.qml maps each name to its provider.
-var CAPABILITIES = ["compositor", "configure", "cover", "handoff", "idle", "ipc", "lock", "session", "notifications", "polkit", "run", "screens", "screencopy", "shareSource", "shortcut", "surfaces", "builtins", "manager", "panes", "notify", "theme", "layers", "status", "tui", "system", "requirements", "doctor", "secrets", "hyprland", "bluetoothAgent", "monitors", "sudo", "appearance", "sounds", "soundSettings", "dictation", "idleSettings"];
+var CAPABILITIES = ["compositor", "configure", "cover", "handoff", "idle", "ipc", "lock", "session", "notifications", "polkit", "run", "screens", "screencopy", "shareSource", "shortcut", "surfaces", "builtins", "manager", "panes", "notify", "theme", "layers", "status", "tui", "system", "requirements", "doctor", "secrets", "hyprland", "bluetoothAgent", "monitors", "sudo", "appearance", "sounds", "soundSettings", "dictation", "idleSettings", "autoUpdate"];
 
 // A plugin's system notification, shell.notify.send. The tones and the
 // icon grammar are the ones the `x-vgs-tone` and `x-vgs-icon` hints take
@@ -43,10 +43,10 @@ var NOTIFY_ACTION_LABEL_MAX = 120;
 var NOTIFY_RUNS_MAX = 8;
 
 // Capabilities whose core object serves one plugin at a time: the session
-// lock, the polkit agent, the Bluetooth pairing agent and the panes
-// holder, each a session-wide role. A second plugin
+// lock, the polkit agent, the Bluetooth pairing agent, the panes holder
+// and the automatic update service, each a session-wide role. A second plugin
 // naming one is not built while another plugin holds it.
-var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "panes"];
+var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "panes", "autoUpdate"];
 
 // The types a settings schema entry may declare, and the keys an entry may
 // carry. A `color` entry stores one colour as its `#rrggbb` code, which
@@ -3748,10 +3748,11 @@ var CORE_TUI_COMMAND = /^vgshell(-[a-z]+)*$/;
 // What a refused request asks the runner to do next: nothing, one probe of
 // the launcher, or focus the window of the key's live run.
 var TUI_ACTIONS = ["none", "probe", "focus"];
-// The states of an exit record bin/vgshell-tui writes: `running` from the
-// presenter's start, `ended` once it exited or `vgshell-tui reap` found it
-// gone.
-var TUI_RECORD_STATES = ["running", "ended"];
+// The presenter publishes separate files. Auto update holds the same run
+// lock from starting through running, including while the shell reloads.
+var TUI_RECORD_STATES = ["starting", "running", "ended"];
+var AUTO_UPDATE_NAME = "auto-update";
+var AUTO_UPDATE_KEY = tuiOwnKey(CORE_OWNER, AUTO_UPDATE_NAME);
 // A run id the core hands bin/vgshell-tui with --run, and the key a record
 // carries: `core/<name>` or `<plugin id>/<name>`.
 var TUI_RUN_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
@@ -4291,6 +4292,18 @@ function tuiRun(manifest, enabled, sourceDir, runner, name, args) {
     return { ok: true, key: key, run: runner.run, argv: tuiArgv(row, plugin, key, runner.run, [row.script].concat(row.args, args === undefined ? [] : args)) };
 }
 
+// Only the shipped owner's enabled service can ask. The presenter checks
+// saved consent and the local slot; the plugin supplies no argv or key.
+function tuiAutoUpdate(ctx, enabled, source, runner) {
+    if (!ctx.active || ctx.kind !== "service" || !enabled
+            || instanceCapabilities(ctx.manifest, ctx.kind).indexOf("autoUpdate") === -1
+            || lendRefusal({}, ctx.manifest, source) !== "")
+        return tuiRefusal(AUTO_UPDATE_NAME, "owner");
+    if (runner.busy.indexOf(AUTO_UPDATE_KEY) !== -1)
+        return tuiRefusal(AUTO_UPDATE_NAME, "busy");
+    return { ok: true, key: AUTO_UPDATE_KEY, run: runner.run, argv: [AUTO_UPDATE_NAME, "--run", runner.run] };
+}
+
 // The key and label of `shell.tui.ssh`, the one request that opens the
 // user's terminal on an ssh session (bin/vgshell-tui ssh): no plugin owns
 // it, it writes no record and no busy list holds it.
@@ -4553,7 +4566,7 @@ function tuiLaunchOutcome(key, completion, stderr) {
         return "tui: launcher=unstarted tui=" + tuiLabel(key);
     if (completion.status === 0 && completion.code === 0)
         return "";
-    if (completion.status === 0 && completion.code === TUI_LAUNCHER_MISSING)
+    if (key !== AUTO_UPDATE_KEY && completion.status === 0 && completion.code === TUI_LAUNCHER_MISSING)
         return "tui: refused: tui=" + tuiLabel(key) + " reason=launcher-missing";
     return "tui: launcher=failed tui=" + tuiLabel(key) + " exit=" + completion.code + " status=" + completion.status + " " + String(stderr).split("\n")[0];
 }
@@ -4624,6 +4637,8 @@ function tuiRecord(text) {
         return { ok: false, error: "record run " + JSON.stringify(value.run) + " is malformed" };
     if (TUI_RECORD_STATES.indexOf(value.state) === -1)
         return { ok: false, error: "record state " + JSON.stringify(value.state) + " is not one of " + TUI_RECORD_STATES.join(", ") };
+    if (value.state === "starting" && value.key !== AUTO_UPDATE_KEY)
+        return { ok: false, error: "record starting requires " + AUTO_UPDATE_KEY };
     var ended = value.state === "ended";
     if (!(value.code === null || (ended && Number.isInteger(value.code))))
         return { ok: false, error: "record code " + JSON.stringify(value.code) + " does not fit state " + value.state };
@@ -4639,8 +4654,8 @@ function tuiRecord(text) {
 }
 
 // The runs RECORDS, a list of tuiRecord records, describe: { runs, keys },
-// `runs` each run's record by run id, an ended record over the running
-// one of the same run, and `keys` per key { running, ended }: the running
+// `runs` each run's furthest state by run id, independent of the order in
+// which the files arrived, and `keys` per key { running, ended }: the live
 // run with the latest startedAt, or null, and the ended run with the latest
 // startedAt, or null: a record `vgshell-tui reap` wrote carries the time the
 // reap found the run, which can follow a later run's end. A running record
@@ -4648,7 +4663,7 @@ function tuiRecord(text) {
 function tuiRuns(records) {
     var runs = {};
     records.forEach(function (record) {
-        if (!hasOwn(runs, record.run) || record.state === "ended")
+        if (!hasOwn(runs, record.run) || TUI_RECORD_STATES.indexOf(record.state) > TUI_RECORD_STATES.indexOf(runs[record.run].state))
             runs[record.run] = record;
     });
     var keys = {};
@@ -4657,7 +4672,7 @@ function tuiRuns(records) {
         if (!hasOwn(keys, record.key))
             keys[record.key] = { running: null, ended: null };
         var slot = keys[record.key];
-        if (record.state === "running") {
+        if (record.state !== "ended") {
             if (slot.running === null || record.startedAt > slot.running.startedAt)
                 slot.running = record;
         } else if (slot.ended === null || record.startedAt > slot.ended.startedAt) {
@@ -4709,6 +4724,16 @@ function tuiState(runs, id, names, pending) {
         };
     });
     return out;
+}
+
+// The Updates service needs the start time for a refused Update all. Keep
+// the regular script state scoped to the plugin's own declared names.
+function autoUpdateState(runs, pending) {
+    var state = tuiState(runs, CORE_OWNER, [AUTO_UPDATE_NAME], pending)[AUTO_UPDATE_NAME];
+    var slot = runs.keys[AUTO_UPDATE_KEY];
+    state.startedAt = slot && slot.running !== null ? slot.running.startedAt : null;
+    state.endedRun = slot && slot.ended !== null ? slot.ended.run : null;
+    return state;
 }
 
 // What the `done` of RUN receives, from RUNS, a tuiRuns result: null while
@@ -5559,6 +5584,11 @@ function validateManifest(raw, sourceDir) {
     var badCapabilityKinds = capabilityKindsError(capabilityKinds, capabilities, raw.kinds);
     if (badCapabilityKinds !== "")
         return { ok: false, error: badCapabilityKinds };
+    if (capabilities.indexOf("autoUpdate") !== -1) {
+        var updateKinds = capabilityKinds.autoUpdate || raw.kinds;
+        if (updateKinds.length !== 1 || updateKinds[0] !== "service")
+            return { ok: false, error: "capability autoUpdate needs kind service alone" };
+    }
     var settings = raw.settings === undefined ? {} : raw.settings;
     if (!isPlainObject(settings))
         return { ok: false, error: "settings must be an object" };
@@ -6782,9 +6812,11 @@ function withoutSetting(user, manifest, key) {
 // Why this plugin may not be built while `held` maps each exclusive
 // capability to the plugin holding it, or "". A plugin may hold what it
 // already holds, so its second instance builds.
-function lendRefusal(held, manifest) {
+function lendRefusal(held, manifest, source) {
     for (var i = 0; i < manifest.capabilities.length; i++) {
         var name = manifest.capabilities[i];
+        if (name === "autoUpdate" && source !== "bundled")
+            return "refused: capability=autoUpdate reason=bundled-only";
         if (EXCLUSIVE_CAPABILITIES.indexOf(name) === -1) continue;
         if (hasOwn(held, name) && held[name] !== manifest.id)
             return "refused: capability=" + name + " held-by=" + held[name];

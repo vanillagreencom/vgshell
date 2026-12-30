@@ -39,7 +39,7 @@ function providersHeld(source, logic, manifest, kind) {
     if (match === null) return "providersFor-not-found";
     const held = [];
     const providersFor = vm.runInNewContext("(function (ctx) {" + match[1] + "\n})", {
-        Logic: logic, factories: { hyprland: () => ({}), notify: () => ({}) },
+        Logic: logic, factories: { hyprland: () => ({}), notify: () => ({}), autoUpdate: () => ({}) },
         acquire: name => held.push(name), root: { release: () => {} }
     });
     const providers = providersFor({ id: manifest.id, manifest: manifest, kind: kind, onDispose: () => {} });
@@ -1635,6 +1635,17 @@ function suite(ctx, configLogic, check) {
     check("appearance is not exclusive", ctx.EXCLUSIVE_CAPABILITIES.indexOf("appearance"), -1);
     check("panes is a known capability on a window", ctx.validateManifest(Object.assign({}, svc, { kinds: ["window"], entryPoints: { window: "Window.qml" }, capabilities: ["panes"] }), "/p").ok, true);
     check("panes needs kind window", ctx.validateManifest(Object.assign({}, svc, { capabilities: ["panes"] }), "/p").error, "capability panes needs kind window");
+    const updateService = ctx.validateManifest({ ...svc, capabilities: ["autoUpdate"] }, "/p").manifest;
+    check("the bundled updater service holds the capability", providersHeld(CAPABILITIES_SOURCE, ctx, updateService, "service"),
+        { held: ["autoUpdate"], providers: ["autoUpdate"] });
+    check("a service without the capability has no update provider", providersHeld(CAPABILITIES_SOURCE, ctx, { ...updateService, capabilities: [] }, "service"),
+        { held: [], providers: [] });
+    check("an installed plugin cannot claim Auto update", ctx.lendRefusal({}, updateService, "installed"), "refused: capability=autoUpdate reason=bundled-only");
+    check("the bundled service may claim Auto update", ctx.lendRefusal({}, updateService, "bundled"), "");
+    check("another holder excludes a second service", ctx.lendRefusal({ autoUpdate: "acme.other" }, updateService, "bundled"),
+        "refused: capability=autoUpdate held-by=acme.other");
+    check("a window cannot claim Auto update", ctx.validateManifest({ ...svc, kinds: ["window"], entryPoints: { window: "Window.qml" }, capabilities: ["autoUpdate"] }, "/p").error,
+        "capability autoUpdate needs kind service alone");
     // idleStages refusals: [name, idleStages, capabilities, the refusal's
     // path, null for accepted], over a service with a number `after`, from
     // 0, an unbounded number `gap` and a boolean `on`.
@@ -4179,10 +4190,10 @@ const CONTROLS = [
     ["a description link address is a string", 'typeof link.url !== "string" || ', ''],
     ["a description link refuses the old pane key", 'var LINK_KEYS = ["text", "url"];', 'var LINK_KEYS = ["text", "url", "pane"];'],
     ["session is a known capability", '"lock", "session",', '"lock", ("session" && "planted"),'],
-    ["session is not exclusive", 'var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "panes"];', 'var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "panes"].concat(["session"]);'],
-    ["the Bluetooth agent is exclusive", 'var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "panes"];', 'var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "panes"];'],
-    ["monitors is not exclusive", 'var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "panes"];', 'var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "monitors", "panes"];'],
-    ["panes is exclusive", 'var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "panes"];', 'var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent"];'],
+    ["session is not exclusive", 'var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "panes", "autoUpdate"];', 'var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "panes", "autoUpdate"].concat(["session"]);'],
+    ["the Bluetooth agent is exclusive", 'var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "panes", "autoUpdate"];', 'var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "panes", "autoUpdate"];'],
+    ["monitors is not exclusive", 'var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "panes", "autoUpdate"];', 'var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "monitors", "panes", "autoUpdate"];'],
+    ["panes is exclusive", 'var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "panes", "autoUpdate"];', 'var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "autoUpdate"];'],
     ["monitors is a capability", "\"hyprland\", \"bluetoothAgent\", \"monitors\", ", "\"hyprland\", \"bluetoothAgent\", "],
     ["appearance is a capability", "\"sudo\", \"appearance\", \"sounds\"", "\"sudo\", \"sounds\""],
     ["an appearance value is set", "else appearance[key] = clone(value);", "else appearance[key] = undefined;"],
@@ -4588,8 +4599,8 @@ const CONTROLS = [
     ["sounds is a manifest key", '"secrets", "sounds", "alwaysOn",', '"secrets", "alwaysOn",'],
     ["sounds is a capability", '"appearance", "sounds", "soundSettings", ', '"appearance", "soundSettings", '],
     ["soundSettings is a capability", '"appearance", "sounds", "soundSettings", ', '"appearance", "sounds", '],
-    ["dictation is a capability", '"soundSettings", "dictation", "idleSettings"];', '"soundSettings", "idleSettings"];'],
-    ["dictation is not exclusive", 'var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "panes"];', 'var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "panes", "dictation"];'],
+    ["dictation is a capability", '"soundSettings", "dictation", "idleSettings", "autoUpdate"];', '"soundSettings", "idleSettings", "autoUpdate"];'],
+    ["dictation is not exclusive", 'var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "panes", "autoUpdate"];', 'var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "panes", "dictation", "autoUpdate"];'],
     ["sounds is a non-empty object", "if (!isPlainObject(sounds) || Object.keys(sounds).length === 0)", "if (false)"],
     ["sounds holds an event", "if (!isPlainObject(sounds) || Object.keys(sounds).length === 0)", "if (!isPlainObject(sounds))"],
     ["sounds needs its capability", 'if (capabilities.indexOf("sounds") === -1)\n        return "sounds needs capability sounds";', ""],

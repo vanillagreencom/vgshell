@@ -44,6 +44,8 @@ BarWidget {
     // Ask the service to offer the choice and update every source.
     function updateAll() {
         const reply = shell.ipc.call("update-all", "");
+        const problem = Logic.replyLine(reply);
+        if (problem !== "") shell.surfaces.summon("window", JSON.stringify({ problem }));
         if (reply !== "ok") console.warn("updates widget: " + reply);
         return reply;
     }

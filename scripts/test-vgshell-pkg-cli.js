@@ -82,6 +82,10 @@ function verifyCli(texts, tmp) {
     const expectCommand = (...args) => { counts.commands += 1; expect(...args); };
     const expectCheckRow = (...args) => { counts.checks += 1; expect(...args); };
     const expectOwner = (...args) => { counts.owner += 1; expect(...args); };
+    for (const verb of ["auto-update", "auto-packages"]) {
+        expectCommand(verb + " requires a private presenter", run(scripts.pkg, [verb]), 1, "", "vgshell: refused: auto-update=presenter");
+        expectCommand(verb + " rejects extra argv", run(scripts.pkg, [verb, "install", "foo"]), 2, "", "vgshell: refused: " + verb + "=arguments");
+    }
     // The desktop entry only asks the running shell to open its page. The
     // private endpoint records argv; no compositor or terminal is started.
     const reviewPage = makeTree(path.join(tmp, "review-page"), Object.assign({}, texts, { vgshell: `#!/usr/bin/env node
@@ -422,7 +426,7 @@ const CONTROLS = [
     ["cli", "holder commands are not validated", PKG, "        if (holders !== null) for (const command of holders)\n            if (!table.validCommand(command)) usage(\"command=\" + JSON.stringify(command));", "        if (holders !== null) for (const command of holders)\n            if (false) usage(\"command=\" + JSON.stringify(command));", "detect --holders refuses a malformed command"],
     ["cli", "holder query failures are fatal", PKG, "        holderUnread(command, entry.id, run.error.code);\n        return null;", "        refuse(\"query=\" + q.argv[0] + \" reason=failed error=\" + run.error.code);", "detect --json --holders keeps going when an owner query cannot start"],
     ["cli", "vgshell pkg drops its arguments", VGSHELL, "exec node \"$root/bin/vgshell-pkg\" \"$@\"", "exec node \"$root/bin/vgshell-pkg\""],
-    ["cli", "check runs without the lock", PKG, "        holdCheckLock(dir);\n", ""],
+    ["cli", "check runs without the lock", PKG, "    const lock = lockFile(file, true);", '    const lock = { state: "held", release() {} };'],
     ["cli", "a query runs from the caller's directory", PKG, "cwd: process.env.HOME || \"/\",", ""],
     ["cli", "a signalled check exits and leaves its queries running", PKG, "for (const signal of [\"SIGINT\", \"SIGTERM\", \"SIGHUP\"]) process.on(signal, () => stopQueries(signal));", ""],
     ["cli", "a stopped check exits when its first query ends", PKG, "if (stopStatus !== null) {\n                if (liveGroups.size === 0) process.exit(stopStatus);", "if (stopStatus !== null) {\n                process.exit(stopStatus);", "lock=free"],
