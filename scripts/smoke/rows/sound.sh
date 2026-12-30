@@ -258,11 +258,22 @@ PY
 snd_key() { python3 -c 'import json,sys; rows=[r for r in json.load(open(sys.argv[1])).get("plugins", []) if r["id"] == "vgs.sound"]; k=rows[0].get("keys", {}) if rows else {}; print(json.dumps(k[sys.argv[2]]) if sys.argv[2] in k else "absent")' "$snd_file" "$1"; }
 # snd_at_widget: the layout point at the widget's centre, as `X Y`.
 snd_at_widget() { local rect; rect="$(ipc smoke instanceGeometry "$(bar_key)" vgs.sound)" && at_centre vgs:bar "$rect"; }
-# snd_slider_at SHARE: the layout point SHARE along the pane's output
-# slider, the first Slider the pane draws, as `X Y`.
+# snd_slider_at SHARE: the layout point SHARE along the Output slider, as
+# `X Y`. The boxed Output rows sit deeper than Input in the probe's walk.
 snd_slider_at() {
-  local rect
-  rect="$(ipc smoke descendantGeometry window vgs.sound | py_reply 'import json,sys; r=[i["box"] for i in json.load(sys.stdin) if i["type"] == "Slider" and i["visible"]]; print(json.dumps(r[0]) if r else "absent")')" || return 1
+  local rect x y
+  rect="$(ipc smoke descendantGeometry window vgs.sound | py_reply '
+import json,sys
+items = json.load(sys.stdin)
+sections = [r["parent"] for r in items if r["type"] == "SectionHeader" and r["visible"] and r.get("text") == "Output"]
+def in_output(row):
+    at = row["parent"]
+    while at >= 0:
+        if at == sections[0]: return True
+        at = items[at]["parent"]
+    return False
+sliders = [r["box"] for r in items if len(sections) == 1 and r["type"] == "Slider" and r["visible"] and in_output(r)]
+print(json.dumps(sliders[0]) if len(sliders) == 1 else "absent")')" || return 1
   [[ $rect == \[* ]] || { echo "snd_slider_at: no slider: $rect" >&2; return 1; }
   read -r x y < <(at_centre "window:System Settings" "$rect") || return 1
   python3 -c 'import json,sys; r=json.loads(sys.argv[1]); print(int(int(sys.argv[2]) - r[2] / 2 + r[2] * float(sys.argv[4])), sys.argv[3])' "$rect" "$x" "$y" "$1"
@@ -620,11 +631,12 @@ expect_poll "the open pane lists the app that started" true snd_texts_hold FormR
 # A click on the output slider sets the volume, and the widget follows it.
 read -r sx sy < <(snd_slider_at 0.3) || fail "the pane's output slider has no box"
 hover "$sx" "$sy" || fail "hovering the output slider failed"
+expect_poll "the pointer reaches the Output slider" true ipc smoke scopedItemRead window vgs.sound Section Output Slider hovered
 click "$sx" "$sy" || fail "the click on the output slider failed"
 expect_poll "the click moved the speakers' volume" changed snd_changed vgs-smoke-speakers "$speakers"
 speakers="$(snd_volume vgs-smoke-speakers)"
 expect_poll "the widget follows the volume set in the pane" "\"Smoke Speakers: ${speakers}%\"" snd_widget tooltip
-expect "the pane's level reads the same volume" true snd_texts_hold LevelSlider "$speakers%"
+expect "the pane's output level reads the same volume" "\"$speakers%\"" ipc smoke scopedItemRead window vgs.sound Section Output LevelSlider text
 expect "System hides" ok ipc shell hide window vgs.system
 
 # The widget's wheel and middle click go through the service and start no
