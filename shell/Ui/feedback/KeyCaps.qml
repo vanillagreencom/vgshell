@@ -33,6 +33,9 @@ Flow {
     }
     Loader {
         active: root.linked
+        // An inactive Loader retains its last implicit size. Keep it out
+        // of the Flow and naturalWidth once the key has a name.
+        visible: active
         width: Math.min(implicitWidth, root.width)
         sourceComponent: LinkText {
             width: parent.width

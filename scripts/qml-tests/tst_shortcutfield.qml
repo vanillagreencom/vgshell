@@ -725,6 +725,20 @@ Item {
             for (const cap of marked) tryCompare(keyName(cap), "color", Qt.color(Theme.color.text));
         }
 
+        function test_resolving_physical_keys_releases_the_guidance_room() {
+            pair.width = Theme.field.maxWidth;
+            const b = box(pair);
+            verify(waitForPolish(root.Window.window));
+            const height = b.height;
+            const names = ShortcutLabels.names;
+            ShortcutLabels.names = ShortcutLabels.symbolNames;
+            tryVerify(() => descendants(b).some(item => item.linked === true && item.visible));
+            verify(waitForPolish(root.Window.window));
+            ShortcutLabels.names = names;
+            tryCompare(b, "height", height);
+            compare(JSON.stringify(groupCaps(pair)), JSON.stringify(["Right Alt", "Right Ctrl"]));
+        }
+
         function test_the_box_grows_to_hold_every_alternative() {
             const b = box(pair);
             const oneLine = b.height;

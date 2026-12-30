@@ -154,8 +154,10 @@ FocusScope {
     readonly property real toolsRoom: tools.width + toolsInset + Theme.space.xs
     readonly property bool toolsBelow: editable && width - inset - toolsRoom < Theme.field.minWidth
     readonly property real endPadding: editable && !toolsBelow ? toolsRoom : sidePadding
-    // Whatever stands under the box leaves a row's label on the box's line.
-    readonly property real firstLineHeight: toolsBelow || hint !== "" ? Theme.textField.height : 0
+    // Keep the row's label beside the first line of keys, also when the
+    // tools or a hint stand below the box.
+    readonly property real firstLineHeight: toolsBelow || hint !== "" || line.inputHeight > Theme.textField.height
+        ? Theme.textField.height : 0
     readonly property var caps: capturing ? held : key === "" ? [] : key.split("+")
     // What the box draws, one group per alternative: the combo its caps
     // spell and the text that stands in while it has none. A new

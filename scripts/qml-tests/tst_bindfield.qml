@@ -163,6 +163,23 @@ Item {
             }
         }
 
+        function test_a_wrapped_shortcut_keeps_its_label_on_the_first_line() {
+            const field = input(listed);
+            const names = ShortcutLabels.names;
+            ShortcutLabels.names = Object.assign({}, ShortcutLabels.symbolNames, {
+                "CODE:108": { keysym: "Alt_R", codepoint: 0 },
+                "CODE:105": { keysym: "Control_R", codepoint: 0 }
+            });
+            listed.width = Theme.field.labelWidth + Theme.field.labelGap + 200;
+            tryVerify(() => field.height > Theme.textField.height);
+            verify(!field.toolsBelow);
+            verify(waitForPolish(root.Window.window));
+            const label = semanticLabelItems(listed)[0];
+            compare(label.mapToItem(field, 0, 0).y, label.topForCapCenter(Theme.textField.height));
+            listed.width = Qt.binding(() => listed.parent.width);
+            ShortcutLabels.names = names;
+        }
+
         function test_the_field_holds_the_key_in_effect() {
             compare(input(row).key, "SUPER+L");
             compare(input(unbound).key, "");
