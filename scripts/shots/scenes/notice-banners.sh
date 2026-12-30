@@ -294,6 +294,10 @@ notice_banner_updates() {
   updates_snapshot_plant
   notice_banner_enable vgs.updates
   expect_poll "Updates reads its fresh snapshot" 6 updates_pending
+  # The offline helper republishes through the held provider. The scene
+  # may have inherited another plugin's hold or an earlier Updates instance.
+  shots_baseline_safety expect "the Updates provider is held for its failed banner" held ipc smoke holdStatus service vgs.updates
+  [[ $failures == "$before" ]] || return 1
   shots_baseline_safety updates_flyout_open_offline || return 1
   expect_poll "the Updates window maps" open updates_window
   notice_banner_updates_outcome failed "$title" "$message" || { fail "the failed update outcome could not be written"; return 1; }
