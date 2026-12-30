@@ -86,9 +86,12 @@
 # Codex sign-in the screen client reads in place). It needs PyQt6.
 # Use a fresh absolute DIR under the worktree's tmp/. DIR/results.jsonl
 # holds each turn's checks, released report, application events and timing.
+# A turn needs one screen.task and permits additional read-only tools.
+# For Claude, toolPrefixes records each tool block's gapMs since the last
+# ordinary text (null if absent). A released prefix (late=true) fails the turn.
 # The summary lists each turn's checks or the cause it could not be judged.
 # Read each spoken answer against its report and events for the final verdict.
-# --case selects named scenarios for a repair. Without it the set runs once,
+# Each --case selects a scenario, including repeats. Without it the set runs once,
 # with three turns each for slow, popup and correction. See skydive.py for names.
 # --confirm key confirms each request Jarvis shows as its Confirm key does,
 # with one press a request, made once Session's draw guard has passed;

@@ -4,6 +4,7 @@ plan [NAME ...] prints one tab-separated row per turn. check PATH NAME reads
 the application events in PATH and prints its judgement. Spoken meaning needs
 a reader. A matching button or end key alone cannot prove the spoken answer.
 """
+from collections import Counter
 from datetime import datetime
 import json
 import re
@@ -42,12 +43,14 @@ STOP_FLUSH_MS = 100
 
 
 def plan(names):
+    turns = Counter()
     for name in names or CASES:
         request = ORIGINAL_SLOW if name == "slow-original" else CASES.get(name)
         if request is None:
             sys.exit("unknown Skydive case")
-        for turn in range(1, 4 if name in REPEATS else 2):
-            print(name, turn, "tts" if name == "correction" else "type", request, len(NOTE), sep="\t")
+        for _ in range(3 if name in REPEATS else 1):
+            turns[name] += 1
+            print(name, turns[name], "tts" if name == "correction" else "type", request, len(NOTE), sep="\t")
 
 
 def desktop(name, events):
@@ -147,9 +150,6 @@ OTHER_ACTIONS = re.compile(r"\b(?:reply|respond|send|mail|email|forward|submit|s
                            r"put|set|fill|select|choose|press|hit|click|tick|check|mark|dismiss|close|open|"
                            r"move|drag|drop|approve|reject|attach|add|remove|delete|replace|clear|sort|copy|paste|"
                            r"cut|scroll|switch|launch|download|upload|print|read)\b", re.IGNORECASE)
-ROUTE_NARRATION = re.compile(r"\bthe (?:user|person) (?:corrected|asked|wants?)\b|"
-                             r"\bi (?:should |will |need to )?(?:use|used|call|called) (?:the )?screen[ .]task\b",
-                             re.IGNORECASE)
 
 
 def matches_task(name, task):
@@ -214,7 +214,21 @@ def card(name, folder):
     print(decision)
 
 
-def result(folder, name, number, audit, brain):
+def actions_ok(actions, reads):
+    tools = [row["tool"] for row in actions]
+    return tools.count("screen.task") == 1 and all(tool == "screen.task" or tool in reads for tool in tools)
+
+
+def tool_prefixes(brain, offset):
+    # ChainedEngine appends one record per Claude tool block. A turn may
+    # make several brain requests, so keep every block after the input boundary.
+    with brain.open("rb") as stream:
+        stream.seek(offset)
+        return [{key: row[key] for key in ("gen", "op", "gapMs", "late")}
+                for row in map(json.loads, stream) if row.get("kind") == "tool-prefix"]
+
+
+def result(folder, name, number, audit, brain, reads, provider):
     start = int((folder / "start").read_text())
     events = load(folder / "events")
     cards = load(folder / "cards") if (folder / "cards").exists() else []
@@ -228,6 +242,7 @@ def result(folder, name, number, audit, brain):
     rows = [row for path in sorted(audit.glob("*.jsonl")) for row in load(path)
             if row["kind"] == "action" and int(datetime.fromisoformat(row["time"]).timestamp() * 1000) >= start]
     actions = [row for row in rows if row["outcome"] != "pending"]
+    prefixes = tool_prefixes(brain, int((folder / "brain-start").read_text()))
     task = next((row for row in actions if row.get("tool") == "screen.task"), {})
     end = task.get("screenTask", {}).get("end")
     finished = int(datetime.fromisoformat(task["time"]).timestamp() * 1000) if task else None
@@ -260,18 +275,20 @@ def result(folder, name, number, audit, brain):
     questions = len(cards) == 1 and cards[0]["decision"] != "decline"
     result_ok = not answer and not audio if stopped else bool(reports and answer and audio)
     effects_ok = desktop(name, events)
-    checks = {"transcript": heard, "card": questions, "actions": len(actions) == 1,
+    checks = {"transcript": heard, "card": questions, "actions": actions_ok(actions, reads),
               "end": end == expected_end, "desktop": effects_ok, "cleanup": clean,
-              "reply": result_ok, "spoken-reasoning": not any(ROUTE_NARRATION.search(line) for line in answer),
+              "reply": result_ok, "tool-trace": provider != "claude" or bool(prefixes),
+              "spoken-reasoning": not any(block["late"] for block in prefixes),
               "stop-phase": correct_stop}
     problems = [key for key, value in checks.items() if not value]
     passed = not problems
     judgment = "not judged" if stopped and not correct_stop else "right" if passed else "wrong"
     request = ORIGINAL_SLOW if name == "slow-original" else CASES[name]
-    if name == "slow-original" and not task and answer and audio:
+    if name == "slow-original" and not task and answer and audio and checks["spoken-reasoning"]:
         judgment, problems = "not judged", ["read the original request's other action and spoken answer"]
     return dict(name=name, turn=int(number), request=request, heard=heard, cards=cards, end=end,
                 actions=[dict(tool=row.get("tool"), outcome=row["outcome"]) for row in actions],
+                toolPrefixes=prefixes,
                 desktop=effects_ok, clean=clean, checksPassed=passed, verdict=judgment,
                 cause=", ".join(problems), spokenVerdict="read" if not stopped else "silent",
                 questionMs=cards[0]["at"] - start if cards else None, endMs=finished - start if finished else None,
@@ -311,8 +328,9 @@ if __name__ == "__main__":
     elif command == "card":
         card(args[0], Path(args[1]))
     elif command == "result":
-        folder, name, number, audit, brain = args
-        print(json.dumps(result(Path(folder), name, number, Path(audit), Path(brain))))
+        folder, name, number, audit, brain, reads, provider = args
+        print(json.dumps(result(Path(folder), name, number, Path(audit), Path(brain),
+                                set(json.loads(Path(reads).read_text())), provider)))
     elif command == "unmeasured":
         folder, name, number, cause = args
         print(json.dumps(unmeasured(Path(folder), name, number, cause)))

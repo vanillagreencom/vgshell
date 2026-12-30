@@ -18,6 +18,15 @@ PY
   # The client reads the sign-in in place through its own read-only bind.
   account_word+=("CODEX_HOME=$skydive_input/sign-in")
   skydive_fixture="$source_repo/scripts/fixtures/jarvis/skydive"
+  # Use the same effect table as the router, even for an action whose audit
+  # row has no effect because it was refused.
+  # loads: shell/plugins/vgs.jarvis/backend/Tools.js -- argument to the Node reader
+  env -i "$selftest_node" - "$plugin/backend/Tools.js" >"$sandbox/read-tools.json" <<'JS' || stopped read-tools-unread
+const { TABLE } = require(process.argv[2]);
+const reads = Object.keys(TABLE).filter(id => TABLE[id].effect === "read");
+if (!reads.length) process.exit(1);
+console.log(JSON.stringify(reads));
+JS
   # The compositor identifies a focused application through its desktop
   # entry. The Wayland app id comes from the fixture's Python filename.
   local applications="$home/.local/share/applications" app_id="${skydive_fixture##*/}-desk"
@@ -48,6 +57,7 @@ skydive_stop() {
 skydive_drive() (
   stopped() { printf '%s\n' "$1" >"$case_dir/cause"; exit 1; }
   local request=none card="" approved=false stopped_task=false turn=waiting until
+  stat -c %s -- "$trace" >"$case_dir/brain-start" || stopped brain-trace-unread
   if [[ $kind == tts ]]; then
     selftest_open tts "$text" "$wav" "$input_tail"
   else
@@ -140,7 +150,7 @@ skydive_turn() {
   fi
   if [[ -z $cause ]]; then
     python3 -I "$skydive_fixture.py" result "$case_dir" "$name" "$number" "$audit" "$trace" \
-      >>"$out/results.jsonl" || cause=scenario-record
+      "$sandbox/read-tools.json" "$brain_provider" >>"$out/results.jsonl" || cause=scenario-record
   fi
   if [[ -n $cause ]]; then
     python3 -I "$skydive_fixture.py" unmeasured "$case_dir" "$name" "$number" "$cause" \
