@@ -536,6 +536,50 @@ async function overlapSpeech(Implementation = Audio) {
     }
 }
 
+// Replay what the speaker actually received. A delayed copy of the last
+// word can reach the recorder after a quiet interval on either sound route.
+async function questionEcho(Implementation = Audio) {
+    for (const echo of [false, true]) for (const clipped of [false, true]) {
+        const rig = cloudRig(Implementation, "hold");
+        const { audio, feed } = rig;
+        const text = "Pay €27.40 to Example? Say yes.";
+        const voice = Buffer.alloc(24000);
+        for (let i = 0; i < voice.length; i += 2)
+            voice.writeInt16LE(Math.round(20000 * Math.sin(i / 23)), i);
+        const played = [];
+        const player = new Writable({ write(pcm, encoding, done) { played.push(Buffer.from(pcm)); done(); } });
+        const owner = { kind: "playback", stopping: false, exit: null,
+            child: { stdin: player, stdout: new PassThrough(), stdio: [null, null, null, new PassThrough()] },
+            closed: require("node:events").once(player, "finish").then(() => { owner.exit = { code: 0 }; }) };
+        const record = audio.spawn;
+        audio.spawn = async kind => kind === "playback" ? owner : record();
+        let now = 0;
+        audio.clock = { now: () => now, set: (fn, ms) => setImmediate(() => { now += ms; fn(); }), clear: clearImmediate };
+        audio.allowed = () => true;
+        audio.playbackSource = () => ({ spoken: true, question: text,
+            readable: Readable.from([{ pcm: voice, sentence: { text, frames: voice.length / 2 } }]) });
+        const state = { engine: { kind: "dictation" }, settings: {}, approval: { op: 4 }, voiceMute: { kind: "off" },
+            duplex: { kind: echo ? "full" : "half" }, playback: { kind: "feedback" } };
+        audio.observe(state);
+        try {
+            await audio.playbackPort.start({ gen: 3, op: 9, source: 4 }, () => {}, reason => assert.fail(reason));
+            assert.deepEqual(Buffer.concat(played), voice);
+            audio.observe({ ...state, playback: { kind: "idle" } });
+            feed.question = { phase: "quiet", quiet: 0, begin() {}, close() {} };
+            await rig.open();
+            rig.send(0, 50);
+            assert.equal(feed.question.phase, "starting");
+            feed.question.phase = "ready";
+            const tail = Buffer.concat(played).subarray(clipped ? -4800 : 0);
+            if (echo) for (let i = 0; i < tail.length; i += 2) tail.writeInt16LE(tail.readInt16LE(i) >> 2, i);
+            rig.read(tail.subarray(0, 701));
+            rig.read(tail.subarray(701));
+            assert.equal(feed.question.phase, "invalid");
+            await rig.close();
+        } finally { rig.finish(); await audio.close("test-end"); }
+    }
+}
+
 async function waitingOwners() {
     const rig = cloudRig(Audio);
     let at = 0, finishFeed;
@@ -1444,6 +1488,7 @@ async function inside() {
     await echoRoutes();
     await heldDuplex();
     await echoRefusals();
+    await questionEcho();
     const source = fs.readFileSync(file, "utf8");
     async function control(name, needle, replacement, check) {
         assert.equal(source.split(needle).length - 1, 1, name + " match");
@@ -1458,6 +1503,7 @@ async function inside() {
     await control("cloud-level-gate", 'gate: this.state.engine.kind === "duplex" ?',
         'gate: false ?', cloudInput);
     await control("overlap-echo", "if (reference) {", "if (false) {", overlapSpeech);
+    await control("question-echo", "overlapLevel(frame, hold.reference).level", "CLOUD_SPEECH_PEAK", questionEcho);
     await control("echo-physical-links", 'return input && output;',
         'return true;', echoRoutes);
     await control("echo-semantic-selection", 'if (settings?.microphone !== state.settings.microphone || settings?.speaker !== state.settings.speaker)',

@@ -577,6 +577,10 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     // Conversation cues outlive only their playback operation. A stop cue
     // must never reopen the brain, network transport or microphone.
     let cue = null;
+    // A main question borrows a receipt. Only its own confirmation can
+    // consume it, and neither its text nor its callback belongs to a turn.
+    let question = null;
+    let pendingStarts = 0;
     let retired = null;
     let closed = false;
     let idleAt = null;
@@ -844,7 +848,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 // voice reads both at each request.
                 if (plan.speech.spoken !== undefined) c.spoken = ElevenLabs.create({ provider: plan.speech.spoken.provider,
                     net: () => c.net, key: plan.speech.spoken.key, grants: () => c.grants, clock,
-                    transfer: (item, start) => transfer(c, c.last, item, start) });
+                    transfer: (item, start) => transfer(c, question?.identity ?? c.last, item, start) });
             }
         } catch (error) {
             c.brainOwner.value?.close();
@@ -989,7 +993,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     // runs once it answers. settle receives {kind: "text", text} or {kind:
     // "failed", cause} once, and nothing for a cancelled recording. Session's
     // collection deadline bounds the whole utterance, so it bounds each reply.
-    function dictation(settle) {
+    function dictation(settle, started) {
         if (request === null) fail("dictation-port");
         const record = { phase: "new", end: null };
         const send = (kind, done) => request(kind, [], session.COLLECTION_TIMEOUT_MS, done);
@@ -1017,14 +1021,18 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 return;
             }
             record.phase = "starting";
+            pendingStarts++;
             send("dictation.start", result => {
+                pendingStarts--;
                 if (!ok(result)) {
                     record.phase = "ended";
                     if (record.end !== "cancel") settle({ kind: "failed", cause: dictationFault(result) });
-                    return;
+                } else {
+                    record.phase = "recording";
+                    if (record.end !== null) finish(record.end);
+                    else started?.();
                 }
-                record.phase = "recording";
-                if (record.end !== null) finish(record.end);
+                checkIdle();
             });
         }
         return { begin, stop: () => finish("stop"), cancel: () => finish("cancel") };
@@ -1045,6 +1053,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             dispatch({ type: "confirm", ...answer, source: "voice" });
         else if (["no", "cancel", "no cancel"].includes(phrase))
             dispatch({ type: "approval-cancel", ...answer, source: "voice" });
+        else if (answer.id === question?.identity.id) withdraw(answer);
         return true;
     }
 
@@ -1052,6 +1061,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     // recorder; one utterance yields partials and one final.
     function transcription(c, e) {
         const answer = answerAtStart();
+        const held = answer !== null && answer.id === question?.identity.id;
         let output = null;
         // running: transcribing; ending: the row's final came and the
         // dictation recording's words are awaited; concluded: final delivered
@@ -1100,10 +1110,23 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         }
         // The sidecar's latest caption of this utterance.
         let captioned = "";
+        // The recorder's close and voxtype's stop reply can arrive in either
+        // order. Neither a partial nor a terminal result alone owns the hold.
+        let stopped = null;
+        function finishAnswer() {
+            if (utterance.state === "aborted" || !sink.question.closed || stopped === null) return;
+            const agreed = sink.question.phase === "heard" && TaskVoice.phrase(captioned) === TaskVoice.phrase(stopped);
+            concluded(agreed ? stopped : "");
+        }
         // A refused recording supplies no final words, including an empty
         // transcript that could hide its failure.
         const record = c.plan.speech.dictation !== true ? null : dictation(result => {
             if (utterance.state !== "running" && utterance.state !== "ending") return;
+            if (held) {
+                stopped = result.kind === "text" ? result.text : "";
+                finishAnswer();
+                return;
+            }
             if (result.kind === "text") {
                 concluded(result.text);
                 return;
@@ -1124,7 +1147,18 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             }
             utterance.state = "concluded";
             failedInput(result.cause);
+        }, () => {
+            if (held) observedDictation(answer, "recording", () => {
+                if (sink.question.phase === "starting") sink.question.phase = "ready";
+            });
         });
+        if (held) sink.question = { phase: "quiet", quiet: 0, closed: false, begin: utterance.begin, close() {
+            this.closed = true;
+            if (this.phase !== "heard") {
+                utterance.abort();
+                withdraw(answer);
+            } else finishAnswer();
+        } };
         async function run() {
             let rev = 0;
             try {
@@ -1780,6 +1814,69 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         wakeVoice(c, voice);
     }
 
+    function withdraw(identity) {
+        dispatch({ type: "approval-input-failed", ...identity, reason: "speech=question" });
+    }
+
+    // A command reply only acknowledges queuing. The core's observed
+    // recording or idle state must belong to this question at delivery.
+    function observedDictation(identity, phase, ready) {
+        request("dictation.state", [phase], session.COLLECTION_TIMEOUT_MS, result => {
+            if (question?.identity.id !== identity.id) return;
+            if (result.kind !== "answer" || result.answer !== "ok") withdraw(identity);
+            else ready();
+        });
+    }
+
+    function checkIdle() {
+        const held = question;
+        if (held === null || held.checking || held.identity.op === undefined || pendingStarts !== 0
+                || state().capture.kind !== "closed" || state().approval.id !== held.identity.id) return;
+        held.checking = true;
+        observedDictation(held.identity, "idle", () => dispatch({ type: "question-ready", ...held.identity }));
+    }
+
+    function offer(c, issue, value, submit, current, ref) {
+        const s = state();
+        // REVISIT(D163): Native duplex voices ask their model for a response.
+        // Require a dedicated TTS route and a separate recording.
+        if (question !== null || c.live !== null || !c.plan.speech.dictation || s.voiceMute.kind !== "off"
+                || session.relayRefusal(s, true) !== null) return false;
+        const exact = Object.freeze({ ...value });
+        const remaining = () => Date.parse(exact.expires_at) - clock.wallNow();
+        const timeoutMs = remaining();
+        const live = () => issue.current() && current() && remaining() > 0 && state().voiceMute.kind === "off";
+        if (!(timeoutMs >= 60000) || !live()) return false;
+        const id = crypto.randomUUID();
+        const identity = { gen: c.gen, id, digest: exact.digest };
+        question = { identity, submit, live, remaining, announced: false };
+        question.item = Policy.questionSpeech(exact, { ...issue, ref }, () => question?.identity === identity && live());
+        if (question.item === null) {
+            question = null;
+            return false;
+        }
+        dispatch({ type: "approval", ...identity, text: exact.text, timeoutMs, purpose: "question",
+            physical: false, tool: "question", cancellable: false, grantable: false });
+        const hold = state().approval;
+        if (hold.id !== id) {
+            question = null;
+            return false;
+        }
+        identity.op = hold.op;
+        checkIdle();
+        return () => { if (question?.identity === identity) withdraw(identity); };
+    }
+
+    function answerQuestion(e, accepted) {
+        const held = question;
+        if (held === null || held.identity.gen !== e.gen || held.identity.op !== e.target) return;
+        question = null;
+        conversation?.answerUtterance?.abort();
+        if (!accepted || e.id !== held.identity.id || !held.live()) return;
+        const method = e.confirmed === "voice" ? "voice" : "physical";
+        void held.submit(e.answer, method, held.live);
+    }
+
     router?.answerContext?.({
         foreign(turn) {
             if (conversation?.gen === turn.gen) conversation.foreign = true;
@@ -1791,8 +1888,10 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 return undefined;
             const recipients = c.recipients;
             const { stops } = state();
-            return Object.freeze({ recipients, gen: c.gen,
-                current: () => conversation?.recipients === recipients && state().stops === stops });
+            const issue = Object.freeze({ recipients, gen: c.gen,
+                current: () => conversation?.recipients === recipients && state().stops === stops,
+                offer: (...args) => offer(c, issue, ...args) });
+            return issue;
         }
     });
 
@@ -2730,6 +2829,23 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             if (conversationCue && cue === null)
                 cue = { gen: s.gen, source: s.playback.source, readable: Readable.from([earcon(s.playback.cue)],
                     { objectMode: true, highWaterMark: SPEECH_CHUNKS }) };
+            if (question !== null && s.approval.id === question.identity.id) {
+                const held = question;
+                checkIdle();
+                if (!held.live() || !held.announced && held.remaining() < 60000) withdraw(held.identity);
+                else if (!held.announced && s.playback.kind === "feedback" && s.playback.source === s.approval.op) {
+                    held.announced = true;
+                    try {
+                        transfer(conversation, held.identity, held.item, () => {
+                            const stream = speech(conversation);
+                            stream.queue(held.item);
+                            stream.end();
+                            cue = { gen: s.gen, source: s.playback.source, readable: stream.readable, spoken: true,
+                                question: held.item.content };
+                        });
+                    } catch { withdraw(held.identity); }
+                }
+            }
             const held = conversation?.releasePending;
             if (held && !held.announced && active?.op === held.identity.op && s.approval.id === held.id && s.voiceMute.kind === "off"
                     && (conversation.live !== null || s.playback.source === s.approval.op)) {
@@ -2775,9 +2891,13 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 return conversation === c && state().turn.kind === "thinking" && state().turn.op === identity.op
                     && Policy.release(item, c.recipients, c.grants).kind === "send";
             },
-            confirmed: e => decided(e, true),
-            ended: e => decided(e, false),
+            confirmed: e => e.purpose === "question" ? answerQuestion(e, true) : decided(e, true),
+            ended: e => e.purpose === "question" ? answerQuestion(e, false) : decided(e, false),
             refused(e) {
+                if (e.purpose === "question" && question?.identity.op === e.target) {
+                    withdraw(question.identity);
+                    return;
+                }
                 const c = conversation;
                 const pending = c?.releasePending;
                 if (pending === undefined || pending === null || c.gen !== e.gen) return;
@@ -2838,7 +2958,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             } else {
                 c.answerUtterance?.abort();
                 c.answerUtterance = utterance;
-                if (utterance.answers) utterance.begin();
+                if (utterance.answers && !utterance.sink.question) utterance.begin();
             }
             return utterance.sink;
         },
@@ -2851,7 +2971,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         // Audio's {readable, spoken}: conversation cues and a voice preview are
         // not Jarvis's spoken words, so voice mute leaves them audible.
         playbackSource(op) {
-            if (cue?.source === op && cue.spoken) return { readable: cue.readable, spoken: true };
+            if (cue?.source === op && cue.spoken) return { readable: cue.readable, spoken: true, question: cue.question };
             if (cue?.source === op) return { readable: cue.readable, spoken: false };
             if (conversation?.live !== null && conversation?.live !== undefined) return conversation.live.playbackSource(op);
             const turn = conversation?.last;

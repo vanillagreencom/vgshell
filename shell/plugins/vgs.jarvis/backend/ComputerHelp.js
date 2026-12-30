@@ -9,12 +9,15 @@
 // a session reads that mailbox now.
 "use strict";
 const fs = require("node:fs");
+const crypto = require("node:crypto");
 const os = require("node:os");
 const path = require("node:path");
 const Child = require("./Child.js");
 const Tools = require("./Tools.js");
 const Home = require("./Home.js");
 const Policy = require("./Policy.js");
+const Satellite = require("./Satellite.js");
+const SessionCommand = require("./SessionCommand.js");
 const ROOT = path.join(__dirname, "skills/computer");
 const LIMIT = 8192;
 // The key a failed call's cause follows, by row; a help read's otherwise.
@@ -69,6 +72,27 @@ function events(result, box = "to-overseer") {
     });
     return { count, first: header[2], rows };
 }
+
+// KEN-6722, forward.py spoken_question. The ask is in to-overseer,
+// its answer or resolution in to-lane. A forward's delivery ID binds a
+// different route, even when its text matches the local directive.
+function mainQuestions(rows, inbound, id) {
+    if (rows.some(row => row.ref === id && row.kind === "notice" && row.progress !== true)) return [];
+    if (new Set(rows.map(row => row.id)).size !== rows.length) return [];
+    const closed = new Set(inbound.filter(row => ["answer", "resolution"].includes(row.kind)).map(row => row.re));
+    const questions = [];
+    for (const row of rows) {
+        if (row.ref !== id || row.kind !== "ask" || row.from !== "overseer" || row.to !== "owner"
+                || row.reserved !== true || (row.ask_type !== undefined && row.ask_type !== "decision")
+                || row.draft != null || row.re_delivery_id !== undefined || row.answered !== undefined
+                || !Array.isArray(row.options) || row.options.length !== 2 || row.options[0] !== "yes" || row.options[1] !== "no"
+                || !Number.isSafeInteger(row.wait) || row.wait < 5 || typeof row.delivery_id !== "string"
+                || !/^spoken-ask-[0-9a-f]{12}$/.test(row.delivery_id) || closed.has(row.id)) continue;
+        const next = Satellite.question({ ...row, expires_at: row.deadline }, true);
+        if (next !== null) questions.push(next);
+    }
+    return questions;
+}
 /**
  * create(root, browser, home, environment, main) builds the guidance executor.
  * home() answers the home folder's path, or null while none is usable;
@@ -94,11 +118,15 @@ function create(root = ROOT, browser = null, home = () => null, environment = {}
     // text is never retained here. Waiting requests own the one reader.
     const requests = new Map();
     const waiting = () => [...requests.values()].filter(item => item.kind === "waiting");
+    function clearRequests() {
+        for (const item of requests.values()) item.withdraw?.();
+        requests.clear();
+    }
     function sync() {
         if (folderRead === null || main() && home() === folderRead) return;
         if (timer !== null) clock.clear(timer);
         timer = null;
-        requests.clear();
+        clearRequests();
         folderRead = null;
         reader.abort();
         reader = new AbortController();
@@ -136,6 +164,46 @@ function create(root = ROOT, browser = null, home = () => null, environment = {}
         if (!closed && timer === null && waiting().length !== 0)
             timer = clock.set(() => { timer = null; void readAnswers(); }, ANSWER_MS);
     }
+    function questions(item, checkpoint, directive, folder) {
+        const own = reader, signal = own.signal;
+        const current = () => !closed && own === reader && item.kind === "waiting"
+            && main() && home() === folder && item.issue.current();
+        const location = SessionCommand.place(folder, environment.HOME);
+        if (location.kind === "blocked") return;
+        let revision = 0;
+        async function read(box, start) {
+            const tool = Home.mailTool(folder);
+            const result = events(await mail(tool, folder, ["events", "--agent", "--box", box, "--after",
+                String(start.count)], signal), box);
+            if (result.count < start.count || start.count !== 0 && start.first !== result.first)
+                throw new Error("mailbox-replaced");
+            return result.rows;
+        }
+        async function refresh() {
+            const reading = ++revision;
+            let next = [];
+            try {
+                if (current() && await Satellite.mainApproval(location, run, environment, signal)) {
+                    const rows = await read("to-overseer", checkpoint);
+                    const inbound = await read("to-lane", directive);
+                    const matches = inbound.filter(row => row.id === item.id);
+                    if (matches.length === 1 && matches[0].kind === "directive" && matches[0].from === "owner"
+                            && typeof matches[0].text === "string" && crypto.createHash("sha256").update(matches[0].text).digest("hex") === directive.digest
+                            && matches[0].delivery_id === undefined && matches[0].forwarded === undefined
+                            && matches[0].spoken_approval === undefined)
+                        next = mainQuestions(rows, inbound, item.id);
+                }
+            } finally {
+                if (reading === revision) update(...next);
+            }
+            return reading === revision;
+        }
+        const update = Satellite.approval({ issue: item.issue, key: item.id, confirmationRef: "lane-mail:" + item.id,
+            current, refresh, location,
+            run, environment, signal, now: clock.now, log });
+        item.refresh = refresh;
+        item.withdraw = () => { revision++; update(); };
+    }
     async function readAnswers() {
         sync();
         if (closed || reading !== null || waiting().length === 0) return;
@@ -151,7 +219,7 @@ function create(root = ROOT, browser = null, home = () => null, environment = {}
             if (closed || own !== reader) return;
             if (pending.some(item => item.first !== snapshot.first && !(item.after === 0 && item.first === "")
                     || item.after > snapshot.count)) {
-                requests.clear();
+                clearRequests();
                 throw new Error("mailbox-replaced");
             }
             for (const row of snapshot.rows) {
@@ -159,32 +227,39 @@ function create(root = ROOT, browser = null, home = () => null, environment = {}
                 // --progress is not the final answer. The first final owner
                 // notice closes this request, not another request's notice.
                 if (item === undefined || item.kind !== "waiting" || row.kind !== "notice" || row.to !== "owner"
-                        || row.progress === true || typeof row.text !== "string" || row.text.trim() === "") continue;
+                        || row.progress === true || typeof row.text !== "string" || row.text.trim() === ""
+                        || row.screen_only !== undefined && row.screen_only !== true) continue;
                 item.kind = "answered";
+                item.withdraw?.();
                 item.until = clock.now() + DUPLICATE_MS;
                 const issue = item.issue;
                 delete item.issue;
                 const value = Policy.requestAnswer(row.text, issue, () => !closed && own === reader
-                    && main() && home() === folder);
+                    && main() && home() === folder, row.screen_only === true);
                 answer(value, issue?.gen, issue?.current);
             }
             for (const item of pending) if (item.kind === "waiting") {
                 item.after = snapshot.count;
                 item.first = snapshot.first;
             }
+            await Promise.all(pending.filter(item => item.kind === "waiting").map(item => item.refresh?.()));
         })().catch(error => {
+            for (const item of pending) item.withdraw?.();
             if (!closed && own === reader) log("jarvis: request-answer=" + (error.message.startsWith("events-")
                 || ["mail-tool-absent", "mailbox-replaced"].includes(error.message) ? error.message : "read-failed"));
         }).finally(() => { reading = null; later(); });
         await reading;
     }
-    function watch(id, checkpoint, folder, issue) {
+    function watch(id, checkpoint, folder, issue, directive) {
         sync();
         if (closed || !main() || home() !== folder) return;
         folderRead = folder;
         const existing = requests.get(id);
-        if (existing === undefined)
-            requests.set(id, { kind: "waiting", id, after: checkpoint.count, first: checkpoint.first, issue });
+        if (existing === undefined) {
+            const item = { kind: "waiting", id, after: checkpoint.count, first: checkpoint.first, issue };
+            requests.set(id, item);
+            if (issue?.offer !== undefined && directive !== null) questions(item, checkpoint, directive, folder);
+        }
         else if (existing.kind === "answered") existing.until = clock.now() + DUPLICATE_MS;
         later();
     }
@@ -246,6 +321,7 @@ function create(root = ROOT, browser = null, home = () => null, environment = {}
         // reader. Only a fresh row read back can lend its answer to speech.
         let found = false;
         let fresh = false;
+        let directive = null;
         try {
             const back = await mail(tool, folder, ["events", "--box", "to-lane", "--after", after]);
             const rows = back.kind === "exited" && back.code === 0 ? back.stdout.split("\n").slice(1) : [];
@@ -257,13 +333,16 @@ function create(root = ROOT, browser = null, home = () => null, environment = {}
                 const matches = snapshot.rows.filter(row => row.id === id);
                 fresh = matches.length === 1 && matches[0].line > Number(after)
                     && matches[0].kind === "directive" && matches[0].text === text;
+                if (fresh && matches[0].from === "owner" && Satellite.ENVELOPE.test(id)
+                        && (Number(after) === 0 || header[2] === snapshot.first))
+                    directive = { count: Number(after), first: snapshot.first, digest: crypto.createHash("sha256").update(text).digest("hex") };
             }
         } catch {
             found = false;
         } finally {
             if (checkpoint !== null) {
                 watch(id, duplicate === undefined ? checkpoint : { ...checkpoint, count: 0 }, folder,
-                    fresh ? { ...issue, ref: id } : undefined);
+                    fresh ? { ...issue, ref: id } : undefined, directive);
             }
         }
         return found
@@ -276,7 +355,7 @@ function create(root = ROOT, browser = null, home = () => null, environment = {}
             closed = true;
             if (timer !== null) clock.clear(timer);
             timer = null;
-            requests.clear();
+            clearRequests();
             reader.abort();
             lifetime.abort();
             return reading;

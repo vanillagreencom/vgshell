@@ -1047,8 +1047,8 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                     const actionApproval = runner.ports.approval;
                     runner.ports.approval = {
                         show: e => { if (e.purpose === "action") actionApproval.show(e); },
-                        end: e => e.purpose === "release" ? engine.release.ended(e) : actionApproval.end(e),
-                        refused: e => e.purpose === "release" ? engine.release.refused(e) : actionApproval.refused(e)
+                        end: e => e.purpose === "action" ? actionApproval.end(e) : engine.release.ended(e),
+                        refused: e => e.purpose === "action" ? actionApproval.refused(e) : engine.release.refused(e)
                     };
                     runner.ports.release = engine.release;
                     runner.ports.brain = engine.brain;

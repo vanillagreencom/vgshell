@@ -66,6 +66,113 @@ const LINES = /\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/;
 const CLOCK = { set: (fn, ms) => setTimeout(fn, ms), clear: timer => clearTimeout(timer) };
 const SESSION_PREFIX = "vgs-voice:";
 
+// KEN-6722 (kendex#8405), forward.py spoken_question and checked_answer.
+// Keep the mailbox's seconds-resolution UTC deadline and the exact UTF-8
+// text. An invisible control, markup or a replacement character can make
+// the spoken or displayed question differ from the bytes being approved.
+const ENVELOPE = /^[A-Za-z0-9._-]{1,128}$/;
+function instant(value) {
+    if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value)) return NaN;
+    const at = Date.parse(value);
+    return Number.isFinite(at) && new Date(at).toISOString() === value.replace("Z", ".000Z") ? at : NaN;
+}
+
+function question(row, main = false) {
+    const { id, text, expires_at } = row;
+    if (typeof id !== "string" || !ENVELOPE.test(id) || row.screen_only !== undefined
+            || typeof text !== "string" || !text || text.trim() !== text || [...text].length > 600
+            || /[\p{C}\p{Zl}\p{Zp}\uFFFD<>`]/u.test(text) || Redact.secret(text)
+            || !Number.isFinite(instant(expires_at))) return null;
+    const digest = crypto.createHash("sha256").update(text).digest("hex");
+    if (!main && row.digest !== digest) return null;
+    return Object.freeze({ id, text, digest, expires_at });
+}
+
+function sameQuestion(a, b) {
+    return a != null && b != null && a.id === b.id && a.text === b.text
+        && a.digest === b.digest && a.expires_at === b.expires_at;
+}
+
+function session(run, environment, location, args, deadline, signal) {
+    return run("setpriv", ["--pdeathsig", "KILL", "--", location.command, ...args, "--home", location.folder],
+        { env: args[0] === "forward-wait" ? SessionCommand.callEnvironment(environment)
+            : SessionCommand.callEnvironment(environment, SSH_ENVIRONMENT), cwd: location.folder,
+            limit: args[0] === "status" ? STATUS_BYTES : OUTPUT_BYTES, deadline, group: true, signal });
+}
+
+// A question borrows the live request's authority. Its own lifetime ends
+// on a changed reading, even if the same ID returns. A busy or declined
+// offer spends that ID too. Bound retained IDs independently of the outbox.
+function approval({ issue, key, confirmationRef = issue.ref, current, refresh, location, run, environment, signal, now, log }) {
+    const seen = new Set();
+    let active = null;
+    let withdraw = null;
+    function update(...candidates) {
+        if (current() && candidates.some(next => sameQuestion(active, next))) return;
+        active = null;
+        const release = withdraw;
+        withdraw = null;
+        release?.();
+        if (!current()) return;
+        for (const next of candidates) {
+            if (next === null || seen.has(next.id) || seen.size >= 128) continue;
+            seen.add(next.id);
+            if (instant(next.expires_at) - now() >= 60000) {
+                offer(next);
+                return;
+            }
+        }
+    }
+    function offer(next) {
+        active = next;
+        let spent = false;
+        const valid = () => active === next && current() && now() < instant(next.expires_at);
+        async function submit(answer, method, live) {
+            if (spent) return false;
+            spent = true;
+            if (active === next) withdraw = null;
+            try {
+                if (!valid() || !live() || !["yes", "no"].includes(answer)
+                        || !["voice", "physical"].includes(method)) return false;
+                if (await refresh() === false) return false;
+                if (!valid() || !live()) return false;
+                const record = { v: 1, key, question: next.id, digest: next.digest, answer,
+                    confirmation: { ref: confirmationRef, at: new Date(now()).toISOString(), method } };
+                const folder = fs.mkdtempSync(path.join(os.tmpdir(), "vgs-jarvis-answer-"));
+                try {
+                    const file = path.join(folder, "record.json");
+                    fs.writeFileSync(file, JSON.stringify(record), { mode: 0o600, flag: "wx" });
+                    if (!valid() || !live()) return false;
+                    active = null;
+                    const result = await session(run, environment, location, ["forward-answer", "--record", file], FORWARD_MS, signal);
+                    if (result.kind !== "exited" || result.code !== 0) return false;
+                    const reply = JSON.parse(result.stdout);
+                    return reply?.v === 1 && reply.state === "accepted" && reply.key === key
+                        && reply.question === next.id && reply.answer === answer
+                        && typeof reply.envelope === "string" && ENVELOPE.test(reply.envelope);
+                } finally { fs.rmSync(folder, { recursive: true, force: true }); }
+            } catch {
+                log("jarvis: spoken-answer=unread");
+                return false;
+            } finally { if (active === next) active = null; }
+        }
+        const release = issue.offer(next, submit, valid, issue.ref);
+        if (release === false) active = null;
+        else if (active === next) withdraw = release;
+        else release();
+    }
+    return update;
+}
+
+// A main request can use the local session command only while a fresh
+// status confirms that this home is still main and opted in.
+async function mainApproval(location, run, environment, signal) {
+    const result = await session(run, environment, location, ["status", "--main"], LOCAL_MS, signal);
+    if (result.kind !== "exited" || result.code !== 0) return false;
+    const status = JSON.parse(result.stdout);
+    return status?.v === 1 && status.role === "main" && status.spoken_approval === "on";
+}
+
 /**
  * The host part of the package's JARVIS_MAIN_HOST value, as its role names
  * it: DEST of DEST:/abs/home (watch.py role), or the whole of an invalid
@@ -196,7 +303,8 @@ function statusValue(answer) {
  */
 function create({ home, ready = () => true, environment, runtime, publish, acceptReach, log,
     waiting = () => {}, answer = null, receipts = null, saved = () => false,
-    fatal = error => { throw error; }, clock = CLOCK, now = () => performance.now(), run = Child.run, place = SessionCommand.place }) {
+    fatal = error => { throw error; }, clock = CLOCK, now = () => performance.now(), utc = Date.now,
+    run = Child.run, place = SessionCommand.place }) {
     let last = null;
     let readHome = null;
     let publishedHome = null;
@@ -263,6 +371,7 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
     function retireReceipt(id, item) {
         if (closed || pending.get(id) !== item) return;
         pending.delete(id);
+        item.approval?.(null);
         saveReceipts();
         showWait();
     }
@@ -285,6 +394,11 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
         return ready() && satellite() ? routeOf(role.folder, role.value) : null;
     }
 
+    function asking(item) {
+        return item.issue?.offer !== undefined && item.issue.current() && current(item)
+            && pending.get(receiptId(item)) === item && item.answerId === undefined && !item.retryNotice;
+    }
+
     function cancelOtherWaits(route) {
         for (const [item, job] of waiters)
             if (item.route !== route) job.controller.abort();
@@ -293,9 +407,12 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
     async function waitForAnswer(location, id, item, job) {
         const { signal } = job.controller;
         const startedAt = performance.now();
-        const result = await session(location, ["forward-wait", "--key", item.key, "--timeout", String(WAIT_SECS)], WAIT_MS, signal);
+        const args = ["forward-wait", "--key", item.key, "--timeout", String(WAIT_SECS)];
+        if (job.questions) args.push("--question", item.seen ?? "none");
+        const result = await callSession(location, args, WAIT_MS, signal);
         if (closed || signal.aborted || item.route !== selectedRoute()) return;
         if (result.kind !== "exited") {
+            item.approval?.(null);
             log("jarvis: satellite=forward-wait cause=" + result.reason);
             return;
         }
@@ -304,6 +421,12 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
             return;
         }
         if (result.code === 2 && ARGUMENTS.test(result.stderr)) {
+            if (job.questions) {
+                item.questions = false;
+                item.unavailable = true;
+                item.approval?.(null);
+                return "renew";
+            }
             waitRoute = null;
             waitFailure = "package-old";
             showWait();
@@ -312,14 +435,30 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
         let state;
         try { state = JSON.parse(result.stdout); } catch { state = null; }
         if (state?.v === 1 && state.key === item.key && validAnswerMark(state)) {
+            if (job.questions && result.code === 0 && state.state === "question" && state.answer === null
+                    && state.cause === null && state.screen_only === undefined) {
+                const id = state.question?.id;
+                if (typeof id !== "string" || !ENVELOPE.test(id) || id === "none" || id === item.seen) {
+                    item.unavailable = true;
+                    item.questions = false;
+                } else {
+                    item.seen = id;
+                    item.waited = question(state.question);
+                }
+                item.approval?.(null);
+                refresh();
+                return "renew";
+            }
             if (result.code === 1 && state.state === "failed" && state.answer === null
-                    && ["answer-unseen", "stop", "answered-already"].includes(state.cause)) {
+                    && ["answer-unseen", "stop", "answered-already", "destination-changed", "destination-unrecorded"].includes(state.cause)) {
                 retireReceipt(id, item);
                 return;
             }
             if (result.code === 0 && state.state === "answered" && typeof state.answer === "string"
                     && /^[!-~]{1,128}$/.test(state.answer) && state.cause === null) {
                 item.answerId = state.answer;
+                item.waited = null;
+                item.approval?.(null);
                 if (state.screen_only === true) item.screenOnly = true;
                 refresh();
                 return;
@@ -327,7 +466,37 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
             if (result.code === 75 && ["queued", "delivered", "read"].includes(state.state)
                     && state.answer === null && performance.now() - startedAt >= WAIT_SECS * 1000) return "renew";
         }
+        item.approval?.(null);
         log("jarvis: satellite=forward-wait cause=unread");
+    }
+
+    function checkQuestion(location, item, snapshot) {
+        const age = utc() - instant(snapshot.checked_at);
+        const enabled = asking(item) && !item.unavailable && snapshot.spoken_approval === "on"
+            && snapshot.reachable === true && snapshot.cause === null
+            && age >= 0 && age <= READ_EVERY_MS + FORWARD_MS;
+        if (enabled !== item.questions) {
+            item.questions = enabled;
+            const job = waiters.get(item);
+            if (job !== undefined) {
+                job.restart = true;
+                job.controller.abort();
+            }
+        }
+        const keys = enabled ? statusKeys(snapshot) : null;
+        const row = keys?.get(item.ref)?.length === 1
+            ? snapshot.requests.find(row => row.key === item.key && row.request === item.ref) : null;
+        const next = row?.question && row.screen_only === undefined && row.state !== "queued" ? question(row.question) : null;
+        if (!sameQuestion(next, item.waited)) {
+            item.waited = null;
+            item.approval?.(null);
+            return;
+        }
+        item.checked = instant(snapshot.checked_at);
+        item.approval ??= approval({ issue: item.issue, key: item.key,
+            current: () => asking(item) && utc() >= item.checked && utc() - item.checked <= READ_EVERY_MS + FORWARD_MS,
+            refresh, location, run, environment, signal: shutdown.signal, now: utc, log });
+        item.approval(next);
     }
 
     function collectAnswers(location, route, snapshot) {
@@ -369,7 +538,10 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
                     settle(false);
                     log("jarvis: satellite=answer cause=delivery");
                 }
-            } else startWait(location, id, item);
+            } else {
+                if (item.issue?.offer !== undefined) checkQuestion(location, item, snapshot);
+                startWait(location, id, item);
+            }
         }
     }
 
@@ -398,11 +570,11 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
 
     function startWait(location, id, item) {
         if (closed || waiters.has(item)) return;
-        const job = { controller: new AbortController(), work: null };
+        const job = { controller: new AbortController(), work: null, questions: item.questions };
         waiters.set(item, job);
         job.work = waitForAnswer(location, id, item, job).then(outcome => {
             waiters.delete(item);
-            if (outcome === "renew" && item.route === selectedRoute()) startWait(location, id, item);
+            if ((job.restart || outcome === "renew") && item.route === selectedRoute()) startWait(location, id, item);
         }, () => {
             waiters.delete(item);
             if (!job.controller.signal.aborted && !closed) log("jarvis: satellite=forward-wait cause=unexpected");
@@ -449,6 +621,7 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
     function stopForwarding() {
         retireLease();
         binding = null;
+        for (const item of pending.values()) item.approval?.(null);
         showWait();
     }
 
@@ -524,19 +697,14 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
         }
     }
 
-    function session(location, args, deadline, signal) {
-        return run("setpriv", ["--pdeathsig", "KILL", "--", location.command, ...args, "--home", location.folder],
-            { env: args[0] === "forward-wait" ? SessionCommand.callEnvironment(environment)
-                : SessionCommand.callEnvironment(environment, SSH_ENVIRONMENT), cwd: location.folder,
-                limit: args[0] === "status" ? STATUS_BYTES : OUTPUT_BYTES, deadline, group: true, signal });
-    }
+    const callSession = (location, args, deadline, signal) => session(run, environment, location, args, deadline, signal);
 
     // The package's documented key-unknown refusal proves the local
     // forward-wait read before a request goes to main. This probe starts
     // no network work and times out even if its key happens to exist.
     async function waitCapability(location, route, signal) {
         if (waitRoute === route) return "";
-        const result = await session(location, ["forward-wait", "--key", PROBE_KEY, "--timeout", "1"], LOCAL_MS, signal);
+        const result = await callSession(location, ["forward-wait", "--key", PROBE_KEY, "--timeout", "1"], LOCAL_MS, signal);
         if (closed || signal.aborted || route !== selectedRoute()) return "package-unread";
         if (result.kind === "exited" && result.code === 2) {
             if (ARGUMENTS.test(result.stderr)) return "package-old";
@@ -556,7 +724,7 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
     // any other failure of a session program that is there is logged
     // under KEY.
     async function local(location, args, key, signal) {
-        const result = await session(location, args, LOCAL_MS, signal);
+        const result = await callSession(location, args, LOCAL_MS, signal);
         if (signal.aborted || result.kind === "stopped" && result.reason === "cancelled") return { cancelled: true };
         if (result.kind !== "exited" || result.code !== 0) {
             if (result.kind === "exited" && ARGUMENTS.test(result.stderr)) return { reach: { kind: "unavailable", host: "", cause: "package-old" } };
@@ -703,6 +871,11 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
             // answers for the selected home in place of this one.
             if (own !== controller) return latestRead;
             controller = null;
+            if (reach?.kind !== "satellite" || waitFailure !== "")
+                for (const item of pending.values()) {
+                    item.waited = null;
+                    item.approval?.(null);
+                }
             if (reach === null || setting !== currentHome()) return;
             // Sending waits for a reading that names the main.
             if (reach.kind !== "satellite") admitted = null;
@@ -810,7 +983,7 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
                 pending.set(receiptId(issuing), issuing);
                 saveReceipts();
             }
-            result = await session(location, ["forward", "--record", recordFile], FORWARD_MS, shutdown.signal);
+            result = await callSession(location, ["forward", "--record", recordFile], FORWARD_MS, shutdown.signal);
             if (!closed && issuing !== null) retainAccepted(issuing, result, confirmed.issue);
         } finally {
             if (issuing !== null) issuing.recoverAfter = now();
@@ -920,7 +1093,7 @@ async function readOnce({ setting, environment, acceptReach, log }) {
     return reach;
 }
 
-module.exports = { create, reading, readOnce, READ_EVERY_MS };
+module.exports = { create, reading, readOnce, READ_EVERY_MS, approval, question, ENVELOPE, mainApproval };
 
 // `node Satellite.js --tree TREE read SETTING` prints that one reading as
 // a JSON line; a refused argument exits 2 with its keyed line.
