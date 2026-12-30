@@ -292,7 +292,7 @@ row "product boot selects smoke without harness controls" "$d" 0 "" \
 plant "$d/$product_panel" '// An ordinary comment.' $'/* An ordinary comment\n       on two lines. */'
 row "unreached source comments select offline checks and QML units" "$d" 0 "" \
   whitespace_check md_refs_check installed_names_check 'python3 scripts/check-user-commands.py' \
-  'python3 scripts/check-keyboard.py shell' 'python3 scripts/check-pointer-cursor.py' '!scripts/qml-smoke.sh' 'scripts/qml-unit.sh' \
+  'python3 scripts/check-keyboard.py shell' 'python3 scripts/check-pointer-cursor.py' '!scripts/qml-smoke.sh' 'scripts/qml-unit.sh --offscreen' 'scripts/qml-unit.sh --shaders' \
   '!node scripts/test-ai-usage.js' '!node scripts/check-comment-logic.js' '!node scripts/check-comment-library.js'
 test_area=qml
 row "explicit QML keeps ordinary source comment reach" "$d" 0 "" 'scripts/qml-smoke.sh'
@@ -306,7 +306,7 @@ row "raw CLI and logic readers keep ordinary source comment reach" "$d" 0 "" \
 test_area=all
 row "raw comment readers select QML units without nested smoke" "$d" 0 "" \
   'node scripts/test-ai-usage.js' 'node scripts/check-comment-logic.js' installed_names_check \
-  'python3 scripts/check-keyboard.py shell' 'python3 scripts/check-pointer-cursor.py' '!scripts/qml-smoke.sh' 'scripts/qml-unit.sh'
+  'python3 scripts/check-keyboard.py shell' 'python3 scripts/check-pointer-cursor.py' '!scripts/qml-smoke.sh' 'scripts/qml-unit.sh --offscreen' 'scripts/qml-unit.sh --shaders'
 "${base_env[@]}" git -C "$d" restore --worktree -- "$raw_source"
 
 printf '\nInstructions only.\n' >>"$d/shell/plugins/vgs.ai-usage/README.md"
@@ -584,13 +584,13 @@ test_area=all test_args=(--changed HEAD --list)
 plant "$d/$panel" 'Theme.radius.sm' 'Theme.radius.md'
 plant "$d/$panel" 'text: "Before"' 'text: "After"'
 row "a token swap and displayed text select offline checks and QML units" "$d" 0 "" \
-  'validate: selection=visual-text' whitespace_check md_refs_check scripts/qml-unit.sh \
+  'validate: selection=visual-text' whitespace_check md_refs_check 'scripts/qml-unit.sh --offscreen' 'scripts/qml-unit.sh --shaders' \
   '!scripts/qml-smoke.sh' '!scripts/test-qml-unit.sh'
 test_area=offline
 row "the offline area includes QML units for a styling diff" "$d" 0 "" \
-  scripts/qml-unit.sh '!scripts/qml-smoke.sh' '!scripts/test-qml-unit.sh'
+  'scripts/qml-unit.sh --offscreen' 'scripts/qml-unit.sh --shaders' '!scripts/qml-smoke.sh' '!scripts/test-qml-unit.sh'
 test_args=(--full --list)
-row "the full offline area includes QML units" "$d" 0 "" scripts/qml-unit.sh '!scripts/qml-smoke.sh'
+row "the full offline area includes QML units" "$d" 0 "" 'scripts/qml-unit.sh --offscreen' 'scripts/qml-unit.sh --shaders' '!scripts/qml-smoke.sh'
 test_area=qml
 row "the full batch area keeps the nested smoke runner" "$d" 0 "" scripts/qml-smoke.sh
 test_area=all test_args=(--changed HEAD --list)

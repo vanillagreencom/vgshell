@@ -9,8 +9,7 @@
 # shader, to get the QV4_ Env pragmas of shell/shell.qml, which a copy of
 # the runner that does not apply them fails, and an Env pragma with no `=`
 # to be refused. One row hides /dev/dri under bubblewrap and requires the
-# runner to start no xvfb-run, still start the offscreen test and exit 77
-# with one render-node line. The final count requires no qml-unit.* folder in the
+# offscreen group to pass and the shader group to exit 77 without Xvfb. The final count requires no qml-unit.* folder in the
 # world's TMPDIR; a copy without its exit trap leaves one under a case's
 # own TMPDIR.
 #
@@ -115,6 +114,16 @@ log_case() { # INDEX
   fi
 }
 
+# These controls run only stand-ins. Give their runner copy a positive
+# render-node reading so they can exercise the shader path without GL.
+shader_tree() {
+  mkdir -p -- "$1/scripts/smoke"
+  ln -s -- "$repo/shell" "$1/shell"
+  ln -s -- "$repo/scripts/smoke/gpu-fence.sh" "$1/scripts/smoke/gpu-fence.sh"
+  printf 'read_render_node() { render_node=fixture; }\n' >"$1/scripts/smoke/render-node.sh"
+  cp -- "$runner" "$1/scripts/qml-unit.sh"
+}
+
 # Two runs of the shader test at once, each under a stand-in xvfb-run that
 # waits up to 3 s for a second start: with the display lock the second run
 # starts after the first has ended, and a copy of the runner without the
@@ -132,8 +141,8 @@ echo "end $$" >>"$XVFB_LOCK_LOG"
 SH
   chmod +x "$dir/bin/Xvfb" "$dir/bin/xauth" "$dir/bin/xvfb-run"
   printf 'import QtTest\nTestCase { name: "lock" }\n' >"$dir/tst_notification_scroll.qml"
-  ln -s -- "$repo/shell" "$tree/shell"
-  ln -s -- "$repo/scripts/smoke" "$tree/scripts/smoke"
+  shader_tree "$tree"
+  shader_tree "$dir/base"
   python3 - "$runner" "$tree/scripts/qml-unit.sh" <<'PY'
 import sys
 source, copy = sys.argv[1:]
@@ -143,7 +152,7 @@ assert text.count(lock) == 1, "the runner holds its display lock once"
 open(copy, "w", encoding="utf-8").write(text.replace(lock, ""))
 PY
   chmod +x "$tree/scripts/qml-unit.sh"
-  for run in "$runner" "$tree/scripts/qml-unit.sh"; do
+  for run in "$dir/base/scripts/qml-unit.sh" "$tree/scripts/qml-unit.sh"; do
     : >"$dir/log"
     PATH="$dir/bin:$PATH" XVFB_LOCK_LOG="$dir/log" "$run" --tests "$repo/scripts/qml-tests" "$dir/tst_notification_scroll.qml" >"$dir/a.out" 2>&1 &
     a=$!
@@ -152,7 +161,7 @@ PY
     wait "$a" || true
     wait "$b" || true
     order="$(cut -d' ' -f1 <"$dir/log" | tr '\n' ' ')" || order=unreadable
-    if [[ $run == "$runner" ]]; then
+    if [[ $run == "$dir/base/scripts/qml-unit.sh" ]]; then
       want="start end start end "
       if [[ $order == "$want" ]]; then ok "two shader runs at once take the display one after the other"; else fail "two shader runs at once: xvfb-run order [$order], want [$want]"; tail -n 5 "$dir/a.out" "$dir/b.out"; fi
     elif [[ $order == "start start "* ]]; then
@@ -164,26 +173,30 @@ PY
 }
 
 # A shader test and an offscreen test where no render node is visible: the
-# shader test starts no xvfb-run, the offscreen one still runs, and the run
-# is not a pass. A tmpfs over /dev/dri hides every node the host has.
+# shader group starts no xvfb-run and the offscreen group passes. A tmpfs over /dev/dri hides every node the host has.
 no_render_node_case() {
-  local dir="$tmp/no-render-node" status=0 out starts
+  local dir="$tmp/no-render-node" status=0 out starts group
   mkdir -p -- "$dir/bin" "$dir/tests"
   printf '#!/bin/sh\necho "xvfb-run" >>"%s/starts"\n' "$dir" >"$dir/bin/xvfb-run"
   printf '#!/bin/sh\n' | tee "$dir/bin/Xvfb" >"$dir/bin/xauth"
   printf '#!/bin/sh\necho "qmltestrunner" >>"%s/starts"\n' "$dir" >"$dir/runner"
   chmod +x "$dir/bin/xvfb-run" "$dir/bin/Xvfb" "$dir/bin/xauth" "$dir/runner"
   printf 'import QtTest\nTestCase { name: "plain" }\n' | tee "$dir/tests/tst_plain.qml" >"$dir/tests/tst_notification_scroll.qml"
-  out="$(PATH="$dir/bin:$PATH" QML_UNIT_RUNNER="$dir/runner" bwrap --dev-bind / / --tmpfs /dev/dri -- \
-    "$runner" --tests "$repo/scripts/qml-tests" "$dir/tests/tst_notification_scroll.qml" "$dir/tests/tst_plain.qml" 2>&1)" || status=$?
-  starts="$(cat -- "$dir/starts" 2>/dev/null)" || starts=""
-  if [[ $status -eq 77 && $starts == qmltestrunner ]] \
-    && [[ $(grep -cFx -- 'qml-unit: status=not-measured missing=render-node' <<<"$out") -eq 1 ]]; then
-    ok "with no render node the shader test starts no display and the run is not a pass"
-  else
-    fail "no render node: exit $status, starts [${starts//$'\n'/ }], want 77 and [qmltestrunner]"
-    printf '%s\n' "$out" | tail -n 5
-  fi
+  for group in offscreen shaders; do
+    status=0
+    : >"$dir/starts"
+    out="$(PATH="$dir/bin:$PATH" QML_UNIT_RUNNER="$dir/runner" bwrap --dev-bind / / --tmpfs /dev/dri -- \
+      "$runner" "--$group" --tests "$repo/scripts/qml-tests" "$dir/tests/tst_notification_scroll.qml" "$dir/tests/tst_plain.qml" 2>&1)" || status=$?
+    starts="$(cat -- "$dir/starts")"
+    if [[ $group == offscreen && $status == 0 && $starts == qmltestrunner && $out == *"qml-unit: ok files=1" ]]; then
+      ok "offscreen passes without a render node"
+    elif [[ $group == shaders && $status == 77 && -z $starts && $out == *"qml-unit: status=not-measured missing=render-node"* ]]; then
+      ok "shaders start nothing without a render node"
+    else
+      fail "$group without a render node: exit $status, starts [${starts//$'\n'/ }]"
+      printf '%s\n' "$out" | tail -n 5
+    fi
+  done
 }
 
 cleanup_case() {
@@ -238,8 +251,8 @@ PY
   printf '#!/bin/sh\nwhile [ "${1#--}" != "$1" ]; do shift; done\nDISPLAY=:0 XAUTHORITY=/nonexistent exec "$@"\n' >"$dir/bin/xvfb-run"
   chmod +x "$dir/runner" "$dir/bin/Xvfb" "$dir/bin/xauth" "$dir/bin/xvfb-run"
   printf 'import QtTest\nTestCase { name: "gc" }\n' | tee "$dir/tests/tst_gc.qml" >"$dir/tests/tst_notification_scroll.qml"
-  ln -s -- "$repo/shell" "$copy_tree/shell"
-  ln -s -- "$repo/scripts/smoke" "$copy_tree/scripts/smoke"
+  shader_tree "$copy_tree"
+  shader_tree "$dir/base"
   python3 - "$runner" "$copy_tree/scripts/qml-unit.sh" <<'PY'
 import sys
 source, copy = sys.argv[1:]
@@ -255,7 +268,7 @@ PY
     [[ ${entry##*/} == shell.qml ]] || ln -s -- "$entry" "$refusal/shell/${entry##*/}"
   done
   printf '//@ pragma Env QV4_GC_TIMELIMIT 0\nimport QtQuick\n' >"$refusal/shell/shell.qml"
-  for run in "$runner" "$copy_tree/scripts/qml-unit.sh"; do
+  for run in "$dir/base/scripts/qml-unit.sh" "$copy_tree/scripts/qml-unit.sh"; do
     rm -f -- "${dir:?}"/env.*
     status=0
     PATH="$dir/bin:$PATH" QML_UNIT_RUNNER="$dir/runner" "$run" --tests "$repo/scripts/qml-tests" "$dir/tests/tst_gc.qml" "$dir/tests/tst_notification_scroll.qml" >"$dir/out" 2>&1 || status=$?
@@ -266,7 +279,7 @@ PY
       declared="$(grep '^QV4_' -- "$entry" | sort | tr '\n' ' ')" || declared=""
       printf ' %s\n' "${declared% }"
     done | sort)" || got=unreadable
-    if [[ $run == "$runner" ]]; then
+    if [[ $run == "$dir/base/scripts/qml-unit.sh" ]]; then
       if [[ $status -eq 0 && $got == "offscreen $want"$'\n'"shader $want" ]]; then
         ok "every qml test runs in the shell's GC mode"
       else

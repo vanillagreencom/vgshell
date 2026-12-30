@@ -1,4 +1,5 @@
-# The full validation of main once a night, report only. No push, pull
+# The full validation of main once a night, report only. A manual run tests
+# the selected branch. No push, pull
 # request or merge queue starts it and no merge reads its result. Each area is
 # one job that runs scripts/validate --full --skip-unprepared AREA, which leaves
 # out the rows that need prepared state a runner never holds. unit runs in
@@ -74,7 +75,7 @@ jobs:
             qt6-declarative quickshell util-linux bubblewrap strace lua gnupg sequoia-sqv \
             libsecret xdg-dbus-proxy sudo tmux ghostty neovim fd fzf gum file glib2 xdg-utils imagemagick ffmpeg \
             qt6-shadertools pipewire pipewire-audio ttf-dejavu ttf-liberation wayland-protocols \
-            xorg-server-xvfb xorg-xauth
+            xorg-server-xvfb xorg-xauth grim
           useradd --create-home ci
           # The runtime build writes under ci's cache folder. The catalog
           # inputs' restore, which runs as root, and install -d (whose
@@ -90,7 +91,6 @@ jobs:
 
       - uses: actions/checkout@v7
         with:
-          ref: main
           fetch-depth: 0
 
       - name: Identify container build inputs

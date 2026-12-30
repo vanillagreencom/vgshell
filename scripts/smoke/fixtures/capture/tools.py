@@ -48,6 +48,13 @@ root = Path(os.environ["VGS_CAPTURE_FIXTURE"])
 tool = os.environ["VGS_CAPTURE_TOOL"]
 
 
+def publish_pid(name):
+    # A reader can open the marker as soon as its name appears.
+    pending = root / f".{name}-{os.getpid()}"
+    pending.write_text(str(os.getpid()))
+    pending.replace(root / name)
+
+
 def read_config():
     return json.loads((root / "config.json").read_text())
 
@@ -131,10 +138,10 @@ match tool:
         print(config.get("geometry", "10,20 80x60"))
     case "grim":
         if config.get("grimHold"):
-            (root / "grim-ready").write_text(str(os.getpid()))
+            publish_pid("grim-ready")
             signal.pause()
         if config.get("grimHeldCall") == [json.loads(line)["tool"] for line in (root / "calls.jsonl").read_text().splitlines()].count("grim"):
-            (root / "grim-ready").write_text(str(os.getpid()))
+            publish_pid("grim-ready")
             while not (root / "grim-release").exists():
                 time.sleep(0.01)
         # A whole grey 320x240 PNG, which an image reader decodes, then the
@@ -187,7 +194,7 @@ match tool:
         if config.get("ffmpegHold"):
             # Held half way until the check writes ffmpeg-release.
             target.write_bytes(b"partial")
-            (root / "ffmpeg-ready").write_text(str(os.getpid()))
+            publish_pid("ffmpeg-ready")
             while not (root / "ffmpeg-release").exists():
                 time.sleep(0.01)
         if config.get("ffmpegFail"):
@@ -208,7 +215,7 @@ match tool:
                 signal.pause()
     case "gpu-screen-recorder":
         target = Path(sys.argv[sys.argv.index("-o") + 1])
-        (root / "owned-recorder").write_text(str(os.getpid()))
+        publish_pid("owned-recorder")
         print(f"fixture recorder started {target.name}", file=sys.stderr, flush=True)
         if config.get("portalCancel"):
             # The recorder's exit when the user cancels the portal picker.
@@ -228,10 +235,10 @@ match tool:
         signal.signal(signal.SIGINT, finish)
         if config.get("picker") and sys.argv[sys.argv.index("-w") + 1].startswith("portal"):
             # A portal picker stays open until the user answers it.
-            (root / "picker-ready").write_text(str(os.getpid()))
+            publish_pid("picker-ready")
         else:
             target.write_bytes(b"recording")
-            (root / "recorder-ready").write_text(str(os.getpid()))
+            publish_pid("recorder-ready")
         while True:
             signal.pause()
     case _:

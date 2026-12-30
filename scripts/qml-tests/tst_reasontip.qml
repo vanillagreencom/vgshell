@@ -716,6 +716,10 @@ Item {
             composer.below = data.below;
             composer.filled = data.filled;
             composer.visible = true;
+            // The tooltip snapshots the frame once. The notice's Column
+            // sets its height during polish, moving the frame below it.
+            // https://doc.qt.io/qt-6/qml-qttest-testcase.html#waitForPolish-method
+            verify(waitForPolish(root.Window.window));
             const tip = hoverReason(lockedArea);
             const place = placedBox(tip);
             const frame = box(composerBox);

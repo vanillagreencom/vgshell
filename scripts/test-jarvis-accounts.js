@@ -919,9 +919,8 @@ world(async () => {
     // A signed-in Codex account's email comes from its own program's
     // account/read, as AI Usage reads it: one bounded program per account,
     // CODEX_HOME its folder. Any failed or late read names no email. A
-    // silent program exits 0 on its own 3000 ms after it starts, so its
-    // SIGKILL proves that the read's shorter bound ended it. The other rows
-    // keep the production bound, far above a loaded host's start.
+    // silent program must be killed by the reader. Start the deadline
+    // only after both stand-ins answer initialize, even under host load.
     const codexWorld = labelWorld("codex-emails", [[".codex", "amy@example.invalid"], [".2codex", "zed@example.invalid"]]);
     const codexFolders = [".codex", ".2codex"].map(name => path.join(codexWorld.own.env.HOME, name));
     const noEmail = [["codex", null, ".codex"], ["codex", null, ".2codex"]];
@@ -933,17 +932,43 @@ world(async () => {
             const judge = new Judge(codexWorld.own.state, codexWorld.own.env);
             const found = judge.discover();
             const before = calls("app-calls").length;
-            const programs = [];
-            const spawn = cp.spawn;
+            const programs = [], started = [], deadlines = [];
+            const spawn = cp.spawn, schedule = global.setTimeout;
+            const silent = appMode === "silent";
             cp.spawn = (...args) => {
                 const program = spawn(...args);
-                programs.push(new Promise(resolve => program.once("exit", (code, signal) => resolve(signal))));
+                const exit = new Promise(resolve => program.once("exit", (code, signal) => resolve(signal)));
+                programs.push({ program, exit });
+                if (silent) started.push(new Promise(resolve => program.stdout.once("data", resolve)));
                 return program;
             };
-            try { await judge.readEmails(appMode === "silent" ? { deadlineMs: 300 } : {}); }
-            finally { cp.spawn = spawn; }
-            if (appMode === "silent")
-                assert.deepEqual(await Promise.all(programs), ["SIGKILL", "SIGKILL"], "silent: the bound ends each program");
+            let watchdog;
+            try {
+                if (silent) global.setTimeout = (callback, delay) => {
+                    deadlines.push({ callback, delay });
+                };
+                const reading = judge.readEmails(silent ? { deadlineMs: 300 } : {});
+                global.setTimeout = schedule;
+                if (silent) {
+                    assert.deepEqual(deadlines.map(timer => timer.delay), [300, 300], "one bound per account");
+                    await Promise.race([Promise.all(started), new Promise((resolve, reject) => {
+                        watchdog = schedule(() => reject(new Error("silent programs did not start")), 5000);
+                    })]);
+                    for (const timer of deadlines) schedule(timer.callback, timer.delay);
+                }
+                await reading;
+                if (silent)
+                    assert.deepEqual(await Promise.all(programs.map(item => item.exit)), ["SIGKILL", "SIGKILL"], "silent: the bound ends each program");
+            } finally {
+                global.setTimeout = schedule;
+                cp.spawn = spawn;
+                clearTimeout(watchdog);
+                if (silent) {
+                    for (const { program } of programs)
+                        if (program.exitCode === null && program.signalCode === null) program.kill("SIGKILL");
+                    await Promise.all(programs.map(item => item.exit));
+                }
+            }
             checkLabels(judge, found, want, appMode);
             const reads = calls("app-calls").slice(before);
             assert.deepEqual(reads.map(call => call.env.CODEX_HOME).sort(), [...codexFolders].sort(), appMode + ": one program per account");

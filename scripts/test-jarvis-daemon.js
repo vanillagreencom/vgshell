@@ -1539,7 +1539,9 @@ async function inside() {
             assert.equal(effects("feedback-start"), starts, "first Hold starts silently");
             assert.equal(effects("capture-open"), opens + 1, "first Hold opens one capture");
             await w.holdUp();
-            await w.wait(m => m.phase === "thinking");
+            // The thinking frame can precede the first capture's close.
+            // Only the next capture may consume closeTalk's silent result.
+            await w.wait(m => m.phase === "thinking" && m.state.capture.kind === "closed");
             assert.equal(effects("playback-start"), 0, "the basic fixture keeps its assistant reply gated");
             await w.closeTalk(lifecycleGates);
             await w.wait(m => m.state.conversation.kind === "ended" && m.state.playback.kind === "idle");

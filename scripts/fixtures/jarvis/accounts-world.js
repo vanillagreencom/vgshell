@@ -83,8 +83,8 @@ if(JSON.stringify(args)===JSON.stringify(["app-server"])){
     record("app-calls");
     const appMode=mode("codex-app-mode","chatgpt");
     if(appMode==="exit") process.exit(3);
-    // A silent program answers no account/read and ends on its own later.
-    if(appMode==="silent") setTimeout(()=>process.exit(0),3000);
+    // Keep the silent program alive even if the parent closes stdin.
+    if(appMode==="silent") setInterval(()=>{},1000);
     let email="codex@example.invalid";
     try { email=fs.readFileSync(path.join(process.env.CODEX_HOME,"fixture-email"),"utf8").trim(); }
     catch(e) { if(e.code!=="ENOENT") throw e; }
@@ -104,7 +104,7 @@ if(JSON.stringify(args)===JSON.stringify(["app-server"])){
             }
         }
     });
-    process.stdin.on("end",()=>process.exit(0));
+    if(appMode!=="silent") process.stdin.on("end",()=>process.exit(0));
 }else{
 record("cli-calls");
 if(JSON.stringify(args)!==JSON.stringify(["login","status"])) process.exit(9);

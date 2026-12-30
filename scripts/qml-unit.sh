@@ -3,7 +3,9 @@
 # qmltestrunner on the offscreen platform, against the shipped qs.Ui and
 # qs.Commons files. The tests need Qt and no Wayland session.
 #
-# Usage: scripts/qml-unit.sh [--ui DIR] [--commons DIR] [--core DIR] [--tests DIR] [TEST...]
+# Usage: scripts/qml-unit.sh [--offscreen|--shaders] [--ui DIR] [--commons DIR] [--core DIR] [--tests DIR] [TEST...]
+#   --offscreen    run only offscreen tests
+#   --shaders      run only shader tests (default: both groups)
 #   --ui DIR       the qs.Ui module to test (default: shell/Ui); the control
 #                  points it at a mutated copy
 #   --commons DIR  the qs.Commons files (default: shell/Commons)
@@ -114,9 +116,12 @@ commons="$repo/shell/Commons"
 core="$repo/shell/Core"
 tests="$repo/scripts/qml-tests"
 files=()
+group=all
 argv=("$@")
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --offscreen) group=offscreen; shift ;;
+    --shaders) group=shaders; shift ;;
     --ui) ui="$(readlink -f -- "$2")"; shift 2 ;;
     --commons) commons="$(readlink -f -- "$2")"; shift 2 ;;
     --core) core="$(readlink -f -- "$2")"; shift 2 ;;
@@ -404,11 +409,18 @@ read_render_node
 # names itself, and one file's singleton state never reaches another.
 status=0
 unmeasured=false
+count=0
 for file in "${files[@]}"; do
   shader=false
   case ${file##*/} in
     tst_notification_scroll.qml|tst_notification_tray.qml|tst_scroll.qml|tst_settings_window_height.qml|tst_radialbackdrop.qml|tst_jarvis_plates.qml|tst_glasssurface.qml) shader=true ;;
   esac
+  if [[ $shader == true ]]; then
+    [[ $group != offscreen ]] || continue
+  else
+    [[ $group != shaders ]] || continue
+  fi
+  ((count+=1))
   if [[ $shader == true && -z $render_node ]]; then
     [[ $unmeasured == true ]] || echo "qml-unit: status=not-measured missing=render-node"
     unmeasured=true
@@ -476,6 +488,10 @@ for file in "${files[@]}"; do
     echo "qml-unit: failed file=$(basename -- "$file") status=$file_status"
   fi
 done
+if ((count == 0)); then
+  printf 'qml-unit: refused: tests=none group=%s\n' "$group" >&2
+  exit 2
+fi
 [[ $status -eq 0 && $unmeasured == true ]] && exit 77
-[[ $status -eq 0 ]] && echo "qml-unit: ok files=${#files[@]}"
+[[ $status -eq 0 ]] && echo "qml-unit: ok files=$count"
 exit "$status"
