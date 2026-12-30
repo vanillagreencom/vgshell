@@ -1715,15 +1715,18 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         voiceTranscript(c, { role: "assistant", item: "reply-" + turn.op, stage: "final", text: account?.text(report, { caption: true, played }) ?? "" });
     }
 
-    function voiceFrame(c, sink, capture) {
+    function voiceFrame(c, sink, capture, confirmedOverlap) {
         const now = clock.now();
+        if (sink.inputSegment !== undefined && confirmedOverlap && state().playback.kind === "playing")
+            dispatch({ type: "interrupt", preserveInput: true });
         if (sink.inputSegment === undefined) {
             const previous = c.voiceTurn;
-            if (previous === null || previous.started || now - previous.first >= VOICE_GROWTH_MS) {
-                if (previous !== null) {
-                    closeVoice(c, previous);
-                    // Stop an old answer at the next onset even if its brain
-                    // already finished. Its recorder and native input survive.
+            const speaking = state().playback.kind === "playing";
+            if (previous === null || previous.started || speaking || now - previous.first >= VOICE_GROWTH_MS) {
+                if (previous !== null || speaking) {
+                    if (previous !== null) closeVoice(c, previous);
+                    // A relayed answer can be playing without a
+                    // preceding microphone turn. Preserve the new input.
                     dispatch({ type: "interrupt", preserveInput: true });
                     discardVoice(c);
                 }
@@ -2784,9 +2787,9 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 const sink = c.live.captureSink(e);
                 if (sink !== null && e.mode === "conversation") {
                     router.turnAdmission(admitVoiceTool);
-                    sink.speechFrame = onset => {
+                    sink.speechFrame = (onset, confirmedOverlap) => {
                         if (conversation === c && (sink.inputSegment !== undefined || onset && state().approval.kind !== "held"))
-                            voiceFrame(c, sink, e.op);
+                            voiceFrame(c, sink, e.op, confirmedOverlap);
                     };
                     sink.speechEnd = committed => voiceEnded(c, sink, committed);
                 }

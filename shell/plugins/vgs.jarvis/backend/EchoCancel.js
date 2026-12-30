@@ -1,21 +1,20 @@
-// The explicit setup window writes one native PipeWire drop-in. Audio reads
-// this contract and judges its observed graph; installation never loads it.
+// The former setup's file format is used only by its one-way migration.
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const Core = require("./Core.js");
-const { O_RDONLY, O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK, O_WRONLY, O_CREAT, O_EXCL } = fs.constants;
+const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
 const FILE = "60-jarvis-echo-cancel.conf";
 const HEADER = "# VGS Jarvis native echo cancellation v1";
-const NAMES = Object.freeze({ capture: "jarvis_ec_capture", source: "jarvis_ec_source",
+const LEGACY = Object.freeze({ capture: "jarvis_ec_capture", source: "jarvis_ec_source",
     sink: "jarvis_ec_sink", playback: "jarvis_ec_playback" });
 
 function targets(value) {
     if (value === null || typeof value !== "object" || Array.isArray(value)
             || Object.keys(value).sort().join(",") !== "microphone,speaker"
             || ![value.microphone, value.speaker].every(name => typeof name === "string"
-                && /^[^\x00-\x1f\x7f]{1,200}$/.test(name) && !Object.values(NAMES).includes(name)))
+                && /^[^\x00-\x1f\x7f]{1,200}$/.test(name) && !Object.values(LEGACY).includes(name)))
         throw new Error("echo-cancel-targets");
     return { microphone: value.microphone, speaker: value.speaker };
 }
@@ -43,20 +42,20 @@ function argumentsText(value) {
                 webrtc.high_pass_filter = true
             }
             capture.props = {
-                node.name = ${NAMES.capture}
+                node.name = ${LEGACY.capture}
                 target.object = ${JSON.stringify(chosen.microphone)}
                 node.dont-fallback = true
             }
             source.props = {
-                node.name = ${NAMES.source}
+                node.name = ${LEGACY.source}
                 node.description = "Jarvis echo-canceled microphone"
             }
             sink.props = {
-                node.name = ${NAMES.sink}
+                node.name = ${LEGACY.sink}
                 node.description = "Jarvis echo-cancel playback"
             }
             playback.props = {
-                node.name = ${NAMES.playback}
+                node.name = ${LEGACY.playback}
                 target.object = ${JSON.stringify(chosen.speaker)}
                 node.dont-fallback = true
             }
@@ -91,7 +90,7 @@ function readAt(parent) {
     try {
         fd = fs.openSync(Core.anchored().child(parent, FILE), O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
         const stat = fs.fstatSync(fd);
-        if (!stat.isFile() || stat.uid !== process.getuid() || stat.size > 16384)
+        if (!stat.isFile() || stat.uid !== process.getuid() || stat.nlink !== 1 || stat.size > 16384)
             return { state: "foreign", reason: "foreign-file" };
         const buffer = Buffer.alloc(16385);
         const size = fs.readSync(fd, buffer, 0, buffer.length, 0);
@@ -101,7 +100,7 @@ function readAt(parent) {
         let chosen;
         try { chosen = targets(JSON.parse(text.split("\n")[1].slice("# targets: ".length))); }
         catch { return { state: "foreign", reason: "config-changed" }; }
-        if (text !== render(chosen)) return { state: "foreign", reason: "config-changed" };
+        if (!buffer.subarray(0, size).equals(Buffer.from(render(chosen)))) return { state: "foreign", reason: "config-changed" };
         return { state: "installed", reason: "", targets: chosen, stat, text };
     } catch (error) {
         if (error.code === "ENOENT") return { state: "absent", reason: "not-installed" };
@@ -110,71 +109,54 @@ function readAt(parent) {
     } finally { if (fd !== undefined) fs.closeSync(fd); }
 }
 
-function read(environment) {
-    let file;
-    try { file = location(environment); }
-    catch { return { state: "unavailable", path: "", reason: "config-path" }; }
-    const held = Core.anchored().directory(path.dirname(file));
-    if (held.kind === "absent") return { state: "absent", path: file, reason: "not-installed" };
-    if (held.kind !== "directory") return { state: held.kind === "link" ? "foreign" : "unavailable",
-        path: file, reason: held.kind === "link" ? "foreign-file" : "config-unreadable" };
-    try { return { ...readAt(held.fd), path: file }; }
-    finally { fs.closeSync(held.fd); }
-}
-
-// Reuse the anchored walk for existing parents. Only newly missing children
-// are created here, while the already-open parent holds their destination.
-function install(environment, value) {
-    const text = render(value), file = location(environment), missing = [];
-    let folder = path.dirname(file), held;
-    for (;;) {
-        held = Core.anchored().directory(folder);
-        if (held.kind === "directory") break;
-        if (held.kind !== "absent") throw new Error("echo-cancel-config-" + held.kind);
-        missing.unshift(path.basename(folder));
-        folder = path.dirname(folder);
-    }
-    let fd = held.fd;
+// D107. The old module may still be live until the next PipeWire start.
+// Never use the file or its nodes to grant overlap, even during migration.
+function retire(environment) {
+    const held = Core.anchored().directory(path.dirname(location(environment)));
+    if (held.kind !== "directory") return;
     try {
-        for (const name of missing) {
-            const child = Core.anchored().child(fd, name);
-            try { fs.mkdirSync(child, { mode: 0o700 }); }
-            catch (error) { if (error.code !== "EEXIST") throw error; }
-            const next = fs.openSync(child, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-            fs.closeSync(fd);
-            fd = next;
-        }
-        const parent = fs.fstatSync(fd);
-        if (parent.uid !== process.getuid() || (parent.mode & 0o022) !== 0)
-            throw new Error("echo-cancel-config-ownership");
-        const before = readAt(fd);
-        if (before.state !== "absent" && before.state !== "installed")
-            throw new Error("echo-cancel-" + before.reason);
-        if (before.text === text) return { path: file, changed: false };
-        const temporary = "." + FILE + "." + crypto.randomUUID();
-        const scratch = Core.anchored().child(fd, temporary), destination = Core.anchored().child(fd, FILE);
-        const output = fs.openSync(scratch, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600);
-        try {
-            try { fs.writeFileSync(output, text); fs.fsyncSync(output); }
-            finally { fs.closeSync(output); }
-            const current = readAt(fd);
-            if (before.state === "absent") {
-                if (current.state !== "absent") throw new Error("echo-cancel-config-changed");
-                // link is an atomic no-replace publication of the complete file.
-                fs.linkSync(scratch, destination);
-            } else {
-                if (current.state !== "installed" || current.stat.ino !== before.stat.ino
-                        || current.stat.dev !== before.stat.dev || current.text !== before.text)
-                    throw new Error("echo-cancel-config-changed");
-                fs.renameSync(scratch, destination);
-            }
-            fs.fsyncSync(fd);
-        } finally {
-            try { fs.unlinkSync(scratch); }
-            catch (error) { if (error.code !== "ENOENT") throw error; }
-        }
-        return { path: file, changed: true };
-    } finally { fs.closeSync(fd); }
+        const parent = fs.fstatSync(held.fd);
+        if (parent.uid !== process.getuid() || (parent.mode & 0o022) !== 0) return;
+        const before = readAt(held.fd);
+        if (before.state !== "installed") return;
+        const current = readAt(held.fd);
+        if (current.state !== "installed" || current.stat.ino !== before.stat.ino
+                || current.stat.dev !== before.stat.dev || current.text !== before.text) return;
+        fs.unlinkSync(Core.anchored().child(held.fd, FILE));
+        fs.fsyncSync(held.fd);
+    } finally { fs.closeSync(held.fd); }
 }
 
-module.exports = { NAMES, targets, group, argumentsText, render, location, read, install };
+// pw-cli loads a module in its own context. Keep the client alive, pass only
+// a fresh local group and checked object serials, and never interpolate names
+// from a device, a setting or a graph into the interpreter.
+// https://docs.pipewire.org/page_man_pw-cli_1.html
+// https://github.com/PipeWire/pipewire/blob/1.6.12/src/modules/module-echo-cancel.c
+function route(microphone, speaker) {
+    if (![microphone, speaker].every(node => Number.isSafeInteger(node.serial) && node.serial > 0))
+        throw new Error("echo-cancel-serial");
+    const group = "jarvis-ec-" + crypto.randomUUID();
+    const names = { capture: group + "-capture", source: group + "-source",
+        sink: group + "-sink", playback: group + "-playback" };
+    const privateNode = "vgs.jarvis.private = true node.passive = true";
+    const passive = privateNode + " node.autoconnect = false priority.session = 0";
+    const physical = privateNode + " node.dont-fallback = true node.dont-reconnect = true";
+    const line = [
+        "load-module libpipewire-module-echo-cancel { library.name = aec/libspa-aec-webrtc",
+        "node.group = " + group + " node.link-group = " + group,
+        "audio.rate = 48000 audio.channels = 1 audio.position = [ MONO ] monitor.mode = false",
+        "aec.args = { webrtc.noise_suppression = false webrtc.gain_control = false webrtc.high_pass_filter = true }",
+        "capture.props = { node.name = " + names.capture + " target.object = " + microphone.serial + " " + physical + " }",
+        "source.props = { node.name = " + names.source + " " + passive + " }",
+        "sink.props = { node.name = " + names.sink + " " + passive + " }",
+        "playback.props = { node.name = " + names.playback + " target.object = " + speaker.serial + " " + physical + " }",
+        "}"
+    ].join(" ") + "\n";
+    return { group, names, microphone, speaker, line };
+}
+
+function reserved(name, marked) {
+    return marked || Object.values(LEGACY).includes(name);
+}
+
+module.exports = { retire, route, reserved };

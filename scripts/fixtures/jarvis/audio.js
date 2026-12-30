@@ -12,7 +12,7 @@ const launcher = path.join(tree, "scripts/lib/jarvis-env.sh");
 
 function standins(folder) {
     fs.mkdirSync(folder, { recursive: true });
-    for (const command of ["pw-record", "pw-cat", "pw-dump"])
+    for (const command of ["pw-record", "pw-cat", "pw-dump", "pw-cli"])
         fs.writeFileSync(path.join(folder, command), "#!/bin/bash\nexec python3 -I " +
             JSON.stringify(path.join(__dirname, "audio-tool.py")) + " " + command + ' "$@"\n', { mode: 0o700 });
 }

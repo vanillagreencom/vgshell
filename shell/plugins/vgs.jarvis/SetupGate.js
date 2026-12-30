@@ -1022,49 +1022,47 @@ function skydiveStep(value, on) {
     return on ? value : { tone: "info", text: "Off", action: false };
 }
 
-// Installation and route health come from Audio's one judgement. A current
-// file alone cannot keep the microphone open during a reply.
-function echoCancellation(provider, reading) {
-    var local = hearsLocally(provider);
-    var half = local ? "The microphone stays closed while Local or ElevenLabs speaks. Use Stop, or hold Talk with Hold to talk on."
-        : "The microphone stays closed during replies until echo cancellation is active. Use Stop, or hold Talk with Hold to talk on.";
-    var route = { tone: "info", text: "Microphone closes during replies", hint: half };
-    var setup = { tone: "info", text: "Checking", action: false };
-    if (reading === null) return { setup: setup, route: route };
+// Both Details readings come from Audio's judgment of the current call.
+// In particular, a check in progress never promises simultaneous capture.
+function echoCancellation(provider, reading, holdToTalk) {
+    var closed = { tone: "info", text: "Microphone closes during replies",
+        hint: "Use Stop, or hold Talk with Hold to talk on" };
+    if (hearsLocally(provider)) return { route: closed, cancellation: { tone: "info", text: "Off",
+        hint: "Only OpenAI Realtime and Gemini Live use echo cancellation" } };
+    if (holdToTalk) return {
+        route: { tone: "info", text: closed.text, hint: "Hold Talk to interrupt a reply" },
+        cancellation: { tone: "info", text: "Off", hint: "Turn off [Hold to talk](page:vgs.jarvis/Settings/holdToTalk) to use echo cancellation" }
+    };
+    if (reading === null || reading.state === "idle") return {
+        route: { tone: "info", text: "No call" },
+        cancellation: { tone: "info", text: "Starts when you talk" }
+    };
     switch (reading.state) {
-    case "active":
-        setup = { tone: "ok", text: "Active", action: true };
-        if (!local) route = { tone: "ok", text: "Echo cancellation active",
-            hint: "Realtime and Gemini keep the microphone open during replies",
-            lines: ["Microphone: jarvis_ec_source", "Speaker: jarvis_ec_sink"] };
-        break;
     case "pending":
-        setup = { tone: "info", text: "Installed; activation pending", action: true,
-            hint: reading.reason === "targets-changed"
-                ? "The chosen microphone or speaker changed. Set up echo cancellation again, then sign in again to load its new route."
-                : "The connected audio route is not active. It can load when PipeWire next starts, such as after you sign in again." };
-        break;
-    case "absent":
-        setup = { tone: "info", text: "Not installed", action: true,
-            hint: "Set up echo cancellation to keep the microphone open during Realtime and Gemini replies" };
-        break;
-    case "foreign":
-        setup = { tone: "warning", text: "Another file uses this path", action: false, available: false,
-            hint: "Jarvis preserves this file. Move it yourself before setting up echo cancellation." };
-        break;
+        return { route: { tone: "info", text: "Checking devices" },
+            cancellation: { tone: "info", text: "Starting" } };
+    case "active":
+        return { route: { tone: "ok", text: "Microphone stays open during replies",
+            hint: "Speak to interrupt a reply" },
+            cancellation: { tone: "ok", text: "Active" } };
     case "unavailable":
-        setup = { tone: "warning", text: "Cannot check echo cancellation", action: true,
-            hint: "Setup checks the file and the selected microphone and speaker before it changes anything" };
-        break;
+        return { route: closed, cancellation: { tone: "warning", text: "Unavailable",
+            hint: reading.reason === "targets-missing"
+                ? "Choose a physical microphone and speaker"
+                : reading.reason === "targets-changed" ? "The microphone or speaker changed during the reply"
+                : "Check your microphone and speaker, then start a new call" } };
     default:
         throw new Error("jarvis-setup: echo-cancel=" + reading.state);
     }
-    var details = local ? "The microphone closes during replies.\n" : "";
-    details += "Setup asks before saving the chosen microphone and speaker. It changes no system default.\n";
-    if (reading.path !== "") details += Commons.PageReference.fileReference("Open the configuration file", reading.path) + ".\n";
-    details += "Jarvis checks the connected route before it keeps the microphone open during replies.";
-    setup.info = details;
-    return { setup: setup, route: route };
+}
+
+function interruptionNotice(provider, reading, holdToTalk) {
+    var local = hearsLocally(provider);
+    if (!local && (holdToTalk || reading === null || reading.state !== "unavailable")) return null;
+    var step = local ? "[Use Realtime or Gemini](page:vgs.jarvis/Settings/voiceProvider)"
+        : "[Check echo cancellation](page:vgs.jarvis/Details/echoCancel)";
+    return { title: "Jarvis Voice", message: "Microphone closes during replies. " + step + ".",
+        icon: "vgs-letter-j", tone: local ? "info" : "warning", transient: true, wait: false };
 }
 
 var FLEET_WATCH = {

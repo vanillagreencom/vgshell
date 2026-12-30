@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Real Audio and reducer ports, synthetic PCM. J09 owns all processes.
 "use strict";
-const { assert, fs, path, cp, tree, world, hungWorld, until, unlocked, copyBackend } = require("./fixtures/jarvis/audio.js");
+const { assert, fs, path, tree, world, hungWorld, until, unlocked, copyBackend } = require("./fixtures/jarvis/audio.js");
 const { Readable, Writable, PassThrough } = require("node:stream");
 const { load } = require("../bin/lib/qml-library.js");
 const Session = load(path.join(tree, "shell/plugins/vgs.jarvis/Session.js"));
@@ -11,164 +11,311 @@ const { Audio, PCM_RATE } = require(file);
 const EchoCancel = require("../shell/plugins/vgs.jarvis/backend/EchoCancel.js");
 require("../shell/plugins/vgs.jarvis/backend/Core.js").use(tree);
 
-function echoGraph() {
-    const targets = { microphone: "physical.mic", speaker: "physical.speaker" }, group = EchoCancel.group(targets);
-    const node = (id, name, media, props = {}) => ({ id, type: "PipeWire:Interface:Node",
+function echoGraph(lease, pid) {
+    const node = (id, name, media, props) => ({ id, type: "PipeWire:Interface:Node",
         info: { props: { "node.name": name, "media.class": media, ...props } } });
-    return { targets, graph: [
-        node(10, targets.microphone, "Audio/Source", { "device.id": 8 }),
-        node(11, targets.speaker, "Audio/Sink", { "device.id": 8 }),
-        ...Object.entries(EchoCancel.NAMES).map(([role, name], i) => node(20 + i, name,
-            { capture: "Stream/Input/Audio", source: "Audio/Source", sink: "Audio/Sink", playback: "Stream/Output/Audio" }[role],
-            { "node.group": group, "node.link-group": group, "node.virtual": true,
-                ...(role === "capture" ? { "target.object": targets.microphone }
-                    : role === "playback" ? { "target.object": targets.speaker } : {}) })),
-        { id: 30, type: "PipeWire:Interface:Module", info: { name: "libpipewire-module-echo-cancel",
-            args: "{\n" + EchoCancel.argumentsText(targets) + "\n}" } },
-        { id: 31, type: "PipeWire:Interface:Link", info: { "output-node-id": 10, "input-node-id": 20, state: "paused" } },
-        { id: 32, type: "PipeWire:Interface:Link", info: { "output-node-id": 23, "input-node-id": 11, state: "active" } },
-        { id: 4, type: "PipeWire:Interface:Metadata", props: { "metadata.name": "default" }, metadata: [
-            { subject: 0, key: "default.audio.source", type: "Spa:String:JSON", value: { name: targets.microphone } },
-            { subject: 0, key: "default.audio.sink", type: "Spa:String:JSON", value: { name: targets.speaker } }
-        ] }
-    ] };
+    const link = (id, output, input) => ({ id, type: "PipeWire:Interface:Link",
+        info: { "output-node-id": output, "input-node-id": input, state: "paused" } });
+    const { group, names, microphone, speaker } = lease;
+    const props = { "node.group": group, "node.link-group": group, "client.id": 60,
+        "node.passive": true, "vgs.jarvis.private": true };
+    const exposed = { ...props, "node.autoconnect": false, "priority.session": 0 };
+    return [
+        { id: 60, type: "PipeWire:Interface:Client", info: { props: { "pipewire.sec.pid": pid } } },
+        node(61, names.capture, "Stream/Input/Audio", { ...props, "node.autoconnect": true, "target.object": microphone.serial }),
+        node(62, names.source, "Audio/Source", exposed),
+        node(63, names.sink, "Audio/Sink", exposed),
+        node(64, names.playback, "Stream/Output/Audio", { ...props, "node.autoconnect": true, "target.object": speaker.serial }),
+        link(65, microphone.id, 61), link(66, 64, speaker.id)
+    ];
+}
+
+function echoDevices() {
+    const node = (id, name, media, device, serial) => ({ id, type: "PipeWire:Interface:Node",
+        info: { props: { "node.name": name, "media.class": media, "device.id": device, "object.serial": serial } } });
+    return [
+        node(91, "fixture.mic", "Audio/Source", 8, 191),
+        node(12, "fixture.speaker", "Audio/Sink", 9, 112),
+        node(13, "fixture.bt.mic", "Audio/Source", 10, 113),
+        node(14, "fixture.bt.speaker", "Audio/Sink", 10, 114),
+        node(92, "jarvis_ec_capture", "Stream/Input/Audio", 8, 192),
+        node(93, "jarvis_ec_source", "Audio/Source", 8, 193),
+        node(94, "jarvis_ec_sink", "Audio/Sink", 9, 194),
+        node(95, "jarvis_ec_playback", "Stream/Output/Audio", 9, 195)
+    ];
+}
+
+function duplexFixture(Implementation, source, holdToTalk = false) {
+    const w = setup(Implementation, () => {
+        const sink = new Writable({ write(frame, encoding, done) { done(); } });
+        sink.endInput = () => true;
+        return sink;
+    }, source);
+    const { audio, runner, dispatch } = w;
+    const settings = { microphone: "", speaker: "", holdToTalk };
+    const snapshot = () => dispatch("snapshot", { locked: false, configured: true, engine: "duplex",
+        echoCancel: audio.echoActive(), settings });
+    audio.input = event => runner.dispatch(event);
+    audio.echo = () => queueMicrotask(snapshot);
+    runner.ports.speech.open = () => {};
+    runner.ports.speech.flush = () => {};
+    return { ...w, snapshot };
 }
 
 async function echoRoutes(Implementation = Audio) {
-    const fixture = echoGraph(), w = setup(Implementation);
+    const source = new PassThrough();
+    const w = duplexFixture(Implementation, source);
+    const { audio, runner, dispatch, snapshot } = w;
+    // The fixture injects the graph only after the test observes the command.
+    // Hold that startup clock until the graph arrives, as in echoRefusals.
+    const set = audio.clock.set;
+    audio.clock.set = (fn, ms) => ms === 1000 ? null : set(fn, ms);
+    const starts = path.join(process.env.HOME, "echo-starts");
+    const launches = () => fs.existsSync(starts) ? fs.readFileSync(starts, "utf8").trim().split("\n").map(JSON.parse) : [];
+    const initial = launches().length;
+    const observed = async (n, mic, speaker) => {
+        await until(() => launches().length === initial + n && audio.echoLease?.owner, "the leased client receives one command");
+        const launch = launches().at(-1);
+        assert.match(launch.line, /^load-module libpipewire-module-echo-cancel \{ [^\n]+ \}\n$/);
+        assert.ok(launch.line.includes("target.object = " + mic) && launch.line.includes("target.object = " + speaker));
+        assert.ok(!launch.line.includes("fixture."));
+        assert.equal(launch.line.split("vgs.jarvis.private = true").length - 1, 4);
+        assert.equal(audio.echoActive(), false, "a child alone does not admit overlap");
+        const lease = audio.echoLease;
+        const graph = echoGraph(lease, launch.pid);
+        audio.snapshot(graph);
+        assert.ok(!audio.devices.microphones.some(item => item.value === lease.names.source));
+        assert.ok(!audio.devices.speakers.some(item => item.value === lease.names.sink));
+        await until(() => runner.state.capture.kind === "open" && runner.state.duplex.kind === "full", "capture opens on graph proof");
+        assert.equal(audio.capture.target, lease.names.source);
+        assert.equal(audio.echoActive(), true);
+        assert.equal([...audio.children.values()].filter(c => c.kind === "echo").length, 1);
+        return { lease, graph };
+    };
+    const changeDefault = (group, name) => audio.snapshot([{ id: 4, type: "PipeWire:Interface:Metadata",
+        props: { "metadata.name": "default" }, metadata: ["source", "sink"].map(key => ({ subject: 0, key: "default.audio." + key,
+            type: "Spa:String:JSON", value: { name: key === group ? name : audio.defaults[key === "source" ? "microphones" : "speakers"] } })) }]);
     try {
-        w.audio.echoFile = { state: "installed", path: "/fixture/pipewire.conf.d/60-jarvis-echo-cancel.conf", reason: "", targets: fixture.targets };
-        w.audio.snapshot(fixture.graph, "full");
-        w.dispatch("snapshot", { locked: false, configured: true, engine: "duplex", echoCancel: true,
-            settings: { microphone: "", speaker: "" } });
-        assert.equal(w.audio.echoRoute.state, "active", "connected native graph matches the owned plan");
-        assert.equal(w.audio.echoActive(), true);
-        const judgeGraph = w.audio.echoGraph;
+        await audio.discover();
+        audio.snapshot(echoDevices());
+        snapshot();
+        // WirePlumber can replace the default store independently of the
+        // devices. Its first delta can precede the active names. The first
+        // Talk must settle the missing defaults before selecting a route.
+        audio.snapshot([{ id: audio.defaults.id, info: null }]);
+        assert.equal(audio.defaults.id, null);
+        audio.snapshot([{ id: 4, type: "PipeWire:Interface:Metadata",
+            props: { "metadata.name": "default" }, metadata: [] }]);
+        assert.deepEqual(audio.echoRoute, { state: "idle", reason: "" });
+        assert.equal(audio.echoLease, null);
+        assert.equal(launches().length, initial, "no module while the default store recovers between calls");
+        assert.equal(audio.echoActive(), false);
+        assert.deepEqual(audio.devices.microphones.map(row => row.value), ["fixture.bt.mic", "fixture.mic"]);
+        assert.deepEqual(audio.devices.speakers.map(row => row.value), ["fixture.bt.speaker", "fixture.speaker"]);
+        dispatch("indicator", { gen: runner.state.gen, shown: false, bar: "gone" });
+        w.press();
+        assert.equal(audio.echoRoute.state, "pending");
+        assert.equal(audio.echoLease, null, "no child before a presented indicator");
+        dispatch("indicator", { gen: runner.state.gen, shown: true, bar: "gone" });
+        const first = await observed(1, 191, 112);
+        const gen = runner.state.gen, old = runner.state.capture;
+        const judge = audio.echoGraph;
         let judgments = 0;
-        w.audio.echoGraph = function (...args) { judgments++; return judgeGraph.apply(this, args); };
-        for (const type of ["snapshot", "deadline", "indicator"]) {
-            const before = judgments;
-            w.dispatch(type, type === "snapshot" ? { locked: false, configured: true, engine: "duplex",
-                echoCancel: true, settings: { microphone: "", speaker: "" } }
-                : type === "indicator" ? { gen: w.runner.state.gen, shown: true, bar: "gone" } : {});
-            assert.equal(judgments, before, type + " with unchanged physical selections reuses the graph judgment");
-            assert.equal(w.audio.state, w.runner.state, "Audio still observes the current Session");
-        }
-        assert.equal(w.audio.device("microphones", "microphone", w.runner.state.settings, "duplex"), "jarvis_ec_source");
-        assert.equal((await w.audio.selected("speakers", "speaker")).target, "jarvis_ec_sink");
-        for (const engine of ["dictation", "chained"]) {
-            assert.equal(w.audio.echoActive(engine), false, engine + " keeps half duplex");
-            assert.equal(w.audio.device("microphones", "microphone", w.runner.state.settings, engine), fixture.targets.microphone);
-        }
-        assert.deepEqual(w.audio.setupTargets(w.runner.state.settings), fixture.targets,
-            "setup reuses the physical selection while live audio chooses the EC pair");
-        for (const row of [
-            { name: "unrelated module", id: 30, change: item => { item.info.args = "library.name=aec/libspa-aec-webrtc"; } },
-            { name: "wrong module", id: 30, change: item => { item.info.name = "libpipewire-module-loopback"; } },
-            { name: "wrong group", id: 21, change: item => { item.info.props["node.group"] = "other-ec"; } },
-            { name: "wrong physical target", id: 20, change: item => { item.info.props["target.object"] = "other.mic"; } },
-            { name: "failed link", id: 31, change: item => { item.info.state = "error"; } },
-            { name: "wrong link", id: 32, change: item => { item.info["input-node-id"] = 10; } },
-            { name: "missing module", id: 30, remove: true },
-            { name: "missing source", id: 21, remove: true }
-        ]) {
-            const graph = structuredClone(fixture.graph);
-            if (row.remove) graph.splice(graph.findIndex(item => item.id === row.id), 1);
-            else row.change(graph.find(item => item.id === row.id));
-            w.audio.snapshot(graph, "full");
-            assert.equal(w.audio.echoRoute.state, "pending", row.name);
-            assert.equal(w.audio.echoActive(), false, row.name + " grants no overlap");
-            assert.equal(w.audio.device("microphones", "microphone", w.runner.state.settings, "duplex"), fixture.targets.microphone,
-                row.name + " changes the check source with the actual route");
-        }
-        w.audio.snapshot(fixture.graph, "full");
-        w.audio.snapshot([{ id: 13, type: "PipeWire:Interface:Node", info: { props: {
-            "node.name": "physical.usb", "media.class": "Audio/Source", "device.id": 9 } } }]);
-        w.dispatch("snapshot", { locked: false, configured: true, engine: "duplex", echoCancel: true,
-            settings: { microphone: "physical.usb", speaker: "" } });
-        assert.equal(w.audio.echoRoute.reason, "targets-changed", "a new physical setting needs explicit setup again");
-        assert.equal(w.audio.echoActive(), false);
-        w.dispatch("snapshot", { locked: false, configured: true, engine: "duplex", echoCancel: false,
-            settings: { microphone: "", speaker: "" } });
-        w.audio.snapshot(fixture.graph, "full");
-        const crowded = Array.from({ length: 32 }, (_, i) => ({ id: 100 + i, type: "PipeWire:Interface:Node",
-            info: { props: { "node.name": "a.mic." + i, "media.class": "Audio/Source", "device.id": i + 100 } } }));
-        w.audio.snapshot([...fixture.graph, ...crowded], "full");
-        assert.equal(w.audio.echoActive(), false, "raw pair presence outside bounded target offers grants no overlap");
-        w.audio.snapshot(fixture.graph, "full");
-        w.audio.capture = { target: fixture.targets.microphone };
-        assert.equal(w.audio.echoActive(), false, "an existing physical recorder cannot inherit full duplex");
-        w.audio.capture = null;
-        const child = {};
-        w.audio.children.set(child, { kind: "playback", target: fixture.targets.speaker, stopping: true });
-        assert.equal(w.audio.echoActive(), false, "retiring physical audio waits for its actual exit");
-        w.audio.children.delete(child);
-        assert.equal(w.audio.echoActive(), true);
-        w.audio.snapshot([{ id: 31, info: null }]);
-        assert.equal(w.audio.echoActive(), false, "monitor removal revokes route admission");
-        w.audio.snapshot(fixture.graph, "full");
-        const overlap = { ids: new Set([31]), defaults: false };
-        w.audio.snapshot([{ id: 31, info: { state: "error" }, type: "PipeWire:Interface:Link" }]);
-        w.audio.snapshot(fixture.graph, "full", overlap);
-        assert.equal(w.audio.echoActive(), false, "an older full read cannot revive a failed monitor link");
-    } finally { w.audio.capture = null; w.audio.children.clear(); w.runner.close(); await w.audio.close("test-end"); }
+        audio.echoGraph = function (...args) { judgments++; return judge.apply(this, args); };
+        snapshot();
+        assert.equal(judgments, 0, "unchanged settings reuse the graph diagnosis");
+        for (const engine of ["dictation", "chained"]) assert.equal(audio.echoActive(engine), false);
+        changeDefault("sink", "fixture.bt.speaker");
+        assert.equal(audio.echoActive(), false);
+        const second = await observed(2, 191, 114);
+        assert.notEqual(second.lease.group, first.lease.group);
+        dispatch("capture-rebind", { gen, op: old.op });
+        assert.equal(runner.state.capture.kind, "open", "retired rebind cannot close a successor");
+        changeDefault("source", "fixture.bt.mic");
+        const third = await observed(3, 113, 114);
+        assert.equal(third.lease.speaker.device, third.lease.microphone.device);
+        assert.notEqual(third.lease.group, second.lease.group);
+        assert.equal(runner.state.gen, gen, "changing devices keeps the conversation");
+        assert.equal(runner.state.fault.kind, "none");
+        const link = third.graph.at(-1);
+        dispatch("speak", { gen, op: runner.state.speech.op });
+        source.write(Buffer.alloc(480));
+        await until(() => audio.playback?.written > 0, "duplex writes to the private sink");
+        assert.equal(audio.playback.target, third.lease.names.sink);
+        audio.snapshot([{ id: link.id, info: null }]);
+        assert.equal(audio.echoActive(), false, "lost physical link revokes overlap immediately");
+        await until(() => audio.playback?.target === "fixture.bt.speaker" && runner.state.capture.kind === "closed",
+            "the same answer moves to the physical speaker after recorder close");
+        assert.equal(audio.playbackFeed, source);
+        assert.equal(runner.state.duplex.kind, "half");
+        assert.equal(audio.echoRoute.reason, "route-failed");
+        const written = audio.playback.written;
+        source.write(Buffer.alloc(480));
+        await until(() => audio.playback?.written > written, "remaining audio reaches the replacement player");
+        source.end();
+        await until(() => runner.state.capture.kind === "open", "physical capture resumes after the answer");
+        assert.equal(audio.capture.target, "fixture.bt.mic");
+        assert.equal(launches().length, initial + 3, "same broken pair is not retried on normal deltas");
+        changeDefault("sink", "fixture.speaker");
+        await observed(4, 113, 112);
+        changeDefault("source", "fixture.mic");
+        await observed(5, 191, 112);
+        assert.equal(runner.state.gen, gen);
+        changeDefault("source", "fixture.bt.mic");
+        dispatch("indicator", { gen, shown: false, bar: "gone" });
+        await until(() => runner.state.capture.kind === "closed" && !audio.echoLease, "indicator withdrawal wins a switch");
+        assert.equal(launches().length, initial + 5);
+        assert.equal(audio.echoActive(), false);
+    } finally { runner.close(); await audio.close("test-end"); }
 }
 
-function echoInstallation() {
-    const root = fs.mkdtempSync(path.join(process.env.HOME, "echo-setup-")), targets = echoGraph().targets;
-    const environment = { HOME: root }, file = EchoCancel.location(environment);
+async function heldDuplex() {
+    const source = new PassThrough();
+    const w = duplexFixture(Audio, source, true);
+    const { audio, runner, dispatch } = w;
+    const hasMicrophone = () => [...audio.children.values()].some(owner => ["capture", "echo"].includes(owner.kind));
     try {
-        assert.equal(EchoCancel.read(environment).state, "absent");
-        const installed = cp.spawnSync(process.execPath, [path.join(tree, "shell/plugins/vgs.jarvis/backend/echo-cancel-setup.js"), "install", tree], {
-            env: { HOME: root, PATH: process.env.PATH }, input: JSON.stringify(targets), encoding: "utf8", timeout: 10000
-        });
-        assert.equal(installed.error, undefined);
-        assert.equal(installed.status, 0, installed.stderr);
-        const before = fs.statSync(file);
-        assert.equal(EchoCancel.read(environment).state, "installed");
-        const content = fs.readFileSync(file, "utf8");
-        for (const clause of ["name = libpipewire-module-echo-cancel", "library.name = aec/libspa-aec-webrtc",
-            "webrtc.noise_suppression = false", "webrtc.gain_control = false", "webrtc.high_pass_filter = true",
-            'target.object = "physical.mic"', 'target.object = "physical.speaker"',
-            "node.name = jarvis_ec_source", "node.name = jarvis_ec_sink"])
-            assert.equal(content.includes(clause), true, "PipeWire consumes the native configuration: " + clause);
-        assert.equal(EchoCancel.install(environment, targets).changed, false);
-        const after = fs.statSync(file);
-        assert.equal(after.ino, before.ino, "unchanged setup keeps the existing file");
-        assert.equal(after.mtimeMs, before.mtimeMs, "unchanged setup needs no restart");
-        const rename = fs.renameSync;
+        await audio.discover();
+        audio.snapshot(echoDevices());
+        w.snapshot();
+        w.press();
+        assert.deepEqual(audio.echoRoute, { state: "idle", reason: "" });
+        await until(() => runner.state.capture.kind === "open", "held Talk opens the physical recorder");
+        assert.equal(audio.capture.target, "fixture.mic");
+        assert.equal(audio.echoLease, null);
+        assert.equal(runner.state.duplex.kind, "half");
+        const { gen, op } = runner.state.speech;
+        dispatch("speech-input-ended", { gen, op, capture: runner.state.capture.op, empty: false });
+        w.release();
+        dispatch("speak", { gen, op });
+        source.write(Buffer.alloc(480));
+        await until(() => audio.playback?.written > 0, "the reply follows held release");
+        assert.equal(audio.playback.target, "fixture.speaker");
+        assert.equal(runner.state.capture.kind, "closed");
+        assert.equal(hasMicrophone(), false, "no microphone stream survives release");
+        source.end();
+        await until(() => runner.state.playback.kind === "idle", "the held reply drains");
+        assert.equal(runner.state.conversation.kind, "active");
+        assert.equal(runner.state.fault.kind, "none");
+        assert.equal(hasMicrophone(), false);
+        assert.deepEqual(audio.echoRoute, { state: "idle", reason: "" });
+    } finally { runner.close(); await audio.close("test-end"); }
+}
+
+async function echoRefusals() {
+    const marker = path.join(process.env.HOME, "echo-missing");
+    for (const fault of ["module", "timeout", "foreign-client", "unmarked", "wrong-priority", "extra-link"]) {
+        const w = duplexFixture(Audio);
+        const { audio, runner } = w;
+        let expire;
+        const set = audio.clock.set;
+        audio.clock.set = (fn, ms) => {
+            if (ms === 1000) {
+                expire = fn;
+                return null;
+            }
+            return set(fn, ms);
+        };
         try {
-            fs.renameSync = () => { throw Object.assign(new Error("fixture replacement failed"), { code: "EIO" }); };
-            assert.throws(() => EchoCancel.install(environment, { ...targets, microphone: "physical.usb" }), { code: "EIO" });
-            assert.equal(fs.readFileSync(file, "utf8"), content, "a failed replacement preserves the complete installed file");
-            assert.deepEqual(fs.readdirSync(path.dirname(file)), [path.basename(file)]);
-        } finally { fs.renameSync = rename; }
-        const link = fs.linkSync;
-        fs.unlinkSync(file);
-        try {
-            fs.linkSync = () => { throw Object.assign(new Error("fixture publication failed"), { code: "EIO" }); };
-            assert.throws(() => EchoCancel.install(environment, targets), { code: "EIO" });
-            assert.equal(fs.existsSync(file), false, "a failed publication exposes no partial configuration");
-            assert.deepEqual(fs.readdirSync(path.dirname(file)), [], "the owned temporary file is removed");
-        } finally { fs.linkSync = link; }
-        for (const row of [
-            { name: "foreign", prepare: () => fs.writeFileSync(file, "# User configuration\n"), read: () => fs.readFileSync(file, "utf8") },
-            { name: "edited owned", prepare: () => fs.writeFileSync(file, EchoCancel.render(targets) + "# User edit\n"), read: () => fs.readFileSync(file, "utf8") },
-            { name: "linked", prepare: () => fs.symlinkSync(path.join(root, "keep"), file), read: () => fs.readlinkSync(file) }
-        ]) {
-            fs.writeFileSync(path.join(root, "keep"), "keep\n");
-            row.prepare();
-            const unchanged = row.read();
-            assert.equal(EchoCancel.read(environment).state, "foreign", row.name);
-            assert.throws(() => EchoCancel.install(environment, targets), { message: /^echo-cancel-/ }, row.name);
-            assert.equal(row.read(), unchanged, row.name + " remains unchanged");
-            assert.equal(fs.readFileSync(path.join(root, "keep"), "utf8"), "keep\n");
-            fs.unlinkSync(file);
+            if (fault === "module") fs.writeFileSync(marker, "");
+            await audio.discover();
+            audio.snapshot(echoDevices());
+            w.snapshot();
+            w.press();
+            if (fault !== "module") {
+                await until(() => audio.echoLease?.owner, "a live client awaits graph proof");
+                const lease = audio.echoLease;
+                const graph = echoGraph(lease, lease.owner.pid);
+                if (fault === "foreign-client") graph[0].info.props["pipewire.sec.pid"]++;
+                if (fault === "unmarked") delete graph[2].info.props["vgs.jarvis.private"];
+                if (fault === "wrong-priority") graph[2].info.props["priority.session"] = 2000;
+                if (fault === "extra-link") graph.push({ id: 67, type: "PipeWire:Interface:Link",
+                    info: { "output-node-id": 13, "input-node-id": 61, state: "active" } });
+                if (fault !== "timeout") audio.snapshot(graph);
+                assert.equal(audio.echoActive(), false, fault);
+                expire();
+            }
+            await until(() => runner.state.capture.kind === "open", fault + " admits physical capture");
+            assert.equal(audio.capture.target, "fixture.mic");
+            assert.equal(runner.state.duplex.kind, "half");
+            assert.equal(audio.echoLease, null);
+            assert.equal(audio.echoRoute.reason, "route-failed");
+            assert.equal(runner.state.fault.kind, "none");
+        } finally {
+            runner.close();
+            await audio.close("test-end");
+            fs.rmSync(marker, { force: true });
         }
-        const linkedRoot = path.join(root, "linked-config");
-        fs.symlinkSync(path.dirname(path.dirname(file)), linkedRoot);
-        assert.equal(EchoCancel.read({ HOME: root, XDG_CONFIG_HOME: linkedRoot }).state, "foreign");
-        assert.throws(() => EchoCancel.install({ HOME: root, XDG_CONFIG_HOME: linkedRoot }, targets), { message: /^echo-cancel-config-/ });
+    }
+}
+
+function echoMigration() {
+    const root = fs.mkdtempSync(path.join(process.env.HOME, "echo-migration-"));
+    const environment = { HOME: root, XDG_CONFIG_HOME: path.join(root, "custom") };
+    const file = path.join(environment.XDG_CONFIG_HOME, "pipewire/pipewire.conf.d/60-jarvis-echo-cancel.conf");
+    const legacy = `# VGS Jarvis native echo cancellation v1
+# targets: {"microphone":"vgs-smoke-microphone","speaker":"vgs-smoke-speakers"}
+context.modules = [
+    {
+        name = libpipewire-module-echo-cancel
+        flags = [ nofail ]
+        args = {
+            library.name = aec/libspa-aec-webrtc
+            node.group = "jarvis-ec-1fd3e1d9cd73e6da"
+            node.link-group = "jarvis-ec-1fd3e1d9cd73e6da"
+            audio.rate = 48000
+            audio.channels = 1
+            audio.position = [ MONO ]
+            monitor.mode = false
+            aec.args = {
+                webrtc.noise_suppression = false
+                webrtc.gain_control = false
+                webrtc.high_pass_filter = true
+            }
+            capture.props = {
+                node.name = jarvis_ec_capture
+                target.object = "vgs-smoke-microphone"
+                node.dont-fallback = true
+            }
+            source.props = {
+                node.name = jarvis_ec_source
+                node.description = "Jarvis echo-canceled microphone"
+            }
+            sink.props = {
+                node.name = jarvis_ec_sink
+                node.description = "Jarvis echo-cancel playback"
+            }
+            playback.props = {
+                node.name = jarvis_ec_playback
+                target.object = "vgs-smoke-speakers"
+                node.dont-fallback = true
+            }
+        }
+    }
+]
+`;
+    try {
+        fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+        fs.writeFileSync(file, legacy, { mode: 0o600 });
+        EchoCancel.retire(environment);
+        assert.equal(fs.existsSync(file), false, "only the exact former configuration is retired");
+        EchoCancel.retire(environment);
+        for (const text of ["# User configuration\n", legacy + "# edit\n", legacy.replace("nofail", "ifexists")]) {
+            fs.writeFileSync(file, text);
+            EchoCancel.retire(environment);
+            assert.equal(fs.readFileSync(file, "utf8"), text);
+        }
+        fs.unlinkSync(file);
+        const target = path.join(root, "keep");
+        fs.writeFileSync(target, legacy);
+        fs.symlinkSync(target, file);
+        EchoCancel.retire(environment);
+        assert.equal(fs.readlinkSync(file), target);
+        assert.equal(fs.readFileSync(target, "utf8"), legacy);
+        fs.unlinkSync(file);
+        fs.linkSync(target, file);
+        EchoCancel.retire(environment);
+        assert.equal(fs.readFileSync(file, "utf8"), legacy);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
 }
 
@@ -269,6 +416,124 @@ function cloudRig(Implementation, mode = "conversation") {
         return result;
     };
     return { audio, owner, feed, writes, ends, readings, failures, captures, finish, pcm, send, read, open, sent, close };
+}
+
+// A private recorder and player, driven by frames on the same sample clock.
+// The callback at the speech port represents the engine's interrupt. Its
+// actual dispatch and the next request run against both native adapters in
+// test-jarvis-live.js. Measure the last write, not a forecast of speaker time.
+async function overlapSpeech(Implementation = Audio) {
+    const frames = PCM_RATE / 50;
+    const voiced = (index, pitch, amplitude) => {
+        const pcm = Buffer.alloc(frames * 2);
+        for (let i = 0; i < frames; ++i) {
+            const t = (index * frames + i) / PCM_RATE;
+            const phase = 2 * Math.PI * (pitch * t + 18 * t * t);
+            const vowel = 0.7 * Math.sin(phase) + 0.2 * Math.sin(2 * phase) + 0.1 * Math.sin(3 * phase);
+            pcm.writeInt16LE(Math.round(amplitude * vowel), i * 2);
+        }
+        return pcm;
+    };
+    const mix = (a, b) => {
+        const pcm = Buffer.alloc(a.length);
+        for (let i = 0; i < a.length; i += 2) {
+            const sample = a.readInt16LE(i) + b.readInt16LE(i);
+            pcm.writeInt16LE(Math.min(32767, Math.max(-32768, sample)), i);
+        }
+        return pcm;
+    };
+    const noise = Buffer.alloc(frames * 2);
+    let seed = 1;
+    for (let i = 0; i < noise.length; i += 2) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        noise.writeInt16LE((seed >> 16) * 0.7 | 0, i);
+    }
+    const door = Buffer.alloc(frames * 2);
+    door.writeInt16LE(32767, 40);
+    const silence = Buffer.alloc(frames * 2);
+    for (const delay of [60, 120, 200]) {
+        const rig = cloudRig(Implementation);
+        const { audio, feed } = rig;
+        let now = 0, timer = null, finishPlayer, interrupted = null, lastWrite = 0;
+        const played = [];
+        const player = { kind: "playback", stopping: false, exit: null, closed: new Promise(resolve => { finishPlayer = resolve; }),
+            child: { stdout: new PassThrough(), stdio: [null, null, null, new PassThrough()],
+                stdin: new Writable({ write(bytes, encoding, done) {
+                    played.push(Buffer.from(bytes));
+                    lastWrite = now;
+                    done();
+                } }) } };
+        audio.clock = { now: () => now, set: (fn, ms) => timer = { fn, at: now + ms }, clear: () => { timer = null; } };
+        audio.allowed = () => true;
+        const capture = { engine: { kind: "duplex" }, duplex: { kind: "full" }, settings: {},
+            voiceMute: { kind: "off" }, playback: { kind: "idle" } };
+        audio.observe(capture);
+        try {
+            await rig.open();
+            rig.send(0, 2);
+            audio.spawn = async () => { audio.children.set(player.child, player); return player; };
+            const reply = new PassThrough();
+            audio.playbackSource = () => ({ readable: reply, spoken: true });
+            audio.observe({ ...capture, playback: { kind: "playing" } });
+            const playing = audio.playbackPort.start({ gen: 3, op: 9, source: 4 }, () => assert.fail("answer ran out"),
+                reason => assert.fail(reason));
+            reply.write(Buffer.concat(Array.from({ length: 50 }, (_, i) => voiced(i, 223, 32767))));
+            feed.speechFrame = onset => {
+                if (!onset) return;
+                assert.equal(interrupted, null, "one onset owns the interrupt");
+                interrupted = now;
+                audio.observe({ ...capture, playback: { kind: "flushing" } });
+                void audio.playbackPort.flush({ gen: 3, op: 10, target: 9 }, () => {});
+                finishPlayer();
+            };
+            const tick = async () => {
+                now += 20;
+                if (timer && timer.at <= now) timer.fn();
+                await new Promise(resolve => setImmediate(resolve));
+            };
+            // A direct path and a weaker reflection from the previous block.
+            // The speaker reaches full gain before the room mixes its copies.
+            const heard = n => {
+                const direct = played[n - delay / 20] ?? silence;
+                const reflected = played[n - delay / 20 - 1] ?? silence;
+                const pcm = Buffer.alloc(direct.length);
+                for (let i = 0; i < pcm.length; i += 2)
+                    pcm.writeInt16LE(Math.round(0.85 * direct.readInt16LE(i) + 0.15 * reflected.readInt16LE(i)), i);
+                return pcm;
+            };
+            const before = [door, silence, noise, noise, voiced(0, 157, 10000), voiced(1, 157, 10000), silence];
+            for (let n = 0; n < 31; ++n) {
+                await tick();
+                assert.ok(played.length > n, "the answer is still reaching the private speaker");
+                rig.read(mix(heard(n), before[n - 15] ?? silence));
+                assert.equal(interrupted, null, "the reply, door and short cough cause no cut");
+                assert.equal(rig.sent(), 0, "no false onset reaches the voice");
+            }
+            const onset = now;
+            const speech = [noise, silence, ...Array.from({ length: 6 }, (_, i) => voiced(i, 118, 19000))];
+            const input = [];
+            for (let i = 0; i < speech.length; ++i) {
+                await tick();
+                input.push(mix(heard(31 + i), speech[i]));
+                if (delay === 120 && i < 7) continue;
+                if (delay === 120) rig.read(Buffer.concat(input));
+                else rig.read(input[i]);
+            }
+            assert.ok(interrupted !== null && interrupted - onset <= 160, "the first word cuts the reply");
+            assert.equal(player.stopping, true);
+            assert.ok(Buffer.concat(rig.writes).equals(Buffer.concat(input)), "the first consonant and the gap survive");
+            await playing;
+            await tick();
+            assert.equal(audio.playback, null);
+            assert.deepEqual(rig.failures, []);
+            console.log(JSON.stringify({ reading: "made-voice", delay, cutMs: interrupted - onset,
+                lastWriteMs: lastWrite - onset, falseCuts: 0, triggerFrames: rig.writes.length }));
+        } finally {
+            finishPlayer();
+            rig.finish();
+            await audio.close("test-end");
+        }
+    }
 }
 
 async function waitingOwners() {
@@ -545,9 +810,9 @@ async function inside() {
     await noisyInput(Audio, { offset: -5500, roomMin: 150, roomRange: 100, voice: 4000 });
     await openingSpeech();
     await openingOrigin();
+    await overlapSpeech();
     await unbrokenInput();
-    await echoRoutes();
-    echoInstallation();
+    echoMigration();
     await firstPlayback();
     async function desktopDefaults(Implementation = Audio) {
         const w = setup(Implementation);
@@ -608,6 +873,7 @@ async function inside() {
             w.audio.snapshot([{ id: 62, info: null }]);
             w.audio.snapshot(store([]));
             assert.equal(w.runner.state.capture.kind, "open", "an open capture stays open");
+            assert.equal(w.audio.device("microphones", "microphone", w.runner.state.settings, "chained"), "fixture.mic");
             assert.equal(await microphone(w), "fixture.mic");
             w.release();
             await until(() => w.runner.state.capture.kind === "closed", "the capture closes");
@@ -671,6 +937,7 @@ async function inside() {
         const argv = fs.readFileSync(path.join(process.env.HOME, "audio-argv"), "utf8").trim().split("\n").map(JSON.parse);
         assert.ok(argv.some(row => row.command === "pw-record" && row.argv.includes("fixture.mic")));
         const record = argv.find(row => row.command === "pw-record");
+        assert.equal(record.argv[record.argv.indexOf("--latency") + 1], "20ms");
         assert.deepEqual(JSON.parse(record.argv[record.argv.indexOf("--properties") + 1]),
             { "node.dont-fallback": true, "node.dont-reconnect": true });
         for (const row of argv) {
@@ -1174,6 +1441,9 @@ async function inside() {
         assert.equal(unlocked(), true);
     } finally { lost.runner.close(); await lost.audio.close("test-end"); }
 
+    await echoRoutes();
+    await heldDuplex();
+    await echoRefusals();
     const source = fs.readFileSync(file, "utf8");
     async function control(name, needle, replacement, check) {
         assert.equal(source.split(needle).length - 1, 1, name + " match");
@@ -1187,15 +1457,19 @@ async function inside() {
     }
     await control("cloud-level-gate", 'gate: this.state.engine.kind === "duplex" ?',
         'gate: false ?', cloudInput);
-    await control("echo-physical-links", 'if (!linked(microphone[0].id, nodes.capture.id) || !linked(nodes.playback.id, speaker[0].id)) return "links-missing";',
-        'if (false && (!linked(microphone[0].id, nodes.capture.id) || !linked(nodes.playback.id, speaker[0].id))) return "links-missing";', echoRoutes);
+    await control("overlap-echo", "if (reference) {", "if (false) {", overlapSpeech);
+    await control("echo-physical-links", 'return input && output;',
+        'return true;', echoRoutes);
     await control("echo-semantic-selection", 'if (settings?.microphone !== state.settings.microphone || settings?.speaker !== state.settings.speaker)',
         'if (settings !== state.settings)', echoRoutes);
     // Today's defect: a fixed level reads the whole room as speech.
-    await control("cloud-room-floor", "Math.max(CLOUD_SPEECH_PEAK, floor * CLOUD_SPEECH_RATIO)", "CLOUD_SPEECH_PEAK", noisyInput);
-    await control("opening-speech", "this.cloudFrame(capture, feed, saved.pcm, saved.level, floor, saved.origin)",
-        "this.cloudFrame(capture, feed, saved.pcm, saved.level, saved.level, saved.origin)", openingSpeech);
-    await control("buffered-origin", "saved.level, floor, saved.origin)", "saved.level, floor, null)", openingOrigin);
+    await control("cloud-room-floor", "const speech = Math.max(CLOUD_SPEECH_PEAK, floor * CLOUD_SPEECH_RATIO);",
+        "const speech = CLOUD_SPEECH_PEAK;", noisyInput);
+    const openingFrame = "for (const saved of opening) {\n"
+        + "                if (this.capture !== capture) return false;\n"
+        + "                ready = this.cloudFrame(capture, feed, saved.pcm, saved.level, floor, saved.origin) && ready;";
+    await control("opening-speech", openingFrame, openingFrame.replace("floor, saved.origin", "saved.level, saved.origin"), openingSpeech);
+    await control("buffered-origin", openingFrame, openingFrame.replace("saved.origin", "null"), openingOrigin);
     await control("unreachable-floor", "gate.active || speech > 32768", "gate.active", unbrokenInput);
     await control("unbroken-report", "gate.open >= CLOUD_UNBROKEN_FRAMES", "false", unbrokenInput);
     await control("unbroken-held", ' && e.mode === "conversation"', "", unbrokenInput);

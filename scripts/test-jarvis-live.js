@@ -2579,12 +2579,13 @@ world(async () => {
         } };
     }
 
-    async function pauseTrace({ P, conn, offset, root, server, messages, last, wait, scenario, victim, rows, native }) {
+    async function pauseTrace({ P, conn, offset, root, server, messages, last, wait, scenario, victim, rows, native, send }) {
         const first = scenario.longScroll ? "scroll down to the part about prices" : "This is a test.";
         const second = "Please ask my main Jarvis what time it is on his computer, and tell me his answer.";
         const firstEnd = 500;
         const secondStart = firstEnd + scenario.pause;
-        const secondEnd = secondStart + 400;
+        const pressing = scenario.pressMs !== undefined;
+        const secondEnd = secondStart + (pressing ? 120 : 400);
         const split = scenario.pause === 1500;
         const floor = 1220;
         const pcmFile = path.join(root, "pcm");
@@ -2605,6 +2606,14 @@ world(async () => {
             wave.writeInt16LE(level, 0);
             wave.writeInt16LE(-level, 2);
             const pcm = Buffer.alloc(PCM_RATE * 2 * ms / 1000, wave);
+            // The former alternating samples drove the level gate but
+            // contained no pitch. Give the overlap its own voiced syllable.
+            if (spoken === true && (split || scenario.relay)) {
+                for (let i = 0; i < pcm.length / 2; ++i) {
+                    const phase = 2 * Math.PI * 150 * i / PCM_RATE;
+                    pcm.writeInt16LE(Math.round(level * (Math.sin(phase) + 0.3 * Math.sin(2 * phase))), i * 2);
+                }
+            }
             fs.writeFileSync(pcmFile + ".next", pcm);
             fs.renameSync(pcmFile + ".next", pcmFile);
         };
@@ -2649,6 +2658,42 @@ world(async () => {
             ...(scenario.playbacks ? ["Current answer. A", { wait: firstReady }, "nother sentence."] : ["Current answer."])));
         try {
             await wait(() => last()?.capture.kind === "open", "the recorder opens");
+            if (scenario.relay) {
+                // A task answer can start in silence or in the middle of
+                // input that has not yet reached its native end.
+                const prior = scenario.openSegment ? 120 : 0;
+                if (prior) {
+                    await frame(prior, prior, 4096);
+                    await wait(() => P.sent(conn).length === PCM_RATE * 2 * prior / 1000 * P.rate,
+                        "the native segment is open before the relay");
+                    assert.equal(ends(), 0);
+                }
+                send({ type: "intent", intent: "say", text: "An answer from the other task." });
+                await conn.event(P.SPEAK);
+                P.begin(conn, "relay_reply");
+                P.chunk(conn, PCM_RATE * 2, 45, "relay_reply");
+                await wait(() => played(45) && last().playback.kind === "playing", "the relay reaches the player");
+                const capture = last().capture.op;
+                if (prior) {
+                    await frame(prior + 20, 20, 4096);
+                    assert.equal(last().playback.kind, "playing", "the prior sound alone leaves the relay playing");
+                }
+                await frame(prior + 140, 120, true);
+                await wait(() => last().playback.kind === "idle", "the first spoken word flushes the relay before transcription");
+                assert.equal(last().capture.op, capture, "the same recorder keeps the interruption");
+                const firstFrames = PCM_RATE * 2 * (prior ? 260 : 120) / 1000 * P.rate;
+                await wait(() => P.sent(conn).length >= firstFrames, "the first six voiced frames reach the adapter");
+                assert.equal(P.sent(conn).length, firstFrames, "the overlap is sent once");
+                P.end(conn, "relay_reply");
+                await conn.sync();
+                await frame(prior + 340, 200, false);
+                await wait(() => ends() === 1, "the interruption commits");
+                assert.equal(P.sent(conn).length, firstFrames + PCM_RATE * 2 * 0.2 * P.rate, "one segment keeps its hangover");
+                P.heard(conn, "relay_input", second);
+                await wait(() => prompts().length === 1, "the interruption reaches the brain");
+                assert.ok(prompts()[0].includes(second));
+                return;
+            }
             await heard(100, firstEnd, 1, "pause_first", fast ? "turn the volume up" : first, fast ? 700 : 200);
             if (fast) {
                 await wait(() => rows().some(row => row.kind === "action" && row.tool === "media.volumeStep"),
@@ -2717,7 +2762,48 @@ world(async () => {
                 }
             }
 
-            await heard(secondStart, secondEnd, 2, "pause_second", second);
+            if (scenario.closeDuringReply) {
+                assert.equal(last().playback.kind, "playing");
+                assert.equal(last().input.heard, true, "the recorder heard the first request");
+                at(secondStart);
+                send({ type: "intent", intent: "talk-down" });
+                send({ type: "intent", intent: "talk-up" });
+                await wait(() => last().conversation.kind === "ended" && last().playback.kind === "idle"
+                    && last().capture.kind === "closed", "Talk during a reply closes the call");
+                assert.deepEqual([ends(), prompts().length, conn.count(P.SPEAK)], [1, 1, 2]);
+                return;
+            }
+
+            if (pressing) {
+                // Six voiced frames over the answer. The clock reads captured
+                // sample time, and the provider has yet to send a transcript.
+                const capture = last().capture.op;
+                assert.equal(last().playback.kind, "playing");
+                const before = P.sent(conn).length;
+                await frame(secondEnd, 120, true);
+                await wait(() => last().playback.kind === "idle", "the first word stops the answer after six frames");
+                assert.equal(last().capture.op, capture);
+                const recognize = async () => {
+                    await wait(() => ends() === 2, "the second request has one native end");
+                    if (P === GEMINI) nativeResult(conn, "pause_second", second);
+                    else P.heard(conn, "pause_second", second);
+                    await conn.sync();
+                };
+                if (scenario.pressMs > 0) {
+                    await frame(secondEnd + 200, 200, false);
+                    await recognize();
+                    await wait(() => last().turn.capture === capture && last().input.heard,
+                        "the recognized interruption still owns the open recording");
+                }
+                at(secondEnd + scenario.pressMs);
+                send({ type: "intent", intent: "talk-down" });
+                send({ type: "intent", intent: "talk-up" });
+                await wait(() => last().capture.kind === "open" && last().capture.op !== capture,
+                    "the second Talk finishes the old recording and keeps the call");
+                if (scenario.pressMs === 0) await recognize();
+                assert.equal(P.sent(conn).length - before, PCM_RATE * 2 * P.rate * (scenario.pressMs ? 320 : 120) / 1000,
+                    "the word and any captured hangover reach the provider once");
+            } else await heard(secondStart, secondEnd, 2, "pause_second", second);
             await wait(() => prompts().length === (fast ? 1 : 2), "the continuation reaches the brain immediately");
             const joined = !fast && !split && !scenario.bounded;
             const expected = joined ? first + " " + second : second;
@@ -2745,7 +2831,8 @@ world(async () => {
                 if (scenario.muted) assert.ok(messages.some(message => message.type === "display" && message.text === ""),
                     "replacement retracts the muted answer's direct display");
             }
-            const secondReadyAt = secondEnd + scenario.delay;
+            // A late Talk press has already moved the clock past a fast reply.
+            const secondReadyAt = secondEnd + Math.max(scenario.delay, scenario.pressMs ?? 0);
             if (scenario.delay < floor) {
                 const waiting = read(outputLog).length;
                 at(secondReadyAt);
@@ -2768,6 +2855,17 @@ world(async () => {
             const users = transcript("user").filter(message => message.stage === "final");
             assert.equal(users.at(-1).text, expected);
             assert.equal(new Set(users.map(message => message.origin)).size, joined ? 1 : 2);
+            if (pressing) {
+                answer("current", 51, "Current answer.");
+                await wait(() => played(51), "the new answer reaches the private speaker");
+                P.end(conn, "current");
+                await conn.sync();
+                at(answerAt + 520);
+                await wait(() => last().playback.kind === "idle" && last().turn.kind === "none", "the new answer finishes");
+                assert.equal(last().conversation.kind, "active");
+                assert.deepEqual([ends(), prompts().length, conn.count(P.SPEAK)], [2, 2, 3],
+                    "one interruption, one new request and one new answer");
+            }
             if (!split && !fast) {
                 answer("current", 51, "Current answer.");
                 await wait(() => last()?.capture.kind === "closed" && played(51), "half-duplex shuts the recorder during the answer");
@@ -2881,7 +2979,18 @@ world(async () => {
             source = source.replaceAll("performance.now() + Number", "Number");
             const audioFile = path.join(plugin, "backend/Audio.js");
             let audio = fs.readFileSync(audioFile, "utf8");
-            if (voiceStage.pause === 1500) {
+            if (voiceStage.relay) {
+                // Use one valid say intent to deliver a fixture answer at
+                // TaskVoice's input. Its relay and Session admission are real.
+                const say = 'const dispatch = () => {\n                            runner.dispatch(message.intent === "voice-mute"';
+                assert.equal(source.split(say).length, 2);
+                source = source.replace(say, `if (message.intent === "say") {
+                            voice.answer({ content: message.text, labels: ["desktop"] });
+                            continue;
+                        }
+                        ` + say);
+            }
+            if (voiceStage.pause === 1500 || voiceStage.relay) {
                 const echo = 'echoActive(engine = this.state?.engine.kind) {';
                 assert.equal(audio.split(echo).length, 2);
                 audio = audio.replace(echo, echo + ' return engine === "duplex";');
@@ -3191,7 +3300,7 @@ setInterval(() => {
                 const conn = main.conns.find(conn => conn.rig === null && !conn.taken);
                 conn.taken = true;
                 await P.open(conn);
-                await pauseTrace({ P, conn, offset, root, server, messages, last, wait, scenario: voiceStage, victim, rows, native });
+                await pauseTrace({ P, conn, offset, root, server, messages, last, wait, scenario: voiceStage, victim, rows, native, send });
                 child.stdin.end();
                 assert.equal((await closed)[0], 0, stderr);
                 return;
@@ -4396,9 +4505,20 @@ setInterval(() => {
                         action: pause === 800 && delay === 300, roomChanged: pause === 400 && delay === 2000 });
             }
             await daemonDelegation(kitFrom(backend), "pause-trace", P, { pause: 1500, delay: 300 });
+            for (const pressMs of [0, 200, 500])
+                await daemonDelegation(kitFrom(backend), "pause-trace", P, { pause: 1500, delay: 300, pressMs });
+            await daemonDelegation(kitFrom(backend), "pause-trace", P, { pause: 1500, delay: 300, closeDuringReply: true });
+            await daemonDelegation(kitFrom(backend), "pause-trace", P, { relay: true });
+            await daemonDelegation(kitFrom(backend), "pause-trace", P, { relay: true, openSegment: true });
             await daemonDelegation(kitFrom(backend), "pause-trace", P, { pause: 800, delay: 300, quick: true });
             const cut = 'dispatch({ type: "interrupt", preserveInput: true });\n                    discardVoice(c);';
-            const stale = kitFrom(backend, [["ChainedEngine.js", cut, "discardVoice(c);"]]);
+            // The rest of a long word can independently confirm overlap
+            // after a missed onset. Plant the same omission at both sites.
+            const continuing = 'if (sink.inputSegment !== undefined && confirmedOverlap && state().playback.kind === "playing")';
+            const stale = kitFrom(backend, [
+                ["ChainedEngine.js", cut, "discardVoice(c);"],
+                ["ChainedEngine.js", continuing, "if (false)"]
+            ]);
             await assert.rejects(() => daemonDelegation(stale, "pause-trace", P, { pause: 1500, delay: 300, muted: P === GEMINI }),
                 error => error instanceof assert.AssertionError && error.message.includes("replacement closes the previous caption"),
                 "the old-response control turns red");
@@ -4445,7 +4565,8 @@ setInterval(() => {
         for (const P of [REALTIME, GEMINI]) {
             currentCase = "control=" + P.setting + "-noisy-tail-fixed-level";
             await assert.rejects(() => daemonDelegation(kitFrom(backend,
-                [["Audio.js", "Math.max(CLOUD_SPEECH_PEAK, floor * CLOUD_SPEECH_RATIO)", "CLOUD_SPEECH_PEAK"]]), "noisy-tail", P),
+                [["Audio.js", "const speech = Math.max(CLOUD_SPEECH_PEAK, floor * CLOUD_SPEECH_RATIO);",
+                    "const speech = CLOUD_SPEECH_PEAK;"]]), "noisy-tail", P),
                 error => error instanceof assert.AssertionError && error.actual?.check === "noisy-tail"
                     && error.actual.ends === 0 && error.actual.requests === 0);
             controls++;

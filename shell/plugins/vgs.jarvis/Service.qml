@@ -72,7 +72,10 @@ Item {
     property string lastDiagnostic: ""
     property var audioHealth: ({ kind: "reading" })
     property var echoCancel: null
-    property bool echoRefreshPending: false
+    // The user is told once that the microphone closes during replies. A
+    // failed send spends that one try too, so no later Talk repeats it; the
+    // Details rows keep the reading.
+    property bool interruptionNoticed: false
     property var sessionState: null
     property var conversationLog: []
     property double conversationStarted: 0
@@ -179,6 +182,8 @@ Item {
         publishVoiceRoute();
         publishEchoCancel();
     }
+    readonly property bool holdToTalk: shell !== null && shell.settings.holdToTalk
+    onHoldToTalkChanged: publishEchoCancel()
     property var homeMessage: ({ homes: [], current: "" })
     property var homePathRead: ({ kind: "empty" })
     onHomePathReadChanged: {
@@ -318,12 +323,6 @@ Item {
     // state (TuiRunner.editFor). A folder open has no editor run.
     readonly property var homeEditEndedAt: shell === null ? null : shell.tui.state.edit.endedAt
     onHomeEditEndedAtChanged: if (homeEditEndedAt !== null) hello()
-    readonly property var echoSetupEndedAt: shell === null ? null : shell.tui.state["setup-echo-cancel"].endedAt
-    onEchoSetupEndedAtChanged: {
-        if (echoSetupEndedAt === null) return;
-        echoRefreshPending = true;
-        refreshEchoCancel();
-    }
     readonly property string daemon: String(Qt.resolvedUrl("backend/jarvisd.js")).replace(/^file:\/\//, "")
     // The core's one recording (D106), which the local voice's final words
     // come from (D064): a new copy after each change, and the cause the
@@ -1212,21 +1211,26 @@ Item {
 
     function publishEchoCancel() {
         if (shell === null || voiceProvider === "") return false;
-        const values = Gate.echoCancellation(voiceProvider, echoCancel);
+        const values = Gate.echoCancellation(voiceProvider, echoCancel, shell.settings.holdToTalk);
         for (const key of ["echoCancel", "echoRoute"]) {
-            const reply = StatusPublication.write(shell.status, key, key === "echoCancel" ? values.setup : values.route);
+            const reply = StatusPublication.write(shell.status, key, key === "echoCancel" ? values.cancellation : values.route);
             if (!shell.status.isOk(reply)) throw new Error("jarvis: " + reply);
             if (reply !== "ok") return false;
         }
         return true;
     }
 
-    function refreshEchoCancel() {
-        if (!echoRefreshPending || shell === null || lifetime.kind !== "ready" || cause !== "" || !child.running) return;
-        echoRefreshPending = false;
-        send({ type: "echo-cancel-refresh" });
+    // The route can fail after Talk has opened the call. Wait for the
+    // daemon's verdict, never warn on a pending check or a preview.
+    function explainInterruption() {
+        if (sessionState === null || sessionState.conversation.purpose !== "conversation"
+                || sessionState.settings.voiceProvider !== voiceProvider) return;
+        if (interruptionNoticed) return;
+        const options = Gate.interruptionNotice(voiceProvider, echoCancel, shell.settings.holdToTalk);
+        if (options === null) return;
+        interruptionNoticed = true;
+        notice(options);
     }
-
 
     function publishInstructions() {
         if (instructionsShown === null) return true;
@@ -1825,8 +1829,9 @@ Item {
                     continue;
                 }
                 if (message.type === "echo-cancel") {
-                    echoCancel = { state: message.state, path: message.path, reason: message.reason };
+                    echoCancel = { state: message.state, reason: message.reason };
                     if (!publishEchoCancel()) return;
+                    if (sessionState !== null && message.gen === sessionState.gen) explainInterruption();
                     continue;
                 }
                 if (message.type === "homes") {
@@ -2001,6 +2006,10 @@ Item {
                         brain: message.brain, conversationId: childSerial + ":" + message.state.history.epoch });
                     if (!shell.status.isOk(result)) throw new Error("jarvis: " + result);
                     if (result !== "ok") return;
+                    if ((sessionState.input.kind === "conversation" || sessionState.input.kind === "held")
+                            && (previousState === null || previousState.gen !== sessionState.gen
+                                || previousState.input.kind !== sessionState.input.kind))
+                        explainInterruption();
                     continue;
                 }
                 // An earlier snapshot can answer after the observed lock
@@ -2016,7 +2025,6 @@ Item {
                 queueIndicator();
                 refreshShell();
                 deliverDrift();
-                refreshEchoCancel();
             }
         } catch (error) { broken(error.message); }
     }

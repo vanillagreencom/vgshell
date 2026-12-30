@@ -88,7 +88,18 @@ lockname = name + "-" + str(time.time_ns()) + ".lock"
 subprocess.Popen([sys.executable, "-I", __file__, "descendant", lockname],
                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                  start_new_session=True, env=dict(os.environ))
-if name == "pw-record":
+if name == "pw-cli":
+    # Match PipeWire's client credentials in the outer observer namespace.
+    # The command line is evidence only. No module, audio or shell runs.
+    line = sys.stdin.readline()
+    pid = next(int(row.split()[1]) for row in Path("/proc/self/status").read_text().splitlines()
+               if row.startswith("NSpid:"))
+    with (home / "echo-starts").open("a") as log:
+        log.write(json.dumps({"pid": pid, "line": line}) + "\n")
+    if (home / "echo-missing").exists():
+        sys.exit(1)
+    sys.stdin.read()
+elif name == "pw-record":
     if (home / "lost-before-monitor-trigger").exists():
         (home / "lost-before-monitor").touch()
         sys.exit(1)

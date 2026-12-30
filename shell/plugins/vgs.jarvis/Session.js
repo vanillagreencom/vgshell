@@ -29,7 +29,7 @@ var TRANSCRIPT_CHARS = 4096;
 var FAULT_CATEGORIES = ["connection", "reply-cut", "service", "app-stopped", "account", "model", "setup", "other", "voice", "audio", "slow", "dictation"];
 var EVENTS = [
     "snapshot", "indicator", "hide", "show", "hidden", "minimize", "restore", "talk-down", "talk-up", "talk-cancel", "talk-timeout", "close", "voice-mute", "voice-mute-toggle",
-    "stop", "cancel", "interrupt", "capture-opened", "capture-closed", "capture-failed", "playback-failed", "partial",
+    "stop", "cancel", "interrupt", "capture-opened", "capture-rebind", "capture-closed", "capture-failed", "playback-failed", "partial",
     "final", "say", "collect-heard", "collect-failed", "brain-done", "brain-failed", "cancelled", "play", "played",
     "flushed", "tool", "tool-done", "approval", "shown", "always", "confirm", "approval-cancel", "approval-input-failed", "deadline", "lease-ended",
     "speak", "speech-due", "transcript", "speech-idle", "speech-failed", "feedback", "delegation", "relay", "voice-check", "voice-checked", "voice-check-failed", "input-silent", "input-sound", "input-unbroken",
@@ -933,6 +933,15 @@ function reduce(state, e, restartFor) {
         s.capture.kind = "open";
         if (s.capture.mode === "check") s.check = { kind: "recording", gen: e.gen, op: e.op, deadline: e.at + VOICE_CHECK_MS };
         if (s.turn.kind === "collecting") s.turn.deadline = null;
+        break;
+    case "capture-rebind":
+        // A changed audio route retires the recorder alone. Its close receipt
+        // must pass the current indicator and playback gates before reopening.
+        if (!live(s, e, "capture", ["opening", "open"]) || s.engine.kind !== "duplex" || s.capture.mode === "check") {
+            stale(s);
+            break;
+        }
+        closeCapture(s, effects);
         break;
     case "capture-failed": {
         if (!live(s, e, "capture", ["opening", "open", "closing"])) { stale(s); break; }

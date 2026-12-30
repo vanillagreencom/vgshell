@@ -15,6 +15,9 @@ const SENTENCE_FRAMES = PCM_RATE * 30;
 const BUFFER_BYTES = 64 * 1024;
 const PLAYBACK_LEAD_MS = 60;
 const NODE_LATENCY_MS = 20;
+// An absent module may leave pw-cli running without ever publishing nodes.
+// Bound that startup wait, not a successful route's lifetime (VGS-2972).
+const ECHO_WAIT_MS = 1000;
 const PLAYBACK_QUEUE_BYTES = PCM_RATE * 2 * 30;
 const TRANSCRIPT_BYTES = 64 * 1024;
 const DISCOVERY_BYTES = 1024 * 1024;
@@ -56,6 +59,15 @@ const CLOUD_FLOOR_FRAMES = PCM_RATE * 3 / 2;
 // pause. The warning does not end the input.
 const CLOUD_UNBROKEN_FRAMES = PCM_RATE * 15;
 
+// A peak can be a door, a cough or a copy of the answer. Require 120 ms
+// of pitched sound within 160 ms, leaving room for a consonant or a gap.
+const OVERLAP_FRAMES = 8;
+const VOICED_FRAMES = 6;
+// Keep the last half second of the actual speaker write, allowing for its
+// lead, a delayed room reflection and a recorder read spanning several frames.
+const REFERENCE_RATE = PCM_RATE / 4;
+const REFERENCE_SAMPLES = REFERENCE_RATE / 2;
+
 /** The largest sample magnitude of whole 16-bit little-endian PCM. */
 function peak(pcm) {
     let most = 0;
@@ -76,6 +88,80 @@ function cloudLevel(pcm) {
     }
     const mean = sum / (pcm.length / 2);
     return Math.max(high - mean, mean - low);
+}
+
+// At 6 kHz the whole pitch range fits one 20 ms block. Average before
+// decimating so the short blocks need less work at each possible delay.
+function waveform(pcm) {
+    const signal = new Float64Array(pcm.length / 8);
+    for (let i = 0; i < signal.length; ++i) {
+        const at = i * 8;
+        signal[i] = (pcm.readInt16LE(at) + pcm.readInt16LE(at + 2)
+            + pcm.readInt16LE(at + 4) + pcm.readInt16LE(at + 6)) / 4;
+    }
+    return signal;
+}
+
+// Look for a repeated cycle between 75 and 350 Hz. A single transient
+// cannot supply that evidence, however high its peak.
+function voiced(signal) {
+    let positive = 0, negative = 0;
+    for (let i = 1; i < signal.length; ++i) {
+        if (signal[i - 1] <= 0 && signal[i] > 0) positive++;
+        if (signal[i - 1] >= 0 && signal[i] < 0) negative++;
+    }
+    if (positive < 2 || negative < 2) return false;
+    for (let lag = Math.ceil(REFERENCE_RATE / 350); lag <= REFERENCE_RATE / 75; ++lag) {
+        let cross = 0, energy = 0;
+        for (let i = lag; i < signal.length; ++i) {
+            const a = signal[i], b = signal[i - lag];
+            cross += a * b;
+            energy += a * a + b * b;
+        }
+        if (2 * cross > 0.75 * energy) return true;
+    }
+    return false;
+}
+
+// Compare against every possible delay, not the current packet. Use the
+// strongest delayed copy to discount the answer locally. A spoken word can
+// be present at the same time. Never send the estimated waveform upstream.
+function overlapLevel(frame, reference) {
+    const signal = waveform(frame);
+    const mean = signal.reduce((sum, value) => sum + value, 0) / signal.length;
+    let energy = 0;
+    for (let i = 0; i < signal.length; ++i) {
+        signal[i] -= mean;
+        energy += signal[i] ** 2;
+    }
+    if (!energy) return { level: 0, voice: false };
+    if (reference) {
+        let best = 0, delay = 0, scale = 0, average = 0;
+        const { samples } = reference;
+        for (let start = 0; start <= samples.length - signal.length; ++start) {
+            let sum = 0, power = 0, cross = 0;
+            for (let i = 0; i < signal.length; ++i) {
+                const sample = samples[start + i];
+                sum += sample;
+                power += sample * sample;
+                cross += sample * signal[i];
+            }
+            power -= sum * sum / signal.length;
+            if (power <= 0 || cross * cross <= best * power) continue;
+            best = cross * cross / power;
+            delay = start;
+            scale = cross / power;
+            average = sum / signal.length;
+        }
+        // With most of the energy explained by playback, a faint periodic
+        // remainder is more likely to be another reflection than a speaker.
+        if (best > energy * 0.9) return { level: 0, voice: false };
+        for (let i = 0; i < signal.length; ++i)
+            signal[i] -= scale * (samples[delay + i] - average);
+    }
+    let level = 0;
+    for (const value of signal) level = Math.max(level, Math.abs(value));
+    return { level, voice: level >= CLOUD_SPEECH_PEAK && voiced(signal) };
 }
 
 // What a monitor knows before a store names a default, and after the store
@@ -124,8 +210,9 @@ class Audio {
         this.input = input;
         this.echo = echo;
         this.captured = captured;
-        this.echoFile = { state: "absent", path: "", reason: "not-installed" };
-        this.echoRoute = { state: "absent", path: "", reason: "not-installed" };
+        this.echoRoute = { state: "idle", reason: "" };
+        this.echoLease = null;
+        this.failedPair = null;
         this.children = new Map();
         this.closingFeeds = new Set();
         this.state = null;
@@ -160,7 +247,7 @@ class Audio {
                         if (capture.e.mode === "conversation" && this.state.playback?.kind === "playing")
                             this.resumeCapture = { gen: capture.e.gen,
                                 floor: capture.gate.peaks.length === 0 ? 0 : Math.min(...capture.gate.peaks), frames: 0 };
-                        if (capture.gate.tail.length && capture.gate.opening === null) {
+                        if (!capture.rebinding && capture.gate.tail.length && capture.gate.opening === null) {
                             const bytes = capture.gate.tail;
                             const tail = bytes.subarray(0, bytes.length - bytes.length % 2);
                             if (tail.length) this.cloudFrame(capture, feed, tail, cloudLevel(tail), Math.min(...capture.gate.peaks), capture.gate.origin);
@@ -184,10 +271,28 @@ class Audio {
     }
 
     observe(state) {
-        const settings = this.state?.settings;
+        const prior = this.state;
+        const settings = prior?.settings;
         this.state = state;
+        // The module has its own physical capture stream. A held press
+        // admits only the recorder, and release must leave no microphone.
+        const duplex = state.engine.kind === "duplex" && state.conversation?.kind !== "ended"
+            && state.conversation?.purpose === "conversation" && state.gate?.kind === "up"
+            && state.settings.holdToTalk !== true && state.input?.kind === "conversation";
+        if (!duplex || prior?.gen !== state.gen) {
+            this.failedPair = null;
+            this.retireEcho();
+        }
+        if (duplex && (prior?.gen !== state.gen || prior?.conversation?.kind === "ended"))
+            this.publishEcho("pending", "connecting");
+        if (this.echoLease !== null && !this.session.canCapture(state)) {
+            // The module also owns a microphone stream. Do not leave its
+            // lease standing when the capture indicator withdraws.
+            this.retireEcho();
+        }
         if (settings?.microphone !== state.settings.microphone || settings?.speaker !== state.settings.speaker)
             this.judgeEcho();
+        if (this.playback?.waiting && this.allowed("playback")) this.playback.wake?.();
     }
 
     allowed(kind) {
@@ -208,7 +313,9 @@ class Audio {
         const owner = { child, kind, stopping: false, since: this.clock.now(), diagnostic: "", exit: null,
             target: args.includes("--target") ? args[args.indexOf("--target") + 1] : null };
         this.children.set(child, owner);
+        if (kind === "echo") child.stdout.resume();
         child.stdin.on("error", error => {
+            if (kind === "echo") return; // The lease exit owns this failure.
             if (!owner.stopping && error.code !== "EPIPE") this.fault("audio-write-" + error.code);
         });
         child.stdio[3].on("error", error => {
@@ -233,8 +340,13 @@ class Audio {
         });
         const ready = new Promise((resolve, reject) => {
             child.stdio[4].once("error", reject);
-            child.stdio[4].once("data", data => data.equals(Buffer.from("R"))
-                ? resolve() : reject(new Error("audio-readiness")));
+            child.stdio[4].once("data", data => {
+                if (kind === "echo" && /^R[1-9]\d{0,9}$/.test(data.toString())) {
+                    owner.pid = Number(data.toString().slice(1));
+                    resolve();
+                } else if (kind !== "echo" && data.equals(Buffer.from("R"))) resolve();
+                else reject(new Error("audio-readiness"));
+            });
             closed.then(() => reject(new Error("audio-child: " + owner.diagnostic.trim())));
         });
         // A failed start stops only this child; its caller owns the rest.
@@ -368,9 +480,9 @@ class Audio {
                 this.graph.delete(node.id);
                 if (node.id === this.defaults.id) this.defaults = noDefaults(null);
             }
-            // A store new to the monitor arrives whole. A later delta holds
-            // only the entries that changed, and a removed entry is freed
-            // unprinted (pw-dump.c metadata_property and metadata_dump), so
+            // A new store can arrive before WirePlumber names either device.
+            // A later delta holds only changed entries. Removed entries are
+            // freed unprinted (pw-dump.c metadata_property and metadata_dump), so
             // a delta, even `metadata: []`, may hide the removal of any
             // default it does not name. WirePlumber removes one when no node
             // is available, which can leave its node listed (rescan.lua,
@@ -379,8 +491,8 @@ class Audio {
             else if (defaultStore(node)) {
                 const named = storeDefaults(node);
                 const prior = node.id === this.defaults.id ? this.defaults : noDefaults(node.id);
-                this.defaults = { ...prior, ...named, unsettled: prior === this.defaults
-                    ? ["microphones", "speakers"].filter(group => !(group in named)) : [] };
+                this.defaults = { ...prior, ...named,
+                    unsettled: ["microphones", "speakers"].filter(group => !(group in named)) };
             }
             else if (node.type === "PipeWire:Interface:Node") {
                 const prior = this.nodes.get(node.id);
@@ -392,6 +504,10 @@ class Audio {
                 this.graphNode(node);
                 if (!group) { this.nodes.delete(node.id); continue; }
                 const value = props["node.name"] === undefined ? (prior && prior.value) : props["node.name"];
+                if (typeof value === "string" && EchoCancel.reserved(value, this.graph.get(node.id).private)) {
+                    this.nodes.delete(node.id);
+                    continue;
+                }
                 const label = props["node.description"] || props["node.nick"] || (prior && prior.label) || value;
                 if (typeof value !== "string" || !/^[^\x00-\x1f\x7f]{1,200}$/.test(value)
                         || typeof label !== "string" || !/^[^\x00-\x1f\x7f]+$/.test(label))
@@ -401,7 +517,7 @@ class Audio {
                 // another client can add or remove indefinitely.
                 this.nodes.set(node.id, { group, label: label.slice(0, 60), value });
             }
-            else if (node.type === "PipeWire:Interface:Link" || node.type === "PipeWire:Interface:Module") {
+            else if (node.type === "PipeWire:Interface:Link" || node.type === "PipeWire:Interface:Client") {
                 this.graphObject(node);
             }
         }
@@ -433,10 +549,10 @@ class Audio {
         this.devices = devices;
         this.judgeEcho();
         this.offers(devices);
-        if (this.capture !== null && this.capture.target !== null
+        if (this.capture !== null && !this.capture.rebinding && this.capture.from !== "echo-cancel" && this.capture.target !== null
                 && !devices.microphones.some(item => item.value === this.capture.target))
             this.failCapture(this.lost("microphones", this.capture), "");
-        if (this.playback !== null && this.playback.target !== null
+        if (this.playback !== null && this.playback.from !== "echo-cancel" && this.playback.target !== null
                 && !devices.speakers.some(item => item.value === this.playback.target))
             this.failPlayback(this.lost("speakers", this.playback));
     }
@@ -445,7 +561,7 @@ class Audio {
     // { target, from } with target null while no store names a default.
     choice(group, setting, settings, engine) {
         if (engine === "duplex" && this.echoRoute.state === "active")
-            return { target: group === "microphones" ? EchoCancel.NAMES.source : EchoCancel.NAMES.sink, from: "echo-cancel" };
+            return { target: group === "microphones" ? this.echoLease.names.source : this.echoLease.names.sink, from: "echo-cancel" };
         const configured = group === "microphones" && engine === "dictation" ? "" : settings[setting] || "";
         return configured === "" ? { target: this.defaults[group], from: "default" } : { target: configured, from: "setting" };
     }
@@ -482,28 +598,28 @@ class Audio {
     async selected(group, setting) {
         const choice = this.choice(group, setting, this.state.settings, this.state.engine.kind);
         if (choice.from === "default") choice.target = await this.settled(group);
-        if (!this.devices[group].some(item => item.value === choice.target)) throw new Error(this.lost(group, choice));
+        if (choice.from !== "echo-cancel" && !this.devices[group].some(item => item.value === choice.target))
+            throw new Error(this.lost(group, choice));
         return choice;
     }
 
-    // Setup and live capture share this target judge. The setup window passes
-    // settings read by vgshell's existing config owner, never a private reader.
-    setupTargets(settings) {
+    // A physical device is identified by its serial, not a recycled object id.
+    echoTargets() {
         const chosen = {};
         for (const [group, setting] of [["microphones", "microphone"], ["speakers", "speaker"]]) {
-            const choice = this.choice(group, setting, settings, "setup");
+            const choice = this.choice(group, setting, this.state.settings, "physical");
             const nodes = [...this.graph.values()].filter(node => node.kind === "node" && node.name === choice.target);
-            if (this.defaults.unsettled.includes(group) && choice.from === "default") throw new Error("echo-cancel-default-unsettled");
             if (nodes.length !== 1 || !this.physical(nodes[0], group)
-                    || !this.devices[group].some(node => node.value === choice.target)) throw new Error("echo-cancel-physical-" + setting);
-            chosen[setting] = choice.target;
+                    || !this.devices[group].some(node => node.value === choice.target)) return null;
+            chosen[setting] = nodes[0];
         }
-        return EchoCancel.targets(chosen);
+        return chosen;
     }
 
     physical(node, group) {
         return node.media === (group === "microphones" ? "Audio/Source" : "Audio/Sink")
-            && node.device !== null && node.virtual !== true && !Object.values(EchoCancel.NAMES).includes(node.name);
+            && node.device !== null && node.virtual !== true && !EchoCancel.reserved(node.name, node.private)
+            && Number.isSafeInteger(node.serial) && node.serial > 0;
     }
 
     graphNode(node) {
@@ -513,7 +629,10 @@ class Audio {
         this.graphSet(node.id, { kind: "node", id: node.id,
             name: bounded(read("node.name", "name")), media: bounded(read("media.class", "media")),
             group: bounded(read("node.group", "group")), linkGroup: bounded(read("node.link-group", "linkGroup")),
-            target: bounded(read("target.object", "target")),
+            target: String(read("target.object", "target")), serial: read("object.serial", "serial"),
+            client: read("client.id", "client"), passive: read("node.passive", "passive"),
+            private: [true, "true"].includes(read("vgs.jarvis.private", "private")),
+            autoconnect: read("node.autoconnect", "autoconnect"), priority: read("priority.session", "priority"),
             device: /^\d{1,20}$/.test(String(read("device.id", "device"))) ? String(read("device.id", "device")) : null,
             virtual: [true, "true"].includes(read("node.virtual", "virtual")) });
     }
@@ -521,11 +640,9 @@ class Audio {
     graphObject(node) {
         const prior = this.graph.get(node.id), info = node.info;
         if (!info) return;
-        if (node.type === "PipeWire:Interface:Module") {
-            const name = info.name === undefined ? prior?.name : info.name;
-            const args = info.args === undefined ? prior?.args : info.args;
-            this.graphSet(node.id, { kind: "module", name: typeof name === "string" ? name.slice(0, 200) : null,
-                args: typeof args === "string" && args.length <= 16384 ? args : null });
+        if (node.type === "PipeWire:Interface:Client") {
+            const pid = info.props?.["pipewire.sec.pid"] ?? prior?.pid;
+            this.graphSet(node.id, { kind: "client", pid: Number.isSafeInteger(pid) ? pid : null });
         } else {
             // pw-dump's link info carries node ids and link state, including
             // paused passive EC links. The native module keeps those streams
@@ -544,74 +661,170 @@ class Audio {
         this.graph.set(id, value);
     }
 
-    refreshEcho() {
-        this.echoFile = EchoCancel.read(this.environment);
-        this.judgeEcho();
+    publishEcho(state, reason = "") {
+        if (this.echoRoute.state === state && this.echoRoute.reason === reason) return;
+        this.echoRoute = { state, reason };
+        this.echo(this.echoRoute);
+    }
+
+    async prepareEcho(capture) {
+        if (this.state.engine.kind !== "duplex" || this.state.conversation?.purpose !== "conversation"
+                || this.state.settings.holdToTalk === true || capture.e.mode !== "conversation" || this.echoLease !== null) return;
+        for (const [group, setting] of [["microphones", "microphone"], ["speakers", "speaker"]]) {
+            if (!this.state.settings[setting] && this.defaults.unsettled.includes(group)) await this.settled(group);
+            if (this.capture !== capture || !this.allowed("capture")) return;
+        }
+        const pair = this.echoTargets();
+        capture.pair = pair ? pair.microphone.serial + ":" + pair.speaker.serial : null;
+        if (pair === null) {
+            this.publishEcho("unavailable", "targets-missing");
+            return;
+        }
+        // Missing modules and broken routes do not retry on their own node
+        // removals, normal stream state deltas or each reply.
+        if (this.failedPair === capture.pair) return;
+        const route = EchoCancel.route(pair.microphone, pair.speaker);
+        const lease = { ...route, key: capture.pair, owner: null, timer: null, settle: null };
+        this.echoLease = lease;
+        this.publishEcho("pending", "connecting");
+        const ready = new Promise(resolve => { lease.settle = resolve; });
+        const fail = () => {
+            if (this.echoLease === lease) this.retireEcho("route-failed");
+        };
+        lease.timer = this.clock.set(fail, ECHO_WAIT_MS);
+        void this.spawn("echo", "pw-cli").then(owner => {
+            if (this.echoLease !== lease) return;
+            lease.owner = owner;
+            owner.closed.then(fail);
+            owner.child.stdin.write(lease.line, error => { if (error) fail(); });
+        }).catch(fail);
+        await ready;
+        // On a refusal, wait for the failed child to release before selecting
+        // a physical recorder. A later generation owns its own attempt.
+        await this.release;
+    }
+
+    retireEcho(reason = "") {
+        const lease = this.echoLease;
+        if (lease === null) {
+            if (!reason && this.echoRoute.state === "pending") this.publishEcho("idle");
+            return;
+        }
+        this.echoLease = null;
+        this.clock.clear(lease.timer);
+        lease.settle();
+        void this.teardown("echo-retired", ["echo"]);
+        if (reason) {
+            this.failedPair = reason === "route-failed" ? lease.key : null;
+            if (reason === "targets-changed" && this.state.playback.kind === "idle")
+                this.publishEcho("pending", "connecting");
+            else this.publishEcho("unavailable", reason);
+        } else this.publishEcho("idle");
+
+        // Invalidate the recorder before any more PCM can reach the provider.
+        // Session still owns its close receipt and any successor admission.
+        const capture = this.capture;
+        if (capture?.from === "echo-cancel" && this.lifetime.kind === "open"
+                && this.session.live(this.state, capture.e, "capture", ["opening", "open"])) this.rebindCapture(capture);
+        if (this.playback?.from === "echo-cancel" && this.state?.playback?.kind === "playing")
+            this.retargetPlayback(this.playback);
+    }
+
+    rebindCapture(capture) {
+        if (capture.rebinding) return;
+        capture.rebinding = true;
+        if (capture.owner !== null) this.stop(capture.owner);
+        queueMicrotask(() => {
+            if (this.capture === capture)
+                this.input({ type: "capture-rebind", gen: capture.e.gen, op: capture.e.op });
+        });
     }
 
     judgeEcho() {
-        const file = this.echoFile;
-        let state = file.state, reason = file.reason;
-        if (state === "installed") {
-            state = "pending";
-            reason = this.echoGraph();
-            if (reason === "") state = "active";
-            else if (reason === "discovery-unavailable") state = "unavailable";
+        const lease = this.echoLease, capture = this.capture;
+        if (lease === null && (capture?.pair === undefined || capture.rebinding)) return;
+        const pair = this.echoTargets();
+        const key = pair ? pair.microphone.serial + ":" + pair.speaker.serial : null;
+        if (lease === null) {
+            if (capture.pair !== key && capture.target !== null) {
+                this.failedPair = null;
+                this.rebindCapture(capture);
+            }
+            return;
         }
-        const reading = { state, path: file.path, reason };
-        if (JSON.stringify(reading) === JSON.stringify(this.echoRoute)) return;
-        this.echoRoute = reading;
-        this.echo(reading);
+        if (key !== lease.key) {
+            this.retireEcho(pair === null ? "targets-missing" : "targets-changed");
+            return;
+        }
+        if (!this.echoGraph(lease, pair)) {
+            if (this.echoRoute.state === "active") this.retireEcho("route-failed");
+            return;
+        }
+        if (this.echoRoute.state !== "active") {
+            this.clock.clear(lease.timer);
+            lease.settle();
+            this.publishEcho("active");
+        }
     }
 
-    echoGraph() {
-        if (this.discovery.kind !== "monitoring" && this.graph.size === 0) return "discovery-unavailable";
+    // pw-cli's local module is invisible to a remote pw-dump. The four
+    // exported nodes must all belong to one client of the leased child.
+    // VGS-2972 private graph, PipeWire 1.6.12: the module's client is
+    // distinct from pw-cli's control client, though both have the same PID.
+    echoGraph(lease, pair) {
+        if (!lease.owner || lease.owner.stopping || lease.owner.exit !== null) return false;
         const objects = [...this.graph.values()];
-        // pw-dump publishes the native module's original argument string
-        // (module_dump). Match the arguments our writer supplied, rather than
-        // accepting an unrelated loaded EC module beside matching node names.
-        // 1.6.10 conf.c parse_modules keeps container bytes, json-core.h
-        // spa_json_parse_stringn preserves them, and impl-module.c copies args.
-        const argumentsText = EchoCancel.argumentsText(this.echoFile.targets);
-        if (!objects.some(node => node.kind === "module" && node.name === "libpipewire-module-echo-cancel"
-                && node.args !== null && node.args.includes(argumentsText))) return "module-missing";
         const nodes = {};
-        for (const [role, name] of Object.entries(EchoCancel.NAMES)) {
+        const media = { capture: "Stream/Input/Audio", source: "Audio/Source",
+            sink: "Audio/Sink", playback: "Stream/Output/Audio" };
+        for (const [role, name] of Object.entries(lease.names)) {
             const found = objects.filter(node => node.kind === "node" && node.name === name);
-            if (found.length !== 1 || found[0].group !== EchoCancel.group(this.echoFile.targets)
-                    || found[0].linkGroup !== found[0].group) return "nodes-missing";
-            nodes[role] = found[0];
+            if (found.length !== 1) return false;
+            const node = found[0];
+            if (node.group !== lease.group || node.linkGroup !== lease.group || node.media !== media[role]
+                    || node.private !== true || node.passive !== true || !Number.isSafeInteger(node.client)
+                    || this.graph.get(node.client)?.pid !== lease.owner.pid
+                    || node.client !== (nodes.capture?.client ?? node.client)) return false;
+            const exposed = role === "source" || role === "sink";
+            if (node.autoconnect !== !exposed || (exposed && node.priority !== 0)) return false;
+            nodes[role] = node;
         }
-        if (nodes.source.media !== "Audio/Source" || nodes.sink.media !== "Audio/Sink"
-                || nodes.capture.media !== "Stream/Input/Audio" || nodes.playback.media !== "Stream/Output/Audio") return "nodes-missing";
-        const microphone = objects.filter(node => node.kind === "node" && node.name === this.echoFile.targets.microphone);
-        const speaker = objects.filter(node => node.kind === "node" && node.name === this.echoFile.targets.speaker);
-        if (microphone.length !== 1 || speaker.length !== 1 || !this.physical(microphone[0], "microphones")
-                || !this.physical(speaker[0], "speakers") || nodes.capture.target !== microphone[0].name
-                || nodes.playback.target !== speaker[0].name) return "targets-missing";
-        if (this.state !== null) {
-            let wanted;
-            try { wanted = this.setupTargets(this.state.settings); }
-            catch { return "targets-missing"; }
-            if (wanted.microphone !== this.echoFile.targets.microphone || wanted.speaker !== this.echoFile.targets.speaker)
-                return "targets-changed";
+        if (nodes.capture.target !== String(pair.microphone.serial)
+                || nodes.playback.target !== String(pair.speaker.serial)) return false;
+        if (this.defaults.microphones === nodes.source.name || this.defaults.speakers === nodes.sink.name) return false;
+        let input = false, output = false;
+        for (const link of objects) {
+            if (link.kind !== "link") continue;
+            const connected = link.state === "active" || link.state === "paused";
+            if (link.input === nodes.capture.id) {
+                if (link.output !== pair.microphone.id || !connected) return false;
+                input = true;
+            }
+            if (link.output === nodes.playback.id) {
+                if (link.input !== pair.speaker.id || !connected) return false;
+                output = true;
+            }
+            if (link.output === nodes.source.id && this.graph.get(link.input)?.name !== lease.group + "-recorder")
+                return false;
+            if (link.input === nodes.sink.id && this.graph.get(link.output)?.name !== lease.group + "-player")
+                return false;
         }
-        const linked = (output, input) => objects.some(link => link.kind === "link" && link.output === output
-            && link.input === input && ["active", "paused"].includes(link.state));
-        if (!linked(microphone[0].id, nodes.capture.id) || !linked(nodes.playback.id, speaker[0].id)) return "links-missing";
-        // Match the actual target admission's bounded offers too.
-        if (!this.devices.microphones.some(node => node.value === EchoCancel.NAMES.source)
-                || !this.devices.speakers.some(node => node.value === EchoCancel.NAMES.sink)) return "nodes-missing";
-        return "";
+        return input && output;
     }
 
     echoActive(engine = this.state?.engine.kind) {
         if (engine !== "duplex" || this.echoRoute.state !== "active") return false;
-        if (this.capture?.target != null && this.capture.target !== EchoCancel.NAMES.source) return false;
-        if (this.playback?.target != null && this.playback.target !== EchoCancel.NAMES.sink) return false;
+        const names = this.echoLease.names;
+        if (this.capture?.target != null && this.capture.target !== names.source) return false;
+        if (this.playback?.target != null && this.playback.target !== names.sink) return false;
         // A retired physical recorder/player still owns its child until close.
-        return ![...this.children.values()].some(owner => (owner.kind === "capture" && owner.target !== EchoCancel.NAMES.source)
-            || (owner.kind === "playback" && owner.target !== EchoCancel.NAMES.sink));
+        return ![...this.children.values()].some(owner => (owner.kind === "capture" && owner.target !== names.source)
+            || (owner.kind === "playback" && owner.target !== names.sink));
+    }
+
+    streamProperties(choice, role) {
+        if (choice.from !== "echo-cancel") return STREAM_PROPERTIES;
+        return JSON.stringify({ ...JSON.parse(STREAM_PROPERTIES), "node.name": this.echoLease.group + "-" + role });
     }
 
     // A device-lost reason: what was missing, where it came from, and what
@@ -636,8 +849,14 @@ class Audio {
             this.capture = capture;
             await this.discover();
             if (!this.allowed("capture") || this.capture !== capture) return;
+            await this.prepareEcho(capture);
+            if (!this.allowed("capture") || this.capture !== capture || capture.rebinding) return;
             const choice = await this.selected("microphones", "microphone");
             if (!this.allowed("capture") || this.capture !== capture) return;
+            if (choice.from === "echo-cancel" && this.echoRoute.state !== "active") {
+                this.rebindCapture(capture);
+                return;
+            }
             const target = choice.target;
             capture.target = target;
             capture.from = choice.from;
@@ -650,17 +869,20 @@ class Audio {
             });
             if (!this.allowed("capture") || this.capture !== capture) return;
             const owner = await this.spawn("capture", "pw-record", [
-                "--raw", "--rate", String(PCM_RATE), "--channels", "1", "--format", "s16",
+                "--raw", "--latency", String(NODE_LATENCY_MS) + "ms", "--rate", String(PCM_RATE), "--channels", "1", "--format", "s16",
                 "--target", target,
-                "--properties", STREAM_PROPERTIES, "-"
+                "--properties", this.streamProperties(choice, "recorder"), "-"
             ]);
-            if (this.capture !== capture) return;
+            if (this.capture !== capture || capture.rebinding) {
+                this.stop(owner);
+                return;
+            }
             capture.owner = owner;
             capture.kind = "open";
             let tail = Buffer.alloc(0);
             let opened = false;
             owner.child.stdout.on("data", data => {
-                if (owner.stopping || this.capture !== capture) return;
+                if (owner.stopping || capture.rebinding || this.capture !== capture) return;
                 // Observe the recorder before its first sample can publish capture-opened.
                 const origin = feed.captureOrigin?.() ?? null;
                 const frame = Buffer.concat([tail, data]);
@@ -699,11 +921,17 @@ class Audio {
             });
             feed.on("drain", () => { if (!owner.stopping) owner.child.stdout.resume(); });
             owner.closed.then(() => {
-                if (this.capture === capture && !owner.stopping) void this.captureExited(capture, owner);
+                if (this.capture !== capture || owner.stopping || capture.rebinding) return;
+                if (capture.from === "echo-cancel") this.retireEcho("route-failed");
+                else void this.captureExited(capture, owner);
             });
             if (!this.allowed("capture")) await this.teardown("capture-refused", ["capture"]);
         } catch (error) {
-            if (capture !== null && this.capture !== capture) return;
+            if (capture !== null && (this.capture !== capture || capture.rebinding)) return;
+            if (capture?.from === "echo-cancel") {
+                this.retireEcho("route-failed");
+                return;
+            }
             if (capture !== null) capture.kind = "failed";
             await this.teardown("capture-failed", ["capture"]);
             failed(error.message.startsWith("device-lost ") ? error.message : "audio-start: " + error.message);
@@ -714,6 +942,7 @@ class Audio {
         const gate = capture.gate;
         if (!gate.active) return;
         gate.active = false;
+        gate.candidate = null;
         gate.remaining = 0;
         gate.open = 0;
         const committed = feed.endInput();
@@ -735,9 +964,17 @@ class Audio {
             const frame = bytes.subarray(offset, offset + CLOUD_FRAME_BYTES);
             const frameOrigin = offset === 0 ? firstOrigin : origin;
             const level = cloudLevel(frame);
-            gate.peaks[gate.next] = level;
-            gate.next = (gate.next + 1) % (CLOUD_FLOOR_FRAMES * 2 / CLOUD_FRAME_BYTES);
-            const floor = Math.min(...gate.peaks);
+            const replying = capture.e.mode === "conversation" && this.state.duplex?.kind === "full"
+                && (this.state.playback?.kind === "playing" || gate.reference?.until >= this.clock.now());
+            // The answer's own level is not the room floor. An echo held
+            // through the quiet interval must not drown out the next word.
+            if (!replying) {
+                gate.reference = null;
+                gate.candidate = null;
+                gate.peaks[gate.next] = level;
+                gate.next = (gate.next + 1) % (CLOUD_FLOOR_FRAMES * 2 / CLOUD_FRAME_BYTES);
+            }
+            const floor = gate.peaks.length === 0 ? 0 : Math.min(...gate.peaks);
             // After half-duplex playback the first sound could be the tail
             // of speech the closed recorder missed. Relearn the room while
             // waiting so a change in steady noise cannot keep capture closed.
@@ -748,6 +985,10 @@ class Audio {
                 gate.quiet = level < threshold ? gate.quiet + frame.length / 2 : 0;
                 if (gate.quiet < CLOUD_HANGOVER_FRAMES) continue;
                 gate.resume = null;
+            }
+            if (replying) {
+                ready = this.overlapFrame(capture, feed, frame, floor, frameOrigin) && ready;
+                continue;
             }
             if (gate.opening === null) {
                 ready = this.cloudFrame(capture, feed, frame, level, floor, frameOrigin) && ready;
@@ -769,12 +1010,45 @@ class Audio {
         return ready;
     }
 
-    cloudFrame(capture, feed, frame, level, floor, origin) {
+    overlapFrame(capture, feed, frame, floor, origin) {
+        const gate = capture.gate;
+        const { level, voice } = overlapLevel(frame, gate.reference);
+        // A forwarded answer can start during an open segment. Count new
+        // evidence for this reply even then, without resending its input.
+        const reply = this.state.playback?.kind === "playing" ? this.state.playback : null;
+        if (gate.reply !== reply?.op) {
+            gate.reply = reply?.op;
+            gate.candidate = null;
+        }
+        if (gate.active && !reply) return this.cloudFrame(capture, feed, frame, level, floor, origin);
+        const threshold = Math.max(CLOUD_SPEECH_PEAK, floor * CLOUD_SPEECH_RATIO);
+        const candidate = gate.candidate ??= [];
+        if (!gate.active && !candidate.length && level < threshold) return true;
+        const voiced = voice && level >= threshold;
+        candidate.push(gate.active ? { voice: voiced } : { pcm: Buffer.from(frame), origin, level, voice: voiced });
+        if (candidate.length > OVERLAP_FRAMES) candidate.shift();
+        const confirmed = candidate.filter(saved => saved.voice).length >= VOICED_FRAMES;
+        if (gate.active) {
+            if (confirmed) gate.candidate = null;
+            return this.cloudFrame(capture, feed, frame, level, floor, origin, confirmed);
+        }
+        if (!confirmed) return true;
+        gate.candidate = null;
+        gate.opening = null;
+        let ready = true;
+        for (const saved of candidate) {
+            if (this.capture !== capture) return false;
+            ready = this.cloudFrame(capture, feed, saved.pcm, saved.level, floor, saved.origin) && ready;
+        }
+        return ready;
+    }
+
+    cloudFrame(capture, feed, frame, level, floor, origin, confirmedOverlap = false) {
         const gate = capture.gate, e = capture.e;
         const speech = Math.max(CLOUD_SPEECH_PEAK, floor * CLOUD_SPEECH_RATIO);
         const samples = frame.length / 2;
         if (level >= speech) {
-            feed.speechFrame?.(!gate.active);
+            feed.speechFrame?.(!gate.active, confirmedOverlap);
             gate.active = true;
             gate.remaining = CLOUD_HANGOVER_FRAMES;
         } else gate.remaining = Math.max(0, gate.remaining - samples);
@@ -915,7 +1189,7 @@ class Audio {
                 stream.once("close", ready);
                 stream.once("end", ready);
                 stream.once("error", finish);
-            } else timer = this.clock.set(ready, ms);
+            } else if (ms !== null) timer = this.clock.set(ready, ms);
             if (submit !== undefined) {
                 try { submit(finish); }
                 catch (error) { finish(error); }
@@ -963,9 +1237,67 @@ class Audio {
         return pcm;
     }
 
+    // Keep the one provider stream and its packet position across route loss.
+    // A new player waits for both the old player and the recorder to close.
+    retargetPlayback(playback) {
+        playback.target = null;
+        playback.from = null;
+        const retiring = [...this.children.values()].filter(owner => owner.kind === "playback");
+        this.release = Promise.all([this.release, ...retiring.map(owner => this.stop(owner))]).then(() => {});
+        playback.wake?.();
+    }
+
+    async openPlayer(playback) {
+        while (this.playback === playback) {
+            await this.release;
+            if (this.playback !== playback) return null;
+            if (!this.allowed("playback")) {
+                playback.waiting = true;
+                await this.waitPlayback(playback, null, null, null);
+                playback.waiting = false;
+                continue;
+            }
+            const choice = await this.selected("speakers", "speaker");
+            if (this.playback !== playback) return null;
+            if (choice.from === "echo-cancel" && this.echoRoute.state !== "active") continue;
+            playback.target = choice.target;
+            playback.from = choice.from;
+            let owner;
+            try {
+                owner = await this.spawn("playback", "pw-cat", [
+                    "--playback", "--raw", "--latency", String(NODE_LATENCY_MS) + "ms", "--rate", String(PCM_RATE),
+                    "--channels", "1", "--format", "s16", "--target", choice.target,
+                    "--properties", this.streamProperties(choice, "player"), "-"
+                ]);
+            } catch (error) {
+                if (this.playback !== playback) return null;
+                if (playback.from === "echo-cancel") this.retireEcho("route-failed");
+                if (playback.target === null) continue;
+                throw error;
+            }
+            owner.child.stdout.resume();
+            if (this.playback !== playback) return null;
+            if (owner.stopping) continue;
+            if (!this.allowed("playback")) throw new Error("playback-refused");
+            playback.kind = "feeding";
+            playback.owner = owner;
+            owner.closed.then(() => {
+                if (this.playback !== playback || playback.kind !== "feeding" || owner.stopping) return;
+                if (playback.from === "echo-cancel") this.retireEcho("route-failed");
+                else this.failPlayback("playback-exit-" + (owner.exit.signal || owner.exit.code));
+            });
+            return owner;
+        }
+        return null;
+    }
+
     async writePlayback(playback, owner, frame, spoken) {
         let offset = 0;
-        while (offset < frame.length && this.playback === playback && !owner.stopping) {
+        while (offset < frame.length && this.playback === playback) {
+            if (owner.stopping) {
+                owner = await this.openPlayer(playback);
+                if (owner === null) return;
+            }
             const now = this.clock.now();
             // Rebase after starvation or a stalled event loop. No catch-up burst.
             playback.frontier = Math.max(playback.frontier === null ? now : playback.frontier, now);
@@ -983,6 +1315,14 @@ class Audio {
             // a heard reply, and the level below still reads the voice for
             // the speaking look.
             const out = spoken && this.state.voiceMute.kind === "on" ? Buffer.alloc(bytes) : pcm;
+            const gate = this.capture?.gate;
+            if (spoken && gate && this.state.duplex?.kind === "full") {
+                const samples = gate.reference?.samples ?? new Float64Array(REFERENCE_SAMPLES);
+                const chunk = waveform(out);
+                samples.copyWithin(0, chunk.length);
+                samples.set(chunk, samples.length - chunk.length);
+                gate.reference = { samples, until: playback.frontier + REFERENCE_SAMPLES * 1000 / REFERENCE_RATE };
+            }
             // Node calls the write callback when this chunk is handled. Keep
             // only one paced chunk pending; Session owns a stalled player's
             // deadline. Flush also wakes this waiter before the late callback.
@@ -994,7 +1334,8 @@ class Audio {
             offset += bytes;
             this.reportLevel(playback.e.gen, "playback", pcm);
             await written;
-            if (this.playback !== playback || owner.stopping) return;
+            if (this.playback !== playback) return;
+            if (owner.stopping) continue;
             if (owner.exit !== null || owner.child.stdin.destroyed)
                 throw new Error("playback-pipe-closed");
         }
@@ -1004,7 +1345,7 @@ class Audio {
         if (this.playback !== null) { failed("playback-busy"); return; }
         // Install the operation before the first await. An immediate flush must
         // retire startup too, even before there is a source or audio child.
-        const playback = { kind: "starting", e, failed, target: null, from: null, wake: null,
+        const playback = { kind: "starting", e, failed, target: null, from: null, wake: null, owner: null, waiting: false,
             written: 0, received: 0, frontier: null, text: "", words: [], sentenceEnd: 0 };
         this.playback = playback;
         try {
@@ -1017,11 +1358,6 @@ class Audio {
             if (this.playback !== playback) return;
             if (!this.allowed("playback")) throw new Error("playback-refused");
             if (this.playbackSource === null) throw new Error("playback-source-unavailable");
-            const choice = await this.selected("speakers", "speaker");
-            if (this.playback !== playback) return;
-            const target = choice.target;
-            playback.target = target;
-            playback.from = choice.from;
             const handed = this.playbackSource(e.source);
             if (handed === null) throw new Error("playback-source-unavailable");
             const { readable: source, spoken } = handed;
@@ -1044,20 +1380,10 @@ class Audio {
                         || source.writableHighWaterMark > queueLimit))
                     || source.readableEncoding !== null)
                 throw new Error("playback-source-buffer");
-            const owner = await this.spawn("playback", "pw-cat", [
-                "--playback", "--raw", "--latency", String(NODE_LATENCY_MS) + "ms", "--rate", String(PCM_RATE),
-                "--channels", "1", "--format", "s16", "--target", target,
-                "--properties", STREAM_PROPERTIES, "-"
-            ]);
-            owner.child.stdout.resume();
-            if (this.playback !== playback) return;
-            if (!this.allowed("playback")) { await this.teardown("playback-refused", ["playback"]); return; }
-            playback.kind = "feeding";
-            owner.closed.then(() => {
-                if (this.playback === playback && playback.kind === "feeding" && !owner.stopping)
-                    this.failPlayback("playback-exit-" + (owner.exit.signal || owner.exit.code));
-            });
-            while (this.playback === playback && !owner.stopping) {
+            while (this.playback === playback) {
+                if (playback.owner === null || playback.owner.stopping) {
+                    if (!await this.openPlayer(playback)) return;
+                }
                 if (source.readableLength > queueAllowance || (duplex && source.writableLength > queueAllowance))
                     throw new Error("playback-source-buffer");
                 const packet = source.read(source.readableObjectMode ? undefined
@@ -1069,18 +1395,21 @@ class Audio {
                     continue;
                 }
                 const pcm = this.playbackPacket(playback, packet);
-                await this.writePlayback(playback, owner, pcm, spoken);
+                await this.writePlayback(playback, playback.owner, pcm, spoken);
             }
+            const owner = playback.owner;
             if (this.playback !== playback || owner.stopping) return;
             if (playback.received < playback.sentenceEnd) throw new Error("playback-sentence-incomplete");
             playback.kind = "draining";
             owner.child.stdin.end();
             await owner.closed;
-            if (!owner.stopping) {
-                if (owner.exit.code !== 0) throw new Error("playback-exit-" + (owner.exit.signal || owner.exit.code));
-                await this.teardown("playback-complete", ["playback"]);
-                done(this.playbackResult(playback));
-            }
+            if (this.playback !== playback) return;
+            // A lost route can retire the player after the last packet.
+            // There is no source left to reopen, but Session still owns the
+            // play operation until its close acknowledgement.
+            if (!owner.stopping && owner.exit.code !== 0) throw new Error("playback-exit-" + (owner.exit.signal || owner.exit.code));
+            await this.teardown("playback-complete", ["playback"]);
+            done(this.playbackResult(playback));
         } catch (error) {
             if (this.playback !== playback) return;
             await this.teardown("playback-failed", ["playback"]);
@@ -1174,6 +1503,7 @@ class Audio {
     close(reason) {
         this.lifetime = { kind: "closed" };
         if (this.discovery.kind === "waiting") this.clock.clear(this.discovery.timer);
+        this.retireEcho();
         return this.teardown(reason, ["capture", "playback", "discovery"]);
     }
 }

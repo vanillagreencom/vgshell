@@ -275,7 +275,7 @@ function continuationChecks(logic, check, sourceChanges = {}) {
                 ["devices", { microphones: [], speakers: [] }, ["request"]],
                 ["homes", { homes: [], current: "" }, ["fleet", "request"]],
                 ["voices", { voices: [] }, ["request"]],
-                ["echo-cancel", { state: "absent", path: "/fixture/echo.conf", reason: "config-missing" }, ["request"]],
+                ["echo-cancel", { state: "unavailable", reason: "route-failed" }, ["request"]],
                 ["input-ready", { commands: ["wtype", "wlrctl"] }, ["request"]],
                 ["instructions", { instructions: { kind: "none" } }, ["request"]],
                 ["home-drift", { home: "~/Fixture", drift: { kind: "current" } }, ["request"]],
@@ -303,7 +303,7 @@ function continuationChecks(logic, check, sourceChanges = {}) {
                     setupAnswer: { kind: "checking" }, homeRepair: { result: { kind: "unavailable" } }, homePathRead: { kind: "ready", path: "/home/user/Fixture" }, voiceStep: null, dictationState: null, instructionsShown: null, driftShown: null, startTextShown: null, repliesShown: null, replyWritesReady: false,
                     localRuntime: { setupCause: "", reading: null, republish: () => true }, localTier: { pickSize: "" }, sessionStart: { result: null }, mainReach: null,
                     voiceProvider: world.shell.settings.voiceProvider, accountReader: { voiceKeys: undefined, modelAccess: { kind: "checking" } }, audioHealth: { kind: "reading" },
-                    echoCancel: null, echoRefreshPending: false,
+                    echoCancel: null,
                     fleetRuntime: { refresh: () => events.push("fleet") }, serve: () => events.push("request"),
                     sendTuiState: () => events.push("tui-state"), refreshShell: () => events.push("refresh-shell"),
                     deliverDrift: () => events.push("drift"),
@@ -312,7 +312,7 @@ function continuationChecks(logic, check, sourceChanges = {}) {
                     indicatorObservations: [], destroying: false, sendIndicator: () => {},
                     lockObservation: () => false, broken: value => broken.push(value), console: { warn: () => {} }, Qt: { callLater: fn => queue.push(fn) } },
                 sources.Service, ["receive", "deviceOffers", "homeOffers", "publishHomes", "publishInput", "publishInstructions", "publishStartText", "publishReplies",
-                    "shellStatus", "publishSetup", "publishShellSetup", "publishDaemon", "publish", "publishEchoCancel", "refreshEchoCancel", "conversationChanged",
+                    "shellStatus", "publishSetup", "publishShellSetup", "publishDaemon", "publish", "publishEchoCancel", "explainInterruption", "conversationChanged",
                     "restartChanged", "queueIndicator", "flushIndicators"]);
                 const base = { v: 1, gen: 0, revision: world.shell.manifest.__revision };
                 const first = Object.assign({}, base, { type }, fields);

@@ -175,7 +175,10 @@ SimpleEventHook {
     if available == nil then return end
     local filtered = {}
     for _, props in ipairs(available:parse()) do
-      if props["node.name"] ~= SINK then table.insert(filtered, Json.Object(props)) end
+      local private = props["vgs.jarvis.private"]
+      if props["node.name"] ~= SINK and private ~= "true" and private ~= true then
+        table.insert(filtered, Json.Object(props))
+      end
     end
     event:set_data("available-nodes", Json.Array(filtered))
   end,
