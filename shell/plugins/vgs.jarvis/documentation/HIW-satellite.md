@@ -9,7 +9,10 @@ flowchart LR
     Voice -->|forwards| Package[Jarvis package on this computer]
     Package -->|delivers or keeps trying| Main[Jarvis on Jarvis main]
     Main -->|returns the answer| Voice
-    Main -->|sends a decision, an answer after 10 min, or a file| Slack[Your Slack channel]
+    Main -->|asks about one step| Voice
+    You -->|answer by voice or on the card| Voice
+    Voice -->|sends your choice| Main
+    Main -->|sends an unanswered question, a late answer or a file| Slack[Your Slack channel]
 ```
 
 ## Choosing Jarvis main
@@ -37,11 +40,19 @@ Jarvis Voice then hands the text to the Jarvis package and says "Let me check my
 
 A satellite never writes its own memory. When you ask Jarvis Voice on a satellite to remember something, it forwards your words to Jarvis main as a request, like any forward. It then says it sent the request to Jarvis main, or that it is holding the request and will send it. It never says the note is saved. Jarvis on Jarvis main writes the note in the main home. The satellite reads the note after its copy of the home next pulls the main home's changes. Neither VGS nor the Jarvis package runs that pull, so schedule one yourself, such as an hourly `git pull` of the satellite's home.
 
+## A question from Jarvis main
+
+Spoken approval starts off. Jarvis asks in Slack by default. With spoken approval on in the Jarvis package on both computers, Jarvis Voice can ask about one step of a request you spoke. On Jarvis main the same setting applies to requests you make there. A payment question names the amount, currency and recipient. Jarvis Voice shows the whole question on the card and reads the same words. With ElevenLabs, the question goes to ElevenLabs for speech.
+
+Press Yes or No on the card. To answer by voice, wait until Jarvis finishes speaking. Hold Talk even if you usually tap it. Wait a second, say “yes” or “no” and release Talk. Jarvis records how you answered. Anyone near the microphone could answer. A Yes covers that step alone, and a No ends the question.
+
+Local voice and ElevenLabs support these questions. With OpenAI Realtime or Gemini Live, Jarvis asks in Slack. A question also goes to Slack if it cannot fit on the card or has less than a minute left. If a question is still open and unanswered at its deadline, Jarvis sends it to Slack once.
+
 ## Delivery and the answer
 
 When the package delivers the request, Jarvis Voice says it reached Jarvis main. When the package cannot deliver it yet, the request waits in this computer's outbox, and the Jarvis package keeps sending it. Jarvis Voice says the request is queued and not delivered yet, with the cause of the last attempt when the package gives one.
 
-Jarvis on Jarvis main acts on the request under its own rules. Jarvis Voice watches for the answer and delivers it in the conversation: it speaks the answer at the next pause while the conversation is open, or shows a notification that opens the answer in the Console when the conversation ended or voice is muted. Your Slack channel shows only a question that needs your decision, a final answer that arrives more than ten minutes after the request, and an answer with a file. [How do requests and decisions reach Jarvis?](https://github.com/vanillagreencom/kendex/blob/main/skills/jarvis/documentation/HIW-messages.md#a-second-machine) explains a second machine from the Jarvis package's side.
+Jarvis on Jarvis main acts on the request under its own rules. Jarvis Voice watches for the answer and delivers it in the conversation: it speaks the answer at the next pause while the conversation is open, or shows a notification that opens the answer in the Console when the conversation ended or voice is muted. Your Slack channel also shows a final answer that arrives more than ten minutes after the request and an answer with a file. [How do requests and decisions reach Jarvis?](https://github.com/vanillagreencom/kendex/blob/main/skills/jarvis/documentation/HIW-messages.md#a-second-machine) explains a second machine from the Jarvis package's side.
 
 ## Related pages
 

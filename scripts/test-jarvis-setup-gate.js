@@ -3176,8 +3176,9 @@ function verifySetupStart(serviceSource) {
 function verifyShortcutRegistration(serviceSource) {
     const handler = serviceSource.match(/^    onShellChanged: \{\n([\s\S]*?)^    \}/m);
     assert.ok(handler, "the service installs shortcut handlers");
-    const shortcuts = {}, ipc = {}, intents = [], sent = [], confirmed = [], offers = [];
+    const shortcuts = {}, ipc = {}, intents = [], sent = [], offers = [];
     const hold = { gen: 7, id: "request", digest: "digest" };
+    const card = { displayedHold: hold, hold, approvalPresented: true };
     const root = {
         showTask: null, showOwner: null,
         lifetime: { kind: "new" }, cause: "", child: { running: true }, roleReading: null,
@@ -3192,17 +3193,14 @@ function verifyShortcutRegistration(serviceSource) {
         publishMicrophoneMute: () => {}, publishGrants: () => {}, ownerAskOperation: () => null, setOwnerAskOperation: () => {},
         bubble: {}, start: () => {}, intent: name => intents.push(name),
         callControl: (name, physicalStop) => intents.push([name, physicalStop === true]),
-        displayedApproval: () => hold, send: value => sent.push(plain(value)),
-        confirmApproval: (value, source) => confirmed.push([value, source])
+        bubbles: [card], send: value => sent.push(plain(value))
     };
-    const cancel = serviceSource.match(/^    function cancelApproval\(hold\) \{\n[\s\S]*?^    \}/m);
-    const refresh = serviceSource.match(/^    function refreshTextOffer\(\) \{\n[\s\S]*?^    \}/m);
-    assert.ok(cancel, "the service owns cancellation identity");
-    assert.ok(refresh, "the service refreshes its text offer on shell assignment");
-    const checkShow = serviceSource.match(/^    function checkShow\(\) \{\n[\s\S]*?^    \}/m);
-    vm.runInNewContext("(function() { with(root) { root.cancelApproval = (" + cancel[0]
-        + "); root.refreshTextOffer = (" + refresh[0] + "); root.checkShow = (" + checkShow[0] + "); "
-        + handler[1] + " } })()", { root });
+    const methods = ["displayedApproval", "cancelApproval", "confirmApproval", "checkShow", "refreshTextOffer"].map(name => {
+        const found = serviceSource.match(new RegExp("^    function " + name + "\\([^)]*\\) \\{\\n[\\s\\S]*?^    \\}", "m"));
+        assert.ok(found, name);
+        return "root." + name + " = (" + found[0] + ");";
+    });
+    vm.runInNewContext("(function() { with(root) { " + methods.join("\n") + handler[1] + " } })()", { root });
     assert.equal(root.showTask, null, "installing shortcuts with no show leaves the drawing empty");
     assert.deepEqual(offers, [["compose", null, root.textOfferReason]], "initial registration keeps the unavailable offer's reason");
     root.lifetime = { kind: "ready" };
@@ -3218,8 +3216,31 @@ function verifyShortcutRegistration(serviceSource) {
     shortcuts.deny.press();
     shortcuts.confirm.press();
     assert.deepEqual(intents, ["talk-down", "talk-up", "talk-cancel", "voice-mute", ["stop", true], ["close", false], ["stop", false], ["close", false]]);
-    assert.deepEqual(sent, [{ type: "intent", intent: "cancel", gen: hold.gen, id: hold.id }], "Deny sends the displayed request identity");
-    assert.deepEqual(confirmed, [[hold, "key"]]);
+    const cancel = { type: "intent", intent: "cancel", gen: hold.gen, id: hold.id };
+    const confirm = { ...cancel, intent: "confirm", source: "key", digest: hold.digest };
+    assert.deepEqual(sent.splice(0), [cancel, confirm], "ordinary shortcuts use the displayed request identity");
+    // The presented frame predates playback. Its identity stays fixed
+    // while the service observes the live hold becoming answerable.
+    card.displayedHold = { ...hold, purpose: "question", played: false, grantable: false };
+    const ready = { ...card.displayedHold, played: true, shownAt: 0, since: null };
+    for (const update of [{ played: false }, { shownAt: null }, { since: 1 }]) {
+        card.hold = { ...ready, ...update };
+        shortcuts.deny.press();
+        shortcuts.confirm.press();
+    }
+    card.hold = ready;
+    card.approvalPresented = false;
+    shortcuts.deny.press();
+    shortcuts.confirm.press();
+    assert.deepEqual(sent, [], "neither shortcut can answer before playback or after loss");
+    card.approvalPresented = true;
+    shortcuts["confirm-always"].press();
+    shortcuts.deny.press();
+    shortcuts.confirm.press();
+    root.cancelApproval(card.displayedHold, "button");
+    root.cancelApproval(card.displayedHold);
+    assert.deepEqual(sent, [{ ...confirm, intent: "cancel" }, confirm,
+        { ...cancel, source: "button", digest: hold.digest }, cancel]);
     assert.equal(Object.hasOwn(shortcuts, "mute"), false, "privacy mute has no registration");
     assert.equal(typeof ipc["microphone-mute"], "function", "system microphone has an explicit action");
     assert.equal(Object.hasOwn(ipc, "mute"), false);
@@ -3237,7 +3258,9 @@ verifyShortcutRegistration(registeredSource);
 for (const [label, needle, replacement] of [
     ["Talk release", 'expired => intent(expired ? "talk-cancel" : "talk-up")', 'expired => intent(expired ? "talk-cancel" : "talk-down")'],
     ["Talk expiry", 'expired => intent(expired ? "talk-cancel" : "talk-up")', '() => intent("talk-up")'],
-    ["Deny identity", '() => cancelApproval(displayedApproval())', '() => cancelApproval(null)']
+    ["Deny identity", '() => cancelApproval(displayedApproval(), "key")', '() => cancelApproval(null)'],
+    ["Deny withdraws instead of answering", '() => cancelApproval(displayedApproval(), "key")', '() => cancelApproval(displayedApproval())'],
+    ["premature keyboard answer", '!hold.played || hold.shownAt === null', 'hold.shownAt === null']
 ]) {
     assert.equal(registeredSource.split(needle).length, 2, label + ": one control target");
     assert.throws(() => verifyShortcutRegistration(registeredSource.replace(needle, replacement)), assert.AssertionError, label);
@@ -3541,7 +3564,9 @@ try {
     console.log("test-jarvis-setup-gate: control=voice-one-window rejected=true");
     console.log("test-jarvis-setup-gate: case=dictation-start passed=true");
     for (const [label, needle, replacement] of [
-        ["dictation-start-unwaited", 'if (pending === null || !waited && shell.dictation.state.phase === "unread") return;', "if (pending === null) return;"],
+        ["dictation-start-unwaited", 'observing ? !observed : state.phase === "unread"', "observing && !observed"],
+        ["dictation-before-observation", 'state.phase === phase && state.holder', "state.holder"],
+        ["dictation-foreign-holder", 'state.holder === (phase === "idle" ? "" : shell.manifest.id)', "true"],
         ["dictation-start-locked", 'lockObservation() ? "refused: locked" : ', ""]]) {
         assert.equal(serviceSource.split(needle).length, 2, label + ": the text to replace must occur once");
         assert.throws(() => verifyDictationStart(serviceSource.replace(needle, replacement)), assert.AssertionError, label + " must turn red");
@@ -4332,10 +4357,10 @@ function verifyDictationStart(serviceSource) {
     };
     const source = pick("queueStart") + "\n" + pick("startDictation");
     const world = () => {
-        const core = { phase: "unread", starts: 0 };
+        const core = { phase: "unread", starts: 0, holder: "", daemon: "ready" };
         const replies = [];
         const root = { pendingStart: null, childSerial: 1, lifetime: { kind: "ready" }, child: { running: true }, locked: false,
-            shell: { dictation: { get state() { return { daemon: "ready", phase: core.phase, holder: "", device: "default" }; },
+            shell: { manifest: { id: "vgs.jarvis" }, dictation: { get state() { return { ...core, device: "default" }; },
                 start: mode => { core.starts++; assert.equal(mode, "text"); return core.phase === "unread" ? "refused: dictation=engine-busy state=unread" : "ok"; } } },
             startWait: { running: false, restart() { this.running = true; }, stop() { this.running = false; } },
             lockObservation: () => root.locked,
@@ -4369,6 +4394,41 @@ function verifyDictationStart(serviceSource) {
     w.root.locked = true;
     w.root.startDictation(true);
     assert.deepEqual(w.replies.slice(2), [[5, "refused: locked"]], "a lock starts no recording");
+    // A queued start still reads idle with a holder. A queued cancel
+    // clears the holder before voxtype reports idle.
+    const observe = (id, phase) => w.root.queueStart({ id, kind: "dictation.state", args: [phase] });
+    w = world();
+    observe(6, "idle");
+    assert.deepEqual(w.replies, []);
+    w.core.phase = "idle";
+    w.root.startDictation(false);
+    assert.deepEqual(w.replies, [[6, "ok"]]);
+    w.core.holder = "vgs.jarvis";
+    observe(7, "recording");
+    assert.deepEqual(w.replies, [[6, "ok"]]);
+    w.core.phase = "recording";
+    w.root.startDictation(false);
+    assert.deepEqual(w.replies, [[6, "ok"], [7, "ok"]]);
+    assert.equal(w.core.starts, 0);
+    for (const state of [{ phase: "recording", holder: "vgs.voice" }, { phase: "idle", holder: "vgs.jarvis" },
+        { phase: "idle", daemon: "failed" }]) {
+        w = world();
+        Object.assign(w.core, state);
+        observe(8, state.phase);
+        w.root.startDictation(true);
+        assert.deepEqual(w.replies, [[8, "refused: dictation=state"]]);
+    }
+    w = world();
+    observe(9, "idle");
+    observe(10, "idle");
+    w.core.phase = "idle";
+    w.root.startDictation(false);
+    assert.deepEqual(w.replies, [[9, "refused: dictation=state"], [10, "ok"]]);
+    w = world();
+    w.root.queueStart({ id: 11, kind: "dictation.start" });
+    observe(12, "idle");
+    assert.deepEqual(w.replies, [[12, "refused: dictation=state"]]);
+    assert.equal(w.core.starts, 0);
 }
 
 function verifyOneReadiness(gate) {

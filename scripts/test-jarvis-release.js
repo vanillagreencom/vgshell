@@ -214,6 +214,22 @@ world(async () => {
 
     let controls = 0;
     function control(name, needle, replacement, check) { mutant(file, name, needle, replacement, check); controls++; }
+    function exactQuestion(logic) {
+        const recipients = select(logic);
+        let current = true;
+        const issue = { recipients, ref: "ref-1", current: () => current };
+        const text = "Pay €27.40 to Example? Say yes.";
+        const digest = require("node:crypto").createHash("sha256").update(text).digest("hex");
+        const claim = logic.questionSpeech({ text, digest }, issue, () => true);
+        assert.deepEqual(logic.release(claim, recipients), { kind: "send", content: text, labels: ["agent"], forwardRef: issue.ref });
+        assert.equal(logic.questionSpeech({ text: text + "!", digest }, issue, () => true), null);
+        const frame = logic.speechBody(claim, "fixture");
+        assert.equal(logic.release(frame, select(logic)).kind, "withhold");
+        current = false;
+        assert.equal(logic.release(frame, recipients, [{ recipients, labels: ["agent"] }]).kind, "withhold");
+    }
+    exactQuestion(Policy);
+    control("changed-question", "record?.hash !== question.digest", "record === undefined", exactQuestion);
     control("answer-recipient", "if (record.recipients === selected && record.current()) {", "if (record.current()) {", logic => {
         const recipients = select(logic);
         const answer = logic.requestAnswer("The build passed.", { ...issue, recipients }, () => true);

@@ -42,8 +42,9 @@ Item {
         function intent(name) {}
         property var acknowledged: []
         property var confirmed: null
+        property var cancelled: null
         function shownApproval(item, hold) { acknowledged = acknowledged.concat([{ item: item, hold: hold }]); }
-        function cancelApproval(hold) {}
+        function cancelApproval(hold, source) { cancelled = { hold: hold, source: source }; }
         function confirmApproval(hold, how) { confirmed = hold; }
         property var always: null
         function alwaysApproval(hold, checked) { always = { hold: hold, checked: checked }; }
@@ -61,6 +62,7 @@ Item {
         property bool presented: true
         property bool visible: true
         property bool presentationAvailable: true
+        property bool delayFeedback: false
         // QtTest's root is a QQuickView, while the second window is a QML Window.
         property var sourceWindow: root.Window.window
         property int frames: 0
@@ -73,7 +75,7 @@ Item {
                 if (!presentedHost.presentationAvailable) return;
                 presentedHost.frames++;
                 presentedHost.feedbackSubmitted(presentedHost.frames);
-                presentedHost.feedbackPresented(presentedHost.frames);
+                if (!presentedHost.delayFeedback) presentedHost.feedbackPresented(presentedHost.frames);
             }
         }
     }
@@ -115,6 +117,11 @@ Item {
     // A held question, which speech can answer.
     readonly property var asked: session({ approval: { kind: "held", id: "q", gen: 1, digest: "d", purpose: "release", tool: "release",
         physical: false, verb: "Confirm", destructive: false, text: "Send the summary to Dana?" } })
+    function ownerQuestion(id, text) {
+        return session({ approval: { kind: "held", purpose: "question", id: id, gen: 1, op: 2, digest: "d",
+            text: text, shownAt: 0, played: true, since: null, timeoutMs: 120000,
+            grantable: false, destructive: false, details: "", label: "" } });
+    }
     // A held files.write of LINES numbered lines.
     function write(id, lines) {
         const body = [];
@@ -160,6 +167,9 @@ Item {
             service.sessionState = null;
             service.acknowledged = [];
             service.confirmed = null;
+            service.cancelled = null;
+            presentedHost.presented = true;
+            presentedHost.delayFeedback = false;
             service.always = null;
             service.microphoneMute = { kind: "ready", muted: false };
             presentedHost.presentationAvailable = true;
@@ -455,6 +465,100 @@ Item {
                 "a presented frame acknowledges the request once presentation returns");
             compare(confirm.lock.locked, false, "Delete is available again");
             compare(confirm.disabledReason, "", "the reason leaves with the condition");
+        }
+
+        // The main's exact text is the result. Markup is part of it, and
+        // shrinking either line must invalidate the presentation.
+        function test_owner_question_is_whole() {
+            const text = "Pay <b>North Street Water</b>?\nSend $46.20 for the December bill.";
+            const layer = presentedOn(root.width, root.height, root.ownerQuestion("main", text));
+            tryVerify(() => acknowledgedOn(layer, "main"));
+            compare(layer.approvalText.text, text);
+            verify(!findChild(layer, "alwaysAllow").visible);
+            const answers = findChild(layer, "overlayCard").answerItems;
+            compare(answers.map(item => item.text), ["No", "Yes"]);
+            for (const part of text.split("\n")) {
+                const line = linesOf(layer, part)[0];
+                compare(line.textFormat, Text.PlainText);
+                compare(line.elide, Text.ElideNone);
+                line.wrapMode = Text.NoWrap;
+                line.width = Math.floor(line.contentWidth / 2);
+                verify(line.contentWidth > line.width);
+                compare(layer.approvalText.text, "");
+            }
+        }
+
+        // A press that began on another question cannot answer this one,
+        // even if the replacement draws under the same pointer.
+        function test_owner_question_needs_a_fresh_press() {
+            const text = "Pay North Street Water $46.20?";
+            put(root.ownerQuestion("old", text));
+            tryVerify(() => acknowledgedOn(bubble, "old"));
+            const yes = answer("Yes");
+            mousePress(yes);
+            verify(yes.pressed);
+            put(root.ownerQuestion("new", text));
+            tryVerify(() => acknowledgedOn(bubble, "new"));
+            mouseRelease(yes);
+            compare(service.confirmed, null);
+            mouseClick(yes);
+            compare(service.confirmed.id, "new");
+        }
+
+        function test_owner_question_answers_wait_for_playback() {
+            const text = "Pay North Street Water $46.20?";
+            for (const change of [{ played: false }, { shownAt: null }, { since: 1 }]) {
+                const state = root.ownerQuestion("q", text);
+                Object.assign(state.approval, change);
+                put(state);
+                tryVerify(() => acknowledgedOn(bubble, "q"));
+                mouseClick(answer("No"));
+                mouseClick(answer("Yes"));
+                compare(service.confirmed, null);
+                compare(service.cancelled, null);
+            }
+            put(root.ownerQuestion("q", text));
+            mouseClick(answer("No"));
+            compare(service.cancelled.source, "button");
+            compare(service.cancelled.hold.id, "q");
+        }
+
+        function test_owner_question_lost_presentation_withdraws() {
+            put(root.ownerQuestion("q", "Pay North Street Water $46.20?"));
+            tryVerify(() => acknowledgedOn(bubble, "q"));
+            const yes = answer("Yes");
+            mousePress(yes);
+            presentedHost.presented = false;
+            compare(service.cancelled.hold.id, "q");
+            compare(service.cancelled.source, undefined);
+            presentedHost.presented = true;
+            mouseRelease(yes);
+            mouseClick(yes);
+            compare(service.confirmed, null);
+            verify(!bubble.approvalPresented);
+        }
+
+        function test_owner_question_too_tall_withdraws_before_speech() {
+            const text = "Pay North Street Water $46.20? ".repeat(16);
+            const layer = presentedOn(360, 360, root.ownerQuestion("tall", text));
+            tryVerify(() => service.cancelled !== null);
+            compare(service.cancelled.hold.id, "tall");
+            compare(service.cancelled.source, undefined);
+            verify(!acknowledgedOn(layer, "tall"));
+        }
+
+        function test_owner_question_hidden_before_feedback_stays_withdrawn() {
+            presentedHost.delayFeedback = true;
+            const layer = presentedOn(root.width, root.height, root.ownerQuestion("hidden", "Pay North Street Water $46.20?"));
+            tryVerify(() => layer.submittedFrames.some(frame => frame.hold.id === "hidden"));
+            const serial = layer.submittedFrames.find(frame => frame.hold.id === "hidden").serial;
+            layer.plateLayer.visible = false;
+            verify(service.cancelled !== null);
+            compare(service.cancelled.hold.id, "hidden");
+            compare(service.cancelled.source, undefined);
+            layer.plateLayer.visible = true;
+            presentedHost.feedbackPresented(serial);
+            verify(!acknowledgedOn(layer, "hidden"));
         }
 
         // A held request is acknowledged on the frames of the window that

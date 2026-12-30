@@ -21,6 +21,7 @@ const intent = { v: 1, type: "intent", gen: 0, revision: hello.revision, intent:
 const id = "11111111-1111-4111-8111-111111111111";
 const confirm = { ...intent, intent: "confirm", id, digest: "a".repeat(64), source: "key" };
 const cancel = { ...intent, intent: "cancel", id };
+const no = { ...cancel, digest: confirm.digest, source: "button" };
 const always = { ...intent, intent: "always", id, digest: "a".repeat(64), always: true };
 const allow = { v: 1, type: "allow", gen: 0, revision: hello.revision, grant: "shell.line:exec:/home/user/project", label: "Run commands in /home/user/project" };
 const saved = [{ grant: allow.grant, label: allow.label }];
@@ -153,6 +154,8 @@ const display = { v: 1, type: "display", gen: 0, revision: hello.revision, op: 1
 const forwardAnswer = { v: 1, type: "forward-answer", gen: 1, revision: hello.revision, key: "forward-" + "a".repeat(64), text: "first\nsecond", more: false };
 const forwardNotice = { v: 1, type: "forward-notice", gen: 1, revision: hello.revision, key: forwardAnswer.key, delivery: "delivered" };
 const changed = (message, extra) => JSON.stringify({ ...message, ...extra });
+for (const press of [cancel, no, { ...no, source: "key" }, { ...confirm, source: "button" }])
+    assert.equal(JSON.stringify(Protocol.accept(JSON.stringify(press), "shell")), JSON.stringify(press));
 for (const delivery of ["delivered", "failed", "shown"])
     assert.equal(Protocol.accept(changed(forwardNotice, { delivery }), "shell").delivery, delivery);
 assert.equal(Protocol.accept(changed(forwardAnswer, { screen_only: true }), "daemon").screen_only, true);
@@ -433,6 +436,10 @@ const cases = [
     ["always-allow-item", changed(hello, { settings: { ...hello.settings, alwaysAllow: [{ grant: "a" }] } }), "shell", "setting-alwaysAllow"],
     ["always-allow-repeat", changed(hello, { settings: { ...hello.settings, alwaysAllow: saved.concat(saved) } }), "shell", "setting-alwaysAllow"],
     ["cancel-shape", changed(cancel, { digest: confirm.digest }), "shell", "shape-cancel"],
+    ["cancel-no-digest", changed(no, { digest: undefined }), "shell", "shape-cancel"],
+    ["cancel-wrong-digest", changed(no, { digest: "bad" }), "shell", "approval-digest"],
+    ["cancel-model", changed(no, { source: "model" }), "shell", "approval-source"],
+    ["cancel-voice", changed(no, { source: "voice" }), "shell", "approval-source"],
     ["memory-confirm-shape", changed(memoryConfirm, { extra: true }), "shell", "shape-memory-intent"],
     ["memory-confirm-id", changed(memoryConfirm, { id: "bad" }), "shell", "memory-intent"],
     ["memory-confirm-hash", changed(memoryConfirm, { hash: "B".repeat(64) }), "shell", "memory-intent"],
@@ -510,6 +517,8 @@ const cases = [
     ["dictation-text-extra", changed(stopReply, { data: { text: "words", status: "ok" } }), "shell", "shape-dictation-text"],
     ["dictation-text-nul", changed(stopReply, { data: { text: "a\u0000b" } }), "shell", "dictation-text"],
     ["dictation-start-args", changed(request, { kind: "dictation.start", args: ["text"] }), "daemon", "request-args"],
+    ["dictation-state-args", changed(request, { kind: "dictation.state", args: ["starting"] }), "daemon", "request-args"],
+    ["dictation-state-data", changed(reply, { kind: "dictation.state", data: { state: "idle" } }), "shell", "reply-data"],
     ["dictation-start-data", changed(reply, { kind: "dictation.start", data: { text: "words" } }), "shell", "reply-data"],
     ["task-terminal", changed(hello, { settings: { ...hello.settings, taskTerminal: "kitty" } }), "shell", "setting-taskTerminal"],
     ["sounds-type", changed(hello, { settings: { ...hello.settings, sounds: "true" } }), "shell", "sounds"],
@@ -801,16 +810,17 @@ for (const message of [request, { ...request, kind: "run.detached", args: ["gio"
     assert.equal(JSON.stringify(Protocol.accept(JSON.stringify(message), "daemon")), JSON.stringify(message));
 for (const kind of Object.keys(Protocol.REQUESTS)) {
     const rule = Protocol.REQUESTS[kind].args;
-    const args = rule === "argv" ? ["program"] : rule === "task-spec" ? ["/private/task.json"] : rule === "input-point" ? [1, 2]
+    const args = kind === "dictation.state" ? ["idle"] : rule === "argv" ? ["program"] : rule === "task-spec" ? ["/private/task.json"] : rule === "input-point" ? [1, 2]
         : rule.map(type => type === "text" ? "value" : 1);
     assert.equal(Protocol.accept(changed(request, { kind, args }), "daemon").kind, kind);
 }
+assert.equal(Protocol.accept(changed(request, { kind: "dictation.state", args: ["recording"] }), "daemon").kind, "dictation.state");
 for (const message of [inputReply, keysReply, reply, listReply, entryReply, { ...reply, answer: "refused: dispatcher=moveWindow argument=1" },
     { ...entryReply, answer: "refused: desktop=unknown", data: null }, { ...listReply, data: { entries: [], complete: false } },
     stopReply, { ...stopReply, data: { text: "" } }, { ...stopReply, data: { text: "a".repeat(4096) } },
     { ...stopReply, answer: "refused: dictation=failed reason=stop code=1", data: null },
     { ...reply, kind: "dictation.start" }, { ...reply, kind: "dictation.start", answer: "refused: dictation=busy holder=vgs.voice" },
-    { ...reply, kind: "dictation.cancel" }])
+    { ...reply, kind: "dictation.cancel" }, { ...reply, kind: "dictation.state" }])
     assert.equal(JSON.stringify(Protocol.accept(JSON.stringify(message), "shell")), JSON.stringify(message));
 // The service's builders produce what the judge accepts, from Quickshell's
 // DesktopEntry fields as Service.qml copies them.
@@ -838,7 +848,7 @@ const acting = ["compositor.focusWorkspace", "compositor.focusWindow", "composit
     "screen.ready", "screen.blank", "screen.restore"];
 function lockedRows(logic) {
     assert.deepEqual(Object.keys(logic.REQUESTS).sort(), [...acting, "desktop.list", "input.observe", "input.keys",
-        "dictation.start", "dictation.stop", "dictation.cancel"].sort(), "the request kinds");
+        "dictation.start", "dictation.stop", "dictation.cancel", "dictation.state"].sort(), "the request kinds");
     for (const kind of Object.keys(logic.REQUESTS)) {
         assert.equal(logic.lockedRefusal(kind, true), acting.includes(kind) ? "refused: locked" : "", kind + " while locked");
         assert.equal(logic.lockedRefusal(kind, false), "", kind + " while unlocked");
@@ -970,10 +980,11 @@ try {
         ["memory-intent-hash", '!hash(message.hash)', 'false', "memory-confirm-hash"],
         ["approval-id", 'if (!approvalId(message.id)) fail("approval-id");',
             'if (false) fail("approval-id");', "confirm-id", 3],
-        ["approval-digest", 'if (typeof message.digest !== "string" || !/^[0-9a-f]{64}$/.test(message.digest)) fail("approval-digest");',
+        ["approval-digest", 'if (!hash(message.digest)) fail("approval-digest");',
             'if (false) fail("approval-digest");', "confirm-digest"],
-        ["approval-source", 'if (["key", "button"].indexOf(message.source) === -1) fail("approval-source");',
+        ["approval-source", 'if (message.source !== "button" && message.source !== "key") fail("approval-source");',
             'if (false) fail("approval-source");', "confirm-voice"],
+        ["dictation-state", 'args[0] === "idle" || args[0] === "recording"', 'true', "dictation-state-args"],
         ["shown-direction", 'if (direction !== "shell") fail("direction-shown");',
             'if (false) fail("direction-shown");', "shown-direction"],
         ["indicator-direction", 'if (direction !== "shell") fail("direction-indicator");',

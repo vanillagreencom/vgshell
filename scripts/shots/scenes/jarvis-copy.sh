@@ -83,6 +83,8 @@ three = two + " Lunch with Sam is still at noon at the Italian place, and he wan
 settings = "[Settings > Jarvis](page:vgs.jarvis/Settings)"
 pages = [
     ("first", [
+        {"label": "Main Jarvis", "kind": "question", "tool": "question", "verb": "Yes",
+         "text": "Pay North Street Water $46.20 for the December bill?"},
         state("motion off: state name", "Working"),
         release("one line: question", ["clipboard"], ["openai"]),
         release("Jarvis answer: question", ["agent"], ["claude", "openai"], True),
@@ -187,7 +189,7 @@ JSROUTER
 
   # The sheet: a layer of the Jarvis namespace over the output, which lays
   # one page's OverlayCard copies out in rows, each under its case's name,
-  # with the look, keys and content values the overlay hands its box
+  # with the look and content values the overlay hands its box
   # (Bubble.qml's OverlayCard): contentOf builds WidgetView.overlayCard's
   # value and holdOf Session's held approval for a case.
   cat >"$sheet_file" <<'QMLSHEET'
@@ -212,7 +214,6 @@ PanelWindow {
     readonly property real overlayWidth: Math.min(look.layout.width, Math.max(0, width - 2 * look.layout.margin))
     readonly property real promptWidth: Math.min(look.layout.prompt, Math.max(0, overlayWidth - 2 * look.plate.card.paddingX))
     readonly property real lineWidth: Math.max(promptWidth, width - 2 * look.layout.margin - 2 * look.plate.card.paddingX)
-    readonly property var keys: View.spelledKeys(service === null ? null : service.effectiveKeys, ShortcutLabels.shortcutText)
     // The look with a case's own mark place, where the case names one; a
     // tree whose look has no place draws its own mark.
     function lookFor(c) {
@@ -222,6 +223,8 @@ PanelWindow {
     // Whether the page's boxes reach past the layer, so a size that cannot
     // hold a page fails rather than pictures a part of it.
     readonly property bool overflows: grid.childrenRect.height > grid.height || grid.childrenRect.width > grid.width
+    // itemAt alone does not notify the binding when the delegate appears.
+    readonly property var questionBox: settled && boxes.count > 0 ? boxes.itemAt(0).questionBox : null
     // Whether every box is built and every answer's words have come.
     readonly property bool settled: {
         if (boxes.count !== cases.length) return false;
@@ -261,10 +264,11 @@ PanelWindow {
         // Session's held record: a release answers Confirm, an action its
         // tool's verb; a file's Always allow names the file.
         const release = c.tool === "release";
-        return { kind: "held", purpose: release ? "release" : "action", gen: 1, op: 1, digest: "", id: "copy-" + c.label, tool: c.tool,
+        return { kind: "held", purpose: c.tool === "question" ? "question" : release ? "release" : "action",
+            gen: 1, op: 1, digest: "", id: "copy-" + c.label, tool: c.tool,
             text: c.text, verb: release ? "Confirm" : c.verb, details: c.details || "", destructive: c.destructive === true,
             grantable: c.tool === "files.delete", label: c.tool === "files.delete" ? c.text.split("\n")[0].replace(/\?$/, "") : "",
-            always: false, pressNeeded: false };
+            always: false, pressNeeded: false, shownAt: 0, played: true };
     }
     Label {
         id: heading
@@ -286,6 +290,7 @@ PanelWindow {
             delegate: Column {
                 id: cell
                 required property var modelData
+                readonly property var questionBox: [grid.x + x + box.x, grid.y + y + box.y, box.width, box.height]
                 readonly property bool done: modelData.kind !== "answer" || box.wordsSettled
                 spacing: Theme.space.sm
                 Label {
@@ -301,8 +306,6 @@ PanelWindow {
                     maxWidth: sheet.promptWidth
                     lineMaxWidth: sheet.lineWidth
                     room: sheet.height / 2
-                    cancelKey: sheet.keys.deny || sheet.keys.stop || ""
-                    confirmKey: sheet.keys.confirm || ""
                     // The box fades its lines in, and reveals an answer, as it
                     // opens and as the words come, as in the overlay.
                     Component.onCompleted: {
@@ -340,6 +343,15 @@ print(json.dumps(page, ensure_ascii=False))' "$cases" "$page" "$still")" ||
       expect_poll "the $page boxes are built with their words" true ipc smoke popupRead "$sheet" settled
       jcopy_settle
       expect "the $page page fits the output" false ipc smoke popupRead "$sheet" overflows
+      if [[ $page == first ]]; then
+        reply="$(ipc smoke popupRead "$sheet" questionBox)" || { fail "the question box is unreadable"; return 1; }
+        # The sheet starts below the bar's reserved area. The crop uses output coordinates.
+        reply="$(python3 -c 'import json,sys
+x,y,w,h=json.loads(sys.argv[1])
+print(json.dumps([x,y+int(sys.argv[2]),w,h]))' "$reply" "$bar_reserved")" ||
+          { fail "the question box has no output coordinates"; return 1; }
+        record_item "jarvis-copy-$mode-$page$1" "$reply"
+      fi
       take "jarvis-copy-$mode-$page$1"
     done
     expect "the copy sheet closes" ok ipc smoke popupDrop "$sheet"

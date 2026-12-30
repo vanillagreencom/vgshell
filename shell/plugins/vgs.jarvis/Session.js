@@ -31,7 +31,7 @@ var EVENTS = [
     "snapshot", "indicator", "hide", "show", "hidden", "talk-down", "talk-up", "talk-cancel", "talk-timeout", "close", "voice-mute", "voice-mute-toggle",
     "stop", "cancel", "interrupt", "capture-opened", "capture-rebind", "capture-closed", "capture-failed", "playback-failed", "partial",
     "final", "say", "collect-heard", "collect-failed", "brain-done", "brain-failed", "cancelled", "play", "played",
-    "flushed", "tool", "tool-done", "approval", "shown", "always", "confirm", "approval-cancel", "approval-input-failed", "deadline", "lease-ended",
+    "flushed", "tool", "tool-done", "approval", "question-ready", "shown", "always", "confirm", "approval-cancel", "approval-input-failed", "deadline", "lease-ended",
     "speak", "speech-due", "transcript", "speech-idle", "speech-failed", "feedback", "delegation", "relay", "voice-check", "voice-checked", "voice-check-failed", "input-silent", "input-sound", "input-unbroken",
     "preview", "speech-input-ended", "speech-input-discarded", "new-conversation", "conversation-reset", "forward-wait"
 ];
@@ -168,6 +168,11 @@ function flushPlayback(s, effects) {
 
 function dropApproval(s, effects, reason, at) {
     if (s.approval.kind !== "held") return;
+    if (s.approval.purpose === "question") {
+        s.input = { kind: "released" };
+        closeCapture(s, effects);
+        if (s.playback.source === s.approval.op) flushPlayback(s, effects);
+    }
     effect(s, effects, "approval-ended", { gen: s.approval.gen, target: s.approval.op,
         id: s.approval.id, purpose: s.approval.purpose, reason: reason });
     s.approval = { kind: "none" };
@@ -474,13 +479,25 @@ function canSpeak(s) {
 // Only the held release can start its own fixed line. The approval's
 // operation separates it from the brain turn's acknowledgement and reply.
 function announceRelease(s, at) {
-    if (s.approval.purpose !== "release" || s.approval.tool !== "release" || s.engine.kind === "duplex"
+    if (s.approval.purpose !== "question" && (s.approval.purpose !== "release" || s.approval.tool !== "release")
+            || s.engine.kind === "duplex"
             || s.playback.kind !== "idle" || s.voiceMute.kind === "on" || !canEngage(s)) return;
     s.playback = { kind: "feedback", gen: s.gen, op: operation(s), source: s.approval.op, cue: "line",
         admission: { kind: "waiting" }, deadline: at + PLAYBACK_TIMEOUT_MS, reply: { kind: "none" } };
 }
 
 function reconcile(s, effects, at) {
+    var question = s.approval.purpose === "question";
+    if (question) {
+        var hold = s.approval;
+        if (s.voiceMute.kind === "on" || s.input.kind === "held" && !canCapture(s))
+            dropApproval(s, effects, "interrupted", at);
+        else if (!hold.played && hold.shownAt !== null && s.playback.kind === "idle") {
+            if (hold.deadline - at < APPROVAL_TIMEOUT_MS) dropApproval(s, effects, "timeout", at);
+            else if (hold.recordingClosed && at - hold.shownAt >= APPROVAL_DRAW_MS)
+                announceRelease(s, at);
+        }
+    }
     // Without capture demand there is no indicator ownership to transfer.
     if (s.visibility.kind === "showing" && !captureWanted(s)) s.visibility = { kind: "shown" };
     if (previewConversation(s) && s.engine.kind !== "duplex" && s.turn.kind === "none" && s.playback.kind === "idle")
@@ -512,7 +529,7 @@ function reconcile(s, effects, at) {
         if (mode === "check") s.check = { kind: "waiting", gen: e.gen, op: e.op, deadline: at + COLLECTION_TIMEOUT_MS };
     }
     // The duplex voice model owns turn-taking; no utterance is collected.
-    if (s.engine.kind !== "duplex" && canCapture(s) && s.input.kind !== "check"
+    if (!question && s.engine.kind !== "duplex" && canCapture(s) && s.input.kind !== "check"
             && (s.capture.kind === "opening" || s.capture.kind === "open") && s.turn.kind === "none") {
         var collect = effect(s, effects, "collect", {});
         s.turn = { kind: "collecting", gen: collect.gen, op: collect.op, partial: "", heard: false, deadline: null };
@@ -632,6 +649,13 @@ function talkDown(s, effects, at) {
     if (s.toggleAt !== null && at - s.toggleAt < TOGGLE_DEBOUNCE_MS)
         return { outcome: "refused", reason: "debounce" };
     recover(s, effects, at);
+    // REVISIT(D163): Only a new press after the question and quiet interval
+    // can own its one recording. A second press cannot replace a pending final.
+    if (s.approval.purpose === "question") {
+        if (!s.approval.played || at - s.approval.playedAt < VOICE_QUIET_MS || s.approval.since !== null)
+            return { outcome: "refused", reason: "held" };
+        s.approval.since = at;
+    }
     if (s.approval.kind === "held") {
         // A spoken answer can cut a line that holds no reply. A reply, or
         // a line it waits behind, plays out before captureWanted admits it.
@@ -678,8 +702,8 @@ function expire(s, effects, at, restartFor) {
         s.turn = { kind: "none" };
     }
     if (s.approval.kind === "held" && at >= s.approval.deadline) {
+        if (s.approval.purpose !== "question") s.input = releasedInput(s);
         dropApproval(s, effects, "timeout", at);
-        s.input = releasedInput(s);
         closeCapture(s, effects);
     }
     if (s.action.kind === "running" && s.action.limit.kind === "pending" && at >= s.action.limit.deadline) {
@@ -700,6 +724,7 @@ function reduce(state, e, restartFor) {
     var s = JSON.parse(JSON.stringify(state));
     var effects = [];
     var talk;
+    var question = s.approval.purpose === "question";
     var expiredApproval = s.approval.kind === "held" && e.at >= s.approval.deadline
         ? s.approval : null;
     // A late callback cannot outrun a delayed event-loop timer.
@@ -724,6 +749,7 @@ function reduce(state, e, restartFor) {
         s.checkSource = source;
         if (devicesChanged && s.fault.kind === "error" && deviceLost(s.fault.reason))
             s.fault = { kind: "none" };
+        if (devicesChanged && s.approval.purpose === "question") dropApproval(s, effects, "devices", e.at);
         if (settingsChanged || devicesChanged && ["waiting", "recording", "finishing"].indexOf(s.check.kind) !== -1) {
             var before = s.gen;
             end(s, effects, e.at, "settings", true);
@@ -843,7 +869,7 @@ function reduce(state, e, restartFor) {
         break;
     case "new-conversation": {
         var open = s.conversation.kind !== "ended" && !previewConversation(s);
-        var heldInput = s.input.kind === "held";
+        var heldInput = s.input.kind === "held" && !question;
         var priorGen = s.gen;
         end(s, effects, e.at, "new-conversation", true);
         if (s.gen === priorGen) s.gen++;
@@ -897,7 +923,7 @@ function reduce(state, e, restartFor) {
         closeCapture(s, effects);
         s.cue = { kind: "none" };
         if (s.conversation.kind !== "ended") s.conversation = { kind: "active", purpose: s.conversation.purpose };
-        s.input = releasedInput(s);
+        if (!question) s.input = releasedInput(s);
         s.fault = { kind: "none" };
         activity(s, e.at);
         break;
@@ -1048,6 +1074,10 @@ function reduce(state, e, restartFor) {
     case "approval-input-failed":
         if (e.gen !== s.gen || !live(s, e, "approval", ["held"])
                 || e.id !== s.approval.id || e.digest !== s.approval.digest) { stale(s); break; }
+        if (s.approval.purpose === "question") {
+            dropApproval(s, effects, "input", e.at);
+            break;
+        }
         e = Object.assign({}, e, { type: "capture-failed", restart: restartFor(e.reason) });
         failConversation(s, effects, e, { kind: "error", reason: e.reason });
         break;
@@ -1090,6 +1120,10 @@ function reduce(state, e, restartFor) {
         break;
     case "played":
         if (!live(s, e, "playback", ["playing", "feedback"])) { stale(s); break; }
+        if (s.approval.purpose === "question" && s.playback.source === s.approval.op) {
+            s.approval.played = true;
+            s.approval.playedAt = e.at;
+        }
         var behindLine = s.approval.kind === "held" && s.playback.source !== s.approval.op;
         var lineReply = s.playback.kind === "feedback" ? s.playback.reply : { kind: "none" };
         s.playback = lineReply.kind === "waiting" && lineReply.gen === s.gen && s.conversation.kind === "active" && canEngage(s)
@@ -1149,26 +1183,47 @@ function reduce(state, e, restartFor) {
         activity(s, e.at);
         break;
     case "approval":
-        if (!live(s, e, "turn", ["thinking"])) { stale(s); break; }
+        var offer = e.purpose === "question";
+        if (offer) {
+            if (e.gen !== s.gen || relayRefusal(s, true) !== null || s.engine.kind === "duplex"
+                    || s.voiceMute.kind === "on" || e.timeoutMs < APPROVAL_TIMEOUT_MS || s.cue.kind !== "none") break;
+            s.input = { kind: "released" };
+            closeCapture(s, effects);
+            cancelTurn(s, effects, e.at);
+        } else if (!live(s, e, "turn", ["thinking"])) { stale(s); break; }
         if (!canPropose(s)) break;
         toolDuration(e);
         finishSpokenTurn(s);
         var purpose = e.purpose === "release" ? "release" : "action";
+        if (offer) purpose = "question";
         // A line that plays finishes: the card waits beside it, and the
         // answer's capture opens once playback is idle (captureWanted).
         var hold = effect(s, effects, "approval-show", { id: e.id, digest: e.digest, purpose: purpose });
         // A request a saved key can cover offers Always allow, unchecked,
         // with the line that names what the key covers.
-        var grantable = e.grantable === true && typeof e.label === "string" && e.label !== "";
+        var grantable = !offer && e.grantable === true && typeof e.label === "string" && e.label !== "";
         s.approval = { kind: "held", purpose: purpose, gen: hold.gen, op: hold.op, id: e.id, digest: e.digest,
-            deadline: e.at + APPROVAL_TIMEOUT_MS, shownAt: null, physical: e.physical,
+            deadline: e.at + (offer ? e.timeoutMs : APPROVAL_TIMEOUT_MS), shownAt: null, physical: e.physical,
             text: e.text, tool: e.tool, timeoutMs: e.timeoutMs, cancellable: e.cancellable,
-            brain: e.op, grantable: grantable, always: false, pressNeeded: false, label: grantable ? e.label : "",
+            brain: offer ? hold.op : e.op, grantable: grantable, always: false, pressNeeded: false, label: grantable ? e.label : "",
             verb: purpose === "action" ? e.verb ?? "Confirm" : "Confirm", details: e.details ?? "", destructive: purpose === "action" && e.destructive === true };
         // The held request has its own full interval. The scheduler selects
         // that interval, then thinking gets a fresh interval after a decision.
+        if (offer) {
+            s.approval.recordingClosed = false;
+            s.approval.played = false;
+            s.approval.playedAt = s.approval.since = null;
+            break;
+        }
         s.turn.deadline = s.approval.deadline + RESPONSE_TIMEOUT_MS;
         announceRelease(s, e.at);
+        break;
+    case "question-ready":
+        // Audio's close receipt alone cannot prove the core's independent
+        // recorder is idle. The engine reads that state after capture closes.
+        if (s.approval.purpose !== "question" || !live(s, e, "approval", ["held"]) || s.capture.kind !== "closed"
+                || e.id !== s.approval.id || e.digest !== s.approval.digest) { stale(s); break; }
+        s.approval.recordingClosed = true;
         break;
     case "shown":
         if (!live(s, e, "approval", ["held"])) { stale(s); break; }
@@ -1185,6 +1240,19 @@ function reduce(state, e, restartFor) {
                 || s.approval.shownAt === null || e.at - s.approval.shownAt < APPROVAL_DRAW_MS) { stale(s); break; }
         s.approval.always = e.always;
         break;
+    case "approval-cancel":
+        // A No on the question needs the same proof as a Yes. Plain cancel
+        // also carries withdrawal when the shell loses the presented card.
+        if (s.approval.purpose !== "question" || e.source === undefined) {
+            if (s.approval.kind !== "held" || e.id !== s.approval.id || e.gen !== s.approval.gen
+                    || e.source === "voice" && (e.op !== s.approval.op || e.digest !== s.approval.digest)) { stale(s); break; }
+            if (s.approval.purpose !== "question") s.input = releasedInput(s);
+            dropApproval(s, effects, "cancel", e.at);
+            activity(s, e.at);
+            closeCapture(s, effects);
+            break;
+        }
+        // fall through
     case "confirm": {
         var approval = s.approval;
         var reason = approval.kind !== "held" ? (expiredApproval !== null ? "expired" : "no-hold")
@@ -1192,6 +1260,9 @@ function reduce(state, e, restartFor) {
             : e.source === "voice" && e.op !== approval.op ? "identity"
             : ["key", "button", "voice"].indexOf(e.source) === -1 ? "source"
             : approval.shownAt === null || e.at - approval.shownAt < APPROVAL_DRAW_MS ? "early"
+            : approval.purpose === "question" && (!approval.played || s.input.kind !== "released" || s.capture.kind !== "closed"
+                || (approval.since !== null) !== (e.source === "voice")
+                || e.source === "voice" && e.beganAt < approval.since) ? "voice-timing"
             : e.source === "voice" && approval.physical ? "voice-physical"
             : e.source === "voice" && (!Number.isFinite(e.beganAt) || !Number.isFinite(e.idleAt)
                 || e.beganAt < approval.shownAt || e.beganAt > e.at
@@ -1215,6 +1286,11 @@ function reduce(state, e, restartFor) {
         s.input = releasedInput(s);
         activity(s, e.at);
         closeCapture(s, effects);
+        if (approval.purpose === "question") {
+            effect(s, effects, "release-confirmed", { id: approval.id, purpose: approval.purpose,
+                target: approval.op, confirmed: e.source, answer: e.type === "confirm" ? "yes" : "no" });
+            break;
+        }
         if (approval.purpose === "release") {
             effect(s, effects, "release-confirmed", { id: approval.id, target: approval.brain, confirmed: e.source,
                 always: approval.always });
@@ -1228,14 +1304,6 @@ function reduce(state, e, restartFor) {
         holdThinking(s);
         break;
     }
-    case "approval-cancel":
-        if (s.approval.kind !== "held" || e.id !== s.approval.id || e.gen !== s.approval.gen
-                || e.source === "voice" && (e.op !== s.approval.op || e.digest !== s.approval.digest)) { stale(s); break; }
-        dropApproval(s, effects, "cancel", e.at);
-        s.input = releasedInput(s);
-        activity(s, e.at);
-        closeCapture(s, effects);
-        break;
     case "speak":
         if (!live(s, e, "speech", ["open"])) { stale(s); break; }
         finishSpokenTurn(s);
@@ -1389,6 +1457,8 @@ function validate(s) {
         // Only a native delegation has a recorder to finish while thinking.
         if (region === "turn" && r.kind === "thinking" && typeof r.origin === "string" && r.origin !== "preview")
             fields.push("capture");
+        if (region === "approval" && r.kind === "held" && r.purpose === "question")
+            fields.push("recordingClosed", "played", "playedAt", "since");
         if (!exact(r, ["kind"].concat(fields))) return false;
         for (var f of fields) {
             if (["gen", "op", "brain", "source", "epoch"].indexOf(f) !== -1) {
@@ -1398,7 +1468,10 @@ function validate(s) {
                         || r.capture !== s.capture.op || r.gen !== s.capture.gen)) return false;
             } else if (f === "device") {
                 if (r[f] !== null && typeof r[f] !== "string") return false;
-            } else if (f === "since") {
+            } else if (f === "played") {
+                if (typeof r.played !== "boolean" || r.played !== (r.playedAt !== null)) return false;
+            } else if (f === "playedAt" || f === "since") {
+                if (r.purpose === "question" && r[f] === null) continue;
                 if (!Number.isFinite(r[f]) || r[f] < 0) return false;
             } else if (f === "deadline" || f === "shownAt") {
                 if (f === "deadline" && r[f] === null && (region === "playback" || r.kind === "collecting")) continue;
@@ -1407,7 +1480,7 @@ function validate(s) {
                 if (!Number.isFinite(r[f]) || r[f] <= 0) return false;
             } else if (f === "origin") {
                 if (r.origin !== "preview" && !turnOrigin(r.origin)) return false;
-            } else if (["interruptible", "physical", "cancellable", "heard", "grantable", "always", "destructive", "pressNeeded"].indexOf(f) !== -1) {
+            } else if (["interruptible", "physical", "cancellable", "heard", "grantable", "always", "destructive", "pressNeeded", "recordingClosed"].indexOf(f) !== -1) {
                 if (typeof r[f] !== "boolean") return false;
             } else if (f === "cancellation") {
                 if (!exact(r[f], ["kind"]) || ["available", "unavailable", "requested"].indexOf(r[f].kind) === -1) return false;
@@ -1431,7 +1504,9 @@ function validate(s) {
                 if (r[f].kind === "pending" && (!Number.isFinite(r[f].deadline) || r[f].deadline < 0)) return false;
             } else if (typeof r[f] !== "string") return false;
         }
-        if (region === "approval" && r.kind === "held" && ["action", "release"].indexOf(r.purpose) === -1) return false;
+        if (region === "approval" && r.kind === "held" && ["action", "release", "question"].indexOf(r.purpose) === -1) return false;
+        if (region === "approval" && r.purpose === "question" && (r.grantable || r.always || r.destructive || r.cancellable
+                || r.tool !== "question" || r.brain !== r.op || r.played && (!r.recordingClosed || r.shownAt === null))) return false;
         if (region === "approval" && r.kind === "held" && (r.label.length > 60 || (r.label !== "") !== r.grantable
                 || !/^[^\x00-\x1f\x7f]{1,60}$/.test(r.verb) || r.purpose === "release" && r.destructive)) return false;
         if (region === "conversation" && r.kind !== "ended" && ["conversation", "preview"].indexOf(r.purpose) === -1) return false;

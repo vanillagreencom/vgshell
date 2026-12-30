@@ -110,8 +110,13 @@ class SessionRunner {
         const action = this.state.action;
         const toolDeadline = action.kind === "running" && action.limit.kind === "pending"
             ? { gen: action.gen, op: action.op, deadline: action.limit.deadline } : {};
+        const hold = this.state.approval;
+        // A static card can receive no further frames during the review interval.
+        const review = hold.purpose === "question" && hold.shownAt !== null && !hold.played
+            && hold.recordingClosed && this.state.playback.kind === "idle"
+            ? { gen: hold.gen, op: hold.op, deadline: hold.shownAt + this.session.APPROVAL_DRAW_MS } : null;
         const owners = [this.state.turn, this.state.playback, this.state.approval, this.state.check, this.state.quiet, toolDeadline,
-            this.talkDeadline].filter(owner => owner !== null && Number.isFinite(owner.deadline));
+            review, this.talkDeadline].filter(owner => owner !== null && Number.isFinite(owner.deadline));
         if (owners.length === 0) return;
         const owner = owners.reduce((a, b) => a.deadline <= b.deadline ? a : b);
         this.timer = this.clock.set(() => {

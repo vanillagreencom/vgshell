@@ -2594,7 +2594,9 @@ world(async () => {
         const playback = path.join(process.env.HOME, "playback-bytes");
         const at = time => {
             assert.ok(time >= Number(fs.readFileSync(offset, "utf8")), "the trace clock only advances");
-            fs.writeFileSync(offset, String(time));
+            // Writing in place empties the file first, and the daemon can read that instant as time 0.
+            fs.writeFileSync(offset + ".next", String(time));
+            fs.renameSync(offset + ".next", offset);
         };
         const ends = () => conn.events.filter(event => P === REALTIME ? event.type === "input_audio_buffer.commit"
             : event.realtimeInput?.audioStreamEnd === true).length;
@@ -2657,7 +2659,9 @@ world(async () => {
         if (native === null) server.replies.push(BrainFixture.text({ wait: secondReady },
             ...(scenario.playbacks ? ["Current answer. A", { wait: firstReady }, "nother sentence."] : ["Current answer."])));
         try {
-            await wait(() => last()?.capture.kind === "open", "the recorder opens");
+            // The recorder's own first 20 ms must not pass for an offered frame.
+            await wait(() => last()?.capture.kind === "open" && read(captureLog).length >= PCM_RATE / 50,
+                "the recorder opens and Audio processes its first frame");
             if (scenario.relay) {
                 // A task answer can start in silence or in the middle of
                 // input that has not yet reached its native end.
@@ -2756,7 +2760,9 @@ world(async () => {
                     // The completed prefix is behind Audio's conservative 80 ms write allowance.
                     at(1860);
                     P.chunk(conn, PCM_RATE * 2 / 50 * 4, 0, "old_late");
-                    await conn.sync();
+                    // Audio writes up to 60 ms ahead of the clock it reads when the padding arrives.
+                    // Moved to 1960 before that read, the clock never lets the last 20 ms out.
+                    await wait(() => read(playback).length >= PCM_RATE * 2 / 1000 * 80, "Audio writes the prefix and 60 ms of padding");
                     at(1960);
                     await wait(() => read(playback).length >= PCM_RATE * 2 / 10, "Audio writes the prefix and padding");
                 }

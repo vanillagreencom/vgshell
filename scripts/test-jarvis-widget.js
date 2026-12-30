@@ -1597,9 +1597,9 @@ const frameNeedle = "const drawn = synchronizedHold;";
 assert.equal(bubble.split(frameNeedle).length, 2, "one frame identity control match");
 assert.throws(() => approvalFrames(bubble.replace(frameNeedle, "const drawn = root.hold;")), assert.AssertionError,
     "delivery from the current hold must fail the earlier-frame assertion");
-const placedNeedle = "visible && placed && ";
+const placedNeedle = "visible && placed && approvalWhole";
 assert.equal(bubble.split(placedNeedle).length, 2, "one placement control match");
-assert.throws(() => approvalFrames(bubble.replace(placedNeedle, "visible && ")), assert.AssertionError,
+assert.throws(() => approvalFrames(bubble.replace(placedNeedle, "visible && approvalWhole")), assert.AssertionError,
     "a frame drawn before the placement must fail the placement assertion");
 const wholeNeedle = "\n        && approvalText.height >= approvalText.implicitHeight";
 assert.equal(bubble.split(wholeNeedle).length, 2, "one whole-column control match");
