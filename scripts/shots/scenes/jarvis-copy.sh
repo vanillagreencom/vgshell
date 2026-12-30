@@ -223,7 +223,8 @@ PanelWindow {
     // Whether the page's boxes reach past the layer, so a size that cannot
     // hold a page fails rather than pictures a part of it.
     readonly property bool overflows: grid.childrenRect.height > grid.height || grid.childrenRect.width > grid.width
-    readonly property var questionBox: boxes.itemAt(0)?.questionBox ?? null
+    // itemAt alone does not notify the binding when the delegate appears.
+    readonly property var questionBox: settled && boxes.count > 0 ? boxes.itemAt(0).questionBox : null
     // Whether every box is built and every answer's words have come.
     readonly property bool settled: {
         if (boxes.count !== cases.length) return false;
