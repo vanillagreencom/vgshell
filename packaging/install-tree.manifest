@@ -779,6 +779,8 @@ f share/vgshell/shell/plugins/vgs.screen-mirroring/Panel.qml
 f share/vgshell/shell/plugins/vgs.screen-mirroring/PinEntry.qml
 f share/vgshell/shell/plugins/vgs.screen-mirroring/Service.qml
 f share/vgshell/shell/plugins/vgs.screen-mirroring/Widget.qml
+f share/vgshell/shell/plugins/vgs.screen-mirroring/bin/airplay-target
+f share/vgshell/shell/plugins/vgs.screen-mirroring/bin/airplay-target.rc
 f share/vgshell/shell/plugins/vgs.screen-mirroring/bin/connect.py
 f share/vgshell/shell/plugins/vgs.screen-mirroring/manifest.json
 f share/vgshell/shell/plugins/vgs.screensaver/ATTRIBUTION

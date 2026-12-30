@@ -22,6 +22,7 @@ command = Path(sys.argv[0]).name
 args = sys.argv[1:]
 cast_id = "chromecast:abc"
 airplay_id = "AA:BB:CC:DD:EE:FF"
+local_id = "02:10:20:30:40:50"
 protocol8 = (root / "protocol8").exists()
 cast_version = "0.4.0" if protocol8 else "0.5.0"
 
@@ -44,10 +45,26 @@ def listen():
                 connection.close()
 
 
+def local_receiver():
+    path = root / "receiver-lock"
+    if not path.exists():
+        return False
+    with path.open("r") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
+
+
 def browse():
     service = args[-1]
-    if args != ["-rpt", service]:
+    if args != ["-rpt", "--ignore-local", service]:
         raise SystemExit(2)
+    # Only the local UxPlay advertisement remains in this world. Remote-only
+    # browsing must return an empty set for both discovery and preflight.
+    if (root / "receiver-only").exists() and local_receiver():
+        return
     port = (root / "port").read_text()
     if (root / "closed").exists():
         port = (root / "closed-port").read_text()
@@ -76,7 +93,13 @@ def cast():
     ]
 
     def state(session=None):
-        print(json.dumps(dict(event="state", devices=tvs, session=session)), flush=True)
+        devices = list(tvs)
+        if local_receiver():
+            if (root / "receiver-only").exists():
+                devices = []
+            devices.append(dict(id="airplay:" + local_id, name="Living Room TV",
+                                protocol="airplay", protocols=["airplay"]))
+        print(json.dumps(dict(event="state", devices=devices, session=session)), flush=True)
 
     print('{"event":"state","devices":[],"session":null}', flush=True)
     commands = Queue()

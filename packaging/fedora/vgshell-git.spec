@@ -107,6 +107,7 @@ Recommends:     inotify-tools
 Recommends:     rsync
 Recommends:     unison
 Recommends:     avahi-tools
+Recommends:     uxplay
 # end runtime dependencies
 
 %description

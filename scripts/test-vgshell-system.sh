@@ -461,6 +461,8 @@ PYACCOUNT
 }
 boot_a=11111111-2222-3333-4444-555555555555
 boot_b=99999999-8888-7777-6666-555555555555
+grant_a=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
+grant_b=ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee
 # A tree with one Apple display whose hidraw node is closed to the user,
 # one other HID device, one display-class i2c adapter beside one that is
 # not, no i2c-dev module, bluetooth and sshd.service installed and stopped,
@@ -482,6 +484,7 @@ fresh() {
   ln -s ../../../devices/pci0000:00/0000:00:01.0/drm/card1/card1-DP-1/i2c-5 "$root/sys/bus/i2c/devices/i2c-5"
   ln -s ../../../devices/platform/i2c-0 "$root/sys/bus/i2c/devices/i2c-0"
   printf '%s\n' "$boot_a" >"$root/proc/sys/kernel/random/boot_id"
+  printf '%s\n' "$grant_a" >"$root/proc/sys/kernel/random/uuid"
   touch "$tmp/units/tailscaled.service.missing" "$tmp/units/ssh.service.missing"
   : >"$tmp/operator"
   rm -f -- "${tmp:?}"/{profiles,login-mode,browser-opened,browser-fail,browser-uid,browser-address,login-ended,unsupported-login-json}
@@ -613,7 +616,7 @@ last_out_is() { test "$(tail -n 1 "$tmp/out")" == "$1"; }
 sudo_calls() { cat -- "$tmp/sudo.log" 2>/dev/null; }
 no_sudo() { test ! -e "$tmp/sudo.log"; }
 state_json() { # STATE-REASON per step, table order
-  printf '{"steps":{"apple-displays":{"state":"%s","reason":"%s"},"disk-sleep":{"state":"absent","reason":"no-disk"},"i2c-dev":{"state":"%s","reason":"%s"},"service-bluetooth":{"state":"%s","reason":"%s"},"service-avahi":{"state":"%s","reason":"%s"},"service-tailscaled":{"state":"%s","reason":"%s"},"service-cups":{"state":"%s","reason":"%s"},"service-sshd":{"state":"%s","reason":"%s"},"tailscale-operator":{"state":"%s","reason":"%s"},"tailscale-account-add":{"state":"needed","reason":"account-add"},"greeter":{"state":"%s","reason":"%s"},"bandwhich-capture":{"state":"absent","reason":"bandwhich-missing"},"reboot-notice":{"state":"absent","reason":"hook-missing"},"voxtype-engine":{"state":"absent","reason":"command-missing"},"vgs-quickshell-repository":{"state":"absent","reason":"command-missing"},"wake-sources":{"state":"absent","reason":"no-device"},"dns-cloudflare":{"state":"absent","reason":"networkmanager-missing"},"dns-google":{"state":"absent","reason":"networkmanager-missing"},"dns-custom":{"state":"absent","reason":"networkmanager-missing"},"vpn-kill-switch":{"state":"%s","reason":"%s"},"power-key":{"state":"unknown","reason":"logind-unavailable","values":["poweroff","suspend","hibernate","ignore"],"value":null,"present":true},"lid-switch":{"state":"unknown","reason":"logind-unavailable","values":["suspend","hibernate","ignore"],"value":null,"present":false},"wifi-hotspot":{"state":"absent","reason":"wifi-missing"},"airplay-send-ports":{"state":"ready","reason":"firewall-off"},"unattended-restart":{"state":"absent","reason":"boot-setup-unsupported","values":["next","always"],"value":null,"present":false}}}' "$@"
+  printf '{"steps":{"apple-displays":{"state":"%s","reason":"%s"},"disk-sleep":{"state":"absent","reason":"no-disk"},"i2c-dev":{"state":"%s","reason":"%s"},"service-bluetooth":{"state":"%s","reason":"%s"},"service-avahi":{"state":"%s","reason":"%s"},"service-tailscaled":{"state":"%s","reason":"%s"},"service-cups":{"state":"%s","reason":"%s"},"service-sshd":{"state":"%s","reason":"%s"},"tailscale-operator":{"state":"%s","reason":"%s"},"tailscale-account-add":{"state":"needed","reason":"account-add"},"greeter":{"state":"%s","reason":"%s"},"bandwhich-capture":{"state":"absent","reason":"bandwhich-missing"},"reboot-notice":{"state":"absent","reason":"hook-missing"},"voxtype-engine":{"state":"absent","reason":"command-missing"},"vgs-quickshell-repository":{"state":"absent","reason":"command-missing"},"wake-sources":{"state":"absent","reason":"no-device"},"dns-cloudflare":{"state":"absent","reason":"networkmanager-missing"},"dns-google":{"state":"absent","reason":"networkmanager-missing"},"dns-custom":{"state":"absent","reason":"networkmanager-missing"},"vpn-kill-switch":{"state":"%s","reason":"%s"},"power-key":{"state":"unknown","reason":"logind-unavailable","values":["poweroff","suspend","hibernate","ignore"],"value":null,"present":true},"lid-switch":{"state":"unknown","reason":"logind-unavailable","values":["suspend","hibernate","ignore"],"value":null,"present":false},"wifi-hotspot":{"state":"absent","reason":"wifi-missing"},"airplay-send-ports":{"state":"ready","reason":"firewall-off"},"airplay-ports":{"state":"ready","reason":"firewall-off"},"unattended-restart":{"state":"absent","reason":"boot-setup-unsupported","values":["next","always"],"value":null,"present":false}}}' "$@"
 }
 step_state() { # STEP: the state status --json reads for it
   "${row_env[@]}" "$vgs/bin/vgshell" system status --json </dev/null 2>/dev/null |
@@ -3585,6 +3588,81 @@ ufw_user_rule "### tuple ### deny udp 60002 0.0.0.0/0 any 192.168.0.0/16 in $use
 run_tty "a foreign rule blocks AirPlay setup" 1 apply airplay-send-ports
 check "the conflict leaves both user rules alone" test "$(grep -c '^### tuple ### ' "$hotspot_rules")" == 2
 check "a conflict leaves no ownership record" test ! -e "$records/airplay-send-ports"
+
+# The receiver has its own grant and a single rule for each protocol,
+# port and private source. The stand-in's logged argv must cover that
+# exact set, including the fresh comment on every rule.
+receiver_rules() {
+  local network pair
+  for network in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+    for pair in tcp:7000 tcp:7001 tcp:7100 udp:6000 udp:6001 udp:7011; do
+      printf 'allow from %s to any port %s proto %s comment vgs-airplay-ports-%s\n' "$network" "${pair#*:}" "${pair%:*}" "$1"
+    done
+  done
+}
+fresh; ufw_fixture no
+check "inactive UFW needs no receiver rules" test "$(step_state airplay-ports)" == "ready firewall-off"
+run "inactive UFW needs no receiver change" 0 "" apply airplay-ports
+check "inactive UFW runs no receiver commands" no_sudo
+fresh; ufw_fixture yes; touch "$tmp/units/firewalld.service.active"
+check "firewalld blocks receiver setup" test "$(step_state airplay-ports)" == "denied firewalld-active"
+for first in airplay-ports airplay-send-ports; do
+  second=airplay-ports
+  if [[ $first == airplay-ports ]]; then second=airplay-send-ports; fi
+  fresh; ufw_fixture yes
+  check "active UFW needs receiver rules" test "$(step_state airplay-ports)" == "needed setup"
+  run_tty "apply $first first" 0 apply "$first"
+  run_tty "apply $second alongside $first" 0 apply "$second"
+  check "both AirPlay steps stay ready after $second" test "$(step_state "$first") $(step_state "$second")" == "ready configured ready configured"
+  check "receiver opens exactly the private ports" test "$(grep '^allow from .* comment vgs-airplay-ports-' "$tmp/ufw.log" | sort)" == "$(receiver_rules "$grant_a" | sort)"
+  if [[ $second == airplay-ports ]]; then
+    check "the receiver preview names every grant" test "$(shown_commands | grep -F "sudo $bin/ufw allow " | sort)" == "$(receiver_rules "$grant_a" | sed "s|^|sudo $bin/ufw |" | sort)"
+  fi
+  run_tty "undo $first alone" 0 undo "$first"
+  check "undo leaves $second ready" test "$(step_state "$second")" == "ready configured"
+  remaining=10
+  if [[ $second == airplay-ports ]]; then remaining=19; fi
+  check "undo leaves only $second and SSH" test "$(grep -c '^### tuple ### ' "$hotspot_rules")" == "$remaining"
+  run_tty "undo $second alone" 0 undo "$second"
+  check "both undos leave only SSH" test "$(grep -c '^### tuple ### ' "$hotspot_rules")" == 1
+  check "SSH survives both undos" user_rules_kept
+  check "receiver deletes exactly the granted rules" test "$(grep '^delete allow from .* comment vgs-airplay-ports-' "$tmp/ufw.log" | sort)" == "$(receiver_rules "$grant_a" | sed 's/^/delete /' | sort)"
+done
+
+fresh; ufw_fixture yes
+run_tty "apply the receiver before user edits" 0 apply airplay-ports
+sed -i -e "s|^### tuple ### allow tcp 7000 \(.* 10.0.0.0/8 in\) comment=.*|### tuple ### deny tcp 7000 \1 $user_comment|" \
+  -e "s|^\(### tuple ### allow udp 6000 .* 10.0.0.0/8 in\) comment=.*|\1 $user_comment|" "$hotspot_rules"
+check "an edited rule invalidates the receiver stamp" test "$(step_state airplay-ports)" == "needed setup"
+run_tty "a replacement blocks receiver reapply" 1 apply airplay-ports
+run_tty "apply the sender after the replacement" 0 apply airplay-send-ports
+check "the sender cannot confirm the edited receiver grant" test "$(step_state airplay-ports)" == "needed setup"
+run_tty "undo the receiver after replacement" 0 undo airplay-ports
+check "receiver undo preserves the replacement" grep -qxF "### tuple ### deny tcp 7000 0.0.0.0/0 any 10.0.0.0/8 in $user_comment" "$hotspot_rules"
+check "receiver undo preserves a comment-only edit" grep -qxF "### tuple ### allow udp 6000 0.0.0.0/0 any 10.0.0.0/8 in $user_comment" "$hotspot_rules"
+check "only the two edits, SSH and sender rules remain" test "$(grep -c '^### tuple ### ' "$hotspot_rules")" == 12
+check "receiver undo drops its record" test ! -e "$records/airplay-ports"
+
+fresh; ufw_fixture yes
+fail_args="$bin/ufw allow from 10.0.0.0/8 to any port 7001 proto tcp comment vgs-airplay-ports-$grant_a"
+printf '%s\n' "$fail_args" 1 >"$tmp/sudo-fail-command"
+run_tty "a failed second receiver rule stops apply" 1 apply airplay-ports
+check "the second rule reached the fault" grep -qxF "$fail_args" "$tmp/sudo-refused"
+check "only the first receiver rule and SSH remain" test "$(grep -c '^### tuple ### ' "$hotspot_rules")" == 2
+check "the partial grant retains its ID" grep -qxF "ufw-id=$grant_a" "$records/airplay-ports"
+check "the partial grant needs setup" test "$(step_state airplay-ports)" == "needed setup"
+run_tty "undo the partial receiver grant" 0 undo airplay-ports
+check "the partial undo leaves only SSH" test "$(grep -c '^### tuple ### ' "$hotspot_rules")" == 1
+printf '%s\n' "$grant_b" >"$root/proc/sys/kernel/random/uuid"
+run_tty "apply a fresh receiver grant in the same boot" 0 apply airplay-ports
+check "a new grant gets a new ID" grep -qxF "ufw-id=$grant_b" "$records/airplay-ports"
+
+fresh; ufw_fixture yes
+foreign_comment="comment=$(printf 'vgs-airplay-ports-%s' "$grant_a" | od -An -v -tx1 | tr -d ' \n')"
+ufw_user_rule "### tuple ### allow udp 7011 0.0.0.0/0 any 192.168.0.0/16 in $foreign_comment"
+run_tty "an unrecorded rule blocks receiver setup even with a matching comment" 1 apply airplay-ports
+check "no receiver rule was added" test "$(grep -c '^### tuple ### ' "$hotspot_rules")" == 2
+check "no receiver record was adopted" test ! -e "$records/airplay-ports"
 place "$source_file"; fresh
 mkdir -p "$root/sys/class/ieee80211/phy0"
 check "a radio without iw reads absent" test "$(step_state wifi-hotspot)" == "absent iw-missing"

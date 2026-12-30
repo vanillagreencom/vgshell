@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import Quickshell.Io
+import Quickshell.Networking
 import qs.Commons
 import qs.Ui
 import qs.Unit
@@ -21,10 +22,13 @@ Item {
     property string selected: ""
     property string selectedMode: ""
     property bool refusal: false
+    property string code: ""
+    property string block: ""
+    property var action: null
     readonly property var api: ({
-        status: { values: status },
+        status: { values: status, act: key => { root.action = key; } },
         settings: settings,
-        requirements: { missing: [] },
+        requirements: { missing: missing, offer: names => { root.action = names; } },
         configure: { set: (key, value) => {
             if (root.refusal) return "refused";
             root.settings = Object.assign({}, root.settings, { [key]: value });
@@ -34,7 +38,7 @@ Item {
 
     function show(phase) {
         status = {
-            mirror: { phase: phase, name: "Hotel Roku", since: Date.now(), noCast: "", problem: "", warning: "", ready: true },
+            mirror: { phase: phase, key: "test", name: "Hotel Roku", since: Date.now(), noCast: "", problem: "", warning: "", ready: true },
             devices: [{ id: "airplay:tv", name: "Hotel Roku", model: "Roku", protocol: "airplay" }]
         };
     }
@@ -59,15 +63,23 @@ Item {
     property bool restoring: false
     property var observation: null
     property var published: ({})
+    property var receiverSummons: []
+    property var missing: []
+    property string receiverFirewall: "ready"
     readonly property var serviceApi: ({
         settings: { mode: "extend", bestFor: "film", extendBestFor: "desktop", fill: false, sound: "tv" },
         status: { set: (key, value) => { root.published[key] = value; return "ok"; }, isOk: reply => reply === "ok" },
         shortcut: { register: () => {} },
         ipc: { handle: () => {} },
-        requirements: { missing: [], offer: () => {} },
+        requirements: { missing: root.missing, offer: () => {} },
         session: { get locked() { return root.locked; } },
         monitors: { get temporaryMode() { return root.restoring; }, canFill: false },
-        system: { state: { "service-avahi": { state: "ready" }, "airplay-send-ports": { state: "ready" } } },
+        system: { state: { "service-avahi": { state: "ready" }, "airplay-send-ports": { state: "ready" },
+            "airplay-ports": { state: root.receiverFirewall } } },
+        surfaces: { summon: (kind, payload) => {
+            root.receiverSummons.push([kind, payload]);
+            return "ok";
+        } },
         layers: { barIndicators: root.serviceKey === "" ? [] : [{ key: root.serviceKey }] },
         shareSource: {
             get offered() { return root.offered; },
@@ -85,6 +97,8 @@ Item {
         id: panelComponent
         Mirror.Panel { width: implicitWidth; height: implicitHeight; shell: root.api }
     }
+    Component { id: paneComponent; Mirror.Pane { shell: root.api } }
+    Component { id: widgetComponent; Mirror.Widget { shell: root.api } }
     UnitCase {
         name: "screen_mirroring"
         when: windowShown
@@ -92,6 +106,12 @@ Item {
         property var service: ({
             openView: () => root.leases++,
             closeView: () => root.leases--,
+            get receiverPin() { return root.code; },
+            get receiverBlock() { return root.block; },
+            setReceiver: on => {
+                root.status = Object.assign({}, root.status, { receiver: { phase: on ? "on" : "off", name: on ? "Office-PC" : "" } });
+                return "";
+            },
             choose: (id, mode) => { root.selected = id; root.selectedMode = mode; return true; },
             sendPin: pin => { root.submissions++; return pin.length === 4; }
         })
@@ -101,6 +121,10 @@ Item {
             // always uses the default theme and never overrides its tokens.
             root.settings = { bestFor: "film", sound: "tv" };
             root.refusal = false;
+            root.code = "";
+            root.block = "";
+            root.action = null;
+            root.missing = [];
             root.selected = "";
             root.selectedMode = "";
             root.submissions = 0;
@@ -219,6 +243,63 @@ Item {
             tryVerify(() => panel.initialFocus !== null && panel.initialFocus.activeFocus);
             verify(!panel.initialFocus.visible || panel.initialFocus.variant === "danger");
         }
+        function test_receiver_switch_and_indicator() {
+            root.missing = ["cast-helper", "doubletake"];
+            const toggle = findChild(panel, "airplay-receiver");
+            const widget = createTemporaryObject(widgetComponent, root);
+            const icon = widget.presentationItem;
+            compare([toggle.checked, icon.stateDot], [false, ""]);
+            toggle.forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Space);
+            compare([toggle.checked, icon.stateDot], [true, "success"]);
+            verify(icon.tooltip !== icon.label);
+            compare(root.settings, { bestFor: "film", sound: "tv" });
+            keyClick(Qt.Key_Space);
+            compare([toggle.checked, icon.stateDot], [false, ""]);
+            root.status = Object.assign({}, root.status, { receiver: { phase: "ended", name: "" } });
+            verify(toggle.enabled && !toggle.checked);
+        }
+        function test_receiver_setup_is_separate() {
+            const toggle = findChild(panel, "airplay-receiver");
+            const row = findChild(panel, "airplay-receiver-field");
+            root.missing = ["cast-helper", "uxplay"];
+            root.block = "tools";
+            verify(!toggle.enabled && row.hintLink !== "");
+            row.hintLinkActivated();
+            compare(root.action, ["uxplay"]);
+            root.missing = [];
+            root.status = Object.assign({}, root.status, { receiverFirewall: { action: true } });
+            root.block = "firewall";
+            verify(!toggle.enabled && row.hintLink !== "");
+            row.hintLinkActivated();
+            compare(root.action, "receiverFirewall");
+            root.block = "";
+            verify(toggle.enabled);
+        }
+        function test_receiver_code_stays_in_the_panel() {
+            root.show("code");
+            tryVerify(() => panel.initialFocus.activeFocus);
+            keyClick("1");
+            root.code = "0123";
+            const code = findChild(panel, "airplay-code");
+            verify(renderedFrame(panel));
+            verify(code.visible);
+            compare(code.text, "0123");
+            verify(code.mapToItem(panel, 0, code.height).y < panel.height);
+            keyClick("2");
+            keyClick("3");
+            keyClick("4");
+            compare(root.submissions, 1);
+            // The real pane has its own window and focus chain. Mount it
+            // after the panel's keystrokes in this shared test window.
+            root.show("idle");
+            const pane = createTemporaryObject(paneComponent, root);
+            pane.open("{}");
+            compare(findChild(pane, "airplay-code"), null);
+            pane.close();
+            root.code = "";
+            verify(!code.visible);
+        }
     }
 
     UnitCase {
@@ -226,6 +307,7 @@ Item {
         property var service: null
         property var finder: null
         property var connection: null
+        property var receiver: null
 
         function init() {
             root.offered = true;
@@ -233,11 +315,17 @@ Item {
             root.restoring = false;
             root.observation = null;
             root.published = {};
+            root.receiverSummons = [];
+            root.missing = [];
+            root.receiverFirewall = "ready";
+            Networking.wifiEnabled = true;
+            Networking.devices = { values: [{ type: DeviceType.Wifi, connected: true }] };
             root.serviceKey = "";
             ProcessRegistry.clear();
             service = createTemporaryObject(serviceComponent, root);
             finder = ProcessRegistry.processes.find(process => process.discovering !== undefined);
             connection = ProcessRegistry.processes.find(process => process.options !== undefined);
+            receiver = ProcessRegistry.processes.find(process => process.command[2]?.endsWith("/bin/airplay-target"));
             service.shell = root.serviceApi;
             // The bar can draw the service's widget only once it has a key.
             root.serviceKey = service.key;
@@ -250,7 +338,141 @@ Item {
                 devices: [{ id: "chromecast:tv", name: "Living Room TV", model: "Sony BRAVIA", protocols: ["chromecast"] }] }));
             verify(service.ready);
         }
-        function cleanup() { service.closeView(); }
+        function cleanup() {
+            service.closeView();
+            Logic.release(service);
+        }
+
+        function startReceiver() {
+            compare(root.published.receiver, { phase: "off", name: "" });
+            verify(!receiver.running);
+            compare(Logic.setReceiver(true), "");
+            verify(receiver.running);
+            compare(Logic.setReceiver(true), "busy");
+            compare(receiver.command.slice(0, 2), ["python3", "-I"]);
+            receiver.started();
+            compare(root.published.receiver.phase, "starting");
+            receiver.stdout.read("ready Office-PC 02:10:20:30:40:50");
+            compare(root.published.receiver, { phase: "on", name: "Office-PC" });
+        }
+        function test_receiver_needs_a_bound_listener() {
+            compare(Logic.setReceiver(true), "");
+            receiver.started();
+            for (const line of ["ready Office-PC", "ready Office-PC 02:10:20:30:40", "pin 0123"]) {
+                receiver.stdout.read(line);
+                compare(root.published.receiver.phase, "starting");
+            }
+            receiver.finish(1, 0);
+            compare(root.published.receiver, { phase: "ended", name: "" });
+            compare(root.receiverSummons, []);
+        }
+        function test_receiver_excludes_only_itself_data() {
+            return [{ tag: "cast-helper", cast: true }, { tag: "avahi", cast: false }];
+        }
+        function test_receiver_excludes_only_itself(row) {
+            if (!row.cast) {
+                root.missing = ["cast-helper"];
+                service.shell = root.serviceApi;
+                finder.finish(0, 0);
+                tryVerify(() => finder.running && !finder.cast);
+                finder.started();
+            }
+            const local = { id: "airplay:02:10:20:30:40:50", name: "Living Room TV", protocols: ["airplay"] };
+            const remote = { id: "airplay:aa:bb:cc:dd:ee:ff", name: local.name, protocols: ["airplay"] };
+            const report = devices => finder.stdout.read(JSON.stringify({ event: "state", session: null, devices: devices }));
+            compare(Logic.setReceiver(true), "");
+            receiver.started();
+            report([local, remote]);
+            compare(root.published.devices, []);
+            receiver.stdout.read("ready Office-PC 02:10:20:30:40:50");
+            compare(root.published.devices.map(tv => tv.id), [remote.id]);
+            verify(!JSON.stringify(root.published).includes(local.id));
+            verify(!service.choose(local.id, "mirror"));
+            report([local]);
+            compare(root.published.devices, []);
+            report([local, remote]);
+            compare(root.published.devices.map(tv => tv.id), [remote.id]);
+            Logic.setReceiver(false);
+            verify(!service.choose(local.id, "mirror"));
+            verify(service.choose(remote.id, "mirror"));
+        }
+        function test_receiver_code_is_private_and_expires() {
+            startReceiver();
+            for (const line of ["pin 123", "pin 12345", "pin 1234 raw", "ready other"]) receiver.stdout.read(line);
+            compare(root.receiverSummons, []);
+            receiver.stdout.read("pin 0123");
+            compare(root.receiverSummons, [["panel", "{}"]]);
+            compare(Logic.receiverPin(), "0123");
+            verify(!JSON.stringify(root.published).includes("0123"));
+            verify(!JSON.stringify(receiver.command).includes("0123"));
+            receiver.stdout.read("clear");
+            compare(Logic.receiverPin(), "");
+            receiver.stdout.read("pin 9123");
+            const expiry = Array.from(service.resources).find(item => item.interval === 60000);
+            verify(expiry.running);
+            expiry.triggered();
+            compare(Logic.receiverPin(), "");
+            receiver.stdout.read("pin 9123");
+            root.locked = true;
+            compare(Logic.receiverPin(), "");
+            receiver.stdout.read("pin 3456");
+            root.locked = false;
+            compare(Logic.receiverPin(), "");
+            compare(root.receiverSummons.length, 3);
+            verify(receiver.running);
+        }
+        function test_receiver_needs_tools_and_local_link() {
+            root.missing = ["uxplay"];
+            service.shell = root.serviceApi;
+            compare(Logic.setReceiver(true), "tools");
+            root.missing = [];
+            root.receiverFirewall = "needed";
+            service.shell = root.serviceApi;
+            compare(Logic.setReceiver(true), "firewall");
+            verify(root.published.receiverFirewall.action);
+            root.receiverFirewall = "ready";
+            service.shell = root.serviceApi;
+            Networking.wifiEnabled = false;
+            compare(Logic.setReceiver(true), "offline");
+            verify(!receiver.running);
+            Networking.devices = { values: [{ type: DeviceType.Wired, connected: true }] };
+            startReceiver();
+            Networking.devices = { values: [] };
+            verify(!receiver.running);
+            compare(root.published.receiver.phase, "ended");
+        }
+        function test_receiver_does_not_reopen_a_panel() {
+            startReceiver();
+            service.openView(true);
+            receiver.stdout.read("pin 0123");
+            compare(Logic.receiverPin(), "0123");
+            compare(root.receiverSummons, []);
+            service.closeView(true);
+            receiver.stdout.read("pin 3456");
+            compare(root.receiverSummons, [["panel", "{}"]]);
+        }
+        function test_receiver_stops_without_restart_data() {
+            return [
+                { tag: "switch", end: () => Logic.setReceiver(false), phase: "off" },
+                { tag: "disable", end: () => service.turnedOff(), phase: "off" },
+                { tag: "lost network", end: () => { Networking.devices = { values: [{ type: DeviceType.Wifi, connected: false }] }; }, phase: "ended" },
+                { tag: "exit", end: () => receiver.finish(1, 0), phase: "ended" }
+            ];
+        }
+        function test_receiver_stops_without_restart(row) {
+            startReceiver();
+            service.closeView();
+            verify(receiver.running);
+            receiver.stdout.read("pin 0123");
+            row.end();
+            verify(!receiver.running);
+            compare(root.published.receiver, { phase: row.phase, name: "" });
+            receiver.stdout.read("pin 4567");
+            compare(Logic.receiverPin(), "");
+            compare(root.receiverSummons.length, 1);
+            Networking.devices = { values: [{ type: DeviceType.Wifi, connected: true }] };
+            verify(!receiver.running);
+        }
         function begin(mode) {
             verify(service.choose("chromecast:tv", mode));
             verify(connection.running);

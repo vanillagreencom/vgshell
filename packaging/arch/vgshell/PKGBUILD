@@ -126,6 +126,7 @@ optdepends=(
   'avahi: finds TVs on the network for Screen mirroring'
   'cast-helper: shares your screen with Google Cast TVs'
   'doubletake: shares your screen with AirPlay TVs'
+  'uxplay: receives AirPlay on this computer'
 )
 source=("vgshell-$pkgver.tar.gz::$url/releases/download/v$pkgver/vgshell-$pkgver.tar.gz")
 sha256sums=('8adc9bd3b7ad549bcd05c2b920b23eca817baef525f8e4ea6ea411180b95981e')

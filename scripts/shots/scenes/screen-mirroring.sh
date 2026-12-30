@@ -18,6 +18,45 @@ sm_menu_close() {
   expect_poll "The panel is gone" absent sm_read panel optionsOpen
   expect_poll "The helper exits" false sm_read service helperRunning
 }
+sm_receiver_shots() { # PREFIX
+  expect_poll "AirPlay can start on the private network" true sm_receiver_ready
+  expect "The menu opens for AirPlay" ok ipc shell summon panel "$sm_id" '{"zone":"right"}'
+  expect_poll "The menu has drawn" drawn ipc smoke windowDrawn panel "$sm_id"
+  expect_poll "AirPlay starts off" false sm_receiver_switch
+  expect_poll "The TV list settles above the switch" '["chromecast:abc", "airplay:aa:bb:cc:dd:ee:ff"]' sm_read_devices
+  sm_receiver_click || { fail "The AirPlay switch did not take the click"; return 1; }
+  expect_poll "The private receiver has started" on sm_receiver_phase
+  expect_poll "The switch shows AirPlay on" true sm_receiver_switch
+  expect_poll "The bar draws the AirPlay dot" '"success"' ipc smoke readDescendant "$(bar_key)" "$sm_id" BarItem stateDot
+  expect_poll "The receiver name has drawn" drawn ipc smoke windowDrawn panel "$sm_id"
+  take "$1-airplay-on"
+  sm_menu_close
+  take "$1-airplay-bar"
+  # Only the private UxPlay stand-in can answer the marker. Read visibility
+  # alone and leave the synthetic digits in the picture, never the log.
+  touch -- "$sm_dir/receiver-pin" || return
+  expect_poll "A pairing request opens the menu" drawn ipc smoke windowDrawn panel "$sm_id"
+  expect_poll "The code is visible" true sm_receiver_code
+  take "$1-airplay-code"
+  touch -- "$sm_dir/receiver-crash" || return
+  expect_poll "The stopped receiver clears the code" false sm_receiver_code
+  expect_poll "The switch shows AirPlay off" false sm_receiver_switch
+  expect_poll "The receiver has ended" ended sm_receiver_phase
+  expect_poll "The ended state has drawn" drawn ipc smoke windowDrawn panel "$sm_id"
+  take "$1-airplay-ended"
+  sm_menu_close
+}
+
+sm_setup_shot() { # PREFIX
+  expect "Settings opens for the setup steps" ok ipc shell summon "$settings_kind" vgs.settings '{}'
+  expect_poll "Settings maps for the setup steps" 1 settings_count
+  expect "The plugin page opens" ok ipc smoke invokeInstance "$settings_kind" vgs.settings openPlugin "$sm_id"
+  expect_poll "The plugin page has drawn" "\"$sm_id\"" settings_page
+  page_setup || return
+  take "$1-setup"
+  settings_close
+}
+
 sm_plugin_off() {
   expect "The widget leaves the bar" ok ipc shell setPluginPlaced "$sm_id" false
   expect "The plugin stops" ok ipc shell setPluginEnabled "$sm_id" false
@@ -204,6 +243,14 @@ scene_screen-mirroring() {
   expect "The mirror stops" ok ipc "$sm_id" invoke stop ''
   expect_poll "The service returns to idle" '"idle"' sm_read service phase
   sm_menu_close
+  if tree_has shell/plugins/vgs.screen-mirroring/manifest.json '"airplay-ports"'; then
+    sm_receiver_network up || return
+    local receiver_failed=false
+    sm_receiver_shots "$prefix" || receiver_failed=true
+    sm_receiver_network down || return
+    [[ $receiver_failed == false ]] || return 1
+  fi
+  sm_setup_shot "$prefix" || return
   if tree_has shell/plugins/vgs.screen-mirroring/manifest.json '"extendBestFor"'; then
     extend=true
     sm_extend_menu_open "$prefix" || return

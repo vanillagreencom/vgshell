@@ -7,7 +7,10 @@
 # The menu block holds a 16:10 mode, where Mirror offers Fill, so that its
 # absence under Extend is a reading. It turns Capture on and off under the
 # open menu, since Extend needs the picker that Capture offers.
+# UxPlay's private stand-in holds a lock through its exit. Only the menu
+# draws its synthetic code. The reader checks visibility, never the text.
 # loads: scripts/smoke/fixtures/mirroring.py -- a fixture a harness function the row calls starts or reads
+# loads: scripts/smoke/fixtures/devices/network.py -- a fixture a harness function the row calls starts or reads
 # loads: shell/plugins/vgs.screen-mirroring/Service.qml bin/vgshell-share-picker -- a load past a process the row runs, or a copy
 # loads: shell/Hosts/SummonPopup.qml shell/Hosts/SummonHost.qml shell/Hosts/PaneHost.qml -- a startup file the row observes
 set -euo pipefail
@@ -16,7 +19,7 @@ source "$source_repo/scripts/smoke/fixtures/screen-mirroring/setup.sh"
 local sm_saved="$sandbox/mirror-shell.json" sm_config="$home/.config/vgshell/shell.json"
 local sm_credentials="$home/.local/state/vgshell/screen-mirroring/credentials.json"
 local sm_pid="" sm_control="" sm_before="$devices_dir/replies/systemctl.json"
-local sm_stream=false
+local sm_stream=false sm_wifi=false
 if [[ -e $sm_credentials || -L $sm_credentials ]]; then
   fail "The pairing fixture needs a fresh store"
   return 1
@@ -33,6 +36,10 @@ sm_release() {
 }
 sm_restore() {
   sm_release
+  if [[ $sm_wifi == true ]]; then
+    sm_receiver_network down || return
+    sm_wifi=false
+  fi
   if [[ $sm_stream == true ]]; then
     "${shell_env[@]}" pw-cli destroy vgs-smoke-mirror || return
     sm_stream=false
@@ -349,8 +356,147 @@ sm_idle doubletake
 rm -- "$sm_dir/lose" "$sm_dir/retry-fails"
 sm_set fill false
 
-# Test both real assertions on one disposable copy. The first fault lets
-# the late state replace stopping. The second exempts an unknown source.
+# The child identity comes from the stand-in's start record, while its lock
+# is held. Match whole tokens, excluding longer numbers and identifiers.
+sm_receiver_private() { # live|ended|plant
+  local status
+  status="$(ipc smoke statusValues "$sm_id")" || return
+  printf '%s' "$status" | python3 -c 'import pathlib, re, sys
+marker = re.compile(rb"(?<![A-Za-z0-9])0421(?![A-Za-z0-9])")
+try:
+    status = sys.stdin.buffer.read()
+    root, state, *files = map(pathlib.Path, sys.argv[2:])
+    if sys.argv[1] == "live":
+        pid = int((root / "receiver-start").read_text())
+        files.append(pathlib.Path(f"/proc/{pid}/cmdline"))
+    if sys.argv[1] == "plant":
+        status += b" 0421"
+    files.extend(p for p in state.iterdir() if p.is_file())
+    leaked = b"02:10:20:30:40:50" in status or marker.search(status) or any(marker.search(p.read_bytes()) for p in files)
+    print("leaked" if leaked else "private" if b"\"receiver\"" in status else "unreadable")
+except (ValueError, OSError):
+    print("unreadable")' "$1" "$sm_dir" "$home/.local/state/vgshell/screen-mirroring" "$sm_config" \
+    "$sm_dir/receiver-args" "$instance_log" "$shell_log" "$sandbox/ipc.log"
+}
+sm_receiver_start() {
+  expect "The receiver menu opens" ok ipc shell summon panel "$sm_id" '{"zone":"right"}'
+  expect_poll "The receiver menu is drawn" drawn ipc smoke windowDrawn panel "$sm_id"
+  expect_poll "The receiver's switch starts off" false sm_receiver_switch
+  expect_poll "The network and tools permit receiving" true sm_receiver_ready
+  expect_poll "The TV list settles above the switch" '["chromecast:abc", "airplay:aa:bb:cc:dd:ee:ff"]' sm_read_devices
+  rm -f -- "$sm_dir/receiver-stop" "$sm_dir/receiver-start"
+  sm_receiver_click || { fail "The receiver's switch did not take the click"; return 1; }
+}
+sm_receiver_open() {
+  sm_receiver_start || return
+  expect_poll "The receiver is on" on sm_receiver_phase
+  expect_poll "The switch shows AirPlay on" true sm_receiver_switch
+  expect_poll "The private UxPlay holds its lock" running sm_helper receiver-lock
+}
+sm_receiver_busy() {
+  expect "A second start is refused" busy ipc smoke invokeInstanceArgs service "$sm_id" setReceiver '{"args":[true]}'
+}
+sm_receiver_pair() {
+  touch -- "$sm_dir/receiver-pin" || return
+  expect_poll "A pairing request opens the receiver menu" drawn ipc smoke windowDrawn panel "$sm_id"
+}
+sm_receiver_lost() {
+  sm_receiver_network down || return
+  expect_poll "The lost network ends AirPlay" ended sm_receiver_phase
+}
+sm_receiver_end() {
+  expect_poll "The private UxPlay releases its lock" ended sm_helper receiver-lock
+  expect_poll "The receiver dot is gone" '""' ipc smoke readDescendant "$(bar_key)" "$sm_id" BarItem stateDot
+}
+sm_receiver_ack() { [[ -f $sm_dir/receiver-stop ]] && echo yes || echo no; }
+sm_receiver_tvs() {
+  expect_poll "Only the two remote TVs appear, including the same name" \
+    '[["Living Room TV", true], ["Hotel Roku", true]]' sm_tvs
+}
+
+sm_receiver_network up || return
+sm_wifi=true
+expect_poll "The receiver starts off" off sm_receiver_phase
+expect "The receiver has no idle process" missing sm_helper receiver-lock
+touch -- "$sm_dir/receiver-bind-fail"
+sm_receiver_start
+expect_poll "The bind failure ends the receiver" ended sm_receiver_phase
+expect_poll "The failed listener leaves the switch off" false sm_receiver_switch
+sm_receiver_end
+rm -- "$sm_dir/receiver-bind-fail"
+sm_close
+sm_idle cast-helper
+sm_receiver_open
+sm_receiver_busy
+expect_poll "The bar draws the receiver dot" '"success"' ipc smoke readDescendant "$(bar_key)" "$sm_id" BarItem stateDot
+sm_close
+sm_idle cast-helper
+expect "Closing the menu leaves the receiver on" on sm_receiver_phase
+touch -- "$sm_dir/receiver-only"
+expect "The menu reopens with only the local advertisement" ok ipc shell summon panel "$sm_id" '{}'
+expect_poll "Cast discovery starts" true sm_read service discovering
+expect_poll "The menu has drawn" drawn ipc smoke windowDrawn panel "$sm_id"
+expect "The local receiver is no TV" '[]' sm_tvs
+sm_close
+sm_idle cast-helper
+rm -- "$sm_dir/receiver-only"
+sm_receiver_pair
+expect_poll "The code is visible only in the menu" true sm_receiver_code
+sm_receiver_tvs
+expect "Only the menu receives the pairing code" private sm_receiver_private live
+expect "The privacy reader rejects a planted code" leaked sm_receiver_private plant
+touch -- "$sm_dir/receiver-clear"
+expect_poll "Registration clears the code" false sm_receiver_code
+expect "Registration leaves AirPlay on" on sm_receiver_phase
+sm_action toggleOptions >/dev/null
+touch -- "$sm_dir/receiver-pin"
+expect_poll "A new request appears in the open menu" true sm_receiver_code
+expect "The open menu keeps its options" true sm_read panel optionsOpen
+sm_action toggleOptions >/dev/null
+sm_receiver_click || { fail "The switch did not take the stop click"; return 1; }
+expect_poll "The switch turns the receiver off" off sm_receiver_phase
+expect_poll "The switch clears the code" false sm_receiver_code
+sm_receiver_end
+expect "UxPlay acknowledged the stop" yes sm_receiver_ack
+sm_close
+sm_idle cast-helper
+
+sm_receiver_open
+sm_receiver_lost
+sm_receiver_end
+expect_poll "The switch is off after network loss" false sm_receiver_switch
+sm_receiver_network up || return
+expect_poll "The network comes back" true sm_receiver_ready
+expect "AirPlay stays off when the network returns" ended sm_receiver_phase
+sm_close
+sm_idle cast-helper
+sm_receiver_open
+touch -- "$sm_dir/receiver-pin"
+expect_poll "A request reaches the receiver before a crash" true sm_receiver_code
+touch -- "$sm_dir/receiver-crash"
+expect_poll "An unexpected exit ends AirPlay" ended sm_receiver_phase
+expect_poll "An unexpected exit clears the code" false sm_receiver_code
+sm_receiver_end
+expect "The crash leaves no code in status, files or logs" private sm_receiver_private ended
+sm_close
+sm_idle cast-helper
+
+sm_receiver_open
+sm_close
+expect "Disabling the plugin ends AirPlay" ok ipc shell setPluginEnabled "$sm_id" false
+expect_poll "Disabling releases UxPlay" ended sm_helper receiver-lock
+expect "The plugin enables again" ok ipc shell setPluginEnabled "$sm_id" true
+expect_poll "Re-enabling leaves AirPlay off" off sm_receiver_phase
+sm_receiver_open
+sm_close
+stop_shell
+expect_poll "Shell exit releases UxPlay" ended sm_helper receiver-lock
+start_shell "$repo" "$sandbox/mirror-receiver-restart.log"
+expect_poll "A new shell starts with AirPlay off" off sm_receiver_phase
+expect "A new shell has no live receiver" ended sm_helper receiver-lock
+
+# Exercise the same readings on one disposable copy, with a separate fault
+# for each assertion. The final two faults concern the sender's stop rule.
 sm_control=mirror-control
 copy_tree "$sm_control"
 python3 - "$sandbox/tree-$sm_control/shell/plugins/$sm_id/Service.qml" <<'PY'
@@ -359,6 +505,11 @@ import sys
 path = Path(sys.argv[1])
 source = path.read_text()
 for old, new in [
+    ('if (airplay.running) return "busy";', 'if (airplay.running) return "accepted";'),
+    ('if (!panelOpen) shell.surfaces.summon("panel", "{}");',
+     'if (panelOpen) shell.surfaces.summon("panel", "{}");'),
+    ('if (receiverBlock !== "") stopReceiver(false)', 'if (receiverBlock === "tools") stopReceiver(false)'),
+    ('Logic.remoteDevices(discovered, airplay.localId)', 'discovered'),
     ('Logic.survivesLock(phase, castSource?.type)', 'Logic.survivesLock(phase, "screen")'),
     ('if (finder.closing || phase === "stopping") return;',
      'if (phase === "stopping" && line.includes(\'"casting"\')) phase = "mirroring";\n        ' +
@@ -380,6 +531,19 @@ sm_control_check() {
   expect "The control fails exactly once" 1 cat -- "$log.count"
   expect "The control fails at the expected assertion" 1 grep -cF "FAIL  $2" "$log"
 }
+sm_receiver_open
+sm_control_check sm_receiver_busy "A second start is refused"
+sm_close
+sm_control_check sm_receiver_pair "A pairing request opens the receiver menu"
+expect "The control menu opens manually" ok ipc shell summon panel "$sm_id" '{}'
+expect_poll "The control menu shows the code" true sm_receiver_code
+sm_control_check sm_receiver_tvs "Only the two remote TVs appear"
+sm_control_check sm_receiver_lost "The lost network ends AirPlay"
+expect "Closing the control plugin releases UxPlay" ok ipc shell setPluginEnabled "$sm_id" false
+expect_poll "The control receiver releases its lock" ended sm_helper receiver-lock
+expect "The control plugin enables again" ok ipc shell setPluginEnabled "$sm_id" true
+expect_poll "The control widget is back" true sm_read service barPresented
+sm_wifi=false
 sm_start connecting
 sm_control_check sm_late "The late casting state cannot revive"
 sm_start mirroring
