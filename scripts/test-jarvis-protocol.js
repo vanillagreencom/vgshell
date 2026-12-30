@@ -265,6 +265,8 @@ const cases = [
     ["indicator-bar-missing", JSON.stringify({ v: 1, type: "indicator", gen: 0, revision: hello.revision, shown: true }), "shell", "shape-indicator"],
     ["input-point", changed(request, { kind: "input.observe", args: [1] }), "daemon", "request-args"],
     ["input-point-selector", changed(request, { kind: "input.observe", args: ["pointer"] }), "daemon", "request-args"],
+    ["input-text-missing-name", changed(request, { kind: "input.observe", args: ["text"] }), "daemon", "request-args"],
+    ["input-text-bad-name", changed(request, { kind: "input.observe", args: ["text", 1] }), "daemon", "request-args"],
     ["input-point-selector-with-coordinate", changed(request, { kind: "input.observe", args: ["cursor", 1] }), "daemon", "request-args"],
     ["input-target", changed(inputReply, { data: { ...inputReply.data, target: { kind: "unknown", id: "fixture" } } }), "shell", "input-reply"],
     ["input-key", changed(keysReply, { data: { ...keysReply.data, keys: [{ modifiers: ["SUPER"], keycode: 0, keysym: "a", codepoint: 97 }] } }), "shell", "input-reply"],
@@ -805,6 +807,7 @@ for (const value of [0, 1])
 assert.equal(Protocol.accept(changed(hello, { settings: { ...hello.settings, microphone: "missing.mic" } }), "shell").settings.microphone, "missing.mic");
 for (const message of [request, { ...request, kind: "run.detached", args: ["gio", "open", "/path with space"] },
     { ...request, kind: "desktop.launch", args: ["Line\nnext"] }, { ...request, kind: "desktop.list", args: [] },
+    { ...request, kind: "input.observe", args: ["text", "vgs-jarvis-typing"] },
     { ...request, kind: "input.observe", args: [] }, { ...request, kind: "input.observe", args: ["cursor"] },
     { ...request, kind: "compositor.fullscreenWindow", args: ["fullscreen", "set"] }, { ...request, id: Number.MAX_SAFE_INTEGER }])
     assert.equal(JSON.stringify(Protocol.accept(JSON.stringify(message), "daemon")), JSON.stringify(message));

@@ -920,11 +920,12 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                     const environment = hyprctlEnvironment();
                     for (const name of ["WAYLAND_DISPLAY", "YDOTOOL_SOCKET"])
                         if (process.env[name] !== undefined) environment[name] = process.env[name];
-                    input = Input.create({ request: requests.send, environment,
+                    input = Input.create({ request: requests.send, environment, runtime: context.directories.runtime, find: commandFile,
                         commands: ["wtype", "wlrctl", "ydotool"].filter(onPath) });
                     void input.ready().then(record => {
                         if (ending) return;
                         router.register("input", record);
+                        router.register("typing", input.textRecord);
                         if (record.commands.length > 0)
                             write({ v: 1, type: "input-ready", gen: runner.state.gen, revision: context.revision, commands: record.commands });
                     });

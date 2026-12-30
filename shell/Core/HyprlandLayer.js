@@ -212,6 +212,26 @@ var USER_PERMISSIONS = { table: "__vgs_permissions", verb: "report", key: "vgs-u
 // true, its default (protocols/VirtualKeyboard.cpp).
 var PERMISSION_OPTIONS = ["ecosystem.enforce_permissions", "misc.name_vk_after_proc"];
 
+function virtualKeyboardName(file) {
+    return "hl-virtual-keyboard-" + file;
+}
+
+// Hyprland 0.57.2 applies keybinds before matching either hotkeys or binds.
+// A disconnected writer can still have a key down (VirtualKeyboard::destroy).
+// The layer records the device only after issuing its rule. Hyprland's public
+// device list gives names, not the per-device keybinds or release settings.
+function textKeyboardLines(sections) {
+    var lines = [];
+    sections.forEach(function (section) {
+        if (section.textKeyboard === undefined) return;
+        var name = virtualKeyboardName(section.textKeyboard);
+        if (lines.length === 0) lines.push("hl.__vgs_text_keyboards = {}");
+        lines.push('hl.device({ name = "' + name + '", keybinds = false, release_pressed_on_close = true })',
+            'hl.__vgs_text_keyboards["' + name + '"] = true');
+    });
+    return lines;
+}
+
 // The marker line of TEXT, the layer on disk, or "" for none.
 function permissionMarker(text) {
     var found = typeof text === "string" ? PERMISSION_MARKER.exec(text) : null;
@@ -336,7 +356,7 @@ function permissionLines(sections, permissions) {
         var file = name.replace(/\./g, "\\\\.");
         rules.push("hl.permission({ binary = \".*/" + file + "\", type = \"screencopy\", mode = \"deny\" })",
             "hl.permission({ binary = \".*/" + file + "\", type = \"cursorpos\", mode = \"deny\" })",
-            "hl.permission({ binary = \"hl-virtual-keyboard-" + file + "\", type = \"keyboard\", mode = \"deny\" })");
+            "hl.permission({ binary = \"" + virtualKeyboardName(file) + "\", type = \"keyboard\", mode = \"deny\" })");
     });
     PERMISSION_ALLOWS.forEach(function (type) { rules.push("hl.permission({ binary = \".*\", type = \"" + type + "\", mode = \"allow\" })"); });
     var digest = permissionDigest(rules.join("\n"));
@@ -2116,6 +2136,7 @@ function render(sections, theme, themeName, highestScale, touchpads, touchpadFai
     lines = lines.concat([""], freezeLines());
     if (tapTrackerWanted(plan)) lines = lines.concat([""], tapTrackerLines());
     lines = lines.concat([""], userBindLines(theme.layerGlass === true ? theme.layerGlassConfigPath : null), [""], overlayCaptureLines(plan), [""], keyPassthroughLines(), [""], sessionLockLines());
+    lines = lines.concat(textKeyboardLines(sections));
     var permitted = permissionLines(sections, permissions);
     if (permitted.placed.length > 0) lines = lines.concat([""], permitted.placed);
     applied = applied.concat(permitted.applied);

@@ -593,7 +593,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
         if (reply.answer === "refused: input=target") return bare ? null : "focus";
         if (reply.answer !== "ok") return "focus";
         const decision = Policy.decide({ id: "input.text", args: { text: "x" } }, { profile: settings().safetyLevel, locked: false,
-            taint: { kind: "clean" }, grants: [], input: { target: reply.data.target, text: { effective: [] } } });
+            taint: { kind: "clean" }, grants: [], input: { target: reply.data.target, text: true } });
         if (decision.kind !== "refuse") return null;
         return { "terminal-text": "terminal", "protected-target": "protected" }[decision.reason] ?? "focus";
     }

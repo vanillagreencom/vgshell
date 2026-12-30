@@ -62,6 +62,7 @@ displays-modes
 voice
 jarvis-keys
 jarvis-console
+jarvis-typing
 # After the Jarvis rows, with the device fakes up: it reads jarvis.sh's
 # fixture helpers and starts its own shells, and leaves the stock shell.
 open-split

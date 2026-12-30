@@ -423,6 +423,23 @@ function userBinds(text, hyprDir) {
     return result;
 }
 
+// Read the live layer and naming option together with the device list. A
+// second keyboard of the same name gets a suffix and misses the device rule.
+function textKeyboardRequest(file) {
+    var name = Layer.virtualKeyboardName(file);
+    return ["hyprctl", "eval", [
+        'local name = "' + name + '"',
+        'if hl.get_config("misc.name_vk_after_proc") ~= true or not hl.__vgs_text_keyboards or not hl.__vgs_text_keyboards[name] then return end',
+        'for _, device in ipairs(hl.get_devices()) do if device.name == name then return end end',
+        'error("vgs-text-keyboard=" .. name, 0)'
+    ].join("\n")];
+}
+
+function textKeyboardReady(file, text) {
+    // Hyprland 0.57.2 ConfigManager::eval prefixes Lua errors with "error: ".
+    return text.trim() === "error: vgs-text-keyboard=" + Layer.virtualKeyboardName(file);
+}
+
 // The one `hyprctl eval` argv that asks the layer for the user's own
 // permission rules and options (HyprlandLayer.USER_PERMISSIONS), raised as
 // USER_VALUES_REQUEST raises its answer; `absent` where Hyprland holds no

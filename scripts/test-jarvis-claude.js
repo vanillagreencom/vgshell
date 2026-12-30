@@ -102,8 +102,8 @@ world(async () => {
             router.register("screen-task", { commands: [], timeoutMs: 1000, cancellable: false,
                 preflight: async () => options.screen.screenTask.end === "missing" ? () => options.screen : null,
                 start(call, done) { starts.push({ call }); done(options.screen); } });
-            router.register("input", { commands: ["wtype"], timeoutMs: 1000, cancellable: false,
-                observe: () => ({ target: { kind: "application", id: "mail", window: "0xa1" }, text: { effective: [] } }),
+            router.register("typing", { commands: ["wtype"], timeoutMs: 1000, cancellable: false,
+                observe: () => ({ target: { kind: "application", id: "mail", window: "0xa1" }, text: true }),
                 start(call, done) { starts.push({ call }); done({ outcome: "completed", content: "typed" }); } });
         }
         runner.dispatch({ type: "snapshot", locked: false, engine: "chained", configured: true, settings: { holdToTalk: true } });

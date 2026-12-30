@@ -1764,6 +1764,18 @@ Item {
             try {
                 if (message.kind === "input.observe") {
                     const args = message.args;
+                    if (args[0] === "text") {
+                        if (args[1] !== shell.manifest.hyprland.textKeyboard) {
+                            done({ ok: false, error: "text-context" });
+                            return;
+                        }
+                        shell.hyprland.checkTextKeyboard(ready => {
+                            if (serial !== childSerial || lifetime.kind !== "ready" || !child.running) return;
+                            if (ready) shell.compositor.observeInput(null, done);
+                            else done({ ok: false, error: "text-context" });
+                        });
+                        return;
+                    }
                     const point = args.length === 2 ? { x: args[0], y: args[1] } : (args[0] ?? null);
                     shell.compositor.observeInput(point, done);
                 } else {

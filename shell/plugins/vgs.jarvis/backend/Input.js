@@ -2,6 +2,10 @@
 // targets and layout identities through ShellRequests. No device is opened.
 "use strict";
 const cp = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+const Private = require("./Private.js");
+const TEXT_KEYBOARD = "vgs-jarvis-typing";
 const Tools = require("./Tools.js");
 
 class InputRefusal extends Error {}
@@ -9,28 +13,44 @@ class InputRefusal extends Error {}
 /** create({request,environment,commands}) owns command children and observations.
  * wtype's single-key map emits raw XKB code 9 (atx/wtype main.c upload_keymap).
  * Core also resolves that code in the global translation map: Hyprland resolves symbols against its
- * native map when resolve_binds_by_sym is false. Policy judges text's generated
- * codes and symbols, including possible held physical modifiers.
+ * native map when resolve_binds_by_sym is false. Text uses a separate executable
+ * name so Hyprland can bypass shortcut matching for its keyboard alone.
  * ydotool debug connects its existing daemon socket and emits no input event
  * (ReimuNotMoe/ydotool Client/ydotool.c). It never starts a daemon.
  */
-function create({ request, environment, commands, timeoutMs = 2000 }) {
+function create({ request, environment, commands, runtime, find, timeoutMs = 2000 }) {
+    let directory;
+    let writer;
+    let typing;
+    function removeWriter() {
+        if (directory === undefined) return;
+        if (writer !== undefined) fs.unlinkSync(writer);
+        fs.rmdirSync(directory);
+        directory = writer = undefined;
+    }
     let closed = false;
     const children = new Set();
     const observations = new WeakMap();
-    function execute(name, args, stopOnClose) {
+    function execute(name, args, stopOnClose, call) {
         return new Promise((resolve, reject) => {
-            const child = cp.execFile(name, args, { env: environment, encoding: "utf8", timeout: timeoutMs,
+            // wtype waits for two compositor round trips and sleeps 4 ms per key.
+            const timeout = call ? timeoutMs + 10 * Buffer.byteLength(call.args.text) : timeoutMs;
+            const child = cp.execFile(name, args, { env: environment, encoding: "utf8", timeout,
                 maxBuffer: 16384, killSignal: "SIGKILL" }, (error, stdout) => {
                 children.delete(child);
+                if (call) {
+                    typing = undefined;
+                    if (closed) removeWriter();
+                }
                 if (error) {
-                    const failure = new Error("input-command:" + name);
+                    const failure = new Error("input-command:" + (call ? "wtype" : name));
                     failure.deliveryPossible = child.pid !== undefined;
                     failure.killed = child.killed && child.signalCode === "SIGKILL";
                     reject(failure);
                 } else resolve(stdout);
             });
             if (stopOnClose) children.add(child);
+            if (call) typing = { call, child };
         });
     }
     async function command(name, args) {
@@ -66,6 +86,20 @@ function create({ request, environment, commands, timeoutMs = 2000 }) {
             try { await command("wtype", ["--", ""]); offered.push("wtype"); }
             catch { /* No keys are emitted by the empty-text readiness probe. */ }
         }
+        if (offered.includes("wtype") && !closed) {
+            try {
+                Private.directory(runtime);
+                directory = fs.mkdtempSync(path.join(runtime, "typing-"));
+                const file = path.join(directory, TEXT_KEYBOARD);
+                fs.copyFileSync(find("wtype"), file, fs.constants.COPYFILE_EXCL);
+                writer = file;
+                fs.chmodSync(writer, 0o700);
+                await command(writer, ["--", ""]);
+                textRecord.commands = ["wtype"];
+            } catch {
+                removeWriter();
+            }
+        }
         if (pointer === "wlrctl") {
             try { await command("wlrctl", ["pointer", "scroll", "0", "0"]); }
             catch { pointer = null; }
@@ -91,22 +125,20 @@ function create({ request, environment, commands, timeoutMs = 2000 }) {
         }
         try {
             const input = {};
-            if (!isPointer) {
-                const resolved = await ask("input.keys", call.id === "input.key" ? [a.chord, "code:9"] : ["code:9"], checkpoint);
-                const offset = call.id === "input.key" ? 2 : 1;
-                const effective = resolved.keys.slice(offset);
-                if (call.id === "input.text") input.text = { effective: effective.concat(resolved.translation.slice(offset)) };
-                else {
-                    const chord = resolved.keys[0], raw = resolved.translation[1];
-                    input.key = { request: a.chord, chord, effective,
-                        emitted: { ...raw, modifiers: chord.modifiers },
-                        emittedEffective: resolved.translation.slice(offset) };
-                    input.keysym = chord.keysym;
-                }
+            if (call.id === "input.key") {
+                const resolved = await ask("input.keys", [a.chord, "code:9"], checkpoint);
+                const chord = resolved.keys[0], raw = resolved.translation[1];
+                input.key = { request: a.chord, chord, effective: resolved.keys.slice(2),
+                    emitted: { ...raw, modifiers: chord.modifiers },
+                    emittedEffective: resolved.translation.slice(2) };
+                input.keysym = chord.keysym;
             }
             // Read the target last, after XKB resolution. A slow keymap read
             // must not retain the earlier window or keyboard focus.
-            const fact = await ask("input.observe", point(call), checkpoint);
+            const text = call.id === "input.text";
+            if (text && (writer === undefined || typing !== undefined)) return { refusal: "text-context" };
+            const fact = await ask("input.observe", text ? ["text", TEXT_KEYBOARD] : point(call), checkpoint);
+            if (text) input.text = true;
             input.target = fact.target; input.cursor = fact.cursor;
             observations.set(call, input);
             return input;
@@ -114,7 +146,7 @@ function create({ request, environment, commands, timeoutMs = 2000 }) {
     }
     function argv(call, input) {
         const a = call.args;
-        if (call.id === "input.text") return ["wtype", ["--", a.text]];
+        if (call.id === "input.text") return [writer, ["--", a.text]];
         if (call.id === "input.key") {
             const names = { SUPER: "logo", CTRL: "ctrl", ALT: "alt", SHIFT: "shift" };
             const modifiers = input.key.chord.modifiers.map(mod => names[mod]);
@@ -137,7 +169,8 @@ function create({ request, environment, commands, timeoutMs = 2000 }) {
             const answer = authorize(input);
             if (answer.kind !== "allow") throw new InputRefusal(answer.reason);
         };
-        if (Tools.refine(call).input === "pointer") {
+        const text = call.id === "input.text";
+        if (text || Tools.refine(call).input === "pointer") {
             if (call.args.x !== undefined)
                 await ask("compositor.moveCursor", [call.args.x, call.args.y], checkpoint);
             const prior = input;
@@ -149,10 +182,15 @@ function create({ request, environment, commands, timeoutMs = 2000 }) {
         }
         const [name, args] = argv(call, input);
         checkpoint();
-        try { await command(name, args); }
+        try {
+            if (text) await execute(name, args, true, call);
+            else await command(name, args);
+        }
         catch (error) {
             if (!error.deliveryPossible) throw error;
-            return { outcome: "unknown", content: "Input transport did not finish. Delivery may be partial: " + error.message };
+            return { outcome: "unknown", content: text
+                ? "Typing stopped. Part of the text may be in the window."
+                : "Input transport did not finish. Delivery may be partial: " + error.message };
         }
         // Delivery already happened. A failed readback cannot turn it into
         // a failed action that a caller could safely retry.
@@ -171,8 +209,17 @@ function create({ request, environment, commands, timeoutMs = 2000 }) {
                 ? { outcome: "refused", reason: error.message }
                 : { outcome: "failed", content: error.message }));
         } };
-    return { record, ready: async () => { record.commands = await ready(); return record; },
-        close() { closed = true; for (const child of children) child.kill("SIGKILL"); } };
+    const textRecord = { ...record, timeoutMs: 60000, cancellable: true,
+        withheld: "Jarvis could not start its typing keyboard. Check input in Jarvis Setup.",
+        cancel(call) {
+            if (typing?.call === call) typing.child.kill("SIGKILL");
+        } };
+    return { record, textRecord, ready: async () => { record.commands = await ready(); return record; },
+        close() {
+            closed = true;
+            for (const child of children) child.kill("SIGKILL");
+            if (typing === undefined) removeWriter();
+        } };
 }
 
 module.exports = { create };

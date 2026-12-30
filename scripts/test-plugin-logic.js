@@ -1665,6 +1665,13 @@ function suite(ctx, configLogic, check) {
     check("hyprland.monitors setting must exist", ctx.validateManifest(Object.assign({}, svc, { capabilities: ["monitors"], settings: {}, hyprland: { monitors: "outputs" } }), "/p").error, "hyprland.monitors names no settings key \"outputs\"");
     check("hyprland.monitors has no schema row", ctx.validateManifest(Object.assign({}, svc, { capabilities: ["monitors"], settings: { outputs: false }, schema: { outputs: { type: "boolean", label: "Outputs" } }, hyprland: { monitors: "outputs" } }), "/p").error, "hyprland.monitors must not name a schema entry");
     check("hyprland.monitors default is judged", ctx.validateManifest(Object.assign({}, svc, { capabilities: ["monitors"], settings: { outputs: { "DP-1\"": { disabled: false } } }, hyprland: { monitors: "outputs" } }), "/p").error, "hyprland.monitors default.DP-1\" identifier refused");
+    for (const [name, capabilities, ok] of [["vgs-typing", ["hyprland"], true], ["../typing", ["hyprland"], false],
+        ["bad\"name", ["hyprland"], false], ["vgs-typing", [], false]]) {
+        const result = ctx.validateManifest({ ...svc, capabilities, hyprland: { textKeyboard: name } }, "/p");
+        check("text keyboard " + name + " with " + capabilities, result.ok, ok);
+        if (ok) check("text keyboard reaches the layer", ctx.hyprlandSection({}, result.manifest).textKeyboard, name);
+    }
+
     // hyprland.permissions rows over a service with a boolean `hosting` and a
     // number `size`, holding capability `hyprland` unless the row names
     // others: [name, permissions, want error, "" for accepted, capabilities].
@@ -4275,7 +4282,7 @@ const CONTROLS = [
     ["an appearance unset removes the member", "if (value === undefined) delete appearance[key];", "if (false) delete appearance[key];"],
     ["an empty appearance is removed", "if (Object.keys(appearance).length > 0) out.appearance = appearance;\n    else delete out.appearance;", "out.appearance = appearance;"],
     ["the appearance key is seeded from the effective one", ": isPlainObject(effective) && isPlainObject(effective.appearance) ? clone(effective.appearance) : {};", ": {};"],
-    ["hyprland monitors is a key", 'var HYPRLAND_KEYS = ["binds", "layerRules", "appearance", "options", "pads", "monitors", "permissions", "shadows"];', 'var HYPRLAND_KEYS = ["binds", "layerRules", "appearance", "options", "pads", "permissions", "shadows"];'],
+    ["hyprland monitors is a key", 'var HYPRLAND_KEYS = ["binds", "layerRules", "appearance", "options", "pads", "monitors", "permissions", "shadows", "textKeyboard"];', 'var HYPRLAND_KEYS = ["binds", "layerRules", "appearance", "options", "pads", "permissions", "shadows"];'],
     ["optionsFrom needs a string", "if (entry.type !== \"string\")\n                return at + \".optionsFrom needs type string\";", "if (false)\n                return at + \".optionsFrom needs type string\";"],
     ["hyprland monitors need the capability", "if (monitors !== undefined && capabilities.indexOf(\"monitors\") === -1)\n        return \"hyprland.monitors needs capability monitors\";", "if (false)\n        return \"hyprland.monitors needs capability monitors\";"],
     ["hyprland monitors setting must exist", "if (!hasOwn(settings, raw.hyprland.monitors))\n                return { ok: false, error: \"hyprland.monitors names no settings key \" + JSON.stringify(raw.hyprland.monitors) };", "if (false)\n                return { ok: false, error: \"hyprland.monitors names no settings key \" + JSON.stringify(raw.hyprland.monitors) };"],
@@ -4332,7 +4339,7 @@ const CONTROLS = [
     ["secrets is a manifest key", "\"tui\", \"menu\", \"secrets\", ", "\"tui\", \"menu\", "],
     ["secrets is a capability", "\"doctor\", \"secrets\", ", "\"doctor\", "],
     ["hyprland is a capability", "\"secrets\", \"hyprland\", ", "\"secrets\", "],
-    ["options is a hyprland key", 'var HYPRLAND_KEYS = ["binds", "layerRules", "appearance", "options", "pads", "monitors", "permissions", "shadows"];', 'var HYPRLAND_KEYS = ["binds", "layerRules", "appearance", "pads", "monitors", "permissions", "shadows"];'],
+    ["options is a hyprland key", 'var HYPRLAND_KEYS = ["binds", "layerRules", "appearance", "options", "pads", "monitors", "permissions", "shadows", "textKeyboard"];', 'var HYPRLAND_KEYS = ["binds", "layerRules", "appearance", "pads", "monitors", "permissions", "shadows"];'],
     ["options alone declare something", "appearance === undefined && options === undefined && hyprland.pads === undefined && monitors === undefined", "appearance === undefined && hyprland.pads === undefined && monitors === undefined"],
     ["options are judged", "return hyprlandOptionsError(options, schema);", "return \"\";"],
     ["options are a non-empty object", "if (!isPlainObject(options) || Object.keys(options).length === 0)", "if (false)"],
@@ -4629,7 +4636,7 @@ const CONTROLS = [
     ["a required step never hides", "if (entry.setup === true && statusStateHidden(value)) return false;", "if (statusStateHidden(value)) return false;"],
     ["a placeholder needs optionsFrom", "if (entry.optionsFrom === undefined)\n                return at + \".placeholder needs optionsFrom\";", "if (false)\n                return at + \".placeholder needs optionsFrom\";"],
     ["a placeholder is a bounded printable line", "if (!isPrintableLine(entry.placeholder, STATUS_LABEL_MAX))", "if (false)"],
-    ["pads are a hyprland key", 'var HYPRLAND_KEYS = ["binds", "layerRules", "appearance", "options", "pads", "monitors", "permissions", "shadows"];', 'var HYPRLAND_KEYS = ["binds", "layerRules", "appearance", "options", "monitors", "permissions", "shadows"];'],
+    ["pads are a hyprland key", 'var HYPRLAND_KEYS = ["binds", "layerRules", "appearance", "options", "pads", "monitors", "permissions", "shadows", "textKeyboard"];', 'var HYPRLAND_KEYS = ["binds", "layerRules", "appearance", "options", "monitors", "permissions", "shadows"];'],
     ["pads are judged", "var padsBad = Pads.manifestError(hyprland.pads, capabilities, schema);", "var padsBad = \"\";"],
     ["a manifest carries its pads", "            pads: raw.hyprland.pads,\n", "            pads: undefined,\n"],
     ["pads are expanded", "var pads = Pads.expand(declared.pads, settings, keys, ConfigLogic.hyprlandKey);", "var pads = Pads.expand(undefined, settings, keys, ConfigLogic.hyprlandKey);"],

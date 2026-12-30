@@ -80,7 +80,7 @@ function faultProblem(row) {
 
 // Causes with nothing for the owner to do: he chose them himself, a newer
 // request took their place, or the same request is refused every time.
-var SETTLED = ["cancel", "stop", "replaced", "privilege-elevation", "protected-path", "outside-home", "own-shortcut",
+var SETTLED = ["cancel", "stop", "replaced", "privilege-elevation", "protected-path", "outside-home",
     "jarvis-chord", "protected-target", "password-target", "terminal-input", "area-cancelled"];
 // Causes that Jarvis's Settings page can lift.
 var SETTINGS_CAUSES = ["terminal-text", "unconfined-command", "allowed-grants", "policy-profile", "executor-unavailable",
@@ -137,10 +137,9 @@ function explain(row) {
         "input-keymap-changed": "The keyboard layout changed while Jarvis checked the input.",
         "input-size": "The text was too long to type in one action.",
         "input-daemon-unavailable": "The service that sends pointer input was unavailable.",
-        "own-shortcut": "This text could trigger one of Jarvis’s shortcuts.",
         "jarvis-chord": "This key combination could trigger one of Jarvis’s shortcuts.",
         "key-context": "Jarvis could not verify the key combination against the desktop shortcuts.",
-        "text-context": "Jarvis could not check which desktop shortcuts the text might trigger.",
+        "text-context": "Jarvis could not verify that typing bypasses shortcuts. Check the VGS layer in Hyprland.",
         "browser-target": "Jarvis could not identify the site for this browser action.",
         "browser-reference": "Jarvis could not find the page element for this action.",
         "desktop-target": "This input needs a desktop window.",

@@ -2249,6 +2249,17 @@ const shellText = fs.readFileSync(shellFile, "utf8");
 verify(load(logicFile), load(configFile), load(layerFile), shellText);
 verifyWindowShadows(load(layerFile));
 verifyPermissions(load(layerFile));
+
+function verifyTextKeyboard(layer) {
+    const lines = layer.textKeyboardLines([{ textKeyboard: "acme-typing" }]);
+    const result = childProcess.spawnSync("lua", ["-"], { encoding: "utf8", input: [
+        'hl = { device = function(d) assert(d.name == "hl-virtual-keyboard-acme-typing" and d.keybinds == false and d.release_pressed_on_close == true) end }',
+        ...lines,
+        'assert(hl.__vgs_text_keyboards["hl-virtual-keyboard-acme-typing"])'
+    ].join("\n") });
+    assert.equal(result.status, 0, result.stderr);
+}
+verifyTextKeyboard(load(layerFile));
 verifySameActionAliases(load(layerFile));
 verifyDifferentActionAliases(load(layerFile));
 verifyRefusedAliasMap(load(layerFile));
@@ -2727,7 +2738,7 @@ const CONTROLS = [
     [logicFile, "hyprland keys", "if (HYPRLAND_KEYS.indexOf(keys[u]) === -1)", "if (false)"],
     [logicFile, "binds list", "if (!Array.isArray(binds))", "if (false)"],
     [logicFile, "rules list", "if (!Array.isArray(rules))", "if (false)"],
-    [logicFile, "declares something", "if (binds.length === 0 && rules.length === 0 && appearance === undefined && options === undefined && hyprland.pads === undefined && monitors === undefined && hyprland.permissions === undefined && hyprland.shadows === undefined)", "if (false)"],
+    [logicFile, "declares something", "if (binds.length === 0 && rules.length === 0 && appearance === undefined && options === undefined && hyprland.pads === undefined && monitors === undefined && hyprland.permissions === undefined && hyprland.shadows === undefined && hyprland.textKeyboard === undefined)", "if (false)"],
     [logicFile, "binds need shortcut", "if (binds.length > 0 && capabilities.indexOf(\"shortcut\") === -1)", "if (false)"],
     [logicFile, "bind object", "if (!isPlainObject(bind))", "if (false)"],
     [logicFile, "bind keys", "if (HYPRLAND_BIND_KEYS.indexOf(bindKeys[k]) === -1)", "if (false)"],
@@ -3017,6 +3028,7 @@ const CONTROLS = [
     [layerFile, "a no-window answer names its key", "return \\\"vgs-pad=no-window name=\\\" .. name", "return \\\"vgs-pad: holds no window \\\" .. name"],
     [layerFile, "an unreadable file is reported", "event.notFound ? state.failure : \"read=failed \" + event.detail, text", "state.failure, text"],
     [layerFile, "the rules act only from the next Hyprland start", " && prior[1] !== instance && (prior[3]", " && (prior[3]", verifyPermissions],
+    [layerFile, "the typing keyboard skips shortcuts", "keybinds = false, release_pressed_on_close = true", "keybinds = true, release_pressed_on_close = true", verifyTextKeyboard],
     [layerFile, "enforcement follows the declared setting", "var enforced = launched && owner.permissions.enforce;", "var enforced = launched;", verifyPermissions],
     [layerFile, "a later write keeps the instance the rules loaded in", ": launched ? prior[1] : instance || \"unknown\";", ": instance || \"unknown\";", verifyPermissions],
     [layerFile, "an unwired layer writes no rule", "var state = permissions.consent === \"unwired\" ? \"unwired\" : ", "var state = ", verifyPermissions],

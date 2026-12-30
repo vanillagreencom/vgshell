@@ -65,7 +65,7 @@ world(async () => {
         const observe = (call, observed = target) => {
             const chord = { modifiers: ["SUPER"], keycode: 38 };
             if (options.observationRefusal !== undefined) return { refusal: options.observationRefusal };
-            return { target: observed, text: { effective: [] },
+            return { target: observed, text: true,
                 key: { request: call.args.chord, chord, effective: [], emitted: chord, emittedEffective: [] } };
         };
         // The saved Always allow keys, the confirmations saved forward keys
@@ -80,7 +80,7 @@ world(async () => {
             allow: (grant, label, confirmation) => saved.push({ grant, label, rows: rows().length,
                 ...(confirmation === undefined ? {} : { confirmation }) }) });
         Object.assign(ports, router.ports);
-        for (const executor of ["windows", "compositor", "files", "input", "sandbox", "browser", "harness", "vision", ...(options.executors ?? [])]) {
+        for (const executor of ["windows", "compositor", "files", "input", "typing", "sandbox", "browser", "harness", "vision", ...(options.executors ?? [])]) {
             if (executor === "browser" && options.browser) continue;
             router.register(executor, { commands: ["hyprctl", "wtype", "wlrctl", "bwrap", "agent-browser", "grim"],
                 timeoutMs: 1000, cancellable: true,
@@ -1008,7 +1008,7 @@ esac
                 ["refused: keymap=resolver-failed", "input-keymap-unavailable", "could not read"],
                 ["refused: keymap=layout-changed", "input-keymap-changed", "layout changed"],
                 ["password-target", "password-target", "password field"],
-                ["own-shortcut", "own-shortcut", "shortcut"],
+                ["text-context", "text-context", "shortcut"],
                 ["input-size", "input-size", "too long"],
                 ["input-request:timeout fixture-private-detail", "action-refused", "refused this action"],
                 ["refused: input=overlap fixture-private-detail", "action-refused", "refused this action"]
@@ -1392,7 +1392,7 @@ esac
             const router = implementation.create({ session: Session, state: () => w.runner.state,
                 dispatch: () => {}, context: () => ({ profile: "standard", locked: false }),
                 audit: w.audit, result: value => w.results.push(value) });
-            router.register("input", { commands: ["wtype"], timeoutMs: 10, cancellable: false, start() {} });
+            router.register("typing", { commands: ["wtype"], timeoutMs: 10, cancellable: false, start() {} });
             assert.equal(router.route({ kind: "tool-call", id: "model", tool: "input.text", arguments: text },
                 { gen: w.runner.state.turn.gen, op: w.runner.state.turn.op }).reason, "input-target");
         }],

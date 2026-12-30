@@ -2629,7 +2629,7 @@ def prepare_jarvis_gate(file, gate, seen):
 SCRIPTED_FIXTURE = "scripted-fixture.js"
 SCRIPTED_ENGINE = "ChainedEngine.js"
 SCRIPTED_DAEMON = "jarvisd.js"
-SCRIPTED_DAEMON_TREES = ("tree-jarvis-keys-", "tree-jarvis-console-", "tree-open-split-")
+SCRIPTED_DAEMON_TREES = ("tree-jarvis-typing-", "tree-jarvis-keys-", "tree-jarvis-console-", "tree-open-split-")
 SCRIPTED_ENGINE_TREES = (*SCRIPTED_DAEMON_TREES, "tree-jarvis-bubble-")
 
 
@@ -2881,6 +2881,17 @@ def instrument_daemon_text(gates, engine, indicator, text):
     )
     separator = scripted_separator(text, body, anchor.start("name"))
     edits = [(anchor.end(), anchor.end(), separator + separator.join(installation)), (start, end, json.dumps(engine))]
+    if indicator == "typing":
+        # The row checks the nested socket before supplying its absolute path.
+        # J09 otherwise gives the daemon neither a display nor any input tools.
+        environment = re.compile(r"\s*(?P<name>const\s+environment)\s*=\s*hyprctlEnvironment\s*\(\s*\)\s*;")
+        body, declaration = first_hello_statement(code, loop, environment, f"{owner}.input.environment")
+        display = 'process.env.WAYLAND_DISPLAY = fs.readFileSync(' + json.dumps(str(Path(gates) / "socket")) + ', "utf8");'
+        at = declaration.start("name")
+        edits.append((at, at, display + scripted_separator(text, body, at)))
+        driver = ('require(path.join(process.argv[3], "scripts/fixtures/jarvis/desktop-driver.js")).drive('
+                  + json.dumps(gates) + ', runner, router);')
+        edits[0] = (anchor.end(), anchor.end(), separator + separator.join(installation + (driver,)))
     if indicator == "synthetic":
         statement = 'runner.dispatch({ type: "indicator", gen: runner.state.gen, shown: true, bar: "gone" });'
         edits.append((at, at, statement + scripted_separator(text, snapshot, at)))
@@ -2890,10 +2901,12 @@ def instrument_daemon_text(gates, engine, indicator, text):
 
 
 def prepare_instrument(file, gates, engine, indicator):
-    if engine not in ("chained", "duplex") or indicator not in ("synthetic", "mapped"):
+    if engine not in ("chained", "duplex") or indicator not in ("synthetic", "mapped", "typing"):
         raise Refused("scripted-instrument=unknown-mode")
     protected_depth, target = scripted_path(file, SCRIPTED_DAEMON, "scripted-instrument")
     smoke = bool(os.environ.get("VGSHELL_WORLD_ROOT"))
+    if indicator == "typing" and (not smoke or not target[protected_depth + 2].startswith("tree-jarvis-typing-")):
+        raise Refused("unsafe-path=scripted-typing")
     gate_root = target[:protected_depth + (2 if smoke else 0)]
     gate_parts = canonical_parts(gates)
     if len(gate_parts) <= len(gate_root) or gate_parts[:len(gate_root)] != gate_root:

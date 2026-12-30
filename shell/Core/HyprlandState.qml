@@ -186,6 +186,17 @@ Scope {
             get foreignBinds() { return root.foreignKeys === null ? null : Logic.frozenJson(root.foreignKeys); },
             get permissions() { return root.permissionState !== null && root.permissionState.id === ctx.id ? root.permissionState.state : null; },
             get workspaceRules() { return root.workspaceRules === null ? null : Logic.frozenJson(root.workspaceRules); },
+            checkTextKeyboard: done => {
+                const file = ctx.manifest.hyprland?.textKeyboard;
+                if (!ctx.active || file === undefined) return;
+                if (!root.active || keyboardReader.currentRequest !== null) {
+                    done(false);
+                    return;
+                }
+                keyboardReader.read(State.textKeyboardRequest(file), { file: file, done: ready => {
+                    if (ctx.active) done(ready);
+                } });
+            },
             resolveKeys: (keys, done) => {
                 if (!ctx.active) return;
                 root.resolveKeys(keys, value => { if (ctx.active) done(State.pluginKeys(value)); }, ctx);
@@ -917,6 +928,15 @@ Scope {
                 root.userBindRows = read.binds;
             }
             root.userBindsPending = false;
+        }
+    }
+
+    HyprctlReader {
+        id: keyboardReader
+        label: "text-keyboard"
+        onReadDone: (request, text, failure) => {
+            currentRequest = null;
+            request.done(root.active && State.textKeyboardReady(request.file, text));
         }
     }
 

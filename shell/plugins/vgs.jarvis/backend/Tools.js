@@ -115,7 +115,7 @@ const TABLE = {
     "apps.terminal": { sentence: "Open a terminal", effect: "reversible", executor: "apps", command: "hyprctl", schema: {}, heard: [[["open the terminal", "open a terminal", "open terminal", "open a new terminal"], {}]] },
     "apps.open": { sentence: "Open {path}", effect: "reversible", executor: "apps", command: "gio", schema: { path: absolute }, paths: [["path", "read"]] },
     "apps.url": { sentence: "Open {url}", effect: "reversible", executor: "apps", command: "gio", schema: { url: url } },
-    "input.text": { sentence: "Type this exact text:\n{text}", effect: "input", executor: "input", command: "wtype", schema: { text: text }, input: "text" },
+    "input.text": { sentence: "Type this exact text:\n{text}", effect: "input", executor: "typing", command: "wtype", schema: { text: text }, input: "text" },
     "input.key": { sentence: "Press {chord}", effect: "input", executor: "input", command: "wtype", schema: { chord: text }, input: "key",
         heard: [[["next tab"], { chord: "CTRL+Tab" }, "spoken"],
             [["previous tab"], { chord: "CTRL+SHIFT+Tab" }, "spoken"],

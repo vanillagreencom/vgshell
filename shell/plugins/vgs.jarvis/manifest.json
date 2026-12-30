@@ -50,6 +50,7 @@
       "description": "Soft tones mark conversation start and stop. Jarvis records your words without dictation tones." }
   },
   "hyprland": {
+    "textKeyboard": "vgs-jarvis-typing",
     "binds": [
       { "shortcut": "talk", "key": "SUPER+code:44", "hold": true, "info": "Press Talk to start. While listening, press again to send your words. An empty recording closes the call.\nWith Hold to talk on, hold Talk while you speak, then release it to hear the reply.\nReleasing a silent hold closes the call.\nHolding Talk also interrupts a reply." },
       { "shortcut": "voice-mute", "key": "SUPER+CTRL+M", "info": "Jarvis shows replies on screen while its voice is muted.\nVoice mute stays on after a restart." },

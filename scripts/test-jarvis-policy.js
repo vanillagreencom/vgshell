@@ -25,7 +25,7 @@ world(() => {
     const { home, project, roots } = seed();
     const newFile = path.join(project, "new");
     const existing = path.join(project, "existing");
-    const input = { target: { kind: "application", id: "org.example.Editor" }, text: { effective: [] } };
+    const input = { target: { kind: "application", id: "org.example.Editor" }, text: true };
     const site = { target: { kind: "site", id: "https://example.test", password: false } };
     const context = { profile: "standard", locked: false, taint: { kind: "clean" },
         denied: Denied.create(roots), input, grants: [] };
@@ -107,7 +107,7 @@ world(() => {
     const editor = "application:org.example.Editor";
     const editorLine = "Any input anywhere in org.example.Editor";
     const other = { ...input, target: { kind: "application", id: "org.example.Other" } };
-    const typedTerminal = { target: { kind: "terminal", id: "org.example.Terminal" }, text: { effective: [] } };
+    const typedTerminal = { target: { kind: "terminal", id: "org.example.Terminal" }, text: true };
     const writeExisting = "harness.files:destructive:write=" + existing;
     // A key that holds two paths takes them under a literal root of fixed
     // length, so it stays within 256 units whatever the scratch path. Its
@@ -340,13 +340,11 @@ world(() => {
         asks("input", false, "site:https%3A//example.test", "Click and type anything on https://example.test", { scope: "site:https://example.test" }));
     assert.deepEqual(Policy.decide(browserInput, { ...context, input: site, grants: ["site:https://example.test"] }),
         { kind: "allow", effect: "input" });
-    const terminal = { target: { kind: "terminal", id: "org.example.Terminal" }, text: { effective: [] } };
+    const terminal = { target: { kind: "terminal", id: "org.example.Terminal" }, text: true };
     for (const profile of ["cautious", "standard"])
         for (const kind of ["clean", "tainted"])
             refuse(Policy, effects.input, { ...context, profile, input: terminal, taint: { kind } }, "terminal-text");
-    const blockedTerminal = { ...terminal, text: { effective: [{ keycode: 9, modifiers: [], codepoint: 0 }] } };
-    assert.deepEqual(Policy.decide(effects.input, { ...context, input: blockedTerminal }),
-        { kind: "refuse", reason: "own-shortcut" });
+    refuse(Policy, effects.input, { ...context, input: { ...terminal, text: false } }, "text-context");
     for (const kind of ["clean", "tainted"])
         assert.deepEqual(Policy.decide(effects.input, { ...context, profile: "trusted", input: terminal, taint: { kind } }),
             asks("destructive", true, "input.text:destructive:terminal=org.example.Terminal", "Type any text in org.example.Terminal"));
@@ -605,7 +603,7 @@ world(() => {
     control("grant-identity", 'scope = input.target.kind + ":" + input.target.id;',
         'scope = input.target.kind + ":" + "org.example.Editor";',
         logic => assert.equal(logic.decide(effects.input, { ...context,
-            input: { target: { kind: "application", id: "org.example.Other" }, text: { effective: [] } },
+            input: { target: { kind: "application", id: "org.example.Other" }, text: true },
             grants: ["application:org.example.Editor"] }).kind, "confirm"));
     control("taint-upgrade", 'if (context.taint.kind === "tainted" && ["persistent", "exec", "input", "external"].includes(effect))',
         'if (false && context.taint.kind === "tainted" && ["persistent", "exec", "input", "external"].includes(effect))',

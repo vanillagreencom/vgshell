@@ -56,6 +56,10 @@ function suite(lib, check) {
     const listed = lib.devicesState(devices[0][1]).devices;
     check("touchpads: the pointers named touchpad or trackpad", lib.touchpads(listed), ["elan0676:00-04f3:3195-touchpad", "apple-inc.-magic-trackpad"]);
     check("touchpads: none read yet", lib.touchpads(null), null);
+    const marker = "error: vgs-text-keyboard=hl-virtual-keyboard-acme-typing";
+    check("loaded text keyboard", lib.textKeyboardReady("acme-typing", marker + "\n"), true);
+    check("missing text keyboard", lib.textKeyboardReady("acme-typing", ""), false);
+    check("different text keyboard", lib.textKeyboardReady("other", marker), false);
     check("devices request", lib.DEVICES_REQUEST, ["hyprctl", "-j", "devices"]);
     check("binds request", lib.BINDS_REQUEST, ["hyprctl", "-j", "binds"]);
 

@@ -2,7 +2,7 @@
 // Synthetic protocol and argv fixtures for the plan's input family. Every
 // child uses the J09 scratch world; no live desktop, authentication or device.
 "use strict";
-const { assert, fs, path, tree, world, seed, asyncControl, mutant } = require("./fixtures/jarvis/policy.js");
+const { assert, fs, path, tree, world, seed, mutant } = require("./fixtures/jarvis/policy.js");
 const { load } = require("../bin/lib/qml-library.js");
 const backend = path.join(tree, "shell/plugins/vgs.jarvis/backend");
 const file = path.join(backend, "Input.js");
@@ -18,6 +18,10 @@ const name = require("node:path").basename(process.argv[1]);
 const args = process.argv.slice(2);
 const write = row => fs.appendFileSync(process.env.INPUT_LOG, JSON.stringify(row) + "\\n");
 write([name, args]);
+if (name === "vgs-jarvis-typing" && args.at(-1) && process.env.INPUT_GAP) {
+    fs.watch(process.env.INPUT_GAP, () => {});
+    write(["typing"]);
+}
 if (process.env.INPUT_FAIL === name && (!process.env.INPUT_FAIL_INPUT_ONLY || args.at(-1) !== "")) process.exit(1);
 if (name === "ydotool" && args[0] === "click" && process.env.INPUT_GAP) {
     // ydotool 1.0.4 Client/tool_click.c: 0x40 presses, 0x80 releases.
@@ -66,14 +70,15 @@ async function main() {
                 const x = data.cursor.x;
                 data.cursor = { y: data.cursor.y, get x() { options.beforeDelivery(); return x; } };
             }
-            const answer = kind === "input.observe" && moving && options.movedRefusal !== undefined ? options.movedRefusal : "ok";
-            const reply = () => queueMicrotask(() => done(options.unread || options.readbackFailure && observed > 1 ? { kind: "timeout" } : { kind: "answer", answer, data }));
+            const answer = args[0] === "text" && options.unprotected && observed > 1 ? "text-context"
+                : kind === "input.observe" && moving && options.movedRefusal !== undefined ? options.movedRefusal : "ok";
+            const reply = () => queueMicrotask(() => done(options.unread || options.readbackFailure && observed > 2 ? { kind: "timeout" } : { kind: "answer", answer, data }));
             if (!heldOnce && moving && options.hold === kind) { heldOnce = true; heldReply = reply; signalHeld(); }
             else reply();
         };
         const gap = options.gap ? log + ".gap" : "";
         if (gap) fs.writeFileSync(gap, "");
-        const owner = module.create({ request, timeoutMs: options.gap ? undefined : 1000,
+        const owner = module.create({ request, runtime: root, find: name => path.join(root, "standins", name), timeoutMs: options.gap ? undefined : 1000,
             environment: { PATH: process.env.PATH, INPUT_LOG: log, INPUT_GAP: gap,
                 INPUT_FAIL: options.fail || "", INPUT_FAIL_INPUT_ONLY: options.inputOnly ? "1" : "" },
             commands: options.commands || ["wtype", "wlrctl", "ydotool"] });
@@ -98,7 +103,7 @@ async function main() {
         } finally { h.owner.close(); }
     }
     const argvRows = [
-        ["input.text", { text: "-literal\ntext" }, ["wtype", ["--", "-literal\ntext"]]],
+        ["input.text", { text: "-literal\ntext" }, ["vgs-jarvis-typing", ["--", "-literal\ntext"]]],
         ["input.key", { chord: "SUPER+A" }, ["wtype", ["-M", "logo", "-k", "a", "-m", "logo"]]],
         ["input.click", { x: 50, y: 60, button: "right" }, ["wlrctl", ["pointer", "click", "right"]]],
         ...["up", "down", "left", "right"].map(direction => ["input.scroll", { x: 50, y: 60, direction, steps: 3 },
@@ -106,7 +111,7 @@ async function main() {
                 String(direction === "left" ? -3 : direction === "right" ? 3 : 0)]]])
     ];
     for (const row of argvRows) await transport(require(file), ...row);
-    const control = asyncControl(file);
+    const control = (name, needle, replacement, check) => mutant(file, name, needle, replacement, check);
     async function atPointer(module) {
         for (const direction of ["up", "down"]) {
             const h = make(module, { commands: ["wlrctl"] });
@@ -157,46 +162,28 @@ async function main() {
     await mutant(path.join(backend, "Policy.js"), "own-emitted-code", 'if (key.emittedEffective.some(bound => sameChord(key.emitted, bound)))',
         'if (false && key.emittedEffective.some(bound => sameChord(key.emitted, bound)))', judge =>
             refusal(require(file), {}, ownGlobal, "input.key", { chord: "SUPER+A" }, "jarvis-chord", judge));
-    const ownText = h => h.effective([{ modifiers: [], keycode: 36, keysym: "Return", codepoint: 13 }]);
-    await refusal(require(file), {}, ownText, "input.text", { text: "literal" }, "own-shortcut");
-    await mutant(path.join(backend, "Policy.js"), "text-own-bind", 'bound.modifiers.length === 0', 'false && bound.modifiers.length === 0', judge =>
-        refusal(require(file), {}, ownText, "input.text", { text: "literal" }, "own-shortcut", judge));
     const heldNative = h => h.effective([{ modifiers: ["SUPER"], keycode: 38, keysym: "a", codepoint: 97 }]);
     for (const configure of [heldNative, ownGlobal])
         await refusal(require(file), {}, configure, "input.key", { chord: "A" }, "jarvis-chord");
     await mutant(path.join(backend, "Policy.js"), "physical-modifier-key", 'left.modifiers.every(mod => right.modifiers.includes(mod))',
         'left.modifiers.slice().sort().join(",") === right.modifiers.slice().sort().join(",")', judge =>
             refusal(require(file), {}, heldNative, "input.key", { chord: "A" }, "jarvis-chord", judge));
-    const textCases = [
-        ["native symbol with physical SUPER", "literal", "native", { modifiers: ["SUPER"], keycode: 46, keysym: "l", codepoint: 108 }],
-        ["global symbol with physical CTRL", "α", "global", { modifiers: ["CTRL"], keycode: 38, keysym: "Greek_alpha", codepoint: 0x3b1 }],
-        ["uppercase symbol", "A", "native", { modifiers: ["SUPER"], keycode: 38, keysym: "a", codepoint: 97 }],
-        ["generated escape code", "x", "global", { modifiers: ["SUPER"], keycode: 9, keysym: "Escape", codepoint: 27 }],
-        ["last generated code", "😀α😀x", "native", { modifiers: ["SUPER"], keycode: 11, keysym: "2", codepoint: 50 }],
-        ["newline maps to Return", "\n", "native", { modifiers: ["SUPER"], keycode: 36, keysym: "Return", codepoint: 13 }],
-        ["tab symbol", "\t", "native", { modifiers: ["SUPER"], keycode: 23, keysym: "Tab", codepoint: 9 }],
-        ["escape symbol", "\x1b", "native", { modifiers: ["SUPER"], keycode: 66, keysym: "Escape", codepoint: 27 }],
-        ["UTF-8 replacement symbol", "\ud800", "native", { modifiers: ["SUPER"], keycode: 38, keysym: "Ufffd", codepoint: 0xfffd }]
-    ];
-    const textCase = async (row, judge = Policy) => {
-        const [, text, map, bound] = row;
-        await refusal(require(file), {}, h => map === "native" ? h.effective([bound]) : h.globalEffective([bound]),
-            "input.text", { text }, "own-shortcut", judge);
-    };
-    for (const row of textCases) await textCase(row);
-    await mutant(path.join(backend, "Policy.js"), "text-generated-codes", 'bound.keycode >= 9 && bound.keycode < 9 + symbols.length',
-        'false', judge => textCase(textCases[4], judge));
-    await mutant(path.join(backend, "Policy.js"), "text-generated-symbols", 'bound.codepoint !== 0 && symbols.some(symbol =>',
-        'false && symbols.some(symbol =>', judge => textCase(textCases[0], judge));
-    await mutant(path.join(backend, "Policy.js"), "text-newline-symbol", 'symbol === "\\n" ? "\\r" : symbol',
-        'symbol', judge => textCase(textCases[5], judge));
-    for (const [text, bound] of [["😀😀", { modifiers: ["SUPER"], keycode: 10, codepoint: 0 }],
-        ["abc", { modifiers: ["SUPER"], keycode: 12, codepoint: 0 }], ["x", { modifiers: ["SUPER"], keycode: 8, codepoint: 0 }]]) {
-        const h = make(); const record = await h.owner.ready(); h.effective([{ ...bound, keysym: "fixture" }]);
-        const call = refined("input.text", { text });
-        assert.equal(Policy.decide(call, { ...context, input: await record.observe(call) }).kind, "allow", "only actual generated raw codes match");
-        h.owner.close();
+    const sentence = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789, é!\n";
+    await transport(require(file), "input.text", { text: sentence }, ["vgs-jarvis-typing", ["--", sentence]]);
+    async function lostRule(module) {
+        const h = make(module, { unprotected: true });
+        try {
+            await h.owner.ready();
+            const record = h.owner.textRecord;
+            const call = refined("input.text", { text: sentence });
+            assert.equal((await record.observe(call)).text, true);
+            assert.deepEqual(await h.run(call, record), { outcome: "refused", reason: "text-context" });
+            assert.deepEqual(h.requests, Array(2).fill(["input.observe", ["text", "vgs-jarvis-typing"]]));
+            assert.ok(!h.writes().some(([, args]) => args.includes(sentence)));
+        } finally { h.owner.close(); }
     }
+    await lostRule(require(file));
+    await control("typing-recheck", "if (text || Tools.refine(call).input", "if (Tools.refine(call).input", lostRule);
     await refusal(require(file), {}, null, "input.text", { text: "x".repeat(4097) }, "input-size");
     await control("text-bound", 'Buffer.byteLength(a.text) > 4096', 'false && Buffer.byteLength(a.text) > 4096', module =>
         refusal(module, {}, null, "input.text", { text: "x".repeat(4097) }, "input-size"));
@@ -283,21 +270,35 @@ async function main() {
     await readback(require(file));
     await control("delivered-readback", 'catch (error) { detail = "Readback unavailable: " + error.message + "."; }', 'catch (error) { throw error; }', readback);
     async function partial(module) {
-        const h = make(module, { fail: "wtype", inputOnly: true });
+        const h = make(module, { fail: "vgs-jarvis-typing", inputOnly: true });
         const record = await h.owner.ready();
         await record.observe(text);
         const answer = await h.run(text, record);
         assert.equal(answer.outcome, "unknown");
         assert.equal(answer.line, undefined);
-        assert.match(answer.content, /Delivery may be partial/);
+        assert.match(answer.content, /Part of the text/);
         h.owner.close();
     }
     await partial(require(file));
     await control("partial-transport", 'if (!error.deliveryPossible) throw error;', 'throw error;', partial);
+    const stopped = make(undefined, { gap: true });
+    await stopped.owner.ready();
+    const writer = stopped.owner.textRecord;
+    assert.equal(writer.cancellable, true);
+    await writer.observe(text);
+    const watcher = fs.watch(stopped.log, () => {
+        if (stopped.writes().some(([name]) => name === "typing")) writer.cancel(text);
+    });
+    try {
+        const answer = await stopped.run(text, writer);
+        assert.equal(answer.outcome, "unknown");
+        assert.equal(answer.line, undefined);
+        assert.ok(stopped.writes().some(([name]) => name === "typing"));
+    } finally { watcher.close(); stopped.owner.close(); }
     await helpEvidence();
     await routerEvidence();
     await pointerAuthority(make, refined);
-    console.log("jarvis-input: pass argv, target, own-bind, terminal, readiness and serial-observation controls");
+    console.log("jarvis-input: pass argv, target, isolated typing, terminal, readiness and serial-observation controls");
 }
 
 async function pointerAuthority(makeInput, refined) {
@@ -393,13 +394,13 @@ async function routerEvidence() {
             context: () => ({ profile, locked: false, denied: null }),
             audit: { record: () => ({ kind: "recorded" }), before: (row, action) => { action(); return { kind: "recorded" }; }, cleanup: (reason, action) => action() }, result: value => results.push(value) });
         Object.assign(ports, router.ports);
-        router.register("input", { commands: ["wtype"], timeoutMs: 1000, cancellable: false,
+        router.register("typing", { commands: ["wtype"], timeoutMs: 1000, cancellable: false,
             observe: () => new Promise(resolve => { answer = resolve; }), start: (call, done) => { starts.push(call); done({ outcome: "completed", content: "fixture" }); } });
         runner.dispatch({ type: "snapshot", engine: "chained", locked: false, configured: true, settings: { holdToTalk: true } }); runner.dispatch({ type: "indicator", gen: runner.state.gen, shown: true, bar: "gone" });
         runner.dispatch({ type: "talk-down" }); transcript("final", "fixture user");
         const route = () => router.route({ kind: "tool-call", id: "input-call", tool: "input.text", arguments: { text: "literal" } }, { gen: runner.state.gen, op: runner.state.turn.op });
         return { runner, router, starts, route, resolve: () => answer({ target: { kind: "application", id: "editor", window: "0xa1" },
-            text: { effective: [] } }), advance: n => { at += n; } };
+            text: true }), advance: n => { at += n; } };
     }
     const h = make(); const observed = h.route(); assert.equal(h.route().reason, "busy");
     h.resolve(); const hold = await observed; assert.equal(hold.kind, "held");

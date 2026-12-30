@@ -290,15 +290,6 @@ function sameChord(left, right) {
         && left.modifiers.every(mod => right.modifiers.includes(mod));
 }
 
-function textChord(bound, symbols) {
-    // wtype assigns raw XKB codes from 9 in distinct-character order. Its
-    // symbol map remaps newline to Return, tab to Tab and escape to Escape.
-    return bound.modifiers.length === 0
-        || bound.keycode >= 9 && bound.keycode < 9 + symbols.length
-        || bound.codepoint !== 0 && symbols.some(symbol =>
-            symbol.toLowerCase() === String.fromCodePoint(bound.codepoint).toLowerCase());
-}
-
 /**
  * Decide one model call using executor-owned facts.
  *
@@ -307,6 +298,7 @@ function textChord(bound, symbols) {
  * unknown lock refuses. denied is Denied.create's current snapshot; it is
  * read only when the call carries a path, so a producer may build it lazily.
  * J47/J51 supply input {target:{kind,id,password?}, key?} at send time.
+ * For text, text is true only after the shell checks the isolated keyboard.
  * For a key, key is {request, chord, effective, emitted, emittedEffective}.
  * Each identity is a layout-resolved {modifiers, keycode} record. J47 uses the core key
  * judge, then resolves symbols against the live keymap. A literal comparison
@@ -399,16 +391,7 @@ function decide(call, context) {
                 return { kind: "refuse", reason: "jarvis-chord" };
         }
         if (refined.input === "text") {
-            if (!input.text || !Array.isArray(input.text.effective) || !input.text.effective.every(bound => chord(bound)
-                    && Number.isSafeInteger(bound.codepoint) && bound.codepoint >= 0 && bound.codepoint <= 0x10ffff
-                    && !(bound.codepoint >= 0xd800 && bound.codepoint <= 0xdfff)))
-                return { kind: "refuse", reason: "text-context" };
-            // Model text travels through Node's UTF-8 encoder; an unpaired
-            // surrogate becomes U+FFFD before wtype reads it.
-            const symbols = [...new Set(Buffer.from(call.args.text).toString("utf8"))]
-                .map(symbol => symbol === "\n" ? "\r" : symbol);
-            if (input.text.effective.some(bound => textChord(bound, symbols)))
-                return { kind: "refuse", reason: "own-shortcut" };
+            if (input.text !== true) return { kind: "refuse", reason: "text-context" };
             if (input.target.kind === "terminal") {
                 if (context.profile !== "trusted") return { kind: "refuse", reason: "terminal-text", safetyLevel: "trusted",
                     message: "Typing into a terminal needs the Trusted safety level in Jarvis settings." };

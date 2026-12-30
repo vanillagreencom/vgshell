@@ -180,6 +180,7 @@ EXEMPT = (
     ("hyprland", "layerRules", "*", "namespace"), ("hyprland", "layerRules", "*", "blur"), ("hyprland", "layerRules", "*", "ignoreAlpha"),
     ("hyprland", "options"), ("hyprland", "pads"), ("hyprland", "monitors"), ("hyprland", "permissions"),
     ("hyprland", "shadows"),
+    ("hyprland", "textKeyboard"),  # Private executable name used to identify the compositor device.
 )
 
 # A clause's rest runs to its sentence's end: a `.`, `!`, `?` or `;` that

@@ -9,14 +9,15 @@ if (process.argv.length !== 2 || tree === null) {
     process.stderr.write("jarvis-input: arguments=tui-only\n");
     process.exitCode = 2;
 } else {
-    const { onPath } = require(path.join(tree, "bin/lib/judge-files.js"));
+    const { onPath, commandFile } = require(path.join(tree, "bin/lib/judge-files.js"));
     const environment = { PATH: process.env.PATH || "/usr/bin:/bin", LANG: "C.UTF-8" };
     for (const name of ["XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "YDOTOOL_SOCKET"])
         if (process.env[name] !== undefined) environment[name] = process.env[name];
     const owner = create({ request: () => { throw new Error("readiness-has-no-desktop-request"); },
-        environment, commands: ["wtype", "wlrctl", "ydotool"].filter(onPath) });
+        environment, runtime: environment.XDG_RUNTIME_DIR && path.join(environment.XDG_RUNTIME_DIR, "vgshell", "jarvis"),
+        find: commandFile, commands: ["wtype", "wlrctl", "ydotool"].filter(onPath) });
     void owner.ready().then(record => {
-        const keys = record.commands.includes("wtype");
+        const keys = owner.textRecord.commands.includes("wtype");
         const pointer = record.commands.find(command => command !== "wtype") || "unavailable";
         process.stdout.write((keys ? "Typing is ready." : "Typing is unavailable.") + "\n"
             + (pointer !== "unavailable" ? "Clicking and scrolling are ready." : "Clicking and scrolling are unavailable.") + "\n");

@@ -392,7 +392,7 @@ var SECRET_REASONS = ["undeclared", "disabled", "unlisted", "not-offered", "valu
 // rule setting and the programs Hyprland refuses screen capture. Data only;
 // the core renders it (HyprlandLayer.js), so no plugin text reaches the
 // compositor's Lua.
-var HYPRLAND_KEYS = ["binds", "layerRules", "appearance", "options", "pads", "monitors", "permissions", "shadows"];
+var HYPRLAND_KEYS = ["binds", "layerRules", "appearance", "options", "pads", "monitors", "permissions", "shadows", "textKeyboard"];
 var HYPRLAND_BIND_KEYS = ["shortcut", "key", "hold", "tap", "info"];
 var HYPRLAND_RULE_KEYS = ["namespace", "blur", "ignoreAlpha"];
 // A layer rule matches one core host's namespace, anchored: `^vgs:<name>$`.
@@ -2530,8 +2530,15 @@ function hyprlandError(hyprland, capabilities, schema) {
         return "hyprland.binds must be a list";
     if (!Array.isArray(rules))
         return "hyprland.layerRules must be a list";
-    if (binds.length === 0 && rules.length === 0 && appearance === undefined && options === undefined && hyprland.pads === undefined && monitors === undefined && hyprland.permissions === undefined && hyprland.shadows === undefined)
-        return "hyprland declares no binds, layer rules, appearance, options, pads, monitors, permissions or shadows";
+    if (binds.length === 0 && rules.length === 0 && appearance === undefined && options === undefined && hyprland.pads === undefined && monitors === undefined && hyprland.permissions === undefined && hyprland.shadows === undefined && hyprland.textKeyboard === undefined)
+        return "hyprland declares no binds, layer rules, appearance, options, pads, monitors, permissions, shadows or text keyboard";
+    if (hyprland.textKeyboard !== undefined) {
+        if (capabilities.indexOf("hyprland") === -1)
+            return "hyprland.textKeyboard needs capability hyprland";
+        if (typeof hyprland.textKeyboard !== "string" || !HyprlandLayer.PERMISSION_BINARY.test(hyprland.textKeyboard)
+                || hyprland.textKeyboard === "." || hyprland.textKeyboard === "..")
+            return "hyprland.textKeyboard must be a program file name";
+    }
     if (binds.length > 0 && capabilities.indexOf("shortcut") === -1)
         return "hyprland.binds needs capability shortcut";
     var shortcuts = [];
@@ -5756,7 +5763,8 @@ function validateManifest(raw, sourceDir) {
             options: clone(raw.hyprland.options || {}),
             pads: raw.hyprland.pads,
             monitors: raw.hyprland.monitors,
-            permissions: clone(raw.hyprland.permissions)
+            permissions: clone(raw.hyprland.permissions),
+            textKeyboard: raw.hyprland.textKeyboard
         };
     }
     manifest.__sourceDir = sourceDir;
@@ -5964,6 +5972,7 @@ function hyprlandSection(config, manifest, outputs) {
         options: options,
         monitors: monitors,
         permissions: permissions,
+        textKeyboard: declared.textKeyboard,
         pads: pads.pads,
         padRefusals: pads.refusals,
         unknownKeys: Object.keys(keys).filter(function (name) { return names.indexOf(name) === -1 && !Pads.isPadShortcut(declared, name, ConfigLogic.NAME_PATTERN); }).sort()
