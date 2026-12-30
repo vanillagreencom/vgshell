@@ -290,29 +290,74 @@ function verify(logic) {
   same(logic.statusWrites({}, { autoAccess: { hidden: true } }), [{ key: "autoAccess", value: { hidden: true } }]);
   const pkg = (name, result, pending = true) => ({ name, result, pending, source: "aur", cause: "" });
   const autoReport = { run: "7-1", endedAt: 10, status: "finished", cause: "", incomplete: false,
-    log: "7-1/update.log", unchanged: 3, packages: [pkg("one", "excluded"), pkg("two", "build-failed"),
-      pkg("three", "test-failed"), pkg("dependency", "excluded", false), pkg("replaced", "updated")] };
-  for (const [label, value, ended, tone, count] of [
+    log: "7-1/update.log", unchanged: 3, packages: [{ ...pkg("one", "excluded"), cause: "Depends on blocked." },
+      pkg("two", "build-failed"), pkg("three", "test-failed"), pkg("dependency", "excluded", false), pkg("replaced", "updated")] };
+  for (const [label, value, ended, tone, count, showPackages = true] of [
     ["three starting targets", autoReport, "7-1", "warning", 3],
     ["a failed test after the system upgrade", { ...autoReport, status: "failed", systemExit: 0 }, "7-1", "warning", 3],
     ["a failed test and engine repair", { ...autoReport, status: "failed", systemExit: 0, engine: { state: "mismatch", cause: "Quickshell needs a rebuild.", repaired: false } }, "7-1", "danger", null],
     ["an unread engine", { ...autoReport, status: "failed", systemExit: 0, engine: { state: "unread", cause: "VGS could not check Quickshell compatibility.", repaired: false } }, "7-1", "danger", null],
     ["an inventory error", { ...autoReport, inventory: [{ source: "aur", error: "unreadable" }] }, "7-1", "warning", null],
-    ["ready", { ...autoReport, packages: [pkg("one", "updated")], unchanged: 0 }, "7-1", "info", 0],
-    ["skipped", { ...autoReport, status: "skipped", cause: "Another update was running." }, "7-1", "info", null],
+    ["ready", { ...autoReport, packages: [pkg("one", "updated")], unchanged: 0 }, "7-1", "info", 0, false],
+    ["skipped", { ...autoReport, status: "skipped", cause: "Another update was running." }, "7-1", "info", null, false],
     ["permission", { ...autoReport, status: "failed", cause: "System updates need permission. Set up access in Updates." }, "7-1", "danger", null],
     ["partial list", { ...autoReport, incomplete: true }, "7-1", "warning", null],
-    ["duplicate package", { ...autoReport, packages: autoReport.packages.concat(pkg("one", "excluded")) }, "7-1", "warning", null],
-    ["wrong count", { ...autoReport, unchanged: 4 }, "7-1", "warning", null],
-    ["foreign log", { ...autoReport, log: "8-1/update.log" }, "7-1", "warning", null],
-    ["interrupted run", autoReport, "8-1", "warning", null],
-    ["unreadable result", undefined, "7-1", "warning", null]
+    ["unknown package", { ...autoReport, packages: autoReport.packages.concat(pkg("unknown", "unknown")) }, "7-1", "warning", null],
+    ["duplicate package", { ...autoReport, packages: autoReport.packages.concat(pkg("one", "excluded")) }, "7-1", "warning", null, false],
+    ["wrong count", { ...autoReport, unchanged: 4 }, "7-1", "warning", null, false],
+    ["foreign log", { ...autoReport, log: "8-1/update.log" }, "7-1", "warning", null, false],
+    ["interrupted run", autoReport, "8-1", "warning", null, false],
+    ["unreadable result", undefined, "7-1", "warning", null, false]
   ]) {
     const outcome = logic.autoOutcome(value, ended, 12, ended);
     const notice = logic.autoNotice(outcome, 20, Timestamp.text);
     same([notice.tone, outcome.unchanged, notice.logRun], [tone, count, ended], label);
     if (notice.tone === "warning" && count === null) assert.equal(outcome.status, "incomplete", label);
+    const rows = notice.text.split("\n").filter(line => /^(one|two|three|dependency|replaced|unknown):/.test(line));
+    same(rows, showPackages ? [
+      "one: Depends on blocked.", "two: The build failed.", "three: The package tests failed."
+    ] : [], label + ": only known unchanged targets get a line in the window");
+    assert.equal(notice.access, label === "permission", label);
   }
+  const packages = Array.from({ length: 300 }, (_, i) => ({ ...pkg("example-" + i, "excluded"), cause: "Review stopped.\nSee the log." }));
+  const longRun = logic.autoOutcome({ ...autoReport, packages, unchanged: packages.length }, "7-1", 12, "7-1");
+  const longNotice = logic.autoNotice(longRun, 20, Timestamp.text);
+  same(longNotice.text.split("\n"), [
+    ...packages.slice(0, 5).map(p => p.name + ": Review stopped. See the log."),
+    "295 more packages in the log.", Timestamp.text(10, 20)
+  ]);
+  assert.equal(longNotice.logRun, "7-1");
+  assert.ok(Buffer.byteLength(JSON.stringify({ ...bounded, lastAuto: longRun })) < logic.STATUS_MAX_BYTES);
+  // The mise reading belongs to its own step. Keep the package result,
+  // the unchanged lines and the run's log even when the tool upgrade fails.
+  const failedMise = { status: "failed", exit: 1, cause: "The download timed out." };
+  const finishedMise = { status: "finished", exit: 0, cause: "" };
+  for (const [label, report, mise, tone] of [
+    ["mise failed after packages", autoReport, failedMise, "danger"],
+    ["mise failed with no pending packages", { ...autoReport, packages: [], unchanged: 0 }, failedMise, "danger"],
+    ["mise failed without an exit", autoReport, { ...failedMise, exit: null }, "danger"],
+    ["mise succeeded after a package failure", { ...autoReport, status: "failed", systemExit: 1 }, finishedMise, "info"],
+    ["both steps failed", { ...autoReport, status: "failed", systemExit: 1 }, failedMise, "danger"],
+    ["incomplete inventory", { ...autoReport, incomplete: true }, finishedMise, "info"],
+    ["no mise", autoReport, { status: "unavailable", exit: null, cause: "mise is not installed." }, "warning"],
+    ["skipped slot", { ...autoReport, status: "skipped" }, { status: "skipped", exit: null, cause: "On battery." }, null],
+    ["contradictory exit", autoReport, { ...finishedMise, exit: 1 }, "warning"]
+  ]) {
+    const base = logic.autoNotice(logic.autoOutcome(report, "7-1", 12, "7-1"), 20, Timestamp.text);
+    const outcome = logic.autoOutcome({ ...report, mise }, "7-1", 12, "7-1");
+    const notice = logic.autoNotice(outcome, 20, Timestamp.text);
+    same([notice.title, notice.logRun, notice.access], [base.title, base.logRun, base.access], label);
+    assert.equal(outcome.mise?.tone ?? null, tone, label);
+    const lines = notice.text.split("\n");
+    assert.equal(lines.at(-1), Timestamp.text(10, 20), label);
+    if (tone !== null) {
+      const reading = lines.splice(-2, 1)[0];
+      assert.ok(reading.startsWith("mise tools: "), label);
+      if (tone === "danger") assert.ok(reading.includes(mise.cause), label);
+    }
+    same(lines, base.text.split("\n"), label);
+  }
+  assert.equal(logic.autoOutcome({ ...autoReport, mise: failedMise }, "8-1", 12, "8-1").mise, undefined);
   assert.equal(logic.autoOutcome(null, "", null, null), null);
   same(logic.tuiRequest("auto-log", "7-1"), { name: "log", args: ["auto", "7-1"] });
   assert.throws(() => logic.tuiRequest("auto-log", "../log"));
@@ -878,6 +923,11 @@ try {
 
 const controls = [
   ["an interrupted Auto update cannot inherit a previous result", "(endedRun && endedRun !== value.run)", "false"],
+  ["Auto update names every known unchanged package", "else unchanged.push(pkg);", "else if (unchanged.length === 0) unchanged.push(pkg);"],
+  ["Auto update keeps the package's own reason", "cause || reasons[pkg.result]", "reasons[pkg.result]"],
+  ["Auto update bounds a long list", "Math.min(5, packages.length)", "packages.length"],
+  ["mise failure keeps its reason", 'var cause = step.cause.replace(/\\s+/g, " ").trim().slice(0, 200);', 'var cause = "";'],
+  ["a failed mise exit cannot read as success", 'step.status === "finished" && step.exit === 0', 'step.status === "finished"'],
   ["the scheduled minute is already past at activation", "slot.getTime() <= now", "slot.getTime() < now"],
   ["git update rows show the commit target", 'pkg.new !== null && /-git$/.test(pkg.name) ? "latest commit" : pkg.new', 'pkg.new'],
   ["a missing launcher needs installation repair", 'if (/reason=launcher-missing/.test(reply))', 'if (false)'],

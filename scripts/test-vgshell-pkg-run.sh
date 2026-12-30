@@ -493,6 +493,8 @@ const scenarios = [
     ["chroot", "[options]\nChroot", "failed", false, 1, 0],
     ["sudo-flags", "[bin]\nSudoFlags = -S", "failed", false, 1, 0],
     ["clean", "", "finished", false, 1, 1],
+    ["mise-failed", "", "finished", false, 1, 1],
+    ["mise-absent", "", "finished", false, 1, 1],
     ["release", "", "finished", false, 1, 1],
     ["flag", "", "finished", false, 1, 0],
     ["malformed", "", "finished", false, 1, 0],
@@ -533,6 +535,21 @@ for (const [scenario, conf, expected, battery, system, builds] of scenarios) {
     const base = engine ? "vgshell-quickshell" : "vgshell-git";
     const clone = world.cloneRecipe(w, base, { script: scenario === "script" ? "chmod u+s /usr/bin/widget\n" : null });
     const env = { ...w.env, VGSHELL_RUNNER_PID: "4242", CLONE: clone, BASE: base, SCENARIO: scenario };
+    if (scenario !== "mise-absent") tool("mise", String.raw`
+test "$*" = upgrade
+test "$PWD" = "$HOME"
+test "$MISE_MINIMUM_RELEASE_AGE" = 0
+test "$VGSHELL_RUNNER_PID" = 4242
+set +u
+test -z "$VGS_TUI_OUTCOME"
+set -u
+if read -r line; then exit 1; fi
+echo mise >>"$REVIEW_WORLD/calls"
+if [ "$SCENARIO" = mise-failed ]; then
+  echo "Could not download https://user:private@example.invalid/tool" >&2
+  exit 8
+fi
+`);
     tool("checkupdates", String.raw`
 if flock -n "$XDG_RUNTIME_DIR/vgshell/pkg-check.lock" /usr/bin/true; then exit 9; fi
 echo locked >>"$REVIEW_WORLD/calls"
@@ -674,6 +691,19 @@ fi
     assert.equal(result.run, "auto-1", scenario);
     const log = fs.readFileSync(path.join(state, result.log), "utf8");
     assert.equal(log.includes("user:private"), false, scenario + ": masking");
+    const skipMise = expected === "skipped" || scenario === "power-unread";
+    const miseStatus = skipMise ? "skipped" : scenario === "mise-absent" ? "unavailable" :
+        scenario === "mise-failed" ? "failed" : "finished";
+    assert.equal(result.mise.status, miseStatus, detail);
+    assert.equal(result.mise.exit, miseStatus === "finished" ? 0 : miseStatus === "failed" ? 8 : null, detail);
+    assert.equal(calls.filter(line => line === "mise").length, skipMise || scenario === "mise-absent" ? 0 : 1, detail);
+    if (calls.includes("mise")) assert.equal(calls.at(-1), "mise", detail);
+    assert.ok(log.includes("mise " + miseStatus), detail);
+    if (scenario === "mise-failed") {
+        assert.equal(run.status, 1, detail);
+        assert.equal(result.unchanged, 0, detail);
+        assert.equal(result.mise.cause, "Could not download https://…@example.invalid/tool", detail);
+    }
     if (builds) {
         assert.equal(result.reviews[0].verdict, "clean", scenario);
         assert.ok(calls.indexOf("system") < calls.indexOf("reviewed") && calls.indexOf("reviewed") < calls.indexOf("build"));
@@ -781,6 +811,7 @@ control auto-identity bin/lib/pkg-review.js 'copyView(null, pristine, [base, clo
 control auto-inventory bin/vgshell-pkg 'if (aurError) throw' 'if (aurError || result.incomplete) throw' auto_update
 control auto-engine bin/vgshell-pkg 'await autoEngine(owner, aur, execute, result);' 'void result;' auto_update
 control auto-snapshot bin/vgshell-pkg 'raw, proof);' 'raw);' auto_update
+control auto-mise-after-failure bin/vgshell-pkg 'externalPower && result.status !== "skipped" ? autoMise(raw)' 'externalPower && result.status === "finished" ? autoMise(raw)' auto_update
 control runs-without-terminal bin/lib/judge-files.js 'fs.closeSync(fs.openSync("/dev/tty", "r+"));' ';' no_terminal
 control elevates-in-shell bin/lib/judge-files.js 'if (process.env.VGSHELL_RUNNER_PID !== undefined)' 'if (false)' shell_process
 if [[ $chooser_status == 0 ]]; then

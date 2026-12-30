@@ -922,7 +922,9 @@ function autoStep(argv, env, raw, channel) {
         }
     }
     const status = answer.status ?? 1;
-    const cause = judge.failureLines(interval.text).filter(Boolean).at(-1) || "The package step ended with status " + status + ".";
+    const cause = judge.failureLines(interval.text).filter(Boolean).at(-1) ||
+        (answer.error ? "Could not start " + argv[0] + ". " + answer.error.code :
+            answer.signal ? "The step stopped on " + answer.signal + "." : "The package step ended with status " + status + ".");
     return { status, signal: answer.signal, interval, cause, errorLine: judge.transcriptLines(interval.text).some(line => line.startsWith("error:")) };
 }
 
@@ -1088,6 +1090,27 @@ async function autoPackages(channel) {
     }
 }
 
+// The table's user-level upgrade runs after the inhibited package child
+// exits. Its failure cannot replace a package outcome or grant access to
+// the presenter's private result channel.
+function autoMise(raw) {
+    const failed = cause => ({ status: "failed", cause, exit: null });
+    if (process.getuid() === 0 || process.geteuid() === 0) return failed("mise needs a regular user account.");
+    try {
+        if (!onPath("mise")) return { status: "unavailable", cause: "mise is not installed.", exit: null };
+        const plan = table.plan("mise", "upgrade", [], onPath);
+        if (!plan.ok || plan.plan.elevate || plan.plan.steps.length !== 1) return failed("VGS could not prepare the mise upgrade.");
+        const env = { ...process.env };
+        for (const key of ["VGS_TUI_OUTCOME", "VGS_TUI_OUTCOME_PID", "VGS_TUI_RECORD_KEY", "VGS_TUI_RECORD_RUN", "VGS_AUTO_LOCK_STATUS"])
+            delete env[key];
+        const step = autoStep(plan.plan.steps[0], env, raw);
+        return step.status === 0 ? { status: "finished", cause: "", exit: 0 }
+            : { status: "failed", cause: step.cause, exit: step.status };
+    } catch (error) {
+        return failed("VGS could not run the mise upgrade. " + (error.code || "The result could not be read."));
+    }
+}
+
 // A run keeps one immutable log. Publish its binding by rename before
 // retiring earlier logs. A later attended run writes a different slot.
 async function publishAuto(result, raw) {
@@ -1097,9 +1120,10 @@ async function publishAuto(result, raw) {
     fs.mkdirSync(path.dirname(log), { mode: 0o700 });
     const fd = fs.openSync(log, "wx", 0o600);
     try {
-        const header = ["Auto update " + new Date(result.startedAt).toLocaleString(), "System and reviewed AUR packages",
+        const header = ["Auto update " + new Date(result.startedAt).toLocaleString(), "System and reviewed AUR packages, mise tools",
             result.cause, ...result.inventory.map(row => row.source + " " + row.error),
             ...result.packages.map(pkg => [pkg.name, pkg.result, pkg.cause].join(" ")),
+            ["mise", result.mise.status, result.mise.cause].filter(Boolean).join(" "),
             "Snapshot " + result.snapshot, "Restart needed " + (result.restart ? "yes" : "no"),
             result.engine ? "Quickshell " + result.engine.state + (result.engine.repaired ? " rebuilt" : "") + " " + result.engine.cause : "",
             result.tracking || "", ...result.reviews.map(row => JSON.stringify(row)), ""];
@@ -1131,17 +1155,19 @@ async function autoUpdate() {
     let result = { run, startedAt, status: "finished", cause: "", packages: [], reviews: [], exclusions: [], inventory: [],
         snapshot: owner.settings.snapshot === "auto" ? "unavailable" : "off", restart: false, incomplete: false, unchanged: null, log: run + "/update.log" };
     const raw = file + ".output";
+    let externalPower = false;
     try {
         if (process.env.VGS_AUTO_LOCK_STATUS === "75") {
             result.status = "skipped";
             result.cause = "Another update was running.";
         } else {
             if (process.env.VGS_AUTO_LOCK_STATUS !== "0") throw new Error("VGS could not lock Updates.");
-            autoAccess();
             if (autoPower()) {
                 result.status = "skipped";
                 result.cause = "The computer is running on battery.";
             } else {
+                externalPower = true;
+                autoAccess();
                 replaceFile(file, JSON.stringify({ run, result }), "auto-channel", 0o600);
                 const fd = fs.openSync(raw, "wx", 0o600);
                 let reply;
@@ -1164,6 +1190,8 @@ async function autoUpdate() {
         result.cause = require("./lib/pkg-review.js").judge.failureLines(error.message).join(" ");
         result.incomplete = true;
     }
+    result.mise = externalPower && result.status !== "skipped" ? autoMise(raw)
+        : { status: "skipped", cause: result.cause, exit: null };
     result.endedAt = Date.now();
     if (result.status === "finished" && result.incomplete) result.status = "incomplete";
     try {
@@ -1171,7 +1199,7 @@ async function autoUpdate() {
     } finally {
         fs.rmSync(raw, { force: true });
     }
-    process.exitCode = result.status === "finished" || result.status === "skipped" ? 0 : 1;
+    process.exitCode = (result.status === "finished" || result.status === "skipped") && result.mise.status !== "failed" ? 0 : 1;
 }
 const [verb, ...args] = process.argv.slice(2);
 main(async () => {
