@@ -51,7 +51,7 @@ import "../foundation/KeyNavLogic.js" as KeyNavLogic
 // entry is open, and Tab reaches each at any time. They stand inside the
 // box at its trailing end, whose room the keys always leave free, so a
 // tool covers no key and moves nothing as it comes and goes; a box too
-// narrow to hold both keeps a line under it for them (`toolsBelow`).
+// narrow to hold both opens a line under it while the tools show.
 // Each keeps one place in one order, shown or not: the keyboard, on
 // every editable field and checked while the text entry is open; the clear
 // button, while the alternative edited holds a key and the text entry is
@@ -167,7 +167,7 @@ FocusScope {
     readonly property real endPadding: editable && !toolsBelow ? toolsRoom : sidePadding
     // Keep the row's label beside the first line of keys, also when the
     // tools or a hint stand below the box.
-    readonly property real firstLineHeight: toolsBelow || hint !== "" || line.inputHeight > Theme.textField.height
+    readonly property real firstLineHeight: (toolsBelow && toolsShown) || hint !== "" || line.inputHeight > Theme.textField.height
         ? Theme.textField.height : 0
     readonly property var caps: capturing ? held : key === "" ? [] : key.split("+")
     // What the box draws, one group per alternative: the combo its caps
@@ -415,7 +415,7 @@ FocusScope {
             id: line
             width: parent.width
             readonly property real inputHeight: root.typing ? entry.height : box.height
-            implicitHeight: inputHeight + (root.toolsBelow ? Theme.field.gap + tools.height : 0)
+            implicitHeight: inputHeight + (root.toolsBelow && root.toolsShown ? Theme.field.gap + tools.height : 0)
 
             T.AbstractButton {
                 id: box
@@ -595,7 +595,7 @@ FocusScope {
                 id: tools
                 opacity: root.toolsShown ? 1 : 0
                 x: root.toolsBelow ? 0 : root.width - root.toolsInset - width
-                y: root.toolsBelow ? line.inputHeight + Theme.field.gap : Math.round((line.inputHeight - height) / 2)
+                y: root.toolsBelow && root.toolsShown ? line.inputHeight + Theme.field.gap : Math.round((line.inputHeight - height) / 2)
                 ToolSlot {
                     iconName: "keyboard"
                     label: "Type the keys"
