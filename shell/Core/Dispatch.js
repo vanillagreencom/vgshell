@@ -629,14 +629,15 @@ function passiveGap(levels, monitor, surface, point, records, contains) {
     for (var layer of layers) {
         var candidates = masks.filter(function (mask) {
             return rect(mask) && Number.isSafeInteger(mask.pid) && mask.pid > 0 && mask.pid === layer.pid
-                && mask.x === layer.x && mask.y === layer.y && mask.w === layer.w && mask.h === layer.h;
+                && mask.x === layer.x - monitor.x && mask.y === layer.y - monitor.y
+                && mask.w === layer.w && mask.h === layer.h;
         });
         if (candidates.length !== 1) return false;
         if (layer === surface) matched = candidates[0];
         masks.splice(masks.indexOf(candidates[0]), 1);
     }
     if (!matched || !Array.isArray(matched.parts) || matched.parts.length === 0) return false;
-    var local = { x: point.x - monitor.x - surface.x, y: point.y - monitor.y - surface.y };
+    var local = { x: point.x - surface.x, y: point.y - surface.y };
     return matched.parts.every(function (part) { return rect(part) && !contains(part, local); });
 }
 
@@ -670,9 +671,9 @@ function inputTarget(text, point, keyboardProtected, entries, lookup, executable
                     // have no client that can receive input (pid -1).
                     if (surface && surface.pid === -1) continue;
                     if (!rect(surface) || typeof surface.namespace !== "string") return refusal("layer-shape");
-                    // layersRequest reports monitor-local logical geometry.
-                    var absolute = { x: surface.x + origin.x, y: surface.y + origin.y, w: surface.w, h: surface.h };
-                    if (surface.namespace.indexOf("vgs:") === 0 && contains(absolute, point)) {
+                    // Hyprland 0.57.2 layersRequest reports global logical geometry:
+                    // arrangeLayerArray starts at the monitor position. Only masks are monitor-local.
+                    if (surface.namespace.indexOf("vgs:") === 0 && contains(surface, point)) {
                         if (level === "3" && passiveGap(layers[output].levels, origin, surface, point, records, contains)) continue;
                         if (Number(level) >= 2)
                             return { ok: true, target: { kind: "vgs", id: surface.namespace }, cursor: cursor };
