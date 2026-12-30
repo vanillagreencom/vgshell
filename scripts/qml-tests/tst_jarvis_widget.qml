@@ -220,8 +220,10 @@ Item {
                 compare(tooltip().details.length, actionLines + 1);
                 const count = find(button(), n => n.objectName === "bar-item-count");
                 compare(count.item.displayedText, "9+");
-                compare(button().width, restWidth + Math.ceil(count.width), key);
-                verify(count.x + count.width <= button().width && count.x >= centre.x + icon().width / 2, key);
+                compare(button().width, Math.max(restWidth, Math.ceil(count.x + count.width)), key);
+                const right = centre.x - icon().width / 2 + icon().painted[2];
+                verify(right - count.x >= 1 && right - count.x <= 3, key);
+                verify(count.x >= 0 && count.x + count.width <= button().width, key);
                 compare(button().stateDotForm, form, key);
                 compare(button().stateDot, dotRole);
                 const dot = find(button(), n => n.objectName === "bar-item-state-dot");
@@ -230,7 +232,7 @@ Item {
                 if (dotRole !== "") {
                     verify(dot.item !== null);
                     compare(String(dot.item.ink), String(Qt.color(Theme.color[dotRole])));
-                    verify(dot.x + dot.width <= count.x, key);
+                    verify(count.x === dot.x && count.y + count.height < dot.y, key);
                 }
                 compare(collect(button(), n => n instanceof Badge && n.visible).length, dotRole === "" ? 1 : 2);
                 if (key === "listening" || key === "hearing") {
@@ -413,18 +415,20 @@ Item {
             const count = find(button(), n => n.objectName === "bar-item-count");
             verify(count !== null, "the shared BarItem owns the count");
             tryCompare(count, "active", data.count !== "");
-            compare(button().implicitWidth, restWidth + (count.active ? Math.ceil(count.width) : 0), "only the count adds width");
+            compare(button().implicitWidth, count.active ? Math.max(restWidth, Math.ceil(count.x + count.width)) : restWidth);
             if (data.count !== "") {
                 verify(count.item !== null);
                 compare(count.item.text, data.count, "full total reaches the shared badge");
                 compare(count.item.displayedText, data.drawn, "shared corner compaction");
+                const right = letter.x + icon().painted[2];
+                verify(right - count.x >= 1 && right - count.x <= 3, "the count straddles the ink");
                 verify(button().label.indexOf(data.count) !== -1, "accessible name keeps the full count");
             }
             const dot = find(button(), n => n.objectName === "bar-item-state-dot");
             verify(dot !== null && dot.item !== null);
             compare(button().stateDot, "success", "the state remains independent of asks");
             compare(collect(button(), n => n instanceof Badge && n.visible).length, data.count === "" ? 1 : 2, "one dot and at most one count");
-            if (data.count !== "") verify(dot.x + dot.width <= count.x, "dot and count do not overlap");
+            if (data.count !== "") verify(count.x === dot.x && count.y + count.height < dot.y, "dot and count do not overlap");
         }
 
 

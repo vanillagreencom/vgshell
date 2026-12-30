@@ -80,7 +80,6 @@ BarWidget {
         // Hide changes the tooltip. The same full-strength J stays on the
         // bar throughout capture, including when it supplies the mask.
         iconName: "vgs-letter-j"
-        reserveBadges: true
         tone: {
             const color = Qt.color(root.toneColor(root.meter.tone));
             if (root.meter.key === "listening" || root.meter.key === "hearing") {
