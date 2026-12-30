@@ -152,11 +152,22 @@ function streamsToMove(inputs) {
     return out;
 }
 
-// The notification rule (vgs-notification-sounds.lua,
-// default-nodes/vgs-exclude-mute-hold) excludes this private sink from
-// WirePlumber's default selection. Other virtual sinks remain choices.
-function offersOutput(name) {
-    return name !== "vgs-notification-mute-hold";
+// The notification rule excludes these same devices from WirePlumber's
+// default selection. Wait for the bound properties before offering a node.
+function offersDevice(node) {
+    if (!node || !node.ready || !node.properties) return false;
+    var marked = node.properties["vgs.jarvis.private"];
+    return node.name !== "vgs-notification-mute-hold" && marked !== true && marked !== "true";
+}
+
+function deviceNodes(nodes, sink) {
+    return nodes.filter(n => n !== null && n.audio !== null && !n.isStream && n.isSink === sink && offersDevice(n));
+}
+
+// A partial inventory at startup could look like a Bluetooth hotplug
+// when the remaining sinks bind.
+function outputsBound(nodes) {
+    return nodes.every(n => n === null || n.audio === null || n.isStream || !n.isSink || n.ready);
 }
 
 // WirePlumber's BlueZ monitor names output nodes bluez_output.<device>.<node>

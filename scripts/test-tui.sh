@@ -1332,26 +1332,18 @@ for cols in 60 80 100; do
 done
 check "a header that fits 100 columns keeps its own width" header_row 100 FITS
 
-# Exercise the shipped setup scripts with only their backend work replaced.
+# Exercise the shipped browser setup with only its backend work replaced.
 jarvis_setup_tree="$tmp/jarvis-setup"
 mkdir -p "$jarvis_setup_tree/bin/lib" "$jarvis_setup_tree/tools"
-cat >"$jarvis_setup_tree/bin/vgshell" <<'SH'
-#!/bin/sh
-[ "$*" = "plugin settings vgs.jarvis" ] || exit 65
-printf '{}\n'
-SH
 cat >"$jarvis_setup_tree/tools/node" <<'SH'
 #!/bin/sh
 case "${1##*/}:$2" in
-  echo-cancel-setup.js:plan) printf '{}\n' ;;
-  echo-cancel-setup.js:describe) printf 'Microphone: Test microphone\nSpeaker: Test speaker\nFile: ~/.config/pipewire/echo-cancel.conf\n' ;;
-  echo-cancel-setup.js:install) printf 'Installed: ~/.config/pipewire/echo-cancel.conf\n' ;;
   browser-setup.js:verify) exit 0 ;;
   *) exit 65 ;;
 esac
 SH
 printf '#!/bin/sh\nexit 65\n' >"$jarvis_setup_tree/tools/agent-browser"
-chmod +x "$jarvis_setup_tree/bin/vgshell" "$jarvis_setup_tree/tools/"{node,agent-browser}
+chmod +x "$jarvis_setup_tree/tools/"{node,agent-browser}
 
 jarvis_setup_row() { # SCRIPT COLS LABEL
   local script="$1" cols="$2" label="$3" output="$tmp/jarvis-$1-$2-$3"
@@ -1381,19 +1373,12 @@ for row in rows:
     row = row.rstrip()
     assert not row or re.match(r"^ {3}\S", row), row
     body.append(row)
-if screen == "browser":
-    first = next(i for i, row in enumerate(body) if "blank page." in row)
-else:
-    assert any(row.startswith("   Microphone:") for row in body), body
-    assert any(row.startswith("   Installed:") for row in body), body
-    first = next(i for i, row in enumerate(body) if row.endswith("stays on."))
+first = next(i for i, row in enumerate(body) if "blank page." in row)
 assert not body[first + 1].strip() and body[first + 2].strip(), body
 PY
 }
-for script in echo-cancel browser; do
-  for cols in 54 132; do
-    check "Jarvis $script setup text aligns at $cols columns" jarvis_setup_row "$script" "$cols" after
-  done
+for cols in 54 132; do
+  check "Jarvis browser setup text aligns at $cols columns" jarvis_setup_row browser "$cols" after
 done
 # gum's words: each exported colour or bold variable gum reads, an empty
 # colour, gum's no colour, included, and TERM and COLORTERM, value for
@@ -1455,11 +1440,6 @@ control() { # NAME NEEDLE REPLACEMENT: LIB names the copy
 }
 control old-paragraph-indent '[[ ${4:-text} != text ]] || lead=""' ':'
 check "the old leading indent fails the two-paragraph row" test "$(paragraph_row >/dev/null && echo green || echo red)" == red
-control old-echo-results '  vgs_tui_text "$output"' '  printf '\''%s\n'\'' "$output"'
-for cols in 54 132; do
-  if jarvis_setup_row echo-cancel "$cols" before; then fail "the old echo cancellation layout passed at $cols columns"
-  else ok "the old echo cancellation layout fails at $cols columns"; fi
-done
 control old-header-spacing '    (( ${#body[@]} == 0 )) || body+=("")' '    :'
 for cols in 54 132; do
   if jarvis_setup_row browser "$cols" before; then fail "the old browser setup layout passed at $cols columns"

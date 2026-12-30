@@ -127,8 +127,17 @@ function verify(logic) {
     const headset = "bluez_output.00_00_00_00_00_01.2";
     const second = "bluez_output.00_00_00_00_00_02.1";
     const dock = "alsa_output.usb-dock";
-    assert.equal(logic.offersOutput("vgs-notification-mute-hold"), false, "the notification hold sink cannot be selected");
-    assert.equal(logic.offersOutput("vgs-smoke-equalizer"), true, "a virtual output stays selectable");
+    const device = (name, isSink, properties = {}) => ({ name, isSink, properties, ready: true, audio: {}, isStream: false });
+    const nodes = [
+        device("vgs-notification-mute-hold", true), device("vgs-smoke-equalizer", true),
+        device("microphone", false), device("hidden-source", false, { "vgs.jarvis.private": true }),
+        device("hidden-sink", true, { "vgs.jarvis.private": "true" }),
+        { ...device("pending", true), ready: false }, { ...device("stream", false), isStream: true }
+    ];
+    same(logic.deviceNodes(nodes, true).map(n => n.name), ["vgs-smoke-equalizer"], "only the public output is selectable");
+    same(logic.deviceNodes(nodes, false).map(n => n.name), ["microphone"], "only the public input is selectable");
+    assert.equal(logic.outputsBound(nodes), false, "wait for the initial output inventory before following hotplug");
+    assert.equal(logic.outputsBound(nodes.filter(n => n.ready)), true);
     for (const [label, previous, current, effective, want] of [
         ["starting PipeWire with Bluetooth already present", null, [speaker, stereo], speaker, ""],
         ["a connected Bluetooth output takes over", [speaker], [speaker, stereo], speaker, stereo],

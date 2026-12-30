@@ -2,6 +2,10 @@
 # account, provider or network runs. No latency ceiling is measured.
 # State/effect reads poll once per nested IPC round trip. Fixture callback
 # gates poll at 10 ms; hold barriers use the shell's native marker.
+# Each shell that takes a Talk holds the sandbox bus's notification name
+# from before its first Talk to after its last. One Service lifetime of many
+# conversations must give one microphone notice, counted from toasts and
+# History together, so a card that has left still counts.
 # loads: scripts/smoke/rows/plugins.sh scripts/smoke/rows/hyprland-consent.sh -- state another row leaves
 # loads: shell/plugins/vgs.notifications/* shell/plugins/vgs.jarvis/backend/skills/*.md -- a run-time load by a computed name
 # loads: shell/Hosts/AppWindow.qml shell/Hosts/SummonHost.qml shell/Hosts/BarHost.qml -- a startup file the row observes
@@ -60,6 +64,9 @@ jarvis_key_abandon() {
   if [[ -n ${shell_pid:-} && $shell_pid != "$jarvis_key_entry_runner" ]]; then
     [[ -z ${instance_log:-} ]] || row_log_read "$smoke_row_name: fixture shell log" "$instance_log"
     stop_shell || result=1
+    # notes_off never ran, so the state its notes_on began is still there.
+    if [[ $notes_fresh == yes ]]; then rm -rf -- "${home:?}/.local/state/vgshell/notifications" || result=1; fi
+    notes_fresh=""
   fi
   jarvis_key_drop_requirements || { fail "jarvis-keys: private requirement restoration failed"; result=1; }
   jarvis_key_restore_inputs || result=1
@@ -124,6 +131,31 @@ print(len(rows) if sys.argv[2]=='count' else json.dumps(rows[int(sys.argv[2]):])
 PY
 }
 jarvis_key_gate() { : >"$jarvis_key_gates/$1"; }
+# notes_on for a shell about to take a Talk, once that shell owns the name.
+# After its notes_off the shell still owns the name with nothing to draw a
+# notice (NotificationHub.holdsName), so no Talk may follow in that shell.
+jarvis_key_notes_on() { # LABEL
+  notes_on "$1"
+  leak_name_wait org.freedesktop.Notifications shell || { fail "$1: this shell does not own the notification name"; return 1; }
+}
+# The microphone notices the server has taken since its saved History began.
+# With its panel closed, panel-state lists each toast on screen and each
+# History entry once, and a toast enters History as it expires or is
+# dismissed, a transient one too (rows/notifications.sh, Brief transient).
+jarvis_key_mic_notices() {
+  ipc vgs.notifications invoke panel-state '' | py_reply '
+import json,sys
+print(sum(r["app"]=="Jarvis" and r["summary"]=="Jarvis Voice" and "Microphone closes during replies" in r["body"]
+          for r in json.load(sys.stdin)["rows"]))
+'
+}
+# Jarvis hands over a notice in the turn that publishes the Talk's state, and
+# notify-send ends only once the server has answered. So with no send
+# running, every notice of a Talk the row has read is in the count.
+jarvis_key_expect_mic_notices() { # LABEL COUNT
+  expect_poll "$1: every notice send has ended" 0 ipc smoke themeNoticeRuns
+  expect "$1" "$2" jarvis_key_mic_notices
+}
 jarvis_key_hold() { # true|false
   user_config_write python3 - "$jarvis_key_config" "$1" <<'PY'
 import json,sys
@@ -471,6 +503,7 @@ jarvis_key_select
 jarvis_rescan
 jarvis_key_resume_marker
 
+jarvis_key_notes_on "the active Stop cases"
 jarvis_key_startup
 jarvis_key_stop_launcher="$(ipc smoke jarvisProcess | jarvis_launcher_pid)"
 jarvis_key_stop_daemon="$(jarvis_descendants "$jarvis_key_stop_launcher")"
@@ -495,8 +528,15 @@ jarvis_key_gate silent-capture
 jarvis_key_tap
 expect_poll "the bubble boundary has no retained active conversation" ended jarvis_key_state conversation
 expect_poll "the bubble boundary has released capture" closed jarvis_key_state capture
+notes_off "the active Stop cases"
 expect_poll "the bubble boundary has no incoming orb layer" 0 layer_count vgs:layer
 rm -f -- "$jarvis_key_gates/silent-capture"
+# This shell owns the notification name until it exits. The nested row
+# starts from a shell that does not, with Jarvis ready.
+row_log_read "$smoke_row_name: fixture shell log" "$instance_log"
+stop_shell
+start_shell "$jarvis_fixture_tree" "$smoke_log_dir/jarvis-keys-boundary.log" bar PATH="$jarvis_fixture_shim:$shim:$shell_host_path"
+expect_poll "the bubble boundary has a ready Jarvis daemon" ready jarvis_wait_ready
 # The bubble's requirement stand-ins span its row boundary: the scan closes
 # Jarvis's enable-time notice before the nested row captures its baseline.
 jarvis_key_requirement_dir="$jarvis_fixture_shim"
@@ -520,6 +560,8 @@ expect_poll "the restarted scripted Jarvis daemon answers hello" ready jarvis_wa
 jarvis_restore_requirements "$jarvis_fixture_shim"
 jarvis_key_requirement_dir=""
 jarvis_key_resume_marker
+jarvis_key_notes_on "the restarted keys"
+read_count jarvis_key_notices_before "jarvis-keys: microphone notices before the first Talk" jarvis_key_mic_notices
 jarvis_key_initial_opens="$(jarvis_key_effects capture-open)"
 jarvis_key_talk_down
 expect_poll "the physical talk key starts listening" listening jarvis_key_state phase
@@ -616,6 +658,7 @@ expect_poll "default Talk also closes during a reply" ended jarvis_key_state con
 expect_poll "closing during a reply releases capture" closed jarvis_key_state capture
 expect_poll "closing during a reply flushes playback" idle jarvis_key_state playback
 expect "closing during a reply is no fault" none jarvis_key_state fault
+jarvis_key_expect_mic_notices "many conversations give exactly one microphone notice" "$((jarvis_key_notices_before + 1))"
 
 # The fixture holds the exclusive lock capability. Keep the sleep hook off
 # before enabling Lock, and restore the saved configuration after the probes.
@@ -638,7 +681,6 @@ row.update(idleLockSeconds=0, lockBeforeSleep=False, allowDelegateUnlock=True)
 print(json.dumps(config))
 PY
 expect "load the private lock settings" ok ipc shell reloadConfig
-notes_on "the temporary unlock notice"
 leak_name_wait org.freedesktop.Notifications shell || { fail "the lock notice has no notification server"; return 1; }
 expect "enable the nested lock" ok ipc shell setPluginEnabled vgs.lock true
 expect_poll "the lock allows delegate access" true ipc smoke readInstance service vgs.lock delegateAllowed
@@ -657,7 +699,7 @@ jarvis_key_after_unlock ordinary
 jarvis_key_talk_up
 hold_barrier
 expect "disable the nested lock" ok ipc shell setPluginEnabled vgs.lock false
-notes_off "the temporary unlock notice"
+notes_clear "the temporary unlock notice"
 user_config_restore "$sandbox/jarvis-key-before-lock.json"
 expect "restore the configuration before the Stop controls" ok ipc shell reloadConfig
 expect_poll "restore the fixture's enablement" "$jarvis_key_probe_before" plugin_enabled acme.probe
@@ -675,6 +717,11 @@ for jarvis_key_phase in thinking speaking; do
   expect "Stop-to-talk-up fails the same active $jarvis_key_phase assertion" 1 jarvis_key_stop_control "$jarvis_key_phase"
   jarvis_disable
 done
+# Each of the two enables above built a new Service, whose own one notice is
+# due. The first Service's card was dismissed after the lock probes, so a
+# reader that missed a repeat or a gone card fails here.
+jarvis_key_expect_mic_notices "control: two rebuilt services add one counted notice each" "$((jarvis_key_notices_before + 3))"
+notes_off "the restarted keys"
 jarvis_key_select
 jarvis_key_resume_marker
 
@@ -682,6 +729,7 @@ jarvis_key_resume_marker
 # the release callback; the same commit assertion must fail once.
 python3 -B "$source_repo/scripts/smoke/mutate.py" --jarvis-row-control jarvis-keys-no-release "$jarvis_fixture_tree"
 jarvis_rescan
+jarvis_key_notes_on "the release control"
 jarvis_enable
 jarvis_key_hold true
 jarvis_key_talk_down
@@ -690,6 +738,7 @@ jarvis_key_talk_up
 hold_barrier
 expect "dropping release delivery breaks the real phase assertion" 1 jarvis_key_commit_control
 jarvis_disable
+notes_off "the release control"
 rescan "the release control is disabled without another source edit"
 
 # Use private duplex ports to check connection teardown before audio close.
@@ -698,6 +747,7 @@ jarvis_fixture_copy jarvis-keys-deadline "$repo" "$sandbox/tree-jarvis-keys-inpu
 "$node_bin" "$source_repo/scripts/fixtures/jarvis/scripted.js" \
   "$sandbox/tree-jarvis-keys-deadline/shell/plugins/vgs.jarvis/backend/jarvisd.js" "$jarvis_key_gates" --mapped-indicator --duplex
 jarvis_fixture_begin "$sandbox/tree-jarvis-keys-deadline" "$sandbox/tree-jarvis-keys-deadline.commands"
+jarvis_key_notes_on "the stopped deadline"
 jarvis_enable
 jarvis_key_hold true
 jarvis_key_dispatch
@@ -706,9 +756,11 @@ expect "a stopped deadline fails the expiry assertion" 1 jarvis_key_expiry_contr
 expect "the control keeps its conversation" active jarvis_key_state conversation
 expect "the control keeps its capture" open jarvis_key_state capture
 jarvis_disable
+notes_off "the stopped deadline"
 
 jarvis_fixture_begin "$sandbox/tree-jarvis-keys-deadline" "$sandbox/tree-jarvis-keys-deadline.commands"
 jarvis_key_resume_marker
+jarvis_key_notes_on "the missing release"
 jarvis_enable
 jarvis_key_hold true
 jarvis_key_effect_start="$(wc -l <"$jarvis_key_gates/effects.jsonl")"
@@ -724,6 +776,7 @@ expect_poll "physical Talk after a missing release opens one new capture" "$((ja
 jarvis_key_talk_up
 expect_poll "physical Talk closes the new capture on release" ended jarvis_key_state conversation
 jarvis_disable
+notes_off "the missing release"
 expect_poll "disable unregisters every Jarvis key" 0 hold_native vgs.jarvis:
 hold_barrier
 hold_stop_keyboard

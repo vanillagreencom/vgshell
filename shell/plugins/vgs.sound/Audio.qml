@@ -17,18 +17,19 @@ import "SoundLogic.js" as Logic
 // `volumeSink` is the sink a volume change reaches: the default output, or
 // the device a DSP default output plays to (SoundLogic.volumeTarget), from
 // each output stream's application.name and node.link-group, which PipeWire
-// gives only a bound node, so the default input and every output and
-// output stream are bound. `available` is false while Quickshell holds no
+// gives only a bound node. Bind the devices too, to read their private
+// mark before offering them. `available` is false while Quickshell holds no
 // synced PipeWire connection, as after PipeWire stopped.
 Item {
     id: root
 
     visible: false
 
-    property var outputs: []
+    readonly property var outputs: root.outputNodes(root.nodes).map(root.row)
+    readonly property var outputInventory: Logic.outputsBound(root.nodes) ? outputs : null
     property var inputMetadata: null
     property var inputNodes: []
-    readonly property var inputs: root.inputNodes.map(r => Object.assign(
+    readonly property var inputs: root.inputNodes.filter(r => Logic.offersDevice(r.node)).map(r => Object.assign(
         Logic.inputDecision(r.name, r.label, root.inputMetadata), { node: r.node }))
         .filter(r => r.selectable)
     // Every audio node and link group of the last snapshot: the nodes as
@@ -46,8 +47,8 @@ Item {
     // False once PipeWire stops: a lost connection resets the registry and
     // its nodes go, and the socket a restarted PipeWire makes brings it back.
     readonly property bool available: Pipewire.ready
-    readonly property var sink: Pipewire.defaultAudioSink
-    readonly property var source: Pipewire.defaultAudioSource
+    readonly property var sink: Logic.offersDevice(Pipewire.defaultAudioSink) ? Pipewire.defaultAudioSink : null
+    readonly property var source: Logic.offersDevice(Pipewire.defaultAudioSource) ? Pipewire.defaultAudioSource : null
     readonly property string sinkName: sink === null ? "" : String(sink.name)
     readonly property string sourceName: source === null ? "" : String(source.name)
     readonly property var graph: root.nodes.map(n => ({ name: String(n.name), stream: n.isStream, sink: n.isSink,
@@ -103,7 +104,7 @@ Item {
     }
 
     function outputNodes(nodes) {
-        return nodes.filter(n => n !== null && n.audio !== null && !n.isStream && n.isSink && Logic.offersOutput(n.name));
+        return Logic.deviceNodes(nodes, true);
     }
 
     function refresh() {
@@ -111,7 +112,6 @@ Item {
         root.nodes = all;
         root.links = Pipewire.linkGroups.values.filter(g => g !== null && g.source !== null && g.target !== null)
             .map(g => ({ source: String(g.source.name), target: String(g.target.name) }));
-        root.outputs = root.outputNodes(all).map(root.row);
         root.inputNodes = all.filter(n => !n.isStream && !n.isSink).map(root.row);
     }
 
@@ -134,11 +134,12 @@ Item {
         return true;
     }
 
-    // Every output and output stream of the snapshot, never the derived
+    // Every device and output stream of the snapshot, never the derived
     // volumeSink: binding a node changes its properties, which the volume
     // target reads.
     PwObjectTracker {
-        objects: [root.sink, root.source].concat(root.nodes.filter(n => n.isSink))
+        objects: [Pipewire.defaultAudioSink, Pipewire.defaultAudioSource]
+            .concat(root.nodes.filter(n => n !== null && (!n.isStream || n.isSink)))
     }
 
     Timer {

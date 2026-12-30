@@ -562,7 +562,6 @@ f share/vgshell/shell/plugins/vgs.jarvis/backend/audio-child.py
 f share/vgshell/shell/plugins/vgs.jarvis/backend/browser-setup.js
 f share/vgshell/shell/plugins/vgs.jarvis/backend/claude-hook
 f share/vgshell/shell/plugins/vgs.jarvis/backend/clone-speech.py
-f share/vgshell/shell/plugins/vgs.jarvis/backend/echo-cancel-setup.js
 f share/vgshell/shell/plugins/vgs.jarvis/backend/fleet-setup.js
 f share/vgshell/shell/plugins/vgs.jarvis/backend/input-check.js
 f share/vgshell/shell/plugins/vgs.jarvis/backend/jarvisd.js
@@ -618,7 +617,6 @@ f share/vgshell/shell/plugins/vgs.jarvis/tui/main-host.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/remove-grant.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/repair-home.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/setup-browser.sh
-f share/vgshell/shell/plugins/vgs.jarvis/tui/setup-echo-cancel.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/setup-home.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/setup-input.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/setup-local.sh

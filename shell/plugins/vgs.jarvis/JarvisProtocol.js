@@ -1,7 +1,7 @@
 .pragma library
 .import "Session.js" as Session
 
-// Shell produces hello, intent, indicator, shown, requirements-scan, tui-state, echo-cancel-refresh and reply. Voice confirmation
+// Shell produces hello, intent, indicator, shown, requirements-scan, tui-state and reply. Voice confirmation
 // is daemon-internal. Daemon produces status/state/devices/echo-cancel/homes/voices/instructions/home-drift/replies/start-text/level/audio-fault,
 // request, tasks, task-answer, model-fallback, voice-renewal, allow, display and transcript. A line excludes its LF.
 // A transcript is one speaker's caption segment: partial text grows under
@@ -1060,17 +1060,11 @@ function accept(line, direction) {
         break;
     case "echo-cancel":
         if (direction !== "daemon") fail("direction-echo-cancel");
-        keys(message, ["v", "type", "gen", "revision", "state", "path", "reason"], "echo-cancel");
-        if (["absent", "foreign", "unavailable", "pending", "active"].indexOf(message.state) === -1
-                || !(message.path === "" && message.state === "unavailable"
-                    || directory(message.path) && message.path.length <= 4096)
-                || typeof message.reason !== "string"
-                || (message.state === "active" ? message.reason !== "" : !/^[a-z][a-z-]{0,59}$/.test(message.reason)))
+        keys(message, ["v", "type", "gen", "revision", "state", "reason"], "echo-cancel");
+        if (!((message.state === "idle" || message.state === "active") && message.reason === ""
+                || message.state === "pending" && message.reason === "connecting"
+                || message.state === "unavailable" && ["targets-missing", "targets-changed", "route-failed"].indexOf(message.reason) !== -1))
             fail("echo-cancel");
-        break;
-    case "echo-cancel-refresh":
-        if (direction !== "shell") fail("direction-echo-cancel-refresh");
-        keys(message, ["v", "type", "gen", "revision"], "echo-cancel-refresh");
         break;
     case "homes":
         if (direction !== "daemon") fail("direction-homes");

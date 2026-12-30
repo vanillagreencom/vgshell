@@ -72,7 +72,8 @@ Item {
     onShellChanged: {
         if (shell === null || registeredWith !== null) return;
         registeredWith = shell;
-        if (audio.available) root.rememberOutputs(audio.outputNodes(Pipewire.nodes.values));
+        if (audio.available && Logic.outputsBound(Pipewire.nodes.values))
+            root.rememberOutputs(audio.outputNodes(Pipewire.nodes.values));
         publish();
         shell.shortcut.register("volume-up", "Raise the volume", () => root.stepVolume(1));
         shell.shortcut.register("volume-down", "Lower the volume", () => root.stepVolume(-1));
@@ -228,8 +229,7 @@ Item {
         // Registry lookup rejects a row removed during Audio's delayed
         // snapshot. The same judge used by both views rejects unavailable
         // routes even when an old row still sends its source name.
-        const node = Pipewire.nodes.values.find(n => n !== null && n.audio !== null
-            && !n.isStream && !n.isSink && String(n.name) === name);
+        const node = Logic.deviceNodes(Pipewire.nodes.values, false).find(n => String(n.name) === name);
         if (node === undefined) return "unknown: " + name;
         const choice = Logic.inputDecision(name, audio.label(node), root.inputRoutes);
         if (!choice.selectable) return "refused: input=unavailable";
@@ -268,7 +268,7 @@ Item {
     Audio {
         id: audio
         inputMetadata: root.inputRoutes
-        onOutputsChanged: root.followNewOutput(outputs)
+        onOutputInventoryChanged: if (outputInventory !== null) root.followNewOutput(outputInventory)
         onSinkNameChanged: {
             if (root.seenOutputs !== null && root.seenOutputs.includes(sinkName)) root.seenDefaultOutput = sinkName;
             if (root.pendingOutput !== null) Qt.callLater(root.applyOutputChange);
@@ -279,8 +279,9 @@ Item {
             // Quickshell's ready signal follows the initial registry sync.
             // Capture the initial set even if no settled refresh is pending.
             // https://quickshell.org/docs/v0.3.1/types/Quickshell.Services.Pipewire/Pipewire/
-            if (available) root.rememberOutputs(outputNodes(Pipewire.nodes.values));
-            else {
+            if (available) {
+                if (Logic.outputsBound(Pipewire.nodes.values)) root.rememberOutputs(outputNodes(Pipewire.nodes.values));
+            } else {
                 root.seenOutputs = null;
                 root.seenDefaultOutput = "";
                 root.clearAutomaticOutputs();

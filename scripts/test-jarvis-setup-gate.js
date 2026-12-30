@@ -1590,7 +1590,7 @@ function verifySatellite(gate, sessionSource) {
     const doneStep = { tone: "ok", text: "Done", action: false };
     const satelliteValues = { setupHome: doneStep, setupModel: doneStep, setupVoice: doneStep, jarvisMain: gate.jarvisMain(satellite({})),
         sessionStart: gate.sessionStart(true, { kind: "answer", state: "stopped", reason: "never-started", detail: "", names: null }, "satellite") };
-    for (const key of ["echoCancel", "clonedVoiceSetup", "instructions", "browser", "screenSetup", "input", "setupFleet", "setupPackage", "startText"]) satelliteValues[key] = { hidden: true };
+    for (const key of ["clonedVoiceSetup", "instructions", "browser", "screenSetup", "input", "setupFleet", "setupPackage", "startText"]) satelliteValues[key] = { hidden: true };
     const ordered = settingsRows(settings.setupSections(judge.listedTuis(manifest), judge.statusRows(manifest, plain(satelliteValues))))
         .filter(item => item.step && !(item.entry.value && item.entry.value.hidden === true));
     assert.equal(ordered[0].key, "jarvisMain", "on a satellite, the Jarvis main row is the first row Setup shows: " + ordered.map(item => item.key).join(","));
@@ -1856,29 +1856,42 @@ function verifyVoiceRoute(gate, serviceSource) {
 }
 
 function verifyEchoCancellation(gate, serviceSource) {
-    const file = "/home/user/config/pipewire/pipewire.conf.d/80-vgs-jarvis-echo-cancel.conf";
+    const cases = [
+        [null, "", "info", "info"],
+        ["idle", "", "info", "info"],
+        ["pending", "connecting", "info", "info"],
+        ["active", "", "ok", "ok"],
+        ["unavailable", "targets-missing", "warning", "info"],
+        ["unavailable", "targets-changed", "warning", "info"],
+        ["unavailable", "route-failed", "warning", "info"]
+    ];
     for (const provider of ["local", "elevenlabs", "realtime", "gemini"]) {
-        for (const [state, tone, action] of [[null, "info", false], ["absent", "info", true],
-            ["pending", "info", true], ["active", "ok", true], ["foreign", "warning", false], ["unavailable", "warning", true]]) {
+        const local = provider === "local" || provider === "elevenlabs";
+        for (const [state, reason, cancellation, route] of cases) {
             const values = {};
-            const shell = { status: { isOk: judge.statusReplyOk, set: (key, value) => {
+            const shell = { settings: { holdToTalk: false }, status: { isOk: judge.statusReplyOk, set: (key, value) => {
                 assert.equal(judge.statusWrite(manifest, values, key, value).ok, true, provider + ": " + state + ": accepted status");
                 values[key] = value;
                 return "ok";
             } } };
-            serviceCall(serviceSource, "publishEchoCancel", { shell, voiceProvider: provider,
-                echoCancel: state === null ? null : { state, path: file, reason: state === "active" ? "" : "fixture" } }, gate);
-            assert.equal(values.echoCancel.tone, tone);
-            assert.equal(values.echoCancel.action, action);
-            assert.equal(values.echoRoute.lines !== undefined, state === "active" && ["realtime", "gemini"].includes(provider));
-            if (state !== null) assert.equal(pageReference.file(pageReference.parse(values.echoCancel.info).page), file,
-                "configuration recovery opens the actual file");
+            const root = { shell, voiceProvider: provider, echoCancel: state === null ? null : { state, reason } };
+            serviceCall(serviceSource, "publishEchoCancel", root, gate);
+            assert.equal(values.echoCancel.tone, local ? "info" : cancellation);
+            assert.equal(values.echoRoute.tone, local ? "info" : route);
+            assert.equal(values.echoCancel.action, undefined);
             const status = judge.statusRows(manifest, values);
-            assert.equal(settings.detailEntries(status).some(entry => entry.key === "echoRoute"), true);
-            assert.equal(settings.detailEntries(status).some(entry => entry.key === "echoCancel"), false, "setup action stays on Setup");
+            for (const key of ["echoRoute", "echoCancel"])
+                assert.equal(settings.detailEntries(status).some(entry => entry.key === key), true);
+            // The setting takes effect before the daemon's next route reading.
+            shell.settings.holdToTalk = true;
+            serviceCall(serviceSource, "publishEchoCancel", root, gate);
+            assert.equal(values.echoRoute.tone, "info", "Hold to talk closes the microphone for replies");
+            assert.equal(values.echoCancel.tone, "info", "Hold to talk never reports an active or failed route");
+            if (!local) assert.equal(pageReference.parse(values.echoCancel.hint).tab, "Settings/holdToTalk");
         }
     }
-    assert.equal(manifest.status.echoCancel.setup, "optional");
+    assert.equal(manifest.status.echoCancel.setup, undefined);
+    assert.equal(manifest.tui["setup-echo-cancel"], undefined);
     // The Skydive row: setup-local's answer while the setting is on.
     const skydive = { tone: "info", text: "Not set up", action: true };
     for (const [on, want] of [[true, ["Not set up", true]], [false, ["Off", false]]]) {
@@ -1886,25 +1899,108 @@ function verifyEchoCancellation(gate, serviceSource) {
         assert.deepEqual([row.text, row.action], want);
         assert.equal(judge.statusWrite(manifest, {}, "screenSetup", row).ok, true);
     }
-    assert.equal(manifest.status.echoCancel.action.tui, "setup-echo-cancel");
-    assert.equal(manifest.tui["setup-echo-cancel"].script, "tui/setup-echo-cancel.sh");
-    assert.deepEqual(Array.from(manifest.tui["setup-echo-cancel"].args), [], "no page text becomes installer arguments");
-    const longPath = "/" + "directory/".repeat(400) + "echo.conf";
-    const long = gate.echoCancellation("gemini", { state: "pending", path: longPath, reason: "nodes-missing" });
-    assert.equal(judge.statusWrite(manifest, {}, "echoCancel", long.setup).ok, true, "long actual paths fit the info contract");
-    assert.equal(pageReference.file(pageReference.parse(long.setup.info).page), longPath, "the long configuration target is not truncated");
-    for (const blocked of [{ lifetime: { kind: "starting" } }, { child: { running: false } }, { cause: "stopped" }, { shell: null }]) {
-        const root = { echoRefreshPending: true, shell: {}, lifetime: { kind: "ready" }, child: { running: true }, cause: "", ...blocked,
-            send() { assert.fail("an unavailable child cannot receive the refresh"); } };
-        serviceCall(serviceSource, "refreshEchoCancel", root, gate);
-        assert.equal(root.echoRefreshPending, true, "completion refresh waits for the ready child");
+}
+
+// Drive the same state and route frames Service receives on Talk. The
+// notification endpoint alone is a stand-in, which delivers, refuses the
+// send, or accepts it and then reports a failed delivery to a caller that
+// asked. A failed route can arrive after the first state. The service gets
+// one try, whatever that try answers.
+function verifyInterruptionNotice(gate, serviceSource) {
+    const methods = ["receive", "conversationChanged", "publishEchoCancel", "explainInterruption", "notice"].map(name => {
+        const method = serviceSource.match(new RegExp("^    function " + name + "\\([^)]*\\) \\{\\n[\\s\\S]*?^    \\}", "m"));
+        assert.ok(method, name);
+        return "root." + name + " = (" + method[0] + ");";
+    }).join("\n");
+    for (const [provider, outcome] of ["local", "elevenlabs", "realtime", "gemini"]
+        .flatMap(name => ["delivered", "refused", "failed"].map(answer => [name, answer]))) {
+        const local = provider === "local" || provider === "elevenlabs";
+        const name = provider + " " + outcome;
+        const notices = [], deliveries = [];
+        const settings = { voiceProvider: provider, holdToTalk: false };
+        const revision = "a".repeat(64);
+        const root = { ...SERVICE_IMPORTS, Gate: gate, Protocol: protocol, Session: session, voiceProvider: provider,
+            outputTail: "", cause: "", lifetime: { kind: "ready" }, sessionState: null, echoCancel: null,
+            interruptionNoticed: false, childSerial: 1, console: { error: () => {} },
+            shell: { settings, manifest: { __revision: revision }, status: { isOk: judge.statusReplyOk, set: () => "ok" },
+                notify: { send(options, done) {
+                    notices.push(options);
+                    if (outcome === "refused") return "refused: notify=busy limit=8";
+                    if (done !== undefined) deliveries.push(done);
+                    return "ok";
+                } } },
+            lockObservation: () => false, publishShellSetup: () => true, restartChanged: () => {},
+            broken: reason => assert.fail(reason) };
+        vm.runInNewContext("(function() { with(root) { " + methods + " } })()", { root });
+        let state = session.initial(), seq = 0;
+        function send(message) {
+            root.receive(JSON.stringify({ v: 1, gen: state.gen, revision, ...message }) + "\n");
+        }
+        function step(type, extra = {}) {
+            state = session.reduce(state, { type, at: ++seq * 1000, ...extra }).state;
+            send({ type: "state", seq, state, phase: session.phaseOf(state), brain: "" });
+        }
+        const route = (reading, reason) => send({ type: "echo-cancel", state: reading, reason });
+        // Notifier answers a send first and reports its delivery later.
+        const deliver = () => { for (const done of deliveries.splice(0)) done("", outcome); };
+        step("snapshot", { locked: false, configured: true, engine: local ? "chained" : "duplex", settings });
+        route("idle", "");
+        assert.equal(notices.length, 0, name + ": no notice at startup");
+        step("preview", { voice: "fixture" });
+        assert.equal(notices.length, 0, name + ": preview does not start Talk");
+        step("close");
+        if (!local) route("unavailable", "route-failed");
+        settings.holdToTalk = true;
+        step("snapshot", { locked: false, configured: true, engine: local ? "chained" : "duplex", settings });
+        step("talk-down");
+        assert.equal(state.input.kind, "held");
+        assert.equal(notices.length, local ? 1 : 0, name + ": Hold to talk warns only for local voices");
+        deliver();
+        step("close");
+        settings.holdToTalk = false;
+        step("snapshot", { locked: false, configured: true, engine: local ? "chained" : "duplex", settings });
+        route("idle", "");
+        if (!local) {
+            step("talk-down");
+            route("pending", "connecting");
+            route("active", "");
+            assert.equal(notices.length, 0, name + ": a working route needs no notice");
+            step("close");
+            route("idle", "");
+        }
+        step("talk-down");
+        assert.equal(notices.length, local ? 1 : 0, name + ": only a local voice warns before a route verdict");
+        if (!local) {
+            route("pending", "connecting");
+            assert.equal(notices.length, 0, name + ": no warning while connecting");
+            route("unavailable", "route-failed");
+        }
+        assert.equal(notices.length, 1, name + ": the first conversation tries once");
+        assert.equal(notices[0].transient, true);
+        const link = pageReference.parse(notices[0].message);
+        assert.deepEqual([link.page, link.tab], ["vgs.jarvis", local ? "Settings/voiceProvider" : "Details/echoCancel"]);
+        deliver();
+        step("close");
+        step("talk-down");
+        if (!local) {
+            route("pending", "connecting");
+            route("unavailable", "targets-missing");
+        }
+        assert.equal(notices.length, 1, name + ": a second Talk does not try again");
+        if (!local) {
+            route("active", "");
+            route("unavailable", "route-failed");
+            assert.equal(notices.length, 1, name + ": a fresh loss after recovery does not try again");
+        }
+        deliver();
+        step("close");
+        settings.voiceProvider = root.voiceProvider = local ? "realtime" : "local";
+        step("snapshot", { locked: false, configured: true, engine: local ? "duplex" : "chained", settings });
+        step("talk-down");
+        if (local) route("unavailable", "route-failed");
+        assert.equal(state.conversation.purpose, "conversation");
+        assert.equal(notices.length, 1, name + ": the other kind of voice does not try again");
     }
-    const sent = [];
-    const root = { echoRefreshPending: true, shell: {}, lifetime: { kind: "ready" }, child: { running: true }, cause: "",
-        send(value) { sent.push(JSON.parse(JSON.stringify(value))); } };
-    serviceCall(serviceSource, "refreshEchoCancel", root, gate);
-    serviceCall(serviceSource, "refreshEchoCancel", root, gate);
-    assert.deepEqual(sent, [{ type: "echo-cancel-refresh" }], "one completion reads installation again without inferring success");
 }
 
 // Every Jarvis session row beside every Setup summary, its states taken
@@ -2753,6 +2849,7 @@ function verify(gate) {
     verifyElevenLabsRow(gate, fs.readFileSync(serviceFile, "utf8"));
     verifyVoiceRoute(gate, fs.readFileSync(serviceFile, "utf8"));
     verifyEchoCancellation(gate, fs.readFileSync(serviceFile, "utf8"));
+    verifyInterruptionNotice(gate, fs.readFileSync(serviceFile, "utf8"));
     for (const [label, value, requires, missing, names] of SETUP) {
         const got = gate.setupValue(value, requires, missing);
         if (names === null) {
@@ -3474,6 +3571,7 @@ try {
         ["home-path-not-invalidated", 'homePathRead = { kind: selectedHome === "" ? "empty" : "reading" };', 'if (false) homePathRead = { kind: selectedHome === "" ? "empty" : "reading" };', verifyHomeActions],
         ["home-path-stale", 'if (homePathProbe.selected !== selectedHome) { resolveHomePath(); return; }', 'if (false && homePathProbe.selected !== selectedHome) { resolveHomePath(); return; }', verifyHomeActions],
         ["home-path-failed-accepted", 'homePathRead = homePathProbe.code === 0 && !homePathProbe.timedOut', 'homePathRead = true || homePathProbe.code === 0 && !homePathProbe.timedOut', verifyHomeActions],
+        ["repeated-interruption-notice", "if (interruptionNoticed) return;", "if (false) return;", verifyInterruptionNotice],
         ["voice-route-fixed", 'Gate.voiceRoute(voiceProvider, Providers.cloudVoice(voiceProvider))', 'Gate.voiceRoute("local", null)', verifyVoiceRoute],
         ["edit-ipc-unregistered", 'shell.ipc.handle("instructions-file", () => instructionsFile());', 'shell.ipc.handle("notes-file", () => instructionsFile());', verifyHomeActions],
         ["drift-unbound", "Gate.packageStep(Gate.driftKind(driftShown, homeMessage.current),", 'Gate.packageStep(driftShown === null ? "none" : driftShown.drift.kind,', verifyHomeDrift],

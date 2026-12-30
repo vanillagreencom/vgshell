@@ -756,13 +756,6 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                     });
                     continue;
                 }
-                if (message.type === "echo-cancel-refresh") {
-                    intentIdentity(message);
-                    audio.refreshEcho();
-                    write({ v: 1, type: "echo-cancel", gen: runner.state.gen, revision: context.revision, ...audio.echoRoute });
-                    snapshot();
-                    continue;
-                }
                 if (message.type === "reply") {
                     intentIdentity(message);
                     requests.reply(message);
@@ -1064,10 +1057,13 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                     audio.playbackSource = engine.playbackSource;
                 }
                 if (first) retireMute();
+                if (first) {
+                    try { require("./EchoCancel.js").retire(process.env); }
+                    catch { diagnostic("jarvis: echo-cancel=migration-failed"); }
+                }
                 if (first && readVoiceMute()) runner.dispatch({ type: "voice-mute" });
                 if (first && readHidden()) runner.dispatch({ type: "hidden" });
                 judgeSetup();
-                audio.refreshEcho();
                 write({ v: 1, type: "echo-cancel", gen: runner.state.gen, revision: context.revision, ...audio.echoRoute });
                 if (memory !== null) writeMemoryInbox();
                 if (first) void audio.discover().catch(error => {

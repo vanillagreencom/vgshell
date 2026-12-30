@@ -76,7 +76,19 @@ def main():
                              "--kill-child=KILL", "--", sys.executable, "-I",
                              __file__, "init", "0", *command])
     if mode == "exec":
-        os.write(4, b"R")
+        # PipeWire's native protocol reports the peer PID in the server's
+        # namespace. The outer unshare PID and our inner PID are both wrong.
+        # proc_pid_status(5): NSpid starts in the namespace that mounted proc.
+        ready = b"R"
+        if command[0] == "pw-cli":
+            with open("/proc/self/status") as status:
+                for line in status:
+                    if line.startswith("NSpid:"):
+                        ready += str(int(line.split()[1])).encode("ascii")
+                        break
+                else:
+                    raise RuntimeError("echo-pid")
+        os.write(4, ready)
         os.close(4)
         os.execvp(command[0], command)
     if mode == "host":
