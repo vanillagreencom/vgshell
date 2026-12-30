@@ -117,8 +117,9 @@ Scope {
     readonly property string configDir: Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") || "") + "/.config"
     readonly property string hyprDir: configDir + "/hypr"
     property var keyResolution: null
+    property var keyQueue: []
     property int keyRequestSerial: 0
-    readonly property bool resolvingKeys: keyResolution !== null || keyResolver.running
+    readonly property bool resolvingKeys: keyResolution !== null || keyResolver.running || keyQueue.length !== 0
     property int keymapRevision: 0
     // The errors belong to the latest observed reload, not to whichever
     // Lua state remains after it. An unread result is not a clean reload.
@@ -142,7 +143,11 @@ Scope {
         }
         const token = keyResolution === null ? null : keyResolution.token;
         const helperToken = keyResolver.requestToken;
-        finishKeys(token, { ok: false, error: "refused: keymap=inactive" });
+        const waiting = keyQueue;
+        keyQueue = [];
+        const refusal = { ok: false, error: "refused: keymap=inactive" };
+        finishKeys(token, refusal);
+        for (const pending of waiting) answerKeys(pending, refusal);
         if (keyResolver.requestToken === helperToken) keyResolver.running = false;
         devices = null;
         devicesFailure = "";
@@ -182,7 +187,7 @@ Scope {
             get workspaceRules() { return root.workspaceRules === null ? null : Logic.frozenJson(root.workspaceRules); },
             resolveKeys: (keys, done) => {
                 if (!ctx.active) return;
-                root.resolveKeys(keys, value => { if (ctx.active) done(State.pluginKeys(value)); });
+                root.resolveKeys(keys, value => { if (ctx.active) done(State.pluginKeys(value)); }, ctx);
             },
             switchKeyboardLayout: target => Compositor.switchLayout(target)
         });
@@ -493,15 +498,26 @@ Scope {
             keyResolution === null ? null : keyResolution.token);
     }
 
-    function resolveKeys(keys, done) {
+    function resolveKeys(keys, done, ctx) {
         if (typeof done !== "function") throw new Error("refused: keymap=callback");
-        if (!active || keyResolution !== null || keyResolver.running) { done({ ok: false, error: "refused: keymap=busy" }); return; }
+        if (!active) { done({ ok: false, error: "refused: keymap=busy" }); return; }
         // The token crosses HyprctlReader's `var` signal argument, a QVariant,
         // which does not promise a plain object's reference identity. A
         // string never reused compares by value on every side of it.
         keyRequestSerial++;
         const token = "keys:" + keyRequestSerial;
-        keyResolution = { token: token, keys: keys, done: done };
+        const pending = { token: token, keys: keys, done: done,
+            release: ctx === undefined ? null : ctx.onDispose(() => root.cancelKeys(token)) };
+        keyQueue = keyQueue.concat([pending]);
+        startKeys();
+    }
+
+    // Only the head owns the shared reader. Each turn reads fresh facts;
+    // the caller's timeout continues to run while its request waits.
+    function startKeys() {
+        if (!active || keyResolution !== null || keyResolver.running || keyQueue.length === 0) return;
+        keyResolution = keyQueue[0];
+        keyQueue = keyQueue.slice(1);
         readDevices();
     }
 
@@ -513,7 +529,29 @@ Scope {
         if (!ownsKeys(token)) return;
         const pending = keyResolution;
         keyResolution = null;
-        pending.done(value);
+        answerKeys(pending, value);
+        startKeys();
+    }
+
+    function answerKeys(pending, value) {
+        // Remove ownership before release, which itself runs the cleanup.
+        if (pending.release !== null) pending.release();
+        try { pending.done(value); }
+        catch (e) { console.error("hyprland: keymap=callback error=" + e); }
+    }
+
+    function cancelKeys(token) {
+        const refusal = { ok: false, error: "refused: keymap=inactive" };
+        if (ownsKeys(token)) {
+            finishKeys(token, refusal);
+            if (keyResolver.requestToken === token) keyResolver.running = false;
+            return;
+        }
+        const index = keyQueue.findIndex(pending => pending.token === token);
+        if (index === -1) return;
+        const pending = keyQueue[index];
+        keyQueue = keyQueue.filter(entry => entry.token !== token);
+        answerKeys(pending, refusal);
     }
 
     Process {
@@ -534,7 +572,7 @@ Scope {
             const token = done === null ? requestToken : done.token;
             completion = null;
             if (requestToken === token) requestToken = null;
-            if (!root.ownsKeys(token)) return;
+            if (!root.ownsKeys(token)) { root.startKeys(); return; }
             const value = done !== null && (done.code === 0 || done.code === 1)
                 ? State.resolvedKeys(keyOutput.text, root.keyResolution.keys.length, true)
                 : { ok: false, error: "refused: keymap=resolver-failed" };
