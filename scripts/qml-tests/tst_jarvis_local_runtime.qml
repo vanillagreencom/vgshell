@@ -51,16 +51,17 @@ Item {
         FleetRuntime {
             id: fleet
             property var published: null
+            property QtObject page: QtObject {
+                property string viewedTab: "Settings"
+                readonly property var isOk: PluginLogic.statusReplyOk
+                readonly property var set: (key, value) => { fleet.published = value; return "ok"; }
+            }
             command: ["fixture", "fleet-status"]
             shell: ({
                 manifest: { status: { setupFleet: { type: "state" } } },
                 requirements: { missing: [], revision: 0 },
                 tui: { state: {} },
-                status: {
-                    viewedTab: "Settings",
-                    isOk: PluginLogic.statusReplyOk,
-                    set: (key, value) => { fleet.published = value; return "ok"; }
-                }
+                status: page
             })
         }
     }
@@ -68,7 +69,29 @@ Item {
     TestCase {
         name: "jarvisLocalRuntime"
 
-        function test_open_setup_reads_a_stopped_watch() {
+        // The repeated read lasts while a satellite's Settings tab shows, and
+        // each opening starts one read of its own.
+        function test_reads_follow_the_open_settings_tab() {
+            const fleet = createTemporaryObject(fleetWorld, top);
+            const probe = ProcessRegistry.processes.find(process => process.command[1] === "fleet-status");
+            const poll = Array.from(fleet.data).find(item => item.interval === 5000);
+            const settle = () => { while (probe.running) { probe.finish(0, 0, "{}"); wait(0); } };
+            settle();
+            verify(!poll.running, "a main computer is read on opening alone");
+            fleet.satellite = true;
+            verify(poll.running);
+            for (const tab of ["Details", ""]) {
+                fleet.page.viewedTab = tab;
+                verify(!poll.running, "nothing repeats on " + JSON.stringify(tab));
+                verify(!probe.running);
+                fleet.page.viewedTab = "Settings";
+                verify(poll.running && probe.running, "an opening after " + JSON.stringify(tab) + " reads");
+                settle();
+                verify(!probe.running, "one opening reads once");
+            }
+        }
+
+        function test_open_settings_reads_a_stopped_watch() {
             const fleet = createTemporaryObject(fleetWorld, top);
             verify(fleet !== null);
             if ("satellite" in fleet) fleet.satellite = true;

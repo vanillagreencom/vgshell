@@ -5,7 +5,9 @@
 // merges, rests and fills, which notices a scan keeps, what the shown
 // notice lists and installs, and
 // how a detection's answer is read, and what the consent slot draws: the
-// first-start welcome, its key rows and when it is seen. The file loads under node through
+// first-start welcome, its key rows and when it is seen. It also runs
+// Notices.qml's read of the install details, which an opening of a plugin's
+// Settings starts. The file loads under node through
 // bin/lib/qml-library.js, as the shell loads it. The controls at the end
 // edit a copy of the judge, one rule at a time, and the suite must fail on
 // every copy. Exit 1 when a row or a control fails.
@@ -13,6 +15,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const vm = require("vm");
 const { load } = require("../bin/lib/qml-library.js");
 
 const CORE = path.join(__dirname, "..", "shell", "Core");
@@ -773,6 +776,66 @@ const CONTROLS = [
     ["a kept failure's lines are judged", "(e.state === \"failed\" && PackageReview.failureLinesValid(e.lines))", "e.state === \"failed\""],
     ["a pending attempt shows no failure", "    if (entry.state !== \"failed\") return null;\n", ""],
 ];
+
+// The install details of missing tools, read when a plugin's Settings opens:
+// Notices.qml's own handler and reader over stand-ins for the core's state
+// and its two processes. OPENED is what each step of a row does: a page
+// report, { id, tab }, or the detection's end. The result is the packages of
+// each read that started, one list per read, and how often a detection ran.
+const NOTICES = fs.readFileSync(path.join(CORE, "Notices.qml"), "utf8");
+function detailReads(source, opened) {
+    const cut = (head, end) => {
+        const parts = source.split(head);
+        if (parts.length !== 2) throw new Error("Notices.qml holds " + (parts.length - 1) + " of " + head.trim());
+        return head + parts[1].split(end)[0] + end;
+    };
+    const seen = { detections: 0, reads: [] };
+    const reader = { names: [], completion: null, command: [] };
+    Object.defineProperty(reader, "running", { get: () => false, set: value => { if (value) seen.reads.push(reader.names); } });
+    const world = {
+        Logic: { hasOwn: (map, key) => Object.prototype.hasOwnProperty.call(map, key), requirementAurNames: (owner, missing) => missing },
+        Registry: { requirementOwners: { "acme.a": {}, "acme.b": {}, "acme.whole": {} }, commandVersions: {} },
+        missingOf: id => id === "acme.whole" ? [] : [id + "-tool"],
+        PluginStatus: { viewing: { id: "", tab: "" } }, Quickshell: { shellDir: "/shell" },
+        managers: {}, availabilityOwner: "", lastSettingsOwner: "",
+        availabilityReader: reader, detector: { running: false },
+        detect: () => { seen.detections += 1; world.detector.running = true; },
+    };
+    world.root = vm.createContext(world);
+    vm.runInContext(cut("        function onViewingChanged() {\n", "\n        }\n") + cut("    function readAvailability() {\n", "\n    }\n"), world.root);
+    for (const step of opened) {
+        if (step === "detected") {
+            world.detector.running = false;
+            world.root.readAvailability();
+        } else {
+            world.PluginStatus.viewing = step;
+            world.root.onViewingChanged();
+        }
+    }
+    return [seen.detections, seen.reads];
+}
+const at = (id, tab) => ({ id, tab });
+const CLOSED = at("", "");
+const DETAIL_ROWS = [
+    ["one opening reads once, however often the page reports itself", [at("acme.a", "Settings"), "detected", at("acme.a", "Settings"), "detected"], [1, [["acme.a-tool"]]]],
+    ["Details reads nothing", [at("acme.a", "Details")], [0, []]],
+    ["a page that closes before the managers are known reads nothing", [at("acme.a", "Settings"), CLOSED, "detected"], [1, []]],
+    ["a page left for its Details reads nothing", [at("acme.a", "Settings"), at("acme.a", "Details"), "detected"], [1, []]],
+    ["the page opened last is the one read", [at("acme.a", "Settings"), at("acme.b", "Settings"), "detected"], [2, [["acme.b-tool"]]]],
+    ["a second opening reads again", [at("acme.a", "Settings"), "detected", CLOSED, at("acme.a", "Settings"), "detected"], [2, [["acme.a-tool"], ["acme.a-tool"]]]],
+    ["a plugin with every tool installed asks for no package", [at("acme.whole", "Settings"), "detected"], [1, []]],
+];
+for (const [name, opened, want] of DETAIL_ROWS) report("install details: " + name, detailReads(NOTICES, opened), want);
+for (const [label, needle, replacement] of [
+    ["a repeated report starts nothing", "if (id === root.lastSettingsOwner) return;", ""],
+    ["Settings alone starts it", 'viewed.tab === "Settings" ? viewed.id : ""', "viewed.id"],
+    ["a closed page cancels its read", "root.availabilityOwner = id;", 'if (id !== "") root.availabilityOwner = id;'],
+]) {
+    report("control: " + label + ": the text to replace occurs once", NOTICES.split(needle).length - 1, 1);
+    const mutant = NOTICES.replace(needle, () => replacement);
+    report("control: a row fails without the rule: " + label,
+        DETAIL_ROWS.some(([, opened, want]) => JSON.stringify(detailReads(mutant, opened)) !== JSON.stringify(want)), true);
+}
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "notice-logic-control-"));
 try {
