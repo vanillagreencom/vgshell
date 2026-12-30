@@ -118,8 +118,12 @@ function question(logic, seed = between(logic), timeoutMs = 180000) {
         id: "11111111-1111-4111-8111-111111111111", digest: "a".repeat(64), text: "Pay the bill?",
         tool: "question", timeoutMs, physical: false, cancellable: false, grantable: false })).state;
 }
+function idleQuestion(logic, s, at = 90, extra = {}) {
+    return step(logic, s, callback("question-ready", s.approval, at, {
+        id: s.approval.id, digest: s.approval.digest, ...extra })).state;
+}
 function drawnQuestion(logic, seed) {
-    const s = question(logic, seed);
+    const s = idleQuestion(logic, question(logic, seed));
     return step(logic, s, callback("shown", s.approval, 100, { id: s.approval.id })).state;
 }
 function spokenQuestion(logic) {
@@ -144,6 +148,8 @@ const table = [
         runner.state = question(logic);
         const hold = runner.state.approval;
         runner.dispatch(callback("shown", hold, at, { id: hold.id }));
+        assert.equal(timer.due, hold.deadline, "a pending core recording cannot spin the review timer");
+        runner.dispatch(callback("question-ready", hold, at, { id: hold.id, digest: hold.digest }));
         assert.equal(timer.due, 800);
         assert.deepEqual(plays, []);
         at = timer.due;
@@ -164,10 +170,16 @@ const table = [
         assert.equal(stale.approval.shownAt, null);
         const unshown = step(logic, stale, callback("capture-closed", stale.capture, 801));
         assert.equal(has(unshown, "playback-start"), false);
-        const drawn = drawnQuestion(logic, listeningNow);
+        const drawn = step(logic, offered, callback("shown", offered.approval, 100, { id: offered.approval.id })).state;
+        assert.equal(idleQuestion(logic, drawn, 110).approval.recordingClosed, false, "Audio must close first");
         const closed = step(logic, drawn, callback("capture-closed", drawn.capture, 799));
         assert.equal(has(closed, "playback-start"), false);
-        const playing = step(logic, closed.state, callback("deadline", drawn.approval, 800));
+        for (const wrong of [{}, { op: 1 }, { id: "other" }, { digest: "b".repeat(64) }, { gen: drawn.gen - 1 }]) {
+            const pending = Object.keys(wrong).length ? idleQuestion(logic, closed.state, 800, wrong) : closed.state;
+            assert.equal(has(step(logic, pending, callback("deadline", drawn.approval, 801)), "playback-start"), false);
+        }
+        const idle = idleQuestion(logic, closed.state, 799);
+        const playing = step(logic, idle, callback("deadline", drawn.approval, 800));
         assert.equal(playing.state.playback.cue, "line");
         assert.deepEqual(record(playing, "playback-start").map(e => e.source), [offered.approval.op]);
         assert.equal(has(playing, "capture-open"), false);
@@ -184,7 +196,7 @@ const table = [
         const short = question(logic, between(logic), 60500);
         const late = step(logic, short, callback("shown", short.approval, 600, { id: short.approval.id }));
         assert.equal(late.state.approval.kind, "none");
-        const reviewed = step(logic, short, callback("shown", short.approval, 100, { id: short.approval.id })).state;
+        const reviewed = step(logic, idleQuestion(logic, short), callback("shown", short.approval, 100, { id: short.approval.id })).state;
         assert.equal(has(step(logic, reviewed, callback("deadline", reviewed.approval, 800)), "playback-start"), false);
         for (const busy of [thinking(logic), acting(logic), speaking(logic), held(logic), listening(logic)])
             assert.deepEqual(question(logic, busy).approval, busy.approval);
@@ -193,18 +205,18 @@ const table = [
         const s = spokenQuestion(logic);
         assert.equal(logic.validate(s), true);
         assert.equal(has(step(logic, s, event("say", 1200, { text: "yes" })), "brain-send"), false);
-        for (const [type, expected] of [["confirm", "yes"], ["approval-cancel", "no"]]) {
-            const r = answer(logic, s, type);
+        for (const [type, expected] of [["confirm", "yes"], ["approval-cancel", "no"]]) for (const source of ["key", "button"]) {
+            const r = answer(logic, s, type, { source });
             assert.equal(r.state.approval.kind, "none");
             assert.equal(r.state.action.kind, "none");
             assert.deepEqual(record(r, "release-confirmed").map(e => [e.answer, e.confirmed, e.target, e.purpose]),
-                [[expected, "button", s.approval.op, "question"]]);
+                [[expected, source, s.approval.op, "question"]]);
             assert.equal(has(step(logic, r.state, callback(type, s.approval, 2501, {
-                id: s.approval.id, digest: s.approval.digest, source: "button" })), "release-confirmed"), false);
-            for (const wrong of [{ source: "key" }, { id: "other" }, { digest: "b".repeat(64) }, { gen: s.gen - 1 }])
-                assert.equal(has(answer(logic, s, type, wrong), "release-confirmed"), false);
-            assert.equal(has(answer(logic, drawnQuestion(logic), type), "release-confirmed"), false);
-            assert.equal(has(answer(logic, s, type, {}, s.approval.deadline), "release-confirmed"), false);
+                id: s.approval.id, digest: s.approval.digest, source })), "release-confirmed"), false);
+            for (const wrong of [{ id: "other" }, { digest: "b".repeat(64) }, { gen: s.gen - 1 }])
+                assert.equal(has(answer(logic, s, type, { source, ...wrong }), "release-confirmed"), false);
+            assert.equal(has(answer(logic, drawnQuestion(logic), type, { source }), "release-confirmed"), false);
+            assert.equal(has(answer(logic, s, type, { source }, s.approval.deadline), "release-confirmed"), false);
         }
         const cancel = answer(logic, s, "approval-cancel", { source: undefined, digest: undefined });
         assert.equal(has(cancel, "approval-ended"), true);
@@ -2338,8 +2350,9 @@ try {
         ["question-stop", 'if (!question) s.input = releasedInput(s);', 's.input = releasedInput(s);', "question-presentation"],
         ["question-talk-before-quiet", 'at - s.approval.playedAt < VOICE_QUIET_MS', 'false', "question-recording"],
         ["question-talk-repeat", '|| s.approval.since !== null', '', "question-recording"],
-        ["question-before-close", '|| s.capture.kind !== "closed"\n                || e.source === "key"', '\n                || e.source === "key"', "question-recording"],
-        ["question-key", '|| e.source === "key" || (approval.since', '|| (approval.since', "question-press"],
+        ["question-before-close", '|| s.capture.kind !== "closed"\n                || (approval.since', '\n                || (approval.since', "question-recording"],
+        ["question-core-closure", 'hold.recordingClosed && at - hold.shownAt', 'at - hold.shownAt', "question-presentation"],
+        ["question-key", '["key", "button", "voice"].indexOf(e.source)', '["button", "voice"].indexOf(e.source)', "question-press"],
         ["question-no", 'e.type === "confirm" ? "yes" : "no"', '"yes"', "question-press"],
         ["question-withdrawal", 'if (s.playback.source === s.approval.op) flushPlayback(s, effects);', 'void effects;', "question-withdrawal"],
         ["stop-tool-cancel", 's.action.cancellation.kind !== "available"', 'false', "tool-lifetime"],

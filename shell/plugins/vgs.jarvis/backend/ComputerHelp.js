@@ -118,11 +118,15 @@ function create(root = ROOT, browser = null, home = () => null, environment = {}
     // text is never retained here. Waiting requests own the one reader.
     const requests = new Map();
     const waiting = () => [...requests.values()].filter(item => item.kind === "waiting");
+    function clearRequests() {
+        for (const item of requests.values()) item.withdraw?.();
+        requests.clear();
+    }
     function sync() {
         if (folderRead === null || main() && home() === folderRead) return;
         if (timer !== null) clock.clear(timer);
         timer = null;
-        requests.clear();
+        clearRequests();
         folderRead = null;
         reader.abort();
         reader = new AbortController();
@@ -194,7 +198,8 @@ function create(root = ROOT, browser = null, home = () => null, environment = {}
             }
             return reading === revision;
         }
-        const update = Satellite.approval({ issue: item.issue, key: item.id, current, refresh, location,
+        const update = Satellite.approval({ issue: item.issue, key: item.id, confirmationRef: "lane-mail:" + item.id,
+            current, refresh, location,
             run, environment, signal, now: clock.now, log });
         item.refresh = refresh;
         item.withdraw = () => { revision++; update(); };
@@ -214,7 +219,7 @@ function create(root = ROOT, browser = null, home = () => null, environment = {}
             if (closed || own !== reader) return;
             if (pending.some(item => item.first !== snapshot.first && !(item.after === 0 && item.first === "")
                     || item.after > snapshot.count)) {
-                requests.clear();
+                clearRequests();
                 throw new Error("mailbox-replaced");
             }
             for (const row of snapshot.rows) {
@@ -225,6 +230,7 @@ function create(root = ROOT, browser = null, home = () => null, environment = {}
                         || row.progress === true || typeof row.text !== "string" || row.text.trim() === ""
                         || row.screen_only !== undefined && row.screen_only !== true) continue;
                 item.kind = "answered";
+                item.withdraw?.();
                 item.until = clock.now() + DUPLICATE_MS;
                 const issue = item.issue;
                 delete item.issue;
@@ -349,7 +355,7 @@ function create(root = ROOT, browser = null, home = () => null, environment = {}
             closed = true;
             if (timer !== null) clock.clear(timer);
             timer = null;
-            requests.clear();
+            clearRequests();
             reader.abort();
             lifetime.abort();
             return reading;

@@ -332,8 +332,7 @@ Item {
     readonly property string dictationCause: shell === null ? ""
         : Gate.dictationCause(voiceProvider, dictationState)
     onDictationCauseChanged: hello()
-    // The daemon's dictation start that waits for the core's read after the
-    // last recording's command, { message, serial }, or null.
+    // A start or state request waiting for the core's read, { message, serial }, or null.
     property var pendingStart: null
     onDictationStateChanged: startDictation(false)
     // Quickshell builds its desktop entry index on first use and fills it
@@ -447,7 +446,7 @@ Item {
                 alwaysApproval(hold, true);
                 confirmApproval(hold, "key");
             });
-            shell.shortcut.register("deny", "Deny Jarvis request", () => cancelApproval(displayedApproval()));
+            shell.shortcut.register("deny", "Deny Jarvis request", () => cancelApproval(displayedApproval(), "key"));
             shell.shortcut.register("console", "Open Jarvis console", () => summonConsole());
             shell.shortcut.register("home", "Switch Jarvis home", item => switchHome(item));
             shell.ipc.handle("microphone-mute", () => toggleMicrophoneMute());
@@ -861,7 +860,12 @@ Item {
 
     function displayedApproval() {
         const item = bubbles.find(item => item !== null && item.approvalPresented);
-        return item === undefined ? null : item.displayedHold;
+        if (item === undefined) return null;
+        // The frame holds the identity. Playback and capture can change
+        // after presentation, so the shortcuts read the live hold.
+        const hold = item.hold;
+        if (hold?.purpose === "question" && (!hold.played || hold.shownAt === null || hold.since !== null)) return null;
+        return item.displayedHold;
     }
 
     function shownApproval(item, hold) {
@@ -919,10 +923,10 @@ Item {
 
     function cancelApproval(hold, source) {
         if (hold === null || lifetime.kind !== "ready" || cause !== "" || !child.running) return;
-        // Only the card's No answers the main. The deny shortcut and loss
-        // of the card withdraw the question without an answer.
+        // The card's No and its Deny shortcut answer the main. Losing the
+        // card withdraws the question without an answer.
         const cancel = { type: "intent", intent: "cancel", gen: hold.gen, id: hold.id };
-        if (hold.purpose === "question" && source === "button") {
+        if (hold.purpose === "question" && (source === "button" || source === "key")) {
             cancel.source = source;
             cancel.digest = hold.digest;
         }
@@ -1624,7 +1628,7 @@ Item {
     }
 
     function serve(message) {
-        if (message.kind === "dictation.start") {
+        if (message.kind === "dictation.start" || message.kind === "dictation.state") {
             queueStart(message);
             return;
         }
@@ -1699,24 +1703,39 @@ Item {
     // command (state phase `unread`), when the core refuses a start; an older
     // start still waiting answers first.
     function queueStart(message) {
+        if (message.kind === "dictation.state" && pendingStart?.message.kind === "dictation.start") {
+            reply(message, { answer: "refused: dictation=state", data: null });
+            return;
+        }
         if (pendingStart !== null) startDictation(true);
         pendingStart = { message: message, serial: childSerial };
         startWait.restart();
         startDictation(false);
     }
 
-    // Answers the waiting start once the core's read ended, or with what the
-    // core then answers once WAITED says the bound passed. The recording
+    // A waiting observation expires without proof. An ordinary start takes
+    // the core's answer even when the bound passes. The recording
     // records to the core's file and hands its words to the stop, never to
     // voxtype's output; a locked session starts none.
     function startDictation(waited) {
         const pending = pendingStart;
-        if (pending === null || !waited && shell.dictation.state.phase === "unread") return;
+        if (pending === null) return;
+        const state = shell.dictation.state;
+        const observing = pending.message.kind === "dictation.state";
+        // DictationModel.state reports the daemon's word, not the queued
+        // command. A cancel leaves phase unread until its final read.
+        const phase = observing ? pending.message.args[0] : "";
+        const observed = observing && !waited && (phase === "idle" || phase === "recording")
+            && state.daemon === "ready" && state.device === "default"
+            && state.phase === phase && state.holder === (phase === "idle" ? "" : shell.manifest.id);
+        if (!waited && (observing ? !observed : state.phase === "unread")) return;
         pendingStart = null;
         startWait.stop();
         if (pending.serial !== childSerial || lifetime.kind !== "ready" || !child.running) return;
-        const refusal = lockObservation() ? "refused: locked" : Gate.dictationRefusal(shell.dictation.state);
-        reply(pending.message, { answer: refusal !== "" ? refusal : shell.dictation.start("text"), data: null });
+        const refusal = lockObservation() ? "refused: locked" : Gate.dictationRefusal(state);
+        const answer = refusal !== "" ? refusal : !observing ? shell.dictation.start("text")
+            : observed ? "ok" : "refused: dictation=state";
+        reply(pending.message, { answer: answer, data: null });
     }
 
     // Ends the recording this plugin holds, when the daemon that asked for

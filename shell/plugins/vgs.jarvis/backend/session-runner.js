@@ -113,7 +113,7 @@ class SessionRunner {
         const hold = this.state.approval;
         // A static card can receive no further frames during the review interval.
         const review = hold.purpose === "question" && hold.shownAt !== null && !hold.played
-            && this.state.capture.kind === "closed" && this.state.playback.kind === "idle"
+            && hold.recordingClosed && this.state.playback.kind === "idle"
             ? { gen: hold.gen, op: hold.op, deadline: hold.shownAt + this.session.APPROVAL_DRAW_MS } : null;
         const owners = [this.state.turn, this.state.playback, this.state.approval, this.state.check, this.state.quiet, toolDeadline,
             review, this.talkDeadline].filter(owner => owner !== null && Number.isFinite(owner.deadline));

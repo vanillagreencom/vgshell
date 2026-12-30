@@ -1083,7 +1083,7 @@ except forward.Refusal as refusal:
         const question = { id: "ask-1", text, digest, expires_at: "2026-11-06T19:35:00Z" };
         const clock = Date.parse("2026-11-06T19:30:00Z");
         let utc = clock, statusReads = 0, live = true, watcher;
-        const offers = [], records = [], delivered = [], cursors = [];
+        const offers = [], records = [], delivered = [], cursors = [], withdrawals = [];
         const row = { key, request: ref, state: "read", question: null };
         const status = { v: 1, role: "satellite", main: "main", reachable: true, cause: null, forward_confirm: "off",
             checked_at: "2026-11-06T19:30:00Z", spoken_approval: "off", requests: [row], answers: [] };
@@ -1123,7 +1123,10 @@ except forward.Refusal as refusal:
             await session.refresh();
             await new Promise(resolve => session.executor.start({ args: { text: "Fixture." } }, resolve,
                 () => ({ kind: "allow" }), undefined, { request: { ref }, issue: { current: () => live,
-                    offer(...args) { offers.push(args); return edge !== "busy"; } } }));
+                    offer(...args) {
+                        offers.push(args);
+                        return edge === "busy" ? false : () => withdrawals.push(delivered.length);
+                    } } }));
             await until(() => cursors.length === 1, "off wait");
             assert.deepEqual(cursors, [null]);
             status.spoken_approval = "on";
@@ -1165,7 +1168,8 @@ except forward.Refusal as refusal:
             }
             assert.ok(current(), edge);
             if (edge === "off") status.spoken_approval = "off";
-            if (edge === "changed") row.question = { ...question, text: "Pay €99?", digest: crypto.createHash("sha256").update("Pay €99?").digest("hex") };
+            if (edge === "changed" || edge === "handoff")
+                row.question = { ...question, text: "Pay €99?", digest: crypto.createHash("sha256").update("Pay €99?").digest("hex") };
             if (edge === "expired") utc = Date.parse(question.expires_at);
             if (edge === "stop") session.stopExecutor.start({}, () => {});
             if (edge === "revoked") live = false;
@@ -1177,6 +1181,9 @@ except forward.Refusal as refusal:
                 await until(() => delivered.length === 1, "the wait reports the final answer before the choice");
                 assert.equal(current(), false);
             }
+            if (["off", "changed", "revoked", "final", "failed"].includes(edge)) await session.refresh();
+            if (["off", "changed", "revoked", "final", "failed", "answer-first", "stop"].includes(edge))
+                assert.deepEqual(withdrawals, [0], edge + " withdraws the question immediately");
             const ok = edge === "yes";
             assert.deepEqual(await Promise.all([submit("yes", "voice", () => edge !== "interrupted"),
                 submit("no", "physical", () => true)]), [ok, false], edge);
@@ -1184,6 +1191,12 @@ except forward.Refusal as refusal:
             if (records.length) {
                 assert.deepEqual(records[0].record, { v: 1, key, question: question.id, digest, answer: "yes",
                     confirmation: { ref, at: "2026-11-06T19:30:00.000Z", method: "voice" } });
+                // KEN-6722 checked_answer uses the same REFERENCE as checked_record.
+                const checked = cp.spawnSync("python3", ["-I", "-B", "-c",
+                    "import sys; sys.path.insert(0, sys.argv[1]); import forward; assert forward.REFERENCE.fullmatch(sys.argv[2])",
+                    packageLib, records[0].record.confirmation.ref], { env: { PATH: process.env.PATH, LANG: "C.UTF-8" } });
+                assert.equal(checked.status, 0, "the package accepts the audit reference");
+                assert.deepEqual(withdrawals, [], "submission consumes the card");
                 assert.equal(fs.existsSync(records[0].file), false);
             }
             assert.equal(current(), false);
@@ -1197,7 +1210,7 @@ except forward.Refusal as refusal:
         } finally { await session.close(); }
     }
     const Satellite = require(satelliteFile);
-    for (const edge of ["yes", "refused", "uncertain", "answer-first", "busy", "changed", "off", "expired", "revoked", "interrupted", "stop",
+    for (const edge of ["yes", "refused", "uncertain", "answer-first", "busy", "changed", "handoff", "off", "expired", "revoked", "interrupted", "stop",
         "failed", "final", "secret", "too-long", "invisible", "screen", "short", "bad-date", "digest", "missing",
         "duplicate", "wrong-key", "wrong-ref", "stale", "mismatch"]) await spokenApproval(Satellite, edge);
     console.log("case=spoken-approval passed");
@@ -1233,10 +1246,12 @@ except forward.Refusal as refusal:
 
     const sessionFile = path.join(backend, "SessionCommand.js");
     for (const [name, file, needle, replacement, check] of [
+        ["spoken-approval-withdrawal", satelliteFile, "        release?.();", "        void release;",
+            implementation => spokenApproval(implementation, "answer-first")],
         ["spoken-approval-digest", satelliteFile, "if (!main && row.digest !== digest)", "if (false)",
             implementation => spokenApproval(implementation, "digest")],
         ["spoken-approval-handoff", satelliteFile, "                if (await refresh() === false) return false;", "                await Promise.resolve();",
-            implementation => spokenApproval(implementation, "changed")],
+            implementation => spokenApproval(implementation, "handoff")],
         ["answer-stopped", satelliteFile, "item.binding === binding && binding !== null",
             "binding !== null", forwardedAnswers],
         ["answer-failed-settlement", satelliteFile, "if (success === true) retireReceipt(id, item);",

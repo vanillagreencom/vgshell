@@ -506,15 +506,18 @@ Item {
         }
 
         function test_owner_question_answers_wait_for_playback() {
-            const state = root.ownerQuestion("q", "Pay North Street Water $46.20?");
-            state.approval.played = false;
-            put(state);
-            tryVerify(() => acknowledgedOn(bubble, "q"));
-            mouseClick(answer("No"));
-            mouseClick(answer("Yes"));
-            compare(service.confirmed, null);
-            compare(service.cancelled, null);
-            put(root.ownerQuestion("q", state.approval.text));
+            const text = "Pay North Street Water $46.20?";
+            for (const change of [{ played: false }, { shownAt: null }, { since: 1 }]) {
+                const state = root.ownerQuestion("q", text);
+                Object.assign(state.approval, change);
+                put(state);
+                tryVerify(() => acknowledgedOn(bubble, "q"));
+                mouseClick(answer("No"));
+                mouseClick(answer("Yes"));
+                compare(service.confirmed, null);
+                compare(service.cancelled, null);
+            }
+            put(root.ownerQuestion("q", text));
             mouseClick(answer("No"));
             compare(service.cancelled.source, "button");
             compare(service.cancelled.hold.id, "q");

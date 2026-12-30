@@ -416,9 +416,12 @@ world(async () => {
     async function mainApproval(implementation) {
         const h = mailWorld(implementation);
         const offers = [];
+        let held = null;
         const issue = { current: () => true, offer(question, submit, current, ref) {
+            if (held !== null) return false;
+            held = question.id;
             offers.push({ question, submit, current, ref });
-            return true;
+            return () => { held = null; };
         } };
         const text = "Pay €19.50 to Café des Arts?";
         const digest = crypto.createHash("sha256").update(text).digest("hex");
@@ -449,17 +452,26 @@ world(async () => {
             assert.deepEqual(question, { text, digest, expires_at: ask.deadline, id: "question-1" });
             assert.ok(current());
             h.inbound.push({ id: "answer-2", kind: "answer", re: question.id });
+            await h.tick();
             assert.equal(await submit("yes", "voice", () => true), false, "a reply during review wins");
             assert.equal(current(), false);
             assert.deepEqual(h.records, []);
             assert.equal(offers.length, 2);
             const second = offers[1];
             assert.equal(second.question.id, "question-2");
+            assert.equal(held, "question-2", "the stale card closes before the successor arrives");
+            held = null;
             assert.deepEqual(await Promise.all([second.submit("no", "physical", () => true),
                 second.submit("yes", "voice", () => true)]), [true, false]);
             assert.equal(h.records.length, 1);
             assert.deepEqual(h.records[0].record, { v: 1, key: ref, question: "question-2", digest, answer: "no",
-                confirmation: { ref, at: "1970-01-01T00:00:00.000Z", method: "physical" } });
+                confirmation: { ref: "lane-mail:" + ref, at: "1970-01-01T00:00:00.000Z", method: "physical" } });
+            // KEN-6722 checked_answer uses the same REFERENCE as checked_record.
+            const checked = cp.spawnSync("python3", ["-I", "-B", "-c",
+                "import sys; sys.path.insert(0, sys.argv[1]); import forward; assert forward.REFERENCE.fullmatch(sys.argv[2])",
+                path.join(tree, ".agents/skills/jarvis/scripts/lib"), h.records[0].record.confirmation.ref],
+                { env: { PATH: process.env.PATH, LANG: "C.UTF-8" } });
+            assert.equal(checked.status, 0, "the package accepts the mailbox reference");
             assert.equal(fs.existsSync(h.records[0].file), false);
             h.notice(ref, "The request finished.", { screen_only: true });
             await h.tick();
@@ -470,13 +482,20 @@ world(async () => {
     }
     await mainApproval(Help);
     await mutant(path.join(backend, "ComputerHelp.js"), "answered-question", " || closed.has(row.id)", "", mainApproval);
+    await mutant(path.join(backend, "ComputerHelp.js"), "bare-question-reference",
+        'confirmationRef: "lane-mail:" + item.id', "confirmationRef: item.id", mainApproval);
     console.log("case=main-spoken-approval passed control=answered-question detected");
 
-    for (const edge of ["off", "invalid", "expired", "changed", "answered", "duplicate", "revoked", "replacement"]) {
+    for (const edge of ["off", "invalid", "expired", "changed", "answered", "duplicate", "revoked", "replacement",
+        "final", "disabled", "unread", "home", "main", "close"]) {
         const h = mailWorld(Help);
         const offers = [];
+        const withdrawals = [];
         let live = true;
-        const issue = { current: () => live, offer(...args) { offers.push(args); return true; } };
+        const issue = { current: () => live, offer(...args) {
+            offers.push(args);
+            return () => withdrawals.push(h.delivered.length);
+        } };
         const row = { id: "ask-1", kind: "ask", from: "overseer", to: "owner", ref: "request-1", reserved: true,
             options: ["yes", "no"], delivery_id: "spoken-ask-0123456789ab", wait: 5,
             deadline: edge === "expired" ? "1970-01-01T00:00:59Z" : "1970-01-01T00:05:00Z", text: "Pay €3 to Shop?" };
@@ -488,13 +507,19 @@ world(async () => {
             h.over.push(row);
             if (edge === "answered") h.notice(row.ref, "Finished.", { screen_only: true });
             await h.tick();
-            if (["changed", "revoked", "replacement"].includes(edge)) {
+            if (["changed", "revoked", "replacement", "final", "disabled", "unread", "home", "main", "close"].includes(edge)) {
                 assert.equal(offers.length, 1, edge);
                 if (edge === "changed") row.text = "Pay €30 to Shop?";
                 if (edge === "revoked") live = false;
                 if (edge === "replacement") h.inbound[0].text = "Unrelated request.";
+                if (edge === "final") h.notice(row.ref, "Finished.", { screen_only: true });
+                if (edge === "disabled") h.status.spoken_approval = "off";
+                if (edge === "unread") h.corrupt(true);
+                if (edge === "close") await h.owner.close();
+                else if (edge === "main" || edge === "home") h.change(edge);
+                else await h.tick();
+                assert.deepEqual(withdrawals, [0], edge + " withdraws before any final delivery");
                 assert.equal(await offers[0][1]("yes", "voice", () => true), false, edge);
-                await h.tick();
                 assert.equal(offers[0][2](), false, edge);
                 assert.equal(offers.length, 1, edge);
             } else assert.equal(offers.length, 0, edge);

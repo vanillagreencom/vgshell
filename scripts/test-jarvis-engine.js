@@ -229,7 +229,8 @@ function rig(kit, server, options = {}) {
     engine = kit.Engine.create({ session: Session, state: () => runner.state, audit, router, accounts,
         policy: () => ({ profile: "standard", cloudVision: "ask" }), fault: reason => faults.push(reason),
         captionLimit: options.captionLimit ?? Protocol.TRANSCRIPT_CHARS, dispatch: e => runner.dispatch(e), clock: runnerClock,
-        directories: options.directories, configured, tasks: tasks?.port ?? null, request: dictation.send, allow,
+        directories: options.directories, configured, tasks: tasks?.port ?? null, allow,
+        request: (kind, ...args) => kind === "dictation.state" ? options.dictationState(...args) : dictation.send(kind, ...args),
         ...(options.harnessEnv === undefined ? {} : { harness: { bridge: daemon.bridge, gate: daemon.gate,
             env: options.harnessEnv, runtime: () => daemon.context.directories.runtime } }),
         ...(options.home === undefined ? {} : { home: options.home }),
@@ -5790,8 +5791,15 @@ async function groupElevenLabs(root, server, mine, last) {
 async function questionCase(kit, server, scenario) {
     Fixture.reset({ dictation: true });
     server.replies.length = 0;
-    const handsFree = scenario === "hands-free";
-    const w = rig(kit, server, { holdToTalk: !handsFree });
+    const handsFree = scenario === "hands-free" || scenario === "pending-start";
+    const observations = [];
+    const w = rig(kit, server, { holdToTalk: !handsFree, tasks: scenario === "notice",
+        dictationState: (args, ms, done) => observations.push({ args, done }) });
+    function observe(phase, answer = "ok") {
+        const reading = observations.shift();
+        assert.deepEqual(reading?.args, [phase]);
+        reading.done({ kind: "answer", answer, data: null });
+    }
     const replies = [];
     let issue;
     let current = true;
@@ -5813,6 +5821,7 @@ async function questionCase(kit, server, scenario) {
                 utterance("idle", [], null, { afterFrames: 100000 }));
             w.runner.dispatch({ type: "talk-down" });
             await replyPlays(w, "the spoken request reaches the executor");
+            if (scenario === "pending-start") w.dictation.hold = true;
         } else {
             await say(w, utterance(w.dictation.text));
             await until(() => issue && w.s().turn.kind === "none", "the spoken request reaches the executor");
@@ -5826,21 +5835,37 @@ async function questionCase(kit, server, scenario) {
         const offer = () => issue.offer(question, (answer, method, live) => {
             if (live()) replies.push([answer, method]);
         }, () => current, issue.ref);
-        assert.equal(offer(), true);
+        const retire = offer();
+        assert.equal(typeof retire, "function");
         assert.equal(offer(), false, "one slot");
         const hold = w.s().approval;
         assert.equal(hold.text, textOfQuestion);
         assert.equal(hold.grantable, false);
         if (handsFree) {
+            if (scenario === "pending-start") {
+                await until(() => w.s().capture.kind === "closed", "the old Audio recorder closes");
+                assert.deepEqual(observations, [], "do not request idle before queuing the old cancellation");
+                w.dictation.release();
+            }
             await until(() => w.s().capture.kind === "closed" && w.dictation.calls.length === 4,
                 "retire the idle recording before presentation");
             assert.equal(w.dictation.calls.at(-1), "dictation.cancel");
         }
         const from = control.spoken.length;
         w.runner.dispatch({ type: "shown", gen: hold.gen, op: hold.op, id: hold.id });
-        if (scenario === "stale") current = false;
+        if (scenario === "stale") {
+            current = false;
+            retire();
+            assert.equal(w.s().approval.kind, "none", "the retired offer frees the slot before another event");
+            observe("idle");
+            assert.deepEqual(control.spoken.slice(from), []);
+            return;
+        }
         w.advanceRunner(scenario === "late" ? 245000 : 1000);
-        if (["stale", "late"].includes(scenario)) {
+        assert.equal(w.s().playback.kind, "idle", "the cancel reply alone does not start speech");
+        assert.deepEqual(control.spoken.slice(from), []);
+        observe("idle", scenario === "unread" ? "refused: dictation=state" : "ok");
+        if (scenario === "late" || scenario === "unread") {
             assert.equal(w.s().approval.kind, "none");
             assert.deepEqual(control.spoken.slice(from), []);
             assert.deepEqual(replies, []);
@@ -5853,7 +5878,18 @@ async function questionCase(kit, server, scenario) {
         const played = Buffer.concat(w.writes.filter(write => write.source === hold.op).map(write => write.pcm));
         assert.ok(played.length > 0);
         w.advanceRunner(1100);
-        if (scenario === "press") {
+        if (scenario === "notice") {
+            current = false;
+            retire();
+            assert.equal(w.s().approval.kind, "none", "the final notice has the slot");
+            const Policy = require(path.join(kit.folder, "backend/Policy.js"));
+            const answer = Policy.requestAnswer("The payment is ready.", issue, () => true);
+            w.tasks.voice.answer(answer, { gen: w.s().gen, current: () => true, spoken() {}, open() {} });
+            await w.observed(() => control.spoken.length > from + 1, "the final notice speaks without new input");
+            await playOut(w);
+            assert.deepEqual(replies, []);
+            return;
+        } else if (scenario === "press") {
             w.runner.dispatch({ type: "confirm", gen: hold.gen, id: hold.id, digest, source: "button" });
             assert.deepEqual(replies, [["yes", "physical"]]);
         } else {
@@ -5881,7 +5917,17 @@ async function questionCase(kit, server, scenario) {
             } else {
                 mic.write(Buffer.alloc(24000));
                 await until(() => w.dictation.calls.length > before, "quiet starts dictation");
-                if (scenario !== "early") await until(() => feed.question.phase === "ready", "dictation acknowledges start");
+                if (scenario !== "early") {
+                    await until(() => observations.length > 0, "the command reply requests observed recording");
+                    assert.equal(feed.question.phase, "starting");
+                    if (scenario === "refused") {
+                        observe("recording", "refused: dictation=state");
+                        assert.equal(w.s().approval.kind, "none");
+                        assert.deepEqual(replies, []);
+                        return;
+                    }
+                    if (scenario !== "queued") observe("recording");
+                }
                 const voice = Buffer.alloc(9600);
                 for (let i = 0; i < voice.length; i += 2)
                     voice.writeInt16LE(Math.round(10000 * Math.sin(i / 29)), i);
@@ -5890,7 +5936,8 @@ async function questionCase(kit, server, scenario) {
                 else if (scenario === "gap") mic.write(Buffer.concat([voice, Buffer.alloc(9600), voice]));
                 else mic.write(voice);
                 if (scenario === "early") w.dictation.release();
-                if (["yes", "no", "wait", "clipped", "idle", "hands-free"].includes(scenario))
+                if (scenario === "queued") observe("recording");
+                if (handsFree || ["yes", "no", "wait", "clipped", "idle"].includes(scenario))
                     await until(() => control.frames > frames, "the sidecar receives the onset");
             }
             assert.deepEqual(replies, [], "speech alone never submits before Talk release");
@@ -5917,12 +5964,24 @@ async function questionCase(kit, server, scenario) {
 
 async function groupQuestions(root, server) {
     const kit = Fixture.copy(root);
-    for (const scenario of ["hands-free", "yes", "no", "press", "wait", "clipped", "gap", "early", "echo", "replay", "overlap", "idle", "late", "stale"])
+    for (const scenario of ["hands-free", "pending-start", "yes", "no", "press", "wait", "clipped", "gap", "early",
+        "queued", "refused", "unread", "echo", "replay", "overlap", "idle", "late", "stale", "notice"])
         await questionCase(kit, server, scenario);
-    const mutant = Fixture.copy(root, [["TaskVoice.phrase(captioned) === TaskVoice.phrase(stopped)", "true"]]);
-    await assert.rejects(() => questionCase(mutant, server, "clipped"), assert.AssertionError);
-    console.log("control=question-words detected");
-    return 1;
+    const controls = [
+        ["clipped", "TaskVoice.phrase(captioned) === TaskVoice.phrase(stopped)", "true"],
+        ["queued", 'if (held) observedDictation(answer, "recording", () => {',
+            'if (held) sink.question.phase = "ready"; if (held) observedDictation(answer, "recording", () => {'],
+        ["hands-free", 'observedDictation(held.identity, "idle", () => dispatch({ type: "question-ready", ...held.identity }));',
+            'dispatch({ type: "question-ready", ...held.identity });'],
+        ["pending-start", "pendingStarts !== 0", "false"],
+        ["notice", "if (question?.identity === identity) withdraw(identity);", "void identity;"]
+    ];
+    for (const [scenario, needle, replacement] of controls) {
+        const mutant = Fixture.copy(root, [[needle, replacement]]);
+        await assert.rejects(() => questionCase(mutant, server, scenario), assert.AssertionError);
+        console.log("control=question-" + scenario + " detected");
+    }
+    return controls.length;
 }
 
 // NAME's planted faults over COUNT groups, each in a world of its own: most of

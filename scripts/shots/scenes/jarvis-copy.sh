@@ -345,6 +345,11 @@ print(json.dumps(page, ensure_ascii=False))' "$cases" "$page" "$still")" ||
       expect "the $page page fits the output" false ipc smoke popupRead "$sheet" overflows
       if [[ $page == first ]]; then
         reply="$(ipc smoke popupRead "$sheet" questionBox)" || { fail "the question box is unreadable"; return 1; }
+        # The sheet starts below the bar's reserved area. The crop uses output coordinates.
+        reply="$(python3 -c 'import json,sys
+x,y,w,h=json.loads(sys.argv[1])
+print(json.dumps([x,y+int(sys.argv[2]),w,h]))' "$reply" "$bar_reserved")" ||
+          { fail "the question box has no output coordinates"; return 1; }
         record_item "jarvis-copy-$mode-$page$1" "$reply"
       fi
       take "jarvis-copy-$mode-$page$1"

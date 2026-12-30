@@ -31,7 +31,7 @@ var EVENTS = [
     "snapshot", "indicator", "hide", "show", "hidden", "talk-down", "talk-up", "talk-cancel", "talk-timeout", "close", "voice-mute", "voice-mute-toggle",
     "stop", "cancel", "interrupt", "capture-opened", "capture-rebind", "capture-closed", "capture-failed", "playback-failed", "partial",
     "final", "say", "collect-heard", "collect-failed", "brain-done", "brain-failed", "cancelled", "play", "played",
-    "flushed", "tool", "tool-done", "approval", "shown", "always", "confirm", "approval-cancel", "approval-input-failed", "deadline", "lease-ended",
+    "flushed", "tool", "tool-done", "approval", "question-ready", "shown", "always", "confirm", "approval-cancel", "approval-input-failed", "deadline", "lease-ended",
     "speak", "speech-due", "transcript", "speech-idle", "speech-failed", "feedback", "delegation", "relay", "voice-check", "voice-checked", "voice-check-failed", "input-silent", "input-sound", "input-unbroken",
     "preview", "speech-input-ended", "speech-input-discarded", "new-conversation", "conversation-reset", "forward-wait"
 ];
@@ -492,7 +492,7 @@ function reconcile(s, effects, at) {
             dropApproval(s, effects, "interrupted", at);
         else if (!hold.played && hold.shownAt !== null && s.playback.kind === "idle") {
             if (hold.deadline - at < APPROVAL_TIMEOUT_MS) dropApproval(s, effects, "timeout", at);
-            else if (s.capture.kind === "closed" && at - hold.shownAt >= APPROVAL_DRAW_MS)
+            else if (hold.recordingClosed && at - hold.shownAt >= APPROVAL_DRAW_MS)
                 announceRelease(s, at);
         }
     }
@@ -1208,12 +1208,20 @@ function reduce(state, e, restartFor) {
         // The held request has its own full interval. The scheduler selects
         // that interval, then thinking gets a fresh interval after a decision.
         if (offer) {
+            s.approval.recordingClosed = false;
             s.approval.played = false;
             s.approval.playedAt = s.approval.since = null;
             break;
         }
         s.turn.deadline = s.approval.deadline + RESPONSE_TIMEOUT_MS;
         announceRelease(s, e.at);
+        break;
+    case "question-ready":
+        // Audio's close receipt alone cannot prove the core's independent
+        // recorder is idle. The engine reads that state after capture closes.
+        if (s.approval.purpose !== "question" || !live(s, e, "approval", ["held"]) || s.capture.kind !== "closed"
+                || e.id !== s.approval.id || e.digest !== s.approval.digest) { stale(s); break; }
+        s.approval.recordingClosed = true;
         break;
     case "shown":
         if (!live(s, e, "approval", ["held"])) { stale(s); break; }
@@ -1251,7 +1259,7 @@ function reduce(state, e, restartFor) {
             : ["key", "button", "voice"].indexOf(e.source) === -1 ? "source"
             : approval.shownAt === null || e.at - approval.shownAt < APPROVAL_DRAW_MS ? "early"
             : approval.purpose === "question" && (!approval.played || s.input.kind !== "released" || s.capture.kind !== "closed"
-                || e.source === "key" || (approval.since !== null) !== (e.source === "voice")
+                || (approval.since !== null) !== (e.source === "voice")
                 || e.source === "voice" && e.beganAt < approval.since) ? "voice-timing"
             : e.source === "voice" && approval.physical ? "voice-physical"
             : e.source === "voice" && (!Number.isFinite(e.beganAt) || !Number.isFinite(e.idleAt)
@@ -1448,7 +1456,7 @@ function validate(s) {
         if (region === "turn" && r.kind === "thinking" && typeof r.origin === "string" && r.origin !== "preview")
             fields.push("capture");
         if (region === "approval" && r.kind === "held" && r.purpose === "question")
-            fields.push("played", "playedAt", "since");
+            fields.push("recordingClosed", "played", "playedAt", "since");
         if (!exact(r, ["kind"].concat(fields))) return false;
         for (var f of fields) {
             if (["gen", "op", "brain", "source", "epoch"].indexOf(f) !== -1) {
@@ -1470,7 +1478,7 @@ function validate(s) {
                 if (!Number.isFinite(r[f]) || r[f] <= 0) return false;
             } else if (f === "origin") {
                 if (r.origin !== "preview" && !turnOrigin(r.origin)) return false;
-            } else if (["interruptible", "physical", "cancellable", "heard", "grantable", "always", "destructive", "pressNeeded"].indexOf(f) !== -1) {
+            } else if (["interruptible", "physical", "cancellable", "heard", "grantable", "always", "destructive", "pressNeeded", "recordingClosed"].indexOf(f) !== -1) {
                 if (typeof r[f] !== "boolean") return false;
             } else if (f === "cancellation") {
                 if (!exact(r[f], ["kind"]) || ["available", "unavailable", "requested"].indexOf(r[f].kind) === -1) return false;
@@ -1496,7 +1504,7 @@ function validate(s) {
         }
         if (region === "approval" && r.kind === "held" && ["action", "release", "question"].indexOf(r.purpose) === -1) return false;
         if (region === "approval" && r.purpose === "question" && (r.grantable || r.always || r.destructive || r.cancellable
-                || r.tool !== "question" || r.brain !== r.op || r.played && r.shownAt === null)) return false;
+                || r.tool !== "question" || r.brain !== r.op || r.played && (!r.recordingClosed || r.shownAt === null))) return false;
         if (region === "approval" && r.kind === "held" && (r.label.length > 60 || (r.label !== "") !== r.grantable
                 || !/^[^\x00-\x1f\x7f]{1,60}$/.test(r.verb) || r.purpose === "release" && r.destructive)) return false;
         if (region === "conversation" && r.kind !== "ended" && ["conversation", "preview"].indexOf(r.purpose) === -1) return false;

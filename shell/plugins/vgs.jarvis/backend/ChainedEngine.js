@@ -580,6 +580,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     // A main question borrows a receipt. Only its own confirmation can
     // consume it, and neither its text nor its callback belongs to a turn.
     let question = null;
+    let pendingStarts = 0;
     let retired = null;
     let closed = false;
     let idleAt = null;
@@ -1020,15 +1021,18 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 return;
             }
             record.phase = "starting";
+            pendingStarts++;
             send("dictation.start", result => {
+                pendingStarts--;
                 if (!ok(result)) {
                     record.phase = "ended";
                     if (record.end !== "cancel") settle({ kind: "failed", cause: dictationFault(result) });
-                    return;
+                } else {
+                    record.phase = "recording";
+                    if (record.end !== null) finish(record.end);
+                    else started?.();
                 }
-                record.phase = "recording";
-                started?.();
-                if (record.end !== null) finish(record.end);
+                checkIdle();
             });
         }
         return { begin, stop: () => finish("stop"), cancel: () => finish("cancel") };
@@ -1144,7 +1148,9 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             utterance.state = "concluded";
             failedInput(result.cause);
         }, () => {
-            if (held && sink.question.phase === "starting") sink.question.phase = "ready";
+            if (held) observedDictation(answer, "recording", () => {
+                if (sink.question.phase === "starting") sink.question.phase = "ready";
+            });
         });
         if (held) sink.question = { phase: "quiet", quiet: 0, closed: false, begin: utterance.begin, close() {
             this.closed = true;
@@ -1812,6 +1818,24 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         dispatch({ type: "approval-input-failed", ...identity, reason: "speech=question" });
     }
 
+    // A command reply only acknowledges queuing. The core's observed
+    // recording or idle state must belong to this question at delivery.
+    function observedDictation(identity, phase, ready) {
+        request("dictation.state", [phase], session.COLLECTION_TIMEOUT_MS, result => {
+            if (question?.identity.id !== identity.id) return;
+            if (result.kind !== "answer" || result.answer !== "ok") withdraw(identity);
+            else ready();
+        });
+    }
+
+    function checkIdle() {
+        const held = question;
+        if (held === null || held.checking || held.identity.op === undefined || pendingStarts !== 0
+                || state().capture.kind !== "closed" || state().approval.id !== held.identity.id) return;
+        held.checking = true;
+        observedDictation(held.identity, "idle", () => dispatch({ type: "question-ready", ...held.identity }));
+    }
+
     function offer(c, issue, value, submit, current, ref) {
         const s = state();
         // REVISIT(D163): Native duplex voices ask their model for a response.
@@ -1839,7 +1863,8 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             return false;
         }
         identity.op = hold.op;
-        return true;
+        checkIdle();
+        return () => { if (question?.identity === identity) withdraw(identity); };
     }
 
     function answerQuestion(e, accepted) {
@@ -2772,6 +2797,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                     { objectMode: true, highWaterMark: SPEECH_CHUNKS }) };
             if (question !== null && s.approval.id === question.identity.id) {
                 const held = question;
+                checkIdle();
                 if (!held.live() || !held.announced && held.remaining() < 60000) withdraw(held.identity);
                 else if (!held.announced && s.playback.kind === "feedback" && s.playback.source === s.approval.op) {
                     held.announced = true;

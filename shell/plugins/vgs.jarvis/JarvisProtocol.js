@@ -73,6 +73,7 @@ var REQUESTS = {
     // from (D064). Session admitted the capture that asks for each, so the
     // lock rule for desktop changes does not apply.
     "dictation.start": { args: [], data: "none", acts: false },
+    "dictation.state": { args: ["text"], data: "none", acts: false },
     "dictation.stop": { args: [], data: "text", acts: false },
     "dictation.cancel": { args: [], data: "none", acts: false }
 };
@@ -405,6 +406,7 @@ function requestArgs(kind, args) {
         return Array.isArray(args) && args.length === 1 && directory(args[0]);
     if (rule === "argv") return argv(args);
     if (!Array.isArray(args) || args.length !== rule.length) return false;
+    if (kind === "dictation.state") return args[0] === "idle" || args[0] === "recording";
     for (var i = 0; i < rule.length; i++)
         if (rule[i] === "text" ? !text(args[i]) : !Number.isSafeInteger(args[i])) return false;
     return true;
@@ -775,15 +777,15 @@ function accept(line, direction) {
     case "intent":
         if (direction !== "shell") fail("direction-intent");
         var fields = ["v", "type", "gen", "revision", "intent"];
-        // Only a drawn No button carries the digest. Losing the card or
-        // using the deny shortcut sends a plain cancel and withdraws it.
+        // A No from the displayed question carries the digest and source.
+        // Losing the card sends a plain cancel and withdraws it.
         var no = message.intent === "cancel" && message.source !== undefined;
         if (message.intent === "confirm" || message.intent === "always" || no) {
             keys(message, fields.concat(["id", "digest", message.intent === "always" ? "always" : "source"]), message.intent);
             if (!approvalId(message.id)) fail("approval-id");
             if (!hash(message.digest)) fail("approval-digest");
             if (message.intent === "always") { if (typeof message.always !== "boolean") fail("always"); }
-            else if (message.source !== "button" && (no || message.source !== "key")) fail("approval-source");
+            else if (message.source !== "button" && message.source !== "key") fail("approval-source");
         } else if (message.intent === "cancel") {
             keys(message, fields.concat(["id"]), "cancel");
             if (!approvalId(message.id)) fail("approval-id");

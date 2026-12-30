@@ -103,12 +103,16 @@ function session(run, environment, location, args, deadline, signal) {
 // A question borrows the live request's authority. Its own lifetime ends
 // on a changed reading, even if the same ID returns. A busy or declined
 // offer spends that ID too. Bound retained IDs independently of the outbox.
-function approval({ issue, key, current, refresh, location, run, environment, signal, now, log }) {
+function approval({ issue, key, confirmationRef = issue.ref, current, refresh, location, run, environment, signal, now, log }) {
     const seen = new Set();
     let active = null;
+    let withdraw = null;
     function update(...candidates) {
-        if (candidates.some(next => sameQuestion(active, next))) return;
+        if (current() && candidates.some(next => sameQuestion(active, next))) return;
         active = null;
+        const release = withdraw;
+        withdraw = null;
+        release?.();
         if (!current()) return;
         for (const next of candidates) {
             if (next === null || seen.has(next.id) || seen.size >= 128) continue;
@@ -126,13 +130,14 @@ function approval({ issue, key, current, refresh, location, run, environment, si
         async function submit(answer, method, live) {
             if (spent) return false;
             spent = true;
+            if (active === next) withdraw = null;
             try {
                 if (!valid() || !live() || !["yes", "no"].includes(answer)
                         || !["voice", "physical"].includes(method)) return false;
                 if (await refresh() === false) return false;
                 if (!valid() || !live()) return false;
                 const record = { v: 1, key, question: next.id, digest: next.digest, answer,
-                    confirmation: { ref: issue.ref, at: new Date(now()).toISOString(), method } };
+                    confirmation: { ref: confirmationRef, at: new Date(now()).toISOString(), method } };
                 const folder = fs.mkdtempSync(path.join(os.tmpdir(), "vgs-jarvis-answer-"));
                 try {
                     const file = path.join(folder, "record.json");
@@ -151,7 +156,10 @@ function approval({ issue, key, current, refresh, location, run, environment, si
                 return false;
             } finally { if (active === next) active = null; }
         }
-        if (!issue.offer(next, submit, valid, issue.ref)) active = null;
+        const release = issue.offer(next, submit, valid, issue.ref);
+        if (release === false) active = null;
+        else if (active === next) withdraw = release;
+        else release();
     }
     return update;
 }
@@ -363,6 +371,7 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
     function retireReceipt(id, item) {
         if (closed || pending.get(id) !== item) return;
         pending.delete(id);
+        item.approval?.(null);
         saveReceipts();
         showWait();
     }
@@ -612,6 +621,7 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
     function stopForwarding() {
         retireLease();
         binding = null;
+        for (const item of pending.values()) item.approval?.(null);
         showWait();
     }
 
