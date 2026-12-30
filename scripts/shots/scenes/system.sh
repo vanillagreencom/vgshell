@@ -208,12 +208,12 @@ PYKEYBOARD
     expect_poll "the Keyboard layout catalog is ready" '"ready"' keyboard_shot_catalog
     park_pointer
     take "system-$1-keyboard"
-    keyboard_shot_reveal "Key Repeat"
+    keyboard_shot_reveal "Key repeat"
     park_pointer
     take "system-$1-keyboard-repeat"
-    keyboard_shot_reveal "Modifier Options"
-    # At the scene's default size the pane fits its view, so the Key Repeat
-    # reveal already shows Modifier Options and this reveal moves nothing;
+    keyboard_shot_reveal "Modifier options"
+    # At the scene's default size the pane fits its view, so the Key repeat
+    # reveal already shows Modifier options and this reveal moves nothing;
     # the shot opens the section's Modifier keys list, a frame the previous
     # shot never drew.
     if keyboard_shot_modifier_list; then

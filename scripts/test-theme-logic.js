@@ -27,7 +27,7 @@ const DEFAULTS = [
     ["control.minWidth", 16],
     ["control.maxWidth", 320],
     ["field.minWidth", 128],
-    ["field.maxWidth", 392],
+    ["field.maxWidth", 272],
     ["scheme.mode", "dark"],
     ["inputMeter.track", "#202020ff"],
     ["inputMeter.low", "#ffd600ff"],
@@ -95,7 +95,7 @@ const DEFAULTS = [
     ["hyprland.glow.range", 40],
     ["hyprland.glow.renderPower", 4],
     // mul(15, 2.27) = 34.05, mul(15, 1.33) = 19.95, mul(15, 1.2) = 18, mul(15, 1.07) = 16.05,
-    // mul(15, 0.87) = 13.05, mul(15, 0.8) = 12, mul(15, 0.73) = 10.95
+    // mul(15, 0.93) = 13.95, mul(15, 0.87) = 13.05, mul(15, 0.8) = 12, mul(15, 0.73) = 10.95
     ["text.display.size", 34],
     ["text.h1.size", 24],
     ["text.h2.size", 20],
@@ -115,26 +115,44 @@ const DEFAULTS = [
     ["text.code.lineHeight", 1.5],
     ["text.bar.size", 12],
     ["text.bar.lineHeight", 1],
-    // Chrome is 12 px, 15 * 0.8, and a key/value value 13 px, 15 * 0.87
-    // rounded: capitals within a pixel of each other's height.
-    ["text.label.size", 12],
+    // The type scale of VGS-2924's design: a label and its value at the
+    // body size, 15/24; a secondary header 14/20, a button 14; a hint and
+    // a tag 13. The label is the stronger, by weight and ink; a hint and a
+    // value draw in the muted ink. All in sans and sentence case.
+    ["text.label.size", 15],
+    ["text.label.weight", 500],
+    ["text.label.lineHeight", 1.6],
+    ["text.label.uppercase", false],
+    ["text.label.color", "#d7d7d9ff"],
+    ["text.subheader.size", 14],
+    ["text.subheader.weight", 500],
+    ["text.subheader.lineHeight", 1.429],
+    ["text.subheader.family", "Inter Variable"],
+    ["text.subheader.uppercase", false],
+    ["text.subheader.color", "#aaaaabff"],
+    ["text.tag.size", 13],
+    ["text.tag.weight", 500],
+    ["text.tag.family", "Inter Variable"],
+    ["text.tag.uppercase", false],
+    ["text.hint.color", "#aaaaabff"],
+    ["text.itemHint.color", "#aaaaabff"],
+    ["text.value.color", "#aaaaabff"],
     ["text.kbd.size", 12],
     ["text.keyName.size", 11],
     // Local Sync's path chip: 11 px at the owner's request (Slack 1793993418).
     ["text.pathChip.size", 11],
     ["text.keyHint.size", 12],
-    ["text.button.size", 12],
-    ["text.eyebrow.size", 12],
-    ["text.value.size", 13],
+    ["text.button.size", 14],
+    ["text.button.weight", 500],
+    ["text.button.lineHeight", 1],
+    ["text.button.uppercase", false],
+    ["text.value.size", 15],
     ["text.value.family", "Inter Variable"],
-    ["text.eyebrow.uppercase", true],
-    ["text.eyebrow.color", "#ff5a36ff"],
     ["text.body.family", "Inter Variable"],
     ["text.display.family", "Inter Variable"],
-    ["text.label.family", "JetBrains Mono"],
+    ["text.label.family", "Inter Variable"],
     ["text.bar.family", "JetBrains Mono"],
-    ["text.button.family", "JetBrains Mono"],
-    ["text.eyebrow.family", "JetBrains Mono"],
+    ["text.button.family", "Inter Variable"],
     ["text.code.family", "JetBrains Mono"],
     ["font.family.sans", "Inter Variable"],
     ["font.family.caps", "JetBrains Mono"],
@@ -182,7 +200,8 @@ const DEFAULTS = [
     ["stack.group", 12],
     ["stack.page", 20],
     ["stack.section", 24],
-    ["stack.heading", 40],
+    ["stack.heading", 48],
+    ["navList.headingSpace", 48],
     ["stack.inline", 8],
     ["button.paddingX", 12],
     ["textField.paddingX", 10],
@@ -240,6 +259,10 @@ const DEFAULTS = [
     // A menu entry's fill rounds with the menu, square by default.
     ["menu.item.radius", 0],
     ["groupList.gap", 12],
+    // A boxed row: 1 px of frame, then 12 at its sides and 6 above and below
+    // its 36 px, 48 in all.
+    ["groupList.paddingX", 12],
+    ["groupList.paddingY", 6],
     // A card: space.lg, 3 * 4, inside a 1 px outline, its lines
     // space.xs, 4, apart.
     ["card.padding", 12],
@@ -452,7 +475,7 @@ const ACCEPTED = [
     { tokens: { hyprland: { border: { size: 4 }, window: { radius: 8, roundingPower: 3 }, motion: { preset: "snappy" }, shadow: { color: "#11223344" } } }, want: [["hyprland.border.size", 4], ["hyprland.window.radius", 8], ["hyprland.window.roundingPower", 3], ["hyprland.motion.preset", "snappy"], ["hyprland.shadow.color", "#11223344"]] },
     { tokens: { scheme: { mode: "light" }, palette: { background: "#f7f7f7" } }, want: [["hyprland.shadow.color", "#4545458c"]] },
     { tokens: { text: { body: { uppercase: true, family: "Inter", weight: 500 } } }, want: [["text.body.uppercase", true], ["text.body.family", "Inter"], ["text.body.weight", 500]] },
-    { tokens: { text: { body: { uppercase: "{text.eyebrow.uppercase}" } } }, want: [["text.body.uppercase", true]] },
+    { tokens: { text: { body: { uppercase: "{text.bar.uppercase}" } } }, want: [["text.body.uppercase", true]] },
     // A dialog's roles name any role of `text`.
     { tokens: { dialog: { titleRole: "h2", bodyRole: "itemHint" } }, want: [["dialog.titleRole", "h2"], ["dialog.bodyRole", "itemHint"]] },
     { tokens: { motion: { easing: { standard: "linear" } } }, want: [["motion.easing.standard", "linear"]] },
@@ -1450,7 +1473,7 @@ function verifyAppearance(judge) {
     // leaves code and key names; a theme's fixed-width family reaches the
     // capitals until the user sets a font; the terminal font sets no token.
     const fonts = over(shipped, { interfaceFont: "Noto Serif" }).values;
-    assert.deepEqual([at(fonts, "font.family.sans"), at(fonts, "text.body.family"), at(fonts, "text.h1.family"), at(fonts, "text.bar.family"), at(fonts, "text.label.family"), at(fonts, "text.button.family"), at(fonts, "text.eyebrow.family")],
+    assert.deepEqual([at(fonts, "font.family.sans"), at(fonts, "text.body.family"), at(fonts, "text.h1.family"), at(fonts, "text.bar.family"), at(fonts, "text.label.family"), at(fonts, "text.button.family"), at(fonts, "text.calendarWeekday.family")],
         ["Noto Serif", "Noto Serif", "Noto Serif", "Noto Serif", "Noto Serif", "Noto Serif", "Noto Serif"], "the interface font sets the reading text and the capitals");
     assert.deepEqual([at(fonts, "font.family.mono"), at(fonts, "text.code.family"), at(fonts, "text.kbd.family"), at(fonts, "text.itemCode.family")],
         ["JetBrains Mono", "JetBrains Mono", "JetBrains Mono", "JetBrains Mono"], "and leaves code and key names in the fixed-width family");
@@ -1720,13 +1743,17 @@ function verifyDrawnWeights(judge) {
     assert.equal(dangerRows(600, "#b74339").length, 1, "control: the judge rejects one red unit lighter at bodyStrong weight");
     assert.equal(dangerRows(400).length, 1, "the actual bodyStrong weight is judged");
     verifyDrawingWeightSources(judge);
-    // Every default typography colour has its drawing role represented.
+    // Every default typography colour has its drawing role represented, and
+    // `eyebrow`, which nothing draws (the note in Tokens.js), has none.
+    const sources = judge.readabilityWeights(judge.defaults(TOKENS).values);
+    assert.ok(!Object.values(sources).flat().includes("text.eyebrow.weight"), "a role nothing draws is not judged");
     for (const [role, type] of Object.entries(TOKENS.text)) {
+        if (role === "eyebrow") continue;
         // A role that names one colour is judged as that colour; a role
         // whose colour is an expression is judged under its own path.
         const reference = /^\{([^}]+)\}$/.exec(type.color.value);
         const source = reference === null ? "text." + role + ".color" : reference[1];
-        assert.ok(judge.readabilityWeights(judge.defaults(TOKENS).values)[source] !== undefined && judge.readabilityWeights(judge.defaults(TOKENS).values)[source].includes("text." + role + ".weight"), role + ": typography is judged at its own weight");
+        assert.ok(sources[source] !== undefined && sources[source].includes("text." + role + ".weight"), role + ": typography is judged at its own weight");
     }
 }
 
@@ -2650,6 +2677,7 @@ const GRID_EXCEPTIONS = [
     [/^(space\.xxs|segmented\.padding|segmented\.gap|toggle\.inset|focusRing\.offset|scrollArea\.barInset|titleButton\.underlineGap|rowAction\.underlineGap)$/, "2 px steps inside one component"],
     [/^textField\.paddingX$/, "optical insets inside one component"],
     [/^(space\.sm|badge\.size\.sm\.paddingX|kbd\.paddingX|menu\.inset)$/, "6 px padding inside a chip, a key cap or a menu's list"],
+    [/^groupList\.paddingY$/, "the 6 px that stands a 36 px row in a 48 px box row, the height the owner saw (VGS-2924 design)"],
     [/^pathChip\.padding$/, "the owner's 3 px path chip padding (Slack 1793993418)"],
     [/^bar\.spacer\.(gap|inset)$/, "the owner's bar gap and separator room"],
     [/^motion\./, "motion distances"],

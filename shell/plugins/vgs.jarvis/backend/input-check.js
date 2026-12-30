@@ -21,7 +21,7 @@ if (process.argv.length !== 2 || tree === null) {
         process.stdout.write((keys ? "Typing is ready." : "Typing is unavailable.") + "\n"
             + (pointer !== "unavailable" ? "Clicking and scrolling are ready." : "Clicking and scrolling are unavailable.") + "\n");
         if (!keys || pointer === "unavailable") {
-            process.stdout.write("Use Review all missing or outdated tools under Optional tools in Jarvis Setup to install missing tools. If clicking is still unavailable, check that your input service is running.\n");
+            process.stdout.write("Install the missing tools from the Jarvis settings. If clicking is still unavailable, check that your input service is running.\n");
             process.exitCode = 69;
         }
         owner.close();

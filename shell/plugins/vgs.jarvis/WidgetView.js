@@ -25,7 +25,7 @@ var LOOKS = {
 // Session's gate-down reasons (Session.js validate).
 var GATE_TEXT = {
     "starting": { title: "Jarvis is starting", action: "Wait for Jarvis to start." },
-    "unconfigured": { title: "Jarvis is not set up", action: "Open [Settings > Jarvis](page:vgs.jarvis/Setup)." },
+    "unconfigured": { title: "Jarvis is not set up", action: "Open [Jarvis settings](page:vgs.jarvis/Settings/Attention)." },
     "node": { title: "Jarvis needs Node 22 or later", action: "Use the requirement notice to install Node." },
     "lock-unknown": { title: "Jarvis is checking the screen lock", action: "Wait for the screen lock check." },
     "locked": { title: "Jarvis is off while the screen is locked", action: "Unlock the screen to use Jarvis." }
@@ -50,10 +50,10 @@ var STATES = {
     locked: { name: "Screen locked", tone: "danger", dim: true, dot: "", form: "full" },
     unconfigured: { name: "Not set up", tone: "warning", dim: true, dot: "", form: "full" }
 };
-// The required Setup steps the service publishes (SetupGate.readiness), in
+// The required steps the service publishes (SetupGate.readiness), in
 // the engine's order, and what the bar says while one is still to do.
 var SETUP_TEXT = [
-    ["setupVoice", { title: "Jarvis needs local voice", action: "Set it up in [Setup > Voice](page:vgs.jarvis/Setup/setupVoice)." }],
+    ["setupVoice", { title: "Jarvis needs local voice", action: "Set it up under [Voice](page:vgs.jarvis/Settings/setupVoice)." }],
     ["setupModel", { title: "Jarvis needs an AI model", action: "Set [Provider and key](page:vgs.jarvis/Settings/brain)." }]
 ];
 // The Voice step's state while the cloud voice has no key, or refused the
@@ -97,7 +97,7 @@ var FAULT_KINDS = [
     [/^speech=dictation-idle$/, "dictationEnded"],
     // Dictation hears the system default microphone, and there is none.
     [/^speech=dictation-audio-unavailable$/, "defaultDevice"],
-    // Dictation itself is not running: Voice's Setup shows why.
+    // Dictation itself is not running: Voice's page shows why.
     [/^speech=dictation-daemon-/, "dictation"],
     [/^speech=dictation-/, "dictationFailed"],
     // The ElevenLabs voice fails a reply's playback with its own keyed cause
@@ -115,7 +115,7 @@ var FAULT_TEXT = {
     "device": { title: "The microphone or speaker is gone", action: "Connect it again, or choose another under [Audio in Settings > Jarvis](page:vgs.jarvis/Settings).", step: "Reconnect your microphone or speaker in [Settings](page:vgs.jarvis/Settings)." },
     // The local voice hears the system default microphone, as dictation does.
     "defaultDevice": { title: "The microphone or speaker is gone", action: "Connect it again, or choose another default microphone in [System > Sound](page:vgs.sound).", step: "Reconnect your microphone or choose one in [Sound](page:vgs.sound)." },
-    "home": { title: "Jarvis cannot use the home folder", action: "See what to change in [Setup > Home folder](page:vgs.jarvis/Setup/setupHome).", step: "Fix the home folder in [Setup](page:vgs.jarvis/Setup/setupHome)." },
+    "home": { title: "Jarvis cannot use the home folder", action: "See what to change under [Home folder](page:vgs.jarvis/Settings/setupHome).", step: "Fix it under [Home folder](page:vgs.jarvis/Settings/setupHome)." },
     "brain": { title: "The AI model did not answer", action: ASK_AGAIN },
     "account": { title: "The AI account refused the request", action: "Check your [AI model account](page:vgs.jarvis/Settings/brain).", step: "Check your AI account in [AI model](page:vgs.jarvis/Settings/brain)." },
     "setup": { title: "The AI model is not set up correctly", action: "Check [AI model settings](page:vgs.jarvis/Settings/brain).", step: "Set up the AI model in [AI model](page:vgs.jarvis/Settings/brain)." },
@@ -126,11 +126,11 @@ var FAULT_TEXT = {
     "voiceInput": { title: "Jarvis Voice could not send your speech", action: "Talk to Jarvis again. See [Jarvis settings](page:vgs.jarvis/Settings).", step: "" },
     "voiceReply": { title: "The voice reply stopped too early", action: "Talk to Jarvis again. See [Jarvis settings](page:vgs.jarvis/Settings).", step: "" },
     "model": { title: "The AI app cannot use the model", action: "Choose another model under [AI model in Settings > Jarvis](page:vgs.jarvis/Settings).", step: "Choose another model in [AI model](page:vgs.jarvis/Settings/model)." },
-    "localVoice": { title: "Local voice did not get ready in time", action: "See [Setup > Voice](page:vgs.jarvis/Setup/setupVoice).", step: "Finish local voice in [Setup > Voice](page:vgs.jarvis/Setup/setupVoice)." },
+    "localVoice": { title: "Local voice did not get ready in time", action: "See [Voice](page:vgs.jarvis/Settings/setupVoice).", step: "Finish local voice under [Voice](page:vgs.jarvis/Settings/setupVoice)." },
     "voice": { title: "Local voice stopped working", action: ASK_AGAIN },
     "elevenlabs": { title: "ElevenLabs did not speak the reply", action: ASK_AGAIN },
     "dictationBusy": { title: "Voice is recording", action: "Talk to Jarvis again when Voice stops recording." },
-    "dictation": { title: "Dictation is not running", action: "See what to fix in [Setup in Settings > Voice](page:vgs.voice/Setup), then talk again.", step: "Start dictation in [Setup > Voice](page:vgs.voice/Setup)." },
+    "dictation": { title: "Dictation is not running", action: "See what to fix under [Dictation](page:vgs.voice/Settings/setup), then talk again.", step: "Start it under [Dictation](page:vgs.voice/Settings/setup)." },
     "dictationEnded": { title: "Jarvis did not hear your words", action: "The recording reached its length limit first. Talk to Jarvis again." },
     "dictationFailed": { title: "Dictation did not return your words", action: "Talk to Jarvis again." },
     "audio": { title: "The microphone or speaker stopped working", action: ASK_AGAIN },

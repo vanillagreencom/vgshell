@@ -59,7 +59,7 @@ Column {
         implicitHeight: heading.implicitHeight
         Label {
             id: heading
-            role: "eyebrow"
+            role: "subheader"
             width: parent.width - (spinner.visible ? spinner.width + Theme.stack.inline : 0)
             elide: Text.ElideRight
             text: root.idle ? "Mirror this screen to" : root.active ? "Mirroring"

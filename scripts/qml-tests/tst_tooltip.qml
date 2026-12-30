@@ -40,8 +40,8 @@ Item {
     }
 
     Anchor { id: bare; title: "Sound" }
-    Anchor { id: linked; x: 100; pageLinks: true; title: "Jarvis is not set up"; details: ["Finish in [Setup](page:acme.probe/Setup)."] }
-    Anchor { id: unrouted; x: 200; title: "Jarvis is not set up"; details: ["Finish in [Setup](page:acme.probe/Setup)."] }
+    Anchor { id: linked; x: 100; pageLinks: true; title: "Jarvis is not set up"; details: ["Finish in [Setup](page:acme.probe/Details)."] }
+    Anchor { id: unrouted; x: 200; title: "Jarvis is not set up"; details: ["Finish in [Setup](page:acme.probe/Details)."] }
     Anchor { id: after; y: 60; title: "Next" }
     // A linked detail line wider than the tooltip wraps, and the line under
     // it starts below its last line.
@@ -238,15 +238,16 @@ Item {
         }
 
         function test_an_owner_that_routes_no_link_draws_the_words() {
+            compare(UnitTheme.override({ tooltip: { detail: "#4fd1c5" } }), "ok");
             hoverOpen(unrouted);
             compare(named(unrouted.tip, "tooltipLink").length, 0);
             const lines = named(unrouted.tip, "tooltipDetailLine");
             compare(lines.length, 1);
             compare(lines[0].text, "Finish in Setup.");
             compare(lines[0].visible, true);
-            // The defaults' faint text falls short on the solid glass fill,
-            // so the line draws the tooltip's detail colour, not its role's.
-            verify(!Qt.colorEqual(Theme.tooltip.detail, Theme.text.itemHint.color), "the defaults' detail colour is not the role's");
+            // The line draws the tooltip's detail colour, judged on the solid
+            // glass fill, not its role's.
+            verify(!Qt.colorEqual(Theme.tooltip.detail, Theme.text.itemHint.color), "the theme's detail colour is not the role's");
             verify(Qt.colorEqual(lines[0].color, Theme.tooltip.detail), "the detail line draws tooltip.detail: " + lines[0].color);
             away();
             compare(unrouted.tip.opened, false, "it closes on leave as a tooltip with no link does");
@@ -276,7 +277,7 @@ Item {
             keyClick(Qt.Key_Return);
             compare(activations.count, 1);
             compare(activations.signalArguments[0][0], "acme.probe");
-            compare(activations.signalArguments[0][1], "Setup");
+            compare(activations.signalArguments[0][1], "Details");
             tryCompare(linked.tip, "opened", false);
             compare(linked.activeFocus, true);
 
@@ -314,10 +315,10 @@ Item {
         // link drops it, and Enter is the item's again.
         function test_a_refresh_keeps_the_link_tab_reached_data() {
             return [
-                { tag: "the same lines", details: ["Finish in [Setup](page:acme.probe/Setup)."], line: 1, opens: 1 },
-                { tag: "a line above it changed", title: "Jarvis is starting", details: ["Finish in [Setup](page:acme.probe/Setup)."], line: 1, opens: 1 },
-                { tag: "a line came above it", details: ["AI model: Fixture", "Finish in [Setup](page:acme.probe/Setup)."], line: 2, opens: 1 },
-                { tag: "another target", details: ["Finish in [Setup](page:acme.other/Setup)."], line: -1, opens: 0 },
+                { tag: "the same lines", details: ["Finish in [Setup](page:acme.probe/Details)."], line: 1, opens: 1 },
+                { tag: "a line above it changed", title: "Jarvis is starting", details: ["Finish in [Setup](page:acme.probe/Details)."], line: 1, opens: 1 },
+                { tag: "a line came above it", details: ["AI model: Fixture", "Finish in [Setup](page:acme.probe/Details)."], line: 2, opens: 1 },
+                { tag: "another target", details: ["Finish in [Setup](page:acme.other/Details)."], line: -1, opens: 0 },
                 { tag: "the link is gone", details: ["Jarvis is ready"], line: -1, opens: 0 },
             ];
         }

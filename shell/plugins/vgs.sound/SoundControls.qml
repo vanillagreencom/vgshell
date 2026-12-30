@@ -72,31 +72,35 @@ Column {
         title: "Output"
         visible: root.audio !== null && root.audio.available
 
-        FormRow {
-            width: parent.width
-            label: "Device"
-            Select {
-                id: outputSelect
-                readonly property int chosen: root.audio.outputs.findIndex(r => r.name === root.audio.sinkName)
-                model: root.audio.outputs
-                textRole: "label"
-                currentIndex: chosen
-                onActivated: index => root.choose("output", root.audio.outputs[index].name)
+        GroupList {
+            boxed: true
+            padsRows: true
+            FormRow {
+                width: parent.width
+                label: "Device"
+                Select {
+                    id: outputSelect
+                    readonly property int chosen: root.audio.outputs.findIndex(r => r.name === root.audio.sinkName)
+                    model: root.audio.outputs
+                    textRole: "label"
+                    currentIndex: chosen
+                    onActivated: index => root.choose("output", root.audio.outputs[index].name)
+                }
             }
-        }
-        FormRow {
-            width: parent.width
-            label: "Volume"
-            LevelSlider {
-                iconName: Logic.levelIcon(true, root.audio.volume, root.audio.muted)
-                buttonLabel: (root.audio.muted ? "Unmute" : "Mute") + " output"
-                value: root.audio.volume
-                text: Logic.levelText(root.audio.volume, root.audio.muted)
-                stepSize: root.step
-                enabled: root.audio.hasOutput
-                onBegan: root.held = root.audio.volumeSink
-                onMoved: value => root.audio.setNodeVolume(slider.pressed ? root.held : root.audio.volumeSink, value)
-                onButtonClicked: root.audio.setNodeMuted(root.audio.volumeSink, !root.audio.muted)
+            FormRow {
+                width: parent.width
+                label: "Volume"
+                LevelSlider {
+                    iconName: Logic.levelIcon(true, root.audio.volume, root.audio.muted)
+                    buttonLabel: (root.audio.muted ? "Unmute" : "Mute") + " output"
+                    value: root.audio.volume
+                    text: Logic.levelText(root.audio.volume, root.audio.muted)
+                    stepSize: root.step
+                    enabled: root.audio.hasOutput
+                    onBegan: root.held = root.audio.volumeSink
+                    onMoved: value => root.audio.setNodeVolume(slider.pressed ? root.held : root.audio.volumeSink, value)
+                    onButtonClicked: root.audio.setNodeMuted(root.audio.volumeSink, !root.audio.muted)
+                }
             }
         }
     }

@@ -498,8 +498,8 @@ Item {
     }
 
     // The core probes the step once for all holders. Publish nothing until
-    // that reading arrives, so Setup keeps its standard Checking state. A
-    // state the user cannot act on here reads Not available, its hint
+    // that reading arrives, so the page keeps its standard Checking state. A
+    // state the user cannot act on here offers no action, its hint
     // saying why and what changes that (PluginLogic.statusDeclarationFits).
     // Power's pane draws the same hint beside its own Allow, which raises
     // the hdparm install, so no hint names a Settings step.

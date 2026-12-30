@@ -445,19 +445,18 @@ function promptAnswer(responseRequired, echoResponse, pending) {
 // carries its own hint, which replaces the manifest's, so the manifest's
 // hint, true in every state, shows only while the step is unreported and
 // beside the NixOS snippet. While greetd is missing
-// the step names the `tools` action, which the Setup tab draws as Review
-// all missing or outdated tools: the manifest declares greetd a required
-// tool, so that review installs it. Every other reading offers the user no
+// the step names the `tools` action and waits for greetd's own row, which
+// installs it: the manifest declares greetd a required tool. Every other reading offers the user no
 // action and does not wait on them, so it says `available: false` in the
 // info tone (PluginLogic.statusDeclarationFits), and its hint says why and
 // the one thing that changes it: install VGS for all users, which the
 // manifest's link on the entry opens, Turn Login screen off and on, which
 // opens the plugin's Settings tab where its Enabled switch is, or what
 // someone else must do. Hyprland is no declared requirement of this
-// plugin, so the review would not list it, and its reading offers no
+// plugin, so no row installs it, and its reading offers no
 // action. A probe that could not answer, or names a reason this table
-// does not know, reads the same as unknown, so a failed check raises no
-// Setup needed.
+// does not know, reads the same as unknown, so a failed check counts as
+// no problem.
 var STEP_STATES = ["ready", "needed", "nixos", "absent", "denied", "unknown"];
 var GREETD_MISSING = "greetd-missing";
 // [text, hint] per reason that reads Not available.

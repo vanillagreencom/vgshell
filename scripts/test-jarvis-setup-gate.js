@@ -25,16 +25,19 @@ timestamp.Qt = { locale: () => ({ timeFormat: () => "HH:mm" }) };
 const load = file => loadLibrary(file, { "qs.Commons 1.0": { PageReference: pageReference, SetupState: setupState, Timestamp: timestamp } });
 const judge = load(path.join(__dirname, "..", "shell", "Core", "PluginLogic.js"));
 const settings = load(path.join(__dirname, "..", "shell", "plugins", "vgs.settings", "Steps.js"));
-// Required Setup projection and Details action decisions from Steps.js.
-const settingsRows = sections => sections.reduce((all, section) => all.concat(section.items), []);
-// The facts the Details tab draws of STATUS while Jarvis is on
-// (Steps.detailEntries), each with the actions beside it
-// (Steps.detailButtons).
-const jarvisOn = { enabled: true, name: "Jarvis", startState: "running", failureExplanation: "" };
-const detailActionRows = status => Array.from(settings.detailEntries(status)).map(entry => {
-    const buttons = settings.detailButtons(entry, jarvisOn);
+// Each setup step of STATUS with the actions its row offers while Jarvis is
+// on, whichever group of Settings holds the row (Steps.lineButtons), and
+// whether one of them needs the user (SetupState.setupProblems).
+const stepRows = (status, requirements = []) => Array.from(status).filter(setupState.isStep).map(entry => actionRow(entry, requirements));
+const needsUser = (status, requirements = []) => setupState.attentionCount(setupState.setupProblems(status, requirements, jarvisOn)) > 0;
+const actionRow = (entry, requirements) => {
+    const buttons = settings.lineButtons(entry, jarvisOn, requirements);
     return { key: entry.key, entry, button: buttons.action, aside: buttons.aside };
-});
+};
+// The facts the Details tab draws of STATUS while Jarvis is on
+// (Steps.detailEntries), each with the actions beside it.
+const jarvisOn = { enabled: true, name: "Jarvis", startState: "running", failureExplanation: "" };
+const detailActionRows = status => Array.from(settings.detailEntries(status, jarvisOn)).map(entry => actionRow(entry, []));
 
 const protocol = load(path.join(__dirname, "..", "shell", "plugins", "vgs.jarvis", "JarvisProtocol.js"));
 const session = load(path.join(__dirname, "..", "shell", "plugins", "vgs.jarvis", "Session.js"));
@@ -157,14 +160,14 @@ const manifest = judge.validateManifest(JSON.parse(fs.readFileSync(path.join(pat
     console.log("test-jarvis-setup-gate: control=edit-picker-requirement rejected=true");
 }
 
-// A step the user may take sits on Setup as an Optional step, never as a
-// fact on Details: the installs and Instructions. Providers and keys, and
-// Apps and local models, are lists of their own on Setup, with Add API key
-// and Find apps and local models under them.
+// An extra the user may add is a step on Settings, never a fact on Details:
+// the installs and Instructions. Providers and keys, and Apps and local
+// models, are lists of their own on Settings, with Add API key and Find
+// apps and local models under them.
 {
     const lists = judge.statusRows(manifest, { providerKeys: [], apps: [] });
-    assert.deepEqual(Array.from(settings.rowsEntries(lists, "Setup"), entry => [entry.key, entry.label, entry.action.label]),
-        [["providerKeys", "Providers and keys", "Add API key"], ["apps", "Apps and local models", "Find apps and local models"]], "the Setup lists");
+    assert.deepEqual(Array.from(settings.rowsEntries(lists, "Settings").filter(entry => ["providerKeys", "apps"].includes(entry.key)), entry => [entry.key, entry.label, entry.action.label]),
+        [["providerKeys", "Providers and keys", "Add API key"], ["apps", "Apps and local models", "Find apps and local models"]], "the key and app lists stand on Settings");
     assert.deepEqual(Array.from(settings.rowsEntries(lists, "Details"), entry => entry.key).filter(key => ["providerKeys", "apps"].includes(key)), [],
         "neither list is a Details reading");
     const OPTIONAL = [
@@ -179,10 +182,10 @@ const manifest = judge.validateManifest(JSON.parse(fs.readFileSync(path.join(pat
     values.setupVoice = { tone: "ok", text: "Ready", action: "check" };
     const status = judge.statusRows(manifest, values);
     const tuis = judge.listedTuis(manifest);
-    const setup = settingsRows(settings.setupSections(tuis, status));
+    const setup = stepRows(status);
     for (const [key, label] of OPTIONAL) {
         const step = setup.find(item => item.key === key);
-        assert.ok(step, key + ": a step on Setup");
+        assert.ok(step, key + ": a step on Settings");
         assert.deepEqual([step.entry.setup, setupState.stepReading(step.entry, jarvisOn, []), step.button.label], ["optional", "todo", label], key + ": optional action");
         assert.equal(detailActionRows(status).some(row => row.key === key), false, key + ": no fact on Details");
     }
@@ -193,11 +196,10 @@ const manifest = judge.validateManifest(JSON.parse(fs.readFileSync(path.join(pat
         "tool facts declare no install action");
 }
 
-// Settings draws no Jarvis status: Jarvis declares no `secrets`, so no
-// entry may name a Settings field. The Setup summary draws on no tab, the
-// Setup tab's warning mark carries it, and Sign in is the AI model step's
-// action alone. Local voice is a Details reading: its setup is the Voice
-// step's Set up local voice, so Set up local voice opens from Setup alone.
+// Jarvis declares no `secrets`, so of its status only an extra may name a
+// Settings field. The setup summary draws on no tab, and Sign in is the AI
+// model step's action alone. Local voice is a Details reading: its setup is
+// the Voice step's Set up local voice, which opens from that step alone.
 // The Settings fields a status hint links, each one the manifest declares.
 function settingLinks(hint) {
     const fields = [...hint.matchAll(/\(page:vgs\.jarvis\/Settings\/(\w+)\)/g)].map(match => match[1]);
@@ -214,8 +216,8 @@ function localSetupManifest() {
 }
 function verifyPlacement(gate, manifest) {
     assert.equal(manifest.secrets, undefined, "Jarvis declares no stored keys");
-    assert.deepEqual(Object.keys(manifest.status).filter(key => manifest.status[key].setting !== undefined), [],
-        "no Jarvis status entry names a Settings field");
+    assert.deepEqual(Object.keys(manifest.status).filter(key => manifest.status[key].setting !== undefined && manifest.status[key].setup !== "optional"), [],
+        "only an extra stands under a Settings field");
     assert.equal(Object.prototype.hasOwnProperty.call(manifest.status, "setupSignIn"), false, "no Sign in row beside the AI model step");
     assert.equal(manifest.status.localRuntime.action === undefined && manifest.status.localRuntime.actions === undefined, true,
         "the Local voice reading declares no action");
@@ -223,8 +225,8 @@ function verifyPlacement(gate, manifest) {
         setupVoice: { tone: "warning", text: "To do", action: "setup" },
         localRuntime: plain(gate.localVoiceStep({ tone: "warning", text: "Not set up", action: true }, "local", { tone: "ok", text: "Done" })) };
     const status = judge.statusRows(manifest, values);
-    assert.equal(status.some(row => row.key === "setup"), false, "the Setup summary draws on no tab");
-    const setup = settingsRows(settings.setupSections(judge.listedTuis(manifest), status));
+    assert.equal(status.some(row => row.key === "setup"), false, "the setup summary draws on no tab");
+    const setup = stepRows(status);
     const opening = setup.concat(detailActionRows(status)).filter(item => item.button !== null && item.button.name === "setup-local");
     assert.deepEqual(opening.map(item => String(item.key)), ["setupVoice"], "Set up local voice opens from the Voice step alone");
 }
@@ -386,12 +388,11 @@ function verifyClonedVoice(gate, judged) {
         assert.equal(value.hint === gate.CLONE_READY_HINT, tone === "ok" && reason === null, label + ": only a ready row with nothing withheld takes the done hint");
         const row = judge.statusRows(judged, { clonedVoiceSetup: value }).find(entry => entry.key === "clonedVoiceSetup");
         assert.deepEqual([row.action.offered, row.action.tui || null], [tui !== null, tui], label + ": its press");
-        const tuis = judge.listedTuis(judged);
-        assert.equal(setupState.setupNeeds([row], [], jarvisOn), false, label + ": the row alone opens no Setup needed");
-        assert.equal(settings.detailEntries([row]).length, 0, label + ": no fact on Details");
-        const steps = settingsRows(settings.setupSections(tuis, judge.statusRows(judged,
-            { setupVoice: { tone: "warning", text: "To do", action: "setup" }, clonedVoiceSetup: value }))).filter(item => item.key === "clonedVoiceSetup");
-        assert.equal(steps.length, 1, label + ": one Optional step on Setup");
+        assert.equal(needsUser([row]), false, label + ": the row alone opens no Setup needed");
+        assert.equal(settings.detailEntries([row], jarvisOn).length, 0, label + ": no fact on Details");
+        const steps = stepRows(judge.statusRows(judged,
+            { setupVoice: { tone: "warning", text: "To do", action: "setup" }, clonedVoiceSetup: value })).filter(item => item.key === "clonedVoiceSetup");
+        assert.equal(steps.length, 1, label + ": one extra on Settings");
         assert.equal(steps[0].entry.setup, "optional", label + ": the step never waits on the user");
         assert.equal(steps[0].button === null ? null : String(steps[0].button.name), tui, label + ": the step offers its action");
         assert.equal(steps[0].aside === null ? null : String(steps[0].aside.name), aside ? "setup-local" : null, label + ": the step that readies the Large model");
@@ -1006,7 +1007,7 @@ function verifyModelConsumers(gate, serviceSource, accountsSource) {
             assert.deepEqual([values.setupModel.tone, values.setupModel.action], row.want, row.name);
             const entry = judge.statusRows(manifest, values).find(item => item.key === "setupModel");
             assert.equal(entry.action.offered, row.want[1] !== undefined, row.name + ": the actual row action");
-            const setupRow = settingsRows(settings.setupSections([{ name: "add-key" }, { name: "sign-in" }], judge.statusRows(manifest, values)))
+            const setupRow = stepRows(judge.statusRows(manifest, values))
                 .find(item => item.entry.key === "setupModel");
             assert.equal(setupRow.button === null ? undefined : setupRow.button.name, MODEL_TUI[row.want[1]], row.name + ": Settings link");
             if (row.answer.causes?.includes("brain=key-models-unavailable")) {
@@ -1181,10 +1182,10 @@ function verifyVoiceConsumers(gate) {
             localRuntime: { tone: "warning", text: "Not set up", action: true } };
         values.setupVoice = gate.voiceCheck(values.setupVoice, null);
         const row = { status: judge.statusRows(manifest, values) };
-        const setupEntry = settingsRows(settings.setupSections([], row.status)).find(item => item.entry.key === "setupVoice").entry;
+        const setupEntry = stepRows(row.status).find(item => item.entry.key === "setupVoice").entry;
         try {
             assert.deepEqual(plain([setupEntry.tone, setupEntry.action.offered]), expected);
-            assert.equal(settings.detailEntries(row.status).some(entry => entry.key === "setupVoice"), false, "the Voice step draws on Setup alone");
+            assert.equal(settings.detailEntries(row.status, jarvisOn).some(entry => entry.key === "setupVoice"), false, "the Voice step is no fact of Details");
         } catch (error) {
             error.check = "setup-voice-consumer-source";
             error.provider = provider;
@@ -1501,7 +1502,7 @@ function verifySession(gate) {
     assert.deepEqual([oneSentence(homeless), homeless.includes("[Home folder](page:vgs.jarvis/Settings/home)"), /home folder/.test(homeless)], [true, true, false],
         "no-home: the hint is one sentence that links the Home folder field");
     const notSetUp = pageReference.parse(plain(gate.sessionStart(false, { kind: "blocked", block: "not-set-up" }, "main")).hint);
-    assert.deepEqual([notSetUp.page, notSetUp.tab], ["vgs.jarvis", "Setup/setupHome"], "not-set-up: the hint links the Home folder step");
+    assert.deepEqual([notSetUp.page, notSetUp.tab], ["vgs.jarvis", "Settings/setupHome"], "not-set-up: the hint links the Home folder step");
     assert.throws(() => gate.sessionStart(true, { kind: "blocked", block: "unknown" }, "main"), { message: "jarvis-setup: session=unknown" });
     for (const result of [{ kind: "failed" }, { kind: "answer", state: "running", reason: "launching", detail: "", names: null }, { kind: "other" }]) {
         const value = plain(gate.sessionStart(true, result, "main"));
@@ -1583,19 +1584,15 @@ function verifySatellite(gate, sessionSource) {
     }
     for (const cause of ["no-home", "package", "not-set-up", "home-link", "home-kind", "home-unreadable", "package-old", "package-unread"])
         assert.equal(judge.statusWrite(manifest, {}, "jarvisMain", plain(gate.jarvisMain(unavailable(cause)))).ok, true, cause + ": every unread role is a row");
-    // On a satellite the role is step 1: the Jarvis main row is the first
-    // Setup step in the manifest's order, so it leads every step that
-    // ranks with it (Steps.setupSections orders by reading, then by the
-    // manifest). Here every other step is done.
+    // On a satellite no session answer needs the user, and the role leads the
+    // steps: it is the manifest's first.
     const doneStep = { tone: "ok", text: "Done", action: false };
     const satelliteValues = { setupHome: doneStep, setupModel: doneStep, setupVoice: doneStep, jarvisMain: gate.jarvisMain(satellite({})),
         sessionStart: gate.sessionStart(true, { kind: "answer", state: "stopped", reason: "never-started", detail: "", names: null }, "satellite") };
     for (const key of ["clonedVoiceSetup", "instructions", "browser", "screenSetup", "input", "setupFleet", "setupPackage", "startText"]) satelliteValues[key] = { hidden: true };
-    const ordered = settingsRows(settings.setupSections(judge.listedTuis(manifest), judge.statusRows(manifest, plain(satelliteValues))))
-        .filter(item => item.step && !(item.entry.value && item.entry.value.hidden === true));
-    assert.equal(ordered[0].key, "jarvisMain", "on a satellite, the Jarvis main row is the first row Setup shows: " + ordered.map(item => item.key).join(","));
+    assert.deepEqual(plain(setupState.setupProblems(judge.statusRows(manifest, plain(satelliteValues)), [], jarvisOn)), [], "on a satellite whose steps are done, no row needs attention");
     const stepKeys = Object.keys(manifest.status).filter(key => manifest.status[key].setup !== undefined);
-    assert.equal(stepKeys[0], "jarvisMain", "the role is the manifest's first Setup step");
+    assert.equal(stepKeys[0], "jarvisMain", "the role is the manifest's first setup step");
     // Every session answer, a failed start and a block to fix among them,
     // leaves the session row hidden and the summary clear on a satellite.
     const results = [{ kind: "failed" }, { kind: "blocked", block: "unread" }, { kind: "blocked", block: "no-account" },
@@ -1847,7 +1844,7 @@ function verifyVoiceRoute(gate, serviceSource) {
         } } };
         serviceCall(serviceSource, "publishVoiceRoute", { shell, voiceProvider: option.value, accountReader: { voiceKeys: [] } }, gate);
         const status = judge.statusRows(manifest, values);
-        assert.equal(settings.detailEntries(status).some(entry => entry.key === "voiceRoute"), true, option.value + ": Details draws the route");
+        assert.equal(settings.detailEntries(status, jarvisOn).some(entry => entry.key === "voiceRoute"), true, option.value + ": Details draws the route");
         const hint = status.find(entry => entry.key === "voiceRoute").hint;
         assert.equal(hint.includes(option.label), true, option.value + ": the Voice provider hint names " + option.label);
         sentences.add(hint);
@@ -1881,7 +1878,7 @@ function verifyEchoCancellation(gate, serviceSource) {
             assert.equal(values.echoCancel.action, undefined);
             const status = judge.statusRows(manifest, values);
             for (const key of ["echoRoute", "echoCancel"])
-                assert.equal(settings.detailEntries(status).some(entry => entry.key === key), true);
+                assert.equal(settings.detailEntries(status, jarvisOn).some(entry => entry.key === key), true);
             // The setting takes effect before the daemon's next route reading.
             shell.settings.holdToTalk = true;
             serviceCall(serviceSource, "publishEchoCancel", root, gate);
@@ -2173,7 +2170,7 @@ function verifyOverBudget(gate, serviceSource) {
         }
         if (shown.kind === "empty") assert.equal(pageReference.file(pageReference.parse(row.hint).page), "/home/user/Fixture/AGENTS.md", label + ": the row names the empty file");
         if (shown.kind === "none") assert.deepEqual(settingLinks(row.hint), ["home"], label + ": the row links the Home folder setting");
-        if (shown.kind === "unreadable" || shown.kind === "missing") assert.deepEqual([pageReference.parse(row.hint).page, pageReference.parse(row.hint).tab], ["vgs.jarvis", "Setup/setupHome"],
+        if (shown.kind === "unreadable" || shown.kind === "missing") assert.deepEqual([pageReference.parse(row.hint).page, pageReference.parse(row.hint).tab], ["vgs.jarvis", "Settings/setupHome"],
             label + ": the row defers to the Home folder step");
         if (shown.overBudget) {
             assert.equal(typeof row.info === "string" && row.info.length > 0, true, label + ": the Instructions caution has info");
@@ -2235,11 +2232,11 @@ function verifyHomeDrift(gate, serviceSource) {
             assert.equal(value.text, state, label + ": the row's state");
             // The Home folder step stays Done, and the tab's mark, its
             // banner and the Plugins list's Setup needed stay clear.
-            assert.deepEqual([status.find(entry => entry.key === "setupHome").value.text, setupState.setupNeeds(status, [], jarvisOn)], ["Done", false],
+            assert.deepEqual([status.find(entry => entry.key === "setupHome").value.text, needsUser(status)], ["Done", false],
                 label + ": a package reading leaves Home folder Done and Setup needing nothing");
             // A caution draws its own chip on this row alone (decision B).
             if (value.tone === "warning")
-                assert.deepEqual(plain(settings.stepView(step, () => "", jarvisOn)).text, state, label + ": the row's own badge");
+                assert.deepEqual(plain(settings.stepView(step, () => "", jarvisOn, [])).text, state, label + ": the row's own badge");
             const request = plain(judge.statusActionRequest(manifest, "vgs.jarvis", true, { setupPackage: value }, "setupPackage"));
             assert.equal(request.ok ? request.name : null, copy === null ? route : null, label + ": the action the row offers");
             if (copy !== null) assert.equal(value.hint, COPY_SENTENCE("jarvis"), label + ": the copy changes on Jarvis main");
@@ -2247,9 +2244,9 @@ function verifyHomeDrift(gate, serviceSource) {
                 assert.ok([value.hint, ...(value.lines || [])].some(text => text.includes(SOURCE_REFRESH)), label + ": the row names kendex's fix");
             if (kind === "kendex-missing" && copy === null) {
                 const link = pageReference.parse(value.hint);
-                assert.deepEqual([link.page, link.tab], ["vgs.jarvis", "Setup"], kind + ": the row links the required tools");
-                const tools = settingsRows(settings.setupSections(judge.listedTuis(manifest), status, lacking, jarvisOn)).find(item => item.key === "required-tools");
-                assert.equal(tools?.button?.kind, "tools", kind + ": the required tools step offers the install");
+                assert.deepEqual([link.page, link.tab], ["vgs.jarvis", "Settings/Attention"], kind + ": the row links the required tools");
+                const tool = setupState.setupProblems(status, lacking, jarvisOn).find(item => item.key === "tool:kendex");
+                assert.equal(tool?.buttons[0]?.kind, "install", kind + ": the missing tool's row offers the install");
             }
         }
     }
@@ -2293,16 +2290,16 @@ function verifyHomeDrift(gate, serviceSource) {
         assert.equal(values.setupPackage.action, want, label + ": the Jarvis package row");
         assert.deepEqual([values.setupHome.tone, values.setupHome.text, values.setupHome.action], ["ok", "Done", undefined], label + ": the Home folder step stays Done");
     }
-    // The Setup tab's opening and a finished Repair or Update ask for a
+    // The Settings tab's opening and a finished Repair or Update ask for a
     // reading, once the daemon is ready; the page's opening on another tab
     // judges the home again and asks for none, and nor does a Voice start.
     const opened = serviceSource.match(/^    onPageViewedChanged: (.*)$/m);
-    const setupBinding = serviceSource.match(/^    readonly property bool setupViewed: (.*)$/m);
-    const setupOpened = serviceSource.match(/^    onSetupViewedChanged: (.*)$/m);
-    assert.ok(setupBinding && setupOpened, "the service follows the Setup tab");
-    for (const [tab, want] of [["Setup", true], ["Settings", false], ["Details", false], ["", false]])
+    const setupBinding = serviceSource.match(/^    readonly property bool settingsViewed: (.*)$/m);
+    const setupOpened = serviceSource.match(/^    onSettingsViewedChanged: (.*)$/m);
+    assert.ok(setupBinding && setupOpened, "the service follows the Settings tab");
+    for (const [tab, want] of [["Settings", true], ["Details", false], ["", false]])
         assert.equal(vm.runInNewContext(setupBinding[1], { shell: { status: { viewed: tab !== "", viewedTab: tab } } }), want,
-            JSON.stringify(tab) + ": the Setup tab shows");
+            JSON.stringify(tab) + ": the Settings tab shows");
     const recheck = serviceSource.match(/^        onRecheck: (.*)$/m);
     const ask = serviceSource.match(/^    function askDrift\(\) \{\n[\s\S]*?^    \}/m);
     const deliver = serviceSource.match(/^    function deliverDrift\(\) \{\n[\s\S]*?^    \}/m);
@@ -2318,15 +2315,15 @@ function verifyHomeDrift(gate, serviceSource) {
     for (const [label, handler, shown, want] of [
         ["the Jarvis page opens", opened[1], true, ["hello"]],
         ["the Jarvis page closes", opened[1], false, []],
-        ["the Setup tab opens", setupOpened[1], true, ["home-drift"]],
-        ["the Setup tab closes", setupOpened[1], false, []],
+        ["the Settings tab opens", setupOpened[1], true, ["home-drift"]],
+        ["the Settings tab closes", setupOpened[1], false, []],
         ["a Repair or Update ends", recheck[1], true, ["hello", "home-drift"]]]) {
         const { root, sent } = service("ready");
-        vm.runInNewContext("(function() { with(root) { " + handler + " } })()", { root: Object.assign(root, { pageViewed: shown, setupViewed: shown }) });
+        vm.runInNewContext("(function() { with(root) { " + handler + " } })()", { root: Object.assign(root, { pageViewed: shown, settingsViewed: shown }) });
         assert.deepEqual(sent, want, label);
     }
     const starting = service("starting");
-    vm.runInNewContext("(function() { with(root) { " + setupOpened[1] + " } })()", { root: Object.assign(starting.root, { setupViewed: true }) });
+    vm.runInNewContext("(function() { with(root) { " + setupOpened[1] + " } })()", { root: Object.assign(starting.root, { settingsViewed: true }) });
     assert.deepEqual(starting.sent, [], "a request before the daemon is ready waits");
     starting.root.lifetime = { kind: "ready" };
     starting.root.deliverDrift();
@@ -2494,8 +2491,8 @@ function verifyHomeActions(gate, source) {
     assert.deepEqual(calls, ["hello"], "edit completion requests a fresh home judgement without Talk");
     const publishSetup = source.match(/^    function publishSetup\(answer\) \{\n[\s\S]*?^    \}/m);
     assert.ok(publishSetup, "the service publishes the Voice step");
-    const missingCases = [[[], "status"], [["gum"], "tools"], [["uv"], "status"], [["curl"], "status"],
-        [["unshare"], "tools"], [["python3"], "tools"], [["uv", "curl"], "status"], [["uv", "gum"], "tools"]];
+    const missingCases = [[[], "status"], [["gum"], "install"], [["uv"], "status"], [["curl"], "status"],
+        [["unshare"], "install"], [["python3"], "install"], [["uv", "curl"], "status"], [["uv", "gum"], "install"]];
     const setupTui = manifest.status.setupVoice.actions.setup.tui;
     for (const command of manifest.tui[setupTui].requires)
         assert.ok(missingCases.some(([missing]) => missing.includes(command)), command + ": the selected Voice action dependency is covered");
@@ -2513,7 +2510,7 @@ function verifyHomeActions(gate, source) {
             voiceStep: null, sessionState: null, sessionStart: { result: null }, mainReach: null, setupAnswer: { kind: "checking" } })(
             { kind: "answered", causes: ["speech=local-not-ready"] });
         const requirements = judge.requirementRows(judge.requirementOwner(manifest, { nvidia: { state: "present" } }), missing, {});
-        const row = settingsRows(settings.setupSections(judge.listedTuis(manifest), judge.statusRows(manifest, values), requirements, jarvisOn))
+        const row = stepRows(judge.statusRows(manifest, values), requirements)
             .find(item => item.key === "setupVoice");
         assert.equal(row.button?.kind, expected, label + ": the Voice step keeps a usable route");
         if (expected === "status") {
@@ -2798,7 +2795,7 @@ function verifyNoHome(gate) {
     assert.deepEqual(keys.map(key => values[key].action), [undefined, undefined, undefined], "no Home folder: none of these rows offers an action");
     assert.deepEqual([values.setupHome.text, values.instructions.text], ["No folder chosen", "No home folder"]);
     assert.deepEqual([oneSentence(values.setupHome.hint), settingLinks(values.setupHome.hint)], [true, ["home"]]);
-    assert.deepEqual([ready.setup.tone, ready.setupVoice.tone, setupState.setupNeeds(rows, [], jarvisOn)], ["ok", "ok", false],
+    assert.deepEqual([ready.setup.tone, ready.setupVoice.tone, needsUser(rows)], ["ok", "ok", false],
         "no Home folder: Voice is ready and Setup does not need attention");
 }
 
@@ -2987,7 +2984,7 @@ function verifyLimitPresentation(gate) {
     // open the chosen files (the home cause table above).
     const homeFault = widget.faultText({ kind: "error", reason: "home=text", category: "other" }, "dictation", {});
     assert.deepEqual(Array.from(pageReference.references(homeFault.action).links, link => [link.page, link.tab]),
-        [["vgs.jarvis", "Setup/setupHome"]], "the home fault links its Setup row once");
+        [["vgs.jarvis", "Settings/setupHome"]], "the home fault links its Setup row once");
     assert.equal(judge.statusWrite(manifest, {}, "startText", { tone: "info", text: "Fixture", info: combinedInfo }).ok, true,
         "the start text row accepts all file links beside every budget caution");
 }
@@ -3087,7 +3084,7 @@ function verifyStartTextRow(gate, serviceSource) {
             assert.equal(judge.statusWrite(manifest, {}, "startText", value).ok, true, at + ": the judge accepts the row");
             const status = judge.statusRows(manifest, { ...required, startText: value });
             assert.equal(setupState.stepReading(status.find(entry => entry.key === "startText"), jarvisOn, []), reading === "optional" ? "todo" : reading, at + ": the row's reading");
-            assert.equal(setupState.setupNeeds(status, [], jarvisOn), false, at + ": the row raises no Setup needed");
+            assert.equal(needsUser(status), false, at + ": the row raises no Setup needed");
             assert.equal(value.text, causes.length === 0 ? "Within its target" : "Longer than its target", at + ": the row's state");
             assert.equal(value.lines.length, size.layers.length + 1, at + ": a line for the whole text and each layer");
             const request = plain(judge.statusActionRequest(manifest, "vgs.jarvis", true, { startText: value }, "startText"));
@@ -3447,7 +3444,7 @@ const CONTROLS = [
     ["a stopped session shows its model", 'var live = result !== null && result.kind === "answer" && sessionLive(result.state);', 'var live = result !== null && result.kind === "answer";', "a session that does not live shows neither"],
     ["a starting session is not live", 'var SESSION_LIVE = ["running", "starting", "handing-over"];', 'var SESSION_LIVE = ["running", "handing-over"];', "the states of a session that lives"],
     ["the session field draws while the setting is off", "return wanted && role === \"main\" ? SESSION_MODES : [];", "return role === \"main\" ? SESSION_MODES : [];", "the session field while the setting is false"],
-    ["a satellite shows the session row", "if (result === null || role !== \"main\") return { hidden: true };", "if (result === null) return { hidden: true };", "on a satellite, the Jarvis main row is the first row Setup shows"],
+    ["a satellite shows the session row", "if (result === null || role !== \"main\") return { hidden: true };", "if (result === null) return { hidden: true };", "no session row on a satellite"],
     ["a home that holds no role reads unknown", 'if (ROLE_HELD_NOWHERE.indexOf(reach.cause) !== -1) return "main";', 'if (ROLE_HELD_NOWHERE.indexOf(reach.cause) !== -1) return "unknown";',
         "a home that cannot hold a role: no-home: the role"],
     ["a satellite offers the boot session", "return wanted && role === \"main\" ? SESSION_MODES : [];", "return wanted ? SESSION_MODES : [];", "Session at boot offers nothing on a satellite"],
@@ -3463,8 +3460,8 @@ const CONTROLS = [
         "keeps the summary and its caution"],
     ["the session's fault runs on from the summary's caution", 'hint: setup.hint === undefined ? fault : joinedHint([setup.hint, fault])', 'hint: setup.hint === undefined ? fault : setup.hint + " " + fault', "keeps the summary and its caution"],
     ["a summary that is not ready names the session", 'if (setup.tone !== "ok" || !', "if (!", "the summary is readiness's own"],
-    ["the session warning links Settings", "var SESSION_FAULT = \"[Jarvis session cannot start](page:vgs.jarvis/Setup/sessionStart)\";", "var SESSION_FAULT = \"[Jarvis session cannot start](page:vgs.jarvis/Settings)\";", "the session hint links its row"],
-    ["the missing tmux hint links Optional tools", 'on the Setup tab](page:vgs.jarvis/Setup)" }', 'on the Setup tab](page:vgs.jarvis/Details)" }', "the session hint links its row"],
+    ["the session warning links Details", "var SESSION_FAULT = \"[Jarvis session cannot start](page:vgs.jarvis/Settings/sessionStart)\";", "var SESSION_FAULT = \"[Jarvis session cannot start](page:vgs.jarvis/Details)\";", "the session hint links its row"],
+    ["the missing tmux hint links its tool", '[install tmux](page:vgs.jarvis/Settings/tool:tmux)" }', '[install tmux](page:vgs.jarvis/Details)" }', "the session hint links its row"],
     ["a one-sentence hint ends with a full stop", '"brain=models-reading": "Jarvis is reading the local server model list",', '"brain=models-reading": "Jarvis is reading the local server model list.",', "ends as the copy rule says"],
     ["a longer hint leaves its last full stop off", 'Add a key with Add API key to use an AI model."', 'Add a key with Add API key to use an AI model"',
         "ends as the copy rule says"],
@@ -3580,9 +3577,9 @@ try {
         ["update-turns-home-to-do", "        values.setupPackage = Gate.packageStep(",
             '        values.setupHome = Object.assign({}, values.setupHome, { tone: "warning", text: "To do" });\n        values.setupPackage = Gate.packageStep(', verifyHomeDrift],
         ["replies-unbound", "repliesShown !== null && repliesShown.home === homeMessage.current ? repliesShown.replies : null", "repliesShown !== null ? repliesShown.replies : null", verifyRepliesRows],
-        ["drift-setup-open-unasked", "onSetupViewedChanged: if (setupViewed) askDrift()", "onSetupViewedChanged: if (setupViewed) void 0", verifyHomeDrift],
+        ["drift-settings-open-unasked", "onSettingsViewedChanged: if (settingsViewed) askDrift()", "onSettingsViewedChanged: if (settingsViewed) void 0", verifyHomeDrift],
         ["drift-any-page-open", "onPageViewedChanged: if (pageViewed) hello()", "onPageViewedChanged: if (pageViewed) { hello(); askDrift(); }", verifyHomeDrift],
-        ["drift-any-tab", 'readonly property bool setupViewed: shell !== null && shell.status.viewedTab === "Setup"', "readonly property bool setupViewed: shell !== null && shell.status.viewed", verifyHomeDrift],
+        ["drift-any-tab", 'readonly property bool settingsViewed: shell !== null && shell.status.viewedTab === "Settings"', "readonly property bool settingsViewed: shell !== null && shell.status.viewed", verifyHomeDrift],
         ["drift-update-unasked", "onRecheck: { root.hello(); root.askDrift(); }", "onRecheck: { root.hello(); }", verifyHomeDrift],
         ["drift-before-ready", 'if (!driftWanted || shell === null || lifetime.kind !== "ready" || cause !== "" || !child.running) return;', "if (!driftWanted || shell === null) return;", verifyHomeDrift]]) {
         assert.equal(serviceSource.split(needle).length, 2, label + ": the text to replace must occur once");
@@ -4113,7 +4110,7 @@ function verifyFleetRoute(gate, judged) {
                 assert.equal(request.ok ? request.name : null, route === null ? null : SCREENS[route], name + ": the route the row offers");
                 if (tool === null && !homeReady) {
                     const link = pageReference.parse(value.hint);
-                    assert.deepEqual([link.page, link.tab, setupState.stepReading(row, jarvisOn, [])], ["vgs.jarvis", "Setup/setupHome", "unavailable"],
+                    assert.deepEqual([link.page, link.tab, setupState.stepReading(row, jarvisOn, [])], ["vgs.jarvis", "Settings/setupHome", "unavailable"],
                         name + ": the row links the Home folder step");
                 }
                 if (route === null) continue;
@@ -4160,7 +4157,7 @@ function verifySetupButtons(gate, manifest) {
             assert.equal(tuis.some(tui => tui.name === "setup-home"), false, label + ": the launcher lists no home setup");
             const value = plain(gate.fleetRoute(gate.fleetStep(home, tool), true, false));
             const status = judge.statusRows(manifest, { setupFleet: value });
-            const row = settingsRows(settings.setupSections(tuis, status)).find(item => item.key === "setupFleet");
+            const row = stepRows(status).find(item => item.key === "setupFleet");
             assert.equal(detailActionRows(status).some(item => item.key === "setupFleet"), false, label + ": no fleet fact on Details");
             assert.equal(row !== undefined, shown, label + ": the fleet step shows while a home is chosen");
             assert.equal(row !== undefined && row.button !== null && row.button.enabled, offered,
@@ -4185,8 +4182,7 @@ function verifyScreensOnce(gate) {
         Object.assign(values, plain({ localRuntime: gate.localVoiceStep(local, provider, values.setupVoice), browser, input,
             keyStore: { tone: "ok", text: "1 key stored", action: true } }));
         const status = judge.statusRows(manifest, values);
-        const sections = Array.from(settings.setupSections(tuis, status));
-        const required = settingsRows(sections);
+        const required = stepRows(status);
         const rows = required.concat(detailActionRows(status));
         assert.deepEqual(drawnTwice(rows), [], label + ": each screen once");
         assert.deepEqual(required.filter(item => ["localRuntime", "browser", "input"].includes(item.key)).map(item => String(item.key)).sort(),
@@ -4207,7 +4203,7 @@ function verifyScreensOnce(gate) {
     both.setupVoice = gate.voiceCheck(both.setupVoice, null);
     both.localRuntime = LOCAL_ABSENT;
     const bothStatus = judge.statusRows(localSetupManifest(), both);
-    assert.deepEqual(drawnTwice(settingsRows(settings.setupSections(tuis, bothStatus)).concat(detailActionRows(bothStatus))), ["setup-local"],
+    assert.deepEqual(drawnTwice(stepRows(bothStatus).concat(detailActionRows(bothStatus))), ["setup-local"],
         "two rows that offer Set up local voice turn the check red");
 }
 // Across required Voice setup and the Local voice reading on Details, the
@@ -4225,7 +4221,7 @@ function verifyOneLocalVoiceTask(gate, step) {
                 values.localRuntime = plain(step(local, provider, values.setupVoice));
                 assert.equal(judge.statusWrite(manifest, {}, "localRuntime", values.localRuntime).ok, true, label + ": the manifest judge accepts the Local voice row");
                 const status = judge.statusRows(manifest, values);
-                const required = settingsRows(settings.setupSections(tuis, status));
+                const required = stepRows(status);
                 const attached = detailActionRows(status);
                 assert.equal(required.some(item => item.key === "localRuntime"), false, label + ": Local voice maintenance stays off Setup");
                 const rows = required.concat(attached);
@@ -4266,12 +4262,12 @@ function verifyCheckFailures(gate) {
             assert.equal(row.action.offered, kind !== "timeout", key + " " + kind + ": the row offers its setup only while setup mends it");
             if (kind !== "timeout") continue;
             assert.equal(value.tone, "info", key + " timeout: the check remains informational");
-            assert.deepEqual([row.setup, setupState.setupNeeds([row], [], jarvisOn)], ["optional", false], key + " timeout: an Optional step that never waits on the user");
+            assert.deepEqual([row.setup, needsUser([row])], ["optional", false], key + " timeout: an Optional step that never waits on the user");
             const completed = { ...plain(readiness(gate, { kind: "answered", causes: [] })), jarvisMain: plain(gate.jarvisMain({ kind: "main" })), [key]: value };
-            assert.equal(setupState.setupNeeds(judge.statusRows(manifest, completed), [], jarvisOn), false,
+            assert.equal(needsUser(judge.statusRows(manifest, completed)), false,
                 key + " timeout: a completed required setup keeps its warning clear");
             const unchecked = { ...plain(readiness(gate, { kind: "checking" })), [key]: value };
-            assert.equal(setupState.setupNeeds(judge.statusRows(manifest, unchecked), [], jarvisOn), true,
+            assert.equal(needsUser(judge.statusRows(manifest, unchecked)), true,
                 key + " timeout: required setup still warns before its checks answer");
             assert.deepEqual(keyedCauses(value, ["text", "hint", "lines"]), [], key + " timeout: the row draws no keyed cause");
         }
@@ -4436,13 +4432,13 @@ function verifyPathForm(gate) {
         ["brain=unselected", "vgs.jarvis", "Settings/brain"],
         ["brain=model-required", "vgs.jarvis", "Settings/model"],
         ...["models-unavailable", "model-unavailable", "signed-out"].map(name => ["brain=" + name, "vgs.jarvis", "Settings"]),
-        ["brain=account-unavailable", "vgs.jarvis", "Setup/providerKeys"],
-        ["brain=pi-update", "vgs.jarvis", "Setup"],
-        ["speech=live-account-unselected", "vgs.jarvis", "Setup/providerKeys"],
-        ["speech=live-account-unreadable", "vgs.jarvis", "Setup/providerKeys"],
+        ["brain=account-unavailable", "vgs.jarvis", "Settings/providerKeys"],
+        ["brain=pi-update", "vgs.jarvis", "Settings/tool:pi"],
+        ["speech=live-account-unselected", "vgs.jarvis", "Settings/providerKeys"],
+        ["speech=live-account-unreadable", "vgs.jarvis", "Settings/providerKeys"],
         ["speech=live-key-required", "vgs.jarvis", "Settings/voiceAccount"],
-        ["speech=local-ready-timeout", "vgs.jarvis", "Setup/setupVoice"],
-        ["speech=dictation-elsewhere", "vgs.voice", "Setup"],
+        ["speech=local-ready-timeout", "vgs.jarvis", "Settings/setupVoice"],
+        ["speech=dictation-elsewhere", "vgs.voice", "Settings/otherService"],
         ["speech=dictation-device", "vgs.voice", "Settings"],
         ["home=link", "vgs.jarvis", "Settings/home"],
         ["home=path", "vgs.jarvis", "Settings/home"]]) {
@@ -4453,12 +4449,11 @@ function verifyPathForm(gate) {
         assert.deepEqual([reference.page, reference.tab], [page, tab], cause + ": the converted hint links its tab");
         assert.ok(judge.hintFits(hint), cause + ": a converted hint fits the status reading");
     }
-    // The summary's session fault links the Jarvis session row on Setup,
-    // which holds its action, and the tmux hint, an optional tool, Setup's
-    // Optional tools step.
+    // The summary's session fault links the Jarvis session row, which holds
+    // its action, and the tmux hint the row that installs tmux.
     for (const [name, sessionHint, tab] of [
-        ...["warning", "danger"].map(tone => ["summary " + tone, gate.sessionSummary({ tone: "ok", text: "Ready" }, { tone }).hint, "Setup/sessionStart"]),
-        ["blocked tmux-missing", gate.sessionStart(true, { kind: "answer", state: "blocked", reason: "tmux-missing", detail: "", names: null }, "main").hint, "Setup"]]) {
+        ...["warning", "danger"].map(tone => ["summary " + tone, gate.sessionSummary({ tone: "ok", text: "Ready" }, { tone }).hint, "Settings/sessionStart"]),
+        ["blocked tmux-missing", gate.sessionStart(true, { kind: "answer", state: "blocked", reason: "tmux-missing", detail: "", names: null }, "main").hint, "Settings/tool:tmux"]]) {
         const reference = pageReference.parse(sessionHint);
         assert.deepEqual([reference.page, reference.tab], ["vgs.jarvis", tab], name + ": the session hint links its row");
     }

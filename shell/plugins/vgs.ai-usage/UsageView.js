@@ -256,9 +256,9 @@ function widget(usage, settings, now) {
         tone: used !== null && given.colourByUsage !== false && used >= WARNING_PERCENT ? "warning" : "normal", text: text, tooltip: tooltip };
 }
 
-// The Setup step of PROVIDER's sign-in: a state value, whose action, Sign
+// The step of PROVIDER's sign-in: a state value, whose action, Sign
 // in, applies while none of its accounts is signed in. A sign-in the user
-// cannot mend here reads Not available, its hint saying why
+// cannot mend here offers no action, its hint saying why
 // (PluginLogic.statusDeclarationFits).
 function signIn(usage, provider) {
     var rows = (usage === null || usage === undefined ? [] : usage.accounts)

@@ -109,7 +109,7 @@ function nmVpnRequirements(ctx, check) {
     check("nmVpn: normalized manifest", result.ok, true);
     if (!result.ok) return;
     check("nmVpn: shared identity", result.manifest.requirements, [{ name: service, title: vpn.label, bus: null,
-        packages: { pacman: "networkmanager-openvpn" }, optional: true, purpose: "Connects VPN profiles", floor: null, onRequest: false, drmDriver: null, requestOnly: false }]);
+        packages: { pacman: "networkmanager-openvpn" }, optional: true, purpose: "Connects VPN profiles", floor: null, onRequest: false, drmDriver: null, requestOnly: false, setting: "", group: "" }]);
     for (const [missing, state] of [[[], "present"], [[service], "missing"]]) {
         check("nmVpn: scan reads " + state, ctx.requirementRows(result.manifest, missing, {}).map(row => [row.name, row.state]), [[service, state]]);
     }
@@ -150,7 +150,7 @@ function drmDriverRequirements(ctx, check) {
             check("drmDriver: " + id + " carries discovery " + state, rows.map(row => row.drmDriverFact), state === "absent" ? [] : [facts.nvidia]);
             const notice = ctx.noticeRequest(owner, missing, {}, "suggested", ["nvidia-smi"]);
             check("drmDriver: " + id + " suggestion " + state, [notice.answer, notice.commands], state !== "absent" && missing.length > 0 ? ["ok", ["nvidia-smi"]] : ["satisfied", []]);
-            const requested = ctx.noticeRequest(owner, missing, {}, "requested");
+            const requested = ctx.noticeRequest(owner, missing, {}, "requested", ["nvidia-smi"]);
             check("drmDriver: " + id + " requested install " + state, requested.commands.indexOf("nvidia-smi") !== -1, state !== "absent" && missing.length > 0);
             check("drmDriver: " + id + " undeclared remains refused", ctx.noticeRequest(owner, missing, {}, "suggested", ["not-declared"]).answer.indexOf("reason=undeclared") !== -1, true);
         }
@@ -580,9 +580,10 @@ function suite(ctx, configLogic, check) {
         check("status reference key list: " + name, ctx.statusListItemFits(item), accepted);
     }
     // Where each status entry draws (pagePlacementError): [name, status,
-    // whether the plugin declares secrets, accepted]. Settings takes only
-    // a stored key list; every other entry, its action with it, is a
-    // Details fact.
+    // whether the plugin declares secrets, accepted]. Settings takes a
+    // stored key list, a list the user changes, an extra and a required
+    // step's choice; every other entry, its action with it, is a Details
+    // fact.
     const modeSchema = { mode: { type: "boolean", label: "Mode" } };
     const requiredStatus = { ready: { type: "state", label: "Ready", setup: true } };
     const pagePlacementRows = [
@@ -600,20 +601,25 @@ function suite(ctx, configLogic, check) {
         ["optional setup flag spelt in another case", { extra: { type: "state", label: "Extra", setup: "Optional" } }, false, false],
         ["hidden optional step", { extra: { type: "state", label: "Extra", hidden: true, setup: "optional" } }, false, false],
         ["optional step value type", { extra: { type: "count", label: "Extra", setup: "optional" } }, false, false],
-        ["key list beside an optional step", { extra: { type: "state", label: "Extra", setup: "optional" }, keys: { type: "presenceList", label: "Keys", step: "extra" } }, true, false],
         ["a setup word other than optional", { extra: { type: "state", label: "Extra", setup: "required" } }, false, false],
-        ["connection keys", { ...requiredStatus, keys: { type: "presenceList", label: "Keys", step: "ready" } }, true, true],
-        ["key step reference", { keys: { type: "presenceList", label: "Keys", step: "missing" } }, true, false],
-        ["key step refers to required work", { ready: { type: "state", label: "Ready" }, keys: { type: "presenceList", label: "Keys", step: "ready" } }, true, false],
-        ["key association value type", { ...requiredStatus, keys: { type: "text", label: "Keys", step: "ready" } }, true, false],
-        ["one status place", { ...requiredStatus, keys: { type: "presenceList", label: "Keys", step: "ready", setting: "mode" } }, true, false],
-        ["connection keys with a hint Setup never draws", { ...requiredStatus, keys: { type: "presenceList", label: "Keys", step: "ready", hint: "Paste both keys" } }, true, false],
-        ["connection keys with an info Setup never draws", { ...requiredStatus, keys: { type: "presenceList", label: "Keys", step: "ready", info: "Both keys come from Google Cloud." } }, true, false],
+        ["a key list in a group of Settings", { keys: { type: "presenceList", label: "Keys", settings: true, group: "Account" } }, true, true],
+        ["a key list on Settings that names no group", { keys: { type: "presenceList", label: "Keys", settings: true } }, true, false],
+        ["a list of presences on Settings that stores no key", { keys: { type: "presenceList", label: "Keys", settings: true, group: "Account" } }, false, false],
+        ["an extra under its field", { extra: { type: "state", label: "Extra", setup: "optional", setting: "mode" } }, false, true],
+        ["an extra in a group", { extra: { type: "state", label: "Extra", setup: "optional", group: "Access" } }, false, true],
+        ["an extra under a field and in a group", { extra: { type: "state", label: "Extra", setup: "optional", setting: "mode", group: "Access" } }, false, false],
+        ["an extra under no field", { extra: { type: "state", label: "Extra", setup: "optional", setting: "missing" } }, false, false],
+        ["an extra kept on Settings twice over", { extra: { type: "state", label: "Extra", setup: "optional", settings: true, group: "Access", action: { label: "Fix", tui: "fix" } } }, false, false],
+        ["a required step's choice in its group", { ready: { type: "state", label: "Ready", setup: true, settings: true, group: "Home", action: { label: "Change", tui: "fix" } } }, false, true],
+        ["a required step with nothing to change", { ready: { type: "state", label: "Ready", setup: true, settings: true, group: "Home" } }, false, false],
+        ["a required step in a group no page draws it in", { ready: { type: "state", label: "Ready", setup: true, group: "Home" } }, false, false],
+        ["a required step under a field", { ready: { type: "state", label: "Ready", setup: true, setting: "mode" } }, false, false],
+        ["one status place", { ...requiredStatus, keys: { type: "presenceList", label: "Keys", settings: true, group: "Account", setting: "mode" } }, true, false],
         ["hidden plugin-owned action needs no manager row", { optional: { type: "state", label: "Optional", hidden: true, action: { label: "Fix", tui: "fix" } } }, false, true],
         ["an optional feature's action beside its fact on Details", { optional: { type: "state", label: "Optional", action: { label: "Fix", tui: "fix" } } }, false, true]
     ];
     for (const [name, status, secrets, accepted] of pagePlacementRows)
-        check("pagePlacement: " + name, ctx.pagePlacementError(status, modeSchema, secrets) === "", accepted);
+        check("pagePlacement: " + name, ctx.pagePlacementError(status, modeSchema, secrets, []) === "", accepted);
     // Every non-value Settings placement key a manifest may carry is
     // refused at its path, naming the key: [name, a change to a plain
     // service with a `mode` switch, a `fix` screen and a stored `keys`
@@ -629,7 +635,13 @@ function suite(ctx, configLogic, check) {
         ["the stored key list beside its field and the action on Details", m => m, ""],
         ["a status entry beside a field", m => { m.status.health.setting = "mode"; }, "status.health.setting needs a stored key list"],
         ["a schema field of type action", m => { m.schema.feature = { type: "action", label: "Feature" }; }, "schema.feature.type must be one of string, number, boolean, enum, color, list, got \"action\""],
-        ["a requirement beside a field", m => { m.requirements[0].setting = "mode"; }, "requirements.0 has unknown key \"setting\""],
+        ["an optional tool beside a field", m => { m.requirements[0].setting = "mode"; }, ""],
+        ["an optional tool in a group", m => { m.requirements[0].group = "Access"; }, ""],
+        ["an optional tool beside no field", m => { m.requirements[0].setting = "missing"; }, "requirements.0.setting must name a schema field"],
+        ["an optional tool beside a field and in a group", m => { Object.assign(m.requirements[0], { setting: "mode", group: "Access" }); }, "requirements.0 declares more than one page placement"],
+        ["a required tool beside a field", m => { m.requirements[0] = { command: "acme-tool", purpose: "Feature", setting: "mode" }; }, "requirements.0.setting and .group place an optional entry's own row"],
+        ["a request-only tool beside a field", m => { Object.assign(m.requirements[0], { requestOnly: true, setting: "mode" }); }, "requirements.0.setting and .group place an optional entry's own row"],
+        ["a tool in a group that is no text", m => { m.requirements[0].group = 7; }, "requirements.0.group must be a printable line"],
         ["a listed screen beside a field", m => { m.tui.fix.entry.setting = "mode"; }, "tui.fix.entry has unknown key \"setting\""],
         ["a field's hint read from a status entry", m => { m.schema.mode.hintFrom = "health"; }, "schema.mode has unknown key \"hintFrom\""]
     ]) {
@@ -652,6 +664,7 @@ function suite(ctx, configLogic, check) {
         ["one label for two fields of one section", { schema: { again: { type: "boolean", label: "mode", group: "Main" } }, settings: { again: false } }, "schema.again page-row=duplicate-label"],
         ["one label in two sections", { schema: { again: { type: "boolean", label: "Mode", group: "Other" } }, settings: { again: false } }, ""],
         ["a key list labelled like its field", { status: { keys: { type: "presenceList", label: "Mode", setting: "mode" } } }, "status.keys page-row=duplicate-label"],
+        ["an extra labelled like its field", { status: { extra: { type: "state", label: "Mode", setup: "optional", setting: "mode" } } }, "status.extra page-row=duplicate-label"],
         ["a field labelled like a key list of its section", { schema: { again: { type: "boolean", label: "Again", group: "Main" } }, settings: { again: false }, status: { keys: { type: "presenceList", label: "again", setting: "mode" } } }, "schema.again page-row=duplicate-label"],
         ["a field labelled as the page labels its own row", { schema: { again: { type: "boolean", label: "More settings" } }, settings: { again: false } }, "schema.again page-row=page-label"],
         ["one configuration screen", { tui: { configure: Object.assign({ entry: { label: "Configure", icon: "wrench", group: "Acme", settings: true } }, fix) } }, ""],
@@ -667,9 +680,9 @@ function suite(ctx, configLogic, check) {
         schema: { other: { type: "boolean", label: "Other" } }, settings: { other: true },
         status: { fact: { type: "state", label: "Fact", action: { label: "Fix", tui: "fix" } }, gone: { type: "data", label: "Data" } }
     }), "/p");
-    check("fieldRows: each field's stored key lists, in schema order", drawn.ok ? drawn.manifest.fieldRows : drawn.error, [
-        { key: "mode", section: "Main", list: false, keyLists: ["keys"], idleStage: "", reference: false },
-        { key: "other", section: "", list: false, keyLists: [], idleStage: "", reference: false }]);
+    check("fieldRows: each field, in schema order", drawn.ok ? drawn.manifest.fieldRows : drawn.error, [
+        { key: "mode", section: "Main", list: false, idleStage: "", reference: false },
+        { key: "other", section: "", list: false, idleStage: "", reference: false }]);
     // The defects first-party manifests held before their rows were judged,
     // planted again in the shipped manifest: each is refused at its path by
     // its rule.
@@ -726,10 +739,6 @@ function suite(ctx, configLogic, check) {
         ["a Settings placement that is no boolean", m => { m.status.pairs.settings = "yes"; }, "status.pairs.settings must be a boolean"],
         ["a hidden rows entry on Settings", m => { m.status.pairs.hidden = true; }, "status.pairs.settings needs a displayed status"],
         ["a rows entry of facts on Details", m => { delete m.status.pairs.settings; delete m.status.pairs.action; delete m.status.pairs.rowActions; }, ""],
-        ["a list on Setup", m => { delete m.status.pairs.settings; m.status.pairs.tab = "setup"; }, ""],
-        ["a Setup list that also names Settings", m => { m.status.pairs.tab = "setup"; }, "status.pairs.tab must be \"setup\", on a list that declares no settings"],
-        ["a list on another tab", m => { delete m.status.pairs.settings; m.status.pairs.tab = "details"; }, "status.pairs.tab must be \"setup\""],
-        ["a tab on a state", m => { m.status.state = { type: "state", label: "State", tab: "setup" }; }, "status.state.tab needs type rows"],
         ["a row action the plugin runs, asking first", m => { m.status.pairs.rowActions.remove = { label: "Remove", handler: true, tone: "danger", confirm: true }; }, ""],
         ["a list action the plugin runs", m => { m.status.pairs.action = { label: "Add a folder pair", handler: true }; }, ""],
         ["a handler that is no true", m => { m.status.pairs.rowActions.remove = { label: "Remove", handler: "yes" }; }, "status.pairs.rowActions.remove.handler must be true"],
@@ -758,8 +767,6 @@ function suite(ctx, configLogic, check) {
     // an editor. Each row is [name, request, want].
     {
         const raw = rowsRaw();
-        delete raw.status.pairs.settings;
-        raw.status.pairs.tab = "setup";
         raw.status.kinds = { type: "choices", label: "Kinds", hidden: true };
         raw.status.pairs.editor = { choices: "kinds", choice: "Kind", name: "Name", secret: "Secret" };
         raw.status.pairs.action = { label: "Add a pair", handler: true };
@@ -784,8 +791,8 @@ function suite(ctx, configLogic, check) {
             ctx.statusWrite(m, {}, "kinds", [{ value: "a", label: "A", link: { text: "A", url: "http://a.invalid" } }]).ok, false);
         const rows = ctx.statusRows(m, values);
         const entry = rows.find(row => row.key === "pairs");
-        check("editor: the list draws on Setup with its editor and offers", [entry.tab, entry.editor],
-            ["Setup", { choices: "kinds", choice: "Kind", name: "Name", secret: "Secret", offers: values.kinds }]);
+        check("editor: the list draws on Settings with its editor and offers", [entry.tab, entry.editor],
+            ["Settings", { choices: "kinds", choice: "Kind", name: "Name", secret: "Secret", offers: values.kinds }]);
         check("editor: a row carries its choice and each question", entry.value[0].choice + " " + entry.value[0].actions.map(a => a.name + ":" + a.confirm + ":" + a.question).join(" "),
             "alpha edit:false: remove:true:Alpha stops.");
         for (const [name, args, want] of [
@@ -838,10 +845,10 @@ function suite(ctx, configLogic, check) {
         settings: { sync: false }, schema: { sync: { type: "boolean", label: "Sync" } },
         status: { connection: { type: "state", label: "Connection", setup: true },
             keys: { type: "presenceList", label: "Accounts", hint: "No account is listed yet", setting: "sync", sourceAction: { label: "Make key", tui: "make" } } } });
-    const stepKeys = m => { delete m.status.keys.setting; delete m.status.keys.hint; m.status.keys.step = "connection"; };
+    const groupedKeys = m => { delete m.status.keys.setting; delete m.status.keys.hint; Object.assign(m.status.keys, { settings: true, group: "Account" }); };
     for (const [name, plant, refusal] of [
         ["a key list beside its field offers its source", m => m, ""],
-        ["a key list under its step offers its source", stepKeys, ""],
+        ["a key list in its group offers its source", groupedKeys, ""],
         ["a source on a state", m => { m.status.connection.sourceAction = { label: "Make key", tui: "make" }; }, "status.connection.sourceAction needs type presenceList"],
         ["a source that is no object", m => { m.status.keys.sourceAction = "make"; }, "status.keys.sourceAction must be an object"],
         ["a source with arguments of its own", m => { m.status.keys.sourceAction.args = ["--all"]; }, "status.keys.sourceAction has unknown key \"args\""],
@@ -853,8 +860,8 @@ function suite(ctx, configLogic, check) {
         ["a source naming an undeclared script", m => { m.status.keys.sourceAction.tui = "gone"; }, "status.keys.sourceAction.tui must name a script"],
         ["a source naming a listed screen", m => { m.status.keys.sourceAction.tui = "listed"; }, "status.keys.sourceAction.tui must name a script with no entry"],
         ["a source on a key list no field or step holds", m => { delete m.status.keys.setting; }, "status.keys.sourceAction needs a displayed stored key list"],
-        ["a source on a hidden key list under its step", m => { stepKeys(m); m.status.keys.hidden = true; }, "status.keys.sourceAction needs a displayed stored key list"],
-        ["a source on a list of a plugin that stores no key", m => { stepKeys(m); delete m.secrets; m.capabilities = ["status", "tui"]; }, "status.keys.sourceAction needs a displayed stored key list"]
+        ["a source on a hidden key list in its group", m => { groupedKeys(m); m.status.keys.hidden = true; }, "status.keys.settings needs a displayed status"],
+        ["a source on a list of a plugin that stores no key", m => { groupedKeys(m); delete m.secrets; m.capabilities = ["status", "tui"]; }, "status.keys.settings needs a rows entry the user changes"]
     ]) {
         const raw = keysRaw();
         plant(raw);
@@ -958,9 +965,9 @@ function suite(ctx, configLogic, check) {
     for (const [name, plant, refusal] of [
         ["a plain account and a guide over a Setup step", m => m, ""],
         ["plain that is no boolean", m => { m.status.account.plain = "yes"; }, "status.account.plain must be a boolean"],
-        ["a plain list of rows", m => { m.status.pairs.plain = true; }, "status.pairs.plain needs a state entry that is no Setup step"],
-        ["a plain Setup step", m => { m.status.signIn.plain = true; }, "status.signIn.plain needs a state entry that is no Setup step"],
-        ["a plain optional Setup step", m => { m.status.signIn.plain = true; m.status.signIn.setup = "optional"; }, "status.signIn.plain needs a state entry that is no Setup step"],
+        ["a plain list of rows", m => { m.status.pairs.plain = true; }, "status.pairs.plain needs a state entry that is no setup step"],
+        ["a plain Setup step", m => { m.status.signIn.plain = true; }, "status.signIn.plain needs a state entry that is no setup step"],
+        ["a plain optional Setup step", m => { m.status.signIn.plain = true; m.status.signIn.setup = "optional"; }, "status.signIn.plain needs a state entry that is no setup step"],
         ["a guide that is no object", m => { m.setupGuide = "read me"; }, "setupGuide must be an object"],
         ["a guide with an unknown key", m => { m.setupGuide.url = "https://example.com"; }, "setupGuide has unknown key \"url\""],
         ["a guide with no title", m => { delete m.setupGuide.title; }, "setupGuide.title must be a printable line"],
@@ -970,9 +977,9 @@ function suite(ctx, configLogic, check) {
         ["a guide anchor in heading case", m => { m.setupGuide.readme = "Get your keys"; }, "setupGuide.readme must be a README heading anchor"],
         ["a guide anchor with a leading #", m => { m.setupGuide.readme = "#get-your-keys"; }, "setupGuide.readme must be a README heading anchor"],
         ["a guide anchor of doubled dashes", m => { m.setupGuide.readme = "get--keys"; }, "setupGuide.readme must be a README heading anchor"],
-        ["a guide with no Setup step to head", m => { delete m.status.signIn; }, "setupGuide needs a required Setup step"],
-        ["a guide over an optional step alone", m => { m.status.signIn.setup = "optional"; }, "setupGuide needs a required Setup step"],
-        ["a plain optional step", m => { m.status.extra = { type: "state", label: "Extra", setup: "optional", plain: true }; }, "status.extra.plain needs a state entry that is no Setup step"]
+        ["a guide with no Setup step to head", m => { delete m.status.signIn; }, "setupGuide needs a required step"],
+        ["a guide over an optional step alone", m => { m.status.signIn.setup = "optional"; }, "setupGuide needs a required step"],
+        ["a plain optional step", m => { m.status.extra = { type: "state", label: "Extra", setup: "optional", plain: true }; }, "status.extra.plain needs a state entry that is no setup step"]
     ]) {
         const raw = guidedRaw();
         plant(raw);
@@ -1307,13 +1314,13 @@ function suite(ctx, configLogic, check) {
         ].map(([label, blockedBySetup, requirements, allowed]) => ["field blocker: " + label, {
             capabilities: ["status"], status: { step: { type: "state", label: "Step", setup: true }, reading: { type: "state", label: "Reading" } },
             requirements, settings: { a: true }, schema: { a: { type: "boolean", label: "A", blockedBySetup } }
-        }, allowed ? null : "schema.a.blockedBySetup must name distinct own Setup steps or declared passive tool groups"]),
+        }, allowed ? null : "schema.a.blockedBySetup must name distinct own setup steps or declared passive tool groups"]),
         ["field blocker refused on a list", { capabilities: ["status"], status: { step: { type: "state", label: "Step", setup: true } },
             settings: { a: [] }, schema: { a: { type: "list", label: "A", blockedBySetup: ["step"], items: { on: { type: "boolean", label: "On" } }, defaults: { on: true } } } },
-            "schema.a.blockedBySetup must name distinct own Setup steps or declared passive tool groups"],
+            "schema.a.blockedBySetup must name distinct own setup steps or declared passive tool groups"],
         ["field blocker refused on a list item", { capabilities: ["status"], status: { step: { type: "state", label: "Step", setup: true } },
             settings: { a: [] }, schema: { a: { type: "list", label: "A", items: { on: { type: "boolean", label: "On", blockedBySetup: ["step"] } }, defaults: { on: true } } } },
-            "schema.a.items: schema.on.blockedBySetup must name distinct own Setup steps or declared passive tool groups"],
+            "schema.a.items: schema.on.blockedBySetup must name distinct own setup steps or declared passive tool groups"],
         // Removed placement metadata is refused by the existing key tables.
         ["an enum option refuses group", { settings: { side: "local" }, schema: { side: { type: "enum", label: "Side", options: [{ value: "local", label: "Local", group: "Local" }] } } }, "schema.side.options.0 has unknown key \"group\""],
         ["an enum refuses groupLabel", { settings: { side: "local" }, schema: { side: { type: "enum", label: "Side", groupLabel: "Kind", options: [{ value: "local", label: "Local" }] } } }, "schema.side has unknown key \"groupLabel\""],
@@ -1368,7 +1375,7 @@ function suite(ctx, configLogic, check) {
         ["enum default outside its options", { settings: { a: "z" }, schema: { a: { type: "enum", label: "A", options: [{ value: "x", label: "X" }, { value: "y", label: "Y" }] } } }, "settings.a does not fit its schema: want=one-of:x|y"],
         ["configure without a schema", { capabilities: ["configure"] }, "capability configure needs a schema"],
         ["configure with a schema", { capabilities: ["configure"], settings: { a: true }, schema: { a: { type: "boolean", label: "A" } } }, null],
-        ["status with every entry key", { capabilities: ["status", "tui"], tui: { setup: { script: "tui/setup.sh", title: "Set up" } }, status: { slackToken: { type: "presence", label: "Slack token", setup: true, group: "Slack", hint: "h", action: { label: "Set up", tui: "setup" }, hidden: false }, detail: { type: "data", label: "Detail" }, catalog: { type: "launcherRows", label: "Catalog" } } }, null],
+        ["status with every entry key", { capabilities: ["status", "tui"], tui: { setup: { script: "tui/setup.sh", title: "Set up" } }, status: { slackToken: { type: "presence", label: "Slack token", setup: true, settings: true, group: "Slack", hint: "h", action: { label: "Set up", tui: "setup" }, hidden: false }, detail: { type: "data", label: "Detail" }, catalog: { type: "launcherRows", label: "Catalog" } } }, null],
         ["status not an object", { capabilities: ["status"], status: [] }, "status must be an object"],
         ["status with no entry", { capabilities: ["status"], status: {} }, "status must declare at least one entry"],
         ["status without capability status", { status: { a: { type: "text", label: "A" } } }, "status needs capability status"],
@@ -1979,7 +1986,7 @@ function suite(ctx, configLogic, check) {
     }
     const required = ctx.validateManifest(Object.assign({}, bar, { requirements: [{ command: "gum", purpose: "Dialogs" }, { command: "checkupdates", packages: { pacman: "pacman-contrib" }, optional: true, purpose: "Counts updates" }, { dbus: { bus: "system", name: "org.freedesktop.UPower.PowerProfiles", label: "Power profiles service" }, packages: { dnf: "ppd-service" }, purpose: "Switches the power profile" }] }), "/p").manifest;
     check("validateManifest gives every requirement its packages and optional", required.requirements,
-        [{ name: "gum", title: "gum", bus: null, packages: {}, optional: false, purpose: "Dialogs", floor: null, onRequest: false, drmDriver: null, requestOnly: false }, { name: "checkupdates", title: "checkupdates", bus: null, packages: { pacman: "pacman-contrib" }, optional: true, purpose: "Counts updates", floor: null, onRequest: false, drmDriver: null, requestOnly: false }, { name: "org.freedesktop.UPower.PowerProfiles", title: "Power profiles service", bus: "system", packages: { dnf: "ppd-service" }, optional: false, purpose: "Switches the power profile", floor: null, onRequest: false, drmDriver: null, requestOnly: false }]);
+        [{ name: "gum", title: "gum", bus: null, packages: {}, optional: false, purpose: "Dialogs", floor: null, onRequest: false, drmDriver: null, requestOnly: false, setting: "", group: "" }, { name: "checkupdates", title: "checkupdates", bus: null, packages: { pacman: "pacman-contrib" }, optional: true, purpose: "Counts updates", floor: null, onRequest: false, drmDriver: null, requestOnly: false, setting: "", group: "" }, { name: "org.freedesktop.UPower.PowerProfiles", title: "Power profiles service", bus: "system", packages: { dnf: "ppd-service" }, optional: false, purpose: "Switches the power profile", floor: null, onRequest: false, drmDriver: null, requestOnly: false, setting: "", group: "" }]);
     check("validateManifest carries an on-request install as a required entry", ctx.validateManifest(Object.assign({}, bar, { requirements: [{ command: "gum", packages: { aur: "gum-bin" }, install: "on-request", purpose: "Dialogs" }] }), "/p").manifest.requirements.map(r => [r.name, r.optional, r.onRequest]), [["gum", false, true]]);
     check("requirementRows: a command the scan did not find is missing, every other present", ctx.requirementRows(required, ["checkupdates", "vsys"], {}).map(r => [r.name, r.bus, r.state]), [["gum", null, "present"], ["checkupdates", null, "missing"], ["org.freedesktop.UPower.PowerProfiles", "system", "present"]]);
     check("requirementRows: a bus name the scan did not find is missing", ctx.requirementRows(required, ["org.freedesktop.UPower.PowerProfiles"], {}).map(r => [r.name, r.state]), [["gum", "present"], ["checkupdates", "present"], ["org.freedesktop.UPower.PowerProfiles", "missing"]]);
@@ -2093,7 +2100,7 @@ function suite(ctx, configLogic, check) {
     // shows on a pacman system.
     const pacmanOnly = { primary: { id: "pacman", binary: "pacman" }, overlays: [], sources: [] };
     const floorNotices = [
-        ["a request lists and requires an outdated command", [], "1.9.12", "requested", undefined, ["ok", ["vgs-tool"], ["vgs-tool"]]],
+        ["a request lists and requires an outdated command", [], "1.9.12", "requested", ["vgs-tool"], ["ok", ["vgs-tool"], ["vgs-tool"]]],
         ["a choice of an outdated command raises its notice", [], "1.9.12", "chosen", ["vgs-tool"], ["ok", ["vgs-tool"], ["vgs-tool"]]],
         ["a command at its floor is satisfied", [], "1.10.1", "chosen", ["vgs-tool"], ["satisfied", [], []]],
         ["a command above its floor is satisfied", [], "2.0.0", "installed", undefined, ["satisfied", [], []]],
@@ -4116,26 +4123,25 @@ const CONTROLS = [
     ["a declared configuration screen counts as a More settings row", "entry.settings === true && declared.indexOf(name) === -1; })", "entry.settings === true; })"],
     ["a D-Bus requirement needs no label", "if (!isPrintableLine(requirement.dbus.label, REQUIREMENT_LABEL_MAX))", "if (false)"],
     ["two configuration screens draw two More settings rows", "if (configuring.length > 1)", "if (false)"],
-    ["a status entry that is no stored key list is drawn on Settings", 'if (entry.type !== "presenceList" || !secrets) return at + ".setting needs a stored key list', 'if (false) return at + ".setting needs a stored key list'],
+    ["a status entry that is no stored key list is drawn on Settings", 'if (!keyList && step !== "optional") return at + ".setting needs a stored key list', 'if (false) return at + ".setting needs a stored key list'],
     ["a stored key list names a real field", 'typeof entry.setting !== "string" || !hasOwn(schema, entry.setting)', 'false'],
     ["a stored key list on Settings is displayed", 'if (entry.hidden === true) return at + ".setting needs a displayed status";', 'if (false) return at + ".setting needs a displayed status";'],
     ["setup declaration is boolean or optional", 'entry.setup !== undefined && typeof entry.setup !== "boolean" && entry.setup !== SETUP_OPTIONAL', 'false'],
     ["required step is displayed", 'entry.hidden === true || ["state", "presence"].indexOf(entry.type) === -1', 'false'],
-    ["keys name a required step", 'typeof entry.step !== "string" || !hasOwn(status, entry.step) || status[entry.step].setup !== true', 'false'],
-    ["key association holds keys", 'if (entry.type !== "presenceList") return at + ".step needs a key list";', 'if (false) return at + ".step needs a key list";'],
-    ["connection keys declare nothing Setup never draws", 'if (undrawn !== undefined) return at + "." + undrawn', 'if (false) return at + "." + undrawn'],
-    ["status has one place", '(setupStep(entry) !== "" ? 1 : 0) + (entry.setting !== undefined ? 1 : 0) + (entry.step !== undefined ? 1 : 0) > 1', 'false'],
+    ["a required step names a group no page draws it in", 'if (step === "required" && entry.settings !== true && entry.group !== undefined)', 'if (false)'],
+    ["a tool beside no field", 'if (requirements[r].setting !== undefined && !hasOwn(schema, requirements[r].setting))', 'if (false)'],
+    ["status has one place", 'entry.setting !== undefined && (entry.settings === true || step !== "" && entry.group !== undefined)', 'false'],
     ["a row action may open no tui", "if (entry.rowActions[names[i]].tui === undefined)", "if (false)"],
     ["a row's declared folder ignores its path judge", 'typeof row[folderProperty] !== "string" || !editArgs(row[folderProperty]).ok', "false"],
     ["a row action may open a listed screen", "if (isPlainObject(tui[entry.rowActions[names[i]].tui].entry))", "if (false)"],
     ["a published row needs no id", 'return typeof row.id === "string" && tuiArgsValid([row.id])', "return true"],
     ["two rows may share an id", " || rowIds.indexOf(value[w].id) !== -1", ""],
     ["a row may offer an undeclared row action", "return entry.rowActions !== undefined && hasOwn(entry.rowActions, name);", "return true;"],
-    ["any entry may stand on Settings", 'if (entry.type !== "rows" || (entry.action === undefined && entry.rowActions === undefined)) return at + ".settings needs', 'if (false) return at + ".settings needs'],
+    ["any entry may stand on Settings", 'if (!list && !keyList && !choice) return at + ".settings needs', 'if (false) return at + ".settings needs'],
     ["a row action hands its TUI no row id", "args: [row] };", "args: [] };"],
     ["sourceAction is a status entry key", "\"plain\", \"sourceAction\", \"editor\"];", "\"plain\", \"editor\"];"],
     ["a source action may name a listed screen", "if (isPlainObject(tui[source.tui].entry))\n        return at + \".sourceAction.tui", "if (false)\n        return at + \".sourceAction.tui"],
-    ["a source action may stand on a list no page attaches", " || (entry.setting === undefined && entry.step === undefined)))", "))"],
+    ["a source action may stand on a list no page attaches", " || (entry.setting === undefined && entry.settings !== true)))", "))"],
     ["a source action hands its script the caller's account alone", "args: [row, item.label] };", "args: [row] };"],
     ["a source action opens for any listed item", "return published.secret !== undefined && published.secret === row; });", "return true; });"],
     ["a source action runs while its plugin is off", "if (!enabled)\n            return { ok: false, answer: statusActionRefusal(key, \"disabled\") };\n        var item", "var item"],
@@ -4143,7 +4149,7 @@ const CONTROLS = [
     ["a row action runs on a row that does not offer it", "return published.id === row && published.actions !== undefined && published.actions.indexOf(rowAction) !== -1;", "return true;"],
     ["a plain state that needs the user draws as text", 'var STATUS_ROW_CHIP_TONES = ["warning", "danger"];', "var STATUS_ROW_CHIP_TONES = [];"],
     ["a schema field may be an action", 'var SETTING_TYPES = ["string", "number", "boolean", "enum", "color", "list"];', 'var SETTING_TYPES = ["string", "number", "boolean", "enum", "color", "list", "action"];'],
-    ["a requirement may sit beside a field", 'var REQUIREMENT_KEYS = [', 'var REQUIREMENT_KEYS = ["setting", '],
+    ["a required tool may sit beside a field", "if (requirement.optional !== true || requirement.requestOnly === true)", "if (false)"],
     ["a listed screen may sit beside a field", 'var TUI_ENTRY_KEYS = ["label", "icon", "group", "settings"];', 'var TUI_ENTRY_KEYS = ["label", "icon", "group", "setting", "settings"];'],
     ["a field may read its hint from a status entry", 'var SCHEMA_ENTRY_KEYS = ["type", "label", "description", "info",', 'var SCHEMA_ENTRY_KEYS = ["type", "label", "description", "hintFrom", "info",'],
 
@@ -4429,7 +4435,7 @@ const CONTROLS = [
     ["a version at its floor is present", "if (part < least) return \"outdated\";", "if (part <= least) return \"outdated\";"],
     ["a version above its floor is present", "if (part > least) break;", ""],
     ["a requirement without a floor is never outdated", "var read = entry.floor !== null && typeof", "var read = typeof"],
-    ["a notice lists an outdated command", "var lacking = rows.filter(function (row) { return row.state !== \"present\"; });", "var lacking = rows.filter(function (row) { return row.state === \"missing\"; });"],
+    ["a notice lists an outdated command", "return row.state !== \"present\" && commands.indexOf(row.name) !== -1;", "return row.state === \"missing\" && commands.indexOf(row.name) !== -1;"],
     ["a view lists an outdated command", "requirementRows(manifest, missing, versions, found).filter(function (row) { return row.state !== \"present\"; });\n    var rows", "requirementRows(manifest, missing, versions, found).filter(function (row) { return row.state === \"missing\"; });\n    var rows"],
     ["an excluded recipe stays an architecture refusal", "row.state = \"unavailable-architecture\";", "row.state = \"missing\";"],
     ["a partial recipe reply retains unrelated same-machine facts", "Object.assign({}, packages, read.packages)", "Object.assign({}, read.packages)", "recipe metadata read:"],
@@ -4489,7 +4495,7 @@ const CONTROLS = [
     ["a guide heads a Setup step", "if (!Object.keys(status).some(function (key) { return status[key].setup === true; }))\n        return \"setupGuide needs", "if (false)\n        return \"setupGuide needs"],
     ["a guide links its README section", "url: readme === \"\" ? \"\" : readme + \"#\" + guide.readme", "url: readme"],
     ["plain is a status entry key", "\"icon\", \"rowActions\", \"plain\", \"sourceAction\", \"editor\"];", "\"icon\", \"rowActions\", \"sourceAction\", \"editor\"];"],
-    ["plain needs a state that is no Setup step", "if (entry.type !== \"state\" || setupStep(entry) !== \"\")\n                return at + \".plain", "if (false)\n                return at + \".plain"],
+    ["plain needs a state that is no setup step", "if (entry.type !== \"state\" || setupStep(entry) !== \"\")\n                return at + \".plain", "if (false)\n                return at + \".plain"],
     ["a plain state draws as text only while it needs nothing", "if (entry.plain === true && STATUS_ROW_CHIP_TONES.indexOf(value.tone) === -1) return \"\";", "if (entry.plain === true) return \"\";"],
     ["a plain state draws as text", "if (entry.plain === true && STATUS_ROW_CHIP_TONES.indexOf(value.tone) === -1) return \"\";", ""],
     ["alwaysOn is a boolean", "if (typeof raw.alwaysOn !== \"boolean\")", "if (false)"],
@@ -4546,7 +4552,6 @@ const CONTROLS = [
     ["an edit keeps its row's choice", "|| (published !== null && published.choice !== form.choice))", ")"],
     ["only a handler action asks first", "(action.confirm !== true || action.handler === undefined)", "(action.confirm !== true)"],
     ["an editor's choices name a choices entry", '|| status[editor.choices].type !== "choices")', ")"],
-    ["a Setup list declares no settings", '(entry.tab !== "setup" || entry.settings !== undefined)', '(entry.tab !== "setup")'],
     ["a fixed editor open names its choice", "if (fixed && choice === \"\")", "if (false)"],
     ["an Add entry of a plugin that is off opens nothing", "if (!enabled)\n        return { ok: false, answer: tuiRefusal(entry.addChoice.tui, \"disabled\").answer };", ""],
     ["a preview needs optionsFrom", "(entry.preview !== true || entry.optionsFrom === undefined)", "(entry.preview !== true)"],

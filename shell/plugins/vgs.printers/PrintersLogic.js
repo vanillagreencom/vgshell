@@ -393,7 +393,7 @@ function printersView(m) {
 
 // --- what the screens draw ----------------------------------------------
 
-// The status `printing`, the Setup step. CUPSMISSING says the scan found a
+// The status `printing`, the required step. CUPSMISSING says the scan found a
 // command of CUPS_COMMANDS missing, READING is the last read, and STEP the
 // service-cups system step's state, "" before the core's first probe ends.
 // A service that answered beats a step read earlier, one that did not beats

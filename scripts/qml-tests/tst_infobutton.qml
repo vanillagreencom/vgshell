@@ -14,8 +14,9 @@ Item {
 
     InfoButton {
         id: help
+        helpMark: true
         title: "Help label"
-        info: "One useful condition.\nSee [another page](page:acme.test/Setup)."
+        info: "One useful condition.\nSee [another page](page:acme.test/Details)."
         x: 20
         y: 20
     }
@@ -56,7 +57,7 @@ Item {
     Component {
         id: readerFixture
         Column {
-            InfoButton { title: "Current"; info: "A condition."; role: "eyebrow" }
+            InfoButton { title: "Current"; info: "A condition."; role: "h3" }
             Label { role: "label"; text: "Old label" }
             Text { text: "Plain text" }
             LinkText { text: "See [Settings](page:acme.test/Settings)." }
@@ -175,7 +176,7 @@ Item {
             const image = grabImage(root);
             const at = help.mapToItem(root, 0, 0);
             const span = help.underlined[0];
-            const y = Math.floor(at.y + help.labelItem.baselineOffset + help.underlineOffset);
+            const y = Math.round(at.y + help.labelItem.baselineOffset + help.underlineOffset);
             const from = Math.ceil(at.x + span.left);
             const to = Math.floor(at.x + span.right);
             let changes = 0;
@@ -190,7 +191,7 @@ Item {
         function test_toggle_help_never_changes_the_setting(data) {
             const label = semanticLabelItems(toggle).find(child => child.info !== "");
             verify(label !== undefined);
-            if (data.key === 0) mouseClick(label);
+            if (data.key === 0) mouseClick(label, 4, label.height / 2);
             else { label.forceActiveFocus(Qt.TabFocusReason); keyClick(data.key); }
             compare(label.infoOpen, true);
             compare(changes.count, 0);
@@ -204,7 +205,7 @@ Item {
             lines[1].clicked();
             compare(help.infoOpen, false);
             compare(pages.count, 1);
-            compare(Array.from(pages.signalArguments[0]), ["acme.test", "Setup"]);
+            compare(Array.from(pages.signalArguments[0]), ["acme.test", "Details"]);
         }
         function test_fields_forward_the_page_route_data() {
             return [

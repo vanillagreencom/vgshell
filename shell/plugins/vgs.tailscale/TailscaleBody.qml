@@ -607,46 +607,50 @@ FocusScope {
             objectName: "tailscale-device-section"
             visible: root.expanded && root.deviceShown
             title: "This device"
-            Field {
-                width: parent.width
-                label: "Name"
-                inline: true
-                Label { text: root.tailscale.device.name; role: "body" }
-            }
-            Field {
-                width: parent.width
-                label: "Tailscale address"
-                inline: true
-                Row {
-                    spacing: Theme.stack.inline
-                    Label { anchors.verticalCenter: parent.verticalCenter; text: root.tailscale.device.address; role: "body" }
-                    RowAction {
-                        objectName: "tailscale-self-address"
-                        text: copier.confirming && root.copiedKey === "self" ? "Copied" : "Copy"
-                        onClicked: root.copy("self", root.tailscale.device.address)
+            GroupList {
+                boxed: true
+                padsRows: true
+                Field {
+                    width: parent.width
+                    label: "Name"
+                    inline: true
+                    Label { text: root.tailscale.device.name; role: "body" }
+                }
+                Field {
+                    width: parent.width
+                    label: "Tailscale address"
+                    inline: true
+                    Row {
+                        spacing: Theme.stack.inline
+                        Label { anchors.verticalCenter: parent.verticalCenter; text: root.tailscale.device.address; role: "body" }
+                        RowAction {
+                            objectName: "tailscale-self-address"
+                            text: copier.confirming && root.copiedKey === "self" ? "Copied" : "Copy"
+                            onClicked: root.copy("self", root.tailscale.device.address)
+                        }
                     }
                 }
-            }
-            Field {
-                width: parent.width
-                label: "DNS name"
-                inline: true
-                visible: root.tailscale.device.dnsName !== ""
-                Row {
-                    spacing: Theme.stack.inline
-                    Label { anchors.verticalCenter: parent.verticalCenter; text: root.tailscale.device.dnsName; role: "body" }
-                    RowAction {
-                        objectName: "tailscale-self-dns"
-                        text: copier.confirming && root.copiedKey === "self-dns" ? "Copied" : "Copy"
-                        onClicked: root.copy("self-dns", root.tailscale.device.dnsName)
+                Field {
+                    width: parent.width
+                    label: "DNS name"
+                    inline: true
+                    visible: root.tailscale.device.dnsName !== ""
+                    Row {
+                        spacing: Theme.stack.inline
+                        Label { anchors.verticalCenter: parent.verticalCenter; text: root.tailscale.device.dnsName; role: "body" }
+                        RowAction {
+                            objectName: "tailscale-self-dns"
+                            text: copier.confirming && root.copiedKey === "self-dns" ? "Copied" : "Copy"
+                            onClicked: root.copy("self-dns", root.tailscale.device.dnsName)
+                        }
                     }
                 }
-            }
-            Field {
-                width: parent.width
-                label: "Network"
-                inline: true
-                Label { text: root.tailscale.tailnet; role: "body" }
+                Field {
+                    width: parent.width
+                    label: "Network"
+                    inline: true
+                    Label { text: root.tailscale.tailnet; role: "body" }
+                }
             }
         }
         Section {
@@ -745,20 +749,24 @@ FocusScope {
             objectName: "tailscale-updates-section"
             visible: root.expanded && root.tailscale.state !== "missing"
             title: "Updates"
-            Field {
-                width: parent.width
-                visible: root.expanded && root.tailscale.state !== "missing"
-                label: "Check every"
-                hint: "While the Tailscale flyout and this section are closed"
-                inline: true
+            GroupList {
+                boxed: true
+                padsRows: true
+                Field {
+                    width: parent.width
+                    visible: root.expanded && root.tailscale.state !== "missing"
+                    label: "Check every"
+                    hint: "While the Tailscale flyout and this section are closed"
+                    inline: true
 
-                Select {
-                    objectName: "tailscale-poll"
-                    model: root.pollChoices.map(seconds => seconds + " s")
-                    currentIndex: root.shell === null ? 1 : root.pollChoices.indexOf(root.shell.settings.pollSeconds)
-                    onActivated: index => {
-                        const reply = root.shell.configure.set("pollSeconds", root.pollChoices[index]);
-                        root.localProblem = reply === "ok" ? "" : "VGS could not save this setting.";
+                    Select {
+                        objectName: "tailscale-poll"
+                        model: root.pollChoices.map(seconds => seconds + " s")
+                        currentIndex: root.shell === null ? 1 : root.pollChoices.indexOf(root.shell.settings.pollSeconds)
+                        onActivated: index => {
+                            const reply = root.shell.configure.set("pollSeconds", root.pollChoices[index]);
+                            root.localProblem = reply === "ok" ? "" : "VGS could not save this setting.";
+                        }
                     }
                 }
             }

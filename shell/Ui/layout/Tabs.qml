@@ -26,7 +26,6 @@ T.TabBar {
     // Optional unread counts beside their existing tab labels. The mapping
     // is keyed by label so rebuilding a model cannot misplace its count.
     property var unreadCounts: ({})
-    property var warningTabs: []
     property color foreground: Theme.tabs.foreground
     property color hover: Theme.tabs.hover
     property color active: Theme.tabs.active
@@ -99,7 +98,6 @@ T.TabBar {
             readonly property color active: root.active
             readonly property color indicatorColor: root.indicatorColor
             readonly property bool hoverMark: root.hoverMark
-            readonly property bool warning: root.warningTabs.indexOf(String(modelData)) !== -1
             readonly property string unreadCount: root.unreadCounts === null || root.unreadCounts[String(modelData)] === undefined
                 ? "" : String(root.unreadCounts[String(modelData)])
             text: String(modelData)
@@ -110,7 +108,7 @@ T.TabBar {
             hoverEnabled: true
             focusPolicy: Qt.NoFocus
             PointerCursor {}
-            Accessible.name: (warning ? text + ": setup needed" : text) + (unreadCount === "" ? "" : ", " + unreadCount + " unread")
+            Accessible.name: text + (unreadCount === "" ? "" : ", " + unreadCount + " unread")
             // A selection callback can open a dialog. Give this press
             // its pointer focus before the template changes the index.
             onPressed: { root.forceActiveFocus(Qt.MouseFocusReason); root.focusReason = Qt.MouseFocusReason; }
@@ -141,14 +139,6 @@ T.TabBar {
                         visible: tab.unreadCount !== ""
                         variant: "unread"
                         text: tab.unreadCount
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                    Icon {
-                        objectName: "tabWarning"
-                        name: "triangle-alert"
-                        color: Theme.color.warning
-                        size: Theme.icon.size.sm
-                        visible: tab.warning
                         anchors.verticalCenter: parent.verticalCenter
                     }
                 }

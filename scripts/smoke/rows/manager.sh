@@ -380,26 +380,29 @@ print(sum(1 for i,r in enumerate(rows) if r["type"] == "Slider" and shown(i)))';
 expect "the two bounded numbers draw sliders" 2 sliders
 # page_alignment SETTINGS KEYS: [] when the shown page draws SETTINGS
 # setting fields and KEYS key rows and every inline field it shows, the
-# switches included, leaves equal insets around the content box, starts a
-# field label on the content edge and its control `field.labelWidth` plus
-# `field.labelGap` past that, caps its width at `field.maxWidth`, puts
+# switches included, leaves equal insets around the content box, pads each
+# field alike inside its group's box, `card.borderWidth` and
+# `groupList.paddingX` in, starts a field label on the left of it, ends its
+# control on the right, gives each list and text field the one column
+# `field.maxWidth` wide, puts
 # section headers on the content edge and leaves the scroll bar inside
 # the whole column's right inset. Unit mutations in tst_pane, tst_scroll
 # and tst_spacing are the controls for these geometry rules. `[]` is the pass.
 page_alignment() {
-  local rows label_w label_gap inset ring_width ring_offset max_width
+  local rows box_border box_padding label_gap inset ring_width ring_offset max_width
   rows="$(settings_geometry)" || return
-  label_w="$(ipc smoke themeValue field.labelWidth)" || return
+  box_border="$(ipc smoke themeValue card.borderWidth)" || return
+  box_padding="$(ipc smoke themeValue groupList.paddingX)" || return
   label_gap="$(ipc smoke themeValue field.labelGap)" || return
   inset="$(ipc smoke themeValue inset.window)" || return
   ring_width="$(ipc smoke themeValue focusRing.width)" || return
   ring_offset="$(ipc smoke themeValue focusRing.offset)" || return
   max_width="$(ipc smoke themeValue field.maxWidth)" || return
   ring=$((ring_width + ring_offset))
-  python3 - "$rows" "$label_w" "$label_gap" "$inset" "$1" "$2" "$ring" "$max_width" "${3:-}" <<'PY'
+  python3 - "$rows" "$((box_border + box_padding))" "$label_gap" "$inset" "$1" "$2" "$ring" "$max_width" "${3:-}" <<'PY'
 import json, sys
 sys.argv[1] = open(sys.argv[1]).read()
-rows, label_w, label_gap, inset, want_settings, want_keys, ring, max_width = (json.loads(a) for a in sys.argv[1:9])
+rows, box_pad, label_gap, inset, want_settings, want_keys, ring, max_width = (json.loads(a) for a in sys.argv[1:9])
 plant = sys.argv[9] == "plant"
 out = []
 def inside(j, i):
@@ -421,7 +424,7 @@ def field_label(r):
 def slider_label(j):
     r = rows[j]
     # Displayed owners exclude the help label's painted child.
-    return r["displayedOwner"] and not r["semanticLabel"] and r.get("role") == "label"
+    return r["displayedOwner"] and not r["semanticLabel"] and r.get("role") == "value"
 page = [i for i, r in enumerate(rows) if r["type"] == "PluginPage"]
 areas = [i for i, r in enumerate(rows) if r["type"] == "ScrollArea" and page and inside(i, page[0])]
 if len(page) != 1 or len(areas) != 1:
@@ -450,12 +453,12 @@ area = rows[areas[0]]
 column_right = right(area) - inset
 # Pane's viewport starts a focus ring's room left of the content edge.
 content_left = area["box"][0] + ring
-box_right = min(column_right, content_left + label_w + label_gap + max_width)
+row_left, row_right = content_left + box_pad, column_right - box_pad
 check("content.leftInset", content_left - rows[page[0]]["box"][0], inset)
 check("content.rightInset", right(rows[page[0]]) - column_right, inset)
 headers = [i for i, r in enumerate(rows) if r["type"] == "SectionHeader" and inside(i, page[0])]
 for n, i in enumerate(headers):
-    labels = [j for j, r in enumerate(rows) if r["semanticLabel"] and r["parent"] == i and r.get("role") == "eyebrow"]
+    labels = [j for j, r in enumerate(rows) if r["semanticLabel"] and r["parent"] == i and r.get("role") == "h3"]
     if len(labels) != 1: out.append("section%d labels=%d" % (n, len(labels))); continue
     check("section%d.x" % n, rows[labels[0]]["box"][0], content_left)
 setting_roots = [i for i, r in enumerate(rows) if r["type"] == "SettingField" and inside(i, page[0]) and visible(i)]
@@ -476,23 +479,25 @@ for n, i in enumerate(fields):
     # are hidden.
     slots = [j for j, r in enumerate(rows) if r["parent"] == lines[0] and r["type"] == "QQuickItem" and visible(j) and r["box"][1] < label["box"][1] + label["box"][3] and r["box"][1] + r["box"][3] > label["box"][1]]
     if len(slots) != 1: out.append("%s slots=%d" % (name, len(slots))); continue
-    slot = rows[slots[0]]
     values = [r for r in rows if r["parent"] == slots[0]]
     if len(values) != 1: out.append("%s values=%d" % (name, len(values))); continue
-    check(name + ".left", left, content_left)
-    check(name + ".label.x", label["box"][0], content_left)
-    check(name + ".control.x", slot["box"][0], content_left + label_w + label_gap)
-    check(name + ".control.right", right(slot), box_right)
-    if label["words"]: check(name + ".label.y", first_centre(label), first_centre(values[0]))
+    check(name + ".left", left, row_left)
+    check(name + ".label.x", label["box"][0], row_left)
+    check(name + ".control.right", right(values[0]), row_right)
+    # A message stands under the label, and the two centre on the row as one.
+    message = [r for j, r in enumerate(rows) if r["parent"] == lines[0] and r["type"] == "LinkText" and visible(j)]
+    if label["words"] and not message: check(name + ".label.y", first_centre(label), first_centre(values[0]))
     for j, r in enumerate(rows):
-        if r["type"] in ("TextField", "DraftField", "Select") and inside(j, i) and visible(j): check(name + "." + r["type"] + ".right", right(r), box_right)
+        if r["type"] in ("TextField", "DraftField", "Select") and inside(j, i) and visible(j):
+            check(name + "." + r["type"] + ".right", right(r), row_right)
+            check(name + "." + r["type"] + ".width", r["box"][2], max_width)
         if r["type"] == "Slider" and inside(j, i):
             labels_after = [q for q, row in enumerate(rows) if slider_label(q) and row["box"][0] > right(r) and inside(q, i)]
             if labels_after: check(name + ".slider.gap", rows[labels_after[0]]["box"][0] - right(r), label_gap)
 print(json.dumps(out))
 PY
 }
-geometry expect_poll "the page's fields share one label edge, one control edge and one right edge, each label on its control" '[]' page_alignment 9 0
+geometry expect_poll "the page's fields share one label edge, one right edge and one control column, each label on its control" '[]' page_alignment 9 0
 page_alignment_planted() { page_alignment 9 0 plant | py_reply 'import json,sys; o=json.load(sys.stdin); print(any(".slider.gap=" in e for e in o) and any(".Select.right=" in e for e in o) and any(e.endswith(" slots=0") for e in o))'; }
 expect "control: overlapping the slider value, stretching a Select and moving a control under its label are each refused" True page_alignment_planted
 

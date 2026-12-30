@@ -67,7 +67,7 @@ Item {
     }
 
     function openSetup() {
-        const reply = answered(shell.surfaces.openPage(shell.manifest.id, "Setup"), "VGS could not show the Local Sync setup.");
+        const reply = answered(shell.surfaces.openPage(shell.manifest.id, "Settings/" + SetupState.ATTENTION_KEY), "VGS could not show the Local Sync settings.");
         if (reply === "ok") shell.surfaces.hide("panel");
         return reply;
     }
@@ -123,7 +123,7 @@ Item {
     }
 
     function linkText(action) {
-        return action === "log" ? "View log" : action === "agent" ? "Send to agent" : "Open Local Sync setup";
+        return action === "log" ? "View log" : action === "agent" ? "Send to agent" : "See what is missing";
     }
 
     function act(action, card) {

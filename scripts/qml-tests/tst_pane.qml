@@ -405,10 +405,11 @@ Item {
             const keyed = Qt.createQmlObject('import QtQuick\nimport qs.Ui\nPane { width: 360; title: "Power"; fitToContent: true; ' + data.row + ' }', root);
             verify(renderedFrame(keyed));
             const key = semanticLabelItems(keyed).find(item => item.objectName === "fieldLabel");
-            const section = semanticLabelItems(heading).find(item => item.role === "eyebrow");
+            const section = semanticLabelItems(heading).find(item => item.role === "h3");
             verify(key !== undefined && section !== undefined);
-            compare(key.mapToItem(keyed, 0, key.capTop()).y - keyed.topPadding - keyed.headerHeight,
-                section.mapToItem(heading, 0, section.capTop()).y - heading.topPadding - heading.headerHeight);
+            // Two sizes on one line box differ by a part of a pixel.
+            fuzzyCompare(key.mapToItem(keyed, 0, key.capTop()).y - keyed.topPadding - keyed.headerHeight,
+                section.mapToItem(heading, 0, section.capTop()).y - heading.topPadding - heading.headerHeight, 0.5);
             keyed.destroy();
             heading.destroy();
         }

@@ -86,70 +86,74 @@ FocusScope {
                     width: parent.width
                     visible: page.draft.sync !== undefined
 
-                    Field {
-                        label: "Name"
-                        width: parent.width
-                        error: page.validation.errors.name || ""
-                        TextField {
-                            id: syncName
-                            text: page.draft.name
-                            onTextEdited: page.change("name", text)
+                    GroupList {
+                        boxed: true
+                        padsRows: true
+                        Field {
+                            label: "Name"
+                            width: parent.width
+                            error: page.validation.errors.name || ""
+                            TextField {
+                                id: syncName
+                                text: page.draft.name
+                                onTextEdited: page.change("name", text)
+                            }
                         }
-                    }
-                    Field {
-                        label: "From"
-                        width: parent.width
-                        error: page.validation.errors.from || ""
-                        PathField {
-                            placeholderText: "Folder to copy from"
-                            path: page.draft.sync === undefined ? "" : page.draft.sync.from
-                            error: page.validation.errors.from !== undefined
-                            onEdited: (path, valid) => page.changeSync("from", path)
-                            onPicked: path => page.changeSync("from", path)
+                        Field {
+                            label: "From"
+                            width: parent.width
+                            error: page.validation.errors.from || ""
+                            PathField {
+                                placeholderText: "Folder to copy from"
+                                path: page.draft.sync === undefined ? "" : page.draft.sync.from
+                                error: page.validation.errors.from !== undefined
+                                onEdited: (path, valid) => page.changeSync("from", path)
+                                onPicked: path => page.changeSync("from", path)
+                            }
                         }
-                    }
-                    Field {
-                        label: "To"
-                        width: parent.width
-                        error: page.validation.errors.to || ""
-                        PathField {
-                            placeholderText: "Folder to copy to"
-                            path: page.draft.sync === undefined ? "" : page.draft.sync.to
-                            error: page.validation.errors.to !== undefined
-                            onEdited: (path, valid) => page.changeSync("to", path)
-                            onPicked: path => page.changeSync("to", path)
+                        Field {
+                            label: "To"
+                            width: parent.width
+                            error: page.validation.errors.to || ""
+                            PathField {
+                                placeholderText: "Folder to copy to"
+                                path: page.draft.sync === undefined ? "" : page.draft.sync.to
+                                error: page.validation.errors.to !== undefined
+                                onEdited: (path, valid) => page.changeSync("to", path)
+                                onPicked: path => page.changeSync("to", path)
+                            }
                         }
-                    }
-                    Field {
-                        label: "Engine"
-                        width: parent.width
-                        error: page.validation.errors.engine || ""
-                        // One engine at a time; an engine this computer
-                        // lacks stays offered with why it cannot run.
-                        Row {
-                            spacing: Theme.stack.inline
-                            Repeater {
-                                model: Engine.SYNC_JOB_ENGINES
-                                ToggleButton {
-                                    required property string modelData
-                                    text: Engine.syncEngineLabel(modelData)
-                                    checked: page.draft.sync !== undefined && page.draft.sync.engine === modelData
-                                    disabledReason: page.draft.sync === undefined || page.draft.sync.available.indexOf(modelData) !== -1 ? ""
-                                        : modelData === "unison" ? "Install Unison to use two-way sync." : "Install rsync to copy folders."
-                                    onClicked: {
-                                        checked = Qt.binding(() => page.draft.sync !== undefined && page.draft.sync.engine === modelData);
-                                        page.changeSync("engine", modelData);
+                        Field {
+                            label: "Engine"
+                            width: parent.width
+                            error: page.validation.errors.engine || ""
+                            // One engine at a time; an engine this computer
+                            // lacks stays offered with why it cannot run.
+                            Row {
+                                spacing: Theme.stack.inline
+                                Repeater {
+                                    model: Engine.SYNC_JOB_ENGINES
+                                    ToggleButton {
+                                        required property string modelData
+                                        text: Engine.syncEngineLabel(modelData)
+                                        checked: page.draft.sync !== undefined && page.draft.sync.engine === modelData
+                                        disabledReason: page.draft.sync === undefined || page.draft.sync.available.indexOf(modelData) !== -1 ? ""
+                                            : modelData === "unison" ? "Install Unison to use two-way sync." : "Install rsync to copy folders."
+                                        onClicked: {
+                                            checked = Qt.binding(() => page.draft.sync !== undefined && page.draft.sync.engine === modelData);
+                                            page.changeSync("engine", modelData);
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                    Field {
-                        label: "Command"
-                        width: parent.width
-                        visible: page.draft.command !== ""
-                        hint: "The job runs this command. It deletes nothing in the To folder."
-                        CodeLine { width: parent.width; text: page.draft.command; copyLabel: "Copy command" }
+                        Field {
+                            label: "Command"
+                            width: parent.width
+                            visible: page.draft.command !== ""
+                            hint: "The job runs this command. It deletes nothing in the To folder."
+                            CodeLine { width: parent.width; text: page.draft.command; copyLabel: "Copy command" }
+                        }
                     }
                 }
 
@@ -239,107 +243,111 @@ FocusScope {
                     headerInset: 0
                     width: parent.width
 
-                    Field {
-                        id: networkField
-                        width: parent.width
-                        label: "Network"
-                        inline: true
-                        hint: page.pending === null ? "On, a run waits for internet access before it starts; off, it starts at once, even offline" : [View.networkExplanation(page.pending), "Saving changes cancels the waiting run."].filter(text => text !== "").join(". ")
-                        Switch {
-                            size: "sm"
-                            Accessible.name: networkField.label
-                            checked: page.draft.requiresNetwork
-                            onToggled: {
-                                checked = Qt.binding(() => page.draft.requiresNetwork);
-                                page.change("requiresNetwork", !page.draft.requiresNetwork);
-                            }
-                        }
-                    }
-                    Field {
-                        id: notifyField
-                        width: parent.width
-                        label: "Notify"
-                        inline: true
-                        hint: "Send notifications for every run."
-                        Switch {
-                            size: "sm"
-                            Accessible.name: notifyField.label
-                            checked: page.draft.notifyEveryRun
-                            onToggled: {
-                                checked = Qt.binding(() => page.draft.notifyEveryRun);
-                                page.change("notifyEveryRun", !page.draft.notifyEveryRun);
-                            }
-                        }
-                    }
-                    Field {
-                        id: catchUpField
-                        width: parent.width
-                        label: "Catch up"
-                        inline: true
-                        hint: "Run a missed occurrence after the computer starts again."
-                        Switch {
-                            size: "sm"
-                            Accessible.name: catchUpField.label
-                            checked: page.draft.catchUp
-                            onToggled: {
-                                checked = Qt.binding(() => page.draft.catchUp);
-                                page.change("catchUp", !page.draft.catchUp);
-                            }
-                        }
-                    }
-                    Field {
-                        id: pausedField
-                        width: parent.width
-                        label: "Paused"
-                        inline: true
-                        Switch {
-                            size: "sm"
-                            Accessible.name: pausedField.label
-                            checked: !page.draft.enabled
-                            onToggled: {
-                                checked = Qt.binding(() => !page.draft.enabled);
-                                page.change("enabled", !page.draft.enabled);
-                            }
-                        }
-                    }
-                    Field {
-                        width: parent.width
-                        label: "Timeout"
-                        info: "From 1 second to 24 hours.\nThe limit stops commands that would otherwise keep running."
-                        inline: true
-                        error: page.validation.errors.timeout || ""
-                        Column {
+                    GroupList {
+                        boxed: true
+                        padsRows: true
+                        Field {
+                            id: networkField
                             width: parent.width
-                            spacing: Theme.field.gap
-                            // ASCII digits alone, which Number() reads exactly. IntValidator
-                            // takes the locale's digits and group separators, which Number()
-                            // misreads: "1,000" as NaN, German "1.000" as 1
-                            // (https://doc.qt.io/qt-6/qintvalidator.html). The pattern matches
-                            // the whole text (https://doc.qt.io/qt-6/qregularexpressionvalidator.html),
-                            // and the judge holds the range.
-                            TextField {
-                                text: String(View.timeoutAmount(page.draft.timeoutSeconds).amount)
-                                validator: RegularExpressionValidator { regularExpression: /[0-9]{0,4}/ }
-                                onTextEdited: page.change("timeoutSeconds", View.timeoutSeconds(Number(text), unit.currentText))
-                            }
-                            Select {
-                                id: unit
-                                model: ["minutes", "hours"]
-                                currentIndex: page.timeoutUnitIndex
-                                onActivated: index => page.change("timeoutSeconds", View.timeoutSeconds(Number(parent.children[0].text), model[index]))
+                            label: "Network"
+                            inline: true
+                            hint: page.pending === null ? "On, a run waits for internet access before it starts; off, it starts at once, even offline" : [View.networkExplanation(page.pending), "Saving changes cancels the waiting run."].filter(text => text !== "").join(". ")
+                            Switch {
+                                size: "sm"
+                                Accessible.name: networkField.label
+                                checked: page.draft.requiresNetwork
+                                onToggled: {
+                                    checked = Qt.binding(() => page.draft.requiresNetwork);
+                                    page.change("requiresNetwork", !page.draft.requiresNetwork);
+                                }
                             }
                         }
-                    }
-                    Field {
-                        width: parent.width
-                        label: "Working directory"
-                        error: page.validation.errors.workingDirectory || ""
-                        PathField {
-                            placeholderText: "Working directory, blank for home"
-                            path: page.draft.workingDirectory
-                            error: page.validation.errors.workingDirectory !== undefined
-                            onEdited: (path, valid) => { page.change("workingDirectory", path); page.change("workingDirectoryMissing", !valid && path !== "" && path.charAt(0) === "/"); }
-                            onPicked: path => { page.change("workingDirectory", path); page.change("workingDirectoryMissing", false); }
+                        Field {
+                            id: notifyField
+                            width: parent.width
+                            label: "Notify"
+                            inline: true
+                            hint: "Send notifications for every run."
+                            Switch {
+                                size: "sm"
+                                Accessible.name: notifyField.label
+                                checked: page.draft.notifyEveryRun
+                                onToggled: {
+                                    checked = Qt.binding(() => page.draft.notifyEveryRun);
+                                    page.change("notifyEveryRun", !page.draft.notifyEveryRun);
+                                }
+                            }
+                        }
+                        Field {
+                            id: catchUpField
+                            width: parent.width
+                            label: "Catch up"
+                            inline: true
+                            hint: "Run a missed occurrence after the computer starts again."
+                            Switch {
+                                size: "sm"
+                                Accessible.name: catchUpField.label
+                                checked: page.draft.catchUp
+                                onToggled: {
+                                    checked = Qt.binding(() => page.draft.catchUp);
+                                    page.change("catchUp", !page.draft.catchUp);
+                                }
+                            }
+                        }
+                        Field {
+                            id: pausedField
+                            width: parent.width
+                            label: "Paused"
+                            inline: true
+                            Switch {
+                                size: "sm"
+                                Accessible.name: pausedField.label
+                                checked: !page.draft.enabled
+                                onToggled: {
+                                    checked = Qt.binding(() => !page.draft.enabled);
+                                    page.change("enabled", !page.draft.enabled);
+                                }
+                            }
+                        }
+                        Field {
+                            width: parent.width
+                            label: "Timeout"
+                            info: "From 1 second to 24 hours.\nThe limit stops commands that would otherwise keep running."
+                            inline: true
+                            error: page.validation.errors.timeout || ""
+                            Column {
+                                width: parent.width
+                                spacing: Theme.field.gap
+                                // ASCII digits alone, which Number() reads exactly. IntValidator
+                                // takes the locale's digits and group separators, which Number()
+                                // misreads: "1,000" as NaN, German "1.000" as 1
+                                // (https://doc.qt.io/qt-6/qintvalidator.html). The pattern matches
+                                // the whole text (https://doc.qt.io/qt-6/qregularexpressionvalidator.html),
+                                // and the judge holds the range.
+                                TextField {
+                                    text: String(View.timeoutAmount(page.draft.timeoutSeconds).amount)
+                                    validator: RegularExpressionValidator { regularExpression: /[0-9]{0,4}/ }
+                                    onTextEdited: page.change("timeoutSeconds", View.timeoutSeconds(Number(text), unit.currentText))
+                                }
+                                Select {
+                                    id: unit
+                                    model: ["minutes", "hours"]
+                                    currentIndex: page.timeoutUnitIndex
+                                    onActivated: index => page.change("timeoutSeconds", View.timeoutSeconds(Number(parent.children[0].text), model[index]))
+                                }
+                            }
+                        }
+                        Field {
+                            width: parent.width
+                            label: "Working directory"
+                            error: page.validation.errors.workingDirectory || ""
+                            PathField {
+                                placeholderText: "Working directory, blank for home"
+                                path: page.draft.workingDirectory
+                                error: page.validation.errors.workingDirectory !== undefined
+                                onEdited: (path, valid) => { page.change("workingDirectory", path); page.change("workingDirectoryMissing", !valid && path !== "" && path.charAt(0) === "/"); }
+                                onPicked: path => { page.change("workingDirectory", path); page.change("workingDirectoryMissing", false); }
+                            }
                         }
                     }
                 }

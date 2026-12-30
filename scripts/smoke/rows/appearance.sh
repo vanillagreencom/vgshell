@@ -241,7 +241,7 @@ expect "an interface font of JetBrains Mono is written" ok app_set '{"key":"inte
 expect_poll "the reading text takes the interface font" '"JetBrains Mono"' ipc smoke themeValue text.body.family
 expect "an interface font of Inter Variable is written" ok app_set '{"key":"interfaceFont","value":"Inter Variable"}'
 expect_poll "the bar's capitals take the interface font" '"Inter Variable"' ipc smoke themeValue text.bar.family
-expect "a label's capitals take it too" '"Inter Variable"' ipc smoke themeValue text.label.family
+expect "a label takes it too" '"Inter Variable"' ipc smoke themeValue text.label.family
 expect "code keeps the fixed-width family" '"JetBrains Mono"' ipc smoke themeValue text.code.family
 expect "the interface font reads as the user's" user app_source interfaceFont
 expect "a family that holds a line break is refused" refused app_refused '{"key":"terminalFont","value":"Inter Variable\nmap ctrl+a launch sh"}'
@@ -339,8 +339,8 @@ for id in vgs.motion vgs.windows vgs.ui vgs.fonts; do
 done
 expect "the Windows section summons" ok ipc shell summon window vgs.system '{"pane":"vgs.windows"}'
 expect_poll "the Windows section is mounted" '["vgs.windows"]' window_panes
-expect_poll "the corner radius row reads Set by theme" '"theme"' app_row vgs.windows "Corner radius" messageKind
-expect "the border width row reads Set by theme" '"theme"' app_row vgs.windows "Border width" messageKind
+expect_poll "the corner radius row names no source for the theme's value" '""' app_row vgs.windows "Corner radius" messageKind
+expect "the border width row names no source for the theme's value" '""' app_row vgs.windows "Border width" messageKind
 read -r sx sy < <(app_slider_point vgs.windows 0.75) || fail "the corner radius slider has no box"
 hover "$sx" "$sy" || fail "hovering the corner radius slider failed"
 click "$sx" "$sy" || fail "clicking the corner radius slider failed"
@@ -367,7 +367,7 @@ expect_poll "the theme's radius holds over the user's line again" 0 hypr_int dec
 expect_poll "over the theme's value the row names the user's line" '"config"' app_row vgs.windows "Corner radius" messageKind
 hypr_lua_restore appearance || fail "hyprland.lua is put back after the user's rounding"
 expect "the nested instance reloads without the user's rounding" ok hypr reload config-only
-expect_poll "the row reads Set by theme once the user's line is gone" '"theme"' app_row vgs.windows "Corner radius" messageKind
+expect_poll "the row names no source for the theme's value once the user's line is gone" '""' app_row vgs.windows "Corner radius" messageKind
 
 # A section a click on the sidebar opens takes the keys with no focus ring.
 expect "the Motion section summons before the click" ok ipc shell summon window vgs.system '{"pane":"vgs.motion"}'
@@ -387,7 +387,7 @@ fi
 expect "the Motion section summons" ok ipc shell summon window vgs.system '{"pane":"vgs.motion"}'
 expect_poll "the Motion section is mounted" '["vgs.motion"]' window_panes
 expect_poll "Style draws its Select" 0 ipc smoke readMatchingDescendant window vgs.motion Select model Smooth,Snappy currentIndex
-expect_poll "the Motion row reads Set by theme" '"theme"' app_row vgs.motion Motion messageKind
+expect_poll "the Motion row names no source for the theme's value" '""' app_row vgs.motion Motion messageKind
 expect_poll "the keyboard starts on the Motion switch" '["Switch",""]' app_focus vgs.motion
 type_keys -k space || fail "Space on the Motion switch failed"
 expect_poll "Space turns Motion off in the file" '{"motion": false}' app_saved
@@ -429,9 +429,9 @@ expect "a card takes the corner at its own side" 21 ipc smoke themeValue card.ra
 expect "the Fonts section summons" ok ipc shell summon window vgs.system '{"pane":"vgs.fonts"}'
 expect_poll "the Fonts section is mounted" '["vgs.fonts"]' window_panes
 expect_poll "the keyboard starts on the interface font's select" '["Select",""]' app_focus vgs.fonts
-expect_poll "the interface font row reads Set by theme" '"theme"' app_row vgs.fonts Interface messageKind
+expect_poll "the interface font row names no source for the theme's value" '""' app_row vgs.fonts Interface messageKind
 expect "the interface font row shows the theme's family" '"Inter Variable"' app_row vgs.fonts Interface shownValue
-expect "the terminal font row reads Set by theme" '"theme"' app_row vgs.fonts Terminal messageKind
+expect "the terminal font row names no source for the theme's value" '""' app_row vgs.fonts Terminal messageKind
 type_keys -k Down || fail "Down on the interface font's select failed"
 expect_poll "Down writes an interface font" string python3 -c 'import json,sys; v=(json.load(open(sys.argv[1])).get("appearance") or {}).get("interfaceFont"); print("string" if isinstance(v, str) and v not in ("", "Inter Variable") else json.dumps(v))' "$app_file"
 app_font="$(app_member interfaceFont)" || app_font=unread

@@ -124,34 +124,19 @@ Item {
             compare(root.writes[0], [{ name: "7", kind: "a", wide: false }]);
         }
 
-        function test_remove_keeps_the_fields_full_width_data() {
-            return [
-                { tag: "stacked rows", width: 280, start: 0, inputWidth: 280, below: true },
-                { tag: "inline without trailing room", width: 480, start: 164, inputWidth: 316, below: true },
-                { tag: "capped with trailing room", width: 1000, start: 164, inputWidth: 392, below: false }
-            ];
+        // Remove stands inside its item at the right end, on the first
+        // field's line, at every width, and every field ends before it.
+        function test_remove_stands_inside_its_item_data() {
+            return [{ tag: "stacked rows", width: 280 }, { tag: "inline", width: 480 }, { tag: "wide", width: 1000 }];
         }
-        function test_remove_keeps_the_fields_full_width(data) {
+        function test_remove_stands_inside_its_item(data) {
             list.width = data.width;
             tryCompare(groups(), "length", 2);
             for (const group of groups()) {
-                const editors = fields(group);
-                const value = select(editors[0]);
-                verify(value !== undefined, "the first field draws its select");
-                tryCompare(value, "width", data.inputWidth);
-                compare(value.mapToItem(list, 0, 0).x, data.start);
-                compare(box(value).right, box(select(flat)).right, "the list's field ends beside the flat setting");
                 const remove = removes(group)[0];
-                if (data.below) {
-                    compare(remove.mapToItem(list, 0, 0).x, 0);
-                    const last = editors[editors.length - 1];
-                    verify(box(remove).y >= box(last).y + last.height + Theme.field.gap, "Remove stands below the last field");
-                    verify(remove.y + remove.height <= group.height, "the item holds the action");
-                } else {
-                    compare(box(remove).x, box(value).right + Theme.stack.inline);
-                    fuzzyCompare(box(remove).centre, box(value).centre, 1, "Remove centres on the first field");
-                    verify(remove.x + remove.width <= group.width, "the trailing action fits inside the item");
-                }
+                compare(box(remove).right, box(group).right, "Remove ends the item");
+                fuzzyCompare(box(remove).centre, box(group).y + Theme.row.height / 2, 1, "on its first line");
+                for (const field of fields(group)) compare(box(field).right, box(remove).x - Theme.stack.inline, "a field ends before it");
             }
         }
 

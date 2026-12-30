@@ -23,7 +23,7 @@ Item {
     SavedSlider { id: saved; width: 400; from: 0; to: 32; shown: 8; formatValue: value => Math.round(value) + " px" }
     SavedSlider { id: late; y: 60; width: 400; from: 0; to: 0; shown: 12 }
     // A level the snap cannot hit exactly, as a display's stored float.
-    SavedSlider { id: tuned; y: 120; width: 400; from: 0.5; to: 2; stepSize: 0.05; shown: 1.0000001; tolerance: 0.0001; readingRole: "value"; readingWidth: 120; accessibleName: "Brightness" }
+    SavedSlider { id: tuned; y: 120; width: 400; from: 0.5; to: 2; stepSize: 0.05; shown: 1.0000001; tolerance: 0.0001; readingWidth: 120; accessibleName: "Brightness" }
     SignalSpy { id: tunedSaves; target: tuned; signalName: "saved" }
     SignalSpy { id: saves; target: saved; signalName: "saved" }
 

@@ -37,7 +37,7 @@ var CONFLICT_KEY = /^[0-9a-f]{16}$/;
 var LOCAL_ACTION_KINDS = ["both-changed", "removed-locally", "removed-on-drive", "renamed", "local-recovery", "conflict-unresolved"];
 var PRESENCES = ["present", "absent", "locked", "unavailable"];
 // The credential accounts of the manifest's `secrets`, in the order the
-// Setup section lists them (bin/google-drive probe prints the same set).
+// page lists them (bin/google-drive probe prints the same set).
 var ACCOUNTS = ["client-id", "client-secret", "token"];
 
 // The conflicts the popover lists: the published values share one 64 KiB
@@ -78,8 +78,8 @@ var BADGE_TONES = { ok: "success", info: "info", warning: "warning", danger: "da
 // a sync error.
 var ERROR_TEXT = {
     offline: "Google Drive cannot be reached. VGS tries again at the next sync.",
-    "authorization-refused": "Google did not accept the sign-in. [Sign in again on the Google Drive Setup tab](page:vgs.google-drive/Setup).",
-    "credential-absent": "A Google Cloud key or the sign-in is missing. Add both keys, then [sign in on the Google Drive Setup tab](page:vgs.google-drive/Setup).",
+    "authorization-refused": "Google did not accept the sign-in. [Sign in again on the Google Drive page](page:vgs.google-drive/Settings/connection).",
+    "credential-absent": "A Google Cloud key or the sign-in is missing. Add both keys, then [sign in on the Google Drive page](page:vgs.google-drive/Settings/connection).",
     "credential-locked": "Your keyring is locked. Unlock it to sync.",
     "source-missing": "A Google Drive folder of a folder pair does not exist.",
     "rclone-missing": "rclone is not installed.",
@@ -90,7 +90,7 @@ var ERROR_TEXT = {
     "initialization-required": "Sync stopped because two-way sync is not set up. Set up two-way sync to review and confirm the changes.",
     "baseline-evidence-unreadable": "VGS cannot read the earlier sync records. Keep the folders paused and review them before initialization.",
     "deletion-limit": "The sync would remove more than half of a folder, so it stopped. Review the removals or large rename with Jarvis before a one-run allowance.",
-    "bisync-recovery-required": "The two-way sync history cannot be recovered. Review the folders with Jarvis, then use Set up two-way sync on the [Setup tab](page:vgs.google-drive/Setup).",
+    "bisync-recovery-required": "The two-way sync history cannot be recovered. Review the folders with Jarvis, then use Set up two-way sync on the [Google Drive page](page:vgs.google-drive/Settings/initialization).",
     "identity-shortcut": "The Google Drive folder of this pair belongs to another person, and your Google Drive holds only a shortcut to it. VGS cannot sync a shortcut. Remove this pair and add one with a folder in your own My Drive.",
     "pairs-invalid": "The folder pair list is not valid, so VGS copies nothing."
 };
@@ -114,7 +114,7 @@ var INITIALIZATION_REASONS = {
     "native-export-in-sync-root": "A Google document download copy is inside a sync folder"
 };
 // A missing sign-in, the token's credential-absent.
-var SIGNED_OUT_TEXT = "Google Drive is not signed in. [Sign in on the Google Drive Setup tab](page:vgs.google-drive/Setup).";
+var SIGNED_OUT_TEXT = "Google Drive is not signed in. [Sign in on the Google Drive page](page:vgs.google-drive/Settings/connection).";
 // Each review row's one line: what the sync did, then what the user does,
 // or that nothing is lost and how to remove the row from the list. A row
 // of an earlier copy-only sync says where the file is now, that nothing
@@ -448,7 +448,7 @@ function referenceLiteral(text) {
 }
 
 // ERROR as a sentence. A sentence that sends the user to a step links
-// the Setup tab, which the Details tab's sync value opens as well.
+// its row on Settings, which the Details tab's sync value opens as well.
 function errorText(error, references, toast) {
     if (error === null) return "";
     if (error.kind === "credential-absent" && error.account === "token") return SIGNED_OUT_TEXT;
@@ -676,7 +676,7 @@ function syncValue(cloud, now) {
     if (cloud.pairs.length > 0) value.lines = pairLines(cloud.pairs, now).slice(0, LINES_MAX);
     var hint = headlineHint(cloud, head);
     // Details hints have a byte/length limit. Keep the full cause in the
-    // popover rather than cutting a Setup page reference in half.
+    // popover rather than cutting a page reference in half.
     if (hint !== "") value.hint = hint.length > HINT_MAX ? "The operation did not finish. " + NEEDS_HINT : hint;
     return value;
 }
@@ -698,7 +698,7 @@ function setupOffered(units, hasPairs) {
     return units === "stale" || (units === "absent" && hasPairs);
 }
 
-// The `schedule` Setup step: whether the hourly units are what install
+// The `schedule` step: whether the hourly units are what install
 // writes now, with Set up again while setupOffered. Before the first
 // folder pair, which installs them, the user has nothing to do here, so
 // the step reads Not available, its hint saying what turns it on.
@@ -730,7 +730,7 @@ function pairState(pair, now) {
 }
 
 // The row the Settings list holds while the runner cannot read the pair
-// list: it holds no pair then, and the repair is the Setup tab's.
+// list: it holds no pair then, and the repair is the `pairList` step's.
 var UNREADABLE_ROW = { id: "unreadable", label: "The folder pair list cannot be read", secondary: "VGS copies nothing until you start the list again",
     state: { tone: "danger", text: "Not readable" }, actions: [] };
 
@@ -748,9 +748,9 @@ function pairsValue(cloud, now, home) {
     });
 }
 
-// The `pairList` Setup step: done while the runner reads the pair list,
+// The `pairList` step: done while the runner reads the pair list,
 // else why it cannot, with Start the list again, the one change it accepts
-// then. A required step stays on Setup once done, so it is never hidden.
+// then. A done step leaves the page by itself, so it is never hidden.
 function pairListValue(cloud) {
     if (pairListValid(cloud)) return { tone: "ok", text: "Readable" };
     return { tone: "danger", text: "Not readable", hint: pairListResetHint(cloud.lastError), action: true };
@@ -772,7 +772,7 @@ function firstPairValue(cloud, presence) {
     return { tone: "warning", text: "No folder pair yet", action: true };
 }
 
-// Each key's hint and explanation on the Setup tab, by account.
+// Each key's hint and explanation on Settings, by account.
 var KEY_ITEMS = [
     { label: "Client ID", account: "client-id", hint: "Ends in .apps.googleusercontent.com",
         info: "In Google Cloud, open Clients and select your client.\nCopy its Client ID and paste it here." },
@@ -802,7 +802,8 @@ function keyringView(states) {
 }
 
 // The `cloudKeys` step: done while both keys are stored. A key is added
-// on its own line under the step, so the step names no action of its own.
+// on its own line of the `keys` list, so the step names no action of its
+// own.
 function cloudKeysValue(presence) {
     var states = presences(presence).slice(0, 2);
     var keyring = keyringView(states);
@@ -818,7 +819,7 @@ function signInRefused(record) {
     });
 }
 
-// The `connection` step, Sign in to Google, from the probe's PRESENCE and
+// The `connection` step, the Google account, from the probe's PRESENCE and
 // RECORD: not available until both keys are stored, Sign in while no
 // sign-in is, Sign in again once Google refused it, else done, with Sign
 // out.
@@ -842,20 +843,20 @@ function accountValue(presence, record) {
     var states = presences(presence);
     var keyring = keyringView(states);
     if (keyring !== null) return keyring;
-    if (states[2] !== "present") return { tone: "info", text: "Not signed in", hint: "[Sign in on the Setup tab](page:vgs.google-drive/Setup)" };
-    if (signInRefused(record)) return { tone: "danger", text: "Sign-in refused", hint: "[Sign in again on the Setup tab](page:vgs.google-drive/Setup)" };
+    if (states[2] !== "present") return { tone: "info", text: "Not signed in", hint: "[Sign in on Settings](page:vgs.google-drive/Settings/connection)" };
+    if (signInRefused(record)) return { tone: "danger", text: "Sign-in refused", hint: "[Sign in again on Settings](page:vgs.google-drive/Settings/connection)" };
     var user = presence.token.user;
     return { tone: "ok", text: user !== undefined && user.length <= ROW_TEXT_MAX ? user : "Signed in" };
 }
 
 function initializationValue(cloud, presence) {
-    if (!cloud.twoWaySync) return { tone: "info", text: "Copy-only selected", available: false, hint: "Turn on [Two-way sync on Settings](page:vgs.google-drive/Settings/twoWaySync) before setup" };
-    if (!pairListValid(cloud)) return { tone: "warning", text: "Folder list needed", available: false, hint: "Start the folder pair list again on Setup first" };
+    if (!cloud.twoWaySync) return { tone: "ok", text: "Copy-only selected" };
+    if (!pairListValid(cloud)) return { tone: "warning", text: "Folder list needed", available: false, hint: "Start the folder pair list again first" };
     if (cloud.pairs.length === 0) return { tone: "info", text: "Folder pair needed", available: false, hint: "Add a folder pair on Settings first" };
     if (cloud.pairs.some(function (p) { return p.state === "running"; }))
         return { tone: "info", text: "Operation running", available: false, hint: "Wait for the current operation to finish" };
     if (presence === null || presences(presence).some(function (p) { return p !== "present"; }))
-        return { tone: "info", text: "Sign-in needed", available: false, hint: "Add the keys and sign in on Setup first" };
+        return { tone: "info", text: "Sign-in needed", available: false, hint: "Add the keys and sign in first" };
     var required = setupPairs(cloud);
     if (required.length > 0)
         return { tone: "warning", text: "Sync stopped", action: true, hint: ERROR_TEXT["initialization-required"],
@@ -1000,20 +1001,20 @@ function panelHeader(cloud, now, timeText) {
 var CALLOUTS = {
     "signed-out": { tone: "danger", text: "Your files are safe here and in Google Drive. Sign in to start the sync.", action: { label: "Sign in", tui: "connect" } },
     "sign-in-refused": { tone: "danger", text: "Your files are safe here and in Google Drive. Sign in again to resume the sync.", action: { label: "Sign in again", tui: "connect" } },
-    "keys-missing": { tone: "danger", text: "Add the Client ID and the Client secret, then sign in. Your files are safe here and in Google Drive.", action: { label: "Add the keys", tab: "Setup" } },
+    "keys-missing": { tone: "danger", text: "Add the Client ID and the Client secret, then sign in. Your files are safe here and in Google Drive.", action: { label: "Add the keys", tab: "Settings/keys" } },
     "keyring-locked": { tone: "danger", text: "VGS cannot read the Google Drive keys. Unlock your keyring, then use Sync now.", action: null },
     offline: { tone: "warning", text: "Your files stay as the last complete sync left them. VGS tries again at the next sync.", action: null },
-    "not-set-up": { tone: "warning", text: "VGS could not turn on the hourly sync, so Google Drive does not sync. Turn it on again on the [Setup tab](page:vgs.google-drive/Setup).", action: { label: "Open Setup", tab: "Setup" } },
-    stale: { tone: "warning", text: SCHEDULE_HINTS.stale, action: { label: "Open Setup", tab: "Setup" } }
+    "not-set-up": { tone: "warning", text: "VGS could not turn on the hourly sync, so Google Drive does not sync. Turn it on again on the [Google Drive page](page:vgs.google-drive/Settings/schedule).", action: { label: "Open Settings", tab: "Settings/schedule" } },
+    stale: { tone: "warning", text: SCHEDULE_HINTS.stale, action: { label: "Open Settings", tab: "Settings/schedule" } }
 };
 var PAIRS_STOPPED = "VGS copies nothing until you start the list again.";
 // A failed sync's fix by its error kind, where one place holds it.
 var FAILED_ACTIONS = {
     "source-missing": { label: "Check the folder pairs", tab: "Settings" },
-    "rclone-missing": { label: "Review the tools", tab: "Setup" },
+    "rclone-missing": { label: "Install rclone", tab: "Settings/Attention" },
     "deletion-limit": { label: "Review the folder pairs", tab: "Settings" },
-    "bisync-recovery-required": { label: "Open Setup", tab: "Setup" },
-    "baseline-evidence-unreadable": { label: "Open Setup", tab: "Setup" }
+    "bisync-recovery-required": { label: "Open Settings", tab: "Settings/initialization" },
+    "baseline-evidence-unreadable": { label: "Open Settings", tab: "Settings/initialization" }
 };
 // The error kinds a sign-in or a key answers.
 var SIGN_IN_KINDS = ["authorization-refused", "credential-absent", "credential-locked"];
@@ -1284,7 +1285,7 @@ function footerView(cloud) {
 // The notification RECORD asks for while it needs the user, or null:
 // { title, message, tone, action? }. A setup action has the same TUI and
 // argv as the callout. The core caps notification messages at 600 chars;
-// the popover and Setup lines retain the complete stopped-folder list.
+// the popover and the step's lines retain the complete stopped-folder list.
 function notification(record) {
     if (record.attention === null) return null;
     var reasons = record.attention.reasons;
@@ -1314,7 +1315,7 @@ function notification(record) {
     if (reasons.indexOf("conflicts") !== -1)
         return { title: "Google Drive needs you", message: needsLine(record.needsYou) + ". " + NEEDS_HINT, tone: "warning" };
     if (reasons.indexOf("units-stale") !== -1)
-        return { title: "Google Drive needs setup", message: "The hourly sync is out of date. [Set it up again on the Google Drive Setup tab](page:vgs.google-drive/Setup).", tone: "warning" };
+        return { title: "Google Drive needs setup", message: "The hourly sync is out of date. [Set it up again on the Google Drive page](page:vgs.google-drive/Settings/schedule).", tone: "warning" };
     return null;
 }
 

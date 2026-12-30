@@ -6,8 +6,8 @@ import qs.Ui
 import qs.Unit
 import "../../shell/plugins/vgs.settings"
 
-// A `rows` list on Setup that the plugin edits in place, on the actual
-// Settings window over a stand-in manager: the list draws on the Setup tab;
+// A `rows` list the plugin edits in place, on the actual Settings window
+// over a stand-in manager: the list draws on the Settings tab;
 // an editor the plugin asked for opens there once per serial, with its
 // choice fixed, a name and an empty masked field, and the choice's link;
 // Save hands the manager the form and the typed secret, clears the field
@@ -20,7 +20,7 @@ Item {
     width: 1200
     height: 1200
     readonly property var screen: ({ name: "DP-1", x: 0, y: 0, width: 1920, height: 1080 })
-    readonly property var keysEntry: ({ type: "rows", label: "Providers and keys", tab: "setup", icon: "key-round",
+    readonly property var keysEntry: ({ type: "rows", label: "Providers and keys", settings: true, icon: "key-round",
         action: { label: "Add API key", handler: true },
         rowActions: { edit: { label: "Edit", handler: true }, remove: { label: "Remove", handler: true, tone: "danger", confirm: true } },
         editor: { choices: "kinds", choice: "Provider", name: "Key name", secret: "API key" } })
@@ -36,7 +36,7 @@ Item {
             status: PluginLogic.statusRows(manifest, { keys: keys, kinds: kinds }), secretLabel: "", readme: "", guide: null, tuis: [], builtins: [], opens: "",
             paneHolder: "", binds: [], requirements: [], errors: [], withheldFields: [], fieldProblems: {},
             setupLifecycle: { enabled: true, startState: "running", failureExplanation: "" } };
-        row.fieldRows = PluginLogic.fieldRows(row.schema, manifest.status);
+        row.fieldRows = PluginLogic.fieldRows(row.schema);
         return row;
     }
     QtObject {
@@ -113,11 +113,11 @@ Item {
         function ask(form) { fakeManager.editor = { serial: (fakeManager.editor === null ? 0 : fakeManager.editor.serial) + 1, form: form }; }
         readonly property var voiceForm: ({ key: "keys", row: "", choice: "alpha", fixed: true, name: "Alpha", target: "target", title: "Add API key for Alpha" })
 
-        function test_a_setup_list_draws_on_setup() {
-            const window = opened("Setup");
-            compare(tabsOf(window).model[tabsOf(window).currentIndex], "Setup");
+        function test_the_list_draws_on_settings() {
+            const window = opened("Settings");
+            compare(tabsOf(window).model[tabsOf(window).currentIndex], "Settings");
             const lists = onTab(window, RowsList);
-            compare(lists.map(list => list.title), ["Providers and keys"], "the list is a Setup section");
+            compare(lists.map(list => list.title), ["Providers and keys"], "the list is a section of its own");
             compare(onTab(window, RowsEditor).length, 0, "no form stands open unasked");
         }
 
@@ -134,11 +134,11 @@ Item {
             compare(onTab(window, RowsEditor).length, 0, "the same serial opens nothing");
         }
 
-        function test_an_asked_editor_opens_on_setup_with_its_choice_fixed() {
-            const window = opened("Settings");
+        function test_an_asked_editor_opens_on_settings_with_its_choice_fixed() {
+            const window = opened("Details");
             ask(voiceForm);
             tryVerify(() => editorOf(window) !== undefined, 2000, "the form opens");
-            compare(tabsOf(window).model[tabsOf(window).currentIndex], "Setup", "the form shows on Setup");
+            compare(tabsOf(window).model[tabsOf(window).currentIndex], "Settings", "the form shows on Settings");
             const editor = editorOf(window);
             const texts = displayedTextItems(editor).map(item => displayedText(item));
             verify(texts.indexOf("Add API key for Alpha") !== -1, "the form's heading");
@@ -159,13 +159,12 @@ Item {
             compare(fakeManager.saves, [["acme.keys", "keys", "", "alpha", "Alpha", "target", root.standIn]]);
             compare(secretOf(editor).text, "", "the typed key leaves the field as the save starts");
             fakeManager.pending.done({ ok: true, text: "" });
-            tryVerify(() => onTab(window, RowsEditor).length === 0 || tabsOf(window).model[tabsOf(window).currentIndex] === "Settings", 2000,
-                "the form closes and the page returns to its field");
-            compare(onTab(window, RowsEditor).length, 0);
+            tryVerify(() => onTab(window, RowsEditor).length === 0, 2000, "the form closes");
+            tryVerify(() => pageOf(window).revealedRow !== null && pageOf(window).revealedRow.fieldKey === "target", 2000, "the page returns to its field");
         }
 
         function test_a_failed_save_keeps_the_form_with_its_words() {
-            const window = opened("Setup");
+            const window = opened("Settings");
             ask({ key: "keys", row: "", choice: "", fixed: false, name: "", target: "", title: "" });
             tryVerify(() => editorOf(window) !== undefined, 2000);
             const editor = editorOf(window);
@@ -191,7 +190,7 @@ Item {
 
         // Remove asks in the window's prompt first; only its yes acts.
         function test_a_confirm_action_asks_first() {
-            const window = opened("Setup");
+            const window = opened("Settings");
             const list = onTab(window, RowsList)[0];
             const line = descendants(list).find(item => item instanceof ContentRow && item.visible);
             const menu = descendants(line).find(item => item instanceof Menu);

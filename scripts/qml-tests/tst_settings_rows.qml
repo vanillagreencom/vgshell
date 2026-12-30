@@ -53,7 +53,7 @@ Item {
             enabled: true, alwaysOn: false, placed: false, kinds: ["service"], capabilities: [], schema: {}, settings: {}, settingChoices: {},
             status: PluginLogic.statusRows(manifest, values), secretLabel: "", readme: "", guide: null, tuis: [], builtins: [], opens: "", paneHolder: "", binds: [],
             requirements: [], errors: [], setupLifecycle: { enabled: fields.enabled !== false, startState: "running", failureExplanation: "" } }, fields);
-        row.fieldRows = PluginLogic.fieldRows(row.schema, manifest.status);
+        row.fieldRows = PluginLogic.fieldRows(row.schema);
         return row;
     }
     function rows() {
@@ -173,7 +173,7 @@ Item {
             const last = drawn[drawn.length - 1];
             const groups = descendants(listOf(window)).find(item => item instanceof GroupList);
             verify(Number.isInteger(groups.height) && Number.isInteger(groups.implicitHeight), "the list keeps a whole-pixel height: " + groups.height);
-            compare(addOf(window).mapToItem(null, 0, 0).y - (last.mapToItem(null, 0, last.height).y - Math.floor(last.inkBelow)), Theme.stack.heading, "Add stands stack.heading below the list's last drawn ink, floored");
+            compare(addOf(window).mapToItem(null, 0, 0).y - (last.mapToItem(null, 0, last.height).y - Math.floor(last.inkBelow)), Theme.stack.page, "Add stands stack.page below the list's last drawn ink, floored");
             compare(displayedTextItems(tabsOf(window).currentPage).filter(item => displayedText(item) === root.pairsEntry.hint).length, 1, "the hint reads under the list");
         }
 
@@ -249,10 +249,10 @@ Item {
             mouseMove(line, line.textStart + 1, 4);
             tryCompare(line, "hovered", true);
             compare(plate.shown, false, "a passive row takes no plate");
-            // With no action under the list, its hint stands stack.heading
+            // With no action under the list, its hint stands stack.page
             // below the last row's drawn ink.
             const hint = displayedTextItems(tabsOf(window).currentPage).find(item => displayedText(item) === root.mutedEntry.hint);
-            fuzzyCompare(hint.mapToItem(null, 0, 0).y - (line.mapToItem(null, 0, line.height).y - line.drawnInkBelow), Theme.stack.heading, 1, "the hint stands stack.heading below the list's last drawn ink");
+            fuzzyCompare(hint.mapToItem(null, 0, 0).y - (line.mapToItem(null, 0, line.height).y - line.drawnInkBelow), Theme.stack.page, 1, "the hint stands stack.page below the list's last drawn ink");
             verify(Number.isInteger(descendants(listOf(window)).find(item => item instanceof GroupList).height), "the passive list keeps a whole-pixel height");
             mouseClick(unmute[0]);
             compare(fakeManager.acts, [["acme.muted", "pairs", "crashy", "unmute"]]);
@@ -380,12 +380,12 @@ Item {
         }
 
         function test_an_empty_unreported_or_off_list_says_so_data() {
-            // On Settings the Enabled switch is the one Turn on of a plugin
-            // that is off; a Details list offers its own.
+            // The title row's switch is the one Turn on of a plugin that is
+            // off, so its lists offer none.
             return [{ tag: "empty", id: "acme.empty", tab: "Settings", text: "None yet", action: "Add a folder pair" },
                 { tag: "unreported", id: "acme.waiting", tab: "Settings", text: "Not reported", action: "" },
                 { tag: "off on Settings", id: "acme.off", tab: "Settings", text: "acme.off is off", action: "" },
-                { tag: "off on Details", id: "acme.detailsoff", tab: "Details", text: "acme.detailsoff is off", action: "Turn on acme.detailsoff" }];
+                { tag: "off on Details", id: "acme.detailsoff", tab: "Details", text: "acme.detailsoff is off", action: "" }];
         }
         function test_an_empty_unreported_or_off_list_says_so(data) {
             const window = opened(data.id, data.tab);
@@ -394,9 +394,6 @@ Item {
             verify(displayedTextItems(listOf(window)).some(item => displayedText(item) === data.text), "the list reads " + data.text);
             const under = descendants(listOf(window)).filter(item => item instanceof Button && item.visible).map(action => action.text);
             compare(under, data.action === "" ? [] : [data.action]);
-            if (data.action.indexOf("Turn on") !== 0) return;
-            mouseClick(descendants(listOf(window)).find(item => item instanceof Button && item.visible));
-            compare(fakeManager.enables, [[data.id, true]], "Turn on turns the plugin on");
         }
 
         function test_a_list_of_facts_stands_on_details() {

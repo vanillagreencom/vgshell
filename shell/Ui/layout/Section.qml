@@ -14,7 +14,7 @@ Column {
     id: root
 
     property string title: ""
-    property alias referenceable: header.referenceable
+    property alias titleRole: header.titleRole
     property alias referenced: header.referenced
     property string description: ""
     property string info: ""

@@ -46,7 +46,7 @@ Item {
     BarItem { id: pill; text: "1"; active: true; y: 80 }
     BarItem { id: spinner; iconName: "refresh-cw"; spinning: true; y: 120 }
     BarItem { id: tooltipItem; iconName: "settings"; label: "Settings"; tooltip: "Open settings"; tooltipDetails: ["Pinned in the bar"]; x: 80 }
-    BarItem { id: linkedItem; iconName: "settings"; label: "Probe"; tooltip: "Probe is not set up"; tooltipDetails: ["Finish in [Setup](page:acme.probe/Setup)."]; x: 120; y: 40; onClicked: root.clicks += 1 }
+    BarItem { id: linkedItem; iconName: "settings"; label: "Probe"; tooltip: "Probe is not set up"; tooltipDetails: ["Finish in [Setup](page:acme.probe/Details)."]; x: 120; y: 40; onClicked: root.clicks += 1 }
     SignalSpy { id: pages; target: linkedItem; signalName: "tooltipPageActivated" }
     property int clicks: 0
     // The held readings draw red on black here, below every other item.
@@ -323,7 +323,7 @@ Item {
             keyClick(data.key);
             compare(pages.count, 1);
             compare(pages.signalArguments[0][0], "acme.probe");
-            compare(pages.signalArguments[0][1], "Setup");
+            compare(pages.signalArguments[0][1], "Details");
             compare(root.clicks, 0, "the key on the link clicks nothing");
             tryCompare(tip, "opened", false);
             // With no link current the key is the item's own again.

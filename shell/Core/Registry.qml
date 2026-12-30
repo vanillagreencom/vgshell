@@ -625,7 +625,7 @@ Singleton {
     // receives (its plugins[]
     // row's, PluginLogic.deliveredSettings), its Keys rows, the label of its
     // `secrets`, "" without, the guide its
-    // Setup tab opens with (PluginLogic.setupGuideRow), its setup
+    // Settings page draws (PluginLogic.setupGuideRow), its setup
     // screens (PluginLogic.listedTuis), its Open surface
     // (PluginLogic.openKind), the id of the enabled panes holder that
     // shows its page, "" for a plugin without kind `pane` or while no

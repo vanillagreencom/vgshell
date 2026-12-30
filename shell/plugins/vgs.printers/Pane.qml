@@ -51,7 +51,7 @@ FocusScope {
     readonly property string problem: op.phase === "failed" ? Logic.problemText(op.problem) : ""
 
     // The notice over the views, null for none: `action` its first link. For
-    // printing not installed or off it is the Setup step's own row, the
+    // printing not installed or off it is the required step's own row, the
     // `printing` entry: its text, its reason where it offers no action, and
     // its action, the plugin's offer of CUPS's commands or the core's.
     readonly property var notice: {

@@ -2792,14 +2792,14 @@ Scope {
             const words = root.displayedTextItems(dialog);
             const linkTexts = words.filter(child => child instanceof Ui.LinkText);
             const keyCaps = root.descendants(dialog).filter(child => root.typeName(child) === "KeyCaps" && child.visible);
-            const keyTitle = words.find(child => child.role === "eyebrow");
+            const keyTitle = words.find(child => child.role === "subheader");
             const hasAncestor = (item, type) => {
                 for (let p = item.parent; p !== null; p = p.parent)
                     if (root.matchesType(p, type)) return true;
                 return false;
             };
             const inKeyRow = item => (item.parent !== null && root.descendants(item.parent).some(child => root.typeName(child) === "KeyCaps")) || hasAncestor(item, "KeyCaps") || hasAncestor(item, "Kbd");
-            const labels = words.filter(child => !(child instanceof Ui.LinkText) && !inKeyRow(child) && child.role !== "eyebrow");
+            const labels = words.filter(child => !(child instanceof Ui.LinkText) && !inKeyRow(child) && child.role !== "subheader");
             const keyRows = keyCaps.map(cap => {
                 const label = root.displayedTextItems(cap.parent).find(child => !hasAncestor(child, "KeyCaps") && !hasAncestor(child, "Kbd"));
                 return { shortcut: cap.shortcut, text: label === undefined ? "" : root.displayedText(label) };
@@ -4431,9 +4431,8 @@ Scope {
                 const actual = shortcut ? root.descendants(input).find(child => input.typing
                     ? child.escapeReverts === true : String(child).indexOf("QQuickAbstractButton") === 0) : input;
                 if (actual === undefined) return "input-box-absent";
-                const cap = row.labelColumn ? Theme.field.maxWidth : Theme.control.maxWidth;
                 inputs.push({ type: root.typeName(input), label: row.label, box: box(actual),
-                    allocation: Math.min(row.valueRoom, cap), start: row.valueX,
+                    allocation: row.valueWidth, start: row.valueX,
                     shortcut: shortcut, editable: shortcut && input.editable, toolsBelow: shortcut && input.toolsBelow === true,
                     tools: !shortcut ? [] : root.descendants(input).filter(child => child.inUse !== undefined && child.iconName !== undefined && root.visibleInTree(child)).map(box),
                     caps: !shortcut ? [] : root.descendants(input).filter(child => root.matchesType(child, "Kbd") && root.visibleInTree(child)).map(box) });

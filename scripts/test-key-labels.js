@@ -43,7 +43,7 @@ if (check.status !== 0) {
 }
 const plugins = path.join(repo, "shell", "plugins");
 const REGISTER = /shell\.shortcut\.register\(\s*([^,]+?)\s*,\s*([^,]+?)\s*,/g;
-const PLANTED = "Open or close the notification inbox and every earlier message it holds";
+const PLANTED = "Open or close the notification inbox and every earlier message it holds, with the ones you answered, the ones you closed and the ones that came while the screen was locked";
 
 function fail(message) {
     console.error("test-key-labels: " + message);

@@ -101,7 +101,7 @@ Column {
 
     Section {
         width: parent.width
-        title: "Input Sources"
+        title: "Input sources"
         description: "The list sets the order when you switch layouts."
         KeyboardRow {
             id: layoutSource
@@ -190,77 +190,85 @@ Column {
     Label { id: repeatColumn; visible: false; role: "value"; text: "2000 ms" }
     Section {
         width: parent.width
-        title: "Key Repeat"
-        Repeater {
-            model: [{ key: "repeatRate", label: "Repeat rate", maximum: 200, unit: "/s" }, { key: "repeatDelay", label: "Repeat delay", maximum: 2000, unit: "ms" }]
-            KeyboardRow {
-                id: repeatRow
-                required property var modelData
-                width: root.width
-                label: modelData.label
-                setting: modelData.key
-                formatValue: value => value + " " + modelData.unit
-                SavedSlider {
-                    id: repeatSaved
-                    from: 0
-                    to: repeatRow.modelData.maximum
-                    stepSize: 1
-                    shown: root.shell === null ? 0 : repeatRow.shownValue
-                    formatValue: value => Math.round(value) + " " + repeatRow.modelData.unit
-                    readingRole: "value"
-                    readingWidth: repeatColumn.implicitWidth
-                    onSaved: value => { if (root.shell !== null) root.setValue(repeatRow.modelData.key, Math.round(value)); }
-                    // The smoke reads the slider by its setting's key.
-                    Binding { target: repeatSaved.slider; property: "objectName"; value: repeatRow.modelData.key }
+        title: "Key repeat"
+        GroupList {
+            boxed: true
+            padsRows: true
+            Repeater {
+                model: [{ key: "repeatRate", label: "Repeat rate", maximum: 200, unit: "/s" }, { key: "repeatDelay", label: "Repeat delay", maximum: 2000, unit: "ms" }]
+                KeyboardRow {
+                    id: repeatRow
+                    required property var modelData
+                    width: parent.width
+                    label: modelData.label
+                    setting: modelData.key
+                    formatValue: value => value + " " + modelData.unit
+                    SavedSlider {
+                        id: repeatSaved
+                        from: 0
+                        to: repeatRow.modelData.maximum
+                        stepSize: 1
+                        shown: root.shell === null ? 0 : repeatRow.shownValue
+                        formatValue: value => Math.round(value) + " " + repeatRow.modelData.unit
+                        readingWidth: repeatColumn.implicitWidth
+                        onSaved: value => { if (root.shell !== null) root.setValue(repeatRow.modelData.key, Math.round(value)); }
+                        // The smoke reads the slider by its setting's key.
+                        Binding { target: repeatSaved.slider; property: "objectName"; value: repeatRow.modelData.key }
+                    }
                 }
             }
-        }
-        FormRow {
-            width: parent.width
-            label: "Try repeat"
-            TextField { objectName: "repeatTest"; placeholderText: "Hold a key here to try repeat"; Accessible.name: "Test key repeat" }
+            FormRow {
+                width: parent.width
+                label: "Try repeat"
+                TextField { objectName: "repeatTest"; placeholderText: "Hold a key here to try repeat"; Accessible.name: "Test key repeat" }
+            }
         }
     }
 
     Section {
         width: parent.width
-        title: "Modifier Options"
-        KeyboardRow {
-            id: optionsSource
-            setting: "options"
-            label: "Modifier keys"
-            labelColumn: false
-            SettingField {
-                id: modifierEditor
-                width: parent.width
-                key: "options"
-                spec: root.shell === null ? ({}) : Object.assign({}, root.shell.manifest.schema.options, { label: "Modifier keys", description: "Separate XKB option names with commas." })
-                value: optionsSource.shownValue
-                onApply: value => root.setValue("options", value)
-            }
-        }
-        KeyboardRow {
-            id: numlockSource
-            setting: "numlockByDefault"
-            label: "Startup Num Lock"
-            formatValue: value => value ? "On" : "Off"
-            Switch {
-                checked: root.shell !== null && numlockSource.shownValue === true
-                onToggled: {
-                    const wanted = checked;
-                    checked = Qt.binding(() => root.shell !== null && numlockSource.shownValue === true);
-                    root.setValue("numlockByDefault", wanted);
+        title: "Modifier options"
+        GroupList {
+            boxed: true
+            padsRows: true
+            KeyboardRow {
+                id: optionsSource
+                setting: "options"
+                label: "Modifier keys"
+                labelColumn: false
+                SettingField {
+                    id: modifierEditor
+                    // The whole row, so its control ends on the box's edge.
+                    width: optionsSource.valueRoom
+                    key: "options"
+                    spec: root.shell === null ? ({}) : Object.assign({}, root.shell.manifest.schema.options, { label: "Modifier keys", description: "Separate XKB option names with commas." })
+                    value: optionsSource.shownValue
+                    onApply: value => root.setValue("options", value)
                 }
             }
-        }
-        FormRow {
-            width: parent.width
-            label: "Shortcuts"
-            RowAction {
-                text: "Keyboard Shortcuts…"
-                onClicked: {
-                    const reply = root.shell.run.detached(["vgshell", "ipc", "call", "shell", "summon", "window", "vgs.keyhints", "{}"]);
-                    if (reply !== "ok") root.problem = "VGS could not open Keyboard Shortcuts.";
+            KeyboardRow {
+                id: numlockSource
+                setting: "numlockByDefault"
+                label: "Startup Num Lock"
+                formatValue: value => value ? "On" : "Off"
+                Switch {
+                    checked: root.shell !== null && numlockSource.shownValue === true
+                    onToggled: {
+                        const wanted = checked;
+                        checked = Qt.binding(() => root.shell !== null && numlockSource.shownValue === true);
+                        root.setValue("numlockByDefault", wanted);
+                    }
+                }
+            }
+            FormRow {
+                width: parent.width
+                label: "Shortcuts"
+                RowAction {
+                    text: "Keyboard Shortcuts…"
+                    onClicked: {
+                        const reply = root.shell.run.detached(["vgshell", "ipc", "call", "shell", "summon", "window", "vgs.keyhints", "{}"]);
+                        if (reply !== "ok") root.problem = "VGS could not open Keyboard Shortcuts.";
+                    }
                 }
             }
         }

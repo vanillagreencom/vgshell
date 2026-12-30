@@ -656,7 +656,7 @@ Item {
                 + "    actions: [{ label: \"Cancel\", role: \"cancel\" }, { label: \"Hide\", role: \"accept\" }]\n"
                 + "    Label { id: note; text: \"Its shortcuts still work.\" }\n"
                 + "}", root);
-            const linked = make("Launcher leaves the bar. Turn it on again on its [page in Plugins](page:acme.launcher/Setup).");
+            const linked = make("Launcher leaves the bar. Turn it on again on its [page in Plugins](page:acme.launcher/Details).");
             const plain = make("Launcher leaves the bar. Turn it on again on its page in Plugins.");
             const asked = [];
             linked.messagePageActivated.connect((page, tab) => asked.push(page + "/" + tab));
@@ -668,7 +668,7 @@ Item {
             compare(gap(linked), gap(plain), "the content keeps a plain message's gap");
             compare(linked.height, plain.height);
             messageLabel(linked).clicked();
-            compare(asked, ["acme.launcher/Setup"]);
+            compare(asked, ["acme.launcher/Details"]);
             linked.destroy();
             plain.destroy();
         }

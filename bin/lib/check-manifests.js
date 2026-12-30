@@ -21,7 +21,7 @@
 // execute bit required by the plugin, reached through no symbolic link, since
 // bin/vgshell-scan follows links and would publish whatever one points at.
 // A `setupGuide` names the anchor of a heading of a plugin README.md,
-// which its Setup tab opens on GitHub; a heading renamed under it would
+// which its Settings tab opens on GitHub; a heading renamed under it would
 // open the top of README.md.
 // A bar widget that offers `layout` keeps the settings order bar widgets
 // share: every field grouped, `layout` first in group "Readings", and the
@@ -32,7 +32,7 @@
 // whose every word, bar the small words of a sentence, stands in its label
 // is refused.
 // No status entry the plugin page draws on Details offers an action
-// (PluginLogic.detailSteps): a step stands on Setup
+// (PluginLogic.detailSteps): a step stands on Settings
 // (docs/architecture/design-system.md § Settings pages).
 // Prints one line per plugin. Exit 0 when every manifest is
 // valid, 1 when any is refused, 2 when a directory or file cannot be read or
@@ -296,7 +296,7 @@ for (const { dir, text } of manifests()) {
     }
     const detailSteps = ctx.detailSteps(r.manifest);
     if (detailSteps.length > 0) {
-        console.log("refused  " + dir + ": status." + detailSteps[0] + " offers an action on Details; a step stands on Setup (setup true or \"optional\")");
+        console.log("refused  " + dir + ": status." + detailSteps[0] + " offers an action on Details; setup, true or \"optional\", places a step on Settings");
         refused += 1;
         missing = true;
     }

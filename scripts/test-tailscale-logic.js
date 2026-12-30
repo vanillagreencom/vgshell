@@ -320,13 +320,14 @@ function suite(logic, service = serviceSource) {
         assert.equal(shown.hint === "", tone === "ok", "a hint on every line but Ready: " + JSON.stringify(context));
         const written = logic.statusWrites({ tone: "ok", text: "" }, shown, logic.unread(), logic.devices([], []), logic.emptySnapshot("checking").exitNodes, logic.inboundIdle())[1][1];
         assert.equal(written.hint, shown.hint === "" ? undefined : shown.hint, "the published setup value keeps the hint");
-        // A line that is not Ready and offers no step reads Not available on Setup.
+        // A line that is not Ready and offers no step reads as unavailable.
         assert.equal(written.available, action === "" && tone !== "ok" ? false : undefined, "an unoffered line is Not available: " + JSON.stringify(context));
         assert.equal(core.statusWrite(judged, {}, "setup", written).ok, true, "the status judge admits the setup value: " + JSON.stringify(context));
     }
-    // The line draws in the Tailscale service step on Setup, beside the
-    // Optional tools step's Review action, so it links no page.
-    assert.equal(PageReference.parse(logic.setup({ missing: true }).hint).page, "", "the Setup line links no page");
+    // The line draws in Needs attention, apart from the tool's own row
+    // under Extras, which installs it, so it links that row.
+    const install = PageReference.parse(logic.setup({ missing: true }).hint);
+    assert.deepEqual([install.page, install.tab], ["vgs.tailscale", "Settings/tool:tailscale"], "a missing Tailscale links the row that installs it");
     // Before the core's first probe a step has no reading (""): the setup
     // line is null, so its entry is unreported, never Ready or Not checked.
     // A missing command needs no step reading and still reads Not installed.
@@ -358,7 +359,7 @@ function suite(logic, service = serviceSource) {
     assert.equal(logic.published(false, running, null, live).checkingSetup, true);
     assert.equal(logic.published(true, running, ready, live).writable, false,
         "a missing command takes no change, though it offers no step");
-    // Locked values name the offered step and retain its Setup link.
+    // Locked values name the offered step and keep a link to its row.
     const steps = manifest.status.setup.actions;
     const locked = [
         [plain(logic.published(true, running, logic.setup({ missing: true, state: "running", service: "ready", operator: "ready" }), live)), ""],
@@ -371,12 +372,12 @@ function suite(logic, service = serviceSource) {
         assert.ok(step === "" || reason.includes(step), "names the step: " + JSON.stringify(reason));
         for (const offered of [step, ""]) {
             const link = PageReference.parse(logic.lockReason(tailscale, offered));
-            assert.deepEqual([link.page, link.tab], [manifest.id, "Setup"], "offered and unoffered reasons open the Tailscale service step on Setup");
+            assert.deepEqual([link.page, link.tab], [manifest.id, tailscale.state === "missing" ? "Settings/tool:tailscale" : "Settings/setup"], "offered and unoffered reasons open the row that fixes them");
         }
     }
     // An outdated command keeps the connection line, its tone and every
     // connection control; only the account controls wait, each saying
-    // why and opening Setup, where Optional tools offers the update.
+    // why and opening the row of the tool that offers the update.
     const current = plain(logic.published(false, running, ready, live));
     const old = plain(logic.published(false, running, ready, Object.assign({}, live, { outdated: true })));
     assert.deepEqual([old.state, old.tone, old.writable, old.outdated], [current.state, current.tone, true, true]);
@@ -386,7 +387,7 @@ function suite(logic, service = serviceSource) {
     const deniedValue = plain(logic.published(false, running, denied, live));
     const oldDenied = plain(logic.published(false, running, denied, Object.assign({}, live, { outdated: true })));
     const updateReason = logic.accountReason(old, "", "add-account");
-    assert.deepEqual([PageReference.parse(updateReason).page, PageReference.parse(updateReason).tab], [manifest.id, "Setup"]);
+    assert.deepEqual([PageReference.parse(updateReason).page, PageReference.parse(updateReason).tab], [manifest.id, "Settings/tool:tailscale"]);
     // Each row: the value, then the reason Add account and Sign in give.
     // Add runs while operator access is unset, since it sets that access.
     for (const [tag, value, add, signIn] of [
@@ -719,7 +720,7 @@ try {
         ["a service that is off is told apart", 'tailscale.state === "service-off" ? "The', 'false ? "The'],
         ["the reason names the step", 'return step === "" ? cause +', 'return true ? cause +'],
         ["an unoffered setup line waits on the user", '        else if (setupLine.tone !== "ok") setupValue.available = false;\n', ''],
-        ["a blocked service opens its Setup step", 'cause + "; review [Tailscale service in Tailscale Setup](page:vgs.tailscale/Setup)."', 'cause + "; review [Tailscale in Details](page:vgs.tailscale/Details)."'],
+        ["a blocked service opens its step", 'cause + "; review [Tailscale service](page:vgs.tailscale/Settings/setup)."', 'cause + "; review [Tailscale in Details](page:vgs.tailscale/Details)."'],
         ["a target equal to the peer id", "targets[peer.ID] = { target: target,", "targets[peer.ID] = { target: peer.ID,"],
         ["a Mullvad node goes by its IPv4", "if (isMullvad(peer)) return address;", ""],
         ["the DNS name comes before the host name", 'if (dns !== "") return dns;', ""],

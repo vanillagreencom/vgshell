@@ -94,7 +94,11 @@ for row in rows:
     if not close(x,row["start"]) or not close(w,row["allocation"]) or w <= 0 or h <= 0:
         print("box-misaligned")
         break
-    if any((tx < x-0.5 or ty < y+h-0.5) if row["toolsBelow"] else tx < x+w-0.5 for tx,ty,tw,th in row["tools"]):
+    # A shortcut keeps its tools at the end of its box, clear of its keys,
+    # or on a line under a box too narrow for both.
+    keys_end=max([cx+cw for cx,cy,cw,ch in row["caps"]], default=x)
+    if any((tx < x-0.5 or ty < y+h-0.5) if row["toolsBelow"]
+           else tx < max(keys_end, x+w/2)-0.5 or tx+tw > x+w+0.5 or ty < y-0.5 or ty+th > y+h+0.5 for tx,ty,tw,th in row["tools"]):
         print("tool-overlap")
         break
     if any(cx < x-0.5 or cy < y-0.5 or cx+cw > x+w+0.5 or cy+ch > y+h+0.5 for cx,cy,cw,ch in row["caps"]):
@@ -696,7 +700,7 @@ for fit_id in $fit_ids; do
   esac
 done
 expect "control: a caller width leaves the shared box allocation" box-misaligned settings_inputs_judge 1 box <"$smoke_log_dir/settings-inputs-control-acme.probe.json"
-expect "control: shortcut tools inside the box are refused" tool-overlap settings_inputs_judge 1 tool <"$smoke_log_dir/settings-inputs-control-vgs.settings.json"
+expect "control: a shortcut tool over a key is refused" tool-overlap settings_inputs_judge 1 tool <"$smoke_log_dir/settings-inputs-control-vgs.settings.json"
 expect "control: a shortcut cap outside the box is refused" cap-overflow settings_inputs_judge 1 cap <"$smoke_log_dir/settings-inputs-control-vgs.settings.json"
 expect "the deliberate scroll fixture's Details exceed the window and show the bottom cue" cued fit_judge "$overflow_details"
 # overflow_height READING: the client's height in READING against the cap

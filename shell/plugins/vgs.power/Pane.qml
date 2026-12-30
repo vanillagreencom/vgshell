@@ -206,23 +206,27 @@ FocusScope {
             width: content.width
             title: "Idle prevention"
 
-            StayAwake {
-                id: stayAwake
-                width: stayAwakeSection.width
-                shell: root.shell
-            }
+            GroupList {
+                boxed: true
+                padsRows: true
+                StayAwake {
+                    id: stayAwake
+                    width: parent.width
+                    shell: root.shell
+                }
 
-            Repeater {
-                model: root.stayAwakeFields
+                Repeater {
+                    model: root.stayAwakeFields
 
-                SettingField {
-                    required property string modelData
-                    width: stayAwakeSection.width
-                    pluginId: root.shell === null ? "" : root.shell.manifest.id
-                    key: modelData
-                    spec: root.schema[key]
-                    value: root.shell === null ? undefined : root.shell.settings[key]
-                    onApply: value => root.configure(key, value)
+                    SettingField {
+                        required property string modelData
+                        width: parent === null ? 0 : parent.width
+                        pluginId: root.shell === null ? "" : root.shell.manifest.id
+                        key: modelData
+                        spec: root.schema[key]
+                        value: root.shell === null ? undefined : root.shell.settings[key]
+                        onApply: value => root.configure(key, value)
+                    }
                 }
             }
         }
@@ -233,58 +237,58 @@ FocusScope {
             title: "Idle timeline"
             description: stayAwake.active ? "Displays and locking follow your Stay awake settings." : "Each time counts from your last input."
 
-            // Rows keyed by stage name (a ScriptModel) keep each row while the record
-            // and the editors are replaced whole on every change.
-            FirstView.Rows {
-                values: root.timelineStages
+            GroupList {
+                boxed: true
+                padsRows: true
+                // Rows keyed by stage name (a ScriptModel) keep each row while the record
+                // and the editors are replaced whole on every change.
+                FirstView.Rows {
+                    values: root.timelineStages
 
-                Loader {
-                    id: stageRow
-                    required property string modelData
-                    readonly property var row: root.stageRowOf(modelData)
-                    readonly property var field: root.editorOf(modelData)
-                    // The row stands by ink as the row it holds does: a
-                    // key/value row under another one reads this Loader as
-                    // its row above (FormRow `rowAbove`).
-                    readonly property bool keyValueRow: item !== null && item.keyValueRow === true
-                    width: timeline.width
-                    sourceComponent: field === null ? timeRow : editorRow
+                    Loader {
+                        id: stageRow
+                        required property string modelData
+                        readonly property var row: root.stageRowOf(modelData)
+                        readonly property var field: root.editorOf(modelData)
+                        width: parent === null ? 0 : parent.width
+                        sourceComponent: field === null ? timeRow : editorRow
 
-                    Component {
-                        id: timeRow
-                        FormRow {
-                            width: stageRow.width
-                            label: root.stageText[stageRow.modelData].label
-                            warning: stageRow.row === null ? "" : root.beforeText(stageRow.row)
+                        Component {
+                            id: timeRow
+                            FormRow {
+                                width: stageRow.width
+                                label: root.stageText[stageRow.modelData].label
+                                warning: stageRow.row === null ? "" : root.beforeText(stageRow.row)
 
-                            LinkText {
-                                role: "value"
-                                text: stageRow.row === null ? "" : root.timeReference(stageRow.row)
+                                LinkText {
+                                    role: "value"
+                                    text: stageRow.row === null ? "" : root.timeReference(stageRow.row)
+                                    onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
+                                }
+                            }
+                        }
+
+                        Component {
+                            id: editorRow
+                            IdleTimeField {
+                                width: stageRow.width
+                                field: stageRow.field
+                                warning: stageRow.row === null ? "" : root.beforeText(stageRow.row)
+                                problem: root.editorProblems[stageRow.modelData] ?? ""
+                                onApply: value => root.writeStage(field, value)
                                 onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
                             }
                         }
                     }
-
-                    Component {
-                        id: editorRow
-                        IdleTimeField {
-                            width: stageRow.width
-                            field: stageRow.field
-                            warning: stageRow.row === null ? "" : root.beforeText(stageRow.row)
-                            problem: root.editorProblems[stageRow.modelData] ?? ""
-                            onApply: value => root.writeStage(field, value)
-                            onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
-                        }
-                    }
                 }
-            }
 
-            Label {
-                visible: root.timelineStages.length === 0
-                width: timeline.width
-                role: "hint"
-                text: "Nothing happens when you stop using the computer."
-                wrapMode: Text.Wrap
+                Label {
+                    visible: root.timelineStages.length === 0
+                    width: parent.width
+                    role: "hint"
+                    text: "Nothing happens when you stop using the computer."
+                    wrapMode: Text.Wrap
+                }
             }
         }
 
@@ -300,79 +304,83 @@ FocusScope {
                 width: content.width
                 title: modelData.name
 
-                FirstView.Rows {
-                    values: group.keys
+                GroupList {
+                    boxed: true
+                    padsRows: true
+                    FirstView.Rows {
+                        values: group.keys
 
-                    Field {
-                        id: field
-                        required property string modelData
-                        readonly property var entry: root.schema[modelData]
-                        readonly property var choices: root.shell === null ? [] : root.choicesOf(modelData)
-                        readonly property int current: root.shell === null ? -1 : choices.findIndex(choice => choice.value === root.shell.settings[modelData])
-                        width: content.width
-                        inline: true
-                        label: entry.label
-                        hint: entry.description ?? ""
-                        info: root.shell === null ? "" : root.infoHere(entry.info ?? "")
-                        error: entry.problem === undefined ? "" : root.presence[entry.problem] ?? ""
-                        onHintPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
-                        onInfoPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
+                        Field {
+                            id: field
+                            required property string modelData
+                            readonly property var entry: root.schema[modelData]
+                            readonly property var choices: root.shell === null ? [] : root.choicesOf(modelData)
+                            readonly property int current: root.shell === null ? -1 : choices.findIndex(choice => choice.value === root.shell.settings[modelData])
+                            width: parent === null ? 0 : parent.width
+                            inline: true
+                            label: entry.label
+                            hint: entry.description ?? ""
+                            info: root.shell === null ? "" : root.infoHere(entry.info ?? "")
+                            error: entry.problem === undefined ? "" : root.presence[entry.problem] ?? ""
+                            onHintPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
+                            onInfoPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
 
-                        // The binding comes back after a choice, so the
-                        // control shows the value the configuration holds.
-                        // The row's slot is as tall as all its children,
-                        // shown or not (FormRow `slot`), so a hidden
-                        // control takes no height.
-                        Switch {
-                            visible: field.entry.type === "boolean"
-                            height: visible ? implicitHeight : 0
-                            size: "sm"
-                            checked: root.shell !== null && root.shell.settings[field.modelData] === true
-                            Accessible.name: field.entry.label
-                            onToggled: {
-                                root.configure(field.modelData, checked);
-                                checked = Qt.binding(() => root.shell !== null && root.shell.settings[field.modelData] === true);
+                            // The binding comes back after a choice, so the
+                            // control shows the value the configuration holds.
+                            // The row's slot is as tall as all its children,
+                            // shown or not (FormRow `slot`), so a hidden
+                            // control takes no height.
+                            Switch {
+                                visible: field.entry.type === "boolean"
+                                height: visible ? implicitHeight : 0
+                                size: "sm"
+                                checked: root.shell !== null && root.shell.settings[field.modelData] === true
+                                Accessible.name: field.entry.label
+                                onToggled: {
+                                    root.configure(field.modelData, checked);
+                                    checked = Qt.binding(() => root.shell !== null && root.shell.settings[field.modelData] === true);
+                                }
                             }
-                        }
 
-                        Select {
-                            visible: field.entry.type === "enum" || field.entry.type === "number" || field.entry.type === "string"
-                            height: visible ? implicitHeight : 0
-                            model: field.choices
-                            textRole: "label"
-                            currentIndex: field.current
-                            Accessible.name: field.entry.label
-                            onOpened: {
-                                if (field.entry.optionsFrom !== undefined)
-                                    root.shell.manager.refreshChoices(root.shell.manifest.id, field.entry.optionsFrom);
+                            Select {
+                                visible: field.entry.type === "enum" || field.entry.type === "number" || field.entry.type === "string"
+                                height: visible ? implicitHeight : 0
+                                model: field.choices
+                                textRole: "label"
+                                currentIndex: field.current
+                                Accessible.name: field.entry.label
+                                onOpened: {
+                                    if (field.entry.optionsFrom !== undefined)
+                                        root.shell.manager.refreshChoices(root.shell.manifest.id, field.entry.optionsFrom);
+                                }
+                                onActivated: index => root.configure(field.modelData, field.choices[index].value)
                             }
-                            onActivated: index => root.configure(field.modelData, field.choices[index].value)
                         }
                     }
-                }
 
-                Repeater {
-                    model: group.keys.includes("displayOffSeconds") ? root.displayWakeRows : []
+                    Repeater {
+                        model: group.keys.includes("displayOffSeconds") ? root.displayWakeRows : []
 
-                    // The core layer writes both options true
-                    // (HyprlandLayer.js sessionLockLines), so a disabled
-                    // reading is a later line of the user's own Hyprland
-                    // config: the row's override message and its link to
-                    // that file, as Hyprland reading back another value
-                    // than VGS wrote reads in every ValueSourceRow.
-                    ValueSourceRow {
-                        id: wakeInput
-                        required property var modelData
-                        width: content.width
-                        label: modelData.label
-                        path: modelData.path
-                        hyprland: ({ values: {}, userValues: [], overridden: modelData.state === "disabled" ? [modelData.path] : [] })
-                        warning: modelData.state === "unreadable" ? "Could not check if this turns displays on" : wakeInput.messageText(wakeInput.messageKind)
-                        onOpenHyprlandConfig: root.openHyprlandConfig()
+                        // The core layer writes both options true
+                        // (HyprlandLayer.js sessionLockLines), so a disabled
+                        // reading is a later line of the user's own Hyprland
+                        // config: the row's override message and its link to
+                        // that file, as Hyprland reading back another value
+                        // than VGS wrote reads in every ValueSourceRow.
+                        ValueSourceRow {
+                            id: wakeInput
+                            required property var modelData
+                            width: parent === null ? 0 : parent.width
+                            label: modelData.label
+                            path: modelData.path
+                            hyprland: ({ values: {}, userValues: [], overridden: modelData.state === "disabled" ? [modelData.path] : [] })
+                            warning: modelData.state === "unreadable" ? "Could not check if this turns displays on" : wakeInput.messageText(wakeInput.messageKind)
+                            onOpenHyprlandConfig: root.openHyprlandConfig()
 
-                        Badge {
-                            text: root.wakeStates[modelData.state].label
-                            tone: root.wakeStates[modelData.state].tone
+                            Badge {
+                                text: root.wakeStates[modelData.state].label
+                                tone: root.wakeStates[modelData.state].tone
+                            }
                         }
                     }
                 }
@@ -384,27 +392,31 @@ FocusScope {
             width: content.width
             title: "Hard disks"
 
-            Field {
-                width: content.width
-                inline: true
-                label: root.diskSleep === null ? "" : root.diskSleep.label
-                hint: root.diskSleep === null ? "" : root.diskSleep.hint
-                info: root.diskSleep === null ? "" : root.diskSleep.info
+            GroupList {
+                boxed: true
+                padsRows: true
+                Field {
+                    width: parent.width
+                    inline: true
+                    label: root.diskSleep === null ? "" : root.diskSleep.label
+                    hint: root.diskSleep === null ? "" : root.diskSleep.hint
+                    info: root.diskSleep === null ? "" : root.diskSleep.info
 
-                Row {
-                    spacing: Theme.stack.inline
+                    Row {
+                        spacing: Theme.stack.inline
 
-                    Badge {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: root.diskSleep === null ? "" : root.diskSleep.value.text
-                        tone: root.diskSleep === null ? "info" : root.diskSleep.tone
-                    }
+                        Badge {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: root.diskSleep === null ? "" : root.diskSleep.value.text
+                            tone: root.diskSleep === null ? "info" : root.diskSleep.tone
+                        }
 
-                    RowAction {
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: root.diskSleep !== null && (root.presence.diskSleepInstall === "present" || (root.diskSleep.action !== null && root.diskSleep.action.offered))
-                        text: root.diskSleep === null || root.diskSleep.action === null ? "" : root.diskSleep.action.label
-                        onClicked: root.allowDiskSleep()
+                        RowAction {
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: root.diskSleep !== null && (root.presence.diskSleepInstall === "present" || (root.diskSleep.action !== null && root.diskSleep.action.offered))
+                            text: root.diskSleep === null || root.diskSleep.action === null ? "" : root.diskSleep.action.label
+                            onClicked: root.allowDiskSleep()
+                        }
                     }
                 }
             }
@@ -426,30 +438,34 @@ FocusScope {
             width: content.width
             title: "Wake"
 
-            Field {
-                width: content.width
-                inline: true
-                label: "Wake sources"
-                setupBlock: root.wakeBlock
-                setupEditor: wakeReading
-                info: root.wakeRow === null ? "" : root.wakeRow.info
-                hint: root.wakeBlocker !== null && root.wakeBlocker.state === "unavailable" ? root.wakeBlocker.explanation
-                    : root.wakeBlocker === null && root.wakeRow !== null ? root.wakeRow.hint : ""
-                onSetupActivated: (page, tab) => root.openWakeSetup(page, tab)
+            GroupList {
+                boxed: true
+                padsRows: true
+                Field {
+                    width: parent.width
+                    inline: true
+                    label: "Wake sources"
+                    setupBlock: root.wakeBlock
+                    setupEditor: wakeReading
+                    info: root.wakeRow === null ? "" : root.wakeRow.info
+                    hint: root.wakeBlocker !== null && root.wakeBlocker.state === "unavailable" ? root.wakeBlocker.explanation
+                        : root.wakeBlocker === null && root.wakeRow !== null ? root.wakeRow.hint : ""
+                    onSetupActivated: (page, tab) => root.openWakeSetup(page, tab)
 
-                // This reading has no editor. It can receive returned focus
-                // without becoming a tab stop of its own.
-                T.Control {
-                    id: wakeReading
-                    focusPolicy: Qt.NoFocus
-                    implicitWidth: implicitContentWidth
-                    implicitHeight: implicitContentHeight
-                    contentItem: Label {
-                        role: "value"
-                        text: root.wakeBlocker === null ? root.wakeRow === null ? SetupState.CHECKING_LINE : "Ready"
-                            : ({ checking: SetupState.CHECKING_LINE, todo: "Setup needed", unavailable: "Not available" })[root.wakeBlocker.state]
+                    // This reading has no editor. It can receive returned focus
+                    // without becoming a tab stop of its own.
+                    T.Control {
+                        id: wakeReading
+                        focusPolicy: Qt.NoFocus
+                        implicitWidth: implicitContentWidth
+                        implicitHeight: implicitContentHeight
+                        contentItem: Label {
+                            role: "value"
+                            text: root.wakeBlocker === null ? root.wakeRow === null ? SetupState.CHECKING_LINE : "Ready"
+                                : ({ checking: SetupState.CHECKING_LINE, todo: "Not allowed yet", unavailable: "Not available" })[root.wakeBlocker.state]
+                        }
+                        FocusRing { target: wakeReading; outside: true }
                     }
-                    FocusRing { target: wakeReading; outside: true }
                 }
             }
         }

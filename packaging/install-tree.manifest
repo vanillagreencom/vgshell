@@ -284,6 +284,7 @@ f share/vgshell/shell/Ui/layout/ListEntrance.qml
 f share/vgshell/shell/Ui/layout/ListItem.qml
 f share/vgshell/shell/Ui/layout/MessageRow.qml
 f share/vgshell/shell/Ui/layout/NavigationRow.qml
+f share/vgshell/shell/Ui/layout/NeedsAttention.qml
 f share/vgshell/shell/Ui/layout/Pane.qml
 f share/vgshell/shell/Ui/layout/ScrollArea.qml
 f share/vgshell/shell/Ui/layout/ScrollBar.qml

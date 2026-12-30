@@ -15,14 +15,14 @@
   "defaultSection": "right",
   "requirements": [
     {"command": "busctl", "packages": {"pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd"}, "optional": false, "purpose": "Reads internet connectivity before checking for updates"},
-    {"command": "systemd-inhibit", "packages": {"pacman": "systemd"}, "optional": true, "purpose": "Keeps the computer awake during Auto update"},
-    {"dbus": {"bus": "system", "name": "org.freedesktop.UPower", "label": "UPower"}, "packages": {"pacman": "upower"}, "optional": true, "purpose": "Checks for battery power before Auto update"},
+    {"command": "systemd-inhibit", "packages": {"pacman": "systemd"}, "optional": true, "setting": "autoUpdate", "purpose": "Keeps the computer awake during Auto update"},
+    {"dbus": {"bus": "system", "name": "org.freedesktop.UPower", "label": "UPower"}, "packages": {"pacman": "upower"}, "optional": true, "setting": "autoUpdate", "purpose": "Checks for battery power before Auto update"},
     {"dbus": {"bus": "system", "name": "org.freedesktop.NetworkManager", "label": "NetworkManager"}, "packages": {"pacman": "networkmanager", "apt": "network-manager", "dnf": "NetworkManager", "nix": "networkmanager"}, "optional": false, "purpose": "Reports internet connectivity before checking for updates"},
     {"command": "checkupdates", "packages": {"pacman": "pacman-contrib"}, "optional": false, "purpose": "Checks Arch system updates"},
-    {"command": "pacman-conf", "packages": {"pacman": "pacman"}, "optional": true, "purpose": "Finds Arch's restart rules"},
-    {"command": "findmnt", "packages": {"pacman": "util-linux"}, "optional": true, "purpose": "Checks which file systems are in use for restart notices"},
-    {"command": "snapper", "packages": {"pacman": "snapper", "apt": "snapper"}, "optional": true, "purpose": "Saves a system snapshot before updates"},
-    {"command": "timeshift", "packages": {"pacman": "timeshift", "apt": "timeshift"}, "optional": true, "purpose": "Saves a system snapshot when Snapper is unavailable"},
+    {"command": "pacman-conf", "packages": {"pacman": "pacman"}, "optional": true, "setting": "rebootNotice", "purpose": "Finds Arch's restart rules"},
+    {"command": "findmnt", "packages": {"pacman": "util-linux"}, "optional": true, "setting": "rebootNotice", "purpose": "Checks which file systems are in use for restart notices"},
+    {"command": "snapper", "packages": {"pacman": "snapper", "apt": "snapper"}, "optional": true, "setting": "snapshot", "purpose": "Saves a system snapshot before updates"},
+    {"command": "timeshift", "packages": {"pacman": "timeshift", "apt": "timeshift"}, "optional": true, "setting": "snapshot", "purpose": "Saves a system snapshot when Snapper is unavailable"},
     {"command": "less", "packages": {"pacman": "less", "apt": "less", "dnf": "less", "nix": "less"}, "optional": false, "purpose": "Shows the last update log"}
   ],
   "tui": {
@@ -51,7 +51,7 @@
     "autoUpdate": {
       "type": "boolean", "label": "Auto update", "group": "Schedule",
       "description": "AUR recipes get an AI review before installation",
-      "info": "VGS updates system packages. It installs only AUR packages whose recipes pass review.\nSystem updates need passwordless sudo. Use [Set up access](page:vgs.updates/Setup/autoAccess) to choose how long your account has it.\nAuto update never restarts the computer or VGS."
+      "info": "VGS updates system packages. It installs only AUR packages whose recipes pass review.\nSystem updates need passwordless sudo. Use [Set up access](page:vgs.updates/Settings/autoAccess) to choose how long your account has it.\nAuto update never restarts the computer or VGS."
     },
     "autoTime": {
       "type": "enum", "label": "Daily time", "group": "Schedule",
@@ -97,7 +97,7 @@
     ]
   },
   "status": {
-    "autoAccess": {"type": "state", "label": "Auto update", "setup": "optional", "action": {"label": "Set up access", "handler": true}, "info": "Passwordless sudo lets every program in your account use sudo without your password. You choose how long it lasts."},
+    "autoAccess": {"type": "state", "label": "Auto update", "setup": "optional", "setting": "autoUpdate", "action": {"label": "Set up access", "handler": true}, "info": "Passwordless sudo lets every program in your account use sudo without your password. You choose how long it lasts."},
     "pending": {"type": "count", "label": "Updates available"},
     "lastCheck": {"type": "time", "label": "Last checked"},
     "checkState": {"type": "state", "label": "Check"},

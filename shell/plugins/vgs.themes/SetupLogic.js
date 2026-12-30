@@ -13,8 +13,8 @@ var HINT_MAX = 200;
 // The text of the `browserTheming` value for a report that failed or does
 // not parse, which the service reads to log the report's stderr.
 var UNKNOWN_TEXT = "Browser theme setup could not be checked. Open Plugins to check Themes.";
-// A browser theming state the user cannot act on reads Not available on
-// Setup, its hint saying why and what changes that
+// A browser theming state the user cannot act on offers no action, its
+// hint saying why and what changes that
 // (PluginLogic.statusDeclarationFits). Each Settings open asks for a scan,
 // which checks the setup again.
 var RECHECK_HINT = "VGS checks again each time you open Settings";

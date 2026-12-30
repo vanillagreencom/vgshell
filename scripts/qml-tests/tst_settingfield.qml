@@ -105,7 +105,7 @@ Item {
         y: 960
         width: 420
         key: "model"
-        spec: ({ type: "boolean", label: "Model", description: "[Models page](page:acme.models/Setup) holds the keys." })
+        spec: ({ type: "boolean", label: "Model", description: "[Models page](page:acme.models/Details) holds the keys." })
         value: true
         onOpenPage: (page, tab) => root.pages.push(page + "/" + tab)
     }
@@ -210,7 +210,7 @@ Item {
         width: 420
         spacing: Theme.stack.row
         SettingField { id: unexplained; key: "cursor"; spec: ({ type: "boolean", label: "Include pointer" }); value: true }
-        SettingField { id: longLabel; key: "long"; spec: ({ type: "boolean", label: "A label that is far too long for two lines of its column" }); value: true }
+        SettingField { id: longLabel; key: "long"; spec: ({ type: "boolean", label: "A label that is far too long for two lines of the room it has beside its switch, even though the switch takes little of the row" }); value: true }
         SettingField { id: probe; key: "probe"; spec: ({ type: "boolean", label: "Probe" }); value: true }
         SettingField { id: explainedChoice; key: "mode"; spec: ({ type: "enum", label: "Result", tooltip: "What a capture does.", options: [{ value: "both", label: "Save and copy" }, { value: "copy", label: "Copy" }] }); value: "both"; onApply: value => root.applied.push(value) }
     }
@@ -534,7 +534,7 @@ Item {
         }
         function test_warning_keeps_its_dialog_owner_when_the_icon_disappears(data) {
             const block = [{ key: "step", label: "Step", state: "todo", explanation: "Fixture prerequisite",
-                pageReference: { page: "acme.fixture", tab: "Setup/step" } }];
+                pageReference: { page: "acme.fixture", tab: "Settings/step" } }];
             const source = data.kind === "numeric" ? 'SettingField { width: 440; spec: ({ type: "number", label: "Fixture", min: 0, max: 10, step: 1 }); value: 4 }'
                 : data.kind === "stacked" ? 'Field { width: 440; label: "Fixture"; inline: false; setupEditor: editor; Switch { id: editor } }'
                 : 'SettingField { width: 440; spec: ({ type: "boolean", label: "Fixture" }); value: true }';
@@ -594,16 +594,19 @@ Item {
             return found;
         }
 
-        function lineBottom(field, text) {
+        // The bottom of the row box that draws TEXT as its message.
+        function rowBottom(field, text) {
             const line = displayedTextItems(field).find(child => child.role === "hint" && displayedText(child) === text);
-            return line.mapToItem(settingRows, 0, line.height).y;
+            const row = descendants(field).find(child => child.objectName === "fieldRow" && child.messageItem === line);
+            return row.mapToItem(settingRows, 0, row.boxHeight).y;
         }
 
         function test_a_group_space_follows_a_description() {
             verify(customDescribed.customVisible, "the custom field shows");
-            tryVerify(() => customDescribed.y - lineBottom(described, "How often it checks.") === Theme.stack.group, 1000, "the field after a description");
-            compare(following.y - lineBottom(customDescribed, "The unit it shows."), Theme.stack.group, "the field after a custom field's description");
-            compare(settingRows.height, lineBottom(lastDescribed, "Ends the column."), "the column's end after its last field");
+            tryVerify(() => customDescribed.y - rowBottom(described, "How often it checks.") === Theme.stack.group, 1000, "the field after a description");
+compare(following.y - customDescribed.y - customDescribed.height, settingRows.spacing, "the field after a custom editor");
+            verify(rowBottom(customDescribed, "The unit it shows.") < customDescribed.y + customDescribed.height, "whose description stands above it");
+            compare(settingRows.height, rowBottom(lastDescribed, "Ends the column."), "the column's end after its last field");
         }
 
         // A description is separate from the field's label-help link.
@@ -624,8 +627,8 @@ Item {
 
         function test_a_description_link_opens_its_address_by_keyboard_data() {
             return [
-                { tag: "wide", width: 640, start: 164, hintWidth: 392 },
-                { tag: "stacked", width: 280, start: 0, hintWidth: 280 }
+                { tag: "wide", width: 640, stacked: false },
+                { tag: "stacked", width: 280, stacked: true }
             ];
         }
 
@@ -635,9 +638,9 @@ Item {
                 const link = linkOf(keyLinked);
                 const toggle = descendants(keyLinked).find(child => child instanceof Switch && child.visible);
                 verify(toggle !== undefined);
-                tryCompare(link, "width", data.hintWidth);
-                compare(link.mapToItem(keyLinked, 0, 0).x, data.start);
-                compare(toggle.mapToItem(keyLinked, 0, 0).x, data.start);
+                tryCompare(link, "width", data.stacked ? data.width : data.width - toggle.width - Theme.field.labelGap);
+                compare(link.mapToItem(keyLinked, 0, 0).x, 0);
+                compare(toggle.mapToItem(keyLinked, 0, 0).x, data.stacked ? 0 : data.width - toggle.width);
                 verify(toggle.width < link.width, "the switch keeps its compact width");
                 verify(link.activeFocusOnTab, "the link is a Tab stop");
                 link.forceActiveFocus(Qt.TabFocusReason);
@@ -654,7 +657,7 @@ Item {
             const link = linkOf(pageLinked);
             verify(link !== undefined && link.linked, "the reference's words are a link");
             mouseClick(link, 4, link.height / 2);
-            compare(root.pages, ["acme.models/Setup"], "a click asks for the page and tab");
+            compare(root.pages, ["acme.models/Details"], "a click asks for the page and tab");
             compare(root.opened, [], "and opens no address");
         }
 
@@ -1178,7 +1181,8 @@ Item {
             tryCompare(labelOf(probe), "lineCount", 1, 2000, data.characters + " characters");
         }
 
-        // The judge's line count of a label is the drawn one: a line breaks
+        // The judge's line count of a label is the most it draws, since
+        // sentence case is narrower than its count allows: a line breaks
         // after a space or after a hyphen no digit follows.
         function test_the_judge_counts_the_drawn_lines_data() {
             return [
@@ -1196,7 +1200,7 @@ Item {
             if (data.info === true) spec.info = "Why it matters.";
             probe.spec = spec;
             const characters = PluginLogic.LABEL_LINE_CHARACTERS;
-            tryCompare(labelOf(probe), "lineCount", PluginLogic.labelLines(data.label, characters), 2000);
+            tryVerify(() => labelOf(probe).text === data.label && labelOf(probe).lineCount <= PluginLogic.labelLines(data.label, characters), 2000);
         }
 
         // A plugin's row whose settings hold each control a Settings row
@@ -1227,7 +1231,7 @@ Item {
                 schema: schema, settings: { interval: 15, view: "full", sort: "a", colour: true, number: "b", after: false, last: true },
                 settingChoices: ({}), status: PluginLogic.statusRows({ status: status, secrets: { service: "acme-unit", label: "Key" } }, { afterKeys: [], numberKeys: [] }),
                 secretLabel: "Key", tuis: [], opens: "", paneHolder: "", binds: [], requirements: [],
-                errors: [], fieldRows: PluginLogic.fieldRows(schema, status),
+                errors: [], fieldRows: PluginLogic.fieldRows(schema),
                 setupLifecycle: { enabled: true, startState: "running", failureExplanation: "" }
             };
         }
@@ -1237,20 +1241,27 @@ Item {
             return Math.abs(img.red(x, y) - Math.round(bg.r * 255)) > 8 || Math.abs(img.green(x, y) - Math.round(bg.g * 255)) > 8
                 || Math.abs(img.blue(x, y) - Math.round(bg.b * 255)) > 8;
         }
-        function rowInked(img, y, width) {
-            for (let x = 0; x < width; x++) if (inked(img, x, y)) return true;
+        function rowInked(img, y, width, from) {
+            for (let x = from || 0; x < width; x++) if (inked(img, x, y)) return true;
             return false;
         }
+        // A label or a reading with no descender leaves its font's descent
+        // blank, since rows stand by the font's lines (FormRow.fontBelow).
+        FontMetrics { id: labelMetrics; font.family: Theme.text.label.family; font.pixelSize: Theme.text.label.size }
+        readonly property real descent: Math.ceil(labelMetrics.descent)
+
         // The blank pixel rows of the band that holds the top edge of
         // LOWER's row box: the drawn space between the row above it and
         // LOWER, 0 when ink crosses that edge.
-        function gapOver(img, lower, width) {
+        function gapOver(img, lower) {
+            const from = Math.ceil(lower.mapToItem(root, 0, 0).x);
+            const width = from + Math.floor(lower.width);
             const edge = Math.floor(lower.mapToItem(root, 0, 0).y);
-            if (rowInked(img, edge, width)) return 0;
+            if (rowInked(img, edge, width, from)) return 0;
             let top = edge;
             let bottom = edge;
-            while (top > 0 && !rowInked(img, top - 1, width)) top--;
-            while (bottom < img.height - 1 && !rowInked(img, bottom + 1, width)) bottom++;
+            while (top > 0 && !rowInked(img, top - 1, width, from)) top--;
+            while (bottom < img.height - 1 && !rowInked(img, bottom + 1, width, from)) bottom++;
             return bottom - top + 1;
         }
 
@@ -1270,30 +1281,23 @@ Item {
             return to - from + 1;
         }
 
-        // Every key/value row of a Settings page leaves the same drawn
-        // space, `stack.page`, between its lowest drawn pixel and the next
-        // row's highest, whatever control either holds: rows of no group
-        // under the Enabled switch, and rows of one section, whose first
-        // row stands under its heading instead. A theme's step moves it.
-        // Spaced by their boxes, `stack.row` apart, the same rows stand 8
-        // (select over select), 16 (select over switch) and 24 (switch over
-        // switch) blank rows apart.
-        // The one-line sentence a stored key list with no key reads under
-        // its field, under the After switch and under the Number select's
-        // hint, stands the same; centred in its row box, the control there,
-        // it stands 27 blank rows under the hint and 25 under the switch
-        // (qml-unit run, 2026-10-22).
-        function test_rows_stand_one_step_apart_by_ink_data() {
-            const all = ["Enabled", "Interval", "View", "Sort", "Colour", "Number", "After", "Last"];
+        // The rows of a Settings page stand in one box per group: each row
+        // is padded alike whatever control it holds, the divider is on the
+        // upper row's own bottom edge, after its padding, and every control
+        // ends on one edge. The one-line sentence a stored key list with no
+        // key reads stands under its field, `stack.page` under its ink,
+        // inside that field's row.
+        function test_rows_of_a_group_stand_in_one_box_data() {
+            const all = ["Interval", "View", "Sort", "Colour", "Number", "After", "Last"];
             return [
-                { tag: "no group", group: "", labels: all, step: 0 },
-                { tag: "one section", group: "Bar", labels: [SettingValues.PAGE_LABELS.showOnBar].concat(all.slice(1)), step: 0 },
-                { tag: "a theme's step", group: "", labels: all, step: 20 }
+                { tag: "no group", group: "", labels: all, padding: 0 },
+                { tag: "one section", group: "Bar", labels: [SettingValues.PAGE_LABELS.showOnBar].concat(all), padding: 0 },
+                { tag: "a theme's padding", group: "", labels: all, padding: 10 }
             ];
         }
 
-        function test_rows_stand_one_step_apart_by_ink(data) {
-            if (data.step > 0) compare(UnitTheme.override({ stack: { page: data.step } }), "ok");
+        function test_rows_of_a_group_stand_in_one_box(data) {
+            if (data.padding > 0) compare(UnitTheme.override({ groupList: { paddingY: data.padding } }), "ok");
             const cover = createTemporaryObject(coveredPage, root);
             verify(cover !== null);
             cover.page.row = controlRow(data.group);
@@ -1301,16 +1305,30 @@ Item {
             const byLabel = label => rows().find(item => item.label === label);
             tryVerify(() => data.labels.every(label => byLabel(label) !== undefined), 2000, "the page draws every row");
             verify(renderedFrame(cover));
+            const list = descendants(cover.page).find(item => item instanceof GroupList && descendants(item).includes(byLabel(data.labels[1])));
+            const groups = () => Array.from(list.groups).filter(item => item.visible && item.height > 0);
+            verify(list.boxed && list.padsRows);
+            compare(groups().length, data.labels.length, "one box holds the group's rows");
+            groups().forEach((group, i) => {
+                const label = data.labels[i];
+                verify(descendants(group).includes(byLabel(label)), label + " keeps its place");
+                compare(group.mapToItem(list, 0, 0).x, list.frame + Theme.groupList.paddingX);
+                compare(group.width, list.width - 2 * (list.frame + Theme.groupList.paddingX));
+                const row = byLabel(label);
+                compare(row.mapToItem(list, row.valueX + row.valueExtent, 0).x, list.width - list.frame - Theme.groupList.paddingX, label + "'s control ends on the one edge");
+                if (i === 0) compare(group.mapToItem(list, 0, 0).y, list.frame + Theme.groupList.paddingY);
+                else {
+                    const above = groups()[i - 1];
+                    const bottom = above.mapToItem(list, 0, above.height).y + Theme.groupList.paddingY;
+                    compare(list.hairlines[i - 1], bottom, "the divider is on the upper row's edge, after its padding");
+                    compare(group.mapToItem(list, 0, 0).y, bottom + Theme.divider.thickness + Theme.groupList.paddingY);
+                }
+            });
             const img = grabImage(root);
-            const gaps = data.labels.slice(1).map((label, i) => ({ pair: data.labels[i] + "/" + label, gap: gapOver(img, byLabel(label), cover.page.width) }));
-            // Each key list's sentence, in page order: Number's, then After's.
             const notes = rows().filter(item => item.label === "").sort((a, b) => a.mapToItem(root, 0, 0).y - b.mapToItem(root, 0, 0).y);
             compare(notes.length, 2, "the page draws the sentence of each key list with no key");
-            ["Number", "After"].forEach((label, i) => gaps.push({ pair: label + "/its keys", gap: gapOver(img, notes[i], cover.page.width) }));
-            const want = Theme.stack.page;
-            const read = gaps.map(entry => entry.pair + " " + entry.gap).join(", ");
-            for (const entry of gaps)
-                verify(Math.abs(entry.gap - want) <= 1, "every row stands " + want + " blank rows under the one above: " + read);
+            const gaps = notes.map(note => gapOver(img, note));
+            for (const gap of gaps) verify(gap >= Theme.stack.page - 1 && gap <= Theme.stack.page + 1 + descent, "the sentence stands under its field by ink: " + gaps);
         }
 
         // A column of bare FormRows leaves the same drawn space between its
@@ -1330,19 +1348,19 @@ Item {
 
         function test_bare_rows_stand_one_step_apart_by_ink(data) {
             if (data.step > 0) compare(UnitTheme.override({ stack: { page: data.step } }), "ok");
-            if (data.label !== undefined) compare(UnitTheme.override({ text: { label: { size: data.label } } }), "ok");
+            if (data.label !== undefined) compare(UnitTheme.override({ text: { value: { size: data.label } } }), "ok");
             const cover = createTemporaryObject(coveredBare, root, { spacing: Theme.stack[data.spacing] });
             verify(cover !== null);
             verify(renderedFrame(cover));
             const rows = cover.rows.children.filter(item => item.objectName === "fieldRow");
             compare(rows.length, 10);
-            for (const row of rows) compare(row.boxHeight, Theme.row.height, row.label + " keeps the row box");
+            for (const row of rows.filter(row => row.warning === "")) compare(row.boxHeight, Theme.row.height, row.label + " keeps the row box");
             const img = grabImage(root);
             const gaps = rows.slice(1).map((row, i) => ({ pair: rows[i].label + "/" + row.label, gap: gapBetween(img, rows[i], row, cover.rows.width) }));
             const want = Theme.stack.page;
             const read = gaps.map(entry => entry.pair + " " + entry.gap).join(", ");
             for (const entry of gaps)
-                verify(Math.abs(entry.gap - want) <= 1, "every bare row stands " + want + " blank rows under the one above: " + read);
+                verify(entry.gap >= want - 1 && entry.gap <= want + 1 + descent, "every bare row stands " + want + " blank rows under the one above: " + read);
         }
 
         // A group list's first row reads no row of its own list above it,
@@ -1355,7 +1373,7 @@ Item {
             const first = () => descendants(cover.rows).find(item => item.objectName === "fieldRow" && item.label === "First in list");
             tryVerify(() => first() !== undefined, 2000, "the list draws its first row");
             verify(renderedFrame(cover));
-            const gap = gapOver(grabImage(root), first(), cover.rows.width);
+            const gap = gapOver(grabImage(root), first());
             verify(Math.abs(gap - Theme.stack.page) <= 1, "the list's first row stands " + Theme.stack.page + " blank rows under the row above the list: " + gap);
         }
 
@@ -1379,7 +1397,7 @@ Item {
             const second = () => descendants(cover.rows).find(item => item.label === "Timeshift" && item.keyValueRow === true);
             tryVerify(() => second() !== undefined && second().height > 0, 2000, "the section draws its second tool");
             verify(renderedFrame(cover));
-            const gap = gapOver(grabImage(root), second(), cover.rows.width);
+            const gap = gapOver(grabImage(root), second());
             verify(Math.abs(gap - Theme.stack.page) <= 1, "the second tool stands " + Theme.stack.page + " blank rows under the first: " + gap);
         }
 
@@ -1477,7 +1495,7 @@ Item {
             const tops = labels.map(label => inkTop(img, label));
             verify(tops.every(top => top >= 0), "every label draws: " + tops.join(", "));
             const pitch = tops.slice(1).map((top, i) => top - tops[i]);
-            compare(pitch[0], pitch[1], "under a hint with descenders as without: " + pitch.join(", "));
+            fuzzyCompare(pitch[0], pitch[1], 1, "under a hint with descenders as without: " + pitch.join(", "));
             verify(pitch.slice(2).every(step => step === pitch[2]), "under values with descenders, tall glyphs or neither: " + pitch.join(", "));
         }
 

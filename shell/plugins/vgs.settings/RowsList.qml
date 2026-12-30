@@ -68,14 +68,14 @@ Section {
     visible: entry !== null
     title: entry === null ? "" : entry.label
     info: entry === null ? "" : entry.info
-    rowSpacing: Theme.stack.heading
+    rowSpacing: Theme.stack.page
 
     GroupList {
         id: list
         // A hoverable list keeps its plate box; a passive list ends at
         // its last row's drawn ink, so what stands under
-        // it, its action or its hint, stands `stack.heading` below that ink,
-        // as the token measures, whatever box or plate the row draws. The
+        // it, its action or its hint, stands `stack.page` below that ink, as
+        // one row under another, whatever box or plate the row draws. The
         // ink is floored, as ClearingInset floors it, so the list keeps a
         // whole-pixel height and the page under it scrolls in whole pixels.
         readonly property Item lastRow: rows.count > 0 ? rows.itemAt(rows.count - 1) : null

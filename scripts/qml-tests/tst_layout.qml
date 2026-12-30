@@ -12,18 +12,18 @@ import qs.Unit
 // spaces onto at most two lines, the row grows by the second and the icon
 // stands on the title's line, a list item that takes no click draws no
 // hover or press and shows no hand while its trailing action keeps its
-// own, a section header draws its eyebrow inside
+// own, a section header draws its title inside
 // its padding, a surface draws its level and logs an unknown one, and a
 // divider is one hairline thick.
 Item {
     id: root
     width: 400
-    height: 720
+    height: 1000
 
     ScrollArea { id: scroll; width: 100; height: 50; Column { Repeater { model: 10; Rectangle { width: 80; height: 20; color: "transparent" } } } }
     Tabs { id: tabs; model: ["Installed", "Available"]; y: 60 }
-    Tabs { id: markedTabs; model: ["Themes", "Wallpapers"]; y: 624; hoverMark: true }
-    Tabs { id: handedTabs; model: ["Themes", "Wallpapers"]; y: 580; foreground: "#204060"; hover: "#406080"; active: "#6080a0"; indicatorColor: "#a0c0e0" }
+    Tabs { id: markedTabs; model: ["Themes", "Wallpapers"]; y: 900; hoverMark: true }
+    Tabs { id: handedTabs; model: ["Themes", "Wallpapers"]; y: 940; foreground: "#204060"; hover: "#406080"; active: "#6080a0"; indicatorColor: "#a0c0e0" }
     // The surface that holds the hint row, whose ground its ink is solved on.
     Surface {
         y: 86
@@ -60,7 +60,7 @@ Item {
         Section { id: firstSection; title: "First"; width: parent.width; Field { label: "One"; inline: true; width: parent.width; Label { role: "item"; text: "Ready" } } }
     }
     // A section first in a padded Column of its own, under a drawn row of
-    // the Column above, as Bluetooth's My Devices stands, then a section
+    // the Column above, as Bluetooth's My devices stands, then a section
     // that sets its own space, as a navigation list's group does.
     Column {
         id: nestedColumn
@@ -83,7 +83,7 @@ Item {
         Section { id: ownSpaceSection; title: "Own"; spaceAbove: Theme.navList.headingSpace; width: parent.width; Field { label: "One"; inline: true; width: parent.width; Label { role: "item"; text: "Ready" } } }
     }
     ListCursor { id: navPlate }
-    FontMetrics { id: eyebrowMetrics }
+    FontMetrics { id: titleMetrics }
     Surface { id: surface; level: "raised"; width: 100; height: 40; y: 220 }
     Divider { id: divider; width: 100; y: 270 }
     SignalSpy { id: clicks; target: row; signalName: "clicked" }
@@ -142,15 +142,15 @@ Item {
 
         function test_tabs_centre_the_visible_label_group_data() {
             const cases = [
-                { tag: "short ordinary narrow", label: "Status", width: 240, setup: false },
-                { tag: "long ordinary wide", label: "Plugin settings", width: 400, setup: false },
-                { tag: "Setup narrow", label: "Setup", width: 240, setup: true },
-                { tag: "Setup wide", label: "Setup", width: 400, setup: true }
+                { tag: "short ordinary narrow", label: "Status", width: 240, counted: false },
+                { tag: "long ordinary wide", label: "Plugin settings", width: 400, counted: false },
+                { tag: "counted narrow", label: "Inbox", width: 240, counted: true },
+                { tag: "counted wide", label: "Inbox", width: 400, counted: true }
             ];
             const data = [];
             for (const mode of ["dark", "light"]) {
                 for (const row of cases) {
-                    data.push({ tag: mode + " " + row.tag, mode: mode, label: row.label, width: row.width, setup: row.setup });
+                    data.push({ tag: mode + " " + row.tag, mode: mode, label: row.label, width: row.width, counted: row.counted });
                 }
             }
             return data;
@@ -160,30 +160,30 @@ Item {
         // a natural-width label inside a stretched content item.
         function test_tabs_centre_the_visible_label_group(data) {
             compare(UnitTheme.override({ scheme: { mode: data.mode } }), "ok");
-            const bar = createTemporaryObject(centredTabs, root, { width: data.width, model: data.setup ? ["Status", "Setup"] : [data.label, "Setup"] });
+            const bar = createTemporaryObject(centredTabs, root, { width: data.width, model: data.counted ? ["Status", "Inbox"] : [data.label, "Inbox"] });
             verify(bar !== null);
             tryCompare(bar, "count", 2);
-            const tab = bar.itemAt(data.setup ? 1 : 0);
+            const tab = bar.itemAt(data.counted ? 1 : 0);
             const label = tabLabel(tab);
-            const warning = findChild(tab.contentItem, "tabWarning");
-            verify(warning !== null);
+            const badge = label.parent.children.find(item => item instanceof Badge);
+            verify(badge !== undefined);
             for (const width of [data.width, data.width + 80]) {
                 const previousWidth = tab.width;
                 bar.width = width;
                 if (width !== data.width) tryVerify(() => tab.width > previousWidth, 1000, "the tab expands with its bar");
-                for (const needsSetup of [false, true, false]) {
-                    bar.warningTabs = needsSetup ? ["Setup"] : [];
-                    tryCompare(warning, "visible", data.setup && needsSetup);
-                    // The Row repositions on polish after warning or width changes.
+                for (const unread of [0, 3, 0]) {
+                    bar.unreadCounts = unread === 0 ? ({}) : ({ Inbox: unread });
+                    tryCompare(badge, "visible", data.counted && unread > 0);
+                    // The Row repositions on polish after count or width changes.
                     tryVerify(() => {
                         const left = label.mapToItem(tab, 0, 0).x;
-                        const right = warning.visible ? warning.mapToItem(tab, warning.width, 0).x : label.mapToItem(tab, label.width, 0).x;
+                        const right = badge.visible ? badge.mapToItem(tab, badge.width, 0).x : label.mapToItem(tab, label.width, 0).x;
                         return Math.abs((left + right) / 2 - tab.width / 2) <= 0.5;
-                    }, 1000, "the visible label and warning group centres in the tab");
+                    }, 1000, "the visible label and count group centres in the tab");
                     compare(label.width, label.implicitWidth);
                     const left = label.mapToItem(tab, 0, 0).x;
-                    const right = warning.visible ? warning.mapToItem(tab, warning.width, 0).x : label.mapToItem(tab, label.width, 0).x;
-                    const visibleWidth = label.width + (warning.visible ? Theme.stack.inline + warning.width : 0);
+                    const right = badge.visible ? badge.mapToItem(tab, badge.width, 0).x : label.mapToItem(tab, label.width, 0).x;
+                    const visibleWidth = label.width + (badge.visible ? Theme.stack.inline + badge.width : 0);
                     verify(tab.width > tab.implicitWidth, "the tab has room beyond its natural label group");
                     fuzzyCompare(right - left, visibleWidth, 0.01);
                     fuzzyCompare(tab.implicitWidth, visibleWidth + tab.leftPadding + tab.rightPadding, 0.01);
@@ -191,8 +191,8 @@ Item {
                     verify(right <= tab.width - tab.rightPadding);
                     const centreY = label.mapToItem(tab, 0, label.height / 2).y;
                     fuzzyCompare(centreY, tab.height / 2, 0.5);
-                    if (warning.visible) {
-                        fuzzyCompare(warning.mapToItem(tab, 0, warning.height / 2).y, centreY, 0.5);
+                    if (badge.visible) {
+                        fuzzyCompare(badge.mapToItem(tab, 0, badge.height / 2).y, centreY, 0.5);
                     }
                 }
             }
@@ -446,9 +446,9 @@ Item {
         }
 
         function test_section_header_and_divider() {
-            const eyebrow = semanticLabelItems(header)[0];
-            compare(eyebrow.role, "eyebrow");
-            compare(eyebrow.text, "Listed since");
+            const title = semanticLabelItems(header)[0];
+            compare(title.role, "h3");
+            compare(title.text, "Listed since");
             compare(header.topPadding, 0);
             // A padded header keeps its lines inside the padding.
             for (const line of inset.children) {
@@ -462,9 +462,9 @@ Item {
         // How far the capitals of SECTION's heading start under the drawn
         // row ABOVE, a box that draws to its edge.
         function headingSpace(target, above) {
-            const eyebrow = displayedTextRenderer(semanticLabelItems(target)[0]);
-            eyebrowMetrics.font = eyebrow.font;
-            return eyebrow.mapToItem(root, 0, eyebrow.baselineOffset).y - eyebrowMetrics.capitalHeight - above.mapToItem(root, 0, above.height).y;
+            const title = displayedTextRenderer(semanticLabelItems(target)[0]);
+            titleMetrics.font = title.font;
+            return title.mapToItem(root, 0, title.baselineOffset).y - titleMetrics.capitalHeight - above.mapToItem(root, 0, above.height).y;
         }
 
         function test_section_spacing_and_inset() {
@@ -498,11 +498,11 @@ Item {
         }
 
         function test_theme_change_moves_the_layout() {
-            compare(UnitTheme.override({ tabs: { height: 44 }, row: { height: 50 }, stack: { row: 9, heading: 48 }, divider: { thickness: 3 }, surface: { radius: 9 } }), "ok");
+            compare(UnitTheme.override({ tabs: { height: 44 }, row: { height: 50 }, stack: { row: 9, heading: 60 }, divider: { thickness: 3 }, surface: { radius: 9 } }), "ok");
             compare(tabs.height, 44);
             verify(row.height >= 50);
             // The column places its rows again on its next polish.
-            tryVerify(() => Math.abs(headingSpace(section, beforeSection) - 48) <= 1, 1000, "the heading moves with the token");
+            tryVerify(() => Math.abs(headingSpace(section, beforeSection) - 60) <= 1, 1000, "the heading moves with the token");
             compare(section.children[1].spacing, 9);
             compare(divider.height, 3);
             compare(surface.corner, 9);

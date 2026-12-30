@@ -92,9 +92,18 @@ function merge() {
     return out;
 }
 
-// Reading text and tooltips draw in sans; chrome (labels, buttons, key
-// caps, code and the bar) draws in mono at 12 and 13 px. At the default
-// size the floors are 13 px for reading text and 12 px for chrome; a
+// Entries nothing in VGS reads. Each stays so that an installed theme
+// package that sets it still passes the theme judge, which refuses an
+// unknown token (D107):
+//   radius.lg                    no reader since VGS-2341
+//   control.lg.paddingX          no reader since VGS-2466
+//   button.paddingX              no reader since VGS-2466
+//   button.size.{sm,md,lg}.paddingX  no reader since VGS-2466
+//   text.eyebrow                 no reader since VGS-2924
+
+// Text draws in sans, in sentence case; keys, code, paths and tool names
+// draw in mono and the bar in caps, at 12 and 13 px. At the default size
+// the floors are 13 px for reading text and 12 px for the others; a
 // plugin that owns its look draws no smaller. `keyName`, a hint's key name
 // at 11 px, draws only inside the shared hint's cap and sets no floor.
 // `calendarWeekday`, the owner-requested 10 px calendar header, also sets
@@ -110,6 +119,9 @@ var TEXT = {
     // The title of every window: h3 2 px larger, on the same 24 px line box.
     windowTitle: role("sans", 1.2, 600, 0, 1.333, false, "textHeading"),
     eyebrow: role("caps", 0.8, 700, 0.18, 1, true, "accent"),
+    // A heading under a section's title: a part of a group, a card's name
+    // and a navigation list's group.
+    subheader: role("sans", 0.93, 500, 0, 1.429, false, "textMuted"),
     subheading: role("sans", 1.07, 400, 0, 1.75, false, "textMuted"),
     body: role("sans", 1, 400, 0, 1.6, false, "text"),
     bodyStrong: role("sans", 1, 600, 0, 1.6, false, "text"),
@@ -119,7 +131,7 @@ var TEXT = {
     // item: body, hint and code at line height 1, so the row centres its
     // glyphs as it centres its icon and its inline label.
     item: role("sans", 1, 400, 0, 1, false, "text"),
-    itemHint: role("sans", 0.87, 400, 0, 1, false, "textFaint"),
+    itemHint: role("sans", 0.87, 400, 0, 1, false, "textMuted"),
     itemCode: role("mono", 0.87, 500, 0, 1, false, "text"),
     // A menu entry's text and its shortcut: a pixel under item and
     // itemHint at the default size, so a menu reads lighter than the
@@ -127,18 +139,21 @@ var TEXT = {
     menuItem: role("sans", 0.93, 400, 0, 1, false, "text"),
     menuItemHint: role("sans", 0.8, 400, 0, 1, false, "textFaint"),
     // The key/value pair: `label` names a value and `value` is the text
-    // beside it. The capitals of the two are within a pixel of one height,
-    // so centred on one row they share a baseline and read as one line.
-    label: role("caps", 0.8, 500, 0.08, 1, true, "textMuted"),
+    // beside it, both at the body size, so centred on one row they share a
+    // baseline; weight and ink tell them apart.
+    label: role("sans", 1, 500, 0, 1.6, false, "text"),
     calendarWeekday: role("caps", 2 / 3, 500, 0.08, 1, true, "textMuted"),
-    // A tile's caption under its icon: label's size and weight in sentence
-    // case without tracking, so a long word such as "Performance" fits a
-    // third of a flyout in a proportional interface font.
+    // A tile's caption under its icon, small enough that a long word such
+    // as "Performance" fits a third of a flyout.
     tileCaption: role("sans", 0.8, 500, 0, 1, false, "textMuted"),
-    value: role("sans", 0.87, 400, 0, 1, false, "text"),
-    hint: role("sans", 0.87, 400, 0, 1.55, false, "textFaint"),
+    value: role("sans", 1, 400, 0, 1, false, "textMuted"),
+    hint: role("sans", 0.87, 400, 0, 1.55, false, "textMuted"),
+    // One state in a Badge, which gives it its tone's ink.
+    tag: role("sans", 0.87, 500, 0, 1, false, "textMuted"),
     tooltip: role("sans", 0.8, 500, 0, 1.333, false, "text"),
-    button: role("caps", 0.8, 500, 0.08, 1, true, "text"),
+    // One line in a control, which places it: a taller line box would
+    // only widen a rounded button (Theme.controlPadding).
+    button: role("sans", 0.93, 500, 0, 1, false, "text"),
     kbd: role("mono", 0.8, 600, 0.02, 1, false, "text"),
     keyName: merge(role("mono", 0.7333333333, 600, 0.02, 1, false, "text"), { color: color("{kbd.foreground}") }),
     // Start at the approved faded hint ink; `kbd.wordMargin` keeps its
@@ -242,7 +257,6 @@ var TOKENS = {
     radius: {
         sm: length(0),
         md: length(0),
-        // no reader since VGS-2341; kept so an existing theme package that sets it still passes the theme judge (D107)
         lg: length(0),
         full: length(4096),
         control: length("{radius.md}"),
@@ -391,7 +405,7 @@ var TOKENS = {
         family: {
             mono: family("JetBrains Mono"),
             sans: family("Inter Variable"),
-            // The capitals: labels, buttons, eyebrows and the bar. Its own
+            // The capitals: the bar and the calendar's weekdays. Its own
             // token, so the user's interface font reaches them and leaves
             // code and key names in `mono` (ThemeLogic.APPEARANCE).
             caps: family("{font.family.mono}")
@@ -424,19 +438,17 @@ var TOKENS = {
         gap: step(2),
         sm: { paddingX: step(2), gap: step(1) },
         lg: {
-            // no reader since VGS-2466; kept so an existing theme package that sets it still passes the theme judge (D107)
             paddingX: step(4),
             gap: step(3)
         }
     },
 
     // The rhythm of a row that holds controls: a list item, a menu item and
-    // a field pad their content `paddingX` a side; a row's inline label is
-    // `labelWidth` wide and `gap` from its control; `lineGap` separates a
+    // a field pad their content `paddingX` a side; a row's inline label takes
+    // at least `labelWidth` and ends `gap` before its control; `lineGap` separates a
     // label from the line it names. `height` is a one-line row with a
     // control, and `twoLineHeight` one with a secondary line.
-    // Row density is its own scale, apart from `size.control`. A label
-    // column holds 17 characters of the `label` role.
+    // Row density is its own scale, apart from `size.control`.
     row: {
         height: length(36),
         twoLineHeight: length(56),
@@ -474,7 +486,7 @@ var TOKENS = {
         group: length("{space.lg}"),
         page: step(5),
         section: length("{space.xxl}"),
-        heading: step(10),
+        heading: step(12),
         titleSpace: bodyLines(1),
         inline: length("{space.md}")
     },
@@ -498,9 +510,12 @@ var TOKENS = {
     // A list of groups, such as a Status section's entries: the lines of
     // one group sit `row.lineGap` apart, groups sit `gap` apart, and a
     // hairline in `divider`, a tenth of the foreground over whatever it
-    // sits on, is centred in each gap.
+    // sits on, is centred in each gap. A box that pads its rows leaves
+    // `paddingX` at each side of a row and `paddingY` above and below it.
     groupList: {
         gap: length("{stack.group}"),
+        paddingX: length("{row.paddingX}"),
+        paddingY: length("{space.sm}"),
         divider: color("alpha({palette.foreground}, 0.1)")
     },
 
@@ -568,26 +583,22 @@ var TOKENS = {
         // circle at the full control corner, as a field beside it is a pill.
         roundRadius: rounded("{size.control.md}"),
         border: length("{border.thin}"),
-        // no reader since VGS-2466; kept so an existing theme package that sets it still passes the theme judge (D107)
         paddingX: length("{control.paddingX}"),
         gap: length("{control.gap}"),
         // Per size: the icon-to-text gap and the icon. `md` is the
         // button's own `gap`.
         size: {
             sm: {
-                // no reader since VGS-2466; kept so an existing theme package that sets it still passes the theme judge (D107)
                 paddingX: length("{control.sm.paddingX}"),
                 gap: length("{control.sm.gap}"),
                 icon: length("{icon.size.sm}")
             },
             md: {
-                // no reader since VGS-2466; kept so an existing theme package that sets it still passes the theme judge (D107)
                 paddingX: length("{button.paddingX}"),
                 gap: length("{button.gap}"),
                 icon: length("{icon.size.md}")
             },
             lg: {
-                // no reader since VGS-2466; kept so an existing theme package that sets it still passes the theme judge (D107)
                 paddingX: length("{control.lg.paddingX}"),
                 gap: length("{control.lg.gap}"),
                 icon: length("{icon.size.md}")
@@ -783,11 +794,13 @@ var TOKENS = {
     // `paddingX` defaults to zero because a field's label is unboxed text
     // on its container's content edge; a theme may indent field rows by
     // moving it. `gap` stacks the label, the control and the hint;
-    // `labelGap` is the gap after an inline label. The minimum decides
-    // when it stacks, and the maximum caps the shared row's value column.
+    // `labelWidth` is the least room of an inline label and `labelGap` the
+    // gap after it. The minimum decides when the row stacks, and the
+    // maximum is the control column every boxed control of a page shares:
+    // the narrowest whose slider still steps from 0 to 100 by ones.
     field: {
         minWidth: step(32),
-        maxWidth: step(98),
+        maxWidth: step(68),
         inline: flag(false),
         paddingX: length(0),
         labelWidth: length("{row.labelWidth}"),
@@ -1036,7 +1049,7 @@ var TOKENS = {
     // `headingGap` under its title, apart from a page's `stack.heading` and
     // `sectionHeader`, so the page rhythm moves without moving the list.
     navList: {
-        headingSpace: length("{space.xxxl}"),
+        headingSpace: step(12),
         headingGap: length("{space.md}")
     },
 

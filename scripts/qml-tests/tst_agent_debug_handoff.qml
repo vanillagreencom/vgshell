@@ -191,7 +191,7 @@ Item {
             return find(at.field, item => item.reference !== undefined && item.reference.page !== "");
         }
         // With no agent found and a message target that cannot be used, the
-        // field leads to Setup; an agent installed while the draft waits is
+        // field leads to Dev Tools; an agent installed while the draft waits is
         // offered, and one removed again is not saved.
         // expected-log: agent-debug: agent refused: agent=not-offered -- the chosen agent was removed
         function test_the_draft_follows_the_installed_agents() {
@@ -203,7 +203,7 @@ Item {
             const link = pageLink(at);
             verify(link !== null, "the hint names a page");
             link.pageActivated(link.reference.page, link.reference.tab);
-            compare(JSON.stringify(opened), JSON.stringify([["vgs.agent-debug", "Setup"]]));
+            compare(JSON.stringify(opened), JSON.stringify([["vgs.devtools", ""]]));
             deliver(at.window(), { requirements: { missing: all.slice(1) } });
             tryCompare(at.select, "count", 2);
             compare(at.select.textAt(0), "Claude Code");

@@ -397,7 +397,7 @@ Item {
                         hint: followed ? "The example setup link was selected." : ""
                         setupBlock: [{ key: "permission", state: "todo", label: "Sharing permission",
                             explanation: "Allow sharing before this setting can take effect.",
-                            pageReference: { page: "vgs.gallery", tab: "Setup/permission" } }]
+                            pageReference: { page: "vgs.gallery", tab: "Settings/permission" } }]
                         setupEditor: sharing
                         onSetupActivated: followed = true
                         Switch { id: sharing; size: "sm" }

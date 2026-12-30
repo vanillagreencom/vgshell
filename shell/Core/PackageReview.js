@@ -522,7 +522,7 @@ function classifyInstallFailure(evidence) {
 }
 
 // The most lines, and the most characters of one line, a failed step's
-// tail keeps (failureLines): what a Setup step draws under the failure.
+// tail keeps (failureLines): what a tool's row draws under the failure.
 // 5 lines of 160 characters, at most 4 UTF-8 bytes each, keep a failed
 // outcome inside PACKAGE_OUTCOME_MAX with its other fields.
 var FAILURE_LINES_MAX = 5;

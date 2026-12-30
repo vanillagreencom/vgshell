@@ -2,7 +2,7 @@ import QtQuick
 import qs.Commons
 import qs.Ui
 
-Column {
+GroupList {
     id: root
 
     required property var shell
@@ -10,14 +10,15 @@ Column {
     readonly property string mode: shell === null ? "" : shell.settings[declaration.mode]
     signal saved(string reply)
 
-    spacing: Theme.stack.row
+    boxed: true
+    padsRows: true
 
     component SourceSwitch: FormRow {
         id: row
 
         required property string onMode
         required property string offMode
-        width: root.width
+        width: parent === null ? 0 : parent.width
 
         Switch {
             size: "sm"
@@ -54,7 +55,7 @@ Column {
             id: editor
 
             required property string modelData
-            width: root.width
+            width: parent === null ? 0 : parent.width
             pluginId: root.shell.manifest.id
             key: modelData
             spec: root.shell.manifest.schema[key]

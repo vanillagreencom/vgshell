@@ -129,9 +129,10 @@ FocusScope {
         width: root.width
         spacing: Theme.stack.group
 
-        Column {
+        GroupList {
             width: parent.width
-            spacing: Theme.stack.row
+            boxed: true
+            padsRows: true
 
             FormRow {
                 width: parent.width
@@ -184,10 +185,10 @@ FocusScope {
             text: "Where glass appears"
         }
 
-        Column {
-            id: surfaceOptions
+        GroupList {
             width: parent.width
-            spacing: Theme.stack.row
+            boxed: true
+            padsRows: true
 
             Repeater {
                 model: root.rows
@@ -197,7 +198,7 @@ FocusScope {
                     required property var modelData
                     readonly property var presentation: Object.prototype.hasOwnProperty.call(root.rowCopy, modelData.id)
                         ? root.rowCopy[modelData.id] : null
-                    width: surfaceOptions.width
+                    width: parent === null ? 0 : parent.width
                     label: presentation === null ? modelData.id : presentation.label
                     info: presentation === null ? "" : presentation.info || ""
                     onInfoPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
@@ -260,9 +261,10 @@ FocusScope {
             text: "Layer glass"
         }
 
-        Column {
+        GroupList {
             width: parent.width
-            spacing: Theme.stack.row
+            boxed: true
+            padsRows: true
 
             FormRow {
                 width: parent.width
@@ -302,7 +304,7 @@ FocusScope {
                 width: parent.width
                 label: ""
                 RowActions {
-                    width: parent.width
+                    width: Math.min(implicitWidth, parent.width)
                     RowAction {
                         text: "Check again"
                         disabledReason: root.layerGlassBusy && !root.layerGlassWaiting ? "Finish the current layer-glass request first." : ""

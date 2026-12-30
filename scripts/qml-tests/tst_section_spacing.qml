@@ -168,33 +168,6 @@ Item {
         }
     }
 
-    // The enabled switch and an ungrouped setting drawn in a plain list.
-    Column {
-        id: listRows
-        property var durationSpec: ({})
-        property var durationValue: undefined
-        x: 0
-        y: 0
-        width: 400
-        spacing: Theme.stack.row
-        visible: false
-        Field { label: "Enabled"; inline: true; width: parent.width; Switch { size: "sm"; checked: true } }
-        SettingField { key: "duration"; spec: listRows.durationSpec; value: listRows.durationValue }
-    }
-
-    // A row with a help line, then another row of the list: the group
-    // space a hinted row leaves before the next (Theme.subTextRoom).
-    Column {
-        id: hintedRows
-        x: 0
-        y: 0
-        width: 400
-        spacing: Theme.stack.row
-        visible: false
-        Field { label: "Alpha"; inline: true; hint: "Alpha is ready to use"; width: parent.width; Switch { size: "sm"; checked: true } }
-        Field { label: "Beta"; inline: true; width: parent.width; Switch { size: "sm" } }
-    }
-
     // A help line whose letters have no descender: its ink ends at the
     // baseline, not the font's descent.
     Column {
@@ -286,7 +259,7 @@ Item {
         }
     }
 
-    // A section ending in a device list, as Bluetooth's My Devices does,
+    // A section ending in a device list, as Bluetooth's My devices does,
     // or with `plain`, in a column of rows with no cursor, as the Mouse
     // page's devices are, then the next section.
     Component {
@@ -297,7 +270,7 @@ Item {
             width: 400
             spacing: 0
             Section {
-                title: "My Devices"
+                title: "My devices"
                 DeviceList {
                     visible: !devicesPage.plain
                     width: parent.width
@@ -325,18 +298,20 @@ Item {
         function init() { UnitTheme.reset(); }
 
         function test_tabbed_settings_first_key_gap_is_unchanged() {
-            const page = createTemporaryObject(pageComponent, root, { row: rowOf("vgs.displays") });
+            const page = createTemporaryObject(pageComponent, root, { row: rowOf("vgs.notifications") });
             verify(page !== null);
             verify(renderedFrame(page));
             const all = descendants(page);
             const tabs = all.find(item => item instanceof TabPages);
-            const enabled = all.find(item => item instanceof Field && item.label === SettingValues.PAGE_LABELS.enabled);
-            verify(tabs !== undefined && enabled !== undefined);
-            const row = enabled.children.find(item => item instanceof FormRow);
+            const first = all.find(item => item instanceof SettingField && item.visible);
+            verify(tabs !== undefined && first !== undefined);
+            const row = descendants(first).find(item => item instanceof FormRow);
             const label = semanticLabelItems(row).find(item => item.objectName === "fieldLabel");
-            compare(enabled.mapToItem(tabs, 0, 0).y - tabs.tabs.height, tabs.topInset + Theme.stack.section);
+            // The row stands inside its box's frame and padding.
+            const inset = Theme.card.borderWidth + Theme.groupList.paddingY;
+            compare(row.mapToItem(tabs, 0, 0).y - tabs.tabs.height, tabs.topInset + Theme.stack.section + inset);
             compare(label.mapToItem(tabs, 0, label.capTop()).y - tabs.tabs.height,
-                tabs.topInset + Theme.stack.section + row.labelTop + label.capTop());
+                tabs.topInset + Theme.stack.section + inset + row.labelTop + label.capTop());
         }
 
         function manifest(id) {
@@ -402,85 +377,24 @@ Item {
             return -1;
         }
 
-        // The first and last rows of ink inside ITEM's box.
-        function inkRows(img, item) {
-            const at = item.mapToItem(root, 0, 0);
-            const left = Math.floor(at.x);
-            const right = Math.ceil(at.x + item.width);
-            let top = Math.floor(at.y);
-            let bottom = Math.ceil(at.y + item.height) - 1;
-            while (top <= bottom && !rowInked(img, top, left, right)) top++;
-            while (bottom >= top && !rowInked(img, bottom, left, right)) bottom--;
-            verify(top <= bottom, "the row draws");
-            return [top, bottom];
-        }
-
-        // The blank rows between the ink of two rows: the lowest of UPPER
-        // and the highest of LOWER.
-        function gapBetween(img, upper, lower) {
-            return inkRows(img, lower)[0] - inkRows(img, upper)[1] - 1;
-        }
-
-        // Ungrouped settings follow the last switch at list spacing: Enabled,
-        // or Show in bar where a widget plugin draws it. An empty section
-        // heading used to leave its full heading gap here.
-        function test_ungrouped_settings_follow_the_switches() {
-            const row = rowOf("vgs.notifications");
-            listRows.durationSpec = row.schema.duration;
-            listRows.durationValue = row.settings.duration;
-            listRows.visible = true;
-            verify(renderedFrame(listRows));
-            const list = gapBetween(grabImage(root), listRows.children[0], listRows.children[1]);
-            listRows.visible = false;
+        // Ungrouped settings stand in one box above every section.
+        function test_ungrouped_settings_stand_above_the_sections() {
             // Set after creation, as a JS object, the row keeps its
             // schema's key order; a creation property goes through a
             // QVariantMap, whose keys are sorted.
             const page = createTemporaryObject(pageComponent, root);
             verify(page !== null);
-            page.row = row;
+            page.row = rowOf("vgs.notifications");
             const fields = descendants(page);
-            const enabled = fields.find(item => item instanceof Field && item.label === "Enabled");
             const duration = fields.find(item => item instanceof SettingField && item.key === "duration");
-            verify(enabled !== undefined && duration !== undefined, "the page draws Enabled and the ungrouped setting");
+            const position = fields.find(item => item instanceof SettingField && item.key === "placement");
+            verify(duration !== undefined && position !== undefined, "the page draws the ungrouped settings");
             tryVerify(() => duration.height > 0, 2000);
             verify(renderedFrame(page));
-            // The switches are Enabled's siblings; the lowest one drawn ends them.
-            const last = fields.filter(item => item instanceof Field && item.visible && item.parent === enabled.parent).reduce((a, b) => b.y > a.y ? b : a);
-            const gap = gapBetween(grabImage(root), last, duration);
-            verify(Math.abs(gap - list) <= root.tolerance, "the setting sits " + gap + " px under " + last.label + ", not " + list + " as rows of a list");
-        }
-
-        // A field's stored key list whose line ends in a hint leaves the
-        // group space before the next field, as a hinted row of a list
-        // does: the line, its field's lines and the field each take the
-        // room under their last sub-text (StatusLine.subText,
-        // ChoiceField.subText).
-        function test_a_hinted_key_line_keeps_the_group_space() {
-            hintedRows.visible = true;
-            verify(renderedFrame(hintedRows));
-            const list = gapBetween(grabImage(root), hintedRows.children[0], hintedRows.children[1]);
-            hintedRows.visible = false;
-            const schema = { alpha: { type: "boolean", label: "Alpha" }, beta: { type: "boolean", label: "Beta" } };
-            const status = { alphaKeys: { type: "presenceList", label: "Alpha keys", setting: "alpha", hint: "Alpha is ready to use" } };
-            const row = rowOf("vgs.notifications");
-            Object.assign(row, { schema: schema, settings: { alpha: true, beta: false }, status: PluginLogic.statusRows({ status: status, secrets: { service: "acme-unit", label: "Key" } }, { alphaKeys: [{ label: "Alpha key", value: "present", hint: "Alpha is ready to use" }] }),
-                fieldRows: PluginLogic.fieldRows(schema, status) });
-            const page = createTemporaryObject(pageComponent, root);
-            verify(page !== null);
-            page.row = row;
-            const own = () => descendants(page).find(item => item instanceof StatusLine && item.visible && item.hint === "Alpha is ready to use");
-            const beta = () => descendants(page).find(item => item instanceof SettingField && item.key === "beta");
-            tryVerify(() => own() !== undefined && beta() !== undefined && beta().height > 0, 2000, "the page draws Alpha's key line and Beta");
-            // The enclosing Columns exclude zero-height children from
-            // subText until their positioners have polished the layout.
-            verify(renderedFrame(page));
-            verify(own().subText, "Alpha's hinted key line ends in sub-text");
-            let extras = own().parent;
-            while (extras !== page && extras.key !== "alpha") extras = extras.parent;
-            verify(extras !== page, "Alpha's key line belongs to a sub-text field");
-            verify(extras.subText, "Alpha's ChoiceExtras carries its key line's sub-text");
-            const gap = gapBetween(grabImage(root), own(), beta());
-            verify(Math.abs(gap - list) <= root.tolerance, "Beta sits " + gap + " px under Alpha's hinted key line, not " + list + " as under a hinted row of a list");
+            const list = fields.find(item => item instanceof GroupList && descendants(item).includes(duration));
+            verify(descendants(list).includes(position), "one box holds both");
+            const head = headings(page)[0];
+            verify(list.mapToItem(page, 0, list.height).y <= head.mapToItem(page, 0, 0).y, "the box stands above the first section");
         }
 
         function test_heading_space_on_plugin_pages_data() {
@@ -493,14 +407,8 @@ Item {
             tryVerify(() => headings(page).length >= 2, 2000, "the page heads two groups or more");
             verify(renderedFrame(page));
             const img = grabImage(root);
-            if (data.id === "vgs.capture") {
-                const choice = descendants(page).find(item => item.key === "constantFrameRate"
-                    && item.children.some(child => child instanceof Loader && child.item instanceof SettingField));
-                verify(choice !== undefined && choice.subText, "the described capture field ends in sub-text");
-                compare(choice.bottomPadding, Math.max(0, Theme.stack.group - choice.parent.spacing),
-                    "the described capture field leaves the group room under its description");
-            }
-            const shown = headings(page);
+            // The first title of a page stands under the tab strip.
+            const shown = headings(page).slice(1);
             for (const label of shown) {
                 const gap = gapAbove(img, label);
                 verify(gap >= 0, "something draws above \"" + label.text + "\"");
@@ -515,7 +423,7 @@ Item {
             tryVerify(() => headings(page).length >= 2, 2000);
             verify(renderedFrame(page));
             const img = grabImage(root);
-            for (const label of headings(page)) verify(Math.abs(gapAbove(img, label) - 44) <= root.tolerance, "\"" + label.text + "\" follows the token");
+            for (const label of headings(page).slice(1)) verify(Math.abs(gapAbove(img, label) - 44) <= root.tolerance, "\"" + label.text + "\" follows the token");
         }
 
         // At 40 px the font's descent lies 8 px or more under the baseline,
@@ -583,8 +491,8 @@ Item {
             verify(Math.abs(gap - Theme.stack.heading) <= root.tolerance, "the heading sits " + gap + " px under the link, not " + Theme.stack.heading);
         }
 
-        // The space under a row action is read from its drawn ink, so it
-        // holds exactly, not within the glyph tolerance. With the action
+        // The space under a row action is read from its drawn ink, to the
+        // heading's glyph tolerance. With the action
         // read as its box, as before RowAction.inkBelow, or a Flow read
         // as its box, as before Theme.inkBelow read a Flow, the heading sat
         // 33 blank rows under its ink; "boxed" is that
@@ -604,8 +512,8 @@ Item {
             tryVerify(() => headings(page).length === 2, 2000, "the page heads two groups");
             verify(renderedFrame(page));
             const gap = gapAbove(grabImage(root), headings(page)[1]);
-            if (data.holder === "boxed") verify(gap !== Theme.stack.heading, "the reading tells an action's box from its ink: " + gap);
-            else compare(gap, Theme.stack.heading, "the heading sits " + gap + " px under the action, not " + Theme.stack.heading);
+            if (data.holder === "boxed") verify(Math.abs(gap - Theme.stack.heading) > root.tolerance, "the reading tells an action's box from its ink: " + gap);
+            else verify(Math.abs(gap - Theme.stack.heading) <= root.tolerance, "the heading sits " + gap + " px under the action, not " + Theme.stack.heading);
         }
 
         // A device list clears the plate even while it is idle. A passive

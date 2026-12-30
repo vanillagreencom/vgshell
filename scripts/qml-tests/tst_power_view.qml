@@ -104,15 +104,15 @@ Item {
             } };
             const view = createTemporaryObject(section, root, { shell: scope });
             verify(view !== null);
-            view.openWakeSetup("vgs.power", "Setup/wakeSources");
+            view.openWakeSetup("vgs.power", "Settings/wakeSources");
             finish("refused: page-open=cancelled");
             const retry = descendants(view).find(item => item instanceof LinkText && item.visible && item.references.links.length > 0
                 && item.text === view.problem);
             verify(retry !== undefined);
             const target = retry.references.links[0];
-            compare([target.page, target.tab], ["vgs.power", "Setup/wakeSources"]);
+            compare([target.page, target.tab], ["vgs.power", "Settings/wakeSources"]);
             retry.pageActivated(target.page, target.tab);
-            compare(requests, [["vgs.power", "Setup/wakeSources"], ["vgs.power", "Setup/wakeSources"]]);
+            compare(requests, [["vgs.power", "Settings/wakeSources"], ["vgs.power", "Settings/wakeSources"]]);
         }
         function test_stay_awake_switch_data() {
             return [

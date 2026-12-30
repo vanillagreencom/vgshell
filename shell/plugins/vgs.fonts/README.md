@@ -7,7 +7,7 @@ Fonts sets the font of the shell and the font of your terminals. It is for anyon
 ## Features
 
 - A Fonts section under Appearance in the System Settings window.
-- Each value shows Set by theme until you change it. Use theme value puts the theme's value back.
+- Each value follows the theme until you change it. Use theme value puts the theme's value back.
 - The Terminal list holds only fixed-width fonts.
 - The values stay in effect when you disable this plugin.
 

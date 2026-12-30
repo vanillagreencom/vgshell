@@ -68,13 +68,10 @@ Item {
             rows.field.hintLink = data.link || "";
             verify(renderedFrame(rows));
             verify(waitForPolish(rows.Window.window));
-            const slot = rows.field.children.find(child => typeof child.textLineBelow === "function");
-            verify(slot !== undefined);
-            const hint = displayedTextItems(slot, true).find(child => child.role === "hint");
+            const hint = rows.field.children.find(child => child.objectName === "fieldRow").messageItem;
             verify(hint !== undefined);
             let reentrantMeasures = 0;
             hint.textChanged.connect(() => {
-                slot.textLineBelow();
                 verify(Number.isFinite(rows.field.lineBelow()));
                 verify(Number.isFinite(rows.field.inkBelow));
                 reentrantMeasures++;
@@ -83,7 +80,6 @@ Item {
             rows.field.lines = data.nextLines;
             if (data.hint !== data.nextHint) verify(reentrantMeasures > 0);
             verify(waitForPolish(rows.Window.window));
-            slot.textLineBelow();
             verify(Number.isFinite(rows.field.lineBelow()));
             verify(Number.isFinite(rows.field.inkBelow));
             verify(Number.isFinite(rows.below.topPadding));

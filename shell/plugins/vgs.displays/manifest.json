@@ -14,8 +14,8 @@
   "defaultSection": "right",
   "pane": { "group": "Hardware", "order": 20 },
   "requirements": [
-    {"command": "ddcutil", "packages": {"pacman": "ddcutil", "apt": "ddcutil", "dnf": "ddcutil", "nix": "ddcutil"}, "optional": true, "purpose": "Sets the brightness of external displays"},
-    {"command": "brightnessctl", "packages": {"pacman": "brightnessctl", "apt": "brightnessctl", "dnf": "brightnessctl", "nix": "brightnessctl"}, "optional": true, "purpose": "Sets the brightness of a laptop's built-in display"}
+    {"command": "ddcutil", "packages": {"pacman": "ddcutil", "apt": "ddcutil", "dnf": "ddcutil", "nix": "ddcutil"}, "optional": true, "setting": "brightnessStep", "purpose": "Sets the brightness of external displays"},
+    {"command": "brightnessctl", "packages": {"pacman": "brightnessctl", "apt": "brightnessctl", "dnf": "brightnessctl", "nix": "brightnessctl"}, "optional": true, "setting": "brightnessStep", "purpose": "Sets the brightness of a laptop's built-in display"}
   ],
   "systemSteps": ["apple-displays", "i2c-dev", "greeter"],
   "settings": {
@@ -50,11 +50,11 @@
   "status": {
     "hdrDisplay": {"type": "presence", "label": "HDR display", "hidden": true},
     "primaryOutputs": {"type": "choices", "label": "Primary displays"},
-    "greeterLayout": {"type": "state", "label": "Login screen layout", "group": "Displays", "hint": "Set up the login screen in [Login screen setup](page:vgs.greeter/Setup/greeter)"},
+    "greeterLayout": {"type": "state", "label": "Login screen layout", "group": "Displays", "hint": "Set it up on the [Login screen page](page:vgs.greeter/Settings/greeter)"},
     "displays": {"type": "data", "label": "Displays"},
     "assignments": {"type": "data", "label": "Display choices"},
-    "appleAccess": {"type": "state", "label": "Apple displays", "setup": "optional", "group": "Access", "hint": "Allow brightness control for Apple displays", "action": {"label": "Allow", "system": "apple-displays"}},
-    "ddcAccess": {"type": "state", "label": "External displays", "setup": "optional", "group": "Access", "hint": "Allow brightness control for external displays", "action": {"label": "Allow", "system": "i2c-dev"}},
+    "appleAccess": {"type": "state", "label": "Apple displays", "setup": "optional", "setting": "brightnessStep", "hint": "Allow brightness control for Apple displays", "action": {"label": "Allow", "system": "apple-displays"}},
+    "ddcAccess": {"type": "state", "label": "External displays", "setup": "optional", "setting": "brightnessStep", "hint": "Allow brightness control for external displays", "action": {"label": "Allow", "system": "i2c-dev"}},
     "ddcTool": {"type": "state", "label": "External display support", "group": "Access"},
     "backlightTool": {"type": "state", "label": "Built-in display support", "group": "Access"}
   }

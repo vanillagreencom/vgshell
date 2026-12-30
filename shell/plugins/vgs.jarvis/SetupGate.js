@@ -19,14 +19,14 @@ function setupValue(value, requires, missing, required) {
     var lacking = requires.filter(function (command) { return missing.indexOf(command) !== -1; });
     if (lacking.length === 0) return value;
     var withheld = { tone: "warning", text: "Needs " + lacking.join(" and "),
-        hint: "Review missing or outdated tools in [Setup](page:vgs.jarvis/Setup)" };
+        hint: "[Install the missing tools](page:vgs.jarvis/Settings/tool:" + lacking[0] + ") first" };
     if (value.action === "dictation") { withheld.action = "dictation"; delete withheld.hint; }
     else if (required === true) withheld.action = "tools";
     else if (typeof value.action !== "string") withheld.action = false;
     return withheld;
 }
 
-// Only required plugin tools divert a named step to Setup's tools action.
+// Only required plugin tools divert a named step to the core's tools action.
 // An optional tool keeps the declared TUI action: its launcher opens the
 // requirement notice for that script. Dictation gets voxtype ready itself.
 var ACTION_REQUIRES = { dictation: ["voxtype"] };
@@ -105,7 +105,7 @@ var ELEVENLABS_UNREAD = "Jarvis could not read the voices of your ElevenLabs key
 // the step gives, since its action already says to set it up.
 var TODO = {
     "brain=unselected": "Set [Provider and key](page:vgs.jarvis/Settings/brain) under AI model",
-    "brain=account-unavailable": "The chosen app or key is unavailable: [add a key or sign in](page:vgs.jarvis/Setup/providerKeys)",
+    "brain=account-unavailable": "The chosen app or key is unavailable: [add a key or sign in](page:vgs.jarvis/Settings/providerKeys)",
     "brain=model-required": "Set a [Model](page:vgs.jarvis/Settings/model)",
     "brain=models-reading": "Jarvis is reading the local server model list",
     "brain=models-unavailable": "Check the local server, then [choose a model](page:vgs.jarvis/Settings) under AI model and press Talk to try again",
@@ -113,14 +113,14 @@ var TODO = {
     "brain=key-models-reading": "Jarvis is reading the provider's model list",
     "brain=key-models-unavailable": "Jarvis could not choose a model. Check your key or choose another provider under [AI model](page:vgs.jarvis/Settings/brain).",
     "brain=signed-out": "Sign in to the chosen AI app, then [choose it under AI model](page:vgs.jarvis/Settings)",
-    "brain=pi-update": "Jarvis needs Pi 1.1.0 or later: [review all missing or outdated tools under Optional tools on the Setup tab](page:vgs.jarvis/Setup), or choose another app under AI model",
+    "brain=pi-update": "Jarvis needs Pi 1.1.0 or later: [update Pi](page:vgs.jarvis/Settings/tool:pi), or choose another app under AI model",
     "brain=accounts-unreadable": "Jarvis could not read your apps and keys. Add a key with Add API key to use an AI model.",
-    "speech=live-account-unselected": "[Add an API key under Providers and keys on the Setup tab](page:vgs.jarvis/Setup/providerKeys): OpenAI for Realtime, Gemini for Gemini Live or ElevenLabs for ElevenLabs",
-    "speech=live-account-unreadable": "Jarvis could not read your voice key: [check it under Providers and keys on the Setup tab](page:vgs.jarvis/Setup/providerKeys)",
+    "speech=live-account-unselected": "[Add an API key under Providers and keys](page:vgs.jarvis/Settings/providerKeys): OpenAI for Realtime, Gemini for Gemini Live or ElevenLabs for ElevenLabs",
+    "speech=live-account-unreadable": "Jarvis could not read your voice key: [check it under Providers and keys](page:vgs.jarvis/Settings/providerKeys)",
     "speech=live-key-required": "Set an [API key](page:vgs.jarvis/Settings/voiceAccount) for your voice provider. OpenAI Realtime uses an OpenAI key, Gemini Live uses a Google key, and ElevenLabs uses an ElevenLabs key. Use Add API key to store a new key.",
     "speech=elevenlabs-voice": ELEVENLABS_UNREAD,
     "speech=local-not-ready": "Set up the local voice again",
-    "speech=local-ready-timeout": "Local voice did not get ready. See [Setup > Voice](page:vgs.jarvis/Setup/setupVoice).",
+    "speech=local-ready-timeout": "Local voice did not get ready. See [Voice](page:vgs.jarvis/Settings/setupVoice).",
 };
 // Local voice that did not get ready in time is set up: its step states
 // that result in place of To do, and the bar shows the step's hint for it
@@ -141,7 +141,7 @@ var CAUTION = {
 var DICTATION = {
     "speech=dictation-absent": { tone: "warning", text: TO_DO, hint: "Set up dictation so the local voice can hear you", action: "dictation" },
     "speech=dictation-failed": { tone: "warning", text: TO_DO, hint: "Set up dictation again", action: "dictation" },
-    "speech=dictation-elsewhere": { tone: "warning", text: "Another voxtype runs", hint: "Stop the other voxtype beside [Other dictation service in Voice Setup](page:vgs.voice/Setup)" },
+    "speech=dictation-elsewhere": { tone: "warning", text: "Another voxtype runs", hint: "Stop it beside [Other dictation service](page:vgs.voice/Settings/otherService)" },
     "speech=dictation-device": { tone: "warning", text: "Dictation uses another microphone", hint: "The local voice hears the system default microphone: choose it with [Configure in Settings > Voice](page:vgs.voice/Settings)" }
 };
 // Causes whose step the voice setup action cannot complete: the user
@@ -291,7 +291,7 @@ var HOME_READY = { tone: "ok", text: "Done" };
 // needed, and a caution draws its warning chip on this row alone
 // (Steps.stepView). A missing kendex links the required tools, whose own
 // step reads To do.
-var TOOLS_HINT = "Review missing or outdated tools in [Setup](page:vgs.jarvis/Setup)";
+var TOOLS_HINT = "[Install the missing tools](page:vgs.jarvis/Settings/Attention) first";
 var SOURCE_REFRESH = "kendex source refresh gets the package source again without changing a file in this folder";
 var COULD_NOT_CHECK = "Could not check";
 var PACKAGE_READINGS = {
@@ -380,7 +380,7 @@ function startTextInfo(layers, causes, home) {
     }).join("\n") + ".";
 }
 // The Conversation start text row (the manifest's startText), an optional
-// Setup step, from SIZE, the daemon's last start-text message's size or
+// step, from SIZE, the daemon's last start-text message's size or
 // null before one, and CAUSES, its last answer's: Within its target, or
 // Longer than its target while a text exceeds its budget (OVER_BUDGET),
 // with the owner's sentence (Jarvis settings design, decision 5) and an
@@ -426,7 +426,7 @@ function instructionsReading(shown, home) {
             hint: "Set a [Home folder](page:vgs.jarvis/Settings/home) for your instructions" }
         : shown.kind === "unreadable" || shown.kind === "missing" ? { tone: "info",
             text: shown.kind === "missing" ? "File is missing" : "Cannot be read", available: false,
-            hint: "Complete the [Home folder](page:vgs.jarvis/Setup/setupHome) step first" }
+            hint: "Complete the [Home folder](page:vgs.jarvis/Settings/setupHome) step first" }
         : null;
     if (value === null) throw new Error("jarvis-setup: instructions=" + shown.kind + " unexpected");
     if (shown.overBudget)
@@ -773,7 +773,7 @@ var UNCHECKED = { tone: "warning", text: "Not checked", action: false,
 // The AI model step declares named actions, Add API key ("key") and Sign in
 // ("signIn"), so its value names the one that applies or carries no
 // action: the manifest judge refuses a boolean on it. A Pi below its floor
-// offers neither: the page's Requirements section updates it.
+// offers neither: its own row on Settings updates it.
 function noAction(value) {
     var out = Object.assign({}, value);
     delete out.action;
@@ -935,10 +935,8 @@ function voiceChoice(keys, voice, named) {
 // (owner, VGS-2735). Remove recording stays offered whatever the voice.
 // `recording` and `tierReady` are setup-local's, for this row only; a
 // failed read has neither. The row words its state: a failed read's keyed
-// line stays off it. It is an optional step of the Setup tab, as Browser
-// and Input are: any state but ready reads info, so it never makes Jarvis
-// read Setup needed nor takes the page's primary action from a required
-// step (Steps.js stepOpen).
+// line stays off it. It is an optional step, as Browser and Input
+// are: any state but ready reads info.
 var CLONE_WITHHELD = {
     provider: { text: "Needs the Local voice", hint: "The cloned voice speaks only through Local in [Provider](page:vgs.jarvis/Settings/voiceProvider)" },
     tier: { text: "Needs the Large model", hint: "The cloned voice needs the Large model in [Local voice model](page:vgs.jarvis/Settings/localTier), and the Large model runs only on an NVIDIA graphics card" },
@@ -1091,7 +1089,7 @@ function fleetStep(home, tool, watch) {
 // a Done home without the mail tool offers the same route as that step
 // (homeSetupRoute, by MAIN), under the same label. The core withholds it
 // behind the requirement notice while one of its tools is missing.
-var FLEET_HOME_FIRST = "Set up this home folder first in [Home folder](page:vgs.jarvis/Setup/setupHome)";
+var FLEET_HOME_FIRST = "Set up this home folder first in [Home folder](page:vgs.jarvis/Settings/setupHome)";
 function fleetRoute(value, homeReady, main) {
     if (value.action === "repairWatch") return value;
     if (value.hidden === true || value.action !== true) return noAction(value);
@@ -1118,7 +1116,7 @@ var SESSION_BLOCKS = {
     "not-app": { text: "Optional", hint: "No session can start with an API key or a local model: Start asks for a signed-in app", action: "start" },
     "no-home": { text: "Optional", hint: "No session can start until [Home folder](page:vgs.jarvis/Settings/home) sets a folder" },
     "package": { text: "Cannot start", hint: "This home folder's Jarvis package has no session program. Repair restores it with kendex.", action: "repair" },
-    "not-set-up": { text: "Optional", hint: "Set up this home folder first in [Home folder](page:vgs.jarvis/Setup/setupHome)" },
+    "not-set-up": { text: "Optional", hint: "Set up this home folder first in [Home folder](page:vgs.jarvis/Settings/setupHome)" },
     "unread": { text: "Cannot start", hint: "The Jarvis session program did not answer as expected. Try again.", action: "retry" },
     "home-link": { text: "Cannot start", hint: HOME_TODO["home=link"].hint },
     "home-kind": { text: "Cannot start", hint: HOME_STEP_TODO },
@@ -1162,7 +1160,7 @@ var SESSION_ROWS = {
     "blocked record-unreadable": { tone: "warning", text: "Cannot start", hint: "Jarvis cannot read its saved session record" },
     "blocked sign-in-required": { tone: "warning", text: "Cannot start", detail: true },
     "blocked selection-conflict": { tone: "warning", text: "Cannot start", hint: "Jarvis found no account its app can start with" },
-    "blocked tmux-missing": { tone: "warning", text: "Cannot start", hint: "No session can start without tmux: [review all missing or outdated tools under Optional tools on the Setup tab](page:vgs.jarvis/Setup)" },
+    "blocked tmux-missing": { tone: "warning", text: "Cannot start", hint: "No session can start without tmux: [install tmux](page:vgs.jarvis/Settings/tool:tmux)" },
     "blocked app-missing": { tone: "warning", text: "Cannot start", hint: "No session can start, because the app of the selected account is not installed" },
     "blocked trust-required": { tone: "warning", text: "Cannot start", detail: true, action: "retry" },
     "failed launch-failed": { tone: "danger", text: "Not started", detail: true, action: "retry" },
@@ -1230,9 +1228,9 @@ function sessionStart(wanted, result, role) {
 // The Setup summary SETUP beside SESSION, the Jarvis session row
 // (sessionStart). The session is optional, so it never makes Jarvis not
 // ready, but a Ready summary names a session the user must fix, as one
-// link to the row on Setup that holds the fix: the page gives one
+// link to the row that holds the fix: the page gives one
 // judgement.
-var SESSION_FAULT = "[Jarvis session cannot start](page:vgs.jarvis/Setup/sessionStart)";
+var SESSION_FAULT = "[Jarvis session cannot start](page:vgs.jarvis/Settings/sessionStart)";
 var SESSION_FAULTS = { warning: SESSION_FAULT, danger: SESSION_FAULT };
 function sessionSummary(setup, session) {
     if (setup.tone !== "ok" || !Object.prototype.hasOwnProperty.call(SESSION_FAULTS, session.tone)) return setup;
@@ -1328,7 +1326,7 @@ function jarvisMain(reach) {
 
 // The Local voice reading VALUE under a voice that hears the user
 // elsewhere (localVoiceStep): that state, in the info tone while it is not
-// ok, since that voice needs no local voice. The Setup tab's optional steps
+// ok, since that voice needs no local voice. Optional steps
 // take their chip from the page (Steps.stepView), so they need no tone.
 function optionalStep(value) {
     return value.tone === "ok" ? value : Object.assign({}, value, { tone: "info" });
@@ -1460,7 +1458,7 @@ function tierRun(wanted, pick, ready) {
 // cancelled run (130) or one that finished left another tier than the
 // wanted one ready, the setting names that tier, "auto" for the pick, so
 // the page shows what is installed. A run that failed keeps the model the
-// user chose, which the Setup step's retry installs; a run that left none
+// user chose, which the step's retry installs; a run that left none
 // keeps it too. CODE null is a run whose end gave no code.
 function tierAfterRun(wanted, pick, ready, code) {
     if (wantedTier(wanted, pick) === ready) return null;

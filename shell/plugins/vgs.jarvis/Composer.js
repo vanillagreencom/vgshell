@@ -10,7 +10,7 @@ function refusalText(key) {
     if (key === "busy") return "Jarvis is working. Wait, or press Stop.";
     if (key === "held") return "Jarvis is waiting for your answer. Confirm or cancel the request first.";
     if (key === "duplex") return "This voice provider takes speech only. Change the voice provider to type to Jarvis.";
-    return "Jarvis is not ready. Check its Setup tab.";
+    return "Jarvis is not ready. Check its Settings.";
 }
 
 function draft(current, text, state) {

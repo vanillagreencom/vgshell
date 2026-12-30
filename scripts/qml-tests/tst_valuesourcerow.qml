@@ -132,11 +132,11 @@ Item {
             return Qt.point((span.left + span.right) / 2, span.line * message.linePitch + message.linePitch / 2);
         }
 
-        function test_a_theme_value_is_set_by_theme_in_muted_text() {
-            compare(row.messageKind, "theme");
-            compare(row.warningTone, "muted");
-            verify(row.warning !== "");
-            compare(messageOf(row).linked, false, "the line offers nothing");
+        // A value that follows the theme needs no word and no action.
+        function test_a_theme_value_says_nothing() {
+            compare(row.messageKind, "");
+            compare(row.warning, "");
+            compare(messageOf(row).visible, false);
             compare(row.shownValue, 4);
         }
 
@@ -151,7 +151,7 @@ Item {
             compare(link.end, message.plain.length, "the action ends the line");
             verify(link.start > row.messageText("user").length && message.plain.indexOf(row.messageText("user")) === 0, "the action follows the theme's value");
             verify(Qt.colorEqual(message.linkColor, Theme.color.accent), "in the link colour");
-            compare(message.role, "tooltip", "in the line's small text");
+            compare(message.role, "hint", "in the row's one hint line");
             compare(row.actionItem, null, "no action stands apart from the line");
             compare(row.shownValue, 12);
         }
@@ -173,7 +173,6 @@ Item {
             compare(row.hyprlandConfigValue, 10, "the row reads its own path's value");
             compare(row.messageKind, "config");
             compare(row.warningTone, "warning");
-            compare(messageOf(row).role, "tooltip", "the line draws in the tooltip role, 1 px under hint");
             verify(row.warning.indexOf(row.formatValue(10)) !== -1, "the line names the configured value");
             compare(linkSignals(), ["openHyprlandConfig", "useHyprlandValue", "useThemeValue"]);
             row.source = "theme";

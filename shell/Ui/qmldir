@@ -78,6 +78,7 @@ ListEntrance 1.0 layout/ListEntrance.qml
 Disclosure 1.0 layout/Disclosure.qml
 SectionHeader 1.0 layout/SectionHeader.qml
 Section 1.0 layout/Section.qml
+NeedsAttention 1.0 layout/NeedsAttention.qml
 GroupList 1.0 layout/GroupList.qml
 Card 1.0 layout/Card.qml
 AngledCard 1.0 layout/AngledCard.qml

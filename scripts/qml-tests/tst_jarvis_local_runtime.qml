@@ -57,7 +57,7 @@ Item {
                 requirements: { missing: [], revision: 0 },
                 tui: { state: {} },
                 status: {
-                    viewedTab: "Setup",
+                    viewedTab: "Settings",
                     isOk: PluginLogic.statusReplyOk,
                     set: (key, value) => { fleet.published = value; return "ok"; }
                 }
@@ -84,7 +84,7 @@ Item {
             }
             do { answer("running"); } while (probe.running);
             compare(fleet.published.tone, "ok");
-            // The manager stops the watch while the same Setup page stays open.
+            // The manager stops the watch while the same Settings tab stays open.
             tryCompare(probe, "running", true, 12000);
             answer("stopped");
             compare(fleet.published.tone, "warning");

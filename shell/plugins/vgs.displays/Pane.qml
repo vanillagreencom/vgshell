@@ -63,7 +63,7 @@ FocusScope {
     readonly property var screenChoices: Logic.screenChoices(list.items, outputs)
     // The access entries that need a step, as the core's status rows give
     // them.
-    readonly property var accessRows: shell === null ? [] : shell.status.rows.filter(r => r.group === "Access" && r.report === "reported" && Logic.accessNeeded(r.value))
+    readonly property var accessRows: shell === null ? [] : shell.status.rows.filter(r => Logic.ACCESS_KEYS.indexOf(r.key) !== -1 && r.report === "reported" && Logic.accessNeeded(r.value))
     // The refusal the last step was answered with, "" for none.
     property string problem: ""
     // The refusal the last Dimming write was answered with, "" for none.
@@ -619,6 +619,9 @@ FocusScope {
 
                             Flow {
                                 readonly property real firstLineHeight: screenSelect.height
+                                // The list ends on the control edge, with
+                                // Identify before it.
+                                layoutDirection: Qt.RightToLeft
                                 width: screenField.valueRoom
                                 spacing: Theme.stack.inline
 

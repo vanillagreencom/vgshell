@@ -37,7 +37,7 @@ FENCE = "```"
 
 
 # Status entries of each page placement: a required and an optional
-# Setup step, a Details fact with `setup` false, a list of rows and a
+# step, a Details fact with `setup` false, a list of rows and a
 # hidden entry.
 STEPS = ('{ "ready": { "type": "state", "label": "Ready", "setup": true }, "extra": { "type": "state", "label": "Extra", "setup": "optional" },'
          ' "fact": { "type": "state", "label": "Fact", "setup": false }, "pairs": { "type": "rows", "label": "Pairs" },'
@@ -150,7 +150,7 @@ ROWS = [
     ("a core TUI script's drawn line", {"../../../bin/vgshell-acme": "#!/usr/bin/env bash\nsource \"lib/tui.sh\"\nvgs_tui_warn \"Run vgshell doctor to check it.\"\n"}, "instruction", "bin/vgshell-acme:3"),
     ("a secrets label telling the user to run a command", {"manifest.json": manifest(capabilities='["secrets"]', secrets='{ "service": "acme", "label": "Run `vgshell doctor` first" }')}, "instruction", "manifest.json:secrets.label"),
     ("a manifest hint naming a Settings path", {"manifest.json": manifest(capabilities='["status"]', status='{ "a": { "type": "text", "label": "A", "hint": "Choose a model in Settings > Model." } }')}, "page-reference", "manifest.json:status.a.hint"),
-    ("a string naming a section of a page", {"Logic.js": '.pragma library\nvar NOTE = "Install it under Requirements to use it.";\n'}, "page-reference", "Logic.js:2"),
+    ("a string naming a section of a page", {"Logic.js": '.pragma library\nvar NOTE = "Install it under Extras to use it.";\n'}, "page-reference", "Logic.js:2"),
     ("a string naming the Plugins window as a place", {"Logic.js": '.pragma library\nvar NOTE = "Turn it on in Plugins.";\n'}, "page-reference", "Logic.js:2"),
     ("a string naming a page by its name", {"Service.qml": qml('    Label { text: "Select Connect on the Token Store page." }')}, "page-reference", "Service.qml:3"),
     ("a TUI line naming a page and its button", {"tui/setup.sh": "#!/usr/bin/env bash\nsource \"$VGS_TUI_LIB\"\nvgs_tui_error \"Setup failed. Open Setup settings and select Set up to try again.\"\n"}, None, None),
@@ -158,29 +158,30 @@ ROWS = [
     ("a page reference whose target the next literal adds", {"Service.qml": qml('    Label { text: "Turn it on [in Plugins](page:" + id + ")." }')}, None, None),
     ("a page named by the words of a manifest link", {"manifest.json": manifest(schema='{ "a": { "type": "boolean", "label": "A", "description": "Open the Account page.", "link": { "text": "Account page", "url": "https://example.org/account" } } }')}, None, None),
     ("a nonexistent bare page target in a manifest", {"manifest.json": manifest(description='"Open [w](page:vgs.nosuch)."')}, "page-reference-target", "manifest.json:description"),
-    ("a nonexistent tab target in a manifest", {"manifest.json": manifest(description='"Open [w](page:vgs.nosuch/Setup)."')}, "page-reference-target", "manifest.json:description"),
+    ("a nonexistent tab target in a manifest", {"manifest.json": manifest(description='"Open [w](page:vgs.nosuch/Details)."')}, "page-reference-target", "manifest.json:description"),
     ("a nonexistent field target in a manifest", {"manifest.json": manifest(description='"Open [w](page:vgs.nosuch/Settings/home)."')}, "page-reference-target", "manifest.json:description"),
     ("a nonexistent page target in QML", {"Service.qml": qml('    Label { text: "[w](page:vgs.nosuch)" }')}, "page-reference-target", "Service.qml:3"),
-    ("a nonexistent tab target in JavaScript", {"Logic.js": '.pragma library\nvar NOTE = "[w](page:vgs.nosuch/Setup)";\n'}, "page-reference-target", "Logic.js:2"),
-    ("an existing page target with a tab", {"Service.qml": qml('    Label { text: "[Setup page](page:acme.setup/Setup)" }')}, None, None),
+    ("a nonexistent tab target in JavaScript", {"Logic.js": '.pragma library\nvar NOTE = "[w](page:vgs.nosuch/Details)";\n'}, "page-reference-target", "Logic.js:2"),
+    ("an existing page target with a tab", {"Service.qml": qml('    Label { text: "[Setup page](page:acme.setup/Settings)" }')}, None, None),
     ("a field target naming no field of its plugin", {"manifest.json": manifest(description='"Open [w](page:acme.setup/Settings/nosuch)."')}, "page-reference-field", "manifest.json:description"),
     ("a field target in QML naming no field", {"Service.qml": qml('    Label { text: "[Home](page:acme.setup/Settings/nosuch)" }')}, "page-reference-field", "Service.qml:3"),
     ("an existing field target", {"manifest.json": manifest(schema='{ "a": { "type": "boolean", "label": "A" } }', description='"Open [w](page:acme.setup/Settings/a)."')}, None, None),
     ("a Keys target on a page that draws its Keys section", {"manifest.json": manifest(capabilities='["shortcut"]', hyprland='{ "binds": [{ "shortcut": "go", "key": "SUPER+G" }] }', description='"Open [w](page:acme.setup/Settings/Keys)."')}, None, None),
     ("a Keys target on a page with no key", {"manifest.json": manifest(description='"Open [w](page:acme.setup/Settings/Keys)."')}, "page-reference-field", "manifest.json:description"),
-    ("a Setup target naming a Details row", {"manifest.json": manifest(description='"Open [w](page:acme.setup/Setup/nosuch)."')}, "page-reference-field", "manifest.json:description"),
-    ("a Setup target naming its required step", {"manifest.json": manifest(status=STEPS, description='"Open [w](page:acme.setup/Setup/ready)."')}, None, None),
-    ("a Setup target naming its optional step", {"manifest.json": manifest(status=STEPS, description='"Open [w](page:acme.setup/Setup/extra)."')}, None, None),
-    ("a Setup target naming required tools", {"manifest.json": manifest(requirements='[{"command":"fixture","purpose":"Enables the fixture"}]', description='"Open [w](page:acme.setup/Setup/required-tools)."')}, None, None),
-    ("a Setup target naming optional tools", {"manifest.json": manifest(requirements='[{"command":"fixture","optional":true,"purpose":"Enables an optional feature"}]', description='"Open [w](page:acme.setup/Setup/optional-tools)."')}, None, None),
-    ("a Setup target naming request-only tools", {"manifest.json": manifest(requirements='[{"command":"fixture","optional":true,"requestOnly":true,"purpose":"Enables an optional feature"}]', description='"Open [w](page:acme.setup/Setup/optional-tools)."')}, "page-reference-field", "manifest.json:description"),
-    ("a Setup target naming a Details fact", {"manifest.json": manifest(status=STEPS, description='"Open [w](page:acme.setup/Setup/fact)."')}, "page-reference-field", "manifest.json:description"),
+    ("an Attention target on a page with a step", {"manifest.json": manifest(status=STEPS, description='"Open [w](page:acme.setup/Settings/Attention)."')}, None, None),
+    ("an Attention target on a page with nothing to set up", {"manifest.json": manifest(description='"Open [w](page:acme.setup/Settings/Attention)."')}, "page-reference-field", "manifest.json:description"),
+    ("a Settings target naming its required step", {"manifest.json": manifest(status=STEPS, description='"Open [w](page:acme.setup/Settings/ready)."')}, None, None),
+    ("a Settings target naming its optional step", {"manifest.json": manifest(status=STEPS, description='"Open [w](page:acme.setup/Settings/extra)."')}, None, None),
+    ("a Settings target naming required tools", {"manifest.json": manifest(requirements='[{"command":"fixture","purpose":"Enables the fixture"}]', description='"Open [w](page:acme.setup/Settings/tool:fixture)."')}, None, None),
+    ("a Settings target naming optional tools", {"manifest.json": manifest(requirements='[{"command":"fixture","optional":true,"purpose":"Enables an optional feature"}]', description='"Open [w](page:acme.setup/Settings/tool:fixture)."')}, None, None),
+    ("a Settings target naming request-only tools", {"manifest.json": manifest(requirements='[{"command":"fixture","optional":true,"requestOnly":true,"purpose":"Enables an optional feature"}]', description='"Open [w](page:acme.setup/Settings/tool:fixture)."')}, "page-reference-field", "manifest.json:description"),
+    ("a Settings target naming a Details fact", {"manifest.json": manifest(status=STEPS, description='"Open [w](page:acme.setup/Settings/fact)."')}, "page-reference-field", "manifest.json:description"),
     ("a Details target naming a fact", {"manifest.json": manifest(status=STEPS, description='"Open [w](page:acme.setup/Details/fact)."')}, None, None),
-    ("a Details target naming a Setup step", {"manifest.json": manifest(status=STEPS, description='"Open [w](page:acme.setup/Details/ready)."')}, "page-reference-field", "manifest.json:description"),
+    ("a Details target naming a step", {"manifest.json": manifest(status=STEPS, description='"Open [w](page:acme.setup/Details/ready)."')}, "page-reference-field", "manifest.json:description"),
     ("a Details target naming a list of rows", {"manifest.json": manifest(status=STEPS, description='"Open [w](page:acme.setup/Details/pairs)."')}, "page-reference-field", "manifest.json:description"),
     ("a Details target naming a hidden entry", {"manifest.json": manifest(status=STEPS, description='"Open [w](page:acme.setup/Details/quiet)."')}, "page-reference-field", "manifest.json:description"),
     ("a target completed after a literal plugin prefix", {"Service.qml": qml('    Label { text: "[Setup page](page:vgs.nosuch" + id + ")" }')}, None, None),
-    ("a template argument target", {"Service.qml": qml('    Label { text: `[Setup page](page:${id}/Setup)` }')}, None, None),
+    ("a template argument target", {"Service.qml": qml('    Label { text: `[Setup page](page:${id}/Settings)` }')}, None, None),
     ("an empty target opens the plugin list", {"Service.qml": qml('    Label { text: "[Plugins](page:)" }')}, None, None),
 ]
 
@@ -358,7 +359,7 @@ def plugin_target_failures():
     failures = []
     for target, status in (("acme.sibling", 0), ("vgs.nosuch", 1)):
         with tempfile.TemporaryDirectory() as tmp:
-            root = build(tmp, {"Service.qml": qml('    Label { text: "[w](page:' + target + '/Setup)" }')})
+            root = build(tmp, {"Service.qml": qml('    Label { text: "[w](page:' + target + '/Settings)" }')})
             os.mkdir(os.path.join(root, "plugins", "acme.sibling"))
             # A file with the target's name is not a plugin directory.
             with open(os.path.join(root, "plugins", "vgs.nosuch"), "w") as file:
@@ -413,8 +414,8 @@ CONTROLS = [
     ("a manifest string's page reference", "                pages.append((path, where, excerpt))", "                pass"),
     ("a string literal's page reference", "                    pages.append((path, line, excerpt))", "                    pass"),
     ("a literal target needs a plugin directory", "            if target.group(1) not in targets:", "            if False:"),
-    ("a tab target needs a plugin directory", r'(?:/(Settings|Setup|Details)/([^\s()/$]+)|/[^\s()/$]+)?\)', r'\)'),
-    ("a field target needs a plugin directory", r'/(Settings|Setup|Details)/([^\s()/$]+)|', r''),
+    ("a tab target needs a plugin directory", r'(?:/(Settings|Details)/([^\s()/$]+)|/[^\s()/$]+)?\)', r'\)'),
+    ("a field target needs a plugin directory", r'/(Settings|Details)/([^\s()/$]+)|', r''),
     # Where a tab places a row is the page's judges' rule (bin/lib/page-rows.js,
     # Steps.js), which their own suites pin; the check holds a reference to
     # the rows of the tab it names.
