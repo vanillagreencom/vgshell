@@ -132,7 +132,7 @@ PY
 }
 
 scene_updates() { # MODE
-  local command commands at fixture box power_fixture=false
+  local command commands at fixture box power_fixture=false was before="$failures"
   devices_ready updates-shot || return 0
   updates_requirement_standins=()
   commands="$(python3 -c 'import json,sys; print("\n".join(r["command"] for r in json.load(open(sys.argv[1]))["requirements"] if "command" in r))' "$repo/shell/plugins/vgs.updates/manifest.json")" ||
@@ -146,9 +146,21 @@ scene_updates() { # MODE
     power_start_mocks shots-updates
     power_fixture=true
   fi
-  updates_snapshot_plant
+  was="$(plugin_enabled vgs.updates)" && [[ $was == True || $was == False ]] ||
+    { fail "the Updates enablement is unreadable"; return 1; }
+  updates_snapshot_plant || return 1
   tree_rescan "the Updates requirement stand-ins are scanned"
   expect "enabling vgs.updates for its page shots is allowed" ok ipc shell setPluginEnabled vgs.updates true
+  # Panels can already have started Updates. Its cache reader runs once
+  # at startup, so hand the new file to that service after its first read.
+  if [[ $was == True ]]; then
+    expect_poll "the running Updates service has read its startup cache" true ipc smoke readInstance service vgs.updates cacheRead
+    [[ $failures == "$before" ]] || return 1
+    fixture="$(python3 -c 'import json,sys; print(json.dumps({"args": [sys.stdin.read()]}))' <"$home/.local/state/vgshell/updates/status.json")" ||
+      { fail "the planted Updates snapshot is unreadable"; return 1; }
+    shots_baseline_safety expect "the running Updates service accepts the planted snapshot" true ipc smoke invokeInstanceArgs service vgs.updates acceptCache "$fixture"
+    [[ $failures == "$before" ]] || return 1
+  fi
   expect_poll "the updates service reads the planted snapshot" 6 updates_pending
   expect "the updates service runs no check" False updates_checking
   close_notices
