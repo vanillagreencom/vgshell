@@ -2106,7 +2106,8 @@ async function cases(kit, server, only = null, mutation = false) {
             : null;
         if (read) server.replies.push(calls(read));
         server.replies.push(name === "stop" ? pause(end) : text(answer));
-        await confirmRelease(w);
+        // Standard safety admits a new folder without a card.
+        if (result !== null) await confirmRelease(w);
         await requested(w, first + (read ? 3 : 2), "the brain receives the result");
         const expectedCalls = [result ? "screen.task" : "files.mkdir"];
         if (read) expectedCalls.push(read.name.replace("_", "."));
@@ -4802,7 +4803,7 @@ async function groupPlants(root, server) {
         ["late-replaced-brain", "if (running !== null) c.late.set(", "if (false) c.late.set(", "stale-outcome-replaced"],
         ["late-result", "c.results.push(lateItem(late.call, value.outcome, item));", "void lateItem;", "stale-outcome"],
         ["fleet-line-absent", "CALL_LINES[tool]?.", "CALL_LINES[tool === 'fleet.request' ? '' : tool]?.", "fleet-request-completed-silent"],
-        ["remember-line-absent", "value.results[0].line ?? value.outcome", "value.outcome", "fleet-forward-remember-delivered"],
+        ["remember-line-absent", "result.line ?? value.outcome", "value.outcome", "fleet-forward-remember-delivered"],
         ["fleet-route-kept", "fleetRoute(router.offer()) !== c.fleet", "false", "fleet-route"],
         ["fleet-resume-route-kept", "fleetRoute(router.offer()) !== c.fleet", "c.owner === e.owner && fleetRoute(router.offer()) !== c.fleet", "fleet-route-resume"],
         ["fixed-line-repeated", "            if (turn.fixed.has(key)) return;\n", "", "screen-signed-out"],
@@ -4820,8 +4821,8 @@ async function groupPlants(root, server) {
         ["history-taint", "router.observe(turn, labels);", "void reply;", "history-taint"],
         ["toggle-detection", 'transcribe(frames, { detect: e.mode !== "hold" })',
             'transcribe(frames, { detect: false })', "toggle-turns"],
-        ["speech-gates-brain", 'if (event.reason === "tool-calls") next(c, turn);\n                    else {\n                        clearProgress(turn);\n                        turn.phase = "done";\n                        c.turn = null;\n                        turn.speech?.end();\n                        concluded(c, turn);',
-            'if (event.reason === "tool-calls") next(c, turn);\n                    else {\n                        clearProgress(turn);\n                        turn.phase = "done";\n                        c.turn = null;\n                        turn.speech?.end();\n                        await new Promise(resolve => turn.speech.readable.once("close", resolve));\n                        concluded(c, turn);', "long-speech"],
+        ["speech-gates-brain", '                        clearProgress(turn);\n                        turn.phase = "done";\n                        c.turn = null;\n                        turn.speech?.end();\n                        concluded(c, turn);',
+            '                        clearProgress(turn);\n                        turn.phase = "done";\n                        c.turn = null;\n                        turn.speech?.end();\n                        await new Promise(resolve => turn.speech.readable.once("close", resolve));\n                        concluded(c, turn);', "long-speech"],
         ["net-not-closed", "        c.retired.clear();\n        c.net.close();\n        retired = { gen: c.gen, closed: quiet, context: c };",
             "        c.retired.clear();\n        retired = { gen: c.gen, closed: quiet, context: c };", "conversation-end"],
         ["observe-teardown", "if (conversation !== null && (s.gen !== conversation.gen || s.conversation.kind === \"ended\")) end(!changedHistory);", "void s;", "settings-change"],
@@ -4845,8 +4846,8 @@ async function groupPlants(root, server) {
         ["audit-skipped", '"pending"), start);\n        if (result.kind !== "started") fail("audit-write");\n        return result.value;',
             '"pending"), () => {});\n        void result;\n        return start();', "audit-refusal-line"],
         ["caption-dropped", "        caption(c, turn, sentence);\n", "", "turn-loop"],
-        ["caption-final", 'else {\n                        clearProgress(turn);\n                        turn.phase = "done";\n                        c.turn = null;\n                        turn.speech?.end();\n                        concluded(c, turn);\n                        turn.done("brain-done");',
-            'else {\n                        clearProgress(turn);\n                        turn.phase = "done";\n                        c.turn = null;\n                        turn.speech?.end();\n                        turn.done("brain-done");', "turn-loop"],
+        ["caption-final", '                        clearProgress(turn);\n                        turn.phase = "done";\n                        c.turn = null;\n                        turn.speech?.end();\n                        concluded(c, turn);\n                        turn.done("brain-done");',
+            '                        clearProgress(turn);\n                        turn.phase = "done";\n                        c.turn = null;\n                        turn.speech?.end();\n                        turn.done("brain-done");', "turn-loop"],
         ["caption-separator", "        if (turn.caption.length + 1 >= captionLimit) concluded(c, turn);\n", "", "caption-segments"],
         ["caption-bound", "const room = captionLimit - turn.caption.length;", "const room = Infinity;", "caption-segments"],
         ["caption-failure-final", "        concluded(c, turn);\n        const reason = keyed(error);", "        const reason = keyed(error);", "caption-segments"],
