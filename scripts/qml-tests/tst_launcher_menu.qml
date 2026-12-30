@@ -35,6 +35,7 @@ Item {
         id: hintLauncher
         property bool cursorActive: true
         property int selectedIndex: 0
+        property int layoutSerial: 0
         property string filterText: "f: sample"
         property string flyoutPath: ""
         property var freshIds: ({})

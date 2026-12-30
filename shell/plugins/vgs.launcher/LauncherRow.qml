@@ -188,13 +188,19 @@ Item {
     // keyboard-path: the launcher's KeyNav moves the cursor here, Enter activates it, and Shift+F10/Menu opens the file flyout
     MouseArea {
         id: mouseArea
+        property int pressSerial: -1
         anchors.fill: parent
         hoverEnabled: true
         PointerCursor {}
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         onEntered: row.launcher.selectFromPointer(row.index, row, { x: mouseX, y: mouseY })
         onPositionChanged: mouse => row.launcher.selectFromPointer(row.index, row, mouse)
+        onPressed: pressSerial = row.live ? row.launcher.layoutSerial : -1
+        onCanceled: pressSerial = -1
         onClicked: mouse => {
+            const serial = pressSerial;
+            pressSerial = -1;
+            if (!row.live || serial !== row.launcher.layoutSerial) return;
             row.launcher.selectFromClick(row.index);
             if (mouse.button === Qt.RightButton) {
                 if (row.kind === "file" || row.kind === "folder") {

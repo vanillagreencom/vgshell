@@ -857,15 +857,51 @@ Item {
         return ids;
     }
 
-    function markFresh(previous) {
+    function markFresh(previous, rows) {
         const fresh = {};
-        for (let i = 0; i < displayModel.count; i++) {
-            const id = displayModel.get(i).itemId;
-            if (!previous[id]) fresh[id] = true;
+        for (const r of rows) {
+            if (!previous[r.itemId]) fresh[r.itemId] = true;
         }
         freshIds = fresh;
         navReset = false;
         freshReset.restart();
+    }
+
+    // Qt ListModel moves retain delegates (Qt 6 ListModel.move). Keep a
+    // staying row's delegate when a rebuild changes its place or data; on a
+    // menu change (`reset`), clear and append so every row enters fresh.
+    function reconcileRows(rows, reset) {
+        if (reset) {
+            displayModel.clear();
+            for (const r of rows) displayModel.append(r);
+            return;
+        }
+        const needed = Object.create(null);
+        for (const r of rows) needed[r.itemId] = (needed[r.itemId] || 0) + 1;
+        let pos = 0;
+        while (pos < displayModel.count) {
+            const id = displayModel.get(pos).itemId;
+            if (needed[id] > 0) {
+                needed[id] -= 1;
+                pos += 1;
+            } else {
+                let end = pos + 1;
+                while (end < displayModel.count && !(needed[displayModel.get(end).itemId] > 0)) end += 1;
+                displayModel.remove(pos, end - pos);
+            }
+        }
+        for (let i = 0; i < rows.length; i++) {
+            const next = rows[i];
+            let at = i;
+            while (at < displayModel.count && displayModel.get(at).itemId !== next.itemId) at++;
+            if (at === displayModel.count) displayModel.insert(i, next);
+            else {
+                if (at !== i) displayModel.move(at, i, 1);
+                const current = displayModel.get(i);
+                for (const role of Object.keys(next))
+                    if (current[role] !== next[role]) displayModel.setProperty(i, role, next[role]);
+            }
+        }
     }
 
     Timer {
@@ -879,15 +915,15 @@ Item {
 
     function noticeRows() {
         const rows = [];
-        if (notice) rows.push(row("notice.now", "notice", "info", "", notice, "", "", ""));
+        if (notice) rows.push(row("notice:now", "notice", "info", "", notice, "", "", ""));
         if (requestMode || fileMode || !(searching || showCategories || activeMenu !== "root")) return rows;
         for (const shown of MenuModel.menuNotices(menuErrors, mergeError))
-            rows.push(row("notice.menu." + shown.source, "notice", "info", "", shown.source === "user" ? "Your menu is unavailable" : "The VGS menu is unavailable", "", MenuModel.menuErrorText(shown.error, shown.source === "user" ? userPath : shippedPath), ""));
+            rows.push(row("notice:menu:" + shown.source, "notice", "info", "", shown.source === "user" ? "Your menu is unavailable" : "The VGS menu is unavailable", "", MenuModel.menuErrorText(shown.error, shown.source === "user" ? userPath : shippedPath), ""));
         return rows;
     }
 
     function rebuildDisplay() {
-        cursorPlate.snap();
+        cursorPlate.rebuilt();
         const previous = displayedIds();
         let rows = [];
         const active = items[activeMenu] ? activeMenu : "root";
@@ -898,14 +934,16 @@ Item {
         else if (query) rows = MenuModel.searchRows(items, itemOrder, active, query, missing);
         else if (active !== "root" || showCategories) rows = MenuModel.menuRows(items, itemOrder, active, missing);
         if (!loadingMenu) rows = noticeRows().concat(rows);
-        displayModel.clear();
-        for (const r of rows) displayModel.append(r);
+        const reset = navReset;
+        markFresh(previous, rows);
+        reconcileRows(rows, reset);
         layoutSerial += 1;
-        markFresh(previous);
         if (displayModel.count === 0) selectedIndex = 0;
         else if (selectedIndex >= displayModel.count) selectedIndex = displayModel.count - 1;
         else if (selectedIndex < 0) selectedIndex = 0;
-        Qt.callLater(revealCursor);
+        resultList.forceLayout();
+        revealCursor();
+        cursorPlate.rebuilt();
     }
 
     // Rows fold on whole rows: the cursor row stays flush with the edge it
