@@ -9,7 +9,7 @@
 // order passes; layout not first, layout outside Readings, the shared
 // Readings fields out of order and an ungrouped field, which the page
 // draws before Readings, are refused), a hint that repeats its label, a Setup guide whose README holds
-// no heading of its anchor, a Details entry that offers an action (a Setup step and a hidden entry
+// no heading of its anchor, a Details entry that offers an action (a setup step and a hidden entry
 // pass), and the base listing: a directory without a manifest is not a plugin, an absent or
 // unreadable base exits 2. Each row asserts the printed verdict line and the
 // exit status. The check runs in a child node with an explicit environment.
@@ -127,8 +127,8 @@ row("an icon outside the shipped set is refused offline with the judge's line", 
 // without its capability refuses the manifest with the judge's line.
 row("a status declaration with its capability passes offline", tmp => { const d = path.join(tmp, "a"); plugin(d, Object.assign({ capabilities: ["status"], status: { token: { type: "presence", label: "Token", hint: "Needed to sync" } } }, good), true); return ["--", d]; }, 0, "ok       acme.one");
 row("a status declaration without its capability is refused offline with the judge's line", tmp => { const d = path.join(tmp, "a"); plugin(d, Object.assign({ status: { token: { type: "presence", label: "Token" } } }, good), true); return ["--", d]; }, 1, "status needs capability status", "ok       acme.one");
-// A status entry the page draws on Details offers no action: a step stands
-// on Setup. [name, the entry, the plugin id, exit, the line it prints].
+// A status entry the page draws on Details offers no action. A step stands
+// on Settings. [name, the entry, the plugin id, exit, the line it prints].
 // A file action needs no script on disk, so each row's plugin is its
 // manifest and its entry point.
 const fileAction = { label: "Open notes", file: "~/notes.md" };

@@ -607,7 +607,7 @@ function suite(ctx, check) {
     // An install attempt: what Notices keeps of a press's run from the
     // press, how its end settles it, through the run's `done` or its ended
     // record after a restart, what it reads back from its file, and what
-    // the plugin's Setup step shows of a failure.
+    // the tool's row on Settings shows of a failure.
     const installRun = ctx.noticeRun("pacman", true, ["one", "two"], []);
     const updateRun = ctx.noticeRun("aur", false, ["two-git"], ["old-bin"]);
     check("noticeRun: the primary's install names its packages alone", [installRun.action, installRun.args], ["install", ["one", "two"]]);

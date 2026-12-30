@@ -77,9 +77,9 @@ Item {
         }
     }
 
-    // The groups of a Setup tab on a solid surface, so the image shows
-    // where each group's pixels start and end: Requirements rows whose
-    // hints end with and without a descender, the Install row's filled
+    // Sample rows on a solid surface, so the image shows where each
+    // group's pixels start and end. The tool rows have hints with and
+    // without a descender. The other samples include the Install row's filled
     // button, a step with a text value, one whose action stands alone, a
     // step whose chip centres in a row as tall as a key/value row, a label alone, and status lines whose value is
     // a hint or a chip with its step.

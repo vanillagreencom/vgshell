@@ -82,12 +82,11 @@ function setupState(reads, daemon) {
 }
 
 // The `setup` entry's value from STATE, setupState's. Without voxtype the
-// step waits on the one install action, PluginLogic.STATUS_TOOLS_ACTION,
-// which the page offers as Review on the step's row. While another voxtype
-// holds the daemon's place the step reads Not available (`available:
-// false`): its hint names the Other dictation service step, whose Stop the
-// other voxtype is the one action for that cause. Otherwise the step
-// offers Set up while setupState names it.
+// step waits for Install on the missing tool's row in Needs attention.
+// While another voxtype holds the daemon's place the step reads Not
+// available (`available: false`). Its hint names the Other dictation
+// service step. Stop the other voxtype is the one action for that cause.
+// Otherwise the step offers Set up while setupState names it.
 function setupPublished(state) {
     if (state.hidden) return { tone: "warning", text: "Not installed", hint: "Install the dictation tool to use Voice", action: "tools" };
     var value = { tone: state.tone, text: state.text };
