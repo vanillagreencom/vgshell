@@ -180,6 +180,7 @@ Item {
             QtObject {
                 id: pollingShell
                 property var settings: ({ pollSeconds: 30, hideConnectTags: "", starred: [] })
+                readonly property var handoff: ({ offer: () => () => {} })
                 readonly property var configure: ({ set: (key, value) => {
                     world.configured = world.configured.concat([[key, value]]);
                     pollingShell.settings = Object.assign({}, pollingShell.settings, { [key]: value });

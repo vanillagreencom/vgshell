@@ -744,6 +744,49 @@ function verifyRestartNotice(service, view) {
 }
 const serviceSource = fs.readFileSync(path.join(dir, "Service.qml"), "utf8");
 verifyRestartNotice(serviceSource, load(path.join(dir, "WidgetView.js")));
+// The console arms a single role read. The service can finish the check
+// when the offer ends with no open window and does nothing on later edges.
+function verifyTailscaleRecheck(service, view) {
+    const start = service.match(/shell\.ipc\.handle\("recheck-main-after-tailscale", (\(\) => \{\n[\s\S]*?^            \})\);/m);
+    const watched = service.match(/^    readonly property bool tailscaleConnectAvailable: (.+)$/m);
+    const changed = service.match(/^    onTailscaleConnectAvailableChanged: (.+)$/m);
+    assert.ok(start && watched && changed, "the service owns the recheck registration and target watch");
+    const intents = [];
+    const ctx = vm.createContext({ View: view, shell: { handoff: { targets: [] } }, destroying: false,
+        recheckAfterTailscale: false, mainReach: { cause: "main-unreachable" }, lifetime: { kind: "ready" }, cause: "",
+        child: { running: true }, sendIntent: name => intents.push(name) });
+    for (const name of ["finishTailscaleRecheck", "readRole"]) {
+        const found = service.match(new RegExp("^    function " + name + "\\(\\) \\{\\n[\\s\\S]*?^    \\}", "m"));
+        assert.ok(found, name);
+        ctx[name] = vm.runInContext("(" + found[0] + ")", ctx);
+    }
+    Object.defineProperty(ctx, "tailscaleConnectAvailable", { get: vm.runInContext("() => (" + watched[1] + ")", ctx) });
+    const arm = vm.runInContext(start[1], ctx);
+    const connect = { key: "handoff:vgs.tailscale/connect", kind: "action", available: true };
+    const offer = targets => {
+        const previous = ctx.tailscaleConnectAvailable;
+        ctx.shell.handoff.targets = targets;
+        if (previous !== ctx.tailscaleConnectAvailable) vm.runInContext(changed[1], ctx);
+    };
+    const withdrawn = [{ ...connect, available: false }];
+    offer([connect]);
+    offer(withdrawn);
+    assert.deepEqual(intents, [], "a target change alone does not read the main");
+    offer([connect]);
+    assert.equal(arm(), "ok");
+    assert.deepEqual(intents, [], "wait while Connect remains offered");
+    offer(withdrawn);
+    assert.deepEqual(intents, ["main-host-read"], "read the main when Connect is withdrawn");
+    offer([connect]);
+    offer(withdrawn);
+    assert.deepEqual(intents, ["main-host-read"], "each press has one read");
+    assert.equal(arm(), "ok");
+    assert.deepEqual(intents, ["main-host-read", "main-host-read"], "handle a withdrawal that preceded the arm call");
+    ctx.mainReach = { cause: "" };
+    assert.equal(arm(), "ok");
+    assert.equal(intents.length, 2, "other reachability readings do not arm the recheck");
+}
+verifyTailscaleRecheck(serviceSource, load(path.join(dir, "WidgetView.js")));
 // The production decoder and service assemble a private answer. A protected
 // answer can open immediately on an unlocked desktop.
 {

@@ -5,6 +5,14 @@
 
 var FORWARD_WAIT_TEXT = "Waiting for Jarvis main";
 
+// The Tailscale service offers Connect only while it has read an installed,
+// stopped client. Other readings and a disabled plugin have no live target.
+function tailscaleConnectTarget(shell) {
+    if (shell === null) return null;
+    return shell.handoff.targets.find(target => target.key === "handoff:vgs.tailscale/connect"
+        && target.kind === "action" && target.available) ?? null;
+}
+
 // One state classification for the widget from the service and Session.
 // view() draws status and the existing recovery link. The console owns
 // its own information and does not read the bar tooltip.

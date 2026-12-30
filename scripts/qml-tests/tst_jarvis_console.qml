@@ -40,11 +40,16 @@ Item {
             settings: { holdToTalk: true, voiceProvider: "gemini", home: "" },
             shortcut: { keys: { talk: "SUPER+code:44", "voice-mute": "SUPER+CTRL+M", deny: null, stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y", console: "SUPER+ALT+C" } },
             ipc: { handle: (name, fn) => {}, call: (name, arg) => "ok" },
+            handoff: { targets: [] },
             surfaces: { openPage: (page, tab) => {} }
         };
     }
 
     Console { id: jarvisConsole; anchors.fill: parent }
+    QtObject {
+        id: tailscaleHandoff
+        property var targets: []
+    }
     // Component-created objects accept destroy(); the declaration's context
     // outlives both real Console instances.
     // https://doc.qt.io/qt-6/qtqml-javascript-dynamicobjectcreation.html#deleting-objects-dynamically
@@ -1858,6 +1863,67 @@ Item {
             const warning = findChild(jarvisConsole, "mainReachNotice");
             verify(warning.visible && !findChild(jarvisConsole, "mainReachLine").visible);
             verify(warning.text.includes("Waiting for Jarvis main") && warning.text.includes(data.cause));
+        }
+
+        function test_main_unreachable_tailscale_data() {
+            return [
+                { tag: "off", waiting: false, reason: "" },
+                { tag: "on", waiting: true, reason: "Tailscale is on." },
+                { tag: "missing", waiting: true, reason: "Tailscale is not installed." },
+                { tag: "unreadable", waiting: true, reason: "Tailscale is off" },
+                { tag: "plugin-disabled", waiting: true, reason: "Tailscale is turned off." }
+            ];
+        }
+        function test_main_unreachable_tailscale(data) {
+            const values = root.values(data.waiting
+                ? { conversation: { kind: "active", purpose: "conversation" }, forwardWait: { kind: "waiting" } } : {});
+            values.mainReach = { kind: "satellite", host: "fixture-main", reachable: false,
+                cause: "main-unreachable", checkedAt: null };
+            const shell = root.shellWith(values);
+            const opened = [], rechecks = [];
+            const connect = { key: "handoff:vgs.tailscale/connect", kind: "action", available: true, reason: "",
+                open: text => { opened.push(text); return { ok: true, reason: "" }; } };
+            // Handoff publishes the manifest's target even while the plugin
+            // is disabled. An unavailable target's reason is only display text.
+            const unavailable = Object.assign({}, connect, { available: false, reason: data.reason || "Tailscale is on." });
+            tailscaleHandoff.targets = [data.reason === "" ? connect : unavailable];
+            shell.handoff = tailscaleHandoff;
+            shell.ipc.call = (name, arg) => {
+                if (name === "recheck-main-after-tailscale") rechecks.push(arg);
+                return "ok";
+            };
+            jarvisConsole.shell = shell;
+            const warning = findChild(jarvisConsole, "mainReachNotice");
+            const verifyUnavailable = () => {
+                verify(warning.visible && !findChild(jarvisConsole, "mainReachLine").visible);
+                compare(warning.title, "");
+                const previous = data.waiting ? "Waiting for Jarvis main · fixture-main is unreachable."
+                    : "Requests that need your main Jarvis go to fixture-main. It did not answer. Requests wait here.";
+                compare(warning.text, previous);
+                compare(warning.firstStop, null);
+            };
+            if (data.reason !== "") verifyUnavailable();
+
+            // Each case proves that a live offer changes the visible warning
+            // and reaches the same explicit keyboard action in this console.
+            tailscaleHandoff.targets = [connect];
+            verify(warning.visible && !findChild(jarvisConsole, "mainReachLine").visible);
+            compare(warning.title, data.waiting ? "Waiting for Jarvis main" : "");
+            compare(warning.text, "Tailscale is off. Requests for your main Jarvis wait here.");
+            compare(warning.linkText, "Turn on Tailscale");
+            compare(opened, []);
+            compare(rechecks, []);
+            findChild(jarvisConsole, "settingsButton").forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Tab);
+            verify(warning.firstStop !== null && warning.firstStop.activeFocus);
+            keyClick(Qt.Key_Return);
+            compare(opened, ["Turn on Tailscale"]);
+            compare(rechecks, [""]);
+
+            tailscaleHandoff.targets = [unavailable];
+            verifyUnavailable();
+            compare(opened.length, 1);
+            compare(rechecks.length, 1);
         }
     }
 }

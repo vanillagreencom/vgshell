@@ -769,11 +769,23 @@ FocusScope {
                 id: reachNotice
                 objectName: "mainReachNotice"
                 readonly property var reach: root.values.mainReach
+                readonly property var connectTarget: reach?.cause === "main-unreachable"
+                    ? WidgetView.tailscaleConnectTarget(root.shell) : null
                 readonly property bool warns: reach !== undefined && reach !== null
                     && (reach.kind === "unavailable" || reach.kind === "satellite" && reach.cause !== "")
                 visible: warns && root.page === "chat"
                 tone: "warning"
-                text: !warns ? "" : root.waitingForMain ? root.waitingWarning(reach) : root.reachText(reach)
+                title: connectTarget !== null && root.waitingForMain ? WidgetView.FORWARD_WAIT_TEXT : ""
+                plain: connectTarget !== null
+                text: !warns ? "" : connectTarget !== null ? "Tailscale is off. Requests for your main Jarvis wait here."
+                    : root.waitingForMain ? root.waitingWarning(reach) : root.reachText(reach)
+                linkText: connectTarget !== null ? "Turn on Tailscale" : ""
+                onActivated: {
+                    if (connectTarget === null) return;
+                    const result = connectTarget.open("Turn on Tailscale");
+                    root.problem = result.ok ? "" : result.reason;
+                    if (result.ok) root.shell.ipc.call("recheck-main-after-tailscale", "");
+                }
                 onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
             }
             // Owner Tasks' sections, over the list they filter.
