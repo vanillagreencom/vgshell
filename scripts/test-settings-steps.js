@@ -73,7 +73,7 @@ const STEP_PLACES = {
     "vgs.capture": { languages: "ocrLanguages" },
     "vgs.displays": { appleAccess: "brightnessStep", ddcAccess: "brightnessStep" },
     "vgs.google-drive": { cloudKeys: "Attention", connection: "Google account", firstPair: "Attention", pairList: "Attention", initialization: "Attention", schedule: "Attention" },
-    "vgs.greeter": { greeter: "Attention" },
+    "vgs.greeter": { greeter: "Attention", unattendedRestart: "unattendedRestartMode" },
     "vgs.jarvis": { jarvisMain: "Home", clonedVoiceSetup: "clonedVoice", instructions: "home", sessionStart: "startAtBoot", browser: "Extras", screenSetup: "skydive",
         input: "Extras", setupHome: "Attention", setupPackage: "home", startText: "home", setupModel: "Attention", setupVoice: "Attention", setupFleet: "Extras" },
     "vgs.polkit": { agent: "Attention" },

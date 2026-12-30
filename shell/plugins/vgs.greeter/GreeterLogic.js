@@ -438,9 +438,8 @@ function promptAnswer(responseRequired, echoResponse, pending) {
 // The `greeter` status: the step's reading as the Settings row shows it,
 // { tone, text, action, available?, hint? }, or null, which clears the
 // entry, while the step has no reading, so the row reads Checking. `text`
-// is the short state under the step's chip and `hint` the sentence under
-// it. A step that reads
-// ready is done, in the ok tone. Set up is offered while it reads needed
+// names the state and `hint` explains it in Needs attention. A ready step
+// leaves that group. Set up is offered while the step reads needed
 // or nixos, in the warning tone of an open step. Every reading but nixos
 // carries its own hint, which replaces the manifest's, so the manifest's
 // hint, true in every state, shows only while the step is unreported and

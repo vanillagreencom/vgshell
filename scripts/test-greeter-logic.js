@@ -187,7 +187,7 @@ function verify(logic) {
     const second = logic.promptAnswer(true, false, first.pending);
     same([first.respond, second], ["pw", { respond: null, ask: true, pending: null }], "the typed password answers only the first of two hidden prompts");
 
-    // The statuses. A step's reading follows the Setup contract of
+    // The statuses. A step's reading follows the setup rules in
     // PluginLogic.statusDeclarationFits and
     // docs/architecture/design-system.md § Settings pages: tone ok is
     // Done, `available: false` is Not available, any other value is To do. Its action kinds: "set-up" for a boolean
@@ -232,16 +232,21 @@ function verify(logic) {
         // A value's hint replaces the manifest's, which reads true in every
         // state; every reading but nixos says what its own state means.
         if (step.state !== "nixos") assert.ok(typeof shown.hint === "string" && shown.hint !== "", "the reading carries its own hint: " + label);
-        // The tools review installs only the plugin's required tools, so a
-        // step names it only for a missing command the manifest declares
-        // required.
+        // A step names the tools action only for a missing command the
+        // manifest declares required.
         if (shown.action === "tools") {
             const command = step.reason.replace(/-missing$/, "");
             assert.ok(manifest.requirements.some(row => row.name === command && !row.optional), "tools names a required tool of the manifest: " + label);
         }
     }
-    // The step draws on Setup, so no hint of it links to the tab it is on.
-    for (const [label, step] of STEPS) assert.doesNotMatch(logic.stepState(step).hint || "", /\(page:vgs\.greeter\/Setup\)/, "a step hint links to no Setup tab: " + label);
+    // The recovery link names the switch, and the duration's link names
+    // the action beside it.
+    for (const [label, step] of STEPS) {
+        const links = pageReference.references(logic.stepState(step).hint || "").links;
+        for (const link of links) same([link.page, link.tab], ["vgs.greeter", "Settings"], label + ": the link opens Enabled");
+    }
+    const restart = pageReference.parse(manifest.schema.unattendedRestartMode.description);
+    same([restart.page, restart.tab], ["vgs.greeter", "Settings/unattendedRestart"], "the choice links to its action");
     const named = STEPS.filter(([label, step]) => step.state !== "unknown" && step.reason !== "other");
     const hints = named.map(([label, step]) => logic.stepState(step).hint).filter(hint => hint !== undefined);
     assert.equal(new Set(hints).size, hints.length, "each reason names its own why");
@@ -253,9 +258,8 @@ function verify(logic) {
     assert.doesNotMatch(fs.readFileSync(path.join(path.dirname(file), "README.md"), "utf8"), STALE, "the README keeps no replaced copy");
     assert.throws(() => logic.stepState({ state: "odd", reason: "x" }), /step state "odd"/, "an unknown state throws");
     // Before the first probe the core lends no step: the service publishes
-    // nothing, so the entry is unreported, which the Setup tab reads as To
-    // do with Checking under it (scripts/test-settings-steps.js), never the
-    // failed check's Not available.
+    // nothing. Needs attention shows a waiting row with Checking until
+    // the first report (scripts/test-settings-steps.js).
     same([logic.stepState(null), logic.stepState(undefined)], [null, null], "a step with no reading publishes nothing");
     const cleared = judge.statusWrite(manifest, {}, "greeter", logic.stepState(undefined));
     assert.equal(cleared.ok, true, "the judge takes the cleared step: " + cleared.error);
