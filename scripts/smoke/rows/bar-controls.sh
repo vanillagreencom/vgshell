@@ -2647,7 +2647,7 @@ expect_poll "the restored profile holds no spacer" "$spacer_none" spacer_layout
 
 # A bar item's tooltip link, through the real pointer and the real keys.
 # Two row-time copies of the acme.tiplink fixture stand in the bar. Each
-# one's item tooltip names acme.idle's Setup tab, the plugin this row
+# one's item tooltip names acme.idle's Settings tab, the plugin this row
 # installed disabled above; the second copy, the control, has no
 # onTooltipPageActivated. The pointer rests on the item, crosses the gap
 # onto the link's words and stays there past the tooltip's grace, which
@@ -2856,7 +2856,7 @@ then
   tiplink_hover acme.tiplink linkGeometry || fail "moving the pointer onto the link for the click failed"
   expect_poll "the pointer reaches the link again" true tiplink_read acme.tiplink tooltipHovered
   tiplink_click acme.tiplink linkGeometry || fail "the click on the link failed"
-  expect_poll "a click on the link opens Settings on the page and tab it names" '"acme.idle/Setup"' tiplink_shown
+  expect_poll "a click on the link opens Settings on the page and tab it names" '"acme.idle/Settings"' tiplink_shown
   expect "the frame answered the link ok" '"ok"' tiplink_read acme.tiplink opened
   expect_poll "the click closes the tooltip" false tiplink_read acme.tiplink tooltipOpen
   tiplink_hide_settings "the pointer's link"
@@ -2898,7 +2898,7 @@ then
     type_keys -k Tab || fail "control: sending Tab to the bar failed"
     expect_poll "control: Tab makes the tooltip link current without Exclusive" 1 tiplink_read acme.tiplink currentLine
     type_keys -k Return || fail "control: sending Enter to the tooltip link failed"
-    expect_poll "control: Enter opens Settings on the linked page and tab" '"acme.idle/Setup"' tiplink_shown
+    expect_poll "control: Enter opens Settings on the linked page and tab" '"acme.idle/Settings"' tiplink_shown
     expect_poll "control: Enter closes the tooltip" false tiplink_read acme.tiplink tooltipOpen
     tiplink_hide_settings "the control's keyboard link"
     expect "control: the bar releases its keyboard request" ok tiplink_call acme.tiplink holdKeyboard false
