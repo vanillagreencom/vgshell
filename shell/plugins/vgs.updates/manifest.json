@@ -97,7 +97,7 @@
     ]
   },
   "status": {
-    "autoAccess": {"type": "state", "label": "Auto update", "setup": "optional", "setting": "autoUpdate", "action": {"label": "Set up access", "handler": true}, "info": "Passwordless sudo lets every program in your account use sudo without your password. You choose how long it lasts."},
+    "autoAccess": {"type": "state", "label": "System update access", "setup": "optional", "setting": "autoUpdate", "action": {"label": "Set up access", "handler": true}, "info": "Passwordless sudo lets every program in your account use sudo without your password. You choose how long it lasts."},
     "pending": {"type": "count", "label": "Updates available"},
     "lastCheck": {"type": "time", "label": "Last checked"},
     "checkState": {"type": "state", "label": "Check"},
