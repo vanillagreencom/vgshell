@@ -216,6 +216,10 @@ qml_smoke_only=""
 qml_smoke_named=()
 qml_smoke_list=false
 qml_smoke_fail_fast=false
+# The rows up to hyprland-consent read the shell's first question
+# unanswered, and that row answers it (harness.sh's first_question).
+# shellcheck disable=SC2034 # the harness sourced below reads it
+hypr_question=keep
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --timeout) timeout_s="$2"; shift 2 ;;
@@ -882,6 +886,8 @@ for qml_smoke_row in "${qml_smoke_rows[@]}"; do
     fi
   fi
   if [[ $qml_smoke_row == hyprland-consent ]]; then
+    # shellcheck disable=SC2034 # harness.sh's first_question reads it
+    hypr_question=answer
     # bar.sh read the startup latencies; the cursor rows need the log.
     smoke_check_owner="$BASHPID" smoke_check_kind=compositor-log-enable smoke_check_started="${EPOCHREALTIME/./}" smoke_check_read_started=""
     if compositor_logs_on; then ok "the nested compositor logs from here on"; else fail "the nested compositor's logs did not turn on"; fi

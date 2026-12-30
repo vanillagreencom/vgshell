@@ -2223,14 +2223,6 @@ elif [[ $repair == fault ]]; then
   [[ $(ipc shell setPluginEnabled vgs.agent-debug true) == ok ]] || stopped agent-debug-not-enabled
   selftest_wait 10 True record_exists vgs.agent-debug || stopped agent-debug-not-ready
 fi
-if [[ -n $repair || -n $skydive_input ]]; then
-  # The welcome sits above the wallpaper until the nested compositor's
-  # consent step finishes. As in sandbox-shots.sh, connect only in this world.
-  selftest_wait 10 true ipc smoke noticeFocused || stopped welcome-not-focused
-  hypr_consent_connect "the repair sandbox answers Hyprland consent"
-  selftest_wait 10 '"seen"' lent notices.welcome.state || stopped welcome-not-seen
-  selftest_wait 10 0 layer_count vgs:notice || stopped welcome-still-open
-fi
 
 # Enabled as a user enables it, so the core places its widget in the bar.
 reply="$(ipc shell setPluginEnabled vgs.jarvis true)" || reply=unread

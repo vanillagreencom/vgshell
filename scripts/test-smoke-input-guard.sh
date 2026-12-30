@@ -23,6 +23,11 @@
 # the check and one per helper in a copy of that helper, and require the
 # case each defect owns to go red.
 #
+# The first-question cases run start_shell and adopt_shell over a stand-in
+# shell that asks its first question late and gives it the keyboard later
+# still, both counted in reads of the shell, never in time. Each reads
+# which surface took the start's key and which the row's next key.
+#
 # Exit 0 when every case and control holds, 1 otherwise.
 set -euo pipefail
 unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY HYPRLAND_INSTANCE_SIGNATURE
@@ -210,7 +215,7 @@ run_world() {
     voice="$sandbox/voice.sh" sp_class=smoke.pad start_err="$sandbox/start.err"
     cpu_some_us() { echo 0; }
     now_ms() { echo 0; }
-    shell_answers() { :; }
+    shell_ready() { :; }
     display_record_call() { :; }
     preview_tmux() { :; }
     ipc() {
@@ -547,6 +552,131 @@ for row in "${startup_cases[@]}"; do
   else
     fail "startup: $name: status=$status calls=[$(cat -- "$dir/calls" 2>/dev/null)] environment=[$(cat -- "$dir/client-env" 2>/dev/null)]"
   fi
+done
+
+# question_functions HARNESS OUT: the start's functions as HARNESS defines
+# them. A name it lacks is left out, so a harness whose start settles no
+# question fails the cases rather than the reading.
+question_functions() {
+  python3 - "$@" <<'PY'
+import re, sys
+from pathlib import Path
+text, out = Path(sys.argv[1]).read_text(), []
+for name in ("start_shell", "shell_ready", "adopt_shell", "first_question", "first_question_state", "hypr_consent_phase",
+             "hypr_wire_count", "py_reply", "now_ms", "smoke_poll_tries", "reader_stderr", "expect_poll"):
+    found = (re.findall(r"(?m)^" + name + r"\(\) \{.*\}\n", text)
+             or re.findall(r"(?ms)^" + name + r"\(\) \{[^\n]*\n.*?^\}\n", text))
+    if len(found) > 1 or (not found and name in ("start_shell", "adopt_shell")):
+        sys.exit("test-smoke-input-guard: extract=anchor-count value=%d spec=[fn:%s] file=%s" % (len(found), name, sys.argv[1]))
+    out += found
+out += re.findall(r'(?m)^(?:: "\$\{hypr_question:=|hypr_layer=).*\n', text)
+Path(sys.argv[2]).write_text("".join(out))
+PY
+}
+# The stand-in shell. `ticks` counts the reads of its lending record since
+# its start. The question is asked at ASKED and has the keyboard from
+# FOCUSED, another notice holds the keyboard until FRONT, and END is where
+# the consent phase goes at ASKED: asking, declined, or pending for ever.
+# Return on the focused question wires the layer and marks the welcome seen.
+cat >"$tmp/question-driver.sh" <<'SH'
+set -euo pipefail
+at="$1" question="$2" starts="$3" asked="$4" focused="$5" front="$6" end="$7" wired="$8"
+home="$at/home" sandbox="$at" timeout_s=4 failures=0 row_class=behaviour ipc_timeout_log="$at/ipc-timeout"
+smoke_poll_bound_ms=4000 smoke_control_poll_bound_ms=4000 shell_env=() shell_start_words=()
+lua="$home/.config/hypr/hyprland.lua" seen="$home/.local/state/vgshell/welcome-seen"
+mkdir -p -- "${lua%/*}" "${seen%/*}"
+ok() { :; }
+fail() { failures=$((failures + 1)); printf '%s\n' "$*" >>"$at/fails"; }
+sleep() { :; }
+cpu_some_us() { echo 0; }
+host_cpu_some_us() { echo 0; }
+display_record_call() { :; }
+hypr_reload_errors() { echo '[]'; }
+shell_answers() { :; }
+launch() { echo 0 >"$at/ticks"; }
+spawn_display() { launch; spawn_pid="$BASHPID"; }
+relaunched_within() { launch; echo back; }
+wire() { printf 'pcall(dofile, "%s")\n' "$home/.local/state/vgshell/hypr/vgs.lua" >"$lua"; : >"$seen"; }
+unwire() { : >"$lua"; rm -f -- "${seen:?}"; }
+# up: whether the question is asked and unanswered; holder: the surface a
+# key reaches, `lost` while the question is up without the keyboard.
+up() { [[ $end == asking && ! -e $seen ]] && (($(<"$at/ticks") >= asked)); }
+holder() {
+  local ticks
+  ticks="$(<"$at/ticks")"
+  if ((ticks < front)); then echo other
+  elif ! up; then echo row
+  elif ((ticks >= focused)); then echo question
+  else echo lost; fi
+}
+layer_count() { if up; then echo 1; else echo 0; fi; }
+type_keys() {
+  local to
+  to="$(holder)"
+  printf '%s\n' "$to" >>"$at/keys"
+  [[ $to != question || $* != '-k Return' ]] || wire
+}
+ipc() {
+  local phase=pending consent=null state=unseen
+  case "$*" in
+    'shell lent')
+      echo $(($(<"$at/ticks") + 1)) >"$at/ticks"
+      if (($(<"$at/ticks") >= asked)); then phase="$end"; fi
+      if [[ -e $seen ]]; then state=seen; [[ $phase != asking ]] || phase=wired; fi
+      if up; then consent='{"title":"Welcome to VGS","failure":""}'; fi
+      printf '{"notices":{"consent":%s,"consentState":{"phase":"%s"},"welcome":{"state":"%s"}}}\n' "$consent" "$phase" "$state" ;;
+    'smoke noticeDrawn')
+      case "$(holder)" in
+        other) echo '{"title":"Voice needs one command","focused":"Install"}' ;;
+        question) echo '{"title":"Welcome to VGS","focused":"Connect"}' ;;
+        lost) echo '{"title":"Welcome to VGS","focused":null}' ;;
+        row) echo absent ;;
+      esac ;;
+    *) return 1 ;;
+  esac
+}
+# loads: scripts/smoke/harness.sh -- the case sources functions it extracts from the harness
+source "$9"
+[[ $question == default ]] || hypr_question="$question"
+for start in $starts; do
+  if [[ $wired == yes ]]; then wire; else unwire; fi
+  [[ $end != declined ]] || : >"$seen"
+  : >"$at/keys"
+  : >"$ipc_timeout_log"
+  status=0
+  case "$start" in
+    start) start_shell "$at/tree" "$at/shell.log" no-bar >/dev/null || status=$? ;;
+    adopt) shell_tree="$at/tree" shell_log="$at/shell.log"; adopt_shell 1 || status=$? ;;
+  esac
+  sent="$(tr '\n' ',' <"$at/keys")" left="$(holder)"
+  # The row works on, and by its key the shell has long asked.
+  echo 1000 >"$at/ticks"
+  printf '%s status=%s sent=%s left=%s row=%s\n' "$start" "$status" "${sent%,}" "$left" "$(holder)"
+done
+SH
+# NAME|hypr_question|STARTS|ASKED|FOCUSED|FRONT|END|WIRED at the start|the
+# reading of each start|what the failure names. FOCUSED 2000 is never.
+question_cases=(
+  'a late question is answered at the first start|default|start|5|9|0|asking|no|start status=0 sent=question left=row row=row|'
+  'a late question is answered at each later start|default|start start adopt|5|9|0|asking|no|start status=0 sent=question left=row row=row;start status=0 sent=question left=row row=row;adopt status=0 sent=question left=row row=row|'
+  'a question behind another notice waits for its own turn|default|start|3|8|8|asking|no|start status=0 sent=question left=row row=row|'
+  'a question that never takes the keyboard gets no key|default|start|3|2000|0|asking|no|start status=1 sent= left=lost row=lost|asked title='
+  'a kept question holds the keyboard as the start ends|keep|start adopt|5|9|0|asking|no|start status=0 sent= left=question row=question;adopt status=0 sent= left=question row=question|'
+  'a question a copy cannot focus ends the start once asked|published|start|5|2000|0|asking|no|start status=0 sent= left=lost row=lost|'
+  'a declined question is absent|default|start adopt|5|9|0|declined|no|start status=0 sent= left=row row=row;adopt status=0 sent= left=row row=row|'
+  'a wired start is absent while its phase stays pending|default|start adopt|0|0|0|pending|yes|start status=0 sent= left=row row=row;adopt status=0 sent= left=row row=row|'
+  'a phase that stays pending proves no absence|default|start|0|0|0|pending|no|start status=1 sent= left=row row=row|phase=pending'
+)
+question_functions "$harness" "$units/question.sh" || exit 1
+for i in "${!question_cases[@]}"; do
+  IFS='|' read -r name question starts asked focused front end wired want cause <<<"${question_cases[i]}"
+  dir="$tmp/question-$i"
+  mkdir -p -- "$dir"
+  got="$(env -i PATH="$PATH" LC_ALL=C timeout 120 "$BASH" "$tmp/question-driver.sh" "$dir" "$question" "$starts" "$asked" "$focused" "$front" "$end" "$wired" "$units/question.sh" 2>"$dir/stderr")" || got+=" driver-exit=$?"
+  got="${got//$'\n'/;}"
+  fails="$(cat -- "$dir/fails" 2>/dev/null)" || fails=""
+  if [[ $got == "$want" && ( -n $cause && $fails == *"$cause"* || -z $cause$fails ) ]]; then ok "first question: $name"
+  else fail "first question: $name: got=[$got] fails=[$fails] stderr=[$(tail -n 3 -- "$dir/stderr")]"; fi
 done
 
 # plant FILE OLD NEW OUT: OUT is FILE with OLD, which occurs once, made NEW.

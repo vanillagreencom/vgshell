@@ -450,7 +450,7 @@ if [[ $drift_new != none ]]; then
   ok "Restart brought a new shell: pid=$drift_new replaced pid=$drift_old"
   shell_pid="$(awk '$1 == "PPid:" { print $2 }' "/proc/$drift_new/status")" || shell_pid=""
   if [[ $shell_pid =~ ^[0-9]+$ ]] && pgid="$(ps -o pgid= -p "$shell_pid")"; then pgids+=("${pgid// /}"); else fail "the relaunched shell's runner is unreadable: [$shell_pid]"; fi
-  if shell_answers "$shell_tree" "$shell_log"; then
+  if shell_ready "$shell_tree" "$shell_log"; then
     expect "the relaunched shell answers as the guarded instance" true ipc shell guarded
     expect "the relaunched shell summons the panel that needs the new type" ok ipc shell summon panel acme.drift '{}'
     expect "the relaunched shell summons the never-built copy" ok ipc shell summon panel acme.drift-b '{}'

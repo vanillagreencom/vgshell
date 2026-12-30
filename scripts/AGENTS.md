@@ -11,6 +11,7 @@ Validation and measurement scripts. Runtime helpers belong in `bin/lib/`, never 
 - A change that enables or places a plugin in the harness's user file also updates every row assertion that lists the harness world whole, such as a `hidden=` reply, a capability's holders, `expect_widgets` and a build count.
 - Only `scripts/smoke/harness.sh` owns the sandbox lifetime; it sources `scripts/smoke/teardown.sh` for teardown.
 - A row types into a notice only after `ipc smoke noticeFocused` reads true.
+- Every shell start in `scripts/smoke/harness.sh` settles the shell's first question through `first_question`. A row or scene adds no wait for it. A row that needs the question unanswered sets `hypr_question` on that start.
 - Keep files needed after a run under the declared `$smoke_log_dir`, never the world's disposable `$repo`.
 - Put disposable instance readers in `scripts/smoke/Probe.qml`, never in shipped components.
 - Runtime refusal fixtures belong to the rows that assert their refusal. The consuming row or capture scene owns fixture setup; `scripts/smoke/devices.sh` owns device fakes.
