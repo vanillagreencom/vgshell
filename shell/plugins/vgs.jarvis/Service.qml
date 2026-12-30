@@ -464,7 +464,7 @@ Item {
             // claim with no card showing holds nothing.
             shell.ipc.handle("reply-hover", text => { replyHovered = text === "true" && replyShown !== null; return "ok"; });
             shell.ipc.handle("say", text => say(text));
-            for (const name of ["stop", "close", "minimize", "restore"])
+            for (const name of ["stop", "close"])
                 shell.ipc.handle(name, () => callControl(name));
             shell.ipc.handle("new-conversation", () => newConversation());
             shell.ipc.handle("hide", () => setVisibility("hide"));
@@ -778,7 +778,7 @@ Item {
             if (reply !== "ok") console.warn("jarvis: visibility " + reply);
             return;
         }
-        if (["stop", "close", "minimize", "restore"].includes(name)) {
+        if (["stop", "close"].includes(name)) {
             callControl(name);
             return;
         }

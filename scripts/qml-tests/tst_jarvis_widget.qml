@@ -609,14 +609,13 @@ Item {
                 { tag: "Stop Jarvis", index: 2, calls: '[["stop",""]]' },
                 { tag: "Close Jarvis", index: 3, calls: '[["close",""]]' },
                 { tag: "New conversation", index: 4, calls: '[["new-conversation",""]]' },
-                { tag: "Minimize", index: 5, calls: '[["minimize",""]]' },
-                { tag: "Hide Jarvis", index: 6, calls: '[["hide",""]]' }
+                { tag: "Hide Jarvis", index: 5, calls: '[["hide",""]]' }
             ];
         }
         function test_the_menu_holds_the_jarvis_menu(data) {
             widget.frame = { hide: () => "ok" };
             widget.shell = root.shellWith(root.ready({ conversation: { kind: "active", purpose: "conversation" }, turn: { kind: "thinking" } }));
-            compare(JSON.stringify(widget.frameActions.map(row => row.label)), JSON.stringify(["Mute Jarvis's voice", "Mute microphone", "Stop Jarvis", "Close Jarvis", "New conversation", "Minimize", "Hide Jarvis", "Key hints"]));
+            compare(JSON.stringify(widget.frameActions.map(row => row.label)), JSON.stringify(["Mute Jarvis's voice", "Mute microphone", "Stop Jarvis", "Close Jarvis", "New conversation", "Hide Jarvis", "Key hints"]));
             widget.frameActions[data.index].action();
             tryVerify(() => JSON.stringify(root.calls) === data.calls);
             compare(JSON.stringify(root.calls), data.calls);

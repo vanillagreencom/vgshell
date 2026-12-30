@@ -82,6 +82,16 @@ Item {
     implicitHeight: look.orb.size
     Accessible.ignored: true
 
+    // The lattice follows the canvas in device pixels as the window moves
+    // between screens (Qt Quick Screen.devicePixelRatio, checked at both
+    // scales in tst_jarvis_orb.qml). Only Glass bead reads this uniform.
+    readonly property int cellCount: {
+        const cap = reduced ? look.orb.reducedCells : look.orb.cells;
+        if (style !== "glass-bead") return cap;
+        const cells = Math.round(width * Screen.devicePixelRatio * look.orb.cellDensity);
+        return Math.min(cap, Math.max(1, cells));
+    }
+
     onActiveChanged: if (!active) clock.reset()
 
     QtObject {
@@ -187,7 +197,7 @@ Item {
         property color uCore: eased.coreTint
         property color uHot: eased.hotTint
         property vector4d uShape: Qt.vector4d(eased.ringRadius * (1 + eased.driveRadius * root.driven),
-            root.reduced ? root.look.orb.reducedCells : root.look.orb.cells,
+            root.cellCount,
             root.look.orb.dot, eased.amp + eased.driveAmp * root.driven)
         property vector4d uField: Qt.vector4d(root.look.orb.frequency, root.look.orb.warp,
             eased.scatter + eased.driveScatter * root.driven, eased.sparks)

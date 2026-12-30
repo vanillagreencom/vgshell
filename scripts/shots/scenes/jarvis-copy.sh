@@ -347,7 +347,7 @@ print(json.dumps(page, ensure_ascii=False))' "$cases" "$page" "$still")" ||
 
   # The real boxes beside the orb and its buttons: the largest held
   # question, the scripted request's long path; the screen task's line
-  # beside the small orb, while a task runs; and the longest muted answer.
+  # beside the orb, while a task runs; and the longest muted answer.
   # The state's name on hover and the question's last seconds are
   # jarvis-pill's.
   jcopy_gaps() { # SUFFIX

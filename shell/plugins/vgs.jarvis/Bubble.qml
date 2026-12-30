@@ -12,8 +12,7 @@ import "AccountProviders.js" as Providers
 // the Orb place setting names, bottom middle or top middle, and one card
 // of text on the orb's free side, above it at the bottom and below it at
 // the top. The orb's centre follows only the layer's size, the setting and
-// the open's move: Minimize and the console change only its diameter, and
-// no text, control, request or console moves it. The card holds the
+// the open's move. No text, control, request or console moves it. The card holds the
 // status line nearest the orb and the body beyond it, as
 // WidgetView.overlayCard chooses them; it grows away from the orb only,
 // from an edge that clears both the orb and its capsule. Opening moves the
@@ -37,7 +36,7 @@ import "AccountProviders.js" as Providers
 // `icon.hold` keep it shown on the way to it, and a menu opened while it
 // shows keeps it until the menu closes. A press on the orb, or a right
 // click on it or on the card, opens More's menu at the press, so touch
-// reaches it too. Over the console the orb takes only its own small square
+// reaches it too. Over the console the orb takes only its own square
 // and shows no capsule, so the console's message box and buttons stay
 // free. An unavailable service takes no pointer.
 Item {
@@ -59,10 +58,10 @@ Item {
     // Half the drawn height of an orb SIZE wide, which draws nothing in the
     // outer `orb.reach` of its canvas.
     function drawnRadius(size) { return size / 2 - Math.round((1 - look.orb.reach) * size / 2); }
-    // The orb's fixed centre in this layer: the normal orb's drawn radius
+    // The orb's fixed centre in this layer: the orb's drawn radius
     // and its place's edge gap, the look's `layout.top` or `layout.bottom`,
     // from the edge its place holds, moved `rise` toward that edge while it
-    // opens or closes. It reads nothing else: no Minimize, card, capsule,
+    // opens or closes. It reads nothing else: no card, capsule,
     // request or console.
     readonly property real orbRadius: drawnRadius(look.orb.size)
     readonly property real edgeGap: atTop ? look.layout.top : look.layout.bottom
@@ -76,32 +75,31 @@ Item {
     // the card keeps only a held request and a shared screen's line.
     readonly property var consoleBox: service === null ? null : service.consoleBox
     readonly property bool consoleOpen: consoleBox !== null && screen !== null && consoleBox.output === screen.name
-    // The console covers the orb's place: the normal orb's drawn square at
+    // The console covers the orb's place: the orb's drawn square at
     // rest meets the console's box. Both are in this layer's coordinates
-    // (Service.consoleBox). It judges the fixed square alone, never the card
-    // or the orb's current size, which both follow this answer.
+    // (Service.consoleBox). It judges the fixed square alone.
     readonly property bool covered: consoleOpen
         && consoleBox.x < width / 2 + orbRadius && consoleBox.x + consoleBox.width > width / 2 - orbRadius
         && consoleBox.y < restCentre + orbRadius && consoleBox.y + consoleBox.height > restCentre - orbRadius
     // Skydive works the screen under the overlay (Service.screenTask): the
-    // overlay draws the small orb, its task's line and Stop alone beside
+    // overlay draws the orb, its task's line and Stop alone beside
     // the orb, and takes the pointer on Stop's own button alone, so a click
     // meant for the page lands on Jarvis only there; a held request's card
     // alone takes it otherwise. Skydive's virtual pointer feeds the seat's
     // one pointer (Hyprland's virtual pointer protocol), and wl_pointer
     // names no device, so a press cannot be told apart by its source:
     // every press on Stop counts at once, Skydive's too, since a lost Stop
-    // of the user's is the worse fault. Stop stands beside the small orb,
+    // of the user's is the worse fault. Stop stands beside the orb,
     // away from the middle, no larger than its button.
     readonly property var screenTask: service === null || !service.screenTask ? null : service.screenTask
     readonly property bool skydiving: screenTask !== null
-    // How far the small orb over the console, with the plates' gap, reaches
+    // How far the orb over the console, with the plates' gap, reaches
     // into the console's box from the edge it covers, or the held request's
     // card while it stands over the console: the strip the console keeps
     // free (Service's `orbStrip`), so neither touches its message box nor
     // covers a row the question needs.
     readonly property real stripReach: atTop && hold !== null && cardShown ? overlay.cardGap + textCard.height + look.plate.gap
-        : drawnRadius(look.orb.smallSize) + look.plate.gap
+        : orbRadius + look.plate.gap
     // At the bottom a held question's card stands above the console's
     // message box, which stays put; the console's list gives way under its
     // newest row by the card's height (Service's `orbStrip.card`).
@@ -117,9 +115,6 @@ Item {
     readonly property real consoleStrip: consoleBox === null || !wanted || !covered ? 0 : Math.max(0, Math.ceil(atTop
         ? restCentre + stripReach - consoleBox.y
         : consoleBox.y + consoleBox.height - (restCentre - stripReach)))
-    // The orb's diameter: Minimize's, the console covering its place, or
-    // Skydive at work draw the small orb around the same centre.
-    readonly property real orbSize: covered || skydiving || state !== null && state.orbSize.kind === "small" ? look.orb.smallSize : look.orb.size
     // The service wants the overlay on this screen. The menu holds it: qs.Ui's
     // Menu closes when the item it opened from hides.
     readonly property bool wanted: service !== null && screen !== null
@@ -251,9 +246,9 @@ Item {
     property var displayedHold: null
     property var approvalFrames: []
     // What the last drawn scene drew that cleanup changes at once, kept for
-    // its exit: the place, the orb's diameter and whether a request held.
+    // its exit: the place and whether a request held.
     readonly property var currentPlacement: !wanted || !visible || !placed ? null : ({
-        held: hold !== null, gen: state === null ? -1 : state.gen, top: atTop, orbSize: orb.width })
+        held: hold !== null, gen: state === null ? -1 : state.gen, top: atTop })
     property var polishedPlacement: null
     property var synchronizedPlacement: null
     property var synchronizedHold: null
@@ -663,17 +658,15 @@ Item {
         // The card's whole width, so its width's move at a change of state
         // never resizes the window; a screen task's line, which may run
         // wider, for that task.
-        // Its near edge follows the drawn orb (overlay.drawnGap), so the box
-        // spans the places that edge takes in the orb's motion (gapNear,
-        // gapFar), and the motion never resizes the window. Over the
-        // console's message box the edge stands where the card does.
+        // The near edge follows the card, including over the console's
+        // message box.
         if (cardShown) {
             const reach = Math.max(textCard.height, cardReach);
             const wide = Math.max(overlay.promptWidth + 2 * overlay.card.paddingX, textCard.width);
-            const top = atTop ? overlay.orbCentre + overlay.gapNear
-                : Math.min(textCard.y + textCard.height - reach, overlay.orbCentre - overlay.gapFar - reach);
-            const bottom = atTop ? Math.max(textCard.y + reach, overlay.orbCentre + overlay.gapFar + reach)
-                : overMessageBox ? textCard.y + textCard.height : overlay.orbCentre - overlay.gapNear;
+            const top = atTop ? overlay.orbCentre + overlay.cardGap
+                : Math.min(textCard.y + textCard.height - reach, overlay.orbCentre - overlay.cardGap - reach);
+            const bottom = atTop ? Math.max(textCard.y + reach, overlay.orbCentre + overlay.cardGap + reach)
+                : overMessageBox ? textCard.y + textCard.height : overlay.orbCentre - overlay.cardGap;
             boxes.push(Qt.rect(Math.round(overlay.centre - wide / 2), top, wide, bottom - top));
         }
         if (pillShown || capsuleAllowed && cardShown)
@@ -771,7 +764,7 @@ Item {
     Component.onCompleted: if (service !== null) service.attachBubble(root)
     Component.onDestruction: if (service !== null) service.detachBubble(root)
 
-    // The orb's box: the normal orb's drawn square around the fixed centre,
+    // The orb's box: the orb's drawn square around the fixed centre,
     // as wide as the look's layout. Everything else stands from it.
     Item {
         id: overlay
@@ -783,38 +776,19 @@ Item {
         // The plates' layout and glass-off standard surface; the glass
         // itself is the shared material's.
         readonly property var card: root.look.plate.card
-        // The orb draws nothing in the outer `orbInset` of its canvas, a
-        // whole number of pixels, so the plates stand that far inside it.
-        readonly property real orbInset: Math.round((1 - root.look.orb.reach) * orb.width / 2)
         // The card's edge nearest the orb stands the plates' gap past the
         // orb's drawn radius or the capsule's reach on the card's side,
         // whichever is more, so More's hover never reaches the card.
         // While the console covers the orb's place no capsule shows, so the
         // card stands the gap past the drawn orb alone; while Skydive works
-        // the capsule holds Stop alone. `cardGap` is that gap for the orb's size at
-        // rest, which the console's strip reads; `drawnGap` the same for
-        // the orb as it draws now, so the card's edge follows the orb's
-        // one motion as it shrinks or grows and never covers it.
+        // the capsule holds Stop alone.
         readonly property real capsuleRoom: root.covered ? 0 : iconPill.halfStop
             + (root.atTop && !root.skydiving ? iconPill.step : 0)
-        readonly property real cardGap: Math.max(root.drawnRadius(root.orbSize), capsuleRoom) + root.look.plate.gap
-        readonly property real drawnGap: Math.max(root.drawnRadius(orb.width), capsuleRoom) + root.look.plate.gap
-        // The nearest and farthest places the card's edge takes in the
-        // orb's current motion, from where it stood when the size it moves
-        // to changed to that size; both the gap at rest once the orb draws
-        // it. The plate window spans them, so one motion never resizes it
-        // and a still orb's window fits the card.
-        property real gapNear: cardGap
-        property real gapFar: cardGap
-        onCardGapChanged: {
-            gapNear = Math.min(drawnGap, cardGap);
-            gapFar = Math.max(drawnGap, cardGap);
-        }
-        onDrawnGapChanged: if (Math.abs(drawnGap - cardGap) < 0.5) gapNear = gapFar = cardGap
-        readonly property real cardEdge: root.atTop ? orbCentre + drawnGap
-            : root.overMessageBox ? Math.min(orbCentre - drawnGap,
+        readonly property real cardGap: Math.max(root.orbRadius, capsuleRoom) + root.look.plate.gap
+        readonly property real cardEdge: root.atTop ? orbCentre + cardGap
+            : root.overMessageBox ? Math.min(orbCentre - cardGap,
                 root.messageBoxTop - root.look.plate.gap - y)
-            : orbCentre - drawnGap
+            : orbCentre - cardGap
         // The card's text column: the look's prompt width, held inside the
         // layer, so a narrow screen reflows it.
         readonly property real promptWidth: Math.min(root.look.layout.prompt, Math.max(0, width - 2 * card.paddingX))
@@ -836,19 +810,8 @@ Item {
             look: root.look
             // On whole pixels around the fixed centre, so each point draws on
             // the pixel grid.
-            width: root.retainedPlacement !== null ? root.retainedPlacement.orbSize : root.orbSize
-            height: width
             x: Math.round(overlay.orbMiddle - width / 2)
             y: Math.round(overlay.orbCentre - height / 2)
-            // A change of diameter, as Skydive's end, moves in one motion
-            // from the size last drawn. Before this showing's first drawn
-            // frame (lastPlacement) no size was drawn, so the orb opens at
-            // its own size: a minimized or covered orb never opens shrinking
-            // from the size a closed overlay held.
-            Behavior on width {
-                enabled: root.retainedPlacement === null && root.lastPlacement !== null
-                NumberAnimation { duration: root.look.orb.move; easing.type: root.look.orb.moveEasing }
-            }
             phase: root.orbPhase
             style: root.orbStyle
             capture: root.levels.capture || 0
@@ -858,7 +821,7 @@ Item {
         }
 
         // The orb's input square while the overlay is active: the look's hit
-        // square, never wider than the orb's drawn disc, so a small orb over
+        // square, never wider than the orb's drawn disc, so a orb over
         // the console takes only its own square. A press on it opens More's
         // menu at the press, the way touch and a pen reach it, or on a fault
         // the console's Problems list.
@@ -866,7 +829,7 @@ Item {
             id: orbHit
             objectName: "orbHit"
             visible: root.active && !root.hidden
-            width: Math.min(root.look.layout.hit, orb.width - 2 * overlay.orbInset)
+            width: Math.min(root.look.layout.hit, 2 * root.orbRadius)
             height: width
             x: overlay.orbMiddle - width / 2
             y: overlay.orbCentre - height / 2
@@ -889,6 +852,12 @@ Item {
                     else root.openMenu(overlay, orbHit.mapToItem(overlay, eventPoint.position));
                 }
             }
+            // keyboard-path: the bar widget's menu holds the same entries
+            TapHandler {
+                acceptedButtons: Qt.RightButton
+                enabled: root.wanted && !root.skydiving
+                onTapped: eventPoint => root.openMenu(overlay, orbHit.mapToItem(overlay, eventPoint.position))
+            }
         }
 
         // The bridge runs from inside the hit square to the capsule's near
@@ -903,21 +872,19 @@ Item {
             width: Math.max(0, iconPill.x - x)
             height: iconPill.height
             HoverHandler { id: bridgeHover }
+            // The bridge and capsule can extend below the orb's box.
+            // Each takes right clicks over its own bounds, using the
+            // coordinates of the window that received the press.
+            // pointer-cursor-exempt: a right click on the hover bridge
+            // keyboard-path: the bar widget's menu holds the same entries
+            TapHandler {
+                acceptedButtons: Qt.RightButton
+                enabled: root.wanted
+                onTapped: eventPoint => root.openMenu(overlay, bridge.mapToItem(overlay, eventPoint.position))
+            }
         }
 
         Timer { id: iconHold; interval: root.look.icon.hold }
-
-        // TapHandler's default DragThreshold policy takes a passive grab
-        // (Qt Quick TapHandler gesturePolicy reference), and the answers and
-        // icons take the left button alone, so a right click anywhere the
-        // layer takes the pointer reaches this handler.
-        // pointer-cursor-exempt: a right click on the orb or its text, which show no control
-        // keyboard-path: voice mute and Stop have shortcuts; the bar widget's menu holds the same system microphone action
-        TapHandler {
-            acceptedButtons: Qt.RightButton
-            enabled: root.active
-            onTapped: eventPoint => root.openMenu(overlay, eventPoint.position)
-        }
 
         // The menu is built on the first open and released once closed, so
         // an overlay at rest holds none.
@@ -1037,7 +1004,7 @@ Item {
                 readonly property real step: stop.height
                 readonly property real stopTop: Math.round(overlay.orbCentre - halfStop)
                 readonly property real fullHeight: step + more.height + 2 * pad.padding
-                x: orb.x + orb.width - overlay.orbInset + root.look.plate.gap
+                x: overlay.orbMiddle + root.orbRadius + root.look.plate.gap
                 y: stopTop + (root.stopShown ? 0 : step)
                 width: more.width + 2 * pad.padding
                 height: (root.stopShown && root.iconsShown ? fullHeight : 2 * halfStop)
@@ -1050,6 +1017,14 @@ Item {
                 standard: ({ background: overlay.card.base, border: overlay.card.border, radius: root.look.plate.pill.radius })
                 // The pointer between two icons still rests on the row.
                 HoverHandler { id: pillHover }
+                // The layer already limits Skydive's input to Stop.
+                // pointer-cursor-exempt: a right click on the capsule behind the buttons
+                // keyboard-path: the bar widget's menu holds the same entries
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    enabled: root.wanted && root.active
+                    onTapped: eventPoint => root.openMenu(plateBox, iconPill.mapToItem(plateBox, eventPoint.position))
+                }
             }
 
             // Both targets stay in place even before Qt polishes a newly
@@ -1083,18 +1058,6 @@ Item {
                         root.openMenu(plateBox, anchor);
                     }
                 }
-            }
-
-            // A right click on the capsule's plate opens the Jarvis menu, as
-            // one on the orb does; the box shares the overlay's coordinates.
-            // The card, which stands outside this box, takes its own
-            // (OverlayCard menuRequested).
-            // pointer-cursor-exempt: a right click on Jarvis's text, which shows no control
-            // keyboard-path: voice mute and Stop have shortcuts; the bar widget's menu holds the same system microphone action
-            TapHandler {
-                acceptedButtons: Qt.RightButton
-                enabled: root.active
-                onTapped: eventPoint => root.openMenu(plateBox, eventPoint.position)
             }
         }
     }

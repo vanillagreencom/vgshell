@@ -204,7 +204,7 @@ function verify(view) {
     for (const [state, intents] of [[active, ["close"]], [busy, ["stop", "close"]]]) {
         const menu = view.menuEntries(false, false, state);
         assert.deepEqual(copy(menu.map(row => row.intent || row.page)),
-            ["voice-mute", "microphone-mute", ...intents, "new-conversation", "minimize", "hide", "vgs.jarvis"]);
+            ["voice-mute", "microphone-mute", ...intents, "new-conversation", "hide", "vgs.jarvis"]);
         assert.ok(menu.every(row => Object.hasOwn(Lucide.ICONS, row.icon)));
     }
     for (const hidden of [false, true]) for (const bar of ["gone", "present"]) {

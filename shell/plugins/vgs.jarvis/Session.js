@@ -28,7 +28,7 @@ var TRANSCRIPT_CHARS = 4096;
 // plain words (WidgetView.FAULT_WORDS).
 var FAULT_CATEGORIES = ["connection", "reply-cut", "service", "app-stopped", "account", "model", "setup", "other", "voice", "audio", "slow", "dictation"];
 var EVENTS = [
-    "snapshot", "indicator", "hide", "show", "hidden", "minimize", "restore", "talk-down", "talk-up", "talk-cancel", "talk-timeout", "close", "voice-mute", "voice-mute-toggle",
+    "snapshot", "indicator", "hide", "show", "hidden", "talk-down", "talk-up", "talk-cancel", "talk-timeout", "close", "voice-mute", "voice-mute-toggle",
     "stop", "cancel", "interrupt", "capture-opened", "capture-rebind", "capture-closed", "capture-failed", "playback-failed", "partial",
     "final", "say", "collect-heard", "collect-failed", "brain-done", "brain-failed", "cancelled", "play", "played",
     "flushed", "tool", "tool-done", "approval", "shown", "always", "confirm", "approval-cancel", "approval-input-failed", "deadline", "lease-ended",
@@ -53,7 +53,7 @@ function initial() {
         action: { kind: "none" }, approval: { kind: "none" }, fault: { kind: "none" }, cue: { kind: "none" },
         conversation: { kind: "ended" }, forwardWait: { kind: "none" }, history: { kind: "current", epoch: 0 },
         input: { kind: "released" }, quiet: { kind: "none" }, sound: { kind: "none" },
-        indicator: { kind: "gone" }, barIndicator: { kind: "gone" }, visibility: { kind: "shown" }, orbSize: { kind: "normal" },
+        indicator: { kind: "gone" }, barIndicator: { kind: "gone" }, visibility: { kind: "shown" },
         duplex: { kind: "half" }, toggleAt: null,
         engine: { kind: "chained" }, speech: { kind: "closed" }, check: { kind: "unavailable" }, checkSource: null,
         restart: { kind: "none" }, failures: []
@@ -195,7 +195,6 @@ function end(s, effects, at, reason, stopTool) {
     var soundedClose = s.conversation.kind !== "ended" && !previewConversation(s) && s.settings.sounds === true && s.fault.kind === "none"
         && (reason === "close" || reason === "idle");
     s.cue = soundedClose ? { kind: "pending", cue: "stop" } : { kind: "none" };
-    s.orbSize = { kind: "normal" };
     s.forwardWait = { kind: "none" };
     s.quiet = { kind: "none" };
     s.sound = { kind: "none" };
@@ -789,10 +788,6 @@ function reduce(state, e, restartFor) {
     case "hidden":
         s.visibility = { kind: "hidden" };
         break;
-    case "minimize":
-    case "restore":
-        if (canClose(s)) s.orbSize = { kind: e.type === "minimize" ? "small" : "normal" };
-        break;
     case "voice-check":
         if (!canCheck(s)) break;
         end(s, effects, e.at, "voice-check", false);
@@ -1363,7 +1358,7 @@ var REGIONS = {
     input: { released: "", held: "since heard", conversation: "heard", check: "", "finishing-input": "source" },
     quiet: { none: "", waiting: "gen op deadline" }, sound: { none: "", silent: "device", unbroken: "" },
     indicator: { gone: "", shown: "" }, barIndicator: { gone: "", present: "gen", listening: "gen" },
-    orbSize: { normal: "", small: "" }, visibility: { shown: "", showing: "", hidden: "" }, duplex: { half: "", full: "" },
+    visibility: { shown: "", showing: "", hidden: "" }, duplex: { half: "", full: "" },
     engine: { chained: "", dictation: "", duplex: "" }, speech: { closed: "", open: "gen op reply" },
     restart: { none: "", restarted: "category", spent: "" },
     check: { unavailable: "", kept: "result device", ready: "", again: "", waiting: "gen op deadline", recording: "gen op deadline", finishing: "gen op deadline", done: "result device", failed: "reason device" }

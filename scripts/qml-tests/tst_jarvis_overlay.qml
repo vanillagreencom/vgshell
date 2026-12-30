@@ -12,8 +12,8 @@ import "../../shell/plugins/vgs.jarvis/Session.js" as Session
 // while the pointer rests on the orb in an active state and stays on the
 // way to it, Stop shows while work can be stopped, More's menu and a right
 // click hold the bar menu's entries, which send their keys' intents or open
-// the Keys section, and the orb draws at the look's 204 px canvas. The region on a real layer and the
-// menu in a real popup are scripts/smoke/rows/jarvis-bubble.sh's.
+// the Keys section, and the orb draws at the look's 102 px canvas.
+// scripts/smoke/rows/jarvis-bubble.sh checks the region and the popup.
 Item {
     id: root
     width: 640
@@ -36,7 +36,8 @@ Item {
         property string placementKey: ""
         property var effectiveKeys: ({ stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y" })
         property var values: ({})
-        property var shell: ({ settings: { voiceProvider: "local", orbStyle: "glass-bead" }, status: { values: service.values }, surfaces: { openPage: (page, tab) => { root.pages = root.pages.concat([page + "/" + tab]); return "ok"; } } })
+        property string orbPlace: "bottom"
+        property var shell: ({ settings: { voiceProvider: "local", orbStyle: "glass-bead", orbPlace: service.orbPlace }, status: { values: service.values }, surfaces: { openPage: (page, tab) => { root.pages = root.pages.concat([page + "/" + tab]); return "ok"; } } })
         function attachBubble(item) {}
         function detachBubble(item) {}
         function intent(name) { root.intents = root.intents.concat([name]); }
@@ -100,6 +101,7 @@ Item {
             root.intents = [];
             root.pages = [];
             service.sessionState = null;
+            service.orbPlace = "bottom";
             service.values = {};
             service.microphoneMute = { kind: "ready", muted: false };
             away();
@@ -131,23 +133,23 @@ Item {
                 return;
             }
             const hit = named("orbHit");
-            compare(hit.width, root.look.layout.hit);
-            compare(hit.height, root.look.layout.hit);
+            const side = Math.min(root.look.layout.hit, 2 * bubble.drawnRadius(orb().width));
+            compare(hit.width, side);
+            compare(hit.height, side);
             const centre = orbCentre();
             const box = hit.mapToItem(root, 0, 0);
             compare(box.x + hit.width / 2, centre.x);
             compare(box.y + hit.height / 2, centre.y);
         }
 
-        // The orb draws at the look's canvas, 204 px, 20% under the 255 px
-        // before it (owner), and the icon row's capsule stands the plates'
+        // The orb draws at the look's canvas, 102 px, and the icon row's capsule stands the plates'
         // gap right of what the orb draws. Stop is level with the orb.
         // More keeps the next place down even when it stands alone.
-        function test_the_orb_draws_at_204_px() {
+        function test_the_orb_draws_at_102_px() {
             compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
             put(root.listening);
-            compare(orb().width, 204);
-            compare(orb().height, 204);
+            compare(orb().width, 102);
+            compare(orb().height, 102);
             const centre = orbCentre();
             mouseMove(root, centre.x, centre.y);
             tryCompare(bubble, "iconOpacity", 1, 100);
@@ -219,13 +221,14 @@ Item {
             mouseMove(root, centre.x, centre.y);
             tryCompare(bubble, "iconOpacity", 1, 100);
             const bridge = named("iconBridge");
-            const over = bridge.mapToItem(root, bridge.width / 2, bridge.height / 2);
-            verify(over.x > centre.x + root.look.layout.hit / 2 || over.y < centre.y - root.look.layout.hit / 2, "the bridge's middle lies past the hit square");
-            mouseMove(root, over.x, over.y);
+            const halfHit = named("orbHit").width / 2;
+            const right = bridge.mapToItem(root, bridge.width, bridge.height / 2);
+            verify(right.x > centre.x + halfHit, "the bridge reaches beyond the hit square");
+            mouseMove(root, (centre.x + halfHit + right.x) / 2, right.y);
             wait(root.look.icon.hold + 100);
             compare(bubble.iconOpacity, 1, "the bridge holds the row");
             // Right of the hit square and above the bridge: neither holds it.
-            mouseMove(root, centre.x + root.look.layout.hit / 2 + 10, bridge.mapToItem(root, 0, 0).y - 10);
+            mouseMove(root, centre.x + halfHit + 10, bridge.mapToItem(root, 0, 0).y - 10);
             verify(!bubble.pointerOver, "the corner is past the square and the bridge");
             compare(bubble.iconOpacity, 1, "the corner keeps the row for the hold");
             const more = icon("more");
@@ -236,6 +239,61 @@ Item {
             mouseClick(more);
             tryCompare(bubble, "menuOpened", true, 1000, "More opens its menu");
             menu().close();
+        }
+
+        function test_the_pointer_reaches_more_without_leaving_input_data() {
+            const rows = [];
+            for (const place of ["bottom", "top"]) {
+                rows.push({ tag: place + " listening", place: place, state: root.listening, stop: false });
+                rows.push({ tag: place + " thinking", place: place, stop: true, state: root.session({
+                    conversation: root.listening.conversation, turn: { kind: "thinking", gen: 1, op: 3, deadline: 70 }
+                }) });
+            }
+            return rows;
+        }
+
+        function test_the_pointer_reaches_more_without_leaving_input(data) {
+            compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
+            service.orbPlace = data.place;
+            put(data.state);
+            compare(bubble.atTop, data.place === "top");
+            tryCompare(named("orbStop"), "visible", data.stop);
+            const centre = orbCentre();
+            mouseMove(root, centre.x, centre.y);
+            tryCompare(bubble, "iconOpacity", 1);
+            const more = named("orbMore");
+            verify(renderedFrame(more), "the capsule and bridge are drawn");
+            const target = more.mapToItem(root, more.width / 2, more.height / 2);
+            const hit = named("orbHit");
+            const bridge = named("iconBridge");
+            const pill = named("iconPill");
+            const path = [hit, bridge, pill];
+            function move(x, y) {
+                const point = data.tag + " at " + x + "," + y;
+                verify(path.some(item => {
+                    const at = item.mapFromItem(root, x, y);
+                    return bubble.inputItems.includes(item) && at.x >= 0 && at.x < item.width
+                        && at.y >= 0 && at.y < item.height;
+                }), "input gap " + point);
+                mouseMove(root, x, y);
+                verify(bubble.pointerOver, "lost hover " + point);
+                verify(more.visible, "More disappeared " + point);
+            }
+            // With More alone the bridge starts below the centre. Move down
+            // inside the square first, then cross both seams a pixel at a time.
+            for (let y = centre.y + 1; y <= target.y; ++y)
+                move(centre.x, y);
+            const crossing = bridge.mapToItem(root, bridge.width / 2, bridge.height / 2).x;
+            for (let x = centre.x + 1; x <= target.x; ++x) {
+                move(x, target.y);
+                if (x === Math.round(crossing)) {
+                    wait(root.look.icon.hold + 100);
+                    verify(bubble.pointerOver && more.visible, "the bridge holds More past the timeout");
+                }
+            }
+            tryCompare(more, "hovered", true);
+            wait(root.look.icon.hold + 100);
+            verify(more.visible && more.hovered, "More holds its own hover");
         }
 
         // Stop on the capsule, and each entry of More's menu, reads its
@@ -284,16 +342,14 @@ Item {
 
         function test_more_and_right_click_offer_presentation_data() {
             return [
-                { tag: "Minimize", more: true, small: false, intent: "minimize" },
-                { tag: "Restore size", more: true, small: true, intent: "restore" },
-                { tag: "Hide with right click", more: false, small: false, intent: "hide" }
+                { tag: "Hide with More", more: true },
+                { tag: "Hide with right click", more: false }
             ];
         }
 
         function test_more_and_right_click_offer_presentation(data) {
             compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
-            put(Object.assign({}, root.listening, { orbSize: { kind: data.small ? "small" : "normal" } }));
-            compare(orb().width, data.small ? 82 : 204);
+            put(root.listening);
             const centre = orbCentre();
             mouseMove(root, centre.x, centre.y);
             tryCompare(bubble, "iconOpacity", 1);
@@ -306,8 +362,32 @@ Item {
             verify(open !== null, "the menu is built");
             tryCompare(open, "opened", true);
             compare(bubble.menuTexts.length, bubble.menuEntries.length, "the menu draws every entry");
-            open.items()[bubble.menuEntries.findIndex(entry => entry.intent === data.intent)].triggered();
-            compare(root.intents, [data.intent]);
+            compare(bubble.menuEntries.map(entry => entry.intent || entry.page),
+                ["voice-mute", "microphone-mute", "close", "new-conversation", "hide", "vgs.jarvis"]);
+            open.items()[bubble.menuEntries.findIndex(entry => entry.intent === "hide")].triggered();
+            compare(root.intents, ["hide"]);
+        }
+
+        function test_right_click_at_the_capsule_bottom_data() {
+            const rows = [];
+            for (const place of ["bottom", "top"])
+                for (const target of ["iconPill", "iconBridge"])
+                    rows.push({ tag: place + " " + target, place: place, target: target });
+            return rows;
+        }
+
+        function test_right_click_at_the_capsule_bottom(data) {
+            compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
+            service.orbPlace = data.place;
+            put(root.listening);
+            compare(bubble.atTop, data.place === "top");
+            const centre = orbCentre();
+            mouseMove(root, centre.x, centre.y);
+            tryCompare(bubble, "iconOpacity", 1);
+            const target = named(data.target);
+            verify(renderedFrame(target), "More's capsule and bridge are ready");
+            mouseClick(target, target.width / 2, target.height - 4, Qt.RightButton);
+            tryCompare(bubble, "menuOpened", true, 1000, data.tag + ": the lower edge opens the menu");
         }
 
         // The held request's card and the fault's; tst_jarvis_plates.qml

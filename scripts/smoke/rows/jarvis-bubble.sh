@@ -49,11 +49,11 @@
 # orb first; Stop shows while work can be stopped; the mutes and Close are
 # More's menu entries.
 # The orb's centre stays in one place: the layer's middle, layout.bottom
-# past the normal orb's drawn reach from the bottom edge, read in each
+# past the orb's drawn reach from the bottom edge, read in each
 # state, with Stop shown, under a covering console and while Skydive works.
-# A console over that place draws the orb small around the same centre.
+# The orb keeps its diameter over the console and during Skydive.
 # While Skydive works the overlay takes the pointer on Stop's own button
-# alone, beside the small orb: a fast move and press on it, with no rest,
+# alone, beside the orb: a fast move and press on it, with no rest,
 # stops the turn in each of 20 tries, and a click on the orb and on its
 # line reaches the client below. At motion scale 0 the card names the
 # listening state.
@@ -414,6 +414,41 @@ jarvis_bubble_plant_redraw() {
 }
 jarvis_bubble_voice_key() { hold_send "down 133" "down 37" "down 58" "up 58" "up 37" "up 133"; }
 jarvis_bubble_buttons() { ipc smoke layerItemsWith vgs.jarvis RowButton label "$1"; }
+# LayerHost sizes the plate window from Bubble.plateBounds. Wait for its
+# compositor rectangle before moving from the orb to a button on that layer.
+jarvis_bubble_plate_ready() {
+  local bounds main plate
+  bounds="$(ipc smoke layerItems vgs.jarvis Bubble shown,plateBounds.x,plateBounds.y,plateBounds.width,plateBounds.height)" &&
+    main="$(surface_box vgs:layer)" && plate="$(surface_box vgs:layer-glass)" || return 1
+  [[ $main == \[* && $plate == \[* ]] || { echo absent; return; }
+  python3 -c '
+import json,sys
+rows,main,plate=map(json.loads,sys.argv[1:])
+shown=[v for _,_,v in rows if v["shown"]]
+if len(shown)!=1: print("pending"); sys.exit()
+x,y,w,h=[shown[0]["plateBounds."+k] for k in ("x","y","width","height")]
+want=[main[0]+x,main[1]+y,w,h]
+print("ready" if w>0 and h>0 and plate==want else "plate=%s want=%s" % (plate,want))
+' "$bounds" "$main" "$plate"
+}
+# The bridge starts inside the hit square and reaches the capsule on the
+# other layer. Its full height meets the capsule, with no gap between them.
+jarvis_bubble_pointer_path() {
+  local hit bridge pill
+  hit="$(jarvis_bubble_required_box QQuickItem objectName orbHit)" &&
+    bridge="$(jarvis_bubble_required_box QQuickItem objectName iconBridge)" &&
+    pill="$(control_box vgs:layer-glass vgs.jarvis GlassSurface objectName iconPill)" || return 1
+  [[ $pill == \[* ]] || { echo absent; return; }
+  python3 -c '
+import json,sys
+hit,bridge,pill=map(json.loads,sys.argv[1:])
+print("jarvis-bubble: hit=%s bridge=%s capsule=%s" % (hit,bridge,pill),file=sys.stderr)
+hx,hy,hw,hh=hit; bx,by,bw,bh=bridge; px,py,pw,ph=pill
+ok=(min(hw,hh,bw,bh,pw,ph)>0 and hx<bx<hx+hw and by<hy+hh and by+bh>hy
+    and abs(bx+bw-px)<=1 and abs(by-py)<=1 and abs(bh-ph)<=1)
+print("connected" if ok else "separated")
+' "$hit" "$bridge" "$pill"
+}
 # The words a visible Words view has revealed, `none` with none shown.
 jarvis_bubble_shown() {
   ipc smoke layerItems vgs.jarvis Words shown,settled,visible | py_reply '
@@ -554,7 +589,7 @@ print("unnamed" if len(rows)==2 and all(not v.get("hint") and not v.get("shortcu
 '
 }
 # The drawn orb's centre against its one place: the layer's middle, the
-# look's layout.bottom past the normal orb's drawn reach from the layer's
+# look's layout.bottom past the orb's drawn reach from the layer's
 # bottom edge, whatever the orb draws at: `fixed`, or `moved` with both.
 jarvis_bubble_centre() {
   local orb window margin size reach
@@ -897,6 +932,24 @@ jarvis_bubble_console_hold() {
   jarvis_bubble_approval action
   expect_poll "the held request over the console is drawn" drawn jarvis_bubble_acknowledged
 }
+# The held card lifts above the console's message field and returns to
+# the plates' gap above the drawn orb once the console moves clear.
+# Read both boxes in output coordinates across the two layers.
+jarvis_bubble_card_gap() {
+  local orb card reach gap
+  orb="$(jarvis_bubble_required_box ParticleOrb active true)" &&
+    card="$(control_box vgs:layer-glass vgs.jarvis GlassSurface objectName textCard)" &&
+    reach="$(jarvis_bubble_look_value orb.reach)" &&
+    gap="$(jarvis_bubble_look_value plate.gap)" || return 1
+  [[ $card == \[* ]] || { echo absent; return; }
+  python3 -c '
+import json,math,sys
+orb,card=map(json.loads,sys.argv[1:3]); reach,gap=map(float,sys.argv[3:5])
+inset=math.floor((1-reach)*orb[2]/2+0.5)
+actual=orb[1]+inset-card[1]-card[3]
+print("returned" if abs(actual-gap)<=1 else "lifted" if actual>gap+1 else "gap %.1f want %.1f" % (actual,gap))
+' "$orb" "$card" "$reach" "$gap"
+}
 # A floating drag within this workspace produces no workspace event. Read
 # back both the compositor's client and the actual layer after each move.
 jarvis_bubble_move_clear() {
@@ -904,7 +957,8 @@ jarvis_bubble_move_clear() {
   read -r address x y < <(jarvis_bubble_console_low clear) || { fail "the console's clear position is readable"; return; }
   expect "move the floating console clear of the held card" ok probe dispatch "moveWindow $address $x $y"
   geometry expect_poll "the compositor reports the console clear of the band" "[[$x, $y]]" window_of Jarvis at
-  geometry expect_poll "the orb draws at its normal diameter once the console leaves its place" "$(jarvis_bubble_look_value orb.size)" jarvis_bubble_orb_diameter
+  geometry expect_poll "the orb keeps its diameter once the console leaves its place" "$(jarvis_bubble_look_value orb.size)" jarvis_bubble_orb_diameter
+  geometry expect_poll "the held card returns to the orb after the console moves clear" returned jarvis_bubble_card_gap
 }
 jarvis_bubble_console_drag() {
   local address x y
@@ -913,6 +967,7 @@ jarvis_bubble_console_drag() {
   expect "move the same floating console back into the band" ok probe dispatch "moveWindow $address $x $y"
   geometry expect_poll "the compositor reports the console back in the band" "[[$x, $y]]" window_of Jarvis at
   geometry expect_poll "the console back over the orb's place keeps its field clear" clear jarvis_bubble_console
+  geometry expect_poll "the returning console lifts the card again" lifted jarvis_bubble_card_gap
 }
 jarvis_bubble_console_unmap() {
   expect "the Jarvis console hides" ok ipc shell hide window vgs.jarvis
@@ -979,7 +1034,7 @@ expect "the console opens for the first call" ok ipc shell summon window vgs.jar
 expect_poll "the console maps tiled" '[false]' window_of Jarvis floating
 jarvis_bubble_begin
 geometry expect_poll "the listening orb keeps its centre over the lone tile" fixed jarvis_bubble_centre
-geometry expect_poll "the lone tile over the orb's place draws the orb small" "$(jarvis_bubble_look_value orb.smallSize)" jarvis_bubble_orb_diameter
+geometry expect_poll "the orb keeps its diameter over the lone tile" "$(jarvis_bubble_look_value orb.size)" jarvis_bubble_orb_diameter
 if ! open_other "$sandbox/toplevel-jarvis-bubble.log"; then fail "the client below Jarvis maps"; return 1; fi
 jarvis_bubble_client="$other_pid"
 expect_poll "the client below Jarvis has keyboard focus" '["smoke.other", "Other window"]' active_window
@@ -1017,6 +1072,8 @@ read -r orb_x orb_y orb_w orb_h < <(python3 -c 'import json,sys; print(*map(roun
 jarvis_bubble_pass "$((orb_x + orb_w / 20))" "$((orb_y + orb_h / 2))"
 hover "$((orb_x + orb_w / 2))" "$((orb_y + orb_h / 2))" || fail "the pointer reaches the listening orb's centre"
 expect_poll "the pointer on the listening orb shows More" 1 jarvis_bubble_buttons "More"
+geometry expect_poll "the listening capsule's plate window fits its requested bounds" ready jarvis_bubble_plate_ready
+geometry expect_poll "the hit square reaches More's capsule across the bridge" connected jarvis_bubble_pointer_path
 expect "the listening orb has no square Stop action" 0 jarvis_bubble_buttons "Stop Jarvis"
 if ! mute_box="$(jarvis_bubble_required_box RowButton label 'More')"; then
   fail "the shown icon row is unreadable: $mute_box"
@@ -1024,35 +1081,34 @@ if ! mute_box="$(jarvis_bubble_required_box RowButton label 'More')"; then
   return 0
 fi
 read -r mute_x mute_y mute_w mute_h < <(python3 -c 'import json,sys; print(*map(round, json.loads(sys.argv[1])))' "$mute_box")
-# The row's capsule stands beside what the orb draws, in the canvas's empty
-# outer rim. The empty space above and left of the capsule passes clicks
-# through, beyond the orb's 150 px hit square.
-if ((mute_x > orb_x + orb_w / 2 + 100)); then
-  jarvis_bubble_pass "$((orb_x + orb_w / 2 + 100))" "$((mute_y - 38))"
+# The canvas's empty rim above and left of the capsule passes clicks
+# through. Use the visible hit square, which the orb's drawn reach caps.
+if hit_box="$(jarvis_bubble_required_box QQuickItem objectName orbHit)"; then
+  read -r hit_x hit_y hit_w hit_h < <(python3 -c 'import json,sys; print(*map(round, json.loads(sys.argv[1])))' "$hit_box")
+  if ((hit_x + hit_w < mute_x && hit_y > orb_y)); then
+    jarvis_bubble_pass "$((hit_x + hit_w + (mute_x - hit_x - hit_w) / 2))" "$((orb_y + (hit_y - orb_y) / 2))"
+  else
+    fail "the icon capsule reaches the decorative point: hit=$hit_box mute=$mute_box"
+  fi
 else
-  fail "the icon capsule reaches the decorative point: orb=$orb_box mute=$mute_box"
+  fail "the orb's hit square is unreadable: $hit_box"
 fi
 expect_poll "More hides once the pointer leaves the orb" 0 jarvis_bubble_buttons "More"
 # A right click on the listening orb's centre opens the Jarvis menu at the
-# click, with its size and visibility actions. Escape dismisses it.
+# click, with its visibility action. Escape dismisses it.
 right_click "$((orb_x + orb_w / 2))" "$((orb_y + orb_h / 2))" || fail "the right click on the listening orb is not delivered"
-expect_poll "a right click on the listening orb opens the menu with the mutes, Close and the orb's size" shows jarvis_bubble_menu_shows "Mute Jarvis's voice" "Mute microphone" "Close Jarvis" "Minimize" "Hide Jarvis"
+expect_poll "a right click on the listening orb opens the menu with the mutes, Close and Hide" shows jarvis_bubble_menu_shows "Mute Jarvis's voice" "Mute microphone" "Close Jarvis" "Hide Jarvis"
 type_keys -k Escape || fail "Escape on the Jarvis menu failed"
 expect_poll "Escape closes the Jarvis menu" "[]" jarvis_bubble_menu
 rest_pointer || fail "the pointer returns to rest after the Jarvis menu"
 expect "decorative clicks and the menu keep capture live" open jarvis_key_state capture
 jarvis_bubble_click "More"
-expect_poll "More opens the same entries" shows jarvis_bubble_menu_shows "Mute Jarvis's voice" "Mute microphone" "Close Jarvis" "Minimize" "Hide Jarvis"
+expect_poll "More opens the same entries" shows jarvis_bubble_menu_shows "Mute Jarvis's voice" "Mute microphone" "Close Jarvis" "Hide Jarvis"
 type_keys -k Escape || fail "Escape on More's menu failed"
 expect_poll "Escape closes More's menu" "[]" jarvis_bubble_menu
-jarvis_bubble_menu_choose "Minimize" || fail "Minimize is not delivered"
-expect_poll "Minimize applies to this call" small jarvis_key_state orbSize
-geometry expect_poll "the minimized orb draws at forty percent of its normal diameter" "$(((orb_w * 2 + 2) / 5))" jarvis_bubble_orb_diameter
-geometry expect_poll "the minimized orb keeps its centre" fixed jarvis_bubble_centre
-expect_poll "Minimize preserves capture" open jarvis_key_state capture
-jarvis_bubble_menu_choose "Restore size" || fail "Restore size is not delivered"
-expect_poll "Restore size applies to this call" normal jarvis_key_state orbSize
-geometry expect_poll "Restore size returns the drawn orb to its normal diameter" "$orb_w" jarvis_bubble_orb_diameter
+expect "the menu keeps capture live" open jarvis_key_state capture
+geometry expect_poll "the orb keeps its centre after the menu closes" fixed jarvis_bubble_centre
+geometry expect_poll "the orb keeps its diameter after the menu closes" "$orb_w" jarvis_bubble_orb_diameter
 jarvis_bubble_think
 expect_poll "Stop shows beside the thinking orb with no hover" 1 jarvis_bubble_buttons "Stop Jarvis"
 geometry expect_poll "the orb keeps its centre while Stop shows" fixed jarvis_bubble_centre
@@ -1062,26 +1118,26 @@ expect_poll "Stop keeps the open conversation visible" presented jarvis_bubble_s
 jarvis_key_stop
 hold_barrier
 expect "another physical Stop leaves the idle call open" active jarvis_key_state conversation
-# Skydive at work: the orb draws small around its centre, its line names the
+# Skydive at work: the orb keeps its diameter and centre, its line names the
 # task, and Stop, while work can be stopped, stands alone beside the orb,
 # whose button is the overlay's one input. Each try starts a turn, rests
 # the pointer away and presses Stop with one move and press, as Skydive's
-# pointer or a quick hand does; the first try first clicks under the small
+# pointer or a quick hand does; the first try first clicks under the
 # orb and under the line, which reach the client below and leave the turn
 # running.
 expect "the service status writer is held for the screen task" held ipc smoke holdStatus service vgs.jarvis
 expect "a running screen task reaches the overlay" ok ipc smoke heldStatusSet screenTask '{"name": "Fill in the expense form", "phase": "working", "sharedWith": "OpenAI"}'
 expect_poll "the screen task's line names the task" "Fill in the expense form" jarvis_bubble_status
-geometry expect_poll "the orb draws small while Skydive works" "$(jarvis_bubble_look_value orb.smallSize)" jarvis_bubble_orb_diameter
+geometry expect_poll "the orb keeps its diameter while Skydive works" "$(jarvis_bubble_look_value orb.size)" jarvis_bubble_orb_diameter
 geometry expect_poll "the orb keeps its centre while Skydive works" fixed jarvis_bubble_centre
-expect "no Stop stands beside the orb while nothing can be stopped" 0 jarvis_bubble_buttons "Stop Jarvis"
+expect_poll "no Stop stands beside the orb while nothing can be stopped" 0 jarvis_bubble_buttons "Stop Jarvis"
 for ((skydive_try = 1; skydive_try <= 20; skydive_try++)); do
   jarvis_key_talk_down
   expect_poll "Skydive try $skydive_try: capture listens" listening jarvis_key_state phase
   jarvis_bubble_think
-  expect_poll "Skydive try $skydive_try: Stop stands beside the small orb" 1 jarvis_bubble_buttons "Stop Jarvis"
+  expect_poll "Skydive try $skydive_try: Stop stands beside the orb" 1 jarvis_bubble_buttons "Stop Jarvis"
   if ((skydive_try == 1)); then
-    read -r skydive_x skydive_y < <(jarvis_bubble_orb_centre) || fail "the small orb's centre is readable"
+    read -r skydive_x skydive_y < <(jarvis_bubble_orb_centre) || fail "the orb's centre is readable"
     jarvis_bubble_pass "$skydive_x" "$skydive_y"
     if skydive_line="$(jarvis_bubble_required_box Label objectName statusLine)"; then
       read -r skydive_x skydive_y < <(python3 -c 'import json,sys; x,y,w,h=json.loads(sys.argv[1]); print(round(x+w/2),round(y+h/2))' "$skydive_line")
@@ -1101,11 +1157,11 @@ for ((skydive_try = 1; skydive_try <= 20; skydive_try++)); do
   fi
 done
 expect "the screen task ends" ok ipc smoke heldStatusSet screenTask null
-geometry expect_poll "the orb returns to its normal diameter after Skydive" "$orb_w" jarvis_bubble_orb_diameter
+geometry expect_poll "the orb keeps its diameter after Skydive" "$orb_w" jarvis_bubble_orb_diameter
 read -r orb_x orb_y < <(jarvis_bubble_orb_centre)
 hover "$orb_x" "$orb_y" || fail "the pointer reaches the idle orb"
 expect_poll "the idle orb's menu holds Close" holds jarvis_bubble_menu_holds "Close Jarvis"
-expect "the idle controls hide Stop" 0 jarvis_bubble_buttons "Stop Jarvis"
+expect_poll "the idle controls hide Stop" 0 jarvis_bubble_buttons "Stop Jarvis"
 jarvis_bubble_more_choose "Close Jarvis" || fail "Close from More's menu is not delivered"
 expect_poll "Close ends the idle call" ended jarvis_key_state conversation
 expect_poll "Close releases its overlay" 0 layer_count vgs:layer
@@ -1153,6 +1209,7 @@ for jarvis_bubble_answer in key Delete Cancel Yes No; do
 done
 jarvis_bubble_console_hold
 geometry expect_poll "a held request leaves the console's message field whole" clear jarvis_bubble_console
+geometry expect_poll "the console lifts the held card above its usual gap" lifted jarvis_bubble_card_gap
 jarvis_bubble_console_drag
 jarvis_bubble_console_close
 expect_poll "the client below Jarvis has keyboard focus again" '["smoke.other", "Other window"]' active_window
@@ -1173,6 +1230,8 @@ jarvis_bubble_earlier="$(ipc smoke statusValues vgs.jarvis | py_reply 'import js
 jarvis_bubble_user_caption
 jarvis_bubble_user_cleared
 expect "Jarvis's caption returns to the status" ok ipc smoke heldStatusSet transcript "$jarvis_bubble_earlier"
+expect_poll "the restored caption draws its latest lines" latest-lines jarvis_bubble_words
+geometry expect_poll "the restored words' plate window fits its requested bounds" ready jarvis_bubble_plate_ready
 # Jarvis's words draw only while its voice is muted: the button turns the
 # voice on and the words go, the key mutes it again and they return.
 jarvis_bubble_more_choose "Unmute Jarvis's voice" || fail "voice unmute from More's menu is not delivered"
@@ -1198,7 +1257,7 @@ read -r words_x words_y < <(python3 -c 'import json,sys; x,y,w,h=json.loads(sys.
 # Jarvis's words take the pointer while they show in an active state: a
 # right click on them opens the Jarvis menu.
 hover "$words_x" "$words_y" && right_click "$words_x" "$words_y" || fail "the right click on Jarvis's words is not delivered"
-expect_poll "a right click on Jarvis's words opens the menu" shows jarvis_bubble_menu_shows "Unmute Jarvis's voice" "Close Jarvis" "Minimize" "Hide Jarvis"
+expect_poll "a right click on Jarvis's words opens the menu" shows jarvis_bubble_menu_shows "Unmute Jarvis's voice" "Close Jarvis" "Hide Jarvis"
 type_keys -k Escape || fail "Escape on the Jarvis menu over the words failed"
 expect_poll "Escape closes the Jarvis menu over the words" "[]" jarvis_bubble_menu
 rest_pointer || fail "the pointer returns to rest after the words' menu"
@@ -1793,12 +1852,14 @@ for jarvis_bubble_mutant in geometry console console-drag focus words role lines
     console-drag)
       jarvis_bubble_console_hold
       geometry expect_poll "control: the held request over the console leaves its field clear" clear jarvis_bubble_console
+      geometry expect_poll "control: the console first lifts the card" lifted jarvis_bubble_card_gap
       jarvis_bubble_failures="$(
         failures=0 behaviour_failures=0
         jarvis_bubble_move_clear >"$sandbox/$jarvis_bubble_mutant.log"
         echo "$failures"
       )"
       expect "control: ignoring the floating drag fails the same return check" 1 printf '%s\n' "$jarvis_bubble_failures"
+      geometry expect "control: the card stays lifted after the missed drag" lifted jarvis_bubble_card_gap
       jarvis_bubble_console_unmap
       jarvis_key_stop
       jarvis_key_stop_assertion
