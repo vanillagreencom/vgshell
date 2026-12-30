@@ -450,6 +450,31 @@ Item {
             releasePage(page, original);
         }
 
+        function test_keys_show_only_while_a_plugin_is_enabled() {
+            const original = root.pageRow;
+            root.pageRow = Object.assign({}, original, { enabled: false, binds: [Object.assign({}, original.binds[0], { description: "" })] });
+            const page = createTemporaryObject(pluginPageComponent, root);
+            try {
+                verify(page !== null);
+                page.open(Qt.OtherFocusReason, "Settings/Keys");
+                const shown = () => descendants(page).filter(child => child instanceof Section && child.title === "Keys" && child.visible);
+                compare(shown().length, 0);
+                compare(page.revealedRow, null);
+                verify(!page.bare, "the plugin still has a shortcut");
+                root.pageRow = original;
+                tryVerify(() => shown().length === 1 && keyFields(page).length === 1);
+                const shortcut = keyFields(page)[0];
+                verify(shortcut.visible && shortcut.editable);
+                compare(shortcut.label, original.binds[0].description);
+                root.pageRow = Object.assign({}, original, { enabled: false });
+                compare(shown().length, 0);
+                verify(!shortcut.visible && !shortcut.editable);
+            } finally {
+                if (page !== null) releasePage(page, original);
+                else root.pageRow = original;
+            }
+        }
+
         function test_keys_setting_precedes_the_shortcut_rows() {
             const original = root.pageRow;
             root.pageRow = Object.assign({}, original, {

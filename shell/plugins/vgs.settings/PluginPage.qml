@@ -39,9 +39,11 @@ FocusScope {
     // schema's rows before placed(), so a plugin whose fields only wait, on
     // a `shownWhen` entry or a `hideEmpty` offer, never reads as having no
     // settings.
-    readonly property bool bare: row !== null && row.builtins.length === 0 && row.fieldRows.length === 0 && !keysDrawn && paneHolder === null
+    readonly property bool bare: row !== null && row.builtins.length === 0 && row.fieldRows.length === 0 && row.binds.length === 0 && paneHolder === null
         && settingsRows.length === 0 && besideRows.length === 0 && moreSettings.length === 0 && problems.length === 0
-    readonly property bool keysDrawn: row !== null && (row.binds.length > 0 || keyFields.length > 0)
+    // Shortcut descriptions come from live registrations. While the plugin
+    // is off, the section would show internal names for keys it cannot edit.
+    readonly property bool keysDrawn: editable && (row.binds.length > 0 || keyFields.length > 0)
     readonly property var keyFields: row === null ? []
         : row.fieldRows.filter(field => field.section === "Keys" && !field.list && placed(field)).map(field => field.key)
     // Whether a field of the page holds an unsaved edit.
@@ -518,7 +520,7 @@ FocusScope {
         const under = besideRows.find(beside => beside.key === revealing && beside.setting !== "");
         const wanted = under === undefined ? revealing : under.setting;
         const keyField = keyFields.indexOf(wanted);
-        if (wanted === "Keys" || keyField !== -1)
+        if (keysDrawn && (wanted === "Keys" || keyField !== -1))
             return Object.assign(none, { keys: true, key: keyField });
         for (let i = 0; i < sections.length; i++) {
             const key = sections[i].keys.indexOf(wanted);

@@ -259,7 +259,7 @@ page_link_text='[Bare page](page:acme.bare/Details) holds the rest'
 page_info_text='The cue is set on the [Sounds page](page:vgs.sounds).'
 page_step_text='[Check step](page:acme.status/Settings/check) needs the user'
 page_fact_text='[Note row](page:acme.status/Details/note) is a Details row'
-page_keys_text='[Jarvis keys](page:vgs.jarvis/Settings/Keys) are its shortcuts'
+page_keys_text='[Plugins keys](page:vgs.settings/Settings/Keys) are its shortcuts'
 page_link_add() {
   mkdir -- "$page_link_fixture" || return 1
   cp -- "$repo/scripts/smoke/fixtures/plugins/acme.bare/Service.qml" "$page_link_fixture/Service.qml" || return 1
@@ -314,16 +314,17 @@ expect_poll "a Details row reference opens Details" Details settings_tab_text
 expect_poll "the page shows the Details row the reference names" '"note"' reveal_key
 expect_poll "the Details row's label is marked" '["Note"]' reveal_field
 expect "disabling the status fixture after its row references is allowed" ok ipc shell setPluginEnabled acme.status false
-# Settings/Keys opens the Settings tab at the Keys section, as the Jarvis
-# menu's Key hints entry does.
+# The always-on Plugins service registers its toggle even when the other
+# plugins are off, so the link reaches a live shortcut.
 expect "the window opens the page link fixture for its Keys reference" ok ipc smoke invokeInstance window vgs.settings openPlugin acme.page-link
 expect_poll "the page link fixture's page shows for the Keys reference" '"acme.page-link"' settings_page
 link_click "$page_keys_text" || fail "the click on the Keys reference failed"
-expect_poll "a Keys reference opens its plugin's page" '"vgs.jarvis"' settings_page
+expect_poll "a Keys reference opens its plugin's page" '"vgs.settings"' settings_page
 expect_poll "a Keys reference opens Settings" Settings settings_tab_text
 expect_poll "the page shows the Keys section the reference names" '"Keys"' reveal_key
 expect_poll "the Keys heading is marked" '[true]' reveal_mark Keys
-expect "the page opens again with no row named" ok ipc smoke invokeInstance window vgs.settings openPlugin vgs.jarvis
+expect_poll "the Keys section shows the registered Plugins shortcut" '"Open or close Plugins"' ipc smoke scopedItemRead window vgs.settings Section Keys KeyField label
+expect "the page opens again with no row named" ok ipc smoke invokeInstance window vgs.settings openPlugin vgs.settings
 expect_poll "an open without a row shows none" '""' reveal_key
 expect_poll "the Keys heading returns to its resting state" '[false]' reveal_mark Keys
 
