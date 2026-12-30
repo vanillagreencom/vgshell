@@ -134,17 +134,21 @@ notice_banner_network_mock() {
 }
 
 notice_banner_network() {
-  local wifi='{"kind":"connect","key":"[\"wlan0\",\"VGS Smoke Wi-Fi\"]"}'
+  local wifi='{"kind":"connect","key":"[\"wlan0\",\"VGS Smoke Wi-Fi\"]"}' before="$failures"
   device_reply systemctl 0 $'LoadState=loaded\nActiveState=active' show --property=LoadState --property=ActiveState NetworkManager.service
   device_reply nmcli 0 'org.freedesktop.NetworkManager.network-control:yes' -t -f PERMISSION,VALUE general permissions
   if [[ ${notice_banner_network_prepared:-false} == false ]]; then
-    local before="$failures"
     expect "the network fixture advertises a saved connection" ok notice_banner_network_mock prepare
     [[ $failures == "$before" ]] || return 1
     notice_banner_network_prepared=true
   fi
   expect "the network fixture refuses that connection" ok notice_banner_network_mock refuse-connect
   notice_banner_enable vgs.network
+  # The saved list can draw before the service and permission probes finish.
+  expect "Network refreshes its private service readings" ok ipc vgs.network invoke refresh ''
+  expect_poll "Network reads its allowed permission" '"allowed"' ipc smoke readInstance service vgs.network access
+  expect_poll "Network reads its running private service" '"running"' ipc smoke readInstance service vgs.network serviceState
+  [[ $failures == "$before" ]] || return 1
   notice_banner_pane vgs.network
   expect_poll "the saved Wi-Fi connection is listed" '[["VGS Smoke Wi-Fi", "Wpa2Psk", true]]' network_shot_names
   expect "Network attempts the saved connection" ok ipc vgs.network invoke action "$wifi"
