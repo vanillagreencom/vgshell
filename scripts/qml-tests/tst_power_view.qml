@@ -68,7 +68,7 @@ Item {
             verify(!Qt.colorEqual(image.pixel(centre, top - Theme.hyprland.border.size - 1), Theme.color.accent));
 
             const items = descendants(card);
-            verify(!items.some(item => item instanceof KeyHints));
+            verify(!items.some(item => item instanceof KeyCaps));
             const instruction = items.find(item => item instanceof Label && item.role === "hint" && item.visible);
             verify(instruction !== undefined);
             keyClick(Qt.Key_Down);

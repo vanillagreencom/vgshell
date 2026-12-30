@@ -55,7 +55,6 @@ Badge 1.0 feedback/Badge.qml
 EmptyState 1.0 feedback/EmptyState.qml
 Kbd 1.0 feedback/Kbd.qml
 KeyCaps 1.0 feedback/KeyCaps.qml
-KeyHints 1.0 feedback/KeyHints.qml
 LinkText 1.0 feedback/LinkText.qml
 Callout 1.0 feedback/Callout.qml
 CodeLine 1.0 feedback/CodeLine.qml

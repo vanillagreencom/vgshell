@@ -14,9 +14,9 @@ Item {
     width: 400
     height: 100
 
-    KeyHints {
+    KeyCaps {
         id: hint
-        hints: [{ key: "Ctrl+K", text: "Open" }]
+        shortcut: "Ctrl+K"
         backgroundContext: ({ fill: Theme.color.surfaceRaised })
     }
 
@@ -123,23 +123,23 @@ Item {
                 }
             }
             const ground = context("#17191c");
-            for (const part of ["word", "key", "value"])
+            for (const part of ["key", "value"])
                 compare(resolve(ground, part), Logic.keyHintInk(values, ground, part));
         }
 
         function test_publication_replaces_cached_inks_and_updates_drawn_hints() {
             const ground = context("#17191c");
-            const before = Theme.keyHintInk(ground, "word");
+            const before = Theme.keyHintInk(ground, "key");
             // Same document name, different inputs: name is no cache key.
-            compare(UnitTheme.override({ text: { keyHint: { color: "#ffffff" } }, kbd: { foreground: "#ffffff", valueForeground: "#ffffff" } }), "ok");
-            compare(Theme.keyHintInk(ground, "word"), "#ffffffff");
-            verify(before !== Theme.keyHintInk(ground, "word"));
+            compare(UnitTheme.override({ kbd: { foreground: "#ffffff" } }), "ok");
+            compare(Theme.keyHintInk(ground, "key"), "#ffffffff");
+            verify(before !== Theme.keyHintInk(ground, "key"));
             const resolver = Theme.keyHintResolver;
             Theme.appearanceInput = JSON.stringify({ glassSurfaces: { windows: "on", tooltips: "on", flyouts: "on", menus: "on", launcher: "on", notifications: "on", jarvis: "on", dialogs: "on", indicators: "on", clipboard: "on" }, interfaceFont: "Inter Variable" });
             verify(Theme.keyHintResolver !== resolver, "Appearance publication replaces the resolver too");
-            compare(hint.wordInk, Qt.color(Theme.keyHintInk(hint.ground, "word")));
+            compare(hint.ink, Qt.color(Theme.keyHintInk(hint.ground, "key")));
             UnitTheme.reset();
-            compare(Theme.keyHintInk(ground, "word"), before, "returning to the previous theme restores its ink");
+            compare(Theme.keyHintInk(ground, "key"), before, "returning to the previous theme restores its ink");
         }
     }
 }

@@ -2543,7 +2543,7 @@ def inside(name, box, vertical=True):
         bad.append("clipped=" + name)
 inside("header", header["box"])
 inside("list", view["box"])
-if any(i["type"] == "KeyHints" for i in all_items): bad.append("footer=hints")
+if any(i["type"] == "KeyCaps" for i in all_items): bad.append("footer=hints")
 scrollbar = first(lambda i: i["name"] == "notificationPanelScrollBar")
 if scrollbar is not None: inside("scrollbar", scrollbar["box"])
 # The cards scroll in the list, which clips them top and bottom; across,

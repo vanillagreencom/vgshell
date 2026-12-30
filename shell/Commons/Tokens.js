@@ -100,6 +100,7 @@ function merge() {
 //   button.paddingX              no reader since VGS-2466
 //   button.size.{sm,md,lg}.paddingX  no reader since VGS-2466
 //   text.eyebrow                 no reader since VGS-2924
+//   kbd.actionGap                no reader since VGS-2924
 
 // Text draws in sans, in sentence case; keys, code, paths and tool names
 // draw in mono and the bar in caps, at 12 and 13 px. At the default size
@@ -156,8 +157,7 @@ var TEXT = {
     button: role("sans", 0.93, 500, 0, 1, false, "text"),
     kbd: role("mono", 0.8, 600, 0.02, 1, false, "text"),
     keyName: merge(role("mono", 0.7333333333, 600, 0.02, 1, false, "text"), { color: color("{kbd.foreground}") }),
-    // Start at the approved faded hint ink; `kbd.wordMargin` keeps its
-    // drawn contrast above the judge's text floor.
+    // KeyCaps uses this role for a shortcut's linked guidance.
     keyHint: merge(role("sans", 0.8, 400, 0, 1, false, "textFaint"), {
         color: color("reachMix(contrast({color.surfaceRaised}), mix({color.surfaceRaised}, readable({color.textFaint}, {color.surfaceRaised}, contrast({color.surfaceRaised})), 0.88), {color.surfaceRaised}, {kbd.wordMargin})")
     }),
@@ -910,8 +910,8 @@ var TOKENS = {
     // width, never narrower than it is tall. `foreground` is a hint's key
     // name; `valueForeground` a field's bound key, which is its value, in
     // body ink unless the cap's fill needs more contrast.
-    // `wordMargin`, `capMargin` and `valueMargin` are the token contrast a
-    // hint word, a hint's 11 px key name and a field's 12 px value key are
+    // `capMargin` and `valueMargin` are the token contrast a
+    // hint's 11 px key name and a field's 12 px value key are
     // solved to, here and in ThemeLogic.keyHintInk: room over the 4.5:1
     // drawn floor for each role's rendering loss. Hint key names need more
     // margin than larger value keys; the value margin must remain reachable

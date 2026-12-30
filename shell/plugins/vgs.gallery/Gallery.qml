@@ -1382,12 +1382,6 @@ Item {
                                 property string focusExample: "KeyCaps"
                                 shortcut: "SUPER+SHIFT+T"
                             }
-                            KeyHints {
-                                hints: [
-                                    { key: "Left/Right", text: "Move" },
-                                    { key: "Enter", text: "Open" }
-                                ]
-                            }
                             // focus-indicator: ListCursor shows the current row
                             Item {
                                 id: focusList

@@ -288,13 +288,10 @@ function keyHintBackgrounds(context) {
     }, []);
 }
 
-// Each part of the shared hint: its default ink, the token margin its
-// ink is solved to, and whether it draws on the cap's fill. `value` is a
-// field's bound key, which shows the field's value rather than a hint.
+// A field's bound key draws in the value ink with its own contrast margin.
 var KEY_HINT_PARTS = {
-    word: { ink: "text.keyHint.color", margin: "kbd.wordMargin", cap: false },
-    key: { ink: "kbd.foreground", margin: "kbd.capMargin", cap: true },
-    value: { ink: "kbd.valueForeground", margin: "kbd.valueMargin", cap: true }
+    key: { ink: "kbd.foreground", margin: "kbd.capMargin" },
+    value: { ink: "kbd.valueForeground", margin: "kbd.valueMargin" }
 };
 
 // Keep the shared default ink of PART unless this actual surface needs
@@ -306,7 +303,7 @@ function keyHintInk(values, context, part) {
     var ink = parseColor(valueAt(values, spec.ink));
     if (context === null) return ink;
     var fills = keyHintBackgrounds(context).map(function (fill) {
-        return spec.cap ? overlay(parseColor(values.kbd.background), fill) : fill;
+        return overlay(parseColor(values.kbd.background), fill);
     });
     var margin = valueAt(values, spec.margin);
     var holds = function (color) { return fills.every(function (fill) { return contrastRatio(overlay(color, fill), fill) >= margin; }); };
