@@ -705,27 +705,14 @@ function reviewedBuild(plan, reviewCommand, skipReview, config, buildCommand) {
     return plan;
 }
 
-// VGS-2625. Only the detached Updates presenter calls these plans. Neither
-// is a pkg run action. The guard is mandatory even for a cached package.
+// The detached presenter must match the grant's one absolute command.
+// Neither PATH nor an attended plan's exclusions or config can widen it.
 function autoSystem(onPath) {
-    var result = plan("pacman", "upgrade", [], onPath);
+    var result = presentManager("pacman", onPath);
     if (!result.ok) return result;
-    return { ok: true, argv: ["sudo", "-n"].concat(result.plan.steps[0], ["--noconfirm"]) };
+    return { ok: true, argv: ["/usr/bin/sudo", "-n", "-k", "-u", "root", "--", "/usr/bin/pacman", "-Syu", "--noconfirm"] };
 }
 
-function autoAur(onPath, ignored, config, guard, action) {
-    var names = action === "engine-rebuild" ? [ENGINE_REBUILD_TARGET] : action === "reinstall" ? ["vgshell-git"] : [];
-    var result = plan("aur", action, names, onPath, ignored, config);
-    if (!result.ok) return result;
-    if (result.plan.binary !== "paru" || !guard) return { ok: false, error: "aur=unsupported-helper" };
-    var step = result.plan.steps[0];
-    // paru 2.2.1 command_line.rs:176–195,286–295,317–318,335 and
-    // exec.rs:180–184. SudoFlags append, so the config reader refuses
-    // conflicting flags before forming this command.
-    step.splice(1, 0, "--noconfirm", "--nosudoloop", "--batchinstall", "--nofailfast",
-        "--sudo", "sudo", "--sudoflags=-n", "--makepkg", guard);
-    return { ok: true, argv: step, completion: ["paru", "--config", config, PARU_TRACKING] };
-}
 // The helper bootstrap's build of paru's recipe, in the tree the package
 // owner cloned: makepkg(8) -s installs its build dependencies and -i the
 // built package, each asking sudo for itself.

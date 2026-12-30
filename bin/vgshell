@@ -334,8 +334,11 @@
 # then to confirm, so each needs a terminal; the core floating TUIs
 # `core/sudo-grant` and `core/sudo-revoke` run `vgshell sudo grant` and
 # `vgshell sudo revoke` in one. `status` reads sudo's own listing and asks
-# nothing. The first grant installs the root half. On NixOS, every sudo
-# verb writes nothing, reports `skipped=nixos-config`, and `grant` prints
+# nothing. The first grant installs the root half. On Arch, auto-on and
+# auto-off use the package helper for pacman's separate grant. auto-status
+# checks its winning rule and configuration without a prompt. Uninstall
+# asks before removing all accounts' grants. On NixOS the broad controls
+# write nothing, report `skipped=nixos-config`, and `grant` prints
 # the `security.sudo.extraRules` snippet:
 # docs/architecture/commands-are-data.md § System steps.
 #
@@ -611,7 +614,10 @@ Subcommands:
   grant [duration]   Allow sudo without a password for minutes, or indefinitely
   revoke             End VGS passwordless sudo access
   install            Install the system files for passwordless sudo
-  uninstall          Remove passwordless sudo access and its system files
+  uninstall          Remove all accounts’ VGS grants and the installed helper
+  auto-on            Allow passwordless Arch system updates until you turn them off
+  auto-off           Remove the Auto update grant for your account
+  auto-status        Check Auto update access and pacman's configuration
 EOF_HELP
       ;;
     dictation) cat <<'EOF_HELP'
@@ -3081,7 +3087,7 @@ case "$cmd" in
     ;;
   sudo)
     case "${1:-}" in
-      status|grant|revoke|install|uninstall) exec "$root/bin/vgshell-sudo-grant" "$@" ;;
+      status|grant|revoke|install|uninstall|auto-on|auto-off|auto-status) exec "$root/bin/vgshell-sudo-grant" "$@" ;;
       *) printf 'vgshell: refused: sudo-subcommand=%s\nVGS does not recognize this action. Check the command help for the accepted actions.\n' "${1:-missing}" >&2; try_help; exit 2 ;;
     esac
     ;;

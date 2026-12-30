@@ -42,6 +42,27 @@ Scope {
     property string launcher: "unknown"
     property int launches: 0
 
+    // Only this shell's press carries permission to save. A restored
+    // presenter can still be live, but its record cannot replay a choice.
+    property var autoRequest: null
+    property var autoResult: Object.freeze({ pending: false, wanted: null, result: "idle", grant: "unknown" })
+    // A failed wait can leave a running file behind. The next press may
+    // retry through the launcher's key lock, but gets no old completion.
+    readonly property bool autoWaitMissed: {
+        const slot = recordStore.runs.keys[Logic.AUTO_ACCESS_KEY];
+        return slot !== undefined && slot.running !== null &&
+            Logic.hasOwn(recordStore.settled, recordStore.waitId(Logic.AUTO_ACCESS_KEY, slot.running.run));
+    }
+    readonly property var autoAccess: {
+        const live = coreRunning("auto-access") && !autoWaitMissed;
+        if (autoRequest !== null || live)
+            return Object.freeze({ pending: true, wanted: autoRequest === null ? null : autoRequest.wanted,
+                result: "pending", grant: "unknown" });
+        if (autoWaitMissed && autoResult.result === "idle")
+            return Object.freeze({ pending: false, wanted: null, result: "unconfirmed", grant: "unknown" });
+        return autoResult;
+    }
+
     // The directory bin/vgshell-tui writes the records in. `bin/vgshell run`
     // creates it before the shell starts: FolderListModel lists the working
     // directory for a folder that is absent.
@@ -86,12 +107,46 @@ Scope {
         };
     }
 
-    function autoUpdateProvider(ctx) {
+    function autoUpdateProvider(ctx, retry) {
         return {
             get state() { return root.frozen(Logic.autoUpdateState(root.runs, root.pending.map(p => p.key))); },
+            get access() { return root.autoAccess; },
+            retryAccess: () => retry(ctx),
             run: () => root.start(Logic.tuiAutoUpdate(ctx, Registry.isEnabled(ctx.id),
                 Registry.sourceOf(ctx.manifest), root.runner()), ctx, undefined)
         };
+    }
+
+    function chooseAutoAccess(choice) {
+        if (autoRequest !== null) return "refused: setting=autoUpdate reason=busy";
+        const state = runner();
+        if (autoWaitMissed) state.busy = state.busy.filter(key => key !== Logic.AUTO_ACCESS_KEY);
+        const launch = Logic.tuiAutoAccess(coreBin, state, choice.wanted);
+        if (!launch.ok) return start(launch, null, undefined);
+        choice.userText = Config.userText;
+        if (Config.compareUserFile(choice.userText) !== "") return "refused: setting=autoUpdate reason=stale";
+        choice.run = launch.run;
+        autoRequest = choice;
+        return start(launch, null, end => root.autoAccessEnded(choice, end));
+    }
+
+    function autoAccessEnded(choice, end) {
+        if (autoRequest !== choice) return;
+        try {
+            autoResult = Object.freeze(Logic.autoChoiceResult(choice, end, Plugins.commitAutoChoice));
+        } finally {
+            autoRequest = null;
+        }
+    }
+
+    // TuiRecords marks a wait settled just before publishing its record.
+    // If the wait failed or its result was unreadable, retire the consent
+    // after that publication, even if a later listing finds the old end.
+    function checkAutoWait() {
+        const choice = autoRequest;
+        if (choice === null || !Logic.hasOwn(recordStore.settled, recordStore.waitId(Logic.AUTO_ACCESS_KEY, choice.run))) return;
+        pending = pending.filter(p => p.run !== choice.run);
+        recordStore.deliver(choice.run, { code: null, reason: "unconfirmed", package: null });
     }
 
     // run: one of the calling plugin's own declared scripts, from the
@@ -628,6 +683,7 @@ Scope {
         recordDir: root.recordDir
         coreBin: root.coreBin
         onRunsChanged: root.recordsChanged()
+        onSettledChanged: if (root.autoRequest !== null) Qt.callLater(root.checkAutoWait)
     }
 
     // A command that fails to start emits only runningChanged, so the end

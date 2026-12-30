@@ -454,17 +454,13 @@ const triples = packages => packages.map(p => [p.name, p.old, p.new]);
 function verifyTable(t) {
     const failures = tableErrors(t);
     const onPathOf = list => command => list.includes(command);
-    if (!same(t.autoSystem(onPathOf(["pacman"])), { ok: true, argv: ["sudo", "-n", "pacman", "-Syu", "--noconfirm"] }))
-        failures.push("Auto update must take a full repository upgrade through noninteractive sudo");
-    for (const [binary, guard, allowed] of [["paru", "/guard", true], ["paru", "", false], ["yay", "/guard", false]]) {
-        const got = t.autoAur(onPathOf([binary]), ["held"], "/etc/pacman.conf", guard, "upgrade");
-        if (got.ok !== allowed || (allowed && !same(got.argv, ["paru", "--noconfirm", "--nosudoloop", "--batchinstall", "--nofailfast",
-            "--sudo", "sudo", "--sudoflags=-n", "--makepkg", "/guard", "--config", "/etc/pacman.conf", "-Sua", "--ignore", "held"])))
-            failures.push("Auto update admitted an unsupported AUR helper or lost its guard");
+    const daily = { ok: true, argv: ["/usr/bin/sudo", "-n", "-k", "-u", "root", "--", "/usr/bin/pacman", "-Syu", "--noconfirm"] };
+    for (const commands of [["pacman"], ["pacman", "paru", "yay", "doas"]]) {
+        if (!same(t.autoSystem(onPathOf(commands)), daily))
+            failures.push("Auto update must use the exact grant argv");
     }
-    const repair = t.autoAur(onPathOf(["paru"]), [], "/etc/pacman.conf", "/guard", "engine-rebuild");
-    if (!repair.ok || !same(repair.argv.slice(-5), ["-S", "--rebuild=yes", "--nokeepsrc", "--", "aur/vgshell-quickshell"]))
-        failures.push("Auto update must force a clean Qt rebuild");
+    if (t.autoSystem(onPathOf(["paru", "yay"])).ok || typeof t.autoAur !== "undefined")
+        failures.push("Auto update must refuse AUR-only plans");
     for (const [name, text, commands, want] of DETECT_ROWS) {
         const got = t.detect(text, onPathOf(commands));
         if (!same(got, want)) failures.push("detect: " + name + ": got " + JSON.stringify(got));
@@ -798,7 +794,8 @@ function verifyOutcomes(t) {
 // text one of the copy's failures must hold, for a control that proves one
 // particular assertion can fail.
 const CONTROLS = [
-    ["table", "Auto update drops its guard", TABLE, '"--sudoflags=-n", "--makepkg", guard', '"--sudoflags=-n"'],
+    ["table", "Auto update accepts cached credentials", TABLE, '"-n", "-k", "-u", "root"', '"-n", "-u", "root"'],
+    ["table", "Auto update accepts alternate configuration", TABLE, '"/usr/bin/pacman", "-Syu", "--noconfirm"', '"/usr/bin/pacman", "-Syu", "--noconfirm", "--config", "/other"'],
     ["table", "paru's review inherits a sudo loop", TABLE, '["--review", "--nosudoloop", "--fm", reviewCommand, "--makepkg", buildCommand, "--nofailfast"]', '["--review", "--fm", reviewCommand, "--makepkg", buildCommand, "--nofailfast"]'],
     ["table", "an up-to-date package is skipped during repair", TABLE, 'reinstall: [["{bin}", "install", "--reinstall", "{names}"]],', 'reinstall: [["{bin}", "install", "{names}"]],'],
     ["rule:partial upgrade", "a pacman upgrade refreshes without upgrading", TABLE, "upgrade: [[\"{bin}\", \"-Syu\"]],", "upgrade: [[\"{bin}\", \"-Sy\"]],"],

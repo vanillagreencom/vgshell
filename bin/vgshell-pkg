@@ -875,14 +875,17 @@ function autoProbe(argv, input) {
 }
 
 function autoAccess() {
-    const system = table.plan("pacman", "upgrade", [], onPath);
-    const elevator = system.ok && planElevator(system.plan);
+    const elevator = table.elevator(configuredElevator(), onPath);
     if (primaryId() !== "pacman" || !elevator?.ok || elevator.command !== "sudo")
         throw new Error("Auto update needs pacman and sudo.");
-    const grant = autoProbe([path.join(__dirname, "vgshell-sudo-grant"), "status"]);
-    const report = pluginLogic().sudoReport(grant.error ? null : { status: 0, code: grant.status }, grant.stdout, grant.stderr);
-    if (report.state !== "active" || (report.until !== "indefinite" && !(Date.parse(report.until) > Date.now())))
-        throw new Error("System updates need permission. Set up access in Updates.");
+    const grant = autoProbe([path.join(__dirname, "vgshell-sudo-grant"), "auto-status"]);
+    if (!grant.error && grant.status === 0 && !grant.stderr) {
+        if (grant.stdout === "auto-access=active\n") return;
+        if (grant.stdout === "auto-access=inactive\n")
+            throw new Error("System updates need permission. Set up access in Updates.");
+    }
+    if (grant.status !== 0 && grant.stderr) throw new Error(grant.stderr);
+    throw new Error("auto-access=unknown cause=" + (grant.error?.code || grant.signal || (grant.status === 0 ? "unreadable" : grant.status)));
 }
 
 function autoPower() {
@@ -894,38 +897,33 @@ function autoPower() {
     return power.stdout === "b true\n";
 }
 
-// Each mutation gets a private, complete interval on one open description.
-// Its exit and the whole interval feed the existing build failure judge.
 // Only the masked transcript leaves the temporary run directory.
-function autoStep(argv, env, raw, channel) {
+function autoStep(argv, env, raw, cwd) {
     const fd = fs.openSync(raw, "a", 0o600);
     let answer, start, end;
     try {
         start = fs.fstatSync(fd).size;
-        const stdio = ["ignore", fd, fd];
-        if (channel !== undefined) stdio.push(channel);
-        answer = childProcess.spawnSync(argv[0], argv.slice(1), { cwd: process.env.HOME, env, stdio });
+        answer = childProcess.spawnSync(argv[0], argv.slice(1), { cwd, env, stdio: ["ignore", fd, fd] });
         end = fs.fstatSync(fd).size;
     } finally {
         fs.closeSync(fd);
     }
     const { judge } = require("./lib/pkg-review.js");
-    const interval = { complete: false, text: "" };
+    let text = "";
     if (end - start <= judge.FAILURE_INTERVAL_MAX) {
         const read = fs.openSync(raw, "r");
         try {
             const data = Buffer.alloc(end - start);
-            interval.complete = fs.readSync(read, data, 0, data.length, start) === data.length;
-            interval.text = data.toString("utf8");
+            if (fs.readSync(read, data, 0, data.length, start) === data.length) text = data.toString("utf8");
         } finally {
             fs.closeSync(read);
         }
     }
     const status = answer.status ?? 1;
-    const cause = judge.failureLines(interval.text).filter(Boolean).at(-1) ||
+    const cause = judge.failureLines(text).filter(Boolean).at(-1) ||
         (answer.error ? "Could not start " + argv[0] + ". " + answer.error.code :
             answer.signal ? "The step stopped on " + answer.signal + "." : "The package step ended with status " + status + ".");
-    return { status, signal: answer.signal, interval, cause, errorLine: judge.transcriptLines(interval.text).some(line => line.startsWith("error:")) };
+    return { status, cause };
 }
 
 // pacman -Q lists only actual installed names. A removed or replaced
@@ -945,7 +943,7 @@ function autoInstalled() {
 async function autoPending(owner, result) {
     const managers = table.detect(osRelease(), onPath);
     const aur = managers.overlays.find(entry => entry.id === "aur");
-    const rows = await checkEntries([managers.primary, ...(aur ? [aur] : [])]);
+    const rows = await checkEntries([managers.primary, aur].filter(Boolean));
     const aurRow = rows.find(row => row.source === "aur") || null;
     const { load } = require("./lib/qml-library.js");
     const PageReference = load(path.join(repo, "shell/Commons/PageReference.js"));
@@ -953,11 +951,13 @@ async function autoPending(owner, result) {
     const probe = autoProbe([path.join(__dirname, "vgshell"), "self", "status", "--json", "--aur-result"], JSON.stringify(aurRow));
     const self = updates.normalizeSelf(probe, new Date().toISOString(), rows);
     const route = probe.status === 0 && self.error === null ? JSON.parse(probe.stdout) : null;
+    const { judge } = require("./lib/pkg-review.js");
     for (const row of rows) {
-        if (row.error || row.unchecked > 0) result.inventory.push({ source: row.source, error: row.error || "unchecked=" + row.unchecked });
+        if (row.error || row.unchecked > 0) {
+            result.inventory.push({ source: row.source, error: judge.failureLines(row.error || "unchecked=" + row.unchecked).join(" ") });
+        }
     }
     if (!route) {
-        const { judge } = require("./lib/pkg-review.js");
         result.inventory.push({ source: "vgs", error: judge.failureLines(self.error || "unreadable").join(" ") });
     }
     result.incomplete ||= result.inventory.length > 0;
@@ -965,49 +965,55 @@ async function autoPending(owner, result) {
     for (const row of rows) {
         for (const pkg of row.packages) pending.set(pkg.name, row.source);
     }
-    if (route?.package === "vgshell-git" && route.behind) pending.set(route.package, "aur");
-    return { pending, route, aur, aurError: aurRow?.error || (aurRow?.unchecked > 0 ? "unchecked=" + aurRow.unchecked : null) };
+    if (route?.behind === true && !pending.has(route.package || "vgs")) {
+        const name = route.package || "vgs";
+        if (table.validName(name)) pending.set(name, name === "vgshell-git" ? "aur" : "vgs");
+        else result.incomplete = true;
+    }
+    return pending;
 }
-// A same-version engine can become incompatible when only qt6-base
-// changed. Record the debt even after a failed transaction. Only a
-// confirmed mismatch after successful pacman may start a reviewed rebuild.
-async function autoEngine(owner, aur, execute, result) {
-    const engine = require("./lib/engine.js");
-    const read = engine.checkArchQt();
-    result.engine = { state: read.state, cause: "", repaired: false };
-    if (read.state === "absent" || read.state === "match") return;
-    if (read.state === "unread") throw new Error("VGS could not check Quickshell compatibility. " + read.reason);
-    if (result.systemExit !== 0) throw new Error("Quickshell needs a rebuild after the system update failed.");
-    if (aur?.binary !== "paru" || owner.settings.aurCommand) throw new Error("Quickshell needs a reviewed rebuild in Update all.");
-    autoAccess();
-    const target = table.ENGINE_REBUILD_TARGET.split("/").pop();
-    await require("./lib/pkg-review.js").autoAur([target], [], "engine-rebuild", execute, result);
-    const verified = engine.checkArchQt();
-    result.engine.state = verified.state;
-    if (verified.state !== "match") throw new Error("VGS could not verify the Quickshell rebuild. " + (verified.reason || verified.state));
-    result.engine.repaired = true;
+
+// A Qt update can leave the installed engine incompatible even when
+// pacman failed. Record the debt for Update all before a restart.
+function autoEngine(result, pending) {
+    const read = require("./lib/engine.js").checkArchQt();
+    result.engine = { state: read.state, cause: "" };
+    if (read.state === "mismatch") {
+        result.engine.cause = "Quickshell needs a reviewed rebuild in Update all.";
+        pending.set(table.ENGINE_REBUILD_TARGET.split("/").pop(), "aur");
+    } else if (read.state === "unread") {
+        result.engine.cause = "VGS could not check Quickshell compatibility. " + read.reason;
+        result.incomplete = true;
+    }
+    if (result.engine.cause) {
+        result.status = "failed";
+        result.cause = [result.cause, result.engine.cause].filter(Boolean).join(" ");
+    }
 }
 
 function autoResults(result, pending, before, after) {
     result.incomplete ||= !before || !after;
-    const names = new Set([...pending.keys(), ...result.exclusions.map(item => item.name)]);
-    for (const name of names) {
-        const source = pending.get(name) || "aur";
-        const exclusion = result.exclusions.find(item => item.name === name);
-        const known = before?.has(name) && after !== null;
-        const changed = known && before.get(name) !== after.get(name);
-        const entry = { name, source, pending: pending.has(name), result: "unknown", cause: "" };
-        if (changed) entry.result = "updated";
-        else if (exclusion) Object.assign(entry, exclusion);
-        else if (known) {
-            entry.result = result.status === "failed" ? "unattempted" : "unchanged";
-            entry.cause = result.cause || "The package manager left this package unchanged.";
+    for (const [name, source] of pending) {
+        const entry = { name, source, pending: true, result: "unknown", cause: "" };
+        if (source === "vgs" && before?.has(name) && after && before.get(name) !== after.get(name)) {
+            entry.result = "updated";
+        } else if (source === "aur" || source === "vgs") {
+            entry.result = "unchanged";
+            entry.reason = name === "vgshell-quickshell" && result.engine?.state === "mismatch" ? "qt-mismatch"
+                : source === "vgs" || name === "vgshell-git" ? "vgs" : "aur";
+            entry.cause = entry.reason === "qt-mismatch" ? result.engine.cause : "Update all";
+        } else if (!before?.has(name) || !after) {
+            result.incomplete = true;
+        } else if (before.get(name) !== after.get(name)) {
+            entry.result = "updated";
+        } else {
+            entry.result = result.systemExit === 0 ? "unchanged" : "unattempted";
+            entry.cause = entry.result === "unattempted" ? result.cause : "The package manager left this package unchanged.";
         }
-        if (!known && pending.has(name)) result.incomplete = true;
         result.packages.push(entry);
     }
-    result.unchanged = result.incomplete ? null : result.packages.filter(pkg => pkg.pending && pkg.result !== "updated").length;
-    result.restart = result.engine?.repaired === true || Boolean(before && after && ["vgshell", "vgshell-git", "vgshell-quickshell"].some(name => before.get(name) !== after.get(name)));
+    result.unchanged = result.incomplete ? null : result.packages.filter(pkg => pkg.result !== "updated").length;
+    result.restart = Boolean(before && after && ["vgshell", "vgshell-git", "vgshell-quickshell"].some(name => before.get(name) !== after.get(name)));
 }
 
 async function autoPackages(channel) {
@@ -1022,69 +1028,35 @@ async function autoPackages(channel) {
     replaceFile(file, "", "auto-channel", 0o600, Buffer.from(channel.channel));
     const result = ticket.result;
     const raw = file + ".output";
-    const execute = (argv, env = process.env) => autoStep(argv, env, raw);
-    const review = require("./lib/pkg-review.js");
-    const { pending, route, aur, aurError } = await autoPending(owner, result);
+    const { judge } = require("./lib/pkg-review.js");
+    // An unavailable inventory cannot authorize or block the full upgrade.
+    let pending = new Map();
+    try {
+        pending = await autoPending(owner, result);
+    } catch (error) {
+        result.incomplete = true;
+        result.inventory.push({ source: "packages", error: judge.failureLines(error.message).join(" ") });
+    }
     const before = autoInstalled();
     try {
-        autoAccess();
         if (autoPower()) {
             result.status = "skipped";
             result.cause = "The computer is running on battery.";
             return;
         }
-        if (owner.settings.snapshot === "auto") {
-            const proof = fs.openSync(file, "r");
-            try {
-                const snapshot = autoStep([commandFile("bash"), path.join(owner.dir, "tui/pipeline.sh"), "auto-snapshot"],
-                    { ...process.env, VGS_TUI_LIB: path.join(__dirname, "lib/tui.sh"), VGS_AUTO_SNAPSHOT_PID: String(process.pid) }, raw, proof);
-                result.snapshot = snapshot.status === 0 ? "taken" : snapshot.status === 3 ? "unavailable" : "failed";
-            } finally {
-                fs.closeSync(proof);
-            }
-        }
-        autoAccess();
         const system = table.autoSystem(onPath);
         if (!system.ok) throw new Error(system.error);
-        const ended = execute(system.argv);
-        if (ended.status !== 0) {
-            result.systemExit = ended.status;
-            throw new Error(ended.cause);
-        }
-        result.systemExit = 0;
-        // The next source belongs after the package transaction. VGS's
-        // tracked upgrade belongs to AUR, a separate rebuild needs its own
-        // clean review, and a current VGS stays out of paru's devel upgrade.
-        const targets = [...pending].filter(([name, source]) => source === "aur" && !(name === "vgshell-git" && route?.step === "rebuild")).map(([name]) => name);
-        const rebuild = route?.step === "rebuild";
-        if (!aur && !rebuild && targets.length === 0) return;
-        if (aur?.binary !== "paru") throw new Error("Auto update needs paru to review AUR packages.");
-        if (owner.settings.aurCommand) throw new Error("Custom AUR commands need a terminal.");
-        if (aurError) throw new Error("VGS could not read the complete AUR update list. " + aurError);
-        if (!route) throw new Error("VGS could not check its own update route.");
-        const ignored = route.package === "vgshell-git" && (route.behind === false || rebuild) ? ["vgshell-git"] : [];
-        if (targets.length) {
-            autoAccess();
-            await review.autoAur(targets, ignored, "upgrade", execute, result);
-        }
-        if (rebuild) {
-            autoAccess();
-            await review.autoAur(["vgshell-git"], ignored.filter(name => name !== "vgshell-git"), "reinstall", execute, result);
-        }
+        autoAccess();
+        // The inventory and grant checks may have outlived a Settings change.
+        if (autoSettings().settings.autoTime !== slot.time) refuse("auto-update=not-due");
+        const ended = autoStep(system.argv, { PATH: "/usr/bin", LC_ALL: "C" }, raw, "/");
+        result.systemExit = ended.status;
+        if (ended.status !== 0) throw new Error(ended.cause);
     } catch (error) {
         result.status = "failed";
-        result.cause = review.judge.failureLines(error.message).join(" ");
+        result.cause = judge.failureLines(error.message).join(" ");
     } finally {
-        if (result.systemExit !== undefined) {
-            try {
-                await autoEngine(owner, aur, execute, result);
-            } catch (error) {
-                result.status = "failed";
-                const cause = review.judge.failureLines(error.message).join(" ");
-                result.engine = { state: "unread", repaired: false, ...result.engine, cause };
-                result.cause = [result.cause, cause].filter(Boolean).join(" ");
-            }
-        }
+        if (result.systemExit !== undefined) autoEngine(result, pending);
         autoResults(result, pending, before, autoInstalled());
         replaceFile(file, JSON.stringify(result), "auto-result", 0o600);
     }
@@ -1103,7 +1075,7 @@ function autoMise(raw) {
         const env = { ...process.env };
         for (const key of ["VGS_TUI_OUTCOME", "VGS_TUI_OUTCOME_PID", "VGS_TUI_RECORD_KEY", "VGS_TUI_RECORD_RUN", "VGS_AUTO_LOCK_STATUS"])
             delete env[key];
-        const step = autoStep(plan.plan.steps[0], env, raw);
+        const step = autoStep(plan.plan.steps[0], env, raw, process.env.HOME);
         return step.status === 0 ? { status: "finished", cause: "", exit: 0 }
             : { status: "failed", cause: step.cause, exit: step.status };
     } catch (error) {
@@ -1124,9 +1096,8 @@ async function publishAuto(result, raw) {
             result.cause, ...result.inventory.map(row => row.source + " " + row.error),
             ...result.packages.map(pkg => [pkg.name, pkg.result, pkg.cause].join(" ")),
             ["mise", result.mise.status, result.mise.cause].filter(Boolean).join(" "),
-            "Snapshot " + result.snapshot, "Restart needed " + (result.restart ? "yes" : "no"),
-            result.engine ? "Quickshell " + result.engine.state + (result.engine.repaired ? " rebuilt" : "") + " " + result.engine.cause : "",
-            result.tracking || "", ...result.reviews.map(row => JSON.stringify(row)), ""];
+            "Restart needed " + (result.restart ? "yes" : "no"),
+            result.engine ? "Quickshell " + result.engine.state + " " + result.engine.cause : "", ""];
         fs.writeFileSync(fd, header.join("\n") + "\n");
         if (fs.existsSync(raw)) {
             const lines = require("node:readline").createInterface({ input: fs.createReadStream(raw), crlfDelay: Infinity });
@@ -1152,8 +1123,8 @@ async function autoUpdate() {
         refuse("auto-update=presenter");
     const owner = autoSettings();
     claimAutoSlot(run, owner.settings.autoTime, new Date());
-    let result = { run, startedAt, status: "finished", cause: "", packages: [], reviews: [], exclusions: [], inventory: [],
-        snapshot: owner.settings.snapshot === "auto" ? "unavailable" : "off", restart: false, incomplete: false, unchanged: null, log: run + "/update.log" };
+    let result = { run, startedAt, status: "finished", cause: "", packages: [], inventory: [],
+        restart: false, incomplete: false, unchanged: null, log: run + "/update.log" };
     const raw = file + ".output";
     let externalPower = false;
     try {
@@ -1167,7 +1138,6 @@ async function autoUpdate() {
                 result.cause = "The computer is running on battery.";
             } else {
                 externalPower = true;
-                autoAccess();
                 replaceFile(file, JSON.stringify({ run, result }), "auto-channel", 0o600);
                 const fd = fs.openSync(raw, "wx", 0o600);
                 let reply;
@@ -1210,10 +1180,6 @@ main(async () => {
     case "auto-packages":
         if (args.length) usage("auto-packages=arguments");
         return autoPackages(autoChannel());
-    case "auto-review":
-        if (args.length !== 2 || args[0] !== "--run") usage("auto-review=arguments");
-        process.exitCode = await require("./lib/pkg-review.js").autoHook(args[1]);
-        break;
     case "availability":
         if (!args.length || args.some(name => !table.validName(name))) usage("availability=names");
         process.stdout.write(JSON.stringify(aurAvailability([...new Set(args)])) + "\n");

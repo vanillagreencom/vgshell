@@ -926,11 +926,9 @@ _updates_snapshot_tool() {
 # roll back to.
 _updates_snapshot() { # snapper|timeshift ELEVATOR
   local tool="$1" elevator="$2" csv config configs=() first=1
-  local -a elevate=("$elevator")
-  if [[ ${3:-} == auto ]]; then elevate=(sudo -n); fi
   case "$tool" in
     snapper)
-      csv="$("${elevate[@]}" snapper --csvout list-configs)" || return
+      csv="$("$elevator" snapper --csvout list-configs)" || return
       while IFS=, read -r config _; do
         if [[ $first == 1 ]]; then first=0; continue; fi
         [[ -z $config ]] || configs+=("$config")
@@ -941,8 +939,8 @@ _updates_snapshot() { # snapper|timeshift ELEVATOR
       fi
       vgs_tui_step "Taking a snapshot"
       for config in "${configs[@]}"; do
-        "${elevate[@]}" snapper -c "$config" create -c number -d "VGS update" || return
-        "${elevate[@]}" snapper -c "$config" cleanup number || return
+        "$elevator" snapper -c "$config" create -c number -d "VGS update" || return
+        "$elevator" snapper -c "$config" cleanup number || return
       done
       ;;
     timeshift)
@@ -951,31 +949,11 @@ _updates_snapshot() { # snapper|timeshift ELEVATOR
         return 1
       fi
       vgs_tui_step "Taking a snapshot"
-      "${elevate[@]}" timeshift --create --comments "VGS update" --scripted || return
+      "$elevator" timeshift --create --comments "VGS update" --scripted || return
       ;;
     *) _updates_diagnostic "updates: snapshot-tool=$tool"; vgs_tui_error "The snapshot tool is not supported."; return 1 ;;
   esac
 }
-
-# The closed package owner invokes only this snapshot function with its
-# existing grant and inhibitor. No attended session or terminal is started.
-_updates_auto_snapshot() {
-  local tool
-  tool="$(_updates_snapshot_tool)" || return 3
-  _updates_snapshot "$tool" sudo auto
-}
-
-# The inhibited package owner hands this one child its open private
-# channel after checking the grant. Sourcing the pipeline runs no step.
-if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
-  [[ $# == 1 && $1 == auto-snapshot && ${VGS_AUTO_SNAPSHOT_PID:-} == "$PPID" &&
-    ${VGS_TUI_RECORD_KEY:-} == core/auto-update && ${VGS_AUTO_LOCK_STATUS:-} == 0 &&
-    ${VGS_TUI_OUTCOME:-} -ef /proc/self/fd/3 && -n ${VGSHELL_RUNNER_PID:-} ]] || exit 2
-  # shellcheck source=SCRIPTDIR/../../../../bin/lib/tui.sh
-  source "$VGS_TUI_LIB"
-  _updates_auto_snapshot 3<&-
-  exit
-fi
 
 # The version of the package that owns the VGS tree, or nothing when no
 # package owns it, as for a checkout, a curl install or a Nix tree, whose

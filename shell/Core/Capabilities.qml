@@ -18,6 +18,8 @@ Singleton {
     // Capability name -> { plugin id -> number of live instances holding
     // it }, replaced whole on every change so bindings re-evaluate once.
     property var held: ({})
+    // A Setup press lends one synchronous repair to its own service.
+    property var autoRetryPress: null
 
     ShortcutRegistry { id: shortcuts; objectName: "vgs-shortcut-registry"; bindsSource: hyprlandState }
     IdleRegistry { id: idleWatches }
@@ -276,7 +278,8 @@ Singleton {
             setPlaced: (id, placed) => typeof placed === "boolean" ? Plugins.setPlaced(id, placed) : "refused: placed=" + JSON.stringify(placed) + " want=boolean",
             insertWidget: (id, screen, x) => Plugins.insertWidget(id, screen, x),
             moveWidget: (id, section, index) => typeof section !== "string" ? "refused: section=" + JSON.stringify(section) + " want=string" : typeof index === "number" && Number.isInteger(index) && index >= 0 ? Plugins.moveWidget(id, section, index, null) : "refused: index=" + JSON.stringify(index) + " want=integer>=0",
-            setSetting: (id, key, value) => root.managerChoose(id, key, value),
+            setSetting: (id, key, value) => root.managerChoose(id, key, value, ctx),
+            get autoAccess() { return tuis.autoAccess; },
             setIdleSetting: (stage, seconds, identity) => idleWatches.setSetting(Logic.IDLE_STAGES, stage, seconds, identity, root.managerChoose),
             setKey: (id, shortcut, key) => Plugins.setKey(id, shortcut, key),
             update: id => root.managerTui("update", id),
@@ -369,7 +372,7 @@ Singleton {
         }),
         theme: themes.provider,
         tui: tuis.provider,
-        autoUpdate: tuis.autoUpdateProvider,
+        autoUpdate: ctx => tuis.autoUpdateProvider(ctx, root.retryAutoAccess),
         system: systemSteps.provider,
         sudo: sudoGrant.provider,
         bluetoothAgent: bluetoothAgent.provider,
@@ -553,6 +556,20 @@ Singleton {
         if (done !== undefined && typeof done !== "function") throw new Error("refused: status=act done=not-a-function");
         const subject = managerSubject(id);
         const request = Logic.statusActionRequest(subject.manifest, id, subject.enabled, subject.values, key, row, rowAction);
+        if (request.ok && request.kind === "handler" && key === "autoAccess" &&
+                subject.manifest.capabilities.indexOf("autoUpdate") !== -1) {
+            if (!Logic.setupStep(subject.manifest.status[key]) || row !== undefined || rowAction !== undefined ||
+                    done !== undefined || root.autoRetryPress !== null)
+                return "refused: action=autoAccess reason=invalid";
+            const choice = root.autoChoice(ctx, subject.manifest, "autoUpdate", undefined, true);
+            if (!choice.ok) return choice.answer;
+            root.autoRetryPress = choice;
+            try {
+                return root.managerStep(id, request, ctx);
+            } finally {
+                root.autoRetryPress = null;
+            }
+        }
         if (request.ok && done !== undefined && ["tui", "system"].indexOf(request.kind) === -1)
             return "refused: action=" + key + " reason=no-completion";
         let scoped;
@@ -596,6 +613,25 @@ Singleton {
         return request.ok ? root.managerStep(id, request) : request.answer;
     }
 
+    function autoChoice(ctx, manifest, key, value, repair) {
+        const caller = ctx === undefined ? null : {
+            id: ctx.id, kind: ctx.kind, active: ctx.active,
+            bundled: Registry.sourceOf(ctx.manifest) === "bundled",
+            enabled: Registry.isEnabled(ctx.id) && Registry.manifests[ctx.id].__revision === ctx.manifest.__revision
+        };
+        return Logic.autoChoice(manifest, key, value, caller, Registry.autoChoiceOwner(manifest.id), Config.shipped, Config.effective, repair);
+    }
+
+    function retryAutoAccess(ctx) {
+        const choice = root.autoRetryPress;
+        if (choice === null || !ctx.active || ctx.kind !== "service" || ctx.id !== choice.manifest.id ||
+                Registry.autoChoiceOwner(ctx.id) !== choice.owner ||
+                Logic.deliveredSettings(Config.effective, choice.manifest).settings.autoUpdate !== choice.before)
+            return "refused: action=autoAccess reason=unavailable";
+        root.autoRetryPress = null;
+        return tuis.chooseAutoAccess(choice);
+    }
+
     // The user's choice of VALUE for plugin ID's field KEY on its Settings
     // page: written as Plugins.setSetting writes it, then, when the write is `ok`
     // and changed the field's effective value, the one the plugin receives
@@ -605,8 +641,12 @@ Singleton {
     // answers, so the handler reads the new value in `shell.settings`. Only
     // this route reaches the handler, so a config-file change, a reload, a
     // migration or a write through configure.set starts nothing.
-    function managerChoose(id, key, value) {
+    function managerChoose(id, key, value, ctx) {
         const manifest = typeof id === "string" && Registry.has(id) ? Registry.manifests[id] : null;
+        if (manifest !== null && key === "autoUpdate" && manifest.capabilities.indexOf("autoUpdate") !== -1) {
+            const choice = root.autoChoice(ctx, manifest, key, value, false);
+            return choice.ok ? tuis.chooseAutoAccess(choice) : choice.answer;
+        }
         const before = manifest === null ? undefined : Logic.deliveredSettings(Config.effective, manifest).settings[key];
         const reply = Plugins.setSetting(id, key, value);
         if (reply !== "ok") return reply;

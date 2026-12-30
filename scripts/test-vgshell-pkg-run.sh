@@ -438,10 +438,8 @@ ROWS
 }
 
 # loads: bin/vgshell-tui shell/plugins/vgs.updates/manifest.json -- the automatic package fixture copies the presenter and links the plugin directory
-# The world provides the clone and all native commands. The copy binds
-# os-release and the system makepkg configuration to fixtures, as a runner
-# on a non-Arch host cannot supply either. No process reaches a real grant,
-# package manager, agent, power source or inhibitor.
+# The disposable copy binds os-release and the absolute sudo executable.
+# The stand-in records the exact privileged call without executing pacman.
 row_auto_update() {
   "$node_bin" - "$repo" "$1" "$tmp" <<'JS'
 const assert = require("node:assert/strict");
@@ -451,14 +449,12 @@ const world = require(path.join(repo, "scripts/fixtures/pkg-review/world.js"));
 const bin = path.join(tree, "bin");
 const app = path.join(bin, "vgshell-tui");
 fs.copyFileSync(path.join(repo, "bin/vgshell-tui"), app);
-const direct = cp.spawnSync("/usr/bin/bash", [path.join(repo, "shell/plugins/vgs.updates/tui/pipeline.sh"), "auto-snapshot"],
-    { env: { PATH: "", HOME: tmp, VGSHELL_RUNNER_PID: "4242" }, stdio: "ignore" });
-assert.equal(direct.status, 2, "the snapshot entry requires the private channel");
 fs.mkdirSync(path.join(tree, "shell/plugins"), { recursive: true });
 fs.symlinkSync(path.join(repo, "shell/plugins/vgs.updates"), path.join(tree, "shell/plugins/vgs.updates"));
 function bind(file, pattern, value) {
     const source = fs.readFileSync(file, "utf8");
     assert.equal(source.split(pattern).length, 2);
+    assert.equal(fs.lstatSync(file).isSymbolicLink(), false);
     fs.writeFileSync(file, source.replace(pattern, value));
 }
 const osRelease = path.join(tree, "os-release");
@@ -466,75 +462,79 @@ fs.writeFileSync(osRelease, "ID=arch\n");
 bind(path.join(bin, "vgshell-pkg"), '"/etc/os-release"', JSON.stringify(osRelease));
 bind(path.join(bin, "vgshell-pkg"), 'claimAutoSlot(run, owner.settings.autoTime, new Date())',
     'claimAutoSlot(run, owner.settings.autoTime, new Date(2026, 10, 1, 3, 0))');
-const makepkg = path.join(tree, "makepkg.conf");
-bind(path.join(bin, "lib/pkg-config.js"), '"/etc/makepkg.conf"', JSON.stringify(makepkg));
+const sudo = path.join(tree, "sudo");
+bind(path.join(tree, "shell/Core/PackageManagers.js"), '"/usr/bin/sudo"', JSON.stringify(sudo));
 const script = (file, content) => {
     fs.rmSync(file, { force: true });
     fs.writeFileSync(file, "#!/bin/sh\nset -eu\n" + content + "\n", { mode: 0o755 });
 };
-script(path.join(bin, "vgshell-sudo-grant"), 'test "$1" = status; cat "$REVIEW_WORLD/grant"');
+script(path.join(bin, "vgshell-sudo-grant"), String.raw`
+test "$#" = 1
+test "$1" = auto-status
+echo access >>"$REVIEW_WORLD/calls"
+case "$SCENARIO" in
+  grant) echo auto-access=inactive ;;
+  broad) echo sudo-grant=active until=indefinite root-half=current ;;
+  malformed) printf 'auto-access=active\nextra\n' ;;
+  unsafe) echo 'vgs-sudo-grant: refused: auto-access=unknown repo=local cause=signatures' >&2; exit 1 ;;
+  *) echo auto-access=active ;;
+esac`);
 script(path.join(bin, "vgshell"), 'test "$*" = "self status --json --aur-result"; cat >"$REVIEW_WORLD/aur-row"; cat "$REVIEW_WORLD/self"');
 const scenarios = [
-    ["off", "", "inactive", false, 0, 0],
-    ["missed", "", "inactive", false, 0, 0],
-    ["battery", "", "skipped", true, 0, 0],
-    ["power-unread", "", "failed", false, 0, 0],
-    ["grant", "", "failed", false, 0, 0],
-    ["inhibitor", "", "failed", false, 0, 0],
-    ["system-fail", "", "failed", false, 1, 0],
-    ["busy", "", "skipped", false, 0, 0],
-    ["unknown", "", "failed", false, 1, 0],
-    ["git", "", "failed", false, 1, 0],
-    ["custom", "", "failed", false, 1, 0],
-    ["hook", "[bin]\nPreBuildCommand = true", "failed", false, 1, 0],
-    ["nocheck", "[options]\nNoCheck", "failed", false, 1, 0],
-    ["mflags", "[bin]\nMFlags = --nocheck", "failed", false, 1, 0],
-    ["makepkg", "", "failed", false, 1, 0],
-    ["chroot", "[options]\nChroot", "failed", false, 1, 0],
-    ["sudo-flags", "[bin]\nSudoFlags = -S", "failed", false, 1, 0],
-    ["clean", "", "finished", false, 1, 1],
-    ["mise-failed", "", "finished", false, 1, 1],
-    ["mise-absent", "", "finished", false, 1, 1],
-    ["release", "", "finished", false, 1, 1],
-    ["flag", "", "finished", false, 1, 0],
-    ["malformed", "", "finished", false, 1, 0],
-    ["script", "", "finished", false, 1, 0],
-    ["build", "", "failed", false, 1, 1],
-    ["tests", "", "failed", false, 1, 1],
-    ["changed", "", "failed", false, 1, 0],
-    // An unread installed database prevents a total, but a clean AUR
-    // review and a successful system upgrade still permit the build.
-    ["partial", "", "incomplete", false, 1, 1],
-    ["inventory", "", "incomplete", false, 1, 1],
-    ["snapshot", "", "finished", false, 1, 1],
-    ["snapshot-failure", "", "finished", false, 1, 1],
-    ["engine", "", "finished", false, 1, 1],
-    ["engine-debt", "", "failed", false, 1, 1],
-    ["engine-unread", "", "failed", false, 1, 0],
-    ["engine-flag", "", "failed", false, 1, 0]
+    ["off", "inactive", 0],
+    ["missed", "inactive", 0],
+    ["battery", "skipped", 0],
+    ["power-unread", "failed", 0],
+    ["grant", "failed", 0],
+    ["broad", "failed", 0],
+    ["malformed", "failed", 0],
+    ["unsafe", "failed", 0],
+    ["revoked", "failed", 0],
+    ["doas", "failed", 0],
+    ["inhibitor", "failed", 0],
+    ["system-fail", "failed", 1],
+    ["busy", "skipped", 0],
+    ["clean", "finished", 1],
+    ["release", "finished", 1],
+    ["mise-failed", "finished", 1],
+    ["mise-absent", "finished", 1],
+    ["partial", "incomplete", 1],
+    ["inventory", "incomplete", 1],
+    ["engine", "failed", 1],
+    ["engine-unread", "failed", 1]
 ];
-for (const [scenario, conf, expected, battery, system, builds] of scenarios) {
+for (const [scenario, expected, system] of scenarios) {
     const root = fs.mkdtempSync(path.join(tmp, "auto-"));
     const w = world.create(root, { settings: { enabled: false, agent: "codex", command: "" } });
     const write = (name, text) => fs.writeFileSync(path.join(root, name), text);
     const tool = (name, text) => script(path.join(root, "tools", name), text);
-    const time = "03:00";
     const engine = scenario.startsWith("engine");
     const config = { version: 6, plugins: [{ id: "vgs.updates", autoUpdate: scenario !== "off",
-        autoTime: scenario === "missed" ? "04:00" : time, snapshot: scenario.startsWith("snapshot") ? "auto" : "off", aurCommand: scenario === "custom" ? "other" : "" }],
+        autoTime: scenario === "missed" ? "04:00" : "03:00", snapshot: "auto", aurCommand: "" }],
         packages: { review: { enabled: false, agent: "codex", command: "" } } };
+    if (scenario === "doas") config.packages.elevate = "doas";
     write("config/vgshell/shell.json", JSON.stringify(config));
-    write("config/paru/paru.conf", "[options]\nPacmanConf = " + w.config + "\n" + conf + "\n");
-    write("grant", "sudo-grant=" + (scenario === "grant" ? "inactive" : "active until=indefinite") + " root-half=current\n");
-    write("self", JSON.stringify({ package: "vgshell-git", behind: !engine, step: engine ? "none" : "aur-upgrade", reason: null, error: null }));
+    const self = scenario === "release" ? { package: "vgshell", behind: true, step: "none", reason: "package-manager" }
+        : { package: "vgshell-git", behind: !engine, step: engine ? "none" : "rebuild", reason: null };
+    write("self", JSON.stringify({ ...self, error: null }));
     write("calls", "");
-    write("check-failure", fs.readFileSync(path.join(repo, "scripts/fixtures/pkg/check-failure/paru-2.2-check-only.out"), "utf8")
-        .replaceAll("vgs-fixture-check-only", "vgshell-git"));
-    write("installed", "widget 1-1\nvgshell-git 1-1\n");
-    fs.writeFileSync(makepkg, "BUILDENV=(!distcc " + (scenario === "makepkg" ? "!check" : "check") + ")\n");
-    const base = engine ? "vgshell-quickshell" : "vgshell-git";
-    const clone = world.cloneRecipe(w, base, { script: scenario === "script" ? "chmod u+s /usr/bin/widget\n" : null });
-    const env = { ...w.env, VGSHELL_RUNNER_PID: "4242", CLONE: clone, BASE: base, SCENARIO: scenario };
+    write("installed", "widget 1-1\nvgshell-git 1-1\nforeign 1-1\n");
+    const env = { ...w.env, VGSHELL_RUNNER_PID: "4242", SCENARIO: scenario };
+    // Embed fixture paths in the disposable stand-in. No caller values
+    // may reach this process through the environment.
+    fs.writeFileSync(sudo, "#!" + process.execPath + "\n" + `
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+const root = ${JSON.stringify(root)};
+fs.appendFileSync(root + "/calls", "system\\n");
+assert.deepEqual(process.argv.slice(2), ["-n", "-k", "-u", "root", "--", "/usr/bin/pacman", "-Syu", "--noconfirm"]);
+assert.deepEqual({ ...process.env }, { PATH: "/usr/bin", LC_ALL: "C" });
+assert.equal(process.cwd(), "/");
+assert.equal(fs.readFileSync(0).length, 0);
+console.log("https://user:private@example.invalid/token");
+if (${JSON.stringify(scenario)} === "system-fail") process.exit(7);
+fs.writeFileSync(root + "/installed", "widget 2-1\\nvgshell-git 1-1\\nforeign 1-1\\n");
+`, { mode: 0o755 });
     if (scenario !== "mise-absent") tool("mise", String.raw`
 test "$*" = upgrade
 test "$PWD" = "$HOME"
@@ -553,10 +553,16 @@ fi
     tool("checkupdates", String.raw`
 if flock -n "$XDG_RUNTIME_DIR/vgshell/pkg-check.lock" /usr/bin/true; then exit 9; fi
 echo locked >>"$REVIEW_WORLD/calls"
-test "$SCENARIO" != inventory || exit 1
+if [ "$SCENARIO" = revoked ]; then
+  sed -i 's/"autoUpdate":true/"autoUpdate":false/' "$XDG_CONFIG_HOME/vgshell/shell.json"
+fi
+if [ "$SCENARIO" = inventory ]; then
+  echo "https://user:private@example.invalid/mirror" >&2
+  exit 1
+fi
 echo "widget 1-1 -> 2-1"
 `);
-    tool("busctl", scenario === "power-unread" ? "exit 1" : "echo b " + battery);
+    tool("busctl", scenario === "power-unread" ? "exit 1" : "echo b " + (scenario === "battery"));
     tool("systemd-inhibit", String.raw`
 test "$1 $2 $3" = "--no-ask-password --what=sleep:shutdown --mode=block"
 test "$SCENARIO" != inhibitor || exit 1
@@ -567,26 +573,8 @@ status=0
 "$@" || status=$?
 exit "$status"
 `);
-    tool("sudo", String.raw`
-if [ "$1" = -k ]; then exit 0; fi
-if [ "$1 $2" = "-n snapper" ]; then
-  shift
-  exec "$@"
-fi
-flock -n "$XDG_RUNTIME_DIR/vgshell/pkg-check.lock" /usr/bin/true
-test "$*" = "-n pacman -Syu --noconfirm"
-test "$VGSHELL_RUNNER_PID" = 4242
-if read -r line; then exit 1; fi
-echo system >>"$REVIEW_WORLD/calls"
-echo "https://user:private@example.invalid/token"
-test "$SCENARIO" != system-fail || exit 7
-sed -i 's/widget 1-1/widget 2-1/' "$REVIEW_WORLD/installed"
-`);
-    tool("snapper", String.raw`
-if [ "$1" = --csvout ]; then printf 'config,subvolume\nroot,/\n'; exit; fi
-echo snapshot >>"$REVIEW_WORLD/calls"
-test "$SCENARIO" != snapshot-failure || exit 1
-`);
+    for (const name of ["sudo", "snapper", "makepkg", "codex"])
+        tool(name, 'echo forbidden >>"$REVIEW_WORLD/calls"; exit 1');
     tool("pacman", String.raw`
 if [ "$1" = -Qql ]; then
   case "$SCENARIO" in
@@ -597,73 +585,18 @@ if [ "$1" = -Qql ]; then
   exit 1
 fi
 test "$1" = -Q
-if [ "$#" -gt 1 ] && [ "$2" = -- ]; then echo "$3 1-1"; exit; fi
 test "$SCENARIO" != partial
 cat "$REVIEW_WORLD/installed"
 `);
     fs.mkdirSync(path.join(root, "engine/bin"), { recursive: true });
     script(path.join(root, "engine/bin/quickshell"), String.raw`
 test "$1" = --private-check-compat
-if [ -e "$REVIEW_WORLD/repaired" ]; then exit 0; fi
 printf '\033[31mCOMPATIBILITY WARNING: Quickshell was built against Qt 6.9.0 but the system has updated to Qt 6.9.1 without rebuilding the package. This is likely to cause crashes, so you must rebuild the quickshell package.\n\033[0m'
 exit 1
 `);
-    tool("codex", String.raw`
-if [ "$1" = --version ]; then echo "codex-cli 0.180.0"; exit; fi
-test "$1" = exec
-echo reviewed >>"$REVIEW_WORLD/calls"
-case "$SCENARIO" in
-  flag|engine-flag) printf 'verdict flagged\nflag %s concern\n' "$BASE" >verdict ;;
-  malformed) echo unknown >verdict ;;
-  *) echo "verdict clean" >verdict ;;
-esac
-`);
-    tool("makepkg", String.raw`
-if [ "$1" = --version ]; then echo "makepkg (pacman) 7.1.0"; exit; fi
-echo build >>"$REVIEW_WORLD/calls"
-if [ "$SCENARIO" = tests ]; then cat "$REVIEW_WORLD/check-failure"; exit 4; fi
-test "$SCENARIO" != build || exit 4
-`);
     tool("paru", String.raw`
-case "$1" in
-  --version)
-    case "$SCENARIO" in
-      unknown) version=2.3.0 ;;
-      git) version="2.2.1 +git" ;;
-      release) version=2.2.0 ;;
-      *) version=2.2.1 ;;
-    esac
-    echo "paru v$version - libalpm v16.0.1"; exit ;;
-  -Qua) if [ "$BASE" = vgshell-quickshell ]; then exit 1; fi; echo "vgshell-git 1-1 -> 2-1"; exit ;;
-esac
-case " $* " in
-  *" -Po "*)
-    if [ "$BASE" = vgshell-quickshell ]; then
-      test "$4 $5" = "-- aur/vgshell-quickshell"
-    fi
-    echo "AUR TARGET $BASE $BASE"; exit ;;
-  *" --gendb "*) exit ;;
-esac
-test "$1 $2 $3" = "--noconfirm --nosudoloop --batchinstall"
-test "$5 $6 $7 $8" = "--sudo sudo --sudoflags=-n --makepkg"
-guard=$9
-grep -Fx 'PreBuildCommand = "$VGS_AUTO_REVIEW"' "$PARU_CONF"
-cd "$CLONE"
-if [ "$BASE" = vgshell-quickshell ]; then
-  case " $* " in *" -S --rebuild=yes --nokeepsrc -- aur/vgshell-quickshell "*) ;; *) exit 1 ;; esac
-fi
-PKGBASE="$BASE" VERSION=2-1 "$VGS_AUTO_REVIEW"
-if [ "$SCENARIO" = changed ]; then
-  echo "# changed" >>PKGBUILD
-  git add PKGBUILD
-  git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm changed
-fi
-"$guard" -feA
-if [ "$BASE" = vgshell-quickshell ]; then
-  if [ "$SCENARIO" = engine ]; then : >"$REVIEW_WORLD/repaired"; fi
-else
-  sed -i 's/vgshell-git 1-1/vgshell-git 2-1/' "$REVIEW_WORLD/installed"
-fi
+if [ "$*" != "-Qua" ]; then echo forbidden >>"$REVIEW_WORLD/calls"; exit 1; fi
+echo "foreign 1-1 -> 2-1"
 `);
     const runner = ["auto-present", "--run", "auto-1"];
     const command = scenario === "busy" ? ["flock", path.join(w.env.XDG_RUNTIME_DIR, "vgs-tui-updates.lock"), app, ...runner] : [app, ...runner];
@@ -675,12 +608,12 @@ fi
     const detail = scenario + ": " + JSON.stringify({ exit: run.status, signal: run.signal, calls, result });
     assert.equal(run.signal, null, detail);
     assert.equal(calls.filter(line => line === "system").length, system, "system " + detail);
-    assert.equal(calls.filter(line => line === "build").length, builds, "builds " + detail);
+    assert.equal(calls.includes("forbidden"), false, detail);
     if (system) {
-        assert.ok(calls.includes("locked"), scenario + ": inventory lock");
+        assert.deepEqual(calls.slice(0, 4), ["held", "locked", "access", "system"], detail);
         const aur = JSON.parse(fs.readFileSync(path.join(root, "aur-row"), "utf8"));
         assert.equal(aur.source, "aur");
-        assert.equal(aur.count, engine ? 0 : 1);
+        assert.equal(aur.count, 1);
     }
     if (expected === "inactive") {
         assert.equal(result, null, detail);
@@ -691,6 +624,7 @@ fi
     assert.equal(result.run, "auto-1", scenario);
     const log = fs.readFileSync(path.join(state, result.log), "utf8");
     assert.equal(log.includes("user:private"), false, scenario + ": masking");
+    assert.equal(JSON.stringify(result).includes("user:private"), false, scenario + ": outcome masking");
     const skipMise = expected === "skipped" || scenario === "power-unread";
     const miseStatus = skipMise ? "skipped" : scenario === "mise-absent" ? "unavailable" :
         scenario === "mise-failed" ? "failed" : "finished";
@@ -701,40 +635,47 @@ fi
     assert.ok(log.includes("mise " + miseStatus), detail);
     if (scenario === "mise-failed") {
         assert.equal(run.status, 1, detail);
-        assert.equal(result.unchanged, 0, detail);
+        assert.equal(result.unchanged, 2, detail);
         assert.equal(result.mise.cause, "Could not download https://…@example.invalid/tool", detail);
     }
-    if (builds) {
-        assert.equal(result.reviews[0].verdict, "clean", scenario);
-        assert.ok(calls.indexOf("system") < calls.indexOf("reviewed") && calls.indexOf("reviewed") < calls.indexOf("build"));
+    if (scenario === "unsafe") assert.match(result.cause, /repo=local cause=signatures/, detail);
+    if (["grant", "broad", "malformed", "unsafe"].includes(scenario))
+        assert.deepEqual(calls, ["held", "locked", "access", "mise"], detail);
+    if (scenario === "revoked") assert.match(result.cause, /auto-update=consent/, detail);
+    if (scenario === "doas") assert.equal(calls.includes("access"), false, detail);
+    if (scenario === "malformed" || scenario === "broad") assert.match(result.cause, /auto-access=unknown/, detail);
+    if (scenario === "release") assert.equal(result.packages.find(pkg => pkg.name === "vgshell").reason, "vgs", detail);
+    if (system) {
+        assert.equal(result.systemExit, scenario === "system-fail" ? 7 : 0, detail);
+        const waiting = result.packages.filter(pkg => pkg.source === "aur");
+        assert.deepEqual(waiting.map(pkg => [pkg.name, pkg.reason]), engine
+            ? [["foreign", "aur"], ...(scenario === "engine" ? [["vgshell-quickshell", "qt-mismatch"]] : [])]
+            : [["foreign", "aur"], ["vgshell-git", "vgs"]], detail);
+        for (const pkg of waiting) {
+            assert.equal(pkg.result, "unchanged", detail);
+            assert.ok(pkg.cause, detail);
+            assert.ok(log.includes(pkg.name), detail);
+        }
     }
     if (scenario === "clean") {
-        assert.equal(result.unchanged, 0);
-        assert.equal(result.restart, true);
+        assert.equal(result.unchanged, 2);
+        assert.equal(result.restart, false);
+        assert.equal(result.packages.find(pkg => pkg.name === "widget").result, "updated");
         const repeated = cp.spawnSync(app, ["auto-present", "--run", "auto-2"], { env, encoding: "utf8", timeout: 30000 });
         assert.equal(repeated.status, 1);
         assert.equal(fs.readFileSync(path.join(root, "calls"), "utf8").split("system").length, 2);
     }
     if (scenario === "partial") {
         assert.equal(result.unchanged, null);
-        assert.equal(result.packages.find(pkg => pkg.name === "vgshell-git").result, "unknown");
+        assert.equal(result.packages.find(pkg => pkg.name === "widget").result, "unknown");
     }
     if (scenario === "inventory") {
         assert.equal(result.unchanged, null);
         assert.equal(result.inventory[0].source, "pacman");
     }
-    if (scenario.startsWith("snapshot")) {
-        assert.equal(result.snapshot, scenario === "snapshot" ? "taken" : "failed", detail);
-        assert.ok(calls.indexOf("snapshot") >= 0 && calls.indexOf("snapshot") < calls.indexOf("system"), detail);
-    }
     if (engine) {
-        assert.equal(result.engine.repaired, scenario === "engine", detail);
-        assert.equal(result.engine.state, scenario === "engine" ? "match" : scenario === "engine-unread" ? "unread" : "mismatch", detail);
-        if (scenario !== "engine") assert.ok(result.engine.cause, detail);
-    }
-    if (scenario === "tests" || scenario === "build") {
-        const failed = result.packages.find(pkg => pkg.name === "vgshell-git");
-        assert.equal(failed.result, scenario === "tests" ? "test-failed" : "build-failed");
+        assert.equal(result.engine.state, scenario === "engine-unread" ? "unread" : "mismatch", detail);
+        assert.ok(result.engine.cause, detail);
     }
 }
 JS
@@ -751,7 +692,7 @@ done
 # The scheduled fixture binds its own os-release and configuration and
 # replaces the CLI endpoint. Keep those stand-ins out of the helper rows.
 make_tree "$tmp/auto-tree"
-check "Auto update holds the package admission and review boundaries" row_auto_update "$tmp/auto-tree"
+check "Auto update holds the package admission and waiting package boundaries" row_auto_update "$tmp/auto-tree"
 
 # Without --manager, install asks which manager to pick from when pacman's
 # AUR overlay offers a picker beside it: a fixture os-release names Arch,
@@ -807,10 +748,8 @@ control() {
 }
 control archive-metadata bin/vgshell-pkg 'if (metadata.error || metadata.status !== 0 || metadata.stdout !==' 'if (false && metadata.stdout !==' engine_archive
 control auto-power bin/vgshell-pkg 'return power.stdout === "b true\n";' 'return false;' auto_update
-control auto-identity bin/lib/pkg-review.js 'copyView(null, pristine, [base, clone], true)' 'copyView(null, pristine, ["paru", clone], true)' auto_update
-control auto-inventory bin/vgshell-pkg 'if (aurError) throw' 'if (aurError || result.incomplete) throw' auto_update
-control auto-engine bin/vgshell-pkg 'await autoEngine(owner, aur, execute, result);' 'void result;' auto_update
-control auto-snapshot bin/vgshell-pkg 'raw, proof);' 'raw);' auto_update
+control auto-access bin/vgshell-pkg '        autoAccess();' '        void 0;' auto_update
+control auto-engine bin/vgshell-pkg 'autoEngine(result, pending);' 'void result;' auto_update
 control auto-mise-after-failure bin/vgshell-pkg 'externalPower && result.status !== "skipped" ? autoMise(raw)' 'externalPower && result.status === "finished" ? autoMise(raw)' auto_update
 control runs-without-terminal bin/lib/judge-files.js 'fs.closeSync(fs.openSync("/dev/tty", "r+"));' ';' no_terminal
 control elevates-in-shell bin/lib/judge-files.js 'if (process.env.VGSHELL_RUNNER_PID !== undefined)' 'if (false)' shell_process

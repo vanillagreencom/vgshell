@@ -616,6 +616,16 @@ Singleton {
         return manifest.__sourceDir.indexOf(bundledDir + "/") === 0 ? "bundled" : "installed";
     }
 
+    // A declaration alone is not a live service. Check both the built
+    // revision and the exclusive hold again after the terminal closes.
+    function autoChoiceOwner(id) {
+        if (!has(id) || Capabilities.holderIds("autoUpdate").indexOf(id) === -1) return null;
+        const manifest = manifests[id];
+        if (sourceOf(manifest) !== "bundled" || setupLifecycleOf(id).startState !== "running") return null;
+        const row = Plugins.builtServices.find(service => service.id === id && service.revision === manifest.__revision);
+        return row.lifetime.active ? row.lifetime : null;
+    }
+
     // Every discovered plugin as the plugin manager lists it, short of what
     // its published status decides: listing
     // metadata, its icon, capabilities and source, whether it is enabled,
