@@ -208,8 +208,15 @@ PYKEYBOARD
     expect_poll "the Keyboard layout catalog is ready" '"ready"' keyboard_shot_catalog
     park_pointer
     take "system-$1-keyboard"
-    keyboard_shot_reveal "Key repeat" "system-$1-keyboard-repeat"
-    keyboard_shot_reveal "Modifier options"
+    # Read the section headings of the captured tree, including the
+    # capitals in the before tree.
+    local repeat_section="Key repeat" modifier_section="Modifier options"
+    if tree_has shell/plugins/vgs.keyboard/KeyboardControls.qml 'title: "Key Repeat"'; then
+      repeat_section="Key Repeat"
+      modifier_section="Modifier Options"
+    fi
+    keyboard_shot_reveal "$repeat_section" "system-$1-keyboard-repeat"
+    keyboard_shot_reveal "$modifier_section"
     # The open Modifier keys list gives a distinct frame even when the
     # whole pane fits.
     if keyboard_shot_modifier_list; then
