@@ -581,16 +581,6 @@ voice_mic_tone_control() {
   [[ $got == got=* ]] && echo differs || echo "$got"
 }
 voice_status_value() { ipc shell lent | py_reply 'import json,sys; r=json.load(sys.stdin)["status"].get("vgs.voice"); print("absent" if r is None else json.dumps(r["keys"]))'; }
-voice_ensure_hypr_wired() {
-  local phase wires
-  phase="$(hypr_consent_phase)" || return
-  wires="$(hypr_wire_count)" || return
-  if [[ $phase == wired || $wires == 1 ]]; then
-    ok "Voice row finds Hyprland consent already wired"
-    return 0
-  fi
-  hypr_consent_connect "Voice row answers Hyprland consent"
-}
 voice_start_keyboard() {
   nested_input_check "$sandbox/keyboard" || return 1
   voice_keyboard_log="$sandbox/voice-keyboard.log"
@@ -635,7 +625,6 @@ voice_widget_point() {
 voice_saved_config="$sandbox/shell-before-voice.json"
 voice_pointer="$(hypr -j cursorpos | py_reply 'import json,sys; p=json.load(sys.stdin); print(p["x"], p["y"])')"
 cp -- "$home/.config/vgshell/shell.json" "$voice_saved_config"
-voice_ensure_hypr_wired
 hypr_lua_save voice
 printf '%s\n' 'hl.config({ input = { resolve_binds_by_sym = false } })' >>"$home/.config/hypr/hyprland.lua"
 expect "Voice key resolution is reloaded" ok hypr reload config-only

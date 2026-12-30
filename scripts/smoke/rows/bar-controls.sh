@@ -1487,7 +1487,7 @@ cfg["bar"]={"id":"vgs.bar","layout":{side:[{"id":"vgs."+name} for name in ids.sp
 cfg["appearance"]={"windowAnimations":True,"windowGlow":True,"interfaceFont":"Noto Sans","controlRadius":0}
 print(json.dumps(cfg))
 PY
-    start_shell "$sandbox/tree-bar-client-drags" "$sandbox/bar-owner.log" || return 1
+    hypr_question=published start_shell "$sandbox/tree-bar-client-drags" "$sandbox/bar-owner.log" || return 1
     expect_poll "the owner has no startup notice" 0 layer_count vgs:notice
     expect_poll "both owner bars map" 2 bar_count
     expect_poll "the owner's two bars and their positions" "$bc_layout" bc_owner_layout
@@ -1535,7 +1535,7 @@ PY
   stop_shell
   if copy_tree bar-client-drags \
     && python3 -B "$repo/scripts/smoke/mutate.py" bar-client-drags "$sandbox"; then
-    start_shell "$sandbox/tree-bar-client-drags" "$sandbox/bar-client-drags.log" || fail "the notice-free drag shell starts"
+    hypr_question=published start_shell "$sandbox/tree-bar-client-drags" "$sandbox/bar-client-drags.log" || fail "the notice-free drag shell starts"
     expect_poll "the client-focused phase maps no notice" 0 layer_count vgs:notice
     offbar_key="$(bar_key)" || fail "the notice-free bar is unreadable"
     open_other "$sandbox/bar-client-drags-other.log" || fail "the native client below the notice-free bar maps"
@@ -1561,7 +1561,7 @@ PY
   fi
   if copy_tree bar-early-release \
     && python3 -B "$repo/scripts/smoke/mutate.py" bar-early-release "$sandbox"; then
-    start_shell "$sandbox/tree-bar-early-release" "$sandbox/bar-early-release.log" || fail "the early-release control starts"
+    hypr_question=published start_shell "$sandbox/tree-bar-early-release" "$sandbox/bar-early-release.log" || fail "the early-release control starts"
     expect_poll "control: the early-release phase maps no notice" 0 layer_count vgs:notice
     offbar_key="$(bar_key)" || fail "the early-release bar is unreadable"
     open_other "$sandbox/bar-early-release-other.log" || fail "control: the native client below the bar maps"
@@ -2881,7 +2881,7 @@ then
   stop_shell
   if copy_tree bar-notice-on-demand \
     && python3 -B "$repo/scripts/smoke/mutate.py" bar-notice-on-demand "$sandbox"; then
-    start_shell "$sandbox/tree-bar-notice-on-demand" "$sandbox/bar-notice-on-demand.log" || fail "the on-demand notice control starts"
+    hypr_question=published start_shell "$sandbox/tree-bar-notice-on-demand" "$sandbox/bar-notice-on-demand.log" || fail "the on-demand notice control starts"
     expect_poll "control: the tooltip link widget is built in the bar" True record_exists acme.tiplink
     expect_poll "control: the notice without Exclusive uses on-demand mode" on-demand ipc smoke noticeKeyboardMode
     open_other "$sandbox/bar-notice-control-other.log" || fail "control: the fixture window below the notice maps"

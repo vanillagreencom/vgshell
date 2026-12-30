@@ -2729,6 +2729,9 @@ theme_idle() { # [IPC_FN]
 # runner that execs qs in place, so the shell's pid is the runner's.
 # spawn's setsid does not fork, as a background job is no process group
 # leader, so the runner is spawn_pid itself.
+#
+# The start ends once first_question has the shell's first question
+# answered, kept or proved absent, and returns 1 when it does not.
 start_shell() { # TREE LOG [BAR [NAME=VALUE...]]
   local tree="$1" log="$2" bar="${3:-bar}" start_cpu_some_us start_host_cpu_some_us start_ms layers_text status=0
   shift $(( $# < 3 ? $# : 3 ))
@@ -2764,15 +2767,91 @@ start_shell() { # TREE LOG [BAR [NAME=VALUE...]]
       sleep 0.01
     done
   fi
-  shell_answers "$tree" "$log" || status=$?
+  shell_ready "$tree" "$log" || status=$?
   printf 'qml-smoke: fixed-us phase=shell-start us=%s exit=%s log=%q\n' "$(( ($(now_ms) - start_ms) * 1000 ))" "$status" "$log"
   return "$status"
 }
-# shell_answers TREE LOG: the tail start_shell and adopt_shell share. It
-# waits, every 200 ms for up to timeout_s, for the shell to answer ping
-# through the ipc function while the runner shell_pid runs, then sets
-# shell_qs_pid from TREE's `vgshell pid` and instance_log from the sandbox's
-# instances. Returns 1, with the row failed, as start_shell describes.
+# first_question: settles the shell's first question, the consent slot's
+# Hyprland question or first-start welcome. The shell asks it some time
+# after it answers ping, and it then takes the keyboard, so a start that
+# ended before it would lose a row's next key to it. hypr_question says
+# what the caller wants of it, and every start reads it:
+#   answer     the default: Return once it holds the keyboard, then its
+#              wiring read back and its window gone
+#   keep       the start ends once it holds the keyboard, unanswered
+#   published  the start ends once it is asked, for a copy whose notice
+#              cannot take the keyboard
+# A caller sets it on the one call, `hypr_question=keep start_shell ...`;
+# scripts/qml-smoke.sh keeps it for every row up to hyprland-consent.
+# Under each, a question proved absent ends the start. Returns 1, with the
+# row failed on the last reading, when neither holds within timeout_s.
+: "${hypr_question:=answer}"
+hypr_layer="$home/.local/state/vgshell/hypr/vgs.lua"
+hypr_consent_phase() { ipc shell lent | python3 -c 'import json,sys; s=json.load(sys.stdin)["notices"].get("consentState") or {}; print(s.get("phase", "absent"))'; }
+hypr_wire_count() { local line="pcall(dofile, \"$hypr_layer\")" status=0; grep -cxF -- "$line" "$home/.config/hypr/hyprland.lua" || status=$?; [[ $status -le 1 ]]; }
+# first_question_state: `absent`, `focused` while the consent slot's notice
+# is the one drawn and holds the keyboard, `asked ...` while it is asked and
+# does not, else `unproved phase=<phase> welcome=<state>`. Absence has two
+# proofs. The loading line beside the welcome-seen marker is all the
+# shell's own probe and marker read look at (bin/vgshell-hypr-judge state,
+# HyprlandLayer.qml welcomeRead), so it stands however long a held or
+# failed layer write keeps the phase pending. Otherwise the phase must be
+# one HyprlandLayer.step never leaves for `asking`, with the welcome seen:
+# `pending` and `unwired` can still ask, and an unseen welcome still shows.
+first_question_state() {
+  local wires reading drawn
+  wires="$(hypr_wire_count)" || wires=0
+  if [[ $wires != 0 && -e $home/.local/state/vgshell/welcome-seen ]]; then echo absent; return; fi
+  reading="$(ipc shell lent | py_reply '
+import json, sys
+notices = json.load(sys.stdin)["notices"]
+phase, welcome = (notices["consentState"] or {}).get("phase"), notices["welcome"]["state"]
+if notices["consent"] is not None: print("asked title=" + notices["consent"]["title"])
+elif welcome == "seen" and phase in ("wired", "settled", "declined"): print("absent")
+else: print("unproved phase=%s welcome=%s" % (phase, welcome))')" || { printf '%s\n' "$reading"; return 1; }
+  if [[ $reading != "asked title="* ]]; then printf '%s\n' "$reading"; return; fi
+  drawn="$(ipc smoke noticeDrawn)" || { printf '%s drawn=unread\n' "$reading"; return 1; }
+  # The probe's own `absent`, no notice drawn, is no absent question.
+  if [[ $drawn == absent ]]; then printf '%s drawn=none\n' "$reading"; return; fi
+  py_reply '
+import json, sys
+drawn, asked = json.load(sys.stdin), sys.argv[1]
+if asked == "asked title=" + drawn["title"] and drawn["focused"] is not None: print("focused")
+else: print("%s drawn=%s focused=%s" % (asked, drawn["title"], drawn["focused"]))' "$reading" <<<"$drawn"
+}
+first_question() {
+  local state="" tries failures_before="$failures"
+  for ((tries = timeout_s * 5; tries > 0; tries--)); do
+    state="$(first_question_state)" || state="unread $state"
+    case "$hypr_question:$state" in
+      *:absent) ok "the shell's first question is absent"; return ;;
+      keep:focused|published:focused|published:asked*) ok "the shell's first question is kept: $state"; return ;;
+      answer:focused) break ;;
+    esac
+    [[ ! -s $ipc_timeout_log ]] && kill -0 "$shell_pid" 2>/dev/null || break
+    sleep 0.2
+  done
+  if [[ $hypr_question:$state != answer:focused ]]; then
+    fail "start_shell: the shell's first question is unsettled: want=$hypr_question got=[$state]"
+    return 1
+  fi
+  type_keys -k Return || { fail "start_shell: sending Return to the first question failed"; return 1; }
+  expect_poll "the first question's answer reaches wired" wired hypr_consent_phase
+  expect_poll "the first question's answer writes the loading line once" 1 hypr_wire_count
+  expect_poll "Hyprland reloads the wired layer without config errors" '[]' hypr_reload_errors
+  expect_poll "the answered first question is absent" absent first_question_state
+  expect_poll "the answered first question leaves the screen" 0 layer_count vgs:notice
+  [[ $failures == "$failures_before" ]]
+}
+# shell_ready TREE LOG: the tail of every start: shell_answers, then
+# first_question. A row that launches a shell by another route, such as
+# `vgshell start`, calls it once shell_pid names the runner.
+shell_ready() { shell_answers "$@" && first_question; }
+# shell_answers TREE LOG: the started shell's identity. It waits, every
+# 200 ms for up to timeout_s, for the shell to answer ping through the ipc
+# function while the runner shell_pid runs, then sets shell_qs_pid from
+# TREE's `vgshell pid` and instance_log from the sandbox's instances.
+# Returns 1, with the row failed, as start_shell describes.
 shell_answers() { # TREE LOG
   local tree="$1" log="$2" pong up=false qs_pid qs_exe="" instance_id
   for _ in $(seq 1 $((timeout_s * 5))); do
@@ -2842,6 +2921,7 @@ adopt_shell() { # KILLED
   [[ $back == back ]] || { fail "adopt_shell: no shell replaced pid $1: $back"; return 1; }
   shell_answers "$shell_tree" "$shell_log" || return 1
   adopt_ms=$(( $(now_ms) - start_ms ))
+  first_question
 }
 # shell_crash_check FILE: Quickshell 0.3.1's crash handler, on a crash
 # signal, writes a report under $XDG_CACHE_HOME/quickshell/crashes/<instance>/,
@@ -4414,22 +4494,6 @@ core_words() { # KEY TITLE APP_ID ARGS...
 # installing], or null.
 notice_shown() { ipc shell lent | python3 -c 'import json,sys; s=json.load(sys.stdin)["notices"]["shown"]; print(json.dumps(None if s is None else [s["plugin"], s["commands"], s["required"], s["installing"]]))'; }
 hypr_consent_record() { ipc shell lent | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["notices"]["consent"]))'; }
-hypr_consent_phase() { ipc shell lent | python3 -c 'import json,sys; s=json.load(sys.stdin)["notices"].get("consentState") or {}; print(s.get("phase", "absent"))'; }
-# The Hyprland layer the shell writes, which the consent rows, the display
-# rows and capture read.
-hypr_layer="$home/.local/state/vgshell/hypr/vgs.lua"
-hypr_wire_count() { local line="pcall(dofile, \"$hypr_layer\")" status=0; grep -cxF -- "$line" "$home/.config/hypr/hyprland.lua" || status=$?; [[ $status -le 1 ]]; }
-# The consent slot's question, whether the first-start welcome holds it or
-# it stands alone, as { command, failure }.
-hypr_consent_question() { ipc shell lent | python3 -c 'import json,sys; c=json.load(sys.stdin)["notices"]["consent"]; print(json.dumps(None if c is None else {"failure": c["failure"]}))'; }
-hypr_consent_connect() { # LABEL
-  local label="$1"
-  expect_poll "$label: the Hyprland consent question is shown" '{"failure": ""}' hypr_consent_question
-  type_keys -k Return || fail "$label: sending Return to the Hyprland consent notice failed"
-  expect_poll "$label: the consent step reaches wired" wired hypr_consent_phase
-  expect_poll "$label: the loading line is present once" 1 hypr_wire_count
-  expect_poll "$label: Hyprland reloads the wired layer without config errors" '[]' hypr_reload_errors
-}
 # The core's lending record at a dotted field path. Core rows use it
 # before the capability fixture row has run.
 lent() { ipc shell lent | py_reply 'import json,sys; d=json.load(sys.stdin); v=d
@@ -4643,7 +4707,7 @@ smoke_row() { # NAME [DIR]
   if ! devices_check "$smoke_row_name"; then
     anr_row_boundary end "$smoke_row_name"
     leak_row_end "$smoke_row_name" "$smoke_row_dir"
-    leak_row_restore "$smoke_row_name" "$smoke_row_dir" true 1
+    hypr_question=keep leak_row_restore "$smoke_row_name" "$smoke_row_dir" true 1
     smoke_row_secs "$smoke_row_name" "$smoke_row_started" "$smoke_row_cpu_started" "$smoke_row_host_started"
     smoke_hold_row end "$smoke_row_name"
     return 0
@@ -4841,7 +4905,9 @@ PY
     smoke_row_original_status="${smoke_row_source_status:-0}"
     [[ $smoke_row_original_status != 0 ]] || smoke_row_original_status=1
   fi
-  leak_row_restore "$smoke_row_name" "$smoke_row_dir" "$smoke_row_failed" "$smoke_row_original_status"
+  # A restoration never answers the shell's first question: the answer
+  # loads the wired layer, whose options the row did not find.
+  hypr_question=keep leak_row_restore "$smoke_row_name" "$smoke_row_dir" "$smoke_row_failed" "$smoke_row_original_status"
   [[ $smoke_row_top != true ]] || row_log_tail "$smoke_row_name"
   smoke_row_secs "$smoke_row_name" "$smoke_row_started" "$smoke_row_cpu_started" "$smoke_row_host_started"
   smoke_hold_row end "$smoke_row_name"

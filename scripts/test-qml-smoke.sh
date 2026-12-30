@@ -194,8 +194,7 @@ path.write_text(json.dumps(doc))
 PY
   cat >"$tree/scripts/smoke/rows/hyprland-consent.sh" <<'ROW'
 # leaves: layers options
-expect_poll 'the profile consent notice has the keyboard' true ipc smoke noticeFocused
-hypr_consent_connect 'the idle profile'
+hypr_question=answer first_question
 ROW
   cat >"$tree/scripts/smoke/rows/idle-profile.sh" <<'ROW'
 expect 'the profile enables Lock as Key Hints does' ok ipc shell setPluginEnabled vgs.lock true

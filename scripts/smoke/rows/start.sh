@@ -114,7 +114,7 @@ if [[ $start_reply =~ ^ok\ pid=([0-9]+)$ ]]; then
   shell_pid="$(parent_of "$shell_qs_pid")"
   shell_tree="$repo"
   shell_log="$start_log"
-  shell_answers "$repo" "$start_log" || :
+  hypr_question=keep shell_ready "$repo" "$start_log" || :
   expect "the runner is the shell's parent" "$shell_pid" parent_of "$shell_qs_pid"
   expect "the runner is Hyprland's child" "$compositor_pid" parent_of "$shell_pid"
 fi
@@ -136,7 +136,7 @@ if copy_tree skip-running \
     shell_pid="$(parent_of "$shell_qs_pid")"
     shell_tree="$sandbox/tree-skip-running"
     shell_log="$home/.local/state/vgshell/run.log"
-    shell_answers "$sandbox/tree-skip-running" "$shell_log" || :
+    hypr_question=keep shell_ready "$sandbox/tree-skip-running" "$shell_log" || :
     expect "control: a changed IPC version fails the startup contract" 1 start_version_contract "$sandbox/tree-skip-running"
   fi
   skipped="$(running_start "$sandbox/tree-skip-running")"

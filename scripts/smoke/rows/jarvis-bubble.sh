@@ -1443,7 +1443,6 @@ if [[ $(jarvis_key_state conversation) != ended ]]; then
   expect_poll "the call is ended before the motion reading" ended jarvis_key_state conversation
 fi
 expect_poll "the overlay is hidden before the motion reading" hidden jarvis_bubble_motion_hidden
-if [[ $(hypr_wire_count) != 1 ]]; then hypr_consent_connect "the motion reading wires the Hyprland layer"; fi
 jarvis_bubble_motion_config="$jarvis_bubble_snapshots/motion-shell.json"
 cp -p -- "$home/.config/vgshell/shell.json" "$jarvis_bubble_motion_config"
 jarvis_bubble_motion_layer_was="$(jarvis_bubble_motion_layer)"

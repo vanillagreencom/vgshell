@@ -320,7 +320,7 @@ jarvis_key_adopt_restart() { # TREE
   wait "$shell_pid" || :
   shell_pid="$runner"
   shell_log="$home/.local/state/vgshell/run.log"
-  shell_answers "$1" "$shell_log"
+  shell_ready "$1" "$shell_log"
 }
 jarvis_shortcuts() {
   hypr globalshortcuts | python3 -c 'import json,re,sys; print(json.dumps(sorted(set(re.findall(r"vgs\.jarvis:[A-Za-z0-9_.-]+", sys.stdin.read())))))'

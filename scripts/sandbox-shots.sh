@@ -727,9 +727,6 @@ fixture_targets="$sandbox/fixture-targets"
 cp -R -- "$tree/themes/targets" "$fixture_targets"
 # Every later product read uses the sandbox's copy.
 tree="$repo"
-if grep -qF -- "Let VGS manage its Hyprland settings?" "$tree/shell/Core/HyprlandLayer.js" 2>/dev/null; then
-  hypr_consent_connect "the screenshot sandbox answers Hyprland consent"
-fi
 # The plugin fixtures a scene installs: this checkout's, or with --rev that
 # revision's, since its manifest judge is the one that reads them.
 fixtures="$checkout/scripts/smoke/fixtures/plugins"
