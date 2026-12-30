@@ -1200,6 +1200,7 @@ function sessionStart(wanted, result, role) {
         var blocked = { tone: !wanted && SESSION_CHOICES.indexOf(result.block) !== -1 ? "info" : "warning",
             text: wanted ? "Cannot start" : block.text, hint: block.hint };
         if (block.action !== undefined) blocked.action = block.action;
+        else blocked.available = false;
         return blocked;
     }
     var failure = { tone: "danger", text: "Not started", hint: SESSION_FAILED, action: "retry" };
