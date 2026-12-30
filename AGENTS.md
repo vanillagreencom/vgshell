@@ -22,6 +22,7 @@ A Hyprland desktop shell built on Quickshell 0.3.1. A small fixed core starts th
 
 ## Read when
 
+- Before starting work in a lane, every worker reads [lanes.md](docs/lanes.md) in full.
 - Before structural work, writing a plugin, a host or a capability provider, or adding a kind, a capability or a manifest key: [overview.md](docs/architecture/overview.md).
 - Before touching the configuration files or their judge: [configuration.md](docs/architecture/configuration.md).
 - Before touching a token, the theme judge, `Theme`, a component of `qs.Ui`, a plugin-owned look, a pointer, keyboard or focus path, a Settings field, text a user reads, or any value a surface draws with: [design-system.md](docs/architecture/design-system.md).
