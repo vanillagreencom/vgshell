@@ -790,16 +790,15 @@ const table = [
         }
     }],
     ["control-states", logic => {
+        const active = listening(logic);
+        for (const name of ["minimize", "restore"])
+            assert.throws(() => step(logic, active, event(name, 50)), new RegExp("session=event type=" + name));
         for (const [s, stop, close] of [[logic.initial(), false, false], [ready(logic), false, false],
             [listening(logic), false, true], [between(logic), false, true], [thinking(logic), true, true],
             [speaking(logic), true, true], [held(logic), true, true], [acting(logic), true, true]]) {
             assert.deepEqual([logic.canStop(s), logic.canClose(s)], [stop, close]);
-            const minimized = step(logic, s, event("minimize", 50)).state;
-            assert.equal(minimized.orbSize.kind, close ? "small" : "normal");
-            assert.equal(step(logic, minimized, event("restore", 51)).state.orbSize.kind, "normal");
-            const closed = step(logic, minimized, event("close", 52));
+            const closed = step(logic, s, event("close", 52));
             assert.equal(logic.indicatorWanted(closed.state), false, "exit starts before cleanup acknowledges");
-            assert.equal(closed.state.orbSize.kind, "normal");
             assert.equal(logic.canStop(closed.state) || logic.canClose(closed.state), false);
             assert.deepEqual(step(logic, closed.state, event("close", 53)), {state: closed.state, effects: []});
         }

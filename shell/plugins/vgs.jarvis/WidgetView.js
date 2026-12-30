@@ -439,16 +439,10 @@ var MORE = { label: "More", icon: "ellipsis", intent: "more" };
 function presentationEntries(state) {
     var hidden = state !== null && state.visibility.kind === "hidden";
     var hideBlock = Session.hideRefusal(state);
-    var entries = [];
-    if (Session.canClose(state) && !hidden)
-        entries.push(state.orbSize.kind === "small"
-            ? { label: "Restore size", icon: "maximize-2", intent: "restore" }
-            : { label: "Minimize", icon: "minimize-2", intent: "minimize" });
-    entries.push({ label: hidden ? "Show Jarvis" : "Hide Jarvis", icon: hidden ? "eye" : "eye-off", intent: hidden ? "show" : "hide",
+    return [{ label: hidden ? "Show Jarvis" : "Hide Jarvis", icon: hidden ? "eye" : "eye-off", intent: hidden ? "show" : "hide",
         disabledReason: hidden ? "" : hideBlock === "indicator"
             ? "Show the Jarvis widget in the bar on the focused screen first"
-            : hideBlock === "not-ready" ? "Wait for Jarvis to start" : "" });
-    return entries;
+            : hideBlock === "not-ready" ? "Wait for Jarvis to start" : "" }];
 }
 
 function muteEntries(micMuted, voiceMuted) {

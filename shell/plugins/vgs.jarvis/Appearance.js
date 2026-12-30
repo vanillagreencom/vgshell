@@ -151,8 +151,8 @@ var STATES = {
         palette: { top: "#ff8a80", upper: "#f0444a", lower: "#c41a35", bottom: "#7d0e2a", core: "#3a0a14", hot: "#ffd0c8" },
         amp: 0.24, scatter: 1.8, presence: 0.72, sparks: 0, saturation: 1.2, flow: 0.04, quarterTurn: 10000, frameRate: 30
     },
-    // Stopping: grey, thin and smaller, at the slowest rate.
-    down: { saturation: 0.12, presence: 0.4, brightness: 0.55, radius: 0.62, sparks: 0, flow: 0.03, quarterTurn: 10000 },
+    // Stopping: grey and thin, at the slowest rate.
+    down: { saturation: 0.12, presence: 0.4, brightness: 0.55, sparks: 0, flow: 0.03, quarterTurn: 10000 },
     // The microphone is off: the reference in white, at the slowest rate.
     muting: { saturation: 0, brightness: 0.8, sparks: 0.01, flow: 0.03, quarterTurn: 10000, frameRate: 30 }
 };
@@ -181,8 +181,7 @@ var TOKENS = {
         // 1798510461.486859).
         bottom: length(41),
         // At the top place the bar: small, so the orb stands near it
-        // (owner), and as wide as the orb's empty outer rim, so its canvas
-        // ends at the bar.
+        // (owner).
         top: length(16),
         // The overlay's width, which holds the orb, its icon row and the
         // widest line under it.
@@ -213,17 +212,17 @@ var TOKENS = {
         anchor: length(1)
     },
     orb: {
-        // The canvas, 20% under the 255 px before it (owner); the hit
-        // square and the shader instrument's scene follow it.
-        size: length(204),
-        // Minimize keeps roughly two fifths of the full diameter.
-        smallSize: length(82),
-        // Glass bead's cells per cube edge, full and reduced (the reduced
-        // look draws no inner rim strand and the rim's front faces alone).
+        // One canvas for every state and placement.
+        size: length(102),
+        // Glass bead's cells per cube edge per device pixel of canvas.
+        // The 102 px canvas takes 28 cells at scale 1. At scale 2 both
+        // passes reach their caps. The reduced pass draws no inner rim
+        // strand and only the rim's front faces.
+        cellDensity: number(28 / 102, 0, 1),
         cells: number(40, 8, 64),
         reducedCells: number(34, 8, 64),
-        // A dot's radius as a share of the canvas half-width: 0.49 px at
-        // the 204 px canvas.
+        // A dot's radius as a share of the canvas half-width: 0.24 px at
+        // the 102 px canvas.
         dot: number(0.0048, 0, 0.05),
         // The share of the canvas half-width the plates stand outside. It
         // holds Glass bead's band in every state: the outermost strand

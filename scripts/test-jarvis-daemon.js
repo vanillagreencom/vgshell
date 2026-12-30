@@ -246,7 +246,7 @@ async function inside() {
                     playback: { kind: "idle" }, action: { kind: "none" }, approval: { kind: "none" }, fault: { kind: "none" },
                     conversation: { kind: "ended" }, history: { kind: "current", epoch: 1 }, forwardWait: { kind: "none" },
                     input: { kind: "released" }, quiet: { kind: "none" }, sound: { kind: "none" }, cue: { kind: "none" },
-                    indicator: { kind: "gone" }, barIndicator: { kind: "gone" }, visibility: { kind: "shown" }, orbSize: { kind: "normal" },
+                    indicator: { kind: "gone" }, barIndicator: { kind: "gone" }, visibility: { kind: "shown" },
                     duplex: { kind: "half" }, toggleAt: null,
                     engine: { kind: "chained" }, speech: { kind: "closed" }, check: { kind: "unavailable" }, checkSource: null,
                     restart: { kind: "none" }, failures: []

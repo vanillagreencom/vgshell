@@ -25,6 +25,16 @@ Item {
 
     ParticleOrb { id: orb; active: true; style: "glass-bead"; look: Theme.appearance(Appearance.TOKENS, Appearance.LIGHT) }
 
+    Component {
+        id: orbWindow
+        Window {
+            width: root.width
+            height: root.height
+            property alias bead: bead
+            ParticleOrb { id: bead; active: true; style: "glass-bead"; look: orb.look }
+        }
+    }
+
     // The layer host has presented its first frame. The bubble still has
     // to fit a usable orb before it can report capture to the service.
     QtObject {
@@ -103,10 +113,9 @@ Item {
             return rows;
         }
 
-        // A tiled console over the orb's place never moves the orb: it draws
-        // at Minimize's size around the same centre, still presents a
-        // capture, and the console holds the text but a held request, which
-        // stays answerable over it.
+        // A tiled console over the orb's place leaves its centre and size
+        // fixed. The orb still presents a capture. The console holds the
+        // text and a held request stays answerable over it.
         function test_console_placement(data) {
             compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
             fixtureService.sessionState = Object.assign(JSON.parse(JSON.stringify(Session.initial())),
@@ -123,7 +132,7 @@ Item {
             tryCompare(layer, "capturePresented", true);
             verify(layer.captureIndicatorDrawn && hit.width > 0 && hit.height > 0);
             compare([centre().x, centre().y], [free.x, free.y], "the orb keeps its centre over the console");
-            compare(drawnOrb.width, layer.look.orb.smallSize, "the orb draws small over the console");
+            compare(drawnOrb.width, layer.look.orb.size, "the orb keeps its size over the console");
             if (data.state.forwardWait) tryCompare(findChild(layer, "textCard"), "visible", false, 2000);
             if (data.state.approval) {
                 verify(findChild(layer, "textCard").visible, "a held request stays over the console");
@@ -260,6 +269,35 @@ Item {
                 const pack = read("shaders/" + option.value + ".frag.qsb");
                 verify(pack.status === 200 || pack.status === 0 && pack.responseText.length > 0,
                     option.value + " ships its shader: status " + pack.status);
+            }
+        }
+
+        // The two offscreen screens in scripts/qml-unit.sh draw the same
+        // logical canvas at different device scales. Read the lattice
+        // count that reaches the shader for both passes.
+        function test_glass_bead_cells_follow_device_pixels_data() {
+            return [
+                { tag: "scale 1", scale: 1, width: 102, full: 28, reduced: 28 },
+                { tag: "scale 1 with a wider canvas", scale: 1, width: 128, full: 35, reduced: 34 },
+                { tag: "scale 2", scale: 2, width: 102, full: 40, reduced: 34 }
+            ];
+        }
+        function test_glass_bead_cells_follow_device_pixels(data) {
+            const screen = Qt.application.screens[data.scale - 1];
+            const window = orbWindow.createObject(null, { screen: screen, x: screen.virtualX + 10, y: screen.virtualY + 10 });
+            try {
+                window.visible = true;
+                const bead = window.bead;
+                compare(bead.Screen.devicePixelRatio, data.scale);
+                compare(bead.width, 102);
+                bead.width = data.width;
+                bead.height = data.width;
+                const target = bead.data.find(item => item.fragmentShader !== undefined);
+                compare(target.uShape.y, data.full, "the full lattice reaches the shader");
+                bead.reduced = true;
+                compare(target.uShape.y, data.reduced, "the reduced lattice reaches the shader");
+            } finally {
+                window.destroy();
             }
         }
 

@@ -206,11 +206,13 @@ Item {
                 { tag: "a fault", state: { fault: { kind: "error", reason: "device-lost target=null from=default microphones=0[]", category: "other" } } },
                 { tag: "the console open", state: listening, values: heard, console: true },
                 { tag: "the console open and a question", hold: true, console: true },
-                { tag: "minimized", state: Object.assign({ orbSize: { kind: "small" } }, listening) }
+                { tag: "microphone muted", state: listening, muted: true, phase: "muting" },
+                { tag: "stopping", state: { gate: { kind: "down", reason: "starting" } }, phase: "down" }
             ];
         }
         function pose(row) {
             QsWindow.window = presentedHost;
+            service.microphoneMute = { kind: "ready", muted: row.muted === true };
             service.values = row.values || {};
             service.screenTask = row.task ? skydive : null;
             // A tiled console over the whole lower half, the orb's place
@@ -245,6 +247,8 @@ Item {
             compare(resting.x, root.width / 2, "the orb stands at the layer's middle");
             verify(data.place === "top" ? resting.y < root.height / 2 : resting.y > root.height / 2, "the orb stands at its place's edge");
             pose(data);
+            if (data.phase) compare(orb.phase, data.phase, data.tag);
+            compare([orb.width, orb.height], [102, 102], data.tag + ": the canvas stays square at 102 logical pixels");
             const at = centreOf(orb);
             compare([at.x, at.y], [resting.x, resting.y], data.tag + ": the orb's centre stays");
             const hit = findChild(bubble, "orbHit");
@@ -269,7 +273,7 @@ Item {
         }
 
         // The console shows the conversation: over the orb's place the card
-        // keeps only a held request, and the orb draws small around its
+        // keeps only a held request, and the orb keeps its size and
         // centre, taking only its own square and showing no Stop.
         function test_the_console_holds_the_text_over_the_orb() {
             QsWindow.window = presentedHost;
@@ -277,16 +281,15 @@ Item {
             service.sessionState = conversation({ turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 } });
             tryVerify(() => findChild(bubble, "textCard").visible, 2000, "the card shows his words");
             const orb = orbOf();
-            const normal = orb.width;
+            const diameter = orb.width;
             service.consoleBox = { output: "SMOKE-1", x: 0, y: root.height / 2, width: root.width, height: root.height / 2 };
             verify(renderedFrame(bubble));
             verify(bubble.covered, "the console covers the orb's place");
-            compare(orb.width, bubble.look.orb.smallSize, "the orb draws at Minimize's size");
-            verify(orb.width < normal);
+            compare(orb.width, diameter, "the orb keeps its diameter");
             tryCompare(findChild(bubble, "textCard"), "visible", false, 2000, "the console shows the conversation");
             compare(findChild(bubble, "orbStop").visible, false, "the console's own Stop serves");
             const hit = findChild(bubble, "orbHit");
-            verify(hit.width <= orb.width, "the orb takes only its own square over the console");
+            verify(hit.width <= 2 * bubble.drawnRadius(orb.width), "the orb takes only its own square over the console");
             verify(bubble.consoleStrip > 0, "the console keeps the orb's strip free");
             service.sessionState = held("Delete old-notes.txt?\n/home/sam/Documents/old-notes.txt");
             tryVerify(() => findChild(bubble, "textCard").visible, 2000, "a held request stays answerable over the console");
@@ -380,7 +383,7 @@ Item {
         // by the card so its last lines stay above it; at the top inside
         // the strip the console keeps free under its header. At both, on a
         // wide and an upright layer, the card stands the plates' gap past
-        // the small orb that is drawn, as Skydive's line does.
+        // the drawn orb, as Skydive's line does.
         function test_a_question_over_the_console_clears_the_message_box_data() {
             const rows = [];
             for (const place of ["bottom", "top"])
@@ -409,7 +412,7 @@ Item {
             const box = card.mapToItem(bubble, 0, 0, card.width, card.height);
             const gap = bubble.look.plate.gap;
             const centre = centreOf(orbOf());
-            const reach = bubble.drawnRadius(bubble.look.orb.smallSize);
+            const reach = bubble.drawnRadius(orbOf().width);
             if (data.place === "bottom") {
                 const messageTop = frame.y + frame.height - bubble.consoleStrip - footer;
                 verify(box.y + box.height <= messageTop - gap + 0.5,
@@ -417,7 +420,7 @@ Item {
                 verify(bubble.questionReach >= box.height + gap, "the list gives way by the card, so its last lines stand above it");
                 verify(box.y >= frame.y, "the card stays on the console");
             } else {
-                fuzzyCompare(box.y - (centre.y + reach), gap, 1, "the card stands the gap past the small drawn orb");
+                fuzzyCompare(box.y - (centre.y + reach), gap, 1, "the card stands the gap past the drawn orb");
                 verify(box.y + box.height + gap <= frame.y + bubble.consoleStrip + 0.5,
                     "the card stands inside the strip under the header: " + JSON.stringify({ bottom: box.y + box.height, strip: bubble.consoleStrip }));
             }
@@ -570,7 +573,7 @@ Item {
             compare(bubble.approvalWhole, false, "a question the layer cannot draw whole is not acceptable");
         }
 
-        // Skydive at work: the small orb, the task's line with its receiver
+        // Skydive at work: the orb, the task's line with its receiver
         // and Stop alone beside the orb, which takes the pointer on its own
         // button alone, so a click meant for the page beneath lands on
         // Jarvis only there. A press on Stop sends Stop at once; a held
@@ -583,7 +586,7 @@ Item {
             service.screenTask = skydive;
             tryVerify(() => bubble.card.kind === "screen", 2000, "the card holds the task's line");
             verify(renderedFrame(bubble));
-            compare(orbOf().width, bubble.look.orb.smallSize, "the orb draws small");
+            compare(orbOf().width, bubble.look.orb.size, "the orb keeps its size");
             const stop = findChild(bubble, "orbStop");
             verify(stop.visible, "Stop stands beside the orb");
             compare(findChild(bubble, "orbMore").visible, false, "More does not");
@@ -595,7 +598,7 @@ Item {
             }
             const orb = centreOf(orbOf());
             const at = centreOf(stop);
-            verify(at.x > orb.x + bubble.drawnRadius(orbOf().width), "Stop stands beside the small orb, away from the middle");
+            verify(at.x > orb.x + bubble.drawnRadius(orbOf().width), "Stop stands beside the orb, away from the middle");
             compare(stop.tooltip, stop.label, "Stop names no key");
             root.intents = [];
             mouseClick(stop, stop.width / 2, stop.height / 2);
@@ -735,8 +738,7 @@ Item {
         }
 
         // Into Skydive and back, at both places, at every frame of the
-        // orb's one motion and the box's width move: the box's edge follows
-        // the orb as it draws, so the two never overlap, and every line the
+        // box's width move, the box stays clear of the orb. Every line the
         // box draws stands inside the plate's border, so no word draws
         // outside it.
         function test_the_box_follows_the_drawn_orb_data() {
@@ -754,9 +756,10 @@ Item {
             const plate = findChild(bubble, "textCard");
             const content = findChild(bubble, "cardContent");
             const box = findChild(bubble, "overlayCard");
-            tryVerify(() => plate.visible && orb.width === bubble.look.orb.size, 2000, "the question shows beside the normal orb");
+            tryVerify(() => plate.visible && orb.width === bubble.look.orb.size, 2000, "the question shows beside the orb");
             verify(renderedFrame(bubble));
             const check = label => {
+                compare(orb.width, bubble.look.orb.size, label + ": the orb keeps its size");
                 const at = centreOf(orb);
                 const reach = bubble.drawnRadius(orb.width);
                 const rect = plate.mapToItem(bubble, 0, 0, plate.width, plate.height);
@@ -777,8 +780,7 @@ Item {
                     verify(renderedFrame(bubble));
                     check(label + " frame " + frames);
                     frames++;
-                } while ((bubble.card !== bubble.cardLive || Math.abs(plate.width - box.width) > 0.5
-                    || orb.width !== (bubble.skydiving ? bubble.look.orb.smallSize : bubble.look.orb.size)) && frames < 200);
+                } while ((bubble.card !== bubble.cardLive || Math.abs(plate.width - box.width) > 0.5) && frames < 200);
                 verify(frames < 200, label + ": the motion ends");
             };
             const running = { turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 },
@@ -1103,7 +1105,7 @@ Item {
             const fault = { fault: { kind: "error", reason: "device-lost target=null from=default microphones=0[]", category: "other" } };
             const heard = { transcript: { role: "user", gen: 0, text: "what is on my calendar today" } };
             const said = { transcript: { role: "assistant", gen: 0, text: "You have three things today. The design review is at ten." } };
-            // Skydive changes the orb's size, and the box follows the orb.
+            // At the top Skydive frees the space More takes below the orb.
             const rows = [
                 { tag: "his words open", before: { state: listening }, after: [{ state: listening, values: heard }], until: "heard" },
                 { tag: "his words end", before: { state: thinking, values: heard }, after: [{ state: acting }], until: "gone" },
@@ -1114,12 +1116,12 @@ Item {
                 { tag: "the question runs out", before: { hold: true }, after: [{ state: muted }], until: "gone" },
                 { tag: "a question", before: { state: thinking, values: heard }, after: [{ hold: true }], until: "hold", colour: true },
                 { tag: "a fault", before: { state: thinking, values: heard }, after: [{ state: fault }], until: "fault" },
-                { tag: "Skydive starts", before: { state: thinking, values: heard }, after: [{ state: browsing, task: true }], until: "screen", orbMoves: true },
-                { tag: "Skydive opens", before: { state: thinking }, after: [{ state: browsing, task: true }], until: "screen", orbMoves: true },
-                { tag: "Skydive's line ends", before: { state: browsing, task: true }, after: [{ state: muted }], until: "gone", orbMoves: true },
+                { tag: "Skydive starts", before: { state: thinking, values: heard }, after: [{ state: browsing, task: true }], until: "screen" },
+                { tag: "Skydive opens", before: { state: thinking }, after: [{ state: browsing, task: true }], until: "screen" },
+                { tag: "Skydive's line ends", before: { state: browsing, task: true }, after: [{ state: muted }], until: "gone" },
                 { tag: "his words to an answer", before: { state: thinking, values: heard }, after: [{ state: thinking, values: said }], until: "answer" },
                 { tag: "Skydive's line to an answer", before: { state: browsing, task: true }, after: [{ state: thinking, values: said }],
-                    until: "answer", orbMoves: true },
+                    until: "answer" },
                 { tag: "the orb alone to an answer", before: { state: thinking }, after: [{ state: thinking, values: said }], until: "answer" },
                 // The state changes first, then Jarvis's words come, as an
                 // answer follows a request that ended: words that come while
@@ -1144,6 +1146,7 @@ Item {
             const plate = findChild(bubble, "textCard");
             const words = findChild(bubble, "answerWords");
             const question = "Delete old-notes.txt?\n/home/sam/Documents/old-notes.txt";
+            const capsuleChanges = data.place === "top" && data.after.some(step => !!step.task !== !!data.before.task);
             const apply = step => {
                 if (step.values !== undefined) service.values = step.values;
                 service.screenTask = step.task ? skydive : null;
@@ -1202,10 +1205,10 @@ Item {
                     else if (now.text === last.text && !now.words && !last.words && card.hold === null) {
                         verify(Math.abs(now.width - last.width) < 0.5 && Math.abs(now.height - last.height) < 0.5,
                             name + ": the box keeps its size while its text stays: " + JSON.stringify([last.width, last.height, now.width, now.height]));
-                        if (!data.orbMoves) compare(now.bounds, last.bounds, name + ": the box's window keeps its bounds while its text stays");
+                        if (!capsuleChanges) compare(now.bounds, last.bounds, name + ": the box's window keeps its bounds while its text stays");
                     }
                     if (stood === null) stood = now.near;
-                    else if (!data.orbMoves) verify(Math.abs(now.near - stood) < 0.5, name + ": the box's near edge stays where it stood: " + now.near + " from " + stood);
+                    else if (!capsuleChanges) verify(Math.abs(now.near - stood) < 0.5, name + ": the box's near edge stays where it stood: " + now.near + " from " + stood);
                     const answer = confirm();
                     if (data.colour && answer !== undefined && answer.visible) fills.push(String(answer.background.color));
                 }
@@ -1418,7 +1421,7 @@ Item {
             }
         }
 
-        // A capture shows only on an orb a pointer can use, the small orb
+        // A capture shows only on an orb a pointer can use, the orb
         // over the console included.
         function test_a_capture_shows_only_on_a_usable_orb() {
             QsWindow.window = presentedHost;
@@ -1428,7 +1431,7 @@ Item {
             const orb = orbOf();
             const more = findChild(bubble, "orbMore");
             verify(bubble.covered && orb.width >= more.width && bubble.capturePresented,
-                "the small orb over the console presents a capture: " + JSON.stringify({ orb: orb.width, more: more.width }));
+                "the orb over the console presents a capture: " + JSON.stringify({ orb: orb.width, more: more.width }));
         }
 
         // A menu opened on the card keeps the lent layer until it closes,

@@ -462,8 +462,8 @@ PYPLACE
       sleep 2.5
     fi
     jarvis_capture_release
-    # Skydive's task ends as the answer starts, so the film shows the small
-    # orb return to its size as Jarvis speaks.
+    # Skydive's task ends as the answer starts, so the film shows the
+    # orb keep its size as Jarvis speaks.
     jarvis_capture_mark "$name" answer
     if [[ $skydive == true ]]; then jarvis_capture_skydive off; fi
     jarvis_capture_answer

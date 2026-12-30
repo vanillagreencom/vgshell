@@ -465,6 +465,7 @@ const cases = [
     ["state-direction", JSON.stringify(state), "shell", "direction-state"],
     ["state-shape", changed(state, { extra: 1 }), "daemon", "shape-state"],
     ["state-seq", changed(state, { seq: 0 }), "daemon", "sequence"],
+    ["state-orb-size", changed(state, { state: { ...state.state, orbSize: { kind: "small" } } }), "daemon", "state"],
     ["state-regions", changed(state, { state: {} }), "daemon", "state"],
     ["state-gen", changed(state, { gen: 1 }), "daemon", "state-generation"],
     ["state-phase", changed(state, { phase: "listening" }), "daemon", "phase"],
@@ -743,9 +744,10 @@ for (const shown of [false, true])
     assert.equal(Protocol.accept(changed(indicator, { shown }), "shell").shown, shown);
 for (const bar of ["gone", "present", "listening"])
     assert.equal(Protocol.accept(changed(indicator, { bar }), "shell").bar, bar);
-for (const name of ["hide", "show", "minimize", "restore", "close"])
+for (const name of ["hide", "show", "close"])
     assert.equal(Protocol.accept(changed(intent, { intent: name }), "shell").intent, name);
-rejected(Protocol, ["hidden-restore-not-an-intent", changed(intent, { intent: "hidden" }), "shell", "intent"]);
+for (const name of ["hidden", "minimize", "restore"])
+    rejected(Protocol, [name + "-not-an-intent", changed(intent, { intent: name }), "shell", "intent"]);
 for (const visibility of [{ kind: "shown" }, { kind: "hidden" }]) for (const bar of ["gone", "present", "listening"]) {
     const record = { ...state, state: { ...state.state, visibility, barIndicator: bar === "gone" ? { kind: bar } : { kind: bar, gen: state.gen } } };
     assert.equal(JSON.stringify(Protocol.accept(JSON.stringify(record), "daemon")), JSON.stringify(record));
@@ -961,7 +963,7 @@ try {
         ["key-type", 'fail("key-" + shortcut);', ';', "key-type"],
         ["intent-direction", 'if (direction !== "shell") fail("direction-intent");',
             'if (false) fail("direction-intent");', "intent-direction"],
-        ["intent-name", 'if (["talk-down", "talk-up", "voice-mute", "hide", "show", "minimize", "restore", "stop", "close", "new-conversation", "voice-check", "owner-asks-refresh", "home-drift", "main-host-read", "console-shown", "console-hidden"].indexOf(message.intent) === -1) fail("intent");',
+        ["intent-name", 'if (["talk-down", "talk-up", "voice-mute", "hide", "show", "stop", "close", "new-conversation", "voice-check", "owner-asks-refresh", "home-drift", "main-host-read", "console-shown", "console-hidden"].indexOf(message.intent) === -1) fail("intent");',
             'if (false) fail("intent");', "intent-name"],
         ["main-reach-checked-at", '&& (value.checkedAt === null || typeof value.checkedAt === "string" && /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$/.test(value.checkedAt));',
             ';', "main-reach-checked-at"],

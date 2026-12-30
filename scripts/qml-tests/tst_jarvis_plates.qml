@@ -42,7 +42,9 @@ Item {
         property string placementKey: ""
         property var effectiveKeys: ({ stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y" })
         property var values: ({})
-        property var shell: ({ settings: { voiceProvider: "local", orbStyle: "glass-bead" }, status: { values: service.values }, surfaces: { openPage: () => "ok" } })
+        property string orbPlace: "bottom"
+        property var shell: ({ settings: { voiceProvider: "local", orbStyle: "glass-bead", orbPlace: service.orbPlace },
+            status: { values: service.values }, surfaces: { openPage: () => "ok" } })
         function attachBubble(item) {}
         function detachBubble(item) {}
         function intent(name) {}
@@ -120,6 +122,7 @@ Item {
             ground.color = "#ffffff";
             service.bubbleWanted = true;
             service.callPlaced = true;
+            service.orbPlace = "bottom";
             service.consoleBox = null;
             service.consoleKey = "";
             service.placementKey = "";
@@ -194,25 +197,26 @@ Item {
 
         function test_each_swapped_frame_keeps_its_placement_data() {
             return [
-                { tag: "preview", path: ["hidden", "centre", "hidden"] },
+                { tag: "preview", preview: true, path: ["hidden", "centre", "hidden"] },
+                { tag: "preview at top", preview: true, top: true, path: ["hidden", "top", "hidden"] },
                 { tag: "Talk", path: ["hidden", "centre", "hidden"] },
-                { tag: "minimized held call", path: ["hidden", "centre", "hidden"] },
+                { tag: "held call", path: ["hidden", "centre", "hidden"] },
                 { tag: "open and close Chat while thinking", path: ["hidden", "centre", "hidden"] }
             ];
         }
         function test_each_swapped_frame_keeps_its_placement(data) {
-            const preview = data.tag === "preview", heldExit = data.tag === "minimized held call";
+            const preview = data.preview === true, heldExit = data.tag === "held call";
             const thinking = data.tag === "open and close Chat while thinking";
             QsWindow.window = presentedHost;
             service.bubbleWanted = false;
             service.callPlaced = false;
             tryCompare(bubble, "shown", false);
+            service.orbPlace = data.top ? "top" : "bottom";
             verify(renderedFrame(root));
             compare(bubble.lastPlacement, null, "the hidden layer retains no preceding placement");
             const empty = grabImage(root);
             compare(UnitTheme.override({ motion: { scale: 1 } }), "ok");
             const call = root.session({ conversation: { kind: "active", purpose: preview ? "preview" : "conversation" },
-                orbSize: { kind: heldExit ? "small" : "normal" },
                 turn: { kind: thinking ? "thinking" : "none" }, playback: { kind: preview ? "playing" : "idle" } });
             const side = { output: "unit", x: root.width / 2, y: 0, width: root.width / 2, height: root.height };
             const win = root.Window.window, disc = orb();
@@ -223,7 +227,7 @@ Item {
             const polish = () => {
                 const pos = disc.mapToItem(root, disc.width / 2, disc.height / 2);
                 const location = Math.abs(pos.x - root.width / 2) > 0.5 ? "side" : pos.y < root.height / 2 ? "top" : "centre";
-                const place = !bubble.visible ? "hidden" : heldExit && disc.width !== root.look.orb.smallSize ? "wrong-size" : location;
+                const place = !bubble.visible ? "hidden" : disc.width !== root.look.orb.size ? "wrong-size" : location;
                 polished = { place: place, x: pos.x, size: disc.width };
             };
             const sync = () => { synchronized = polished; };
@@ -250,7 +254,6 @@ Item {
                     verify(renderedFrame(root), "Chat closes during the same turn");
                 } else if (!preview) {
                     const card = root.held("Forward this request?", false, "fleet.forward");
-                    card.orbSize = call.orbSize;
                     service.placementKey = "1:a";
                     service.sessionState = card;
                     verify(renderedFrame(root), "the prior orb remains while the card's read is pending");
@@ -268,8 +271,7 @@ Item {
                     }
                 }
                 const exitX = disc.mapToItem(root, disc.width / 2, disc.height / 2).x;
-                // A layout change can reach the item before its swap signal,
-                // and a change of diameter moves over the look's orb.move.
+                // A layout change can reach the item before its swap signal.
                 // Close only after the final open position and size reached
                 // a frame.
                 tryVerify(() => {
@@ -279,12 +281,15 @@ Item {
                 }, 1000, "the final open position and size reach a swapped frame");
                 const saved = bubble.lastPlacement;
                 verify(saved !== null, "the layer records an open frame");
-                compare(saved.orbSize, swapped[swapped.length - 1].size, "the saved placement keeps the final swapped frame's orb");
+                compare(saved.top, bubble.atTop, "the saved placement keeps the final swapped frame's place");
                 // End the call and clear its live inputs in the same event.
+                // A top orb must keep that edge on every closing swap, even
+                // when the live setting returns to the bottom.
                 service.bubbleWanted = false;
                 service.callPlaced = false;
                 service.sessionState = null;
                 service.consoleBox = null;
+                service.orbPlace = "bottom";
                 verify(bubble.visible, "the exit starts from a visible frame");
                 fuzzyCompare(disc.mapToItem(root, disc.width / 2, disc.height / 2).x, exitX, 0.5,
                     "clearing live inputs does not move the closing orb sideways");
@@ -337,7 +342,7 @@ Item {
             if (data.hover) {
                 verify(renderedFrame(root), "the orb lays out");
                 // On the orb, off its centre.
-                const away = root.look.layout.hit / 4;
+                const away = findChild(bubble, "orbHit").width / 4;
                 const point = orb().mapToItem(root, orb().width / 2 + away, orb().height / 2);
                 mouseMove(root, point.x, point.y);
                 tryCompare(bubble, "iconOpacity", 1, 500);
