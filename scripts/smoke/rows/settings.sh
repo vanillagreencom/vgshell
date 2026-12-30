@@ -2014,19 +2014,17 @@ type_keys -M ctrl -k Tab -m ctrl || fail "control: sending Ctrl+Tab to the copy'
 type_keys -k Tab -k Tab || fail "control: tabbing to the copy's strip failed"
 expect_poll "control: the copy's strip holds the keyboard" "$strip_focused" page_focus
 expect "control: a page that forwards no key leaves Ctrl+Tab from the back button unanswered" 1 settings_tab
-# The copy opens on Details. Lay out both tabs before scrolling so the
-# shared ScrollArea has room for 300 throughout the switch to Settings.
+# Use the same Settings to Details switch as the first real scroll check.
+# On the way back the hidden FirstView briefly has no height. Flickable
+# then clamps the shared scroll position even with the reset removed.
 type_keys -k Left || fail "control: opening the copy's Settings failed"
 expect_poll "control: the copy shows Settings before scrolling" 0 settings_tab
 expect_poll "control: the copy draws all Settings fields before scrolling" '[40, 0]' scroll_fixture_fields
 expect_poll "control: the copy's Settings have room for the scroll" True page_scroll_ready 300
-type_keys -k Right || fail "control: returning to the copy's Details failed"
-expect_poll "control: the copy shows Details before scrolling" 1 settings_tab
-expect_poll "control: the copy's Details take the row's scroll: fixture content is ready" True page_scroll_ready 300
-expect "control: the copy's Details take the row's scroll" 300 page_scrolled 300
-type_keys -k Left || fail "control: sending Left to the copy's strip failed"
-expect_poll "control: Left shows the copy's Settings" 0 settings_tab
-expect_poll "control: the copy's Settings content is ready" True page_scroll_ready 300
+expect "control: the copy's Settings take the row's scroll" 300 page_scrolled 300
+type_keys -k Right || fail "control: sending Right to the copy's strip failed"
+expect_poll "control: Right shows the copy's Details" 1 settings_tab
+expect_poll "control: the copy's Details content is ready" True page_scroll_ready 300
 expect "control: a page that drops the return keeps its scroll across the page change" '[300]' page_top
 expect "control: the copy opens the page link fixture" ok ipc smoke invokeInstance window vgs.settings openPlugin acme.page-link
 expect_poll "control: the copy shows the page link fixture's page" '"acme.page-link"' settings_page
