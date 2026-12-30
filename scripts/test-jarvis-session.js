@@ -111,7 +111,149 @@ function pendingReply(logic) {
     return step(logic, s, callback("play", s.turn, 42, { interruptible: true })).state;
 }
 
+// The question uses the existing approval effects. Its answer never reaches
+// the brain or tool executor, including a No from the card or recorder.
+function question(logic, seed = between(logic), timeoutMs = 180000) {
+    return step(logic, seed, event("approval", 50, { gen: seed.gen, purpose: "question",
+        id: "11111111-1111-4111-8111-111111111111", digest: "a".repeat(64), text: "Pay the bill?",
+        tool: "question", timeoutMs, physical: false, cancellable: false, grantable: false })).state;
+}
+function drawnQuestion(logic, seed) {
+    const s = question(logic, seed);
+    return step(logic, s, callback("shown", s.approval, 100, { id: s.approval.id })).state;
+}
+function spokenQuestion(logic) {
+    const s = drawnQuestion(logic);
+    const playing = step(logic, s, callback("deadline", s.approval, 800)).state;
+    return step(logic, playing, callback("played", playing.playback, 900)).state;
+}
+function answer(logic, s, type, extra = {}, at = 2500) {
+    return step(logic, s, callback(type, s.approval, at, {
+        id: s.approval.id, digest: s.approval.digest, source: "button", ...extra }));
+}
 const table = [
+    ["question-clock", logic => {
+        let at = 100;
+        let timer;
+        const plays = [];
+        const ports = unavailable();
+        ports.playback.start = e => plays.push(e.source);
+        const runner = new SessionRunner(logic, ports, {
+            now: () => at, set: (fn, ms) => (timer = { fn, due: at + ms }), clear: () => { timer = null; }
+        }, () => {});
+        runner.state = question(logic);
+        const hold = runner.state.approval;
+        runner.dispatch(callback("shown", hold, at, { id: hold.id }));
+        assert.equal(timer.due, 800);
+        assert.deepEqual(plays, []);
+        at = timer.due;
+        timer.fn();
+        assert.deepEqual(plays, [hold.op]);
+        assert.equal(timer.due, hold.deadline);
+    }],
+    ["question-presentation", logic => {
+        const listeningNow = listening(logic, false);
+        const offered = question(logic, listeningNow);
+        assert.equal(offered.approval.purpose, "question");
+        assert.equal(offered.capture.kind, "closing");
+        assert.equal(offered.turn.kind, "none");
+        assert.equal(offered.approval.deadline, 180050);
+        assert.equal(offered.approval.grantable, false);
+        assert.equal(logic.validate(offered), true);
+        const stale = step(logic, offered, callback("shown", offered.approval, 100, { id: "previous" })).state;
+        assert.equal(stale.approval.shownAt, null);
+        const unshown = step(logic, stale, callback("capture-closed", stale.capture, 801));
+        assert.equal(has(unshown, "playback-start"), false);
+        const drawn = drawnQuestion(logic, listeningNow);
+        const closed = step(logic, drawn, callback("capture-closed", drawn.capture, 799));
+        assert.equal(has(closed, "playback-start"), false);
+        const playing = step(logic, closed.state, callback("deadline", drawn.approval, 800));
+        assert.equal(playing.state.playback.cue, "line");
+        assert.deepEqual(record(playing, "playback-start").map(e => e.source), [offered.approval.op]);
+        assert.equal(has(playing, "capture-open"), false);
+        const stalePlay = step(logic, playing.state, callback("played", playing.state.playback, 900, { op: 1 }));
+        assert.equal(stalePlay.state.approval.played, false);
+        const played = step(logic, playing.state, callback("played", playing.state.playback, 900));
+        assert.equal(played.state.approval.played, true);
+        assert.equal(has(played, "capture-open"), false, "no continuous reopening");
+        const short = question(logic, between(logic), 60500);
+        const late = step(logic, short, callback("shown", short.approval, 600, { id: short.approval.id }));
+        assert.equal(late.state.approval.kind, "none");
+        for (const busy of [thinking(logic), acting(logic), speaking(logic), held(logic), listening(logic)])
+            assert.deepEqual(question(logic, busy).approval, busy.approval);
+    }],
+    ["question-press", logic => {
+        const s = spokenQuestion(logic);
+        assert.equal(logic.validate(s), true);
+        assert.equal(has(step(logic, s, event("say", 1200, { text: "yes" })), "brain-send"), false);
+        for (const [type, expected] of [["confirm", "yes"], ["approval-cancel", "no"]]) {
+            const r = answer(logic, s, type);
+            assert.equal(r.state.approval.kind, "none");
+            assert.equal(r.state.action.kind, "none");
+            assert.deepEqual(record(r, "release-confirmed").map(e => [e.answer, e.confirmed, e.target, e.purpose]),
+                [[expected, "button", s.approval.op, "question"]]);
+            assert.equal(has(step(logic, r.state, callback(type, s.approval, 2501, {
+                id: s.approval.id, digest: s.approval.digest, source: "button" })), "release-confirmed"), false);
+            for (const wrong of [{ source: "key" }, { id: "other" }, { digest: "b".repeat(64) }, { gen: s.gen - 1 }])
+                assert.equal(has(answer(logic, s, type, wrong), "release-confirmed"), false);
+            assert.equal(has(answer(logic, drawnQuestion(logic), type), "release-confirmed"), false);
+            assert.equal(has(answer(logic, s, type, {}, s.approval.deadline), "release-confirmed"), false);
+        }
+        const cancel = answer(logic, s, "approval-cancel", { source: undefined, digest: undefined });
+        assert.equal(has(cancel, "approval-ended"), true);
+        assert.equal(has(cancel, "release-confirmed"), false);
+    }],
+    ["question-recording", logic => {
+        const shown = drawnQuestion(logic);
+        const playing = step(logic, shown, callback("deadline", shown.approval, 800)).state;
+        const played = spokenQuestion(logic);
+        for (const [s, at] of [[shown, 200], [playing, 801], [played, 1899]]) {
+            const tooSoon = step(logic, s, event("talk-down", at));
+            assert.equal(tooSoon.talk.outcome, "refused");
+            assert.equal(tooSoon.state.input.kind, "released");
+            assert.equal(has(tooSoon, "capture-open"), false);
+        }
+        const started = step(logic, played, event("talk-down", 1900));
+        assert.equal(started.state.input.kind, "held");
+        assert.deepEqual(record(started, "capture-open").map(e => e.mode), ["hold"]);
+        assert.equal(has(started, "collect"), false);
+        const open = step(logic, started.state, callback("capture-opened", started.state.capture, 1901)).state;
+        const closing = step(logic, open, event("talk-up", 2200)).state;
+        const closed = step(logic, closing, callback("capture-closed", closing.capture, 2300)).state;
+        assert.equal(closed.capture.kind, "closed");
+        assert.equal(step(logic, closed, event("talk-down", 2400)).talk.outcome, "refused");
+        for (const [type, expected] of [["confirm", "yes"], ["approval-cancel", "no"]]) {
+            const voice = { source: "voice", beganAt: 1900, idleAt: 900 };
+            for (const before of [played, open, closing]) {
+                assert.equal(has(answer(logic, before, type, voice), "release-confirmed"), false);
+                if (before !== played) assert.equal(has(answer(logic, before, type), "release-confirmed"), false);
+            }
+            for (const wrong of [{ op: 1 }, { beganAt: 1899 }, { idleAt: 901 }])
+                assert.equal(has(answer(logic, closed, type, { ...voice, ...wrong }), "release-confirmed"), false);
+            const result = answer(logic, closed, type, voice);
+            assert.deepEqual(record(result, "release-confirmed").map(e => [e.answer, e.confirmed]), [[expected, "voice"]]);
+            assert.equal(result.state.approval.kind, "none");
+        }
+    }],
+    ["question-withdrawal", logic => {
+        const s = spokenQuestion(logic);
+        for (const stop of [event("stop", 1000), event("interrupt", 1000), event("close", 1000),
+            snapshot({ at: 1000, locked: true, settings: s.settings }), event("voice-mute", 1000),
+            callback("deadline", s.approval, s.approval.deadline),
+            callback("approval-input-failed", s.approval, 1000, { id: s.approval.id, digest: s.approval.digest, reason: "speech=question" })]) {
+            const r = step(logic, s, stop);
+            assert.equal(r.state.approval.kind, "none", stop.type);
+            assert.equal(has(r, "approval-ended"), true, stop.type);
+            assert.equal(has(r, "release-confirmed"), false, stop.type);
+            if (stop.type === "approval-input-failed") assert.equal(r.state.conversation.kind, "active");
+        }
+        const playing = step(logic, drawnQuestion(logic), callback("deadline", s.approval, 800)).state;
+        const lost = answer(logic, playing, "approval-cancel", { source: undefined, digest: undefined });
+        assert.equal(has(lost, "playback-flush"), true);
+        const late = step(logic, lost.state, callback("played", playing.playback, 2600));
+        assert.equal(late.state.approval.kind, "none");
+        assert.equal(has(late, "release-confirmed"), false);
+    }],
     ["spoken-authority", logic => {
         const text = "Scroll down.";
         const local = listening(logic);

@@ -46,6 +46,8 @@ Item {
     // The held request, or null, its seconds left, and Confirm's locked
     // reason, "" for none.
     property var hold: null
+    readonly property bool ownerQuestion: hold !== null && hold.purpose === "question"
+    property bool answerReady: true
     property int holdLeft: 0
     readonly property int holdWarning: 10
     // The countdown's step in ms, over which the running-out border moves
@@ -61,6 +63,19 @@ Item {
     component Answer: Button {
         required property var look
         property bool quiet: false
+        // The shared button survives a new hold. A release must answer the
+        // question under the press. The passive overlay takes no keyboard.
+        // https://doc.qt.io/qt-6/qml-qtquick-controls-abstractbutton.html#pressed-signal
+        property string pressedId: ""
+        enabled: !box.ownerQuestion || box.answerReady
+        focusPolicy: Qt.NoFocus
+        onPressed: pressedId = box.ownerQuestion ? box.hold.id : ""
+        onCanceled: pressedId = ""
+        function takePress() {
+            const id = pressedId;
+            pressedId = "";
+            return box.ownerQuestion ? box.answerReady && id === box.hold.id : id === "";
+        }
         readonly property var form: quiet ? look.answer.quiet : variant === "danger" ? look.answer.danger : look.answer.tinted
         size: "sm"
         controlHeight: look.answer.height
@@ -632,7 +647,7 @@ Item {
                 // since the whole path stands under it.
                 readonly property bool nameShort: pathShown && prompt !== null && prompt.filePrompt
                 readonly property bool payloadShown: payload.text !== ""
-                readonly property bool alwaysShown: box.hold !== null && box.hold.grantable === true
+                readonly property bool alwaysShown: box.hold !== null && !box.ownerQuestion && box.hold.grantable === true
                 // The question runs past its first line, as a screen task's or a
                 // command's does.
                 readonly property bool hasMore: prompt !== null && prompt.question.indexOf("\n") !== -1
@@ -681,7 +696,14 @@ Item {
                 readonly property var prompt: View.approvalPrompt(box.hold)
                 // Recombine the actual drawn labels for the existing frame
                 // identity check; a missing path or detail cannot acknowledge.
-                readonly property string text: height < measuredHeight ? "" : question.text
+                // Qt Text.truncated alone misses a word extending past its
+                // width (https://doc.qt.io/qt-6/qml-qtquick-text.html#contentWidth-prop).
+                function fits(line) {
+                    return line.visible && !line.truncated && line.contentWidth <= line.width && line.contentHeight <= line.height;
+                }
+                readonly property bool complete: !box.ownerQuestion || fits(question) && (!hasMore || fits(questionMore))
+                    && cancel.visible && confirm.visible && cancel.width >= cancel.implicitWidth && confirm.width >= confirm.implicitWidth
+                readonly property string text: height < measuredHeight || !complete ? "" : question.text
                     + (approvalText.hasMore ? "\n" + questionMore.text : "") + (prompt !== null && prompt.filePrompt ? "\n" + (fullPath.visible ? fullPath.text : "")
                     + (prompt.detail ? "\n" + (payload.visible ? payload.text : "") : "") : "")
                 // The question's first line is the card's title; at most one
@@ -884,8 +906,8 @@ Item {
                         variant: "ghost"
                         quiet: true
                         width: (answerButtons.width - answerButtons.spacing) / 2
-                        text: box.hold !== null && box.hold.purpose === "release" ? "No" : "Cancel"
-                        onClicked: box.cancelled()
+                        text: box.ownerQuestion || box.hold !== null && box.hold.purpose === "release" ? "No" : "Cancel"
+                        onClicked: if (takePress()) box.cancelled()
                     }
                     Answer {
                         id: confirm
@@ -893,9 +915,9 @@ Item {
                         variant: box.hold !== null && box.hold.destructive ? "danger" : "secondary"
                         iconName: variant === "danger" ? "circle-alert" : ""
                         width: (answerButtons.width - answerButtons.spacing) / 2
-                        text: box.hold === null ? "" : box.hold.purpose === "release" ? "Yes" : box.hold.verb
+                        text: box.hold === null ? "" : box.ownerQuestion || box.hold.purpose === "release" ? "Yes" : box.hold.verb
                         disabledReason: box.unavailableReason
-                        onClicked: box.confirmed()
+                        onClicked: if (takePress()) box.confirmed()
                     }
                 }
             }

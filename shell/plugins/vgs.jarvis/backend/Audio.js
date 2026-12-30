@@ -231,6 +231,7 @@ class Audio {
         this.feed = null;
         this.playbackFeed = null;
         this.lastPlayback = null;
+        this.questionReference = null;
         this.lastLevel = -Infinity;
         this.levels = { capture: 0, playback: 0 };
         this.release = Promise.resolve();
@@ -256,7 +257,11 @@ class Audio {
                         result = { speech: capture.gate.committed };
                     }
                 } catch (error) { endError = error; }
-                return this.teardown("capture-close", ["capture"]).then(() => endError ? failed(endError) : done(result));
+                return this.teardown("capture-close", ["capture"]).then(() => {
+                    if (endError) return failed(endError);
+                    done(result);
+                    feed?.question?.close();
+                });
             }
         };
         this.playbackPort = {
@@ -274,6 +279,7 @@ class Audio {
         const prior = this.state;
         const settings = prior?.settings;
         this.state = state;
+        if (this.questionReference?.source !== state.approval?.op) this.questionReference = null;
         // The module has its own physical capture stream. A held press
         // admits only the recorder, and release must leave no microphone.
         const duplex = state.engine.kind === "duplex" && state.conversation?.kind !== "ended"
@@ -549,6 +555,9 @@ class Audio {
         this.devices = devices;
         this.judgeEcho();
         this.offers(devices);
+        if (this.feed?.question && this.choice("microphones", "microphone", this.state.settings,
+                this.state.engine.kind).target !== this.capture.target)
+            this.feed.question.phase = "invalid";
         if (this.capture !== null && !this.capture.rebinding && this.capture.from !== "echo-cancel" && this.capture.target !== null
                 && !devices.microphones.some(item => item.value === this.capture.target))
             this.failCapture(this.lost("microphones", this.capture), "");
@@ -864,6 +873,10 @@ class Audio {
             const feed = this.captureSink(e);
             this.feed = feed;
             if (feed === null) throw new Error("speech-unavailable");
+            if (feed.question) {
+                feed.question.reference = this.questionReference;
+                if (!feed.question.reference) feed.question.phase = "invalid";
+            }
             feed.on("error", error => {
                 if (this.capture === capture) this.failCapture("provider-disconnected", error.message);
             });
@@ -900,6 +913,7 @@ class Audio {
                 const inputPeak = peak(pcm);
                 capture.frames += pcm.length / 2;
                 capture.peak = Math.max(capture.peak, inputPeak);
+                if (feed.question && !this.questionInput(feed.question, pcm)) return;
                 if (capture.gate === null) {
                     capture.forwarded += pcm.length / 2;
                     if (!feed.write(pcm)) owner.child.stdout.pause();
@@ -936,6 +950,46 @@ class Audio {
             await this.teardown("capture-failed", ["capture"]);
             failed(error.message.startsWith("device-lost ") ? error.message : "audio-start: " + error.message);
         }
+    }
+
+    // The core's independent recorder starts only after this held source
+    // measures quiet. A coalesced read spanning start cannot prove onset
+    // after the acknowledgement. A second burst can change a first "yes".
+    questionInput(hold, pcm) {
+        if (hold.phase === "quiet" || hold.phase === "starting") {
+            if (peak(pcm) >= CLOUD_SPEECH_PEAK) {
+                hold.quiet = 0;
+                if (hold.phase === "starting") hold.phase = "invalid";
+            } else if (hold.phase === "quiet") {
+                hold.quiet += pcm.length / 2;
+                if (hold.quiet >= PCM_RATE) {
+                    hold.phase = "starting";
+                    hold.begin();
+                }
+            }
+            return false;
+        }
+        // A late reflection can supply the final word even after quiet.
+        // Compare the same 20 ms frames used for overlapping playback.
+        const bytes = hold.tail ? Buffer.concat([hold.tail, pcm]) : pcm;
+        let offset = 0;
+        while (offset + CLOUD_FRAME_BYTES <= bytes.length) {
+            const frame = bytes.subarray(offset, offset + CLOUD_FRAME_BYTES);
+            if (peak(frame) >= CLOUD_SPEECH_PEAK && overlapLevel(frame, hold.reference).level < CLOUD_SPEECH_PEAK)
+                hold.phase = "invalid";
+            offset += CLOUD_FRAME_BYTES;
+        }
+        hold.tail = Buffer.from(bytes.subarray(offset));
+        // Count quiet samples across read boundaries, even when the pipe
+        // coalesces the gap and the next word into a single read.
+        for (let i = 0; i < pcm.length && hold.phase !== "invalid"; i += 2) {
+            if (Math.abs(pcm.readInt16LE(i)) >= CLOUD_SPEECH_PEAK) {
+                if (hold.phase === "heard" && hold.quiet >= CLOUD_HANGOVER_FRAMES) hold.phase = "invalid";
+                else hold.phase = "heard";
+                hold.quiet = 0;
+            } else hold.quiet++;
+        }
+        return hold.phase === "heard";
     }
 
     finishCloudInput(capture, feed) {
@@ -1316,12 +1370,14 @@ class Audio {
             // the speaking look.
             const out = spoken && this.state.voiceMute.kind === "on" ? Buffer.alloc(bytes) : pcm;
             const gate = this.capture?.gate;
-            if (spoken && gate && this.state.duplex?.kind === "full") {
-                const samples = gate.reference?.samples ?? new Float64Array(REFERENCE_SAMPLES);
+            if (playback.question !== undefined || spoken && gate && this.state.duplex?.kind === "full") {
+                const prior = playback.question !== undefined ? this.questionReference : gate.reference;
+                const samples = prior?.samples ?? new Float64Array(REFERENCE_SAMPLES);
                 const chunk = waveform(out);
                 samples.copyWithin(0, chunk.length);
                 samples.set(chunk, samples.length - chunk.length);
-                gate.reference = { samples, until: playback.frontier + REFERENCE_SAMPLES * 1000 / REFERENCE_RATE };
+                if (playback.question !== undefined) this.questionReference = { source: playback.e.source, samples };
+                else gate.reference = { samples, until: playback.frontier + REFERENCE_SAMPLES * 1000 / REFERENCE_RATE };
             }
             // Node calls the write callback when this chunk is handled. Keep
             // only one paced chunk pending; Session owns a stalled player's
@@ -1361,6 +1417,7 @@ class Audio {
             const handed = this.playbackSource(e.source);
             if (handed === null) throw new Error("playback-source-unavailable");
             const { readable: source, spoken } = handed;
+            playback.question = handed.question;
             if (!(source instanceof Readable)) throw new Error("playback-source");
             this.playbackFeed = source;
             source.on("error", error => {
@@ -1400,6 +1457,9 @@ class Audio {
             const owner = playback.owner;
             if (this.playback !== playback || owner.stopping) return;
             if (playback.received < playback.sentenceEnd) throw new Error("playback-sentence-incomplete");
+            if (playback.question !== undefined && (playback.text !== playback.question
+                    || playback.written !== playback.received || !playback.written))
+                throw new Error("playback-question-incomplete");
             playback.kind = "draining";
             owner.child.stdin.end();
             await owner.closed;

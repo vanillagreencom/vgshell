@@ -1075,6 +1075,133 @@ except forward.Refusal as refusal:
         assert.deepEqual(once(""), { kind: "unavailable", host: "", cause: "no-home" }, "no home holds no role");
     }
 
+    async function spokenApproval(Satellite, edge = "yes") {
+        const folder = fs.mkdtempSync(path.join(process.env.HOME, "spoken-"));
+        const key = "forward-" + "a".repeat(64), ref = "vgs-audit:2026-11-06T19:30:00Z#7:1";
+        const text = "Pay €19.50 to Café des Arts?";
+        const digest = crypto.createHash("sha256").update(text).digest("hex");
+        const question = { id: "ask-1", text, digest, expires_at: "2026-11-06T19:35:00Z" };
+        const clock = Date.parse("2026-11-06T19:30:00Z");
+        let utc = clock, statusReads = 0, live = true, watcher;
+        const offers = [], records = [], delivered = [], cursors = [];
+        const row = { key, request: ref, state: "read", question: null };
+        const status = { v: 1, role: "satellite", main: "main", reachable: true, cause: null, forward_confirm: "off",
+            checked_at: "2026-11-06T19:30:00Z", spoken_approval: "off", requests: [row], answers: [] };
+        const value = (data, code = 0) => ({ kind: "exited", code, stdout: JSON.stringify(data), stderr: "" });
+        const session = Satellite.create({ home: () => folder, environment: { HOME: process.env.HOME },
+            place: () => ({ folder, command: "/fixture/session" }), acceptReach: Protocol.mainReach,
+            publish() {}, log() {}, answer(item, gen, id, current, settle) { delivered.push(item); settle(true); },
+            clock: { set() {}, clear() {} }, utc: () => utc,
+            async run(file, argv, options) {
+                const arg = name => argv[argv.indexOf(name) + 1];
+                if (argv[4] === "main-host") return value({ JARVIS_MAIN_HOST: "main:/fixture" });
+                if (argv[4] === "status") {
+                    statusReads++;
+                    return value(status, edge === "failed" && offers.length ? 1 : 0);
+                }
+                if (argv[4] === "forward") return value({ v: 1, key, request: ref, state: "delivered" });
+                if (argv[4] === "forward-answer") {
+                    const file = arg("--record");
+                    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+                    const record = JSON.parse(fs.readFileSync(file, "utf8"));
+                    records.push({ file, record });
+                    if (edge === "uncertain") return value({ v: 1, key, question: record.question,
+                        answer: record.answer, state: "unconfirmed", cause: "send-failed" }, 75);
+                    return value({ v: 1, key, question: record.question, answer: record.answer,
+                        state: "accepted", envelope: "answer-1" }, edge === "refused" ? 2 : 0);
+                }
+                assert.equal(argv[4], "forward-wait");
+                if (arg("--key") !== key) return { ...value({}, 2), stderr: "jarvis-session: forward-wait=refused cause=key-unknown" };
+                cursors.push(argv.includes("--question") ? arg("--question") : null);
+                return new Promise(resolve => {
+                    watcher = data => resolve(value({ v: 1, key, cause: null, answer: null, ...data }));
+                    options.signal.addEventListener("abort", () => resolve({ kind: "stopped", reason: "cancelled" }), { once: true });
+                });
+            } });
+        try {
+            session.sync({ gen: 7, stops: 0, conversation: { kind: "active", purpose: "conversation" } });
+            await session.refresh();
+            await new Promise(resolve => session.executor.start({ args: { text: "Fixture." } }, resolve,
+                () => ({ kind: "allow" }), undefined, { request: { ref }, issue: { current: () => live,
+                    offer(...args) { offers.push(args); return edge !== "busy"; } } }));
+            await until(() => cursors.length === 1, "off wait");
+            assert.deepEqual(cursors, [null]);
+            status.spoken_approval = "on";
+            await session.refresh();
+            await until(() => cursors.length === 2, "an old wait upgrades");
+            assert.deepEqual(cursors, [null, "none"]);
+            if (edge === "secret") question.text = "sk-abcdefghijklmnop";
+            if (edge === "too-long") question.text = "x".repeat(601);
+            if (edge === "invisible") question.text += "\u202e";
+            if (edge === "screen") question.screen_only = true;
+            if (edge === "short") question.expires_at = "2026-11-06T19:30:59Z";
+            if (edge === "bad-date") question.expires_at = "2026-11-06T19:35:00+00:00";
+            question.digest = crypto.createHash("sha256").update(question.text).digest("hex");
+            if (edge === "digest") question.digest = "0".repeat(64);
+            if (edge === "missing") delete question.digest;
+            row.question = { ...question };
+            if (edge === "duplicate") status.requests.push({ ...row });
+            if (edge === "wrong-key") row.key = "forward-" + "b".repeat(64);
+            if (edge === "wrong-ref") row.request = "other";
+            if (edge === "stale") status.checked_at = "2026-11-06T19:25:00Z";
+            if (edge === "mismatch") row.question.text = "Changed.";
+            const before = statusReads;
+            watcher({ state: "question", question });
+            await until(() => statusReads > before && cursors.length >= 3, "question wakes a fresh status and a new wait");
+            if (edge !== "failed") await session.refresh();
+            if (["secret", "too-long", "invisible", "screen", "short", "bad-date", "digest", "missing", "duplicate",
+                "wrong-key", "wrong-ref", "stale", "mismatch"].includes(edge)) {
+                assert.equal(offers.length, 0, edge);
+                return;
+            }
+            assert.equal(cursors[2], question.id);
+            assert.equal(offers.length, 1, edge);
+            const [offered, submit, current, audit] = offers[0];
+            assert.deepEqual(offered, question);
+            assert.equal(audit, ref);
+            if (edge === "busy") {
+                assert.equal(current(), false);
+                return;
+            }
+            assert.ok(current(), edge);
+            if (edge === "off") status.spoken_approval = "off";
+            if (edge === "changed") row.question = { ...question, text: "Pay €99?", digest: crypto.createHash("sha256").update("Pay €99?").digest("hex") };
+            if (edge === "expired") utc = Date.parse(question.expires_at);
+            if (edge === "stop") session.stopExecutor.start({}, () => {});
+            if (edge === "revoked") live = false;
+            if (edge === "final") status.requests = [];
+            if (edge === "answer-first") {
+                status.requests = [];
+                status.answers = [{ key, request: ref, answer: "final-1", text: "Done.", screen_only: true }];
+                watcher({ state: "answered", answer: "final-1" });
+                await until(() => delivered.length === 1, "the wait reports the final answer before the choice");
+                assert.equal(current(), false);
+            }
+            const ok = edge === "yes";
+            assert.deepEqual(await Promise.all([submit("yes", "voice", () => edge !== "interrupted"),
+                submit("no", "physical", () => true)]), [ok, false], edge);
+            assert.equal(records.length, ok || ["refused", "uncertain"].includes(edge) ? 1 : 0, edge);
+            if (records.length) {
+                assert.deepEqual(records[0].record, { v: 1, key, question: question.id, digest, answer: "yes",
+                    confirmation: { ref, at: "2026-11-06T19:30:00.000Z", method: "voice" } });
+                assert.equal(fs.existsSync(records[0].file), false);
+            }
+            assert.equal(current(), false);
+            if (ok) {
+                status.requests = [];
+                status.answers = [{ key, request: ref, answer: "final-1", text: "Done.", screen_only: true }];
+                watcher({ state: "answered", answer: "final-1" });
+                await until(() => delivered.length === 1, "the final answer survives submission");
+                assert.equal(delivered[0].screen_only, true);
+            }
+        } finally { await session.close(); }
+    }
+    const Satellite = require(satelliteFile);
+    for (const edge of ["yes", "refused", "uncertain", "answer-first", "busy", "changed", "off", "expired", "revoked", "interrupted", "stop",
+        "failed", "final", "secret", "too-long", "invisible", "screen", "short", "bad-date", "digest", "missing",
+        "duplicate", "wrong-key", "wrong-ref", "stale", "mismatch"]) await spokenApproval(Satellite, edge);
+    console.log("case=spoken-approval passed");
+
     readAlone();
     console.log("case=read-alone passed");
     await oldPackage(require(satelliteFile));
@@ -1106,6 +1233,10 @@ except forward.Refusal as refusal:
 
     const sessionFile = path.join(backend, "SessionCommand.js");
     for (const [name, file, needle, replacement, check] of [
+        ["spoken-approval-digest", satelliteFile, "if (!main && row.digest !== digest)", "if (false)",
+            implementation => spokenApproval(implementation, "digest")],
+        ["spoken-approval-handoff", satelliteFile, "                if (await refresh() === false) return false;", "                await Promise.resolve();",
+            implementation => spokenApproval(implementation, "changed")],
         ["answer-stopped", satelliteFile, "item.binding === binding && binding !== null",
             "binding !== null", forwardedAnswers],
         ["answer-failed-settlement", satelliteFile, "if (success === true) retireReceipt(id, item);",

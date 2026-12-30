@@ -100,6 +100,17 @@ function requestAnswer(content, issue, current, screenOnly = false) {
     return value;
 }
 
+// The presented question has one exact speech item. Its receipt expires
+// independently of the final answer, including on a change of recipients.
+function questionSpeech(question, issue, live) {
+    const value = requestAnswer(question.text, issue, live);
+    const record = answers.get(value);
+    if (record?.hash !== question.digest || record.ref === undefined) return null;
+    record.stage = "speaking";
+    record.live = live;
+    return value;
+}
+
 // Longer answers take an extractive opening summary. Code, tables and
 // tool status do not become spoken instructions.
 function answerLine(value) {
@@ -561,5 +572,5 @@ function grantKind(key) {
 }
 
 module.exports = { grantKind, grantLine, standingForward, inputApprovalTarget, decide, observe, item, summary,
-    requestAnswer, answerLine, answerSentences, readerFrame, speechBody, claimed,
+    requestAnswer, questionSpeech, answerLine, answerSentences, readerFrame, speechBody, claimed,
     recipients, assertRecipients, release, releaseGrants, labels, SOURCES, TAINT_SOURCES };

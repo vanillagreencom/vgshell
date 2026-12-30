@@ -115,6 +115,10 @@ Item {
     // A held question, which speech can answer.
     readonly property var asked: session({ approval: { kind: "held", id: "q", gen: 1, digest: "d", purpose: "release", tool: "release",
         physical: false, verb: "Confirm", destructive: false, text: "Send the summary to Dana?" } })
+    function ownerQuestion(id, text) {
+        return session({ approval: { kind: "held", purpose: "question", id: id, gen: 1, op: 2, digest: "d",
+            text: text, shownAt: 0, played: true, grantable: false, destructive: false, details: "", label: "" } });
+    }
     // A held files.write of LINES numbered lines.
     function write(id, lines) {
         const body = [];
@@ -455,6 +459,44 @@ Item {
                 "a presented frame acknowledges the request once presentation returns");
             compare(confirm.lock.locked, false, "Delete is available again");
             compare(confirm.disabledReason, "", "the reason leaves with the condition");
+        }
+
+        // The main's exact text is the result. Markup is part of it, and
+        // shrinking either line must invalidate the presentation.
+        function test_owner_question_is_whole() {
+            const text = "Pay <b>North Street Water</b>?\nSend $46.20 for the December bill.";
+            const layer = presentedOn(root.width, root.height, root.ownerQuestion("main", text));
+            tryVerify(() => acknowledgedOn(layer, "main"));
+            compare(layer.approvalText.text, text);
+            verify(!findChild(layer, "alwaysAllow").visible);
+            const answers = findChild(layer, "overlayCard").answerItems;
+            compare(answers.map(item => item.text), ["No", "Yes"]);
+            for (const part of text.split("\n")) {
+                const line = linesOf(layer, part)[0];
+                compare(line.textFormat, Text.PlainText);
+                compare(line.elide, Text.ElideNone);
+                line.wrapMode = Text.NoWrap;
+                line.width = Math.floor(line.contentWidth / 2);
+                verify(line.contentWidth > line.width);
+                compare(layer.approvalText.text, "");
+            }
+        }
+
+        // A press that began on another question cannot answer this one,
+        // even if the replacement draws under the same pointer.
+        function test_owner_question_needs_a_fresh_press() {
+            const text = "Pay North Street Water $46.20?";
+            put(root.ownerQuestion("old", text));
+            tryVerify(() => acknowledgedOn(bubble, "old"));
+            const yes = answer("Yes");
+            mousePress(yes);
+            verify(yes.pressed);
+            put(root.ownerQuestion("new", text));
+            tryVerify(() => acknowledgedOn(bubble, "new"));
+            mouseRelease(yes);
+            compare(service.confirmed, null);
+            mouseClick(yes);
+            compare(service.confirmed.id, "new");
         }
 
         // A held request is acknowledged on the frames of the window that

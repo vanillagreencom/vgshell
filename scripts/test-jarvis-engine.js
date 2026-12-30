@@ -5785,6 +5785,126 @@ async function groupElevenLabs(root, server, mine, last) {
     return controls;
 }
 
+// A real routed receipt, card and played PCM. Replace the stand-in's
+// recorder pipe so one read can contain the end of yes and the next word.
+async function questionCase(kit, server, scenario) {
+    Fixture.reset({ dictation: true });
+    server.replies.length = 0;
+    const w = rig(kit, server);
+    const replies = [];
+    let issue;
+    let current = true;
+    const textOfQuestion = "Pay €27.40 to Example? Say yes.";
+    const digest = require("node:crypto").createHash("sha256").update(textOfQuestion).digest("hex");
+    const question = { id: "step-1", text: textOfQuestion, digest, expires_at: "1970-01-01T00:05:00Z" };
+    try {
+        const route = Object.freeze({ home: "/fixture/home", main: "main:/fixture/home", mode: "off" });
+        w.router.register("satellite", { commands: [], timeoutMs: 30000, cancellable: false,
+            forwardRoute: () => route, readForwardRoute: async () => route,
+            start(call, done, authorize, origin, confirmed) {
+                issue = { ...confirmed.issue, ref: confirmed.request.ref };
+                done({ outcome: "completed", content: "Sent." });
+            } });
+        server.replies.push(calls({ id: "forward", name: "fleet_forward", arguments: { text: "Ask about a bill." } }), text("Sent."));
+        w.dictation.text = "Ask about a bill.";
+        await say(w, utterance(w.dictation.text));
+        await until(() => issue && w.s().turn.kind === "none", "the spoken request reaches the executor");
+        await playOut(w);
+        const offer = () => issue.offer(question, (answer, method, live) => {
+            if (live()) replies.push([answer, method]);
+        }, () => current, issue.ref);
+        assert.equal(offer(), true);
+        assert.equal(offer(), false, "one slot");
+        const hold = w.s().approval;
+        assert.equal(hold.text, textOfQuestion);
+        assert.equal(hold.grantable, false);
+        const from = control.spoken.length;
+        w.runner.dispatch({ type: "shown", gen: hold.gen, op: hold.op, id: hold.id });
+        if (scenario === "stale") current = false;
+        w.advanceRunner(scenario === "late" ? 245000 : 1000);
+        if (["stale", "late"].includes(scenario)) {
+            assert.equal(w.s().approval.kind, "none");
+            assert.deepEqual(control.spoken.slice(from), []);
+            assert.deepEqual(replies, []);
+            return;
+        }
+        await playOut(w);
+        assert.deepEqual(control.spoken.slice(from), [textOfQuestion]);
+        assert.ok(w.rows().some(row => row.kind === "release" && row.forwardRef === issue.ref));
+        assert.equal(w.s().approval.played, true);
+        const played = Buffer.concat(w.writes.filter(write => write.source === hold.op).map(write => write.pcm));
+        assert.ok(played.length > 0);
+        w.advanceRunner(1100);
+        if (scenario === "press") {
+            w.runner.dispatch({ type: "confirm", gen: hold.gen, id: hold.id, digest, source: "button" });
+            assert.deepEqual(replies, [["yes", "physical"]]);
+        } else {
+            const spawn = w.audio.spawn.bind(w.audio);
+            const mic = new (require("node:stream").PassThrough)();
+            w.audio.spawn = async (...args) => {
+                const owner = await spawn(...args);
+                if (args[0] === "capture") owner.child.stdout = mic;
+                return owner;
+            };
+            const reply = scenario === "no" ? "No." : "Yes.";
+            w.dictation.text = scenario === "wait" ? "Yes ... wait." : reply;
+            if (scenario === "idle") w.dictation.stop = "refused: dictation=idle";
+            if (scenario === "early") w.dictation.hold = true;
+            control.utterances.push(utterance(reply, [scenario === "clipped" ? "Yes ... wait." : reply]));
+            const before = w.dictation.calls.length;
+            w.runner.dispatch({ type: "talk-down" });
+            await until(() => w.audio.capture?.kind === "open", "the held recorder starts");
+            const feed = w.audio.feed;
+            const frames = control.frames;
+            if (scenario === "overlap") mic.write(played.subarray(-4800));
+            mic.write(Buffer.alloc(24000));
+            if (scenario === "overlap") {
+                assert.equal(w.dictation.calls.length, before);
+            } else {
+                mic.write(Buffer.alloc(24000));
+                await until(() => w.dictation.calls.length > before, "quiet starts dictation");
+                if (scenario !== "early") await until(() => feed.question.phase === "ready", "dictation acknowledges start");
+                const voice = Buffer.alloc(9600);
+                for (let i = 0; i < voice.length; i += 2)
+                    voice.writeInt16LE(Math.round(10000 * Math.sin(i / 29)), i);
+                if (scenario === "echo") mic.write(played.subarray(-4800));
+                else if (scenario === "replay") mic.write(played);
+                else if (scenario === "gap") mic.write(Buffer.concat([voice, Buffer.alloc(9600), voice]));
+                else mic.write(voice);
+                if (scenario === "early") w.dictation.release();
+                if (["yes", "no", "wait", "clipped", "idle"].includes(scenario))
+                    await until(() => control.frames > frames, "the sidecar receives the onset");
+            }
+            assert.deepEqual(replies, [], "speech alone never submits before Talk release");
+            release(w);
+            await until(() => w.s().approval.kind === "none", "the recording discharges its hold");
+            w.audio.spawn = spawn;
+            assert.deepEqual(replies, ["yes", "no"].includes(scenario) ? [[scenario, "voice"]] : [], scenario);
+        }
+        assert.equal(w.s().approval.kind, "none");
+        assert.equal(w.audio.questionReference, null);
+        const before = server.requests.length;
+        w.dictation.stop = "ok";
+        w.dictation.text = "Ask again.";
+        await say(w, utterance("Ask again."));
+        const body = await requested(w, before + 1, "the next brain request");
+        assert.equal(JSON.stringify(body).includes(textOfQuestion), false, "question stays out of history");
+    } finally {
+        await w.close();
+        await dropConnections(server);
+    }
+}
+
+async function groupQuestions(root, server) {
+    const kit = Fixture.copy(root);
+    for (const scenario of ["yes", "no", "press", "wait", "clipped", "gap", "early", "echo", "replay", "overlap", "idle", "late", "stale"])
+        await questionCase(kit, server, scenario);
+    const mutant = Fixture.copy(root, [["TaskVoice.phrase(captioned) === TaskVoice.phrase(stopped)", "true"]]);
+    await assert.rejects(() => questionCase(mutant, server, "clipped"), assert.AssertionError);
+    console.log("control=question-words detected");
+    return 1;
+}
+
 // NAME's planted faults over COUNT groups, each in a world of its own: most of
 // their time waits out OBSERVE_MS for an observation the fault withholds, so
 // side by side they add no processor load. RUN takes each table through mine,
@@ -5794,7 +5914,7 @@ const parts = (name, run, count) => Object.fromEntries(Array.from({ length: coun
 
 const GROUPS = Object.freeze({ selection: groupSelection, cases: groupCases, ...parts("daemon-speech", groupDaemonSpeech, 2),
     "daemon-loading": groupDaemonLoading, ...parts("plants", groupPlants, 5), tasks: groupTasks,
-    ...parts("elevenlabs", groupElevenLabs, 2), "toggle-speech": groupToggleSpeech });
+    ...parts("elevenlabs", groupElevenLabs, 2), "toggle-speech": groupToggleSpeech, questions: groupQuestions });
 
 async function runGroup(name) {
     await runGroupWithServer(name, GROUPS[name]);
