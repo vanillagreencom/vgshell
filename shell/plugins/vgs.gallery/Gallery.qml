@@ -416,7 +416,7 @@ Item {
                 Column {
                     width: parent.width
                     spacing: Theme.stack.row
-                    ValueSourceRow { id: themeSource; label: "Set by theme"; width: parent.width; themeOffered: true; source: "theme"; themeValue: 8; formatValue: value => value + " px"; Slider { from: 0; to: 32; value: themeSource.shownValue; width: parent.width } }
+                    ValueSourceRow { id: themeSource; label: "Theme value"; width: parent.width; themeOffered: true; source: "theme"; themeValue: 8; formatValue: value => value + " px"; Slider { from: 0; to: 32; value: themeSource.shownValue; width: parent.width } }
                     ValueSourceRow { id: userSource; label: "User value"; width: parent.width; themeOffered: true; source: "user"; themeValue: 8; userValue: 12; formatValue: value => value + " px"; Slider { from: 0; to: 32; value: userSource.shownValue; width: parent.width } }
                     ValueSourceRow { id: hyprlandSource; label: "Hyprland value"; width: parent.width; themeOffered: true; source: "hyprland"; themeValue: 8; path: "decoration.rounding"; hyprland: ({ values: { "decoration.rounding": 10 }, userValues: [], overridden: [] }); Slider { from: 0; to: 32; value: hyprlandSource.shownValue; width: parent.width } }
                     ValueSourceRow { id: configSource; label: "Hyprland line"; width: parent.width; themeOffered: true; source: "user"; themeValue: 8; userValue: 12; path: "decoration.rounding"; formatValue: value => value + " px"; hyprland: ({ values: {}, userValues: [{ path: "decoration.rounding", value: 10 }], overridden: [] }); Slider { from: 0; to: 32; value: configSource.shownValue; width: parent.width } }
@@ -514,7 +514,46 @@ Item {
                         }
                     }
                 }
+                // A boxed group, as a settings page draws one, under the
+                // smaller heading of a group inside a section. A tag stands
+                // for a problem alone.
+                Column {
+                    id: boxedGroup
+                    width: parent.width
+                    SectionHeader { text: "Boxed group"; titleRole: "subheader" }
+                    GroupList {
+                        id: boxedRows
+                        boxed: true
+                        padsRows: true
+                        width: boxedGroup.width
+                        FormRow { label: "Show on the bar"; width: parent.width; Switch { size: "sm"; checked: true } }
+                        Field { label: "Refresh"; inline: true; hint: "How often the forecast loads"; width: parent.width; Select { width: parent.width; model: ["Every 15 minutes", "Every hour"] } }
+                        Field {
+                            label: "Weather key"
+                            inline: true
+                            hint: "The service refused this key"
+                            width: parent.width
+                            Row {
+                                spacing: Theme.stack.inline
+                                Badge { text: "Failed"; tone: "danger"; anchors.verticalCenter: parent.verticalCenter }
+                                Button { text: "Replace"; variant: "secondary"; anchors.verticalCenter: parent.verticalCenter }
+                            }
+                        }
+                    }
+                }
 
+                }
+                // What a plugin needs from the user, one row of each kind.
+                NeedsAttention {
+                    width: parent.width
+                    problems: [
+                        SetupState.problem("account", "account", "failed", "Weather account", "The service refused your sign-in",
+                            { buttons: [SetupState.lineButton("status", "account", "Sign in")] }),
+                        SetupState.problem("tool:curl", "tool:curl", "todo", "curl", "Loads the forecast",
+                            { buttons: [SetupState.lineButton("install", "curl", "Install", { commands: ["curl"] })] }),
+                        SetupState.problem("place", "place", "waiting", "Place", "Sign in first", { disabled: "Choose" }),
+                        SetupState.problem("access", "access", "waiting", "Location access", SetupState.CHECKING_LINE, { checking: true })
+                    ]
                 }
                 Section {
                     title: "Message rows"
@@ -1602,7 +1641,7 @@ Item {
                             width: parent.width
                             accessories: [
                                 Badge { tone: "danger"; iconName: "circle-alert"; text: "2"; anchors.verticalCenter: parent.verticalCenter },
-                                Badge { tone: "warning"; text: "Setup needed"; anchors.verticalCenter: parent.verticalCenter }
+                                Badge { tone: "warning"; text: "1"; anchors.verticalCenter: parent.verticalCenter }
                             ]
                         }
                         Disclosure {

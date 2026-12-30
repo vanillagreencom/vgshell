@@ -101,7 +101,7 @@ FocusScope {
             Button { text: "Button" }
             TextField { placeholderText: "Text field" }
             SegmentedControl { model: ["One", "Two"]; currentIndex: 0 }
-            Badge { text: "Setup needed"; tone: "warning" }
+            Badge { text: "Badge"; tone: "warning" }
             Switch { checked: true; Accessible.name: "Preview switch" }
         }
 
