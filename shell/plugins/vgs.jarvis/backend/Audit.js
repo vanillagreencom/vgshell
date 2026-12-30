@@ -165,10 +165,10 @@ function eventRecord(event, time) {
             || !Object.hasOwn(Tools.TABLE, tool) || Tools.TABLE[tool].executor !== "vision"
             || typeof reason !== "string" || !(VISION_REASONS.includes(reason) || VISION_COMMAND.test(reason)))) fail("reason");
     const { screenTask } = event;
-    if (screenTask !== undefined && (kind !== "action" || tool !== "screen.task"
+    if (screenTask !== undefined && (kind !== "action" || !Object.hasOwn(Tools.TABLE, tool) || Tools.TABLE[tool].executor !== "screen-task"
             || screenTask === null || typeof screenTask !== "object" || Array.isArray(screenTask)
             || Object.keys(screenTask).some(key => !["end", "cause", "exit", "repeated"].includes(key))
-            || (Object.hasOwn(screenTask, "repeated") && (screenTask.repeated !== true || confirmed === "none"))
+            || (Object.hasOwn(screenTask, "repeated") && (tool !== "screen.task" || screenTask.repeated !== true || confirmed === "none"))
             || (decision !== "confirm" && !(decision === "refuse" && confirmed === "none"
                 && require("./ScreenTask.js").preflightEnd(screenTask)))
             || !require("./ScreenTask.js").validEnd(screenTask, outcome))) fail("screen-task");

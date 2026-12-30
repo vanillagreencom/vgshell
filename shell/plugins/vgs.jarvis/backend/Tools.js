@@ -154,6 +154,12 @@ const TABLE = {
     // the freefall client (ScreenTask.js). Its answer is labelled screen only
     // where it carries Skydive's own words.
     "screen.task": { sentence: "{name}?\nOpenAI sees this screen while Skydive works.", effect: "external", executor: "screen-task", command: null, schema: { task: screenTask, name: screenTaskName }, source: "desktop", labelled: true },
+    "screen.show": { sentence: "Show {name}?\nOpenAI sees this screen. Nothing is clicked or typed.\n{task}", effect: "external", executor: "screen-task", command: null, source: "desktop", labelled: true, once: "admission",
+        schema: {
+            task: { ...screenTask, description: "Use this alone when the user asks where something is on the screen or asks you to point it out. Give their question in their words on one line. Say nothing before the card. Jarvis speaks the answer." },
+            name: { ...screenTaskName, maxLength: 55, pattern: screenTaskName.pattern.replace("{1,5}", "{1,4}"),
+                description: "The words after Show in the permission question. Use two to five words, such as the export format. Omit punctuation at the end." }
+        } },
     "task.start": { sentence: "Start task {goal} in {cwd}, agent {agent}, account {account}", effect: "exec", executor: "task", command: null, schema: { goal: text, cwd: absolute, agent: text, account: text }, optional: ["agent", "account"], paths: [["cwd", "workspace"]], source: "agent" },
     "browser": { sentence: "Browser {command} with {args}", executor: "browser", command: "agent-browser", schema: { command: text, args: objectValue } },
     // Proposed by a harness brain's own program through its approval

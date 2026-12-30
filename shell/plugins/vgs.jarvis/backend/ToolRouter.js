@@ -367,8 +367,12 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         if (refined.kind === "refuse") return refuse(value, refined);
         value.call = refined.call;
         value.refined = refined;
+        // A location question spends the turn's permission to act even
+        // when the user declines. Reads can still check a result.
+        if (refined.effect !== "read" && spent.has(spendKey(turn, "screen.show")))
+            return refuse(value, { reason: "turn-limit" });
         // Once Skydive may have acted, another tool or a reworded task can
-        // repeat the same input. Reads still let the brain check the result.
+        // repeat the same input.
         if (refined.effect !== "read" && spent.has(spendKey(turn, "screen.task")))
             return refuse(value, SCREEN_RETRY);
         if (row.once !== undefined && spent.has(spendKey(turn, value.call.id))) return refuse(value, { reason: "turn-limit" });
@@ -468,7 +472,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         const id = crypto.randomUUID();
         value.id = id;
         pending = value;
-        // A folder proposal spends its slot even when its card expires or is refused.
+        // A proposal spends its slot even when its card expires or is refused.
         if (Tools.TABLE[value.call.id].once === "admission") spent.add(spendKey(turn, value.call.id));
         routed(turn);
         const proposal = { gen: turn.gen, op: turn.op, id, tool: value.call.id,
@@ -657,6 +661,8 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
             throw new Error("jarvis: router=outcome-identity");
         // Unknown timeout retains Session's serial slot until actual completion.
         const final = state().action.kind === "none";
+        // The engine can route the next call of a batch during delivery.
+        if (final) pending = null;
         if (value.refusal !== undefined) refuse(value, value.refusal, final);
         else {
             const uncertainScreen = value.call.id === "screen.task"
@@ -665,6 +671,9 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
                 spent.add(spendKey(value.turn, value.call.id));
             const written = record(value, value.decision.kind, e.outcome);
             const withheld = written.kind === "refuse" && !value.cleanup;
+            const lostShow = value.call.id === "screen.show" && (withheld || value.answer === undefined);
+            if (lostShow)
+                value.executor.cancel(value.call);
             let labels = value.refined.source === null ? [] : [value.refined.source];
             // Search failures contain only local cap/transport facts: its
             // executor never reads a provider's failed-response body.
@@ -677,10 +686,9 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
             }
             deliver(value, e.outcome, withheld ? JSON.stringify(written)
                 : value.answer?.content ?? "tool-outcome:" + e.outcome, labels, final,
-                withheld ? undefined : value.answer?.image, withheld ? undefined : value.answer?.line,
+                withheld ? undefined : value.answer?.image, lostShow && withheld ? "screen-audit-write" : withheld ? undefined : value.answer?.line,
                 withheld || value.answer === undefined);
         }
-        if (final) pending = null;
     }
 
     const ports = {
@@ -706,8 +714,9 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
             },
             end(e) {
                 if (pending === null || pending.id !== e.id) throw new Error("jarvis: router=approval-identity");
-                refuse(pending, e.reason === "timeout" ? { ...e, message: UNANSWERED } : e);
+                const value = pending;
                 pending = null;
+                refuse(value, e.reason === "timeout" ? { ...e, message: UNANSWERED } : e);
             },
             refused(e) {
                 const value = pending !== null && pending.id === e.id ? pending

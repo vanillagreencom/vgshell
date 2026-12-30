@@ -834,7 +834,8 @@ assert.equal(Protocol.desktopEntry(shellEntry("tool"), true).terminal, false);
 // nothing else. Expected kinds are written by hand.
 const acting = ["compositor.focusWorkspace", "compositor.focusWindow", "compositor.moveWindowToWorkspace",
     "compositor.toggleSpecialWorkspace", "compositor.closeWindow", "compositor.fullscreenWindow", "compositor.floatWindow",
-    "compositor.moveWindow", "compositor.moveCursor", "compositor.resizeWindow", "compositor.focusMonitor", "compositor.hideFromCapture", "compositor.reveal", "run.detached", "desktop.launch", "tui.run"];
+    "compositor.moveWindow", "compositor.moveCursor", "compositor.resizeWindow", "compositor.focusMonitor", "compositor.hideFromCapture", "compositor.reveal", "run.detached", "desktop.launch", "tui.run",
+    "screen.ready", "screen.blank", "screen.restore"];
 function lockedRows(logic) {
     assert.deepEqual(Object.keys(logic.REQUESTS).sort(), [...acting, "desktop.list", "input.observe", "input.keys",
         "dictation.start", "dictation.stop", "dictation.cancel"].sort(), "the request kinds");
@@ -844,6 +845,30 @@ function lockedRows(logic) {
     }
 }
 lockedRows(Protocol);
+// ScreenTask sends one output name with each request. Its report can carry
+// two boxes but no text from the client or geometry outside the display.
+const show = { name: "Show width", phase: "working", sharedWith: "OpenAI", monitor: "DP-1", op: 7 };
+const box = { x: 80, y: 30, w: 20, h: 10 };
+const report = { ...show, phase: "ending", size: [100, 40], inset: [0, 10], marks: [box] };
+function screenRows(logic) {
+    const read = screenTask => logic.accept(JSON.stringify({ v: 1, type: "screen-task", gen: 3,
+        revision: hello.revision, screenTask }), "daemon").screenTask;
+    for (const value of [null, show, report, { ...report, marks: [box, box] }])
+        assert.equal(JSON.stringify(read(value)), JSON.stringify(value));
+    for (const value of [{ ...show, op: 0 }, { ...show, monitor: "" }, { ...report, phase: "working" },
+        { ...report, marks: [] }, { ...report, marks: [box, box, box] }, { ...report, inset: [-1, 0] },
+        { ...report, size: [99, 40] }, { ...report, size: [100, 39] }])
+        assert.throws(() => read(value), /protocol=screen-/);
+    for (const change of [{ x: -1 }, { y: 1.5 }, { w: 0 }, { h: 11 }, { label: "raw" }])
+        assert.throws(() => read({ ...report, marks: [{ ...box, ...change }] }), /protocol=.*screen-mark/);
+    for (const kind of ["screen.ready", "screen.blank", "screen.restore"]) {
+        assert.equal(logic.accept(changed(request, { kind, args: [show.monitor] }), "daemon").kind, kind);
+        assert.equal(logic.accept(changed(reply, { kind }), "shell").answer, "ok");
+        assert.throws(() => logic.accept(changed(request, { kind, args: [] }), "daemon"), /protocol=request-args/);
+        assert.throws(() => logic.accept(changed(reply, { kind, data: {} }), "shell"), /protocol=reply-data/);
+    }
+}
+screenRows(Protocol);
 assert.equal(Protocol.desktopEntry(shellEntry("hidden", { noDisplay: true }), true), null);
 assert.equal(Protocol.answer("refused: a\nb"), "refused: a b");
 assert.equal(Protocol.answer(""), "refused: answer=empty");
@@ -877,6 +902,7 @@ try {
         controls++;
     }
     const settingsKeys = "keys(message.settings, [";
+    control("screen-mark-limit", "task.marks.length > 2", "task.marks.length > 3", screenRows);
     const guards = [
         ["task-list-direction", 'if (direction !== "daemon") fail("direction-task-list");', "", "task-list-direction"],
         ["task-list-count", "message.rows.length > 16", "message.rows.length > 17", "task-list-count"],
@@ -1166,6 +1192,71 @@ try {
     // The fresh copy holds the protocol's imports alone, no Service.qml.
     if (process.argv[2] !== "--fresh") {
         const serviceSource = fs.readFileSync(path.join(path.dirname(file), "Service.qml"), "utf8");
+        // Run the service callbacks against the Session records the daemon
+        // publishes. A duplex speech owner spans turns, unlike a chained
+        // brain, so only the bound player can keep its marks after handoff.
+        const handlers = ["screenStatus", "checkShow", "screenRequest"].map(name => {
+            const found = serviceSource.match(new RegExp("^    function " + name + "\\([^)]*\\) \\{[\\s\\S]*?^    \\}", "m"));
+            assert.ok(found, name);
+            return found[0];
+        });
+        const action = { kind: "running", gen: 3, tool: "screen.show", brain: show.op, cancellation: { kind: "available" } };
+        const session = { gen: 3, stops: 0, gate: { kind: "up" }, fault: { kind: "none" }, approval: { kind: "none" },
+            conversation: { kind: "active" }, visibility: { kind: "shown" }, capture: { kind: "closed" },
+            engine: { kind: "chained" }, speech: { kind: "closed" }, turn: { kind: "thinking", gen: 3, op: show.op },
+            action, playback: { kind: "idle" } };
+        function service(state = session) {
+            const replies = [];
+            const view = { screen: { name: show.monitor }, screenFrame: (kind, done) => done("ok") };
+            const root = { sessionState: state, showTask: null, showOwner: null, focusedOutput: show.monitor,
+                bubbleWanted: true, childSerial: 1, lifetime: { kind: "ready" }, child: { running: true }, destroying: false,
+                shell: { settings: { skydive: true, privateWindows: "" } }, lockObservation: () => false,
+                bubbles: [view], replies, reply: (message, result) => replies.push(result.answer) };
+            vm.runInNewContext("(function() { with(root) { " + handlers.join("\n")
+                + "\nObject.assign(root, { screenStatus, checkShow, screenRequest }); } })()", { root });
+            const card = root.screenStatus({ gen: 3, screenTask: show });
+            assert.equal(JSON.stringify(card), JSON.stringify({ name: show.name, phase: show.phase, sharedWith: show.sharedWith }));
+            assert.equal(root.showTask, show);
+            return root;
+        }
+        for (const kind of ["screen.ready", "screen.blank", "screen.restore"]) {
+            const root = service();
+            const ask = { gen: 3, kind, args: [show.monitor] };
+            root.screenRequest(ask);
+            root.screenRequest({ ...ask, gen: 2 });
+            root.screenRequest({ ...ask, args: ["DP-2"] });
+            root.sessionState = { ...session, capture: { kind: "open" } };
+            root.screenRequest(ask);
+            assert.deepEqual(root.replies, ["ok", ...Array(3).fill("refused: screen=inactive")]);
+        }
+        for (const duplex of [false, true]) {
+            const state = duplex ? { ...session, engine: { kind: "duplex" }, speech: { kind: "open", op: 5, reply: { kind: "none" } } } : session;
+            const source = duplex ? state.speech.op : show.op;
+            const root = service(state);
+            root.screenStatus({ gen: 3, screenTask: report });
+            const waiting = { kind: "waiting", source };
+            root.sessionState = { ...state, turn: { kind: "none" }, action: { kind: "none" },
+                ...(duplex ? { speech: { ...state.speech, reply: waiting } } : { playback: { kind: "flushing", reply: waiting } }) };
+            root.checkShow();
+            assert.equal(root.showTask, report);
+            const player = { kind: "playing", source, op: 12 };
+            root.sessionState = { ...state, playback: player };
+            root.checkShow();
+            assert.equal(root.showTask, report);
+            root.sessionState = { ...state, playback: { ...player, op: 13 } };
+            root.checkShow();
+            assert.equal(root.showTask, null, "a new player cannot inherit the drawing");
+        }
+        for (const change of [{ stops: 1 }, { gen: 4 }, { conversation: { kind: "ended" } },
+            { visibility: { kind: "hidden" } }, { gate: { kind: "down", reason: "locked" } }]) {
+            const root = service();
+            root.screenStatus({ gen: 3, screenTask: report });
+            root.sessionState = { ...session, ...change };
+            root.checkShow();
+            assert.equal(root.showTask, null);
+            root.screenStatus({ gen: 3, screenTask: report });
+            assert.equal(root.showTask, null, "a late report cannot revive the marks");
+        }
         function localSetupAsk(source) {
             const ask = source.match(/^    function localSetup\(step\) \{\n[\s\S]*?^    \}/m);
             const ready = source.match(/^    onLifetimeChanged: (.*)$/m);

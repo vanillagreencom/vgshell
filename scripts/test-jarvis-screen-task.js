@@ -18,6 +18,7 @@ const plugin = path.join(tree, "shell/plugins/vgs.jarvis");
 const backend = path.join(plugin, "backend");
 const TASK = "Open the mail from Ann and answer that Tuesday works.";
 const CALL = { task: TASK, name: "Answer Ann's mail" };
+const SHOW = { task: "Where do I change the export format?", name: "the export format" };
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // Both stand-ins hold one connection to the suite for as long as they live:
@@ -102,6 +103,64 @@ if "MODE" == "helper-hangs" and text == "": time.sleep(60)
 suite.sendall((json.dumps({"kind": "released", "text": text}) + "\\n").encode())
 `;
 
+// This stand-in needs only the shell already in the drawing sandbox. With
+// no compositor here, a synthetic grim supplies distinct before/after bytes.
+const SHOW_CLIENT = `#!/bin/sh
+set -eu
+exec 7<>/dev/tcp/127.0.0.1/PORT
+tell() { printf '{"kind":"%s"}\\n' "$1" >&7; }
+for fd in /proc/self/fd/*; do
+    if [ -d "$fd" ]; then tell leaked-directory; fi
+done
+if [ ! -x /proc/self/exe ] || [ ! /proc/self/exe -ef /usr/bin/sh ]; then tell missing-exe; fi
+for bin in /usr/bin/* /run/jarvis/programs/* /run/jarvis/control/bin/*; do
+    case "$bin" in
+        /usr/bin/sh|/usr/bin/cat|/usr/bin/rm|/usr/bin/mv|/usr/bin/flock|/usr/bin/sleep|/usr/bin/grim|/run/jarvis/programs/freefall|/run/jarvis/programs/freefall-rtc|/run/jarvis/control/bin/grim|/run/jarvis/control/bin/hyprctl) ;;
+        *) tell extra-program ;;
+    esac
+done
+for tool in freefall-wayland ydotool wtype wlrctl xdotool dotool evemu-event; do
+    if command -v "$tool" || [ -e "/usr/bin/$tool" ] || [ -e "/bin/$tool" ] || [ -e "/run/jarvis/programs/$tool" ]; then tell input-found; fi
+done
+if [ -e /dev/uinput ] || [ -e /dev/input ] || [ -e /run/jarvis/bus ] || [ -e /run/jarvis/hypr ] || [ -e /usr/bin/python3 ]; then tell input-found; fi
+if ! hyprctl monitors -j >/dev/null; then tell missing-monitors; fi
+if hyprctl activewindow -j || hyprctl dispatch 'hl.dsp.cursor.move({x=1,y=2})' || hyprctl dispatch movecursor 1 2; then tell move-worked; fi
+if [ "MODE" != show-crash ]; then
+    for action in click drag text move; do
+        printf '[ 1.84s] [SKYDIVE -> CLIENT] computer.commands: {"updates":[{"op":"ready","command":{"type":"computer.%s"}}]}\\n' "$action"
+        if freefall-wayland "$action" 2>/dev/null || ydotool "$action" 2>/dev/null || wtype "$action" 2>/dev/null; then tell input-worked; fi
+    done
+fi
+echo '[ 0.67s] [SKYDIVE -> CLIENT] session.created: {}'
+echo '[READY] Enter an instruction'
+for n in 1 2; do
+    read -r line
+    printf '{"kind":"input","line":"%s"}\\n' "$line" >&7
+done
+tell ready
+read -r run <&7
+if [ "$run" = capture ]; then
+    grim -o FIX-1 - > /tmp/before || { tell closed; exit 0; }
+    tell before
+    grim -o FIX-1 - > /tmp/after || exit 1
+    if [ "$(cat /tmp/before)" = "$(cat /tmp/after)" ]; then tell same; else tell changed; fi
+    if [ "MODE" = show-crash ]; then
+        echo "freefall: Frame delivery stalled" >&2
+        exit 1
+    fi
+    read -r run <&7
+fi
+printf '[SKYDIVE TEXT] %s\\n' "$run"
+if [ "MODE" = show-hangup ]; then exit 0; fi
+while read -r run <&7; do
+    if grim -o FIX-1 - > /tmp/after; then
+        if [ "$(cat /tmp/before)" = "$(cat /tmp/after)" ]; then tell same; else tell changed; fi
+    else
+        tell closed
+    fi
+done
+`;
+
 async function main() {
     if (!fs.existsSync("/usr/bin/bwrap") || !fs.existsSync("/usr/bin/grim") || process.arch !== "x64") {
         console.log("test-jarvis-screen-task: status=not-measured missing=bwrap, grim or x86-64");
@@ -125,7 +184,7 @@ async function main() {
     const wayland = net.createServer(socket => socket.destroy()).listen(path.join(runtime, "wayland-fixture"));
 
     // What the stand-ins told, and how many of them live.
-    const suite = { told: [], live: 0 };
+    const suite = { told: [], live: 0, client: null };
     const server = net.createServer(socket => {
         suite.live += 1;
         let tail = "";
@@ -133,6 +192,7 @@ async function main() {
             const lines = (tail + chunk).split("\n");
             tail = lines.pop();
             suite.told.push(...lines.map(JSON.parse));
+            if (lines.some(line => JSON.parse(line).kind === "ready")) suite.client = socket;
             if (lines.some(line => JSON.parse(line).kind === "attempt"))
                 socket.write(told("attempt").length === 1 ? "1" : "2");
         });
@@ -152,9 +212,9 @@ async function main() {
         const folder = fs.mkdtempSync(path.join(root, "programs-"));
         const port = String(server.address().port);
         const pins = {};
-        for (const [name, text] of [["freefall", CLIENT], ["freefall-rtc", "#!/bin/sh\n"], ["freefall-wayland", HELPER]]) {
+        for (const [name, text] of [["freefall", mode.startsWith("show-") ? SHOW_CLIENT : CLIENT], ["freefall-rtc", "#!/bin/sh\n"], ["freefall-wayland", HELPER]]) {
             const lines = batches.map(updates => JSON.stringify({ type: "computer.commands", updates }));
-            const bytes = text.replace("PORT", port).replace("MODE", mode).replace("BATCHES", JSON.stringify(lines));
+            const bytes = text.replace("PORT", port).replaceAll("MODE", mode).replace("BATCHES", JSON.stringify(lines));
             fs.writeFileSync(path.join(folder, name), bytes, { mode: 0o755 });
             pins[name] = crypto.createHash("sha256").update(bytes).digest("hex");
         }
@@ -187,8 +247,9 @@ async function main() {
             : { kind: "answer", answer: "ok", data: focus }));
     }
 
-    /** The daemon's own wiring, with one conversation and one thinking turn. */
-    async function make(folder, mode, { profile = "standard", cloudVision = "ask", sends = false, clock = CLOCK, installed = programs(mode), focus = MAIL, hides = true, environment = ENVIRONMENT } = {}) {
+    /** The daemon's own wiring, with one conversation and a thinking turn. */
+    async function make(folder, mode, { profile = "standard", cloudVision = "ask", sends = false, clock = CLOCK, installed = programs(mode),
+        focus = MAIL, hides = true, environment = ENVIRONMENT, duplex = false, holdToTalk = true, typed = null } = {}) {
         suite.told.length = 0;
         const Router = require(path.join(folder, "ToolRouter.js"));
         const Executors = require(path.join(folder, "Executors.js"));
@@ -201,10 +262,14 @@ async function main() {
         // Session refuses a Yes until the card was drawn for its time.
         let transcript, drawn = 0;
         const ports = { ...unavailable(), transcript() {},
-            capture: { open: (e, done) => done(), close: (e, done) => done(), collect: (e, done) => { transcript = done; } },
+            capture: { open: (e, done) => done(), close: (e, done) => done(duplex ? { speech: true } : undefined),
+                collect: (e, done) => { transcript = done; } },
             brain: { send() {}, cancel: (e, done) => done(), close() {},
                 outcome: value => { waiters.splice(0).forEach(resolve => resolve(value)); } } };
-        const runner = new SessionRunner(Session, ports, { ...CLOCK, now: () => performance.now() + drawn }, () => {});
+        if (mode.startsWith("show-")) ports.playback.start = (_, done) => { facts.played = done; };
+        if (duplex) ports.speech.open = (_, callbacks) => { facts.voice = callbacks; };
+        const runner = new SessionRunner(Session, ports, { ...CLOCK, now: () => performance.now() + drawn },
+            state => facts.observeSession?.(state));
         const router = Router.create({ session: Session, state: () => runner.state, dispatch: e => runner.dispatch(e),
             context: () => ({ profile, locked: facts.locked || facts.policyLocked === true, denied: null, allowed: [] }), audit, result: value => ports.brain.outcome(value) });
         Object.assign(ports, router.ports);
@@ -228,19 +293,34 @@ async function main() {
                 if (told("client").length === 1) facts.between?.();
                 return { programs: installed.folder, pins: installed.pins };
             }, state: () => runner.state, locked: () => facts.locked,
-                request: (kind, args, ms, done) => { observe(kind, args, facts, done); },
-                settings: () => ({ skydive: facts.skydive, privateWindows: "bitwarden", cloudVision, safetyLevel: profile }), released: item => { judged.push(item.labels); return sends; },
+                bindSession: observe => { facts.observeSession = observe; },
+                request: (kind, args, ms, done) => {
+                    if (facts.screenRequest && kind.startsWith("screen.")) return facts.screenRequest(kind, args, done);
+                    observe(kind, args, facts, done);
+                },
+                settings: () => ({ skydive: facts.skydive, privateWindows: "bitwarden", cloudVision, safetyLevel: profile }), released: item => { judged.push(item.labels); return facts.sends ?? sends; },
                 publish: value => published.push(JSON.parse(JSON.stringify(value))) } });
         await until(() => registered, "registration");
-        runner.dispatch({ type: "snapshot", locked: false, engine: "chained", configured: true, settings: { holdToTalk: true } });
+        runner.dispatch({ type: "snapshot", locked: false, engine: duplex ? "duplex" : "chained", configured: true, settings: { holdToTalk } });
         runner.dispatch({ type: "indicator", gen: runner.state.gen, shown: true, bar: "gone" });
-        runner.dispatch({ type: "talk-down" });
-        transcript("final", "fixture user");
+        if (typed !== null) runner.dispatch({ type: "say", text: typed });
+        else if (duplex) {
+            runner.dispatch({ type: "talk-down" });
+            if (holdToTalk) {
+                const capture = runner.state.capture.op;
+                runner.dispatch({ type: "talk-up" });
+                facts.voice.inputEnded({ capture, empty: false });
+            }
+            facts.voice.delegation({ id: "request", text: SHOW.task });
+        } else {
+            runner.dispatch({ type: "talk-down" });
+            transcript("final", "fixture user");
+        }
         const turn = { gen: runner.state.turn.gen, op: runner.state.turn.op };
         const w = { facts, runner, router, executors, published, observed, judged, answers, audit, turn, auditRoot,
-            async propose(args = CALL) {
+            async propose(args = CALL, tool = "screen.task") {
                 const answered = new Promise(resolve => waiters.push(resolve));
-                return { routed: await router.route({ kind: "tool-call", id: "model-1", tool: "screen.task", arguments: args }, turn), answered };
+                return { routed: await router.route({ kind: "tool-call", id: "model-1", tool, arguments: args }, w.turn), answered };
             },
             expire() {
                 drawn += 61000;
@@ -272,7 +352,7 @@ async function main() {
     async function clean(w, label) {
         await until(() => suite.live === 0, label + ": every process of the task ended");
         await until(() => w.published.at(-1) === null, label + ": no task is shown");
-        assert.deepEqual(fs.existsSync(directory) ? fs.readdirSync(directory) : [], [], label + ": the control folder is gone");
+        await until(() => !fs.existsSync(directory) || fs.readdirSync(directory).length === 0, label + ": the control folder is gone");
     }
 
     // An end that leaves the task to the brain's own tools has it tell the user why first.
@@ -337,7 +417,300 @@ async function main() {
         "--no-planner", "--no-task-memory", "--no-hyprland-bindings", "--monitors=FIX-1", "--timeout", "130",
         "--prompt", "There is no sound. Wait for the next typed message, which contains the one task. Do not speak, act or end the session before it arrives."];
 
+    const send = line => suite.client.write(line + "\n");
+    const liveMarks = w => w.published.at(-1)?.marks;
+    const explanation = "The field is on the right.";
+    const report = "DONE: [360,72,180,72] | " + explanation;
+
+    // Replace only the mounted grim binary. The actual wrapper, FIFO,
+    // client supervisor and namespace remain in the path of every frame.
+    async function drawing(folder, mode, options, check) {
+        show([plain()]);
+        const grim = path.join(root, "display-fixture");
+        fs.writeFileSync(grim, `#!/bin/sh
+[ "$1" = -o ] && [ "$2" = FIX-1 ] || exit 1
+printf 'frame %s\n' "$$"
+`, { mode: 0o700 });
+        const child = require(path.join(folder, "Child.js"));
+        const run = child.run;
+        child.run = (file, args, ports) => {
+            if (args.includes("/usr/bin/bwrap")) {
+                const mount = args.indexOf("/usr/bin/grim");
+                assert.equal(args[mount - 1], "--ro-bind");
+                args = [...args];
+                args[mount] = grim;
+            }
+            return run(file, args, ports);
+        };
+        try {
+            await within(folder, mode, options, async w => {
+                const requests = [];
+                w.facts.screenRequest = (kind, args, done) => {
+                    assert.deepEqual(args, ["FIX-1"]);
+                    assert.equal(w.runner.state.capture.kind, "closed", kind);
+                    requests.push(kind);
+                    if (w.facts.hold === kind) w.facts.reply = done;
+                    else done({ kind: "answer", answer: w.facts.refuse === kind ? "refused: screen=inactive" : "ok" });
+                };
+                const begin = async question => {
+                    const { routed, answered } = await w.propose(question, "screen.show");
+                    assert.equal(routed.kind, "held");
+                    const card = w.runner.state.approval;
+                    assert.equal(card.text, "Show " + question.name + "?\nOpenAI sees this screen. Nothing is clicked or typed.\n" + question.task);
+                    assert.equal(suite.live, 0);
+                    w.yes();
+                    await until(() => told("ready").length === 1, "drawing client ready");
+                    assert.deepEqual(suite.told, [{ kind: "input", line: "/overlay off" },
+                        { kind: "input", line: "The user's request: " + question.task }, { kind: "ready" }]);
+                    assert.deepEqual(w.published.at(-1), { name: "Show " + question.name, phase: "working", sharedWith: "OpenAI",
+                        monitor: "FIX-1", op: w.turn.op });
+                    assert.deepEqual(requests, []);
+                    return { answered, card };
+                };
+                const capture = async () => {
+                    send("capture");
+                    await until(() => told("same").length === 1 || suite.live === 0, "one picture handed over twice");
+                    assert.equal(told("same").length, 1, JSON.stringify(requests));
+                    assert.deepEqual(requests, ["screen.ready", "screen.blank", "screen.restore"]);
+                };
+                const first = await begin(SHOW);
+                await check(w, { ...first, requests, capture, begin });
+                await clean(w, mode);
+            });
+        } finally { child.run = run; }
+    }
+
     const cases = new Map([
+        ["show-consecutive", async folder => {
+            // The scene asks twice with the same conversation and its held
+            // microphone closed. The second turn needs its own card, client,
+            // frame grant and player after the first has retired.
+            await drawing(folder, "show-hold", { typed: SHOW.task, sends: true }, async (w, { answered, card, requests, capture, begin }) => {
+                const gen = w.turn.gen;
+                const first = w.turn.op;
+                const paper = { task: "Where is the paper size?", name: "paper size" };
+                const controls = [], players = [];
+                for (const [index, line, marks] of [
+                    [0, report, [{ x: 100, y: 20, w: 50, h: 20 }]],
+                    [1, "DONE: [360,504,180,72] | At the bottom.", [{ x: 100, y: 140, w: 50, h: 20 }]]
+                ]) {
+                    if (index === 1) {
+                        suite.told.length = 0;
+                        requests.length = 0;
+                        w.runner.dispatch({ type: "say", text: paper.task });
+                        w.turn = { gen: w.runner.state.turn.gen, op: w.runner.state.turn.op };
+                        assert.equal(w.turn.gen, gen);
+                        assert.notEqual(w.turn.op, first);
+                        const second = await begin(paper);
+                        assert.notEqual(second.card.id, card.id);
+                        assert.notEqual(second.card.digest, card.digest);
+                        answered = second.answered;
+                    }
+                    const active = w.runner.state;
+                    assert.equal(active.capture.kind, "closed");
+                    assert.equal(active.approval.kind, "none");
+                    assert.equal(active.action.brain, w.turn.op);
+                    assert.equal(Session.canStop(active), true);
+                    assert.ok(active.turn.deadline > active.action.limit.deadline);
+                    const folders = fs.readdirSync(directory);
+                    assert.equal(folders.length, 1);
+                    const control = path.join(directory, folders[0]);
+                    assert.equal(controls.includes(control), false);
+                    controls.push(control);
+                    const gates = () => ["grant", "commit", "hold"].filter(name => fs.existsSync(path.join(control, name)));
+                    assert.deepEqual(gates(), []);
+                    await capture();
+                    assert.deepEqual(gates(), ["grant", "commit"]);
+                    send(line);
+                    const result = await answered;
+                    assert.equal(result.outcome, "completed");
+                    assert.equal(result.results[0].item.content, line.split(" | ")[1]);
+                    assert.deepEqual(gates(), ["grant", "commit", "hold"]);
+                    assert.deepEqual(liveMarks(w), marks);
+                    assert.equal(w.published.at(-1).op, w.turn.op);
+                    assert.equal(w.runner.state.action.kind, "none");
+                    assert.equal(w.runner.state.capture.kind, "closed");
+                    assert.equal(w.runner.state.turn.kind, "thinking");
+                    const duplicate = await w.propose(paper, "screen.show");
+                    assert.deepEqual(duplicate.routed, { kind: "refuse", reason: "turn-limit" });
+                    assert.equal(w.runner.state.approval.kind, "none");
+                    w.runner.dispatch({ type: "play", ...w.turn, interruptible: true });
+                    w.runner.dispatch({ type: "brain-done", ...w.turn });
+                    assert.equal(Session.phaseOf(w.runner.state), "speaking");
+                    assert.equal(w.runner.state.playback.source, w.turn.op);
+                    players.push(w.runner.state.playback.op);
+                    assert.equal(Session.canStop(w.runner.state), true);
+                    assert.deepEqual(liveMarks(w), marks);
+                    w.facts.played();
+                    assert.equal(w.published.at(-1), null);
+                    assert.equal(Session.phaseOf(w.runner.state), "idle");
+                    assert.equal(w.runner.state.turn.kind, "none");
+                    assert.equal(w.runner.state.capture.kind, "closed");
+                    assert.equal(w.runner.state.conversation.kind, "active");
+                    await clean(w, "turn " + index);
+                }
+                assert.notEqual(players[0], players[1]);
+                assert.deepEqual(w.published.map(value => value?.phase ?? null),
+                    ["starting", "working", "ending", null, "starting", "working", "ending", null]);
+            });
+        }],
+        ["show-crash", async folder => {
+            // The pinned client can lose its connection before its first
+            // command, after session.created and the first picture.
+            await drawing(folder, "show-crash", { sends: true }, async (w, { answered, capture }) => {
+                await capture();
+                const value = await answered;
+                const rows = fs.readFileSync(path.join(w.auditRoot, "audit/2026-12-28.jsonl"), "utf8");
+                const audit = rows.trim().split("\n").map(JSON.parse).filter(row => row.tool === "screen.show");
+                assert.deepEqual([audit.at(-1).outcome, audit.at(-1).screenTask], ["unknown", { end: "crashed-late" }]);
+                assert.equal(value.outcome, "unknown");
+                assert.doesNotMatch(value.results[0].item.content, /before it did anything|Frame delivery stalled/);
+                assert.deepEqual(w.observed, [["screen"]]);
+            });
+        }],
+        ["show-long-report", async folder => {
+            await drawing(folder, "show-hold", { sends: true }, async (w, { answered, capture }) => {
+                await capture();
+                // Count calls to the real judge rather than timing a long
+                // unbroken string on the daemon's event loop.
+                const redact = require(path.join(folder, "Redact.js"));
+                const secret = redact.secret;
+                const checks = [];
+                redact.secret = text => { checks.push(text.length); return secret(text); };
+                try {
+                    send("DONE: [360,72,180,72] | " + "x".repeat(401));
+                    const value = await answered;
+                    assert.deepEqual(checks, []);
+                    assert.deepEqual(value.results[0].item.labels, ["desktop"]);
+                    assert.doesNotMatch(value.results[0].item.content, /xxx/);
+                    assert.deepEqual(w.judged, []);
+                    assert.equal(w.published.some(value => value?.marks), false);
+                } finally { redact.secret = secret; }
+            });
+        }],
+        ["show-report", async folder => {
+            for (const [line, marks, end = "done"] of [
+                [report, [{ x: 100, y: 20, w: 50, h: 20 }]],
+                ["DONE: [36,72,72,36] [720,180,36,72] | " + explanation,
+                    [{ x: 10, y: 20, w: 20, h: 10 }, { x: 200, y: 50, w: 10, h: 20 }]],
+                ["DONE: " + explanation, undefined],
+                ["DONE: [0,0,0,40] | " + explanation, undefined],
+                ["DONE: [1080,0,72,72] | " + explanation, undefined],
+                ["DONE: [0,0,40,40] [0,0,40,40] [0,0,40,40] | " + explanation, undefined],
+                ["BLOCKED: | " + explanation, undefined, "blocked"]
+            ]) {
+                await drawing(folder, "show-hangup", { sends: true }, async (w, { answered, capture }) => {
+                    await capture();
+                    send(line);
+                    const value = await answered;
+                    assert.deepEqual(value.results[0].item, { content: explanation, labels: ["desktop", "screen"] });
+                    assert.deepEqual(w.answers.map(answer => answer.screenTask), [{ end }]);
+                    assert.deepEqual(liveMarks(w), marks);
+                    assert.deepEqual(w.observed, [["screen"]]);
+                    const rows = fs.readFileSync(path.join(w.auditRoot, "audit/2026-12-28.jsonl"), "utf8");
+                    assert.equal(rows.includes(explanation), false);
+                    const audit = rows.trim().split("\n").map(JSON.parse).filter(row => row.tool === "screen.show");
+                    assert.deepEqual(audit.at(-1).screenTask, { end });
+                    if (marks) {
+                        w.runner.dispatch({ type: "play", ...w.turn, interruptible: true });
+                        assert.deepEqual(liveMarks(w), marks);
+                        w.facts.played();
+                        assert.equal(liveMarks(w), undefined);
+                    }
+                });
+            }
+        }],
+        ["show-release", async folder => {
+            for (const [line, sends] of [[report, false], ["DONE: [360,72,180,72] | sk-fixture12345678901", true]]) {
+                await drawing(folder, "show-hold", { sends: true }, async (w, { answered, capture }) => {
+                    await capture();
+                    w.facts.sends = sends;
+                    send(line);
+                    const value = await answered;
+                    assert.deepEqual(value.results[0].item.labels, ["desktop"]);
+                    assert.doesNotMatch(value.results[0].item.content, /field|fixture|360/);
+                    assert.equal(w.published.some(value => value?.marks), false);
+                    assert.deepEqual(w.observed, [["screen"]]);
+                });
+            }
+        }],
+        ["show-guard", async folder => {
+            for (const kind of ["screen.ready", "screen.blank", "screen.restore"]) {
+                await drawing(folder, "show-hold", { sends: true }, async (w, { answered, requests }) => {
+                    w.facts.refuse = kind;
+                    send("capture");
+                    const value = await answered;
+                    assert.deepEqual(requests, kind === "screen.ready" ? [kind] : ["screen.ready", "screen.blank", "screen.restore"]);
+                    assert.equal(told("before").length, 0);
+                    assert.deepEqual(value.results[0].item.labels, ["desktop"]);
+                    assert.equal(w.published.some(value => value?.marks), false);
+                });
+            }
+            await drawing(folder, "show-hold", { sends: true }, async (w, { answered, requests }) => {
+                w.facts.hold = "screen.blank";
+                send("capture");
+                await until(() => w.facts.reply, "blank in flight");
+                w.runner.dispatch({ type: "stop" });
+                w.facts.reply({ kind: "answer", answer: "ok" });
+                await answered;
+                assert.deepEqual(requests, ["screen.ready", "screen.blank", "screen.restore"]);
+                assert.equal(told("before").length, 0);
+                assert.equal(w.published.some(value => value?.marks), false);
+            });
+        }],
+        ["show-duplex", async folder => {
+            // Realtime and Gemini signal due while the explanation is still
+            // queued. A wire brain can finish before the voice sends audio.
+            for (const holdToTalk of [false, true]) {
+                await drawing(folder, "show-hold", { sends: true, duplex: true, holdToTalk }, async (w, { answered, capture }) => {
+                    await capture();
+                    send(report);
+                    await answered;
+                    const marks = [{ x: 100, y: 20, w: 50, h: 20 }];
+                    assert.deepEqual(liveMarks(w), marks);
+                    assert.equal(w.runner.state.capture.kind, holdToTalk ? "closed" : "open");
+                    w.facts.voice.due(true);
+                    w.runner.dispatch({ type: "brain-done", ...w.turn });
+                    assert.deepEqual([w.runner.state.turn.kind, w.runner.state.playback.kind, w.runner.state.speech.reply.kind],
+                        ["none", "idle", "due"]);
+                    assert.deepEqual(liveMarks(w), marks);
+                    w.facts.voice.speak();
+                    assert.equal(w.runner.state.playback.source, w.runner.state.speech.op);
+                    assert.deepEqual(liveMarks(w), marks);
+                    w.facts.played();
+                    assert.equal(liveMarks(w), undefined);
+                });
+            }
+        }],
+        ["show-lifetime", async folder => {
+            for (const finish of ["stop", "lock", "private", "window", "reply", "limit"]) {
+                let expire;
+                const clock = { ...CLOCK, set(fn, ms) {
+                    if (ms === 15000) { expire = fn; return null; }
+                    return CLOCK.set(fn, ms);
+                } };
+                await drawing(folder, "show-hold", { sends: true, clock }, async (w, { answered, capture }) => {
+                    await capture();
+                    send(report);
+                    await answered;
+                    assert.deepEqual(liveMarks(w), [{ x: 100, y: 20, w: 50, h: 20 }]);
+                    assert.equal(suite.live, 1);
+                    send("repeat");
+                    await until(() => told("same").length === 2, "held picture");
+                    w.runner.dispatch({ type: "play", ...w.turn, interruptible: true });
+                    assert.ok(liveMarks(w));
+                    switch (finish) {
+                    case "stop": w.runner.dispatch({ type: "stop" }); break;
+                    case "lock": w.lock(true); w.facts.observeSession(); break;
+                    case "private": show([plain(), secret()]); break;
+                    case "window": show([plain({ at: [1, 0] })]); break;
+                    case "reply": w.facts.played(); break;
+                    case "limit": expire(); break;
+                    }
+                    if (finish !== "window" && finish !== "private") assert.equal(liveMarks(w), undefined);
+                });
+            }
+        }],
         ["start", async folder => {
             const { start } = require(path.join(folder, "ScreenTask.js"));
             const facts = { programs: "/data/screen/1", names: ["freefall", "freefall-wayland"], system: [["/bin", "usr/bin"], ["/lib", null]],
@@ -1092,6 +1465,13 @@ async function main() {
 
     // [name, text, replacement, the case that must notice]
     const CONTROLS = [
+        ["show-stale-owner", "                publish(null);", "", "show-consecutive"],
+        ["show-early-crash", "const started = seen.commands || (task.show && seen.created && task.shared);",
+            "const started = seen.commands;", "show-crash"],
+        ["show-unbounded-report", 'if (text.length > REPORT_CHARS) return { text: "", marks: [] };',
+            "", "show-long-report"],
+        ["show-drops-due", '["due", "waiting"].includes(now.speech.reply.kind)', 'now.speech.reply.kind === "waiting"', "show-duplex"],
+        ["show-release-bypass", "if (released(Policy.item(content, labels)))", "if (released(Policy.item(content, labels)) || value.marks)", "show-release"],
         ["report-after-stop", 'if (task.abort.signal.aborted && value.refusal === undefined) value = { end: "stopped", text: "" };', "", "late-done"],
         ["restart-after-action", 'end === "blocked" && !seen.mayHaveActed && seen.created', 'end === "blocked" && seen.created', "possible-input"],
         ["missed-input", "seen.mayHaveActed ||= found.mayHaveActed;", "seen.mayHaveActed = found.mayHaveActed;", "possible-input"],

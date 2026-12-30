@@ -1844,6 +1844,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 const event = step.value;
                 switch (event.kind) {
                 case "text":
+                    if (turn.showAnswer) break;
                     brainText?.write(turn, event.text);
                     const sentences = text.push(event.text);
                     if (sentences.length !== 0 && turn.voiceTurn !== undefined && !turn.voiceTurn.started
@@ -1861,7 +1862,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                         turn.calls = calls;
                         turn.phase = "routing";
                     }
-                    const rest = text.finish();
+                    const rest = turn.showAnswer ? [] : text.finish();
                     if ((rest.length !== 0 || event.reason !== "tool-calls") && turn.voiceTurn !== undefined
                             && !turn.voiceTurn.started && !await new Promise(resolve => voiceOutput(c, turn, resolve))) return;
                     if (rest.length !== 0) turn.replyStarted = true;
@@ -1949,12 +1950,25 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         if (turn.stopped) return;
         const call = turn.calls.find(value => !turn.answers.has(value.id));
         if (call === undefined) {
-            turn.phase = "streaming";
             const after = c.guidance.afterToolResult;
-            void respond(c, turn, { kind: "tool-results", ...(after === null ? {} : { instructions: after }),
-                results: turn.calls.map(value => ({ id: value.id, ...turn.answers.get(value.id) })) });
+            const results = { kind: "tool-results", ...(after === null ? {} : { instructions: after }),
+                results: turn.calls.map(value => ({ id: value.id, ...turn.answers.get(value.id) })) };
+            if (turn.showAnswer) {
+                // Keep the call answered in history without asking the model
+                // to narrate the location a second time.
+                c.brainOwner.value.record(results);
+                turn.phase = "done";
+                c.turn = null;
+                turn.speech?.end();
+                concluded(c, turn);
+                turn.done("brain-done");
+                return;
+            }
+            turn.phase = "streaming";
+            void respond(c, turn, results);
             return;
         }
+        if (call.tool === "screen.show") clearProgress(turn);
         turn.routing = call;
         router.route(call, { gen: turn.gen, op: turn.op });
     }
@@ -2004,7 +2018,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     // brain's to state. A wire brain's call arrives at outcome, a harness
     // program's at bridged. Answers false when saying it failed the turn.
     // A row's key is the result's outcome, or the line its executor names.
-    const CALL_LINES = { "screen.task": ScreenTask.READINESS_LINES,
+    const CALL_LINES = { "screen.task": ScreenTask.READINESS_LINES, "screen.show": ScreenTask.READINESS_LINES,
         "fleet.request": { completed: "Let me check my main brain for that." },
         "fleet.forward": { completed: "Let me check my main brain for that.",
             "remember-delivered": "I sent that to Jarvis main to remember.",
@@ -2014,6 +2028,10 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     const READINESS_KEYS = new Set(Object.values(ScreenTask.READINESS_LINES).map(normalizedLine));
     function callLine(c, turn, tool, value) {
         const result = value.results?.[0];
+        if (result?.line === "screen-audit-write") {
+            failed(c, turn, new Error("jarvis: engine=audit-write"));
+            return false;
+        }
         // A read can check the action's effect without replacing its result.
         if (value.effect !== "read") turn.completion = undefined;
         if (value.final && tool === "screen.task") {
@@ -2022,14 +2040,27 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 && ["files.write", "files.mkdir", "files.move", "files.delete"].includes(tool)) {
             turn.completion = FAST_LINES.completed;
         }
-        const text = value.kind === "safety-refusal" ? value.message
-            : result.line === SCREEN_RETRY.line ? SCREEN_RETRY.message
-            : CALL_LINES[tool]?.[result.line ?? value.outcome];
+        if (turn.showAnswer) return true;
+        // A refused action or failed audit can return a JSON envelope.
+        // Only a released explanation or the executor's own fixed line
+        // can stand as the whole answer.
+        const show = tool === "screen.show" && value.final && value.outcome !== "cancelled"
+            ? result.item.labels.includes("screen") ? result.item.content
+                : ScreenTask.completionLine(value.outcome, result.item.content)
+            : undefined;
+        const text = value.kind === "safety-refusal" ? value.message : show ?? (
+            result.line === SCREEN_RETRY.line ? SCREEN_RETRY.message
+            : CALL_LINES[tool]?.[result.line ?? value.outcome]);
         if (text === undefined) return true;
         try {
             const speakable = Speakable.create(LANGUAGE);
             const sentences = [...speakable.push(text), ...speakable.finish()];
-            for (const sentence of sentences) say(c, turn, sentence, ["desktop"], true);
+            if (show !== undefined) {
+                turn.showAnswer = true;
+                turn.replyStarted = true;
+                for (const label of result.item.labels) c.historyLabels.add(label);
+            }
+            for (const sentence of sentences) say(c, turn, sentence, show !== undefined ? result.item.labels : ["desktop"], true);
             return true;
         } catch (error) {
             failed(c, turn, error);
@@ -2291,7 +2322,10 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             }
             c.turn = turn;
             c.last = turn;
-            line(c, turn, Speakable.acknowledgement(e.text), ["speech"]);
+            const acknowledgement = Speakable.acknowledgement(e.text);
+            // A location question has its own card and one spoken answer.
+            if (!acknowledgement.startsWith("Showing") || !router.offer().some(tool => tool.id === "screen.show"))
+                line(c, turn, acknowledgement, ["speech"]);
             progress(c, turn);
             // A replaced duplex delegation waits for the prior adapter's cancellation.
             void c.quiet.then(async () => {

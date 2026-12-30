@@ -2130,6 +2130,7 @@ async function inside() {
         + "                        // The present release judge alone decides whether\n"
         + "                        // Skydive's words may go to the brain with no question.\n"
         + '                        screen: { directory: path.join(context.directories.runtime, "screen"), data: context.directories.data,\n'
+        + "                            bindSession: observe => { observeScreen = observe; },\n"
         + "                            state: () => runner.state, settings: () => context.settings, locked: () => context.locked !== false, request: requests.send,\n"
         + '                            released: item => engine.release.search()?.release(item).kind === "send",\n'
         + "                            publish: value => {\n"

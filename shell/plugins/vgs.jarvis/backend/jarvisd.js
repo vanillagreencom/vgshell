@@ -90,6 +90,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
     let requests = null;
     let engine = null;
     let executors = null;
+    let observeScreen = null;
     let input = null;
     let browser = null;
     let memory = null;
@@ -639,6 +640,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
             diagnostic("jarvis: info talk=" + talk.outcome + reason);
         }
         audio.observe(state);
+        observeScreen?.(state);
         if (engine !== null) engine.observe(state);
         if (voice !== null) voice.session(state);
         if (state.gate.kind === "down" && !Session.canCapture(state)) void audio.teardown("gate", ["capture", "playback"]);
@@ -909,6 +911,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                         // The present release judge alone decides whether
                         // Skydive's words may go to the brain with no question.
                         screen: { directory: path.join(context.directories.runtime, "screen"), data: context.directories.data,
+                            bindSession: observe => { observeScreen = observe; },
                             state: () => runner.state, settings: () => context.settings, locked: () => context.locked !== false, request: requests.send,
                             released: item => engine.release.search()?.release(item).kind === "send",
                             publish: value => {

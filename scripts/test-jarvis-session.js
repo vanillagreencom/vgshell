@@ -1764,6 +1764,62 @@ const table = [
             }
         }
     }],
+    ["show-capture", logic => {
+        // A live voice delegates its turn while the default conversation
+        // listens. Confirmation closes the recorder even with echo cancel.
+        for (const start of [duplexListening(logic, false), echoListening(logic)]) {
+            const turn = step(logic, start, callback("delegation", start.speech, 30, { id: "request", text: "Where is it?" })).state;
+            for (const tool of ["screen.task", "screen.show"]) {
+                const held = step(logic, turn, callback("approval", turn.turn, 40, {
+                    id: "held", digest: "a".repeat(64), physical: false, text: "Fixture", tool, timeoutMs: 1000, cancellable: true
+                })).state;
+                const shown = step(logic, held, callback("shown", held.approval, 50, { id: held.approval.id })).state;
+                assert.equal(shown.capture.kind, "open");
+                const accepted = confirm(logic, shown, 800);
+                assert.equal(has(accepted, "capture-close"), true);
+                const closed = step(logic, accepted.state, callback("capture-closed", accepted.state.capture, 801));
+                if (tool === "screen.task") {
+                    assert.equal(has(closed, "capture-open"), true);
+                    continue;
+                }
+                const show = closed.state;
+                assert.equal(logic.captureWanted(show), false);
+                assert.equal(show.capture.kind, "closed");
+                assert.equal(has(closed, "capture-open"), false);
+                assert.equal(logic.canStop(show), true);
+                for (const [end, outcome] of [["report", "completed"], ["refused", "failed"], ["crash", "unknown"],
+                    ["stop", "unknown"], ["limit", "unknown"], ["lock", "unknown"]]) {
+                    let active = show;
+                    let at = 802;
+                    if (end === "stop" || end === "limit" || end === "lock") {
+                        const trigger = end === "stop" ? event("stop", at)
+                            : end === "limit" ? callback("deadline", show.action, show.action.limit.deadline)
+                            : snapshot({ at, engine: "duplex", settings: show.settings, locked: true });
+                        const interrupted = step(logic, show, trigger);
+                        assert.equal(has(interrupted, "tool-cancel"), true, end);
+                        assert.equal(has(interrupted, "capture-open"), false, end);
+                        active = interrupted.state;
+                        at = trigger.at + 1;
+                        if (active.turn.kind === "cancelling") active = step(logic, active, callback("cancelled", active.turn, at++)).state;
+                    }
+                    const finished = step(logic, active, callback("tool-done", show.action, at, { outcome }));
+                    assert.equal(finished.state.action.kind, "none", end);
+                    assert.equal(has(finished, "capture-open"), end !== "lock", end);
+                    if (end === "lock") {
+                        assert.equal(finished.state.capture.kind, "closed");
+                        const unlocked = step(logic, finished.state, snapshot({ at: at + 1, engine: "duplex", settings: show.settings }));
+                        assert.equal(has(unlocked, "capture-open"), false);
+                        const talk = step(logic, unlocked.state, event("talk-down", at + 2)).state;
+                        assert.equal(has(step(logic, talk, event("indicator", at + 3, { shown: true })), "capture-open"), true);
+                    } else {
+                        const resumed = step(logic, finished.state, callback("capture-opened", finished.state.capture, at + 1)).state;
+                        assert.equal(resumed.capture.kind, "open", end);
+                        assert.notEqual(resumed.capture.op, shown.capture.op, end);
+                    }
+                }
+            }
+        }
+    }],
     ["duplex-owner", logic => {
         const s = duplexListening(logic);
         const first = step(logic, s, callback("delegation", s.speech, 30, { id: "old", text: "first" }));
@@ -2177,6 +2233,7 @@ try {
         ["hidden-store", 'effect(s, effects, "hidden-store", { hidden: true });', 'void effects;', "hidden-choice"],
         ["hidden-restore", 'case "hidden":\n        s.visibility = { kind: "hidden" };', 'case "hidden":\n        s.visibility = { kind: "shown" };', "hidden-choice"],
         ["play-before-close", '&& (s.capture.kind === "closed" || overlapping(s)', '&& (true || overlapping(s)', "half-duplex"],
+        ["show-reopens-capture", '&& !(s.action.kind === "running" && s.action.tool === "screen.show")', '', "show-capture"],
         ["echo-route-required", 'e.engine === "duplex" && e.echoCancel === true', 'e.engine === "duplex"', "echo-route-admission"],
         ["approval-id", 'e.id !== approval.id', '(false && e.id !== approval.id)', "approval-identity"],
         ["release-behind-line", "if (behindLine) announceRelease(s, e.at);", "void behindLine;", "card-waits-for-line"],

@@ -3179,6 +3179,7 @@ function verifyShortcutRegistration(serviceSource) {
     const shortcuts = {}, ipc = {}, intents = [], sent = [], confirmed = [], offers = [];
     const hold = { gen: 7, id: "request", digest: "digest" };
     const root = {
+        showTask: null, showOwner: null,
         lifetime: { kind: "new" }, cause: "", child: { running: true }, roleReading: null,
         releaseTextOffer: null, destroying: false, textOfferReason: "Fixture is starting", shell: {
             settings: { home: "/fixture" },
@@ -3198,8 +3199,11 @@ function verifyShortcutRegistration(serviceSource) {
     const refresh = serviceSource.match(/^    function refreshTextOffer\(\) \{\n[\s\S]*?^    \}/m);
     assert.ok(cancel, "the service owns cancellation identity");
     assert.ok(refresh, "the service refreshes its text offer on shell assignment");
+    const checkShow = serviceSource.match(/^    function checkShow\(\) \{\n[\s\S]*?^    \}/m);
     vm.runInNewContext("(function() { with(root) { root.cancelApproval = (" + cancel[0]
-        + "); root.refreshTextOffer = (" + refresh[0] + "); " + handler[1] + " } })()", { root });
+        + "); root.refreshTextOffer = (" + refresh[0] + "); root.checkShow = (" + checkShow[0] + "); "
+        + handler[1] + " } })()", { root });
+    assert.equal(root.showTask, null, "installing shortcuts with no show leaves the drawing empty");
     assert.deepEqual(offers, [["compose", null, root.textOfferReason]], "initial registration keeps the unavailable offer's reason");
     root.lifetime = { kind: "ready" };
     shortcuts.talk.press();
