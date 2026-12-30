@@ -2878,11 +2878,18 @@ Scope {
             }
             if (names.length < 20) return "qmldir-read-broken=" + names.length;
             const seen = {};
-            for (const child of root.descendants(item.examples))
-                for (const drawn of [child].concat(Array.from(child.transform || []))) {
-                    const m = /^(\w+)_QMLTYPE_/.exec(String(drawn));
+            for (const child of root.descendants(item.examples)) {
+                const drawn = [child].concat(Array.from(child.transform || []));
+                // PaneSwitch is a QtObject. Its title delegate holds the
+                // entry and the Switch that Pane assigns to entry.control.
+                const entry = child.paneSwitch;
+                if (entry && child.visible && entry.control && entry.control === child.control && entry.control.visible)
+                    drawn.push(entry);
+                for (const example of drawn) {
+                    const m = /^(\w+)_QMLTYPE_/.exec(String(example));
                     if (m !== null) seen[m[1]] = true;
                 }
+            }
             return root.json(names.filter(name => !seen[name]));
         }
         // Focus examples that the Gallery promises. Most controls must draw

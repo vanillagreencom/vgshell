@@ -42,11 +42,22 @@ Item {
         Component.onCompleted: scrollArea.keyboardScroll = true
 
         title: "VGS Components"
+        switches: [
+            PaneSwitch {
+                id: showThemeName
+                name: "Show theme name"
+                checked: true
+                onToggled: value => checked = value
+            }
+        ]
         subtitle: [
-            Column {
+            Label {
+                visible: showThemeName.checked
+                role: "hint"
+                color: Theme.color.textMuted
+                text: "Preview controls with the " + Theme.name + " theme."
                 width: layout.contentWidth
-                spacing: Theme.row.lineGap
-                Label { role: "hint"; color: Theme.color.textMuted; text: "Preview controls with the " + Theme.name + " theme."; width: parent.width; wrapMode: Text.Wrap }
+                wrapMode: Text.Wrap
             }
         ]
 
