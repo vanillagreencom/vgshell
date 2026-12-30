@@ -60,6 +60,7 @@ QtObject {
         property var trialState: ({ phase: "idle", token: "", deadline: 0, failure: "" })
         // No hold, so the layer writes and reloads freely.
         property bool layerHeld: false
+        property bool layerWriting: false
     }
 
     function checkName(kind, name) {}

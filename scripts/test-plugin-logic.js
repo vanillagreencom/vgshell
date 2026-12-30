@@ -4780,5 +4780,58 @@ for (const [label, handoffs, capabilities] of [
 report("handoffs: an action receiver validates", handoffLogic.validateManifest({ ...handoffRaw, handoffs: { compose: { label: "Receiver", kind: "action" } } }, "/fixture").ok, true);
 const senderRaw = JSON.parse(fs.readFileSync(path.join(__dirname, "smoke/fixtures/plugins/acme.handoff-sender/manifest.json"), "utf8"));
 report("handoffs: a discovering-only sender declares no target", handoffLogic.validateManifest(senderRaw, "/fixture").ok, true);
+
+// The capability fixture has no portal or product plugin. It exercises the
+// actual Core bridge and its instance lifetime against a replaceable owner.
+function sourceCapabilityFixture() {
+    const scope = { shareSourceOwner: null };
+    scope.root = scope;
+    for (const name of ["registerShareSource", "observeShareSource"]) {
+        const match = CAPABILITIES_SOURCE.match(new RegExp("\\n    (function " + name + "\\([^\\n]*\\n[\\s\\S]*?\\n    \\})\\n"));
+        if (match === null) throw new Error(name + ": capability function not found");
+        vm.runInNewContext(match[1], scope);
+    }
+    const lifetime = load(path.join(path.dirname(LOGIC), "Lifetime.js"));
+    const makeContext = () => {
+        const life = lifetime.create(error => { throw error; });
+        return { get active() { return life.active; }, onDispose: life.register, dispose: life.drain };
+    };
+    const owner = makeContext();
+    const caller = makeContext();
+    let notify, started, switchMode, closed = 0;
+    const events = [];
+    const receive = (source, filled) => events.push([source, filled]);
+    const ready = () => events.push("ready");
+    scope.registerShareSource(owner, (start, send, fill) => {
+        switchMode = fill;
+        report("shareSource: Fill reaches only the live picker owner", typeof fill, "function");
+        started = start;
+        notify = send;
+        return () => { closed += 1; };
+    });
+    scope.observeShareSource(caller, ready, receive, true);
+    report("shareSource: a pending start cannot change modes", switchMode("DP-1", receive), null);
+    report("shareSource: one observation is admitted", scope.observeShareSource(caller, ready, receive), null);
+    notify({ type: "screen", output: "early" });
+    started();
+    started();
+    notify({ type: "screen", output: "DP-1", request: "private" }, true);
+    owner.dispose();
+    report("shareSource: a released picker cannot change modes", switchMode("DP-1", receive), null);
+    notify({ type: "screen", output: "stale" });
+    report("shareSource: only the current typed source reaches the caller", events,
+        ["ready", [{ type: "screen", output: "DP-1" }, true], [null, false]]);
+    report("shareSource: withdrawing the owner ends its observation once", closed, 1);
+
+    scope.registerShareSource(makeContext(), (start, _send) => {
+        started = start;
+        return () => { closed += 1; };
+    });
+    scope.observeShareSource(caller, ready, receive);
+    caller.dispose();
+    started();
+    report("shareSource: disposing the caller drops its pending start", [events.length, closed], [3, 2]);
+}
+sourceCapabilityFixture();
 if (failures > 0) { console.log("test-plugin-logic: " + failures + " failing"); process.exit(1); }
 console.log("test-plugin-logic: ok");

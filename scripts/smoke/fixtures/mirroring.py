@@ -9,10 +9,12 @@ import fcntl
 import json
 import os
 from pathlib import Path
+from queue import Empty, Queue
 import select
 import signal
 import socket
 import sys
+import threading
 
 
 root = Path(sys.argv[0]).resolve().parent
@@ -20,6 +22,8 @@ command = Path(sys.argv[0]).name
 args = sys.argv[1:]
 cast_id = "chromecast:abc"
 airplay_id = "AA:BB:CC:DD:EE:FF"
+protocol8 = (root / "protocol8").exists()
+cast_version = "0.4.0" if protocol8 else "0.5.0"
 
 
 def listen():
@@ -67,34 +71,66 @@ def cast():
         dict(id=cast_id, name="Living Room TV", model="Sony BRAVIA",
              protocol="chromecast", protocols=["chromecast", "airplay"]),
         dict(id="airplay:" + airplay_id.lower(), name="Hotel Roku",
-             model="Roku Streaming Stick", protocol="airplay", protocols=["airplay"]),
+             model="Roku Streaming Stick", protocol="airplay" if protocol8 else "dlna",
+             protocols=["airplay"] if protocol8 else ["airplay", "dlna"]),
     ]
 
     def state(session=None):
         print(json.dumps(dict(event="state", devices=tvs, session=session)), flush=True)
 
     print('{"event":"state","devices":[],"session":null}', flush=True)
-    for line in sys.stdin:
+    commands = Queue()
+
+    def read_commands():
+        for line in sys.stdin:
+            commands.put(line)
+        commands.put(None)
+
+    threading.Thread(target=read_commands, daemon=True).start()
+    session = None
+    while True:
+        # While casting, a receiver can disconnect without any new command.
+        if session is not None and (root / "lost").exists():
+            print('{"event":"error","code":"deviceLost"}', flush=True)
+            session = None
+        if session is not None and session["phase"] == "starting" and (root / "frame").exists():
+            session = dict(device=cast_id, kind="mirror", phase="casting")
+            state(session)
+        try:
+            line = commands.get(timeout=0.05 if session is not None else None)
+        except Empty:
+            continue
+        if line is None:
+            return
         request = json.loads(line)
         action = request["cmd"]
-        if action == "check":
-            print('{"event":"check","version":"0.4.0","protocol":8,"missing":[]}', flush=True)
-        elif action == "discover":
-            state()
+        if request == {"cmd": "check"}:
+            print(json.dumps(dict(event="check", version=cast_version, protocol=8 if protocol8 else 9,
+                                  missing=[])), flush=True)
+        elif action == "discover" and set(request) == {"cmd", "on"} and type(request["on"]) is bool:
+            with (root / "discovery").open("a") as log:
+                print("on" if request["on"] else "off", file=log)
+            state(session)
         elif action == "start":
-            if request["device"] != cast_id or request["protocol"] != "chromecast":
+            if (set(request) != {"cmd", "device", "protocol", "audio", "fps", "delay"}
+                    or request["device"] != cast_id or request["protocol"] != "chromecast"):
                 raise SystemExit(2)
+            with (root / "discovery").open("a") as log:
+                print("start", file=log)
             (root / "cast-start").write_text(json.dumps(request))
-            state(dict(device=cast_id, phase="starting"))
+            session = dict(device=cast_id, phase="starting", since=1, owner="fixture")
+            state(session)
             if not (root / "picker").exists():
-                state(dict(device=cast_id, kind="mirror", phase="casting"))
-        elif action == "stop":
+                session = dict(device=cast_id, kind="mirror", phase="casting")
+                state(session)
+        elif request == {"cmd": "stop"}:
             if (root / "late").exists():
                 state(dict(device=cast_id, kind="mirror", phase="casting"))
                 (root / "late-sent").touch()
             if (root / "stuck").exists():
                 # Ignore the stop and closed input, as a stuck helper can.
                 signal.pause()
+            session = None
             state()
         else:
             raise SystemExit(2)
@@ -148,7 +184,7 @@ if os.environ.get("VGS_TEST_RUN") != "1":
 if command == "mirroring.py":
     listen()
 elif args == ["--version"]:
-    print(command + " " + {"doubletake": "0.7.0", "cast-helper": "0.4.0", "avahi-browse": "0.8"}[command])
+    print(command + " " + {"doubletake": "0.7.0", "cast-helper": cast_version, "avahi-browse": "0.8"}[command])
 elif command == "avahi-browse":
     browse()
 else:

@@ -4358,6 +4358,7 @@ try {
         { id: 'trial-wrong-owner', owner: 'monitor', method: 'trial', caller: 'other' },
         { id: 'trial-unread-outputs', owner: 'monitor', method: 'trial', unread: true },
         { id: 'trial-active', owner: 'monitor', method: 'trial', phase: 'holding' },
+        { id: 'trial-leased', owner: 'monitor', method: 'trial', temporaryHeld: true },
         { id: 'trial-plan-rejected', owner: 'monitor', method: 'trial', rules: { UNKNOWN: { scale: 1 } } },
         { id: 'keep-wrong-token', owner: 'monitor', method: 'keep', phase: 'holding' },
         { id: 'revert-wrong-token', owner: 'monitor', method: 'revert', phase: 'holding' },
@@ -4376,7 +4377,8 @@ try {
             let publications = 0;
             // The trial gate settled: no guard may still restore.
             const state = { ownerId: 'owner', outputs: row.unread ? null : parsed.outputs,
-                support: {}, Monitors: monitors, guard: 'settled' };
+                support: {}, Monitors: monitors, guard: 'settled', recovery: 'settled',
+                temporaryHeld: row.temporaryHeld === true };
             Object.defineProperty(state, 'trialState', { configurable: true,
                 get: () => trialState, set: value => { trialState = value; publications++; } });
             context(source, ['mustOwn', 'trial', 'keep', 'revert'], 4, state);
@@ -4440,6 +4442,8 @@ try {
             'if (outputs === null) { ' + publish + 'return "refused: monitors=unread"; }', 'no-trial-publication'],
         ['trial-active', 'trial', 'if (trialState.phase !== "idle") return "refused: monitors-trial=active";',
             'if (trialState.phase !== "idle") { ' + publish + 'return "refused: monitors-trial=active"; }', 'no-trial-publication'],
+        ['trial-leased', 'trial', 'if (temporaryHeld) return "refused: monitors-lease=active";',
+            'if (temporaryHeld) { ' + publish + 'return "refused: monitors-lease=active"; }', 'no-trial-publication'],
         ['trial-plan-rejected', 'trial', 'if (!trial.ok) return trial.error;',
             'if (!trial.ok) { ' + publish + 'return trial.error; }', 'no-trial-publication'],
         ['keep-wrong-token', 'keep', tokenReturn, '{ ' + publish + tokenReturn + ' }', 'no-trial-publication'],

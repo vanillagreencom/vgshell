@@ -332,6 +332,7 @@ Scope {
     Binding { target: Capabilities.hyprland; property: "layerGlassApplication"; value: root.layerGlassApplication }
     Binding { target: Capabilities.hyprland; property: "layerGlassProof"; value: root.layerGlassProofState }
     Binding { target: Capabilities.monitors; property: "ownerId"; value: Registry.monitorRuleOwnerId }
+    Binding { target: Capabilities.monitors; property: "layerWriting"; value: root.machine.phase === "writing" || root.machine.phase === "reloading" }
     Binding { target: Notices; property: "consent"; value: Logic.consentSlotView(root.machine.consent, root.welcome, Config.shipped, root.sections, root.publishedBindPlan) }
     Binding { target: Notices; property: "consentState"; value: root.machine.consent }
     Binding { target: Notices; property: "welcome"; value: root.welcome }

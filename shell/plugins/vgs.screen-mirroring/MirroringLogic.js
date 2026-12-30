@@ -36,8 +36,9 @@ function airplayArgs(settings) {
     return args;
 }
 
-// cast-helper v0.4.0, PROTOCOL.md and main.go. The discovery service
-// merges by address and keeps the Chromecast id on a dual receiver.
+// cast-helper v0.5.0, protocol 9, PROTOCOL.md (DLNA and Sonos). The
+// preferred protocol can be DLNA on a receiver with an AirPlay id.
+// Protocol 8 (v0.4.0) also lists the supported routes in protocols.
 function compatible(report) {
     if (!Number.isInteger(report.protocol) || report.protocol < 8 || typeof report.version !== "string") return false;
     const version = /^(\d+)\.(\d+)\.(\d+)$/.exec(report.version);
@@ -55,7 +56,7 @@ function devices(rows) {
         if (!row || typeof row.id !== "string" || row.id.length > 160 || /[\x00-\x1f\x7f]/.test(row.id)) continue;
         const protocol = row.id.startsWith("chromecast:") ? "chromecast" : "airplay";
         if (!row.id.startsWith(protocol + ":") || row.id.length === protocol.length + 1) continue;
-        if (row.protocol !== protocol || !Array.isArray(row.protocols) || !row.protocols.includes(protocol)) continue;
+        if (!Array.isArray(row.protocols) || !row.protocols.includes(protocol)) continue;
         if (protocol === "airplay" && row.protocols.includes("chromecast")) continue;
         if (result.some(item => item.id === row.id)) continue;
         const name = label(row.name);
@@ -74,7 +75,13 @@ function castLine(line) {
     let report;
     try { report = JSON.parse(line); } catch (error) { return null; }
     if (!report || typeof report !== "object") return null;
-    if (report.event === "check") return { kind: "check", ok: compatible(report) };
+    // cast-helper 0.4.0 and 0.5.0 main.go handle/start pass the supplied options
+    // through, and session.go requests the portal with that restoreToken.
+    // castStart omits the token and this client never issues move, the
+    // command that supplies the helper's cached token.
+    if (report.event === "check") return { kind: "check", ok: compatible(report),
+        freshPicker: (report.protocol === 8 && report.version === "0.4.0")
+            || (report.protocol === 9 && report.version === "0.5.0") };
     if (report.event === "error") {
         const known = Object.prototype.hasOwnProperty.call(errors, report.code);
         return { kind: "error", problem: known ? errors[report.code] : "failed" };
@@ -132,7 +139,7 @@ function airplayLine(line) {
 }
 
 // Neither supported helper reports the source type outside debug output.
-// Only a type bound to the running stream can exempt a mirror from lock.
+// Capture's observation must still prove the running source at lock.
 function survivesLock(phase, source) {
     return phase === "mirroring" && source === "screen";
 }
@@ -152,6 +159,7 @@ function message(mirror) {
     case "unreachable": return "Cannot reach " + name + ".";
     case "lost": return "The connection to " + name + " was lost.";
     case "locked": return "Mirroring stopped when the screen locked.";
+    case "fillLost": return "Mirroring stopped when the screen changed.";
     case "bar": return "Show the bar to mirror this screen.";
     case "receiverStopped": return "Mirroring was stopped on the TV.";
     case "refused": return "The TV refused. Allow casting in its settings.";

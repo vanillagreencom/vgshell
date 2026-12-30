@@ -108,6 +108,7 @@ Scope {
     // MonitorState's reload hold (MonitorState.qml, layerHeld, with its
     // REVISIT), which Capabilities.qml hands in; held until it does.
     property bool layerHeld: true
+    readonly property bool bindReloadRunning: bindReloader.running
     onLayerHeldChanged: if (!layerHeld && bindReloadOwed && !bindReloader.running) {
         bindReloadOwed = false;
         bindReloader.running = true;

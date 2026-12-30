@@ -73,6 +73,9 @@ sm_idle() {
 sm_cast_profile() {
   py_reply 'import json,sys; d=json.load(sys.stdin); print(d["delay"],d["audio"])' <"$sm_dir/cast-start"
 }
+sm_discovery() {
+  tail -n 3 -- "$sm_dir/discovery" | paste -sd ' ' -
+}
 sm_start() {
   sm_open
   rm -f -- "$sm_dir/cast-start"
@@ -80,6 +83,7 @@ sm_start() {
   expect "The dual TV chooses Cast" true sm_action choose chromecast:abc
   expect_poll "Cast receives the start command" ready sm_file cast-start
   expect_poll "The selected session reaches $1" "\"$1\"" sm_status phase
+  expect_poll "Cast reserves the TV before stopping discovery" "on start off" sm_discovery
   expect_poll "The Cast stand-in holds its lock" running sm_helper cast-helper
   sm_close
   expect "Closing the panel keeps the session" "\"$1\"" sm_status phase
@@ -99,29 +103,6 @@ sm_choices() {
   py_reply 'import json,sys
 row=next((p for p in json.load(sys.stdin)["plugins"] if p["id"]=="vgs.screen-mirroring"),{})
 print(row.get("bestFor"),row.get("sound"))' <"$sm_config"
-}
-# The unanchored panel is a layer. As in themes.sh, use its compositor
-# position with the window-local box and let point_item settle the hover.
-sm_segment_box() {
-  local rect layer
-  rect="$(ipc smoke windowGeometry panel "$sm_id" QQuickButton "$1")" || return 1
-  if [[ $rect == absent ]]; then echo absent; return; fi
-  layer="$(surface_box vgs:panel)" || return 1
-  python3 -c 'import json,sys; l,r=map(json.loads,sys.argv[1:]); print(json.dumps([l[0]+r[0],l[1]+r[1],r[2],r[3]]))' "$layer" "$rect"
-}
-sm_segment_ready() {
-  sm_segment_box "$1" | py_reply 'import sys; print(sys.stdin.read().startswith("["))'
-}
-sm_segment_click() {
-  expect_poll "The $1 segment appears" True sm_segment_ready "$1"
-  (
-    smoke_poll_scope=$((smoke_poll_scope + 1))
-    control_box() { sm_segment_box "$4"; }
-    click_item panel "$sm_id" QQuickButton "$1" && exit 0
-    printf 'Mirror: refused segment=%s box=%s hovered=%s pointer=[%s]\n' "$1" \
-      "$(sm_segment_box "$1")" "$(control_hovered panel "$sm_id" QQuickButton "$1")" "$(hypr cursorpos)" >&2
-    exit 1
-  )
 }
 sm_segment_click Desktop
 sm_segment_click Here
@@ -237,6 +218,18 @@ sm_late
 
 # Supply a synthetic PIN through wtype's stdin. The test checks only the
 # stand-in's receipt, and passes the marker to the privacy reader via stdin.
+sm_set_fill() {
+  user_config_write python3 - "$sm_config" "$1" <<'PY'
+import json,sys
+config = json.load(open(sys.argv[1]))
+row = next(r for r in config["plugins"] if r["id"] == "vgs.screen-mirroring")
+row["fill"] = json.loads(sys.argv[2])
+print(json.dumps(config))
+PY
+  expect "The saved Fill setting is reloaded" ok ipc shell reloadConfig
+  expect_poll "The settings reload settles" true ipc smoke configSettled
+}
+sm_set_fill true
 sm_open
 expect "The AirPlay TV accepts a start" true sm_action choose airplay:aa:bb:cc:dd:ee:ff
 expect_poll "A fresh receiver asks for the code" '"code"' sm_status phase
@@ -253,6 +246,11 @@ print(next(n for n in range(9000,10000) if str(n).encode() not in seen))' \
 printf '%s' "$sm_pin" | type_keys -
 expect_poll "The stand-in accepts four digits on stdin" yes sm_pin_received
 expect_poll "The paired session is ready" '"mirroring"' sm_status phase
+expect "AirPlay reports that Fill requires Cast" '"airplay"' sm_status fill
+sm_fill_notice() {
+  ipc smoke readDescendant panel "$sm_id" MirrorBody fillNotice | py_reply 'import json,sys; print(bool(json.load(sys.stdin)))'
+}
+expect "The active AirPlay panel shows the Fill notice" True sm_fill_notice
 expect "The first connection pairs" first cat -- "$sm_dir/starts"
 expect "Pairing is private" 600 stat -c %a -- "$sm_credentials"
 sm_code_private() {
@@ -272,7 +270,7 @@ except OSError:
 expect "The synthetic marker is absent from status, logs and pairing" private sm_code_private
 unset sm_pin
 sm_close
-expect "Stop ends AirPlay" ok ipc "$sm_id" invoke stop ''
+sm_lock
 sm_idle doubletake
 touch "$sm_dir/lose"
 sm_open
@@ -287,6 +285,7 @@ expect "Stop cancels the retry" ok ipc "$sm_id" invoke stop ''
 sm_close
 sm_idle doubletake
 rm -- "$sm_dir/lose" "$sm_dir/retry-fails"
+sm_set_fill false
 
 # Test both real assertions on one disposable copy. The first fault lets
 # the late state replace stopping. The second exempts an unknown source.
@@ -298,7 +297,7 @@ import sys
 path = Path(sys.argv[1])
 source = path.read_text()
 for old, new in [
-    ('Logic.survivesLock(phase, "unknown")', 'Logic.survivesLock(phase, "screen")'),
+    ('Logic.survivesLock(phase, castSource?.type)', 'Logic.survivesLock(phase, "screen")'),
     ('if (finder.closing || phase === "stopping") return;',
      'if (phase === "stopping" && line.includes(\'"casting"\')) phase = "mirroring";\n        ' +
      'if (finder.closing || phase === "stopping") return;')

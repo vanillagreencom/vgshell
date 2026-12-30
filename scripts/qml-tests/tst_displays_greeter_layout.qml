@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import Quickshell.Io
+import Quickshell.Hyprland
 import qs.Core
 import qs.Unit
 import "../../shell/Core/MonitorLogic.js" as Monitors
@@ -124,15 +125,100 @@ Item {
         }
         // An active MonitorState, its outputs read and trial directory
         // listing in flight, as a shell starts or reloads.
-        function activeState() {
+        function activeState(leaveRecoveryOpen) {
             const state = createTemporaryObject(stateComponent, root);
             verify(state !== null);
             state.active = true;
             const lister = ProcessRegistry.processes.find(process => process.command[3] === "vgs-display-guards");
             const reader = ProcessRegistry.processes.find(process => process.command[0] === "hyprctl" && process.command[2] === "monitors");
+            const recovery = ProcessRegistry.processes.find(process => process.command[1] === "--lease-recover");
+            verify(recovery !== undefined && recovery.running);
             verify(lister !== undefined && reader !== undefined);
+            if (!leaveRecoveryOpen) {
+                recovery.finish(0, 0, '{"state":"idle"}');
+                // A read begun before recovery may still show the old mode.
+                reader.finish(0, 0, homeReply(0));
+            }
             compare([lister.running, reader.running], [true, true]);
-            return { state: state, monitors: state.provider({ id: "vgs.displays", onDispose: () => {} }), lister: lister, reader: reader };
+            return { state: state, monitors: state.provider({ id: "vgs.displays", onDispose: () => {} }), lister: lister, reader: reader, recovery: recovery };
+        }
+        // expected-log: monitors: display-lease recovery=unconfirmed -- the stalled guard must explain the refusal
+        function test_unanswered_recovery_refuses_copy_and_trial() {
+            const started = activeState(true);
+            started.reader.finish(0, 0, homeReply(1));
+            started.lister.finish(0, 0, "");
+            started.reader.finish(0, 0, homeReply(1));
+            const deadline = Array.prototype.find.call(started.state.data, child => child.running === true && typeof child.restart === "function");
+            verify(deadline !== undefined);
+            deadline.stop();
+            deadline.triggered();
+            compare(started.recovery.running, false);
+            compare(started.monitors.layoutRules({}), null);
+            compare(started.monitors.trial({ "DP-2": { transform: 1 } }, {}), "refused: monitors-lease=recovery-unconfirmed");
+            Hyprland.rawEvent({ name: "monitoradded", data: "DP-2" });
+            verify(started.recovery.running);
+            started.reader.finish(0, 0, homeReply(1));
+            started.recovery.finish(0, 0, '{"state":"idle"}');
+            compare(started.monitors.layoutRules({}), null);
+            started.reader.finish(0, 0, homeReply(1));
+            verify(started.monitors.layoutRules({}) !== null);
+        }
+        function test_missing_connector_releases_survivors_and_retries_on_return() {
+            const started = activeState(true);
+            const survivors = JSON.stringify(JSON.parse(homeReply(1)).slice(1));
+            started.reader.finish(0, 0, survivors);
+            started.lister.finish(0, 0, "");
+            started.reader.finish(0, 0, survivors);
+            started.recovery.finish(0, 0, '{"state":"absent","output":"DP-2"}');
+            compare(started.monitors.layoutRules({}), null);
+            started.reader.finish(0, 0, survivors);
+            verify(started.monitors.layoutRules({}) !== null);
+            compare(started.state.layerHeld, false);
+            compare(started.monitors.canFill, false);
+            Hyprland.rawEvent({ name: "monitoradded", data: "DP-2" });
+            verify(started.recovery.running);
+            started.reader.finish(0, 0, homeReply(1));
+            compare(started.monitors.layoutRules({}), null);
+            started.recovery.finish(0, 0, '{"state":"absent","output":"DP-2"}');
+            started.reader.finish(0, 0, homeReply(1));
+            verify(started.recovery.running);
+            compare(started.monitors.layoutRules({}), null);
+            started.recovery.finish(0, 0, '{"state":"idle"}');
+            started.reader.finish(0, 0, homeReply(1));
+            verify(started.monitors.layoutRules({}) !== null);
+        }
+        function test_unplug_releases_sender_after_survivor_readback() {
+            const started = activeState();
+            const outputs = JSON.parse(homeReply(1));
+            Object.assign(outputs[0], { width: 1600, height: 1000, scale: 1, transform: 0,
+                availableModes: ["1600x1000@60.00Hz", "1600x900@60.00Hz"] });
+            Object.assign(outputs[1], { x: 1600, y: 0 });
+            const before = JSON.stringify(outputs);
+            started.reader.finish(0, 0, before);
+            started.lister.finish(0, 0, "");
+            started.reader.finish(0, 0, before);
+            const events = [];
+            const ctx = { active: true, onDispose: () => () => {} };
+            const release = started.state.fill(ctx, "DP-2", value => events.push(value));
+            verify(release !== null);
+            started.reader.finish(0, 0, before);
+            const id = started.state.lease.id;
+            started.state.checkLease();
+            started.recovery.finish(0, 0, JSON.stringify({ id: id, state: "active" }));
+            compare(events, ["active"]);
+            outputs[0].height = 900;
+            started.reader.finish(0, 0, JSON.stringify(outputs));
+            Hyprland.rawEvent({ name: "monitorremoved", data: "DP-2" });
+            const survivors = JSON.stringify(outputs.slice(1));
+            started.reader.finish(0, 0, survivors);
+            started.recovery.finish(0, 0, JSON.stringify({ id: id, state: "absent", output: "DP-2" }));
+            compare(started.monitors.temporaryMode, true);
+            compare(started.monitors.layoutRules({}), null);
+            started.reader.finish(0, 0, survivors);
+            compare(events, ["active", "released"]);
+            compare(started.monitors.temporaryMode, false);
+            verify(started.monitors.layoutRules({}) !== null);
+            compare(started.state.fill(ctx, "DP-1", () => {}), null);
         }
         function test_guard_token_at_activation_holds_the_copy() {
             const started = activeState();

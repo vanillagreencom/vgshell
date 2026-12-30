@@ -555,6 +555,34 @@ function evalLine(id, rule) {
     return monitorCall(fields);
 }
 
+// The picker names a connector. A temporary mode must fit the existing
+// scale and position, including the other screens' shared edges. Prefer
+// the largest supported picture, then the closest refresh to the live one.
+function fillPlan(outputs, name) {
+    if (!Array.isArray(outputs) || fallbackLit(outputs).lit) return null;
+    var output = outputs.find(function (row) { return row.name === name; });
+    if (!output || output.disabled || output.mirrorOf !== null || !OUTPUT_NAME.test(name)
+            || outputs.some(function (row) { return row.mirrorOf === name; })) return null;
+    var current = normalizedRule(output, {});
+    var live = logicalSize(current);
+    if (live.width * 9 === live.height * 16) return null;
+    var choices = output.availableModes.filter(function (mode) {
+        var size = logicalSize(normalizedRule(output, { mode: mode }));
+        return size.width * 9 === size.height * 16;
+    });
+    choices.sort(function (a, b) {
+        return b.width - a.width || Math.abs(a.refresh - current.mode.refresh) - Math.abs(b.refresh - current.mode.refresh);
+    });
+    for (var i = 0; i < choices.length; i++) {
+        var rule = normalizedRule(output, { mode: choices[i] });
+        var rules = {};
+        rules[name] = rule;
+        if (layoutError(rules, outputs) !== "") continue;
+        return { before: outputs, output: name, mode: rule.mode, apply: evalLine(name, rule), restore: evalLine(name, current) };
+    }
+    return null;
+}
+
 function luaList(ids) {
     return "{ " + ids.map(luaString).join(", ") + " }";
 }

@@ -13,13 +13,25 @@ const sony = { id: "chromecast:abc", name: "Living Room TV", model: "Sony BRAVIA
     protocol: "chromecast", protocols: ["airplay", "chromecast"] };
 const roku = { id: "airplay:aa:bb:cc:dd:ee:ff", name: "Hotel Roku", model: "Roku Streaming Stick",
     protocol: "airplay", protocols: ["airplay"] };
+const combined = { ...roku, protocol: "dlna", protocols: ["airplay", "dlna"] };
+const discovery = logic.castLine(JSON.stringify({
+    event: "state", session: null, devices: [combined,
+        { ...combined, id: "dlna:abc", protocols: ["dlna"] },
+        { ...combined, id: "sonos:abc", protocol: "sonos", protocols: ["sonos"] },
+        { ...combined, id: "airplay:abc", protocols: ["dlna"] }]
+}));
+assert.deepEqual(plain(discovery.devices), [
+    { id: roku.id, name: roku.name, model: roku.model, protocol: "airplay" }
+], "protocol 9 keeps AirPlay on a combined receiver and excludes non-mirrors");
 
 for (const [protocol, version, ok] of [
-    [8, "0.4.0", true], [9, "1.0.0", true], [7, "0.4.0", false],
+    [8, "0.4.0", true], [9, "0.5.0", true], [9, "1.0.0", true], [7, "0.4.0", false],
     [8, "0.3.9", false], [8, "0.4", false], ["8", "0.4.0", false]
 ]) {
     const report = logic.castLine(JSON.stringify({ event: "check", protocol, version }));
     assert.equal(report.ok, ok, "version and protocol floor");
+    assert.equal(report.freshPicker, (protocol === 8 && version === "0.4.0")
+        || (protocol === 9 && version === "0.5.0"), "only the verified helpers prove a fresh start");
 }
 for (const line of ["", "{", "null", "{\"event\":\"state\"}", "{\"event\":\"restoreToken\",\"token\":\"private\"}"])
     assert.equal(logic.castLine(line), null);
@@ -45,7 +57,7 @@ for (const [code, problem] of [
 }
 assert.equal(logic.castLine('{"event":"warning","code":"soundOnBoth"}').kind, "warning");
 
-const pending = { device: sony.id, phase: "starting" };
+const pending = { device: sony.id, phase: "starting", since: "2026-12-29T06:29:00Z", owner: "fixture" };
 const casting = { device: sony.id, kind: "mirror", phase: "casting" };
 for (const [session, seen, phase, next] of [
     [null, false, "connecting", ""], [pending, false, "connecting", "connecting"],

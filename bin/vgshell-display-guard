@@ -2,8 +2,407 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: vgshell-display-guard DEADLINE_EPOCH TOKEN HYPRLAND_INSTANCE RESTORE_LUA [RESTORE_JSON]" >&2
+  cat >&2 <<'USAGE'
+usage: vgshell-display-guard DEADLINE_EPOCH TOKEN HYPRLAND_INSTANCE RESTORE_LUA [RESTORE_JSON]
+       vgshell-display-guard --lease DIR INSTANCE SHELL_PID ID PLAN_JSON
+       vgshell-display-guard --lease-release DIR INSTANCE ID
+       vgshell-display-guard --lease-check DIR INSTANCE ID
+       vgshell-display-guard --lease-recover DIR INSTANCE
+USAGE
 }
+
+case ${1:-} in
+  --lease|--lease-release|--lease-check|--lease-recover)
+    exec python3 - "$@" <<'PY'
+import fcntl
+import json
+import math
+import os
+import re
+import select
+import stat
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+# MonitorState lends only the plan MonitorLogic judged. The detached
+# guard alone evaluates it, even when a replacement shell owns the UI.
+ATOM = re.compile(r"[a-zA-Z0-9_-]{1,128}\Z")
+IDENTITY = ("id", "name", "description", "make", "model", "serial")
+MODE = ("width", "height", "refreshRate")
+GEOMETRY = (*MODE, "x", "y", "scale", "transform", "disabled", "mirrorOf")
+READBACK_SECONDS = 3
+
+
+class Refused(ValueError):
+    pass
+
+
+def require(condition, reason):
+    if not condition:
+        raise Refused(reason)
+
+
+def projected_outputs(rows, raw=False):
+    require(isinstance(rows, list) and all(isinstance(row, dict) for row in rows), "outputs-unread")
+    result = {}
+    names = {str(row.get("id")): row.get("name") for row in rows}
+    for row in rows:
+        try:
+            output = {key: row[key] for key in (*IDENTITY, *GEOMETRY)}
+        except KeyError:
+            raise Refused("outputs-unread") from None
+        if raw:
+            mirror = output["mirrorOf"]
+            require(isinstance(mirror, str) and (mirror == "none" or mirror in names), "outputs-unread")
+            output["mirrorOf"] = None if mirror == "none" else names[mirror]
+        require(
+            all(isinstance(output[key], str) for key in IDENTITY[1:])
+            and all(type(output[key]) is int for key in ("id", "width", "height", "x", "y", "transform"))
+            and all(type(output[key]) in (int, float) and math.isfinite(output[key]) for key in ("refreshRate", "scale"))
+            and type(output["disabled"]) is bool
+            and (output["mirrorOf"] is None or isinstance(output["mirrorOf"], str))
+            and output["name"] not in result,
+            "outputs-unread",
+        )
+        result[output["name"]] = output
+    require(len(names) == len(result), "outputs-unread")
+    return result
+
+
+def same_fields(left, right, fields):
+    if left is None or right is None:
+        return False
+    tolerance = {"refreshRate": 0.015, "scale": 0.000001}
+    return all(
+        abs(left[key] - right[key]) <= tolerance[key] if key in tolerance else left[key] == right[key]
+        for key in fields
+    )
+
+
+def same_layout(left, right):
+    return left.keys() == right.keys() and all(
+        same_fields(left[name], right[name], (*IDENTITY, *GEOMETRY)) for name in left
+    )
+
+
+def generated_plan(plan):
+    require(isinstance(plan, dict), "plan")
+    before = projected_outputs(plan.get("before"))
+    output, mode, apply, restore = (plan.get(key) for key in ("output", "mode", "apply", "restore"))
+    require(isinstance(output, str) and output in before and "FALLBACK" not in before, "plan-output")
+    original = before[output]
+    require(not original["disabled"] and original["mirrorOf"] is None, "plan-output")
+    require(isinstance(mode, dict) and set(mode) == {"width", "height", "refresh"}, "plan-mode")
+    require(all(type(mode[key]) is int and mode[key] > 0 for key in ("width", "height"))
+            and type(mode["refresh"]) in (int, float) and math.isfinite(mode["refresh"])
+            and mode["refresh"] > 0, "plan-mode")
+    require(all(isinstance(lua, str) and lua for lua in (apply, restore)), "plan-lua")
+    after = dict(before)
+    after[output] = dict(original, width=mode["width"], height=mode["height"], refreshRate=mode["refresh"])
+    require(not same_fields(original, after[output], MODE), "plan-mode-unchanged")
+    return before, after, output
+
+
+class LeaseFiles:
+    def __init__(self, directory, instance):
+        self.directory = directory
+        self.instance = instance
+        self.status = instance + ".status.json"
+        self.journal = instance + ".journal.json"
+
+    def open_file(self, name, flags, mode=0o600):
+        fd = os.open(name, flags | os.O_NOFOLLOW, mode, dir_fd=self.directory)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
+            os.close(fd)
+            raise Refused("lease-file")
+        return fd
+
+    def read(self, name):
+        try:
+            fd = self.open_file(name, os.O_RDONLY | os.O_NONBLOCK)
+        except FileNotFoundError:
+            return None
+        with os.fdopen(fd) as stream:
+            value = json.load(stream)
+        require(value is not None, "lease-file")
+        return value
+
+    def write(self, name, value):
+        temp = "." + uuid.uuid4().hex
+        fd = self.open_file(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+        try:
+            with os.fdopen(fd, "w") as stream:
+                json.dump(value, stream, separators=(",", ":"))
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp, name, src_dir_fd=self.directory, dst_dir_fd=self.directory)
+            os.fsync(self.directory)
+        finally:
+            self.remove(temp)
+
+    def remove(self, name):
+        try:
+            os.unlink(name, dir_fd=self.directory)
+        except FileNotFoundError:
+            return
+        os.fsync(self.directory)
+
+    def publish(self, lease, state, reason=None):
+        record = {"id": lease, "state": state}
+        if reason is not None:
+            record["reason"] = reason
+        self.write(self.status, record)
+
+    def release_name(self, lease):
+        return self.instance + ".release." + lease
+
+    def released(self, lease):
+        return self.read(self.release_name(lease)) is not None
+
+    def settled(self, lease, state, reason):
+        # Clear owed work before publishing a terminal answer. If either
+        # write fails, the next shell must read the layout again.
+        self.remove(self.journal)
+        self.publish(lease, state, reason)
+        self.remove(self.release_name(lease))
+
+
+def compositor(instance, *argv, lock=None):
+    # A killed guard leaves this descriptor with a mutating hyprctl. The
+    # successor must not take the lock and race that IPC call.
+    pass_fds = () if lock is None else (lock,)
+    try:
+        result = subprocess.run(
+            ["hyprctl", "--instance", instance, *argv], text=True, capture_output=True,
+            timeout=READBACK_SECONDS, pass_fds=pass_fds, check=True, stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        raise Refused("compositor-unread") from None
+    return result.stdout
+
+
+def current_outputs(files):
+    return projected_outputs(json.loads(compositor(files.instance, "-j", "monitors", "all")), raw=True)
+
+
+def checked_eval(files, lock, lua, expected):
+    require(compositor(files.instance, "eval", lua, lock=lock).strip() == "ok", "eval-refused")
+    until = time.monotonic() + READBACK_SECONDS
+    while True:
+        if same_layout(current_outputs(files), expected):
+            return
+        require(time.monotonic() < until, "readback-mismatch")
+        time.sleep(0.05)
+
+
+def restore_lease(files, lock, record):
+    lease, plan = record["id"], record["plan"]
+    before, after, output = generated_plan(plan)
+    live = current_outputs(files)
+    current = live.get(output)
+    if current is None:
+        # The compositor can retain a rule for a disconnected display.
+        # Let Core use a stable surviving layout, keeping the original
+        # identity and rule until a monitor event brings the output back.
+        lit = [row for row in live.values() if not row["disabled"]]
+        require("FALLBACK" not in live and lit and all(
+            row["width"] > 0 and row["height"] > 0 and row["scale"] > 0
+            and row["refreshRate"] > 0 and row["transform"] in range(8)
+            for row in lit
+        ), "survivors-unread")
+        require(same_layout(live, current_outputs(files)), "readback-mismatch")
+        return "absent"
+    if not same_fields(current, before[output], IDENTITY):
+        return "output-replaced"
+    if same_fields(current, before[output], MODE):
+        if record["phase"] == "restoring":
+            require(same_layout(live, projected_outputs(record.get("restoreExpected"))), "readback-mismatch")
+        elif record["phase"] == "intent":
+            require(same_layout(live, before), "readback-mismatch")
+        return "already-restored"
+    if not same_fields(current, after[output], MODE):
+        return "external-mode"
+    require(same_fields(current, after[output], GEOMETRY), "geometry-changed")
+    expected = dict(live)
+    expected[output] = dict(current, **{key: before[output][key] for key in MODE})
+    # If the apply itself moved a peer, restoration must give the whole
+    # previous layout back. Once active, a later hotplug can own other rows.
+    if record["phase"] == "restoring":
+        expected = projected_outputs(record.get("restoreExpected"))
+    elif record["phase"] == "intent" and live.keys() == before.keys():
+        expected = before
+    files.write(files.journal, dict(record, phase="restoring", restoreExpected=list(expected.values())))
+    checked_eval(files, lock, plan["restore"], expected)
+    return "restored"
+
+
+def finish(files, lock, record, state):
+    try:
+        reason = restore_lease(files, lock, record)
+    except (OSError, ValueError) as error:
+        files.publish(record["id"], "pending", reason_for(error))
+        return "pending"
+    if reason == "absent":
+        # An independent layout change while unplugged supersedes the
+        # previous restore expectation, but never the leased identity.
+        if record["phase"] != "absent":
+            files.write(files.journal, dict(record, phase="absent"))
+        files.write(files.status, {"id": record["id"], "state": "absent", "output": record["plan"]["output"]})
+        files.remove(files.release_name(record["id"]))
+        return "absent"
+    files.settled(record["id"], state, reason)
+    return "idle"
+
+
+def reason_for(error):
+    return str(error) if isinstance(error, Refused) else "lease-unread"
+
+
+def run_lease(files, lock, pid, lease, plan):
+    try:
+        plan = json.loads(plan)
+        before, after, _ = generated_plan(plan)
+        shell = os.pidfd_open(pid)
+    except (OSError, ValueError) as error:
+        files.settled(lease, "refused", reason_for(error))
+        return 1
+    try:
+        ended = select.poll()
+        ended.register(shell, select.POLLIN)
+        try:
+            if files.released(lease) or ended.poll(0):
+                files.settled(lease, "refused", "cancelled")
+                return 1
+            require(same_layout(current_outputs(files), before), "layout-changed")
+        except (OSError, ValueError) as error:
+            files.settled(lease, "refused", reason_for(error))
+            return 1
+        record = {"id": lease, "instance": files.instance, "phase": "intent", "plan": plan}
+        files.write(files.journal, record)
+        files.publish(lease, "arming")
+        if files.released(lease) or ended.poll(0):
+            files.settled(lease, "refused", "cancelled")
+            return 1
+        try:
+            checked_eval(files, lock, plan["apply"], after)
+        except (OSError, ValueError):
+            finish(files, lock, record, "refused")
+            return 1
+        record["phase"] = "active"
+        files.write(files.journal, record)
+        if not (files.released(lease) or ended.poll(0)):
+            files.publish(lease, "active")
+            # No child or compositor query runs while the lease stands.
+            # A pidfd wakes on shell death, and release can race startup.
+            while not ended.poll(250) and not files.released(lease):
+                pass
+        return 75 if finish(files, lock, record, "released") == "pending" else 0
+    finally:
+        os.close(shell)
+
+
+def recover(files, lock, record):
+    if record is None:
+        return "idle"
+    require(isinstance(record, dict) and record.get("instance") == files.instance
+            and isinstance(record.get("id"), str) and ATOM.fullmatch(record["id"])
+            and record.get("phase") in ("intent", "active", "restoring", "absent") and "plan" in record, "journal")
+    return finish(files, lock, record, "released")
+
+
+def check_lease(files, lock, lease):
+    # MonitorState checks after the detached launch grace or a status
+    # change. A free lock means no owner can still apply this plan. Fence
+    # a late launch before reporting failure to the waiting picker.
+    if lock is not None:
+        result = recover(files, lock, files.read(files.journal))
+        if result == "pending":
+            return {"id": lease, "state": "pending"}
+    status = files.read(files.status)
+    if status and status["id"] == lease:
+        if status["state"] in ("released", "refused") or (lock is not None and result == "absent"):
+            return status
+        if lock is None and status["state"] in ("arming", "active"):
+            return status
+    if lock is None:
+        return {"id": lease, "state": "busy"}
+    files.write(files.release_name(lease), True)
+    return {"id": lease, "state": "refused", "reason": "guard-ended"}
+
+
+def main():
+    command, root, instance, *args = sys.argv[1:]
+    require(Path(root).is_absolute() and ATOM.fullmatch(instance)
+            and not instance.isdecimal() and instance == os.getenv("HYPRLAND_INSTANCE_SIGNATURE"), "instance")
+    if command != "--lease-recover":
+        Path(root).mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        if command != "--lease-recover":
+            raise
+        print('{"state":"idle"}')
+        return 0
+    try:
+        info = os.fstat(directory)
+        require(info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o700, "lease-directory")
+        files = LeaseFiles(directory, instance)
+        if command in ("--lease-release", "--lease-check"):
+            lease, = args
+            require(ATOM.fullmatch(lease), "lease-id")
+        if command == "--lease-release":
+            status = files.read(files.status)
+            if not (status and status["id"] == lease and status["state"] in ("refused", "released", "absent")):
+                files.write(files.release_name(lease), True)
+            return 0
+        lock = files.open_file(instance + ".lock", os.O_RDWR | os.O_CREAT | os.O_NONBLOCK)
+        try:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if command == "--lease-check":
+                    print(json.dumps(check_lease(files, None, lease)))
+                    return 0
+                if command == "--lease-recover":
+                    print('{"state":"busy"}')
+                return 75
+            if command == "--lease-check":
+                print(json.dumps(check_lease(files, lock, lease)))
+                return 0
+            record = files.read(files.journal)
+            if command == "--lease-recover":
+                require(not args, "arguments")
+                result = recover(files, lock, record)
+                reply = {"state": result}
+                if result == "absent":
+                    reply["output"] = record["plan"]["output"]
+                print(json.dumps(reply))
+                return 75 if result == "pending" else 0
+            pid, lease, plan = args
+            require(ATOM.fullmatch(lease) and pid.isdecimal() and int(pid) > 0, "lease-id")
+            if record is not None:
+                return 75
+            return run_lease(files, lock, int(pid), lease, plan)
+        finally:
+            os.close(lock)
+    finally:
+        os.close(directory)
+
+
+try:
+    sys.exit(main())
+except (OSError, ValueError, KeyError, TypeError) as error:
+    if sys.argv[1] == "--lease-recover":
+        print('{"state":"pending"}')
+    print("display-guard: lease=" + reason_for(error), file=sys.stderr)
+    sys.exit(75 if sys.argv[1] == "--lease-recover" else 1)
+PY
+    ;;
+esac
 
 if [[ $# -lt 4 || $# -gt 5 ]]; then
   usage

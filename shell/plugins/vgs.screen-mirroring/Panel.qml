@@ -9,6 +9,7 @@ Item {
     readonly property alias mirror: body.mirror
     readonly property alias devices: body.devices
     readonly property alias optionsOpen: body.optionsOpen
+    readonly property alias fillVisible: body.fillVisible
     readonly property Item initialFocus: body.initialFocus
     function open(payloadJson) { body.open(); }
     function close() { body.close(); }

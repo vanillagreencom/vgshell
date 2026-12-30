@@ -169,6 +169,20 @@ function luaEvents(lines, steps) {
 
 function suite(lib, check) {
     const nested = lib.parseOutputs(NESTED_REPLY);
+    const panel = monitor(0, "eDP-1", { width: 1920, height: 1200, scale: 1,
+        availableModes: ["1920x1200@60.00Hz", "1920x1080@30.00Hz", "1920x1080@60.00Hz"] });
+    const fill = (...rows) => lib.fillPlan(lib.parseOutputs(reply(rows)).outputs, "eDP-1");
+    const fillPlan = fill(panel);
+    check("Fill uses a supported mode at the nearest refresh", fillPlan.mode, { width: 1920, height: 1080, refresh: 60 });
+    check("Fill restores the exact live geometry", fillPlan.restore, 'hl.monitor({ output = "eDP-1", mode = "1920x1200@59.997", position = "0x0", scale = 1, transform = 0, disabled = false, mirror = "" })');
+    check("Fill respects the transformed aspect", fill({ ...panel, transform: 1 }), null);
+    check("Fill accepts a portrait mode on a turned panel",
+        fill({ ...panel, transform: 1, availableModes: ["1080x1920@60.00Hz"] }).mode, { width: 1080, height: 1920, refresh: 60 });
+    check("Fill avoids gaps", fill(panel, monitor(1, "DP-1", { y: 1200 })), null);
+    check("Fill avoids fractional logical pixels", fill({ ...panel, scale: 1.25, availableModes: ["1376x774@60.00Hz"] }), null);
+    check("Fill skips a screen already in the right shape", fill({ ...panel, height: 1080 }), null);
+    check("Fill refuses an unsupported mode", fill({ ...panel, availableModes: [] }), null);
+    check("Fill refuses a mirrored source", fill(panel, monitor(1, "DP-1", { mirrorOf: "0" })), null);
     check("parseOutputs: the nested reply", nested, { ok: true, outputs: [{
         identifier: "WAYLAND-1", id: 0, name: "WAYLAND-1", description: "", make: "", model: "", serial: "", width: 1756, height: 933,
         refreshRate: 60, x: 0, y: 0, scale: 1, transform: 0, vrr: false, disabled: false, mirrorOf: null, availableModes: [], currentFormat: "XRGB8888",

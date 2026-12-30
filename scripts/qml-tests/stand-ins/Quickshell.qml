@@ -11,6 +11,7 @@ import "UnitEnv.js" as UnitEnv
 // detached launch starts nothing and is recorded as it was handed over.
 QtObject {
     property string shellDir: "/stand-in/shell"
+    readonly property int processId: 42
     property var screens: []
     property var detached: []
 

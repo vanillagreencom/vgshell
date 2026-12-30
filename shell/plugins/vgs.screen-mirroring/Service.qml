@@ -20,8 +20,12 @@ Item {
     property double since: 0
     property string key: ""
     property bool checked: false
+    property bool castFreshPicker: false
+    property var castSource: null
+    property var castSourceRelease: null
     property bool castSent: false
     property bool castSeen: false
+    property string fill: ""
     property bool authorized: false
     property string prefix: ""
     property double retryStart: 0
@@ -29,6 +33,8 @@ Item {
     property bool retryLost: false
     readonly property string helper: decodeURIComponent(String(Qt.resolvedUrl("bin/connect.py")).replace(/^file:\/\//, ""))
     readonly property bool helperRunning: finder.running || connection.running
+    readonly property bool restoring: shell?.monitors.temporaryMode === true
+    readonly property bool discovering: finder.discovering
     readonly property bool locked: shell === null || shell.session.locked !== false
     readonly property bool barPresented: shell !== null && key !== ""
         && shell.layers.barIndicators.some(row => row.key === key)
@@ -38,12 +44,12 @@ Item {
     readonly property var avahi: shell === null ? undefined : shell.system.state["service-avahi"]
     readonly property var firewall: shell === null ? undefined : shell.system.state["airplay-send-ports"]
     readonly property bool ready: checked || (!castAvailable && devices.length > 0)
-    // Neither helper exposes a source type for this portal session. Even
-    // after restore, a previous picker result cannot prove a whole screen.
-    readonly property bool survivesLock: Logic.survivesLock(phase, "unknown")
+    // AirPlay may restore a saved window without opening its own picker.
+    // Only a fresh Cast start can use Capture's live source reading.
+    readonly property bool survivesLock: allowsLock()
     readonly property var mirror: ({
         phase: phase, name: target === null ? lastName : target.name, since: since, key: key,
-        survivesLock: survivesLock,
+        survivesLock: survivesLock, fill: fill, canFill: castFreshPicker && shell?.monitors.canFill === true,
         problem: problem, warning: warning, ready: ready, searching: searchWait.running, noCast: noCast
     })
 
@@ -95,13 +101,25 @@ Item {
     Component.onDestruction: {
         Logic.release(root);
         if (castSent && finder.running) send({ cmd: "stop" });
+        stopDiscovery();
         if (connection.running) connection.signal(15);
     }
 
     onLockedChanged: {
-        if (locked && target !== null && !survivesLock) stop("locked");
+        enforceLock();
         if (!locked && registered) search();
     }
+    // Stop changes both inputs of survivesLock. Listen to the actual
+    // transitions instead of writing them back inside the binding's signal.
+    onCastSourceChanged: enforceLock()
+    onPhaseChanged: enforceLock()
+    function allowsLock() {
+        return Logic.survivesLock(phase, castSource?.type);
+    }
+    function enforceLock() {
+        if (locked && target !== null && phase !== "idle" && phase !== "stopping" && !allowsLock()) stop("locked");
+    }
+    onRestoringChanged: if (!restoring && phase === "stopping" && !helperRunning) finish()
     onBarPresentedChanged: {
         if (barPresented) hidden.stop();
         else if (target !== null && phase !== "stopping") hidden.start();
@@ -137,17 +155,23 @@ Item {
     }
     function closeFinder() {
         checked = false;
+        castFreshPicker = false;
         devices = [];
         noCast = "";
         if (!finder.running || finder.closing) return;
         finder.closing = true;
         if (finder.cast && finder.startedChild) {
-            send({ cmd: "discover", on: false });
+            stopDiscovery();
             finder.stdinEnabled = false;
         } else finder.signal(15);
         finderDeadline.start();
     }
     function send(command) { finder.write(JSON.stringify(command) + "\n"); }
+    function stopDiscovery() {
+        if (!finder.discovering) return;
+        finder.discovering = false;
+        if (finder.running) send({ cmd: "discover", on: false });
+    }
     function readFinder(line) {
         if (finder.closing || phase === "stopping") return;
         const event = Logic.castLine(line);
@@ -157,12 +181,16 @@ Item {
                 problem = "update";
                 closeFinder();
             } else {
+                castFreshPicker = event.freshPicker;
                 checked = true;
+                finder.discovering = true;
                 send({ cmd: "discover", on: true });
             }
         } else if (event.kind === "state" && (checked || !finder.cast)) {
-            devices = event.devices;
-            noCast = event.noCast;
+            if (!finder.cast || finder.discovering) {
+                devices = event.devices;
+                noCast = event.noCast;
+            }
             if (!castSent) return;
             const next = Logic.castPhase(event.session, target.id, castSeen, phase);
             if (next === "ended") stop("");
@@ -187,6 +215,7 @@ Item {
         property bool cast: false
         property bool closing: false
         property bool startedChild: false
+        property bool discovering: false
         stdout: SplitParser { onRead: line => root.readFinder(line) }
         stderr: SplitParser {}
         onStarted: {
@@ -197,6 +226,7 @@ Item {
         onRunningChanged: {
             if (running) return;
             startedChild = false;
+            discovering = false;
             finderDeadline.stop();
             root.checked = false;
             if (root.phase === "stopping" && root.castSent) root.finish();
@@ -228,6 +258,8 @@ Item {
         attempts = 0;
         retryStart = 0;
         connection.options = shell.settings;
+        fill = !connection.options.fill ? "" : device.protocol === "chromecast" ? "pending" : "airplay";
+        if (device.protocol === "airplay") closeFinder();
         launch();
         return true;
     }
@@ -290,8 +322,28 @@ Item {
         if (target.protocol === "chromecast") {
             if (connection.result !== 0 || !checked || !barPresented || locked)
                 return stop(problem || "failed");
-            castSent = true;
-            send(Logic.castStart(target, connection.options));
+            const chosen = target;
+            const start = () => {
+                if (target !== chosen || phase === "stopping") return;
+                if (locked || !barPresented || !checked || !finder.running)
+                    return stop(locked ? "locked" : !barPresented ? "bar" : "failed");
+                castSent = true;
+                send(Logic.castStart(chosen, connection.options));
+                // cast-helper reserves the target on start. Close discovery
+                // as soon as the list gives way to the active session.
+                stopDiscovery();
+            };
+            if (castFreshPicker) {
+                castSourceRelease = shell.shareSource.observe(start, (source, filled) => {
+                    if (target !== chosen || phase === "stopping") return;
+                    if (fill === "applied" && !filled) return stop("fillLost");
+                    if (fill === "pending") fill = filled ? "applied" : "skipped";
+                    castSource = source;
+                }, fill === "pending");
+                if (castSourceRelease !== null) return;
+            }
+            if (fill === "pending") fill = "skipped";
+            start();
         } else if (retryLost || (phase === "reconnecting" && problem !== "pairing" && problem !== "unavailable")) {
             if (retryStart === 0 || (retryLost && Date.now() - retryStart >= 30000)) {
                 retryStart = Date.now();
@@ -331,6 +383,11 @@ Item {
         if (target === null || phase === "stopping") return "ok";
         phase = "stopping";
         problem = reason;
+        if (castSourceRelease !== null) {
+            castSourceRelease();
+            castSourceRelease = null;
+        }
+        castSource = null;
         hidden.stop();
         retry.stop();
         retryDeadline.stop();
@@ -348,10 +405,12 @@ Item {
     Timer { id: stopDeadline; interval: 2000; onTriggered: if (connection.running) connection.signal(9) }
     function finish() {
         stopDeadline.stop();
+        if (restoring && fill !== "") return;
         castSent = false;
         castSeen = false;
         since = 0;
         warning = "";
+        fill = "";
         phase = "idle";
         target = null;
         if (views > 0) search();

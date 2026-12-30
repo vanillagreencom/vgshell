@@ -9,11 +9,11 @@
   "icon": "cast",
   "kinds": ["service", "bar-widget", "panel", "pane"],
   "entryPoints": { "service": "Service.qml", "bar-widget": "Widget.qml", "panel": "Panel.qml", "pane": "Pane.qml" },
-  "capabilities": ["configure", "ipc", "layers", "requirements", "session", "shortcut", "status", "surfaces", "system"],
+  "capabilities": ["configure", "ipc", "layers", "monitors", "requirements", "session", "shareSource", "shortcut", "status", "surfaces", "system"],
   "capabilityKinds": {
     "configure": ["panel", "pane"], "ipc": ["service", "panel", "pane"],
-    "layers": ["service"], "requirements": ["service", "panel", "pane"],
-    "session": ["service"], "shortcut": ["service"], "surfaces": ["bar-widget"], "system": ["service"]
+    "layers": ["service"], "monitors": ["service"], "requirements": ["service", "panel", "pane"],
+    "session": ["service"], "shareSource": ["service"], "shortcut": ["service"], "surfaces": ["bar-widget"], "system": ["service"]
   },
   "defaultSection": "right",
   "unplacedSection": "right",
@@ -31,7 +31,7 @@
     "discovery": { "type": "state", "label": "Find TVs", "setup": "optional", "action": { "label": "Turn on", "system": "service-avahi" } },
     "firewall": { "type": "state", "label": "AirPlay", "setup": "optional", "action": { "label": "Allow AirPlay", "system": "airplay-send-ports" } }
   },
-  "settings": { "bestFor": "film", "sound": "tv" },
+  "settings": { "bestFor": "film", "fill": false, "sound": "tv" },
   "schema": {
     "bestFor": { "type": "enum", "label": "Best for", "options": [{ "value": "film", "label": "Film" }, { "value": "desktop", "label": "Desktop" }] },
     "sound": { "type": "enum", "label": "Sound", "options": [{ "value": "tv", "label": "On the TV" }, { "value": "local", "label": "Here" }] }

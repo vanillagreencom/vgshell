@@ -149,6 +149,10 @@ remote-desktop
 # Mirroring restarts the shell for the stop controls and restores its
 # private receiver and notification fixtures before the closing judges.
 screen-mirroring
+# Uses the same private TV, plus the VGS picker and a private PipeWire source.
+screen-mirroring-lock
+# Reads the first Cast geometry at the picker boundary and the restored mode.
+screen-mirroring-fill
 # The latency row owns disposable copies and restores its fixture inputs
 # before it leaves an ordinary harness shell for the closing judges.
 launcher-latency

@@ -15,6 +15,11 @@ Column {
     readonly property bool active: mirror.phase === "mirroring"
     readonly property bool pairing: mirror.phase === "code"
     readonly property bool optionsOpen: options.expanded
+    readonly property bool fillVisible: mirror.canFill === true && devices.some(tv => tv.protocol === "chromecast")
+    readonly property int fillIndex: shell && shell.settings.fill ? 1 : 0
+    readonly property string sharingNotice: Logic.sharingNotice(mirror.survivesLock)
+    readonly property string fillNotice: mirror.fill === "airplay" ? "Fill works with Google Cast TVs only"
+        : mirror.fill === "skipped" ? "Fill the TV was unavailable. The picture keeps its original shape." : ""
     readonly property int bestIndex: shell && shell.settings.bestFor === "desktop" ? 1 : 0
     readonly property int soundIndex: shell && shell.settings.sound === "local" ? 1 : 0
     readonly property Item initialFocus: pairing ? pin.first : !idle ? stop : devices.length ? tvs : options.focusItem
@@ -158,6 +163,21 @@ Column {
                 }
                 Field {
                     width: parent.width
+                    visible: root.fillVisible
+                    inline: false
+                    label: "Fill the TV"
+                    SegmentedControl {
+                        objectName: "mirror-fill"
+                        model: ["Off", "On"]
+                        currentIndex: root.fillIndex
+                        onActivated: index => {
+                            root.save("fill", index === 1);
+                            currentIndex = Qt.binding(() => root.fillIndex);
+                        }
+                    }
+                }
+                Field {
+                    width: parent.width
                     inline: false
                     label: "Sound"
                     SegmentedControl {
@@ -197,7 +217,14 @@ Column {
             visible: root.active || root.pairing
             role: "hint"
             wrapMode: Text.Wrap
-            text: root.pairing ? "The code lasts about a minute." : Logic.sharingNotice(root.mirror.survivesLock)
+            text: root.pairing ? "The code lasts about a minute." : root.sharingNotice
+        }
+        Label {
+            width: parent.width
+            visible: text !== ""
+            role: "hint"
+            wrapMode: Text.Wrap
+            text: root.fillNotice
         }
         Label {
             width: parent.width

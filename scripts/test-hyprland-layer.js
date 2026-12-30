@@ -1964,15 +1964,18 @@ function verifyOutputsHold(source, monitors, layer) {
     const handler = source.match(/function onRawEvent\(event\) \{([\s\S]*?)\n        \}\n    \}/);
     const answer = source.match(/id: reader\n[\s\S]*?onReadDone: \(request, text, failure\) => \{([\s\S]*?)\n        \}\n    \}/);
     const hold = source.match(/readonly property bool layerHeld: \{([\s\S]*?)\n    \}/);
+    const temporary = source.match(/readonly property bool temporaryHeld: ([^\n]+)/);
     const retry = source.match(/id: outputsRetry\n[\s\S]*?onTriggered: ([^\n]*)\n/);
-    assert.ok(handler && answer && hold && retry, "MonitorState.qml's event handler, outputs answer, hold and retry are available");
+    assert.ok(handler && answer && hold && temporary && retry, "MonitorState.qml's event handler, outputs answer, holds and retry are available");
     const reads = [], logged = [], timer = [];
     const scope = vm.createContext({
         active: true, outputs: null, outputsPending: false, outputsFailure: "", support: null, supportWanted: false,
-        guard: "settled", Monitors: monitors, console: { error: line => logged.push(line) },
+        guard: "settled", recovery: "settled", lease: null, Monitors: monitors, console: { error: line => logged.push(line) },
         outputsRetry: { restart: () => timer.push("restart"), stop: () => timer.push("stop") },
         readSupport: () => {}
     });
+    const temporaryHeld = new vm.Script(temporary[1]);
+    Object.defineProperty(scope, "temporaryHeld", { get: () => temporaryHeld.runInContext(scope) });
     // A QML binding evaluates again on each set of what it reads, so the
     // hold is read after every set through `root`.
     const trace = [];
@@ -2045,6 +2048,23 @@ function verifyOutputsHold(source, monitors, layer) {
     answerRead(outputsReply(["DP-1"]), "");
     assert.equal(timer[timer.length - 1], "stop", "a successful read stops the retry");
     assert.equal(layerHeld(), false, "the retried read lifts the hold");
+
+    // A settled output read cannot authorize a reload while a temporary
+    // mode or startup recovery still owns the layout.
+    from = actions.length;
+    for (const [recovery, lease] of [
+        ["checking", null], ["rereading", null], ["failed", null],
+        ["settled", { phase: "reserving" }], ["settled", { phase: "active" }],
+        ["settled", { phase: "releasing" }], ["settled", { phase: "rereading" }]
+    ]) {
+        scope.recovery = recovery;
+        scope.lease = lease;
+        feed({ type: "fallback", lit: layerHeld() }, "T4");
+        feed(render, "T4");
+    }
+    same(actions.slice(from).filter(action => LAYER_WRITES.includes(action)), [], "recovery and temporary modes hold layer writes");
+    scope.lease = null;
+    assert.equal(layerHeld(), false, "a settled recovery and released lease lift the hold");
 }
 
 // The early mark's control drops it and keeps its text; the order control
@@ -2064,7 +2084,11 @@ function testOutputsHold() {
     assert.equal(source.split(order).length, 2, "the order control matches once");
     assert.throws(() => verifyOutputsHold(source.replace(order, () => cleared + order.slice(0, -cleared.length)), monitors, layer),
         error => error.code === "ERR_ASSERTION" && JSON.stringify(error.actual) === "[false]");
-    console.log("test-hyprland-layer: outputs-hold pass controls=killed,killed");
+    const leaseHold = "outputsPending || temporaryHeld";
+    assert.equal(source.split(leaseHold).length, 2, "the lease control matches once");
+    assert.throws(() => verifyOutputsHold(source.replace(leaseHold, "outputsPending"), monitors, layer),
+        error => error.code === "ERR_ASSERTION" && Array.isArray(error.actual) && error.actual.includes("mkdir"));
+    console.log("test-hyprland-layer: outputs-hold pass controls=killed,killed,killed");
 }
 
 // A plugin that denies gliff-server the screen while its `hosting` setting

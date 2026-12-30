@@ -8,7 +8,7 @@ import "PluginLogic.js" as Logic
 
 // Owns the outputs reading behind the `monitors` capability: the outputs
 // `hyprctl -j monitors all` lists, read while `active`. MonitorLogic.js
-// judges the reply. It writes nothing: the user's own Hyprland config sets
+// judges the reply. The user's own Hyprland config sets
 // every output. Hyprland posts `monitoradded`, `monitorremoved`,
 // `monitoraddedv2` and `monitorremovedv2` when an output comes or goes and
 // `configreloaded` after each reload, and the outputs are read again on
@@ -57,7 +57,7 @@ Scope {
     // REVISIT(VGS-2136): remove the hold once the oldest Hyprland VGS
     // supports carries hyprwm/Hyprland#16927.
     readonly property bool layerHeld: {
-        if (outputsPending) return true;
+        if (outputsPending || temporaryHeld) return true;
         const answer = Monitors.fallbackLit(outputs);
         return !answer.ok || answer.lit;
     }
@@ -93,10 +93,23 @@ Scope {
     readonly property string trialDir: Paths.stateDir + "/display-trials"
     readonly property string guardPath: Quickshell.shellDir + "/../bin/vgshell-display-guard"
     readonly property string hyprlandSignature: Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE")
+    // One reservation blocks trials, persistent layout copies and both
+    // reload writers, including startup recovery and the final fresh read.
+    property bool layerWriting: false
+    property bool bindReloading: false
+    property string recovery: "unread"
+    property string disconnectedOutput: ""
+    property var lease: null
+    property int leaseSerial: 0
+    readonly property string leaseDir: Paths.stateDir + "/display-leases"
+    readonly property bool temporaryHeld: (recovery !== "settled" && recovery !== "absent") || lease !== null
+    readonly property bool canArm: lease?.phase === "reserving" && !layerWriting && !bindReloading
+    onCanArmChanged: if (canArm) readOutputs()
 
     onActiveChanged: {
         if (active) {
             guardChecks = 0;
+            startRecovery();
             readOutputs();
             listGuards();
             return;
@@ -108,6 +121,7 @@ Scope {
         support = null;
         guard = "unread";
         guardCheck.stop();
+        if (lease !== null) releaseLease(lease.id);
     }
 
     onSupportWantedChanged: readMissingSupport()
@@ -120,6 +134,11 @@ Scope {
             get outputs() { return root.outputs === null ? null : Logic.frozenJson(root.outputs); },
             get support() { return root.support === null ? null : Logic.frozenJson(root.support); },
             get trialState() { return Logic.frozenJson(root.trialState); },
+            get temporaryMode() { return root.lease !== null; },
+            get canFill() {
+                return root.recovery === "settled" && root.outputs !== null
+                    && root.outputs.some(output => Monitors.fillPlan(root.outputs, output.name) !== null);
+            },
             primaryOutputs: rules => Logic.frozenJson(Monitors.primaryOutputs(root.outputs || [], rules)),
             layoutRules: saved => root.layoutRules(saved),
             overridden: rules => root.overridden(rules),
@@ -147,7 +166,163 @@ Scope {
     }
 
     function readOutputs() {
-        reader.read(Monitors.OUTPUTS_REQUEST, null);
+        reader.read(Monitors.OUTPUTS_REQUEST, lease?.id || "");
+    }
+
+    function fill(ctx, output, done) {
+        if (!ctx.active || typeof output !== "string" || typeof done !== "function"
+                || recovery !== "settled" || trialState.phase !== "idle" || guard !== "settled" || layerHeld) return null;
+        const id = [Quickshell.processId, Date.now(), ++leaseSerial].join("-");
+        // The hold precedes the read. A writer already in flight must
+        // finish before that read can authorize a plan.
+        lease = { id: id, phase: "reserving", output: output, done: done, ctx: ctx };
+        const release = () => root.releaseLease(id);
+        lease.dispose = ctx.onDispose(release);
+        return release;
+    }
+
+    function setLeasePhase(phase) {
+        lease = Object.assign({}, lease, { phase: phase });
+    }
+
+    function armLease() {
+        const plan = outputsPending ? null : Monitors.fillPlan(outputs, lease.output);
+        if (plan === null) return finishLease();
+        setLeasePhase("arming");
+        // execDetached returns void. The guard's matching status and lock
+        // are the acknowledgement, never the launch call itself.
+        // https://quickshell.org/docs/v0.3.1/types/Quickshell/Quickshell/
+        Quickshell.execDetached({ command: [guardPath, "--lease", leaseDir, hyprlandSignature,
+            String(Quickshell.processId), lease.id, JSON.stringify(plan)], environment: { VGSHELL_RUNNER_PID: null } });
+        // Let the guard acquire its lock. A check with a free lock fences
+        // an absent or late launch, so a failed spawn cannot strand a picker.
+        leaseCheck.interval = 2000;
+        leaseCheck.restart();
+    }
+
+    function releaseLease(id) {
+        if (lease?.id !== id || lease.phase === "releasing" || lease.phase === "rereading") return;
+        if (lease.phase === "reserving") return finishLease();
+        setLeasePhase("releasing");
+        requestRelease();
+        checkLease();
+    }
+
+    function requestRelease() {
+        Quickshell.execDetached({ command: [guardPath, "--lease-release", leaseDir, hyprlandSignature, lease.id],
+            environment: { VGSHELL_RUNNER_PID: null } });
+    }
+
+    function finishLease() {
+        const ended = lease;
+        lease = null;
+        leaseCheck.stop();
+        ended.dispose();
+        if (ended.ctx.active) ended.done("released");
+        if (recovery === "checking") checkLease();
+    }
+
+    function startRecovery() {
+        recovery = "checking";
+        recoveryDeadline.restart();
+        checkLease();
+    }
+
+    function checkLease() {
+        if (probe.running || (lease === null && recovery !== "checking")) return;
+        if (lease !== null && !["arming", "active", "releasing"].includes(lease.phase)) return;
+        // A reconnected display can arrive while another trial or reload
+        // is finishing. Hold new work and let that writer finish first.
+        if (lease === null && (layerWriting || bindReloading || trialState.phase !== "idle" || guard === "pending")) {
+            leaseCheck.interval = 1000;
+            leaseCheck.restart();
+            return;
+        }
+        leaseCheck.stop();
+        probe.request = lease?.id || "";
+        probe.command = lease === null ? [guardPath, "--lease-recover", leaseDir, hyprlandSignature]
+            : [guardPath, "--lease-check", leaseDir, hyprlandSignature, lease.id];
+        probe.running = true;
+    }
+
+    function guardReply(id, text) {
+        let result;
+        try { result = JSON.parse(text); } catch (error) { result = null; }
+        const absent = result?.state === "absent" && typeof result.output === "string" && result.output !== "";
+        if (id === "") {
+            if (recovery !== "checking") return;
+            if (result?.state === "idle" || absent) {
+                disconnectedOutput = absent ? result.output : "";
+                recovery = "rereading";
+                readOutputs();
+                return;
+            }
+        } else if (lease?.id === id && result?.id === id) {
+            if (result.state === "refused" || result.state === "released" || absent) {
+                if (absent) {
+                    disconnectedOutput = result.output;
+                    recovery = "rereading";
+                }
+                setLeasePhase("rereading");
+                readOutputs();
+                return;
+            }
+            if (result.state === "active" && lease.phase !== "releasing") {
+                if (lease.phase === "arming") {
+                    setLeasePhase("active");
+                    readOutputs();
+                    lease.done("active");
+                }
+                return;
+            }
+        }
+        // A busy guard or failed read never releases the hold. Retry while
+        // waiting for a terminal status, including after a lost release.
+        if (lease?.phase === "releasing") requestRelease();
+        leaseCheck.interval = 1000;
+        leaseCheck.restart();
+    }
+
+    Timer { id: leaseCheck; onTriggered: root.checkLease() }
+    // The guard's READBACK_SECONDS bounds its compositor queries. A
+    // missing executable, blocked read or previous guard that never exits
+    // must finish admission with a refusal. The old greeter copy stands.
+    Timer {
+        id: recoveryDeadline
+        interval: 20000
+        onTriggered: {
+            if (root.recovery === "settled") return;
+            root.recovery = "failed";
+            leaseCheck.stop();
+            if (probe.running) probe.signal(9);
+            console.error("monitors: display-lease recovery=unconfirmed, refusing trials and greeter layout copy");
+        }
+    }
+    // A status change wakes the checker. The guard's lock distinguishes
+    // a live writer from a stale file left by one that died during apply.
+    WatchedFile {
+        id: leaseStatus
+        path: root.leaseDir + "/" + root.hyprlandSignature + ".status.json"
+        onChanged: read()
+        onLoaded: content => {
+            if (root.lease === null) return;
+            let status;
+            try { status = JSON.parse(content); } catch (error) { status = null; }
+            if (status?.id === root.lease.id && status.state !== "arming") root.checkLease();
+        }
+    }
+    Process {
+        id: probe
+        property string request: ""
+        property int completion: -1
+        stdout: StdioCollector { id: probeOutput }
+        onExited: code => completion = code
+        onRunningChanged: {
+            if (running) return;
+            const answer = completion === 0 ? probeOutput.text : "";
+            completion = -1;
+            root.guardReply(request, answer);
+        }
     }
 
     function readSupport() {
@@ -166,7 +341,7 @@ Scope {
     // or null while the outputs are unread or a trial holds or its guard may
     // still hold them, so no trial reaches the copy.
     function layoutRules(saved) {
-        if (outputs === null || trialState.phase !== "idle" || guard !== "settled") return null;
+        if (outputs === null || trialState.phase !== "idle" || guard !== "settled" || temporaryHeld) return null;
         return Logic.frozenJson(Monitors.layoutRules(outputs, saved));
     }
 
@@ -225,6 +400,8 @@ Scope {
     function trial(id, rules, saved) {
         const ownership = mustOwn(id);
         if (ownership !== "") return ownership;
+        if (recovery === "failed") return "refused: monitors-lease=recovery-unconfirmed";
+        if (temporaryHeld) return "refused: monitors-lease=active";
         if (outputs === null) return "refused: monitors=unread";
         if (trialState.phase !== "idle") return "refused: monitors-trial=active";
         // A restore is captured only from outputs no guard may still change.
@@ -304,6 +481,7 @@ Scope {
             // pair drops a panel once.
             switch (event.name) {
             case "configreloaded":
+                if (root.lease !== null) root.releaseLease(root.lease.id);
                 root.readOutputs();
                 return;
             case "monitoraddedv2":
@@ -321,7 +499,9 @@ Scope {
             }
             // Marked before the read starts, so the hold stands until it
             // answers.
+            if (root.lease !== null) root.releaseLease(root.lease.id);
             root.outputsPending = true;
+            if (root.recovery === "failed" || root.recovery === "absent") root.startRecovery();
             root.readOutputs();
         }
     }
@@ -333,6 +513,7 @@ Scope {
             if (!root.active) return;
             const read = failure === "" ? Monitors.parseOutputs(text) : { ok: false, error: failure };
             if (!read.ok) {
+                if (root.lease?.phase === "reserving") root.finishLease();
                 root.outputs = null;
                 if (read.error !== root.outputsFailure) console.error("monitors: " + read.error);
                 root.outputsFailure = read.error;
@@ -349,6 +530,20 @@ Scope {
                 // HyprctlReader answers only the last read asked for, which
                 // started after the guard.
                 if (root.guard === "rereading") root.guard = "settled";
+                if (root.recovery === "rereading") {
+                    // The guard checked the survivors and kept the journal.
+                    // If the connector returned during the read, recover it
+                    // before allowing a reload or a persistent copy.
+                    const returned = root.disconnectedOutput !== ""
+                        && root.outputs.some(output => output.name === root.disconnectedOutput);
+                    root.recovery = returned ? "checking" : root.disconnectedOutput === "" ? "settled" : "absent";
+                    recoveryDeadline.stop();
+                    if (returned) root.startRecovery();
+                }
+                if (root.lease?.id === request) {
+                    if (root.lease.phase === "rereading") root.finishLease();
+                    else if (root.canArm) root.armLease();
+                }
             }
         }
     }
