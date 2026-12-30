@@ -134,8 +134,8 @@ scene_jarvis-setup() { # MODE
   jarvis_label_shot "jarvis-details-$1-status" "$browser_driver_label"
   jarvis_anchor_shot "jarvis-details-$1-model" SectionHeader "AI model"
   page_setup
-  expect_poll "the Jarvis Setup section draws its rows" True jarvis_setup_drawn
-  jarvis_anchor_shot "jarvis-setup-$1" SectionHeader Setup
+  expect_poll "the Jarvis page draws the steps it needs" True jarvis_setup_drawn
+  jarvis_attention_shot "jarvis-setup-$1" Home
   # The browser row under the tree's own label: Browser, or Jarvis Voice
   # browser with its explainer, which the info-dialog scene opens with
   # --info vgs.jarvis:browser.
@@ -144,12 +144,15 @@ scene_jarvis-setup() { # MODE
   for home_case in "text|home=text" "skills|guidance=home-skills-too-large"; do
     IFS='|' read -r home_slug home_cause <<<"$home_case"
     expect "the selected revision publishes its $home_slug Home refusal" ok jarvis_plant_home_cause "$home_cause"
-    jarvis_anchor_shot "jarvis-setup-$1-home-$home_slug" SectionHeader Setup
+    jarvis_home_step_shot "jarvis-setup-$1-home-$home_slug"
   done
   # A tree with the Providers and keys list draws it over stand-in keys,
   # then its Add API key form, which opens no terminal.
   if tree_has shell/plugins/vgs.jarvis/manifest.json '"providerKeys"'; then
     shots_baseline_safety expect "the stand-in key list publishes" ok jarvis_plant_key_list
+    if ! "$has_setup_tab"; then
+      jarvis_reveal_setting providerKeys "Providers and keys" || return 1
+    fi
     jarvis_anchor_shot "jarvis-setup-$1-keys" SectionHeader "Providers and keys"
     shots_baseline_safety expect "Add API key opens the key form" ok settings_act vgs.jarvis providerKeys
     expect_poll "the key form draws" True jarvis_key_form_drawn
@@ -185,8 +188,18 @@ scene_jarvis-setup() { # MODE
 # Local voice field lists the tree's own setup-local choices for a machine
 # that runs every tier and picks small: its `choices` over that reading,
 # in place of the two rows scripts/fixtures/jarvis/prepare.js plants.
-# The Voice step's chips, then its offered actions, as setup_rows reads them.
-jarvis_voice_step() { ipc smoke setupRows "$settings_kind" vgs.settings | py_reply 'import json,sys; t=sys.stdin.read(); r=json.loads(t) if t.startswith("[") else []; v=next((x for x in r if x["key"]=="setupVoice"),None); print("absent" if v is None else " / ".join([c[0] for c in v["chips"]] + [b["text"] for b in v["buttons"]]))'; }
+# The before tree's To do chip and the new row's todo kind each name
+# work the user can do. Read the enabled action alongside it.
+jarvis_voice_step() {
+  ipc smoke setupRows "$settings_kind" vgs.settings | py_reply 'import json,sys
+rows = [row for row in json.load(sys.stdin) if row["key"] == "setupVoice"]
+if len(rows) != 1:
+    print("rows=%d" % len(rows))
+else:
+    row = rows[0]
+    state = [chip[0] for chip in row["chips"]] if sys.argv[1] == "true" else [row["kind"]]
+    print(" / ".join(state + [button["text"] for button in row["buttons"] if button["enabled"]]))' "$has_setup_tab"
+}
 
 jarvis_voice_audio_defaults() {
   devices_audio | py_reply 'import json,sys; d=json.load(sys.stdin)["defaults"]; print(d["sink"], d["source"])'
@@ -203,10 +216,22 @@ jarvis_dictation_settled() {
 }
 
 jarvis_voice_check_step() { # CHIP_TONE
+  if ! "$has_setup_tab" && [[ $1 == success ]]; then
+    if [[ $(jarvis_status_text setupVoice) == "Microphone check passed" ]]; then
+      jarvis_setup_drawn
+    else
+      echo False
+    fi
+    return
+  fi
   ipc smoke setupRows "$settings_kind" vgs.settings | py_reply 'import json,sys
 voice = [row for row in json.load(sys.stdin) if row["key"] == "setupVoice"]
-print(len(voice) == 1 and [chip[1] for chip in voice[0]["chips"]] == [sys.argv[1]]
-      and any(button["tui"] == "check-microphone" and button["enabled"] for button in voice[0]["buttons"]))' "$1"
+def check(row):
+    if sys.argv[2] == "true":
+        return [chip[1] for chip in row["chips"]] == [sys.argv[1]]
+    return row["kind"] == "todo"
+print(len(voice) == 1 and check(voice[0])
+      and any(button["tui"] == "check-microphone" and button["enabled"] for button in voice[0]["buttons"]))' "$1" "$has_setup_tab"
 }
 
 jarvis_check_state() {
@@ -264,8 +289,10 @@ print(tier)' "$repo/shell/plugins/vgs.jarvis/artifacts.json" "$data/local" "$sta
   auto="$(jarvis_real_tiers "$world/local-tiers.json" "$tier")" || fail "setup-local's choices are not read"
   # voxtype missing.
   jarvis_voice_page "with voxtype missing"
-  expect_poll "the Voice step offers Set up dictation with voxtype missing" "To do / Set up dictation" jarvis_voice_step
-  jarvis_anchor_shot "jarvis-setup-$1-voxtype-missing" SectionHeader Setup
+  local todo=todo
+  if "$has_setup_tab"; then todo="To do"; fi
+  expect_poll "the Voice step offers Set up dictation with voxtype missing" "$todo / Set up dictation" jarvis_voice_step
+  jarvis_attention_shot "jarvis-setup-$1-voxtype-missing" Voice
   settings_close
   expect "disabling vgs.jarvis is allowed" ok ipc shell setPluginEnabled vgs.jarvis false
   expect_poll "vgs.jarvis is gone" absent ipc smoke jarvisProcess
@@ -282,16 +309,16 @@ print(tier)' "$repo/shell/plugins/vgs.jarvis/artifacts.json" "$data/local" "$sta
     shots_baseline_safety expect "the Voice step offers Check microphone with voxtype ready" True jarvis_voice_check_step warning
   fi
   if [[ $failures == "$before" ]]; then
-    jarvis_anchor_shot "jarvis-setup-$1-voxtype-ready" SectionHeader Setup
+    jarvis_attention_shot "jarvis-setup-$1-voxtype-ready" Voice
     expect "Check microphone asks the daemon to start" ok ipc vgs.jarvis invoke check-microphone ''
   fi
   if [[ $failures == "$before" ]]; then
     shots_baseline_safety expect_poll "the microphone check reaches a terminal state" settled jarvis_check_settled
     shots_baseline_safety expect "the check hears the stand-in phrase" done:ready jarvis_check_state
-    shots_baseline_safety expect "the Voice step is done and offers Check microphone again" True jarvis_voice_check_step success
+    shots_baseline_safety expect_poll "the completed Voice step follows the page's completion rule" True jarvis_voice_check_step success
   fi
   if [[ $failures == "$before" ]]; then
-    jarvis_anchor_shot "jarvis-setup-$1-local-voice-ready" SectionHeader Setup
+    jarvis_attention_shot "jarvis-setup-$1-local-voice-ready" Voice
   fi
   settings_tab_click Settings || fail "the click on the Settings tab failed"
   expect_poll "the Jarvis page shows Settings" 0 settings_tab

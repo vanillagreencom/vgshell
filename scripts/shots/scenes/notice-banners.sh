@@ -94,11 +94,16 @@ notice_banner_settings_shots() {
   notice_banner_show plugin-list window vgs.settings 'No plugin named Calendar is available.' "$settings_surface"
   settings_close
 
-  expect "Voice is off for its setup notice" ok ipc shell setPluginEnabled vgs.voice false
-  notice_banner_settings '{"plugin":"vgs.voice","tab":"Setup"}'
+  expect "Voice is off for its disabled page" ok ipc shell setPluginEnabled vgs.voice false
+  notice_banner_settings '{"plugin":"vgs.voice"}'
   page_setup
   before="$failures"
-  expect_poll "the disabled Voice banner is visible" true notice_banner_text window vgs.settings title 'Turn on Voice to continue setup'
+  if "$has_setup_tab"; then
+    expect_poll "the disabled Voice banner is visible" true notice_banner_text window vgs.settings title 'Turn on Voice to continue setup'
+  else
+    expect_poll "the Voice page is disabled" false ipc smoke readShownDescendant window vgs.settings PluginPage editable
+    expect_poll "the disabled page has no Needs attention group" absent ipc smoke sectionSpan window vgs.settings "Needs attention"
+  fi
   [[ $failures == "$before" ]] || return 1
   notice_banner_take disabled-setup "$settings_surface"
   settings_close

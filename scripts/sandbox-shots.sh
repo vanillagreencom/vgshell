@@ -1868,6 +1868,43 @@ jarvis_anchor_shot() {
 # an InfoButton where the row's entry carries `info`.
 jarvis_label_shot() { jarvis_anchor_shot "$1" DisplayedText "$2" "${3:-12}"; }
 
+# The before tree has a permanent Setup section. On Settings, the group
+# disappears once the work is done. Frame the named section in that case.
+jarvis_attention_shot() { # NAME SECTION_WHEN_READY
+  local section=Setup span
+  if ! "$has_setup_tab"; then
+    span="$(ipc smoke sectionSpan "$settings_kind" vgs.settings "Needs attention")" || {
+      fail "the Jarvis attention group could not be read"
+      return 1
+    }
+    case "$span" in
+      \[*) section="Needs attention" ;;
+      absent) section="$2" ;;
+      *) fail "the Jarvis attention group is unreadable: $span"; return 1 ;;
+    esac
+  fi
+  jarvis_anchor_shot "$1" SectionHeader "$section"
+}
+
+# A completed Home folder step leaves the group. Its setting and the
+# package and instructions readings stay together under Home.
+jarvis_home_step_shot() { # NAME
+  local drawn
+  drawn="$(ipc smoke setupRows "$settings_kind" vgs.settings | py_reply 'import json,sys
+print(sum(row["key"] == "setupHome" for row in json.load(sys.stdin)))')" || {
+    fail "the Home folder step could not be read"
+    return 1
+  }
+  if [[ $drawn == 1 ]]; then
+    jarvis_label_shot "$1" "$(jarvis_status_label setupHome)" 96
+  elif [[ $drawn == 0 ]] && ! "$has_setup_tab"; then
+    jarvis_anchor_shot "$1" SectionHeader Home
+  else
+    fail "the Home folder step count is $drawn"
+    return 1
+  fi
+}
+
 # AI model and Voice each draw once while they need attention. A before
 # tree keeps both steps, including their chips, after they are done.
 jarvis_setup_drawn() {

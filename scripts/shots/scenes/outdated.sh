@@ -6,10 +6,9 @@ scene_outdated_ships() { [[ $manager_scene == settings && $has_tab_pages == true
 # copies its stand-ins when the daemon starts (scripts/lib/jarvis-env.sh),
 # so its Pi is written before Jarvis is enabled, and the shell's scan reads
 # the same program from the sandbox PATH. Pi's folder is added to the
-# account list by hand and chosen as the AI model. The notice is raised as
-# the Requirements section's Install all missing raises it, through the
-# Settings window's installRequirements; a notice that does not show fails
-# the scene and takes no notice shot.
+# account list by hand and chosen as the AI model. The optional tool's
+# Update on Settings opens its notice. The before tree uses its grouped
+# install action. A missing notice fails the scene and takes no notice shot.
 # Its step is then run: the stand-in terminal runs
 # the update as `true`, which ends with code 0, the driver stays below its
 # floor, and the last shot is the notice that comes back.
@@ -51,17 +50,26 @@ PY
   page_details
   expect_poll "the Jarvis page shows its daemon ready over the outdated stand-ins" True jarvis_page_ready
   jarvis_label_shot "outdated-$1-driver" "$browser_driver_label"
-  # Details lists the individual tool and its badge. Setup groups tools
-  # together under the installation action.
+  # Details keeps the tools behind a closed disclosure on the new page.
+  if ! "$has_setup_tab"; then
+    settings_press --type "$disclosure_row" Tools || fail "the Tools list did not open"
+    expect_poll "the Tools list expands" true ipc smoke readMatchingDescendant "$settings_kind" vgs.settings Disclosure text Tools expanded
+  fi
   before=$failures
   shots_baseline_safety expect_poll "Details shows agent-browser as outdated" outdated outdated_requirement_state
   if [[ $failures == "$before" ]]; then
     jarvis_anchor_shot "outdated-$1-requirement" RequirementRow agent-browser
   fi
   page_setup
-  expect_poll "the Jarvis Setup section draws its rows for the outdated scene" True jarvis_setup_drawn
-  jarvis_anchor_shot "outdated-$1-setup" SectionHeader Setup
-  expect "Install all missing is answered for the outdated scene" ok ipc smoke invokeInstance "$settings_kind" vgs.settings installRequirements vgs.jarvis
+  expect_poll "the Jarvis page draws the steps it needs" True jarvis_setup_drawn
+  if "$has_setup_tab"; then
+    jarvis_anchor_shot "outdated-$1-setup" SectionHeader Setup
+    expect "Install all missing is answered for the outdated scene" ok ipc smoke invokeInstance "$settings_kind" vgs.settings installRequirements vgs.jarvis
+  else
+    expect_poll "the optional driver offers its own Update" Update outdated_driver_action
+    jarvis_anchor_shot "outdated-$1-extras" SectionHeader Extras
+    settings_press Update Field agent-browser || fail "the driver Update could not be pressed"
+  fi
   expect_poll "Jarvis's requirement notice shows for the outdated scene" 1 layer_count vgs:notice
   if [[ $(layer_count vgs:notice) == 1 ]]; then
     park_pointer
@@ -83,6 +91,12 @@ PY
   [[ ! -e $accounts_before ]] || cp -- "$accounts_before" "$state/accounts.json"
   rm -f -- "${pi_dir:?}/auth.json"
   jarvis_restore_requirements
+}
+
+outdated_driver_action() {
+  ipc smoke setupRows "$settings_kind" vgs.settings | py_reply 'import json,sys
+rows = [row for row in json.load(sys.stdin) if row["key"] == "tool:agent-browser"]
+print(" / ".join(button["text"] for button in rows[0]["buttons"] if button["enabled"]) if len(rows) == 1 else "unreadable")'
 }
 
 outdated_requirement_state() {

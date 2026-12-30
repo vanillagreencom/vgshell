@@ -2,7 +2,7 @@
 
 scene_jarvis-fleet_ships() { [[ $manager_scene == settings && $has_tab_pages == true ]] && ships_plugin vgs.jarvis; }
 
-# The Setup section with an empty home folder chosen, which holds no
+# The Jarvis page with an empty home folder chosen, which holds no
 # kendex mail tool, where the tree offers its Agent fleet row, then the
 # Jarvis session row and the console's main Jarvis line for that folder.
 # A tree from before D126 lays its own package out in the folder; a later
@@ -26,11 +26,11 @@ scene_jarvis-fleet() { # MODE
   page_details
   expect_poll "the Jarvis page shows its daemon ready" True jarvis_page_ready
   page_setup
-  expect_poll "the Jarvis Setup section draws its rows" True jarvis_setup_drawn
+  expect_poll "the Jarvis page draws the steps it needs" True jarvis_setup_drawn
   expect_poll "the Jarvis session row reads the folder" reported jarvis_session_reported
   # The Home folder step reads Done in a tree that lays its package out,
   # and Done sorts after the open steps, so the shot anchors on that step.
-  jarvis_label_shot "jarvis-fleet-$1" "$(jarvis_status_label setupHome)" 96
+  jarvis_home_step_shot "jarvis-fleet-$1"
   jarvis_label_shot "jarvis-fleet-$1-session" "$(jarvis_status_label sessionStart)" 96
   expect "the Jarvis status provider is held for the main computer's home" held ipc smoke holdStatus service vgs.jarvis
   rows="$("$node_bin" - "$repo" "$folder" <<'JSCLONE'
@@ -56,7 +56,7 @@ JSCLONE
   if [[ -n $key ]]; then
     expect "the main computer's Home folder step publishes" ok ipc smoke heldStatusSet "$key" "$value"
   fi
-  jarvis_label_shot "jarvis-fleet-$1-main" "$(jarvis_status_label setupHome)" 96
+  jarvis_home_step_shot "jarvis-fleet-$1-main"
   if [[ $rows == *$'\n'* ]]; then
     local before="$failures" label
     while IFS=$'\t' read -r key value; do
