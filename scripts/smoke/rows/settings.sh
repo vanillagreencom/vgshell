@@ -1089,7 +1089,12 @@ expect "control: the two requests draw frames with the top moved" true python3 -
 # An odd height change through one batch, as placeWindow sends it: Hyprland
 # holds, Qt lays out and the output draws exactly the height asked, at the
 # pinned top; the batch back to Settings' height keeps the top too.
-pin_odd=$((pin_settings + 101))
+# The first batch starts at Details' height. Keep the odd step clear of
+# both resting heights so each leg has room for intermediate frames.
+pin_odd=$((pin_details + 101))
+if ((pin_odd <= pin_settings + 1)); then
+  pin_odd=$((pin_settings + 101 + (pin_settings - pin_details) % 2))
+fi
 pin_odd_dir="$sandbox/pinned-frames/odd"
 pin_frames_start "$pin_odd_dir"
 expect_poll "odd: the frame reader reads the window at rest" "[$pin_top, $pin_details]" pin_read "$pin_odd_dir"
@@ -1353,13 +1358,39 @@ smoke_row_abandon=()
 # check's actions taken out of the manifest, the screen belongs to no
 # entry and draws as a More settings link of the Settings tab, which takes
 # its press; the two readings are each other's control.
-# setup_buttons NAME: the setup work's actions as [text, whether it is the
-# filled button, enabled, whether its row's own lines name NAME].
-setup_buttons() { ipc smoke setupRows window vgs.settings | py_reply 'import json,sys; print(json.dumps([[b["text"], b["filled"], b["enabled"], any(sys.argv[1] in line for line in row["lines"])] for row in json.load(sys.stdin) for b in row["buttons"]]))' "$1"; }
+# The large-list fixture still lacks every command. Each has its own row
+# with Install, and only the first action is filled. Compare the row keys
+# too, so duplicating one tool cannot hide a missing tool or a stray step.
+setup_buttons() {
+  ipc smoke setupRows window vgs.settings | py_reply '
+import json,sys
+try:
+    rows = json.load(sys.stdin)
+    actions = [[row["key"], button["text"], button["filled"], button["enabled"],
+                any("vgs-smoke-absent" in line for line in row["lines"])]
+               for row in rows for button in row["buttons"]]
+except (ValueError, TypeError, KeyError):
+    print("unreadable")
+else:
+    print(json.dumps(actions))'
+}
+expected_setup_buttons() {
+  printf '%s\n' "$large_commands" | py_reply '
+import json,sys
+actions = [["tool:" + name, "Install", index == 0, True, False]
+           for index, name in enumerate(json.load(sys.stdin))]
+if "token" in sys.argv[1:]:
+    actions.append(["token", "Set up token", False, True, False])
+if "check" in sys.argv[1:]:
+    actions.append(["check", "Check again", False, True, False])
+print(json.dumps(actions))' "$@"
+}
 settings_settings
-expect_poll "the missing tool and then the steps draw while their screen lacks its command, the first one filled" '[["Install", true, true, false], ["Set up token", false, true, false], ["Check again", false, true, false]]' setup_buttons vgs-smoke-absent
+both_steps="$(expected_setup_buttons token check)" || fail "the tool and step expectations are unreadable"
+expect_poll "each missing tool and then both steps draw, with only the first Install filled" "$both_steps" setup_buttons
 expect "the fixture republishes a present token, which offers no step" ok ipc acme.status invoke set 'token="present"'
-expect_poll "the tool and the check remain once the token leaves" '[["Install", true, true, false], ["Check again", false, true, false]]' setup_buttons vgs-smoke-absent
+check_step="$(expected_setup_buttons check)" || fail "the tool and check expectations are unreadable"
+expect_poll "all missing tools and the check remain once the token leaves" "$check_step" setup_buttons
 python3 - "$status_manifest" <<'PYTHON'
 from pathlib import Path
 import json, sys
@@ -1375,7 +1406,8 @@ settings_tab_click Settings || fail "the click on Settings for the unclaimed scr
 settings_unclaimed_screen() { ipc smoke itemTexts window vgs.settings Field | py_reply 'import json,sys; rows=[r for r in json.load(sys.stdin) if r and r[0] == "More settings"]; print(json.dumps([len(rows) == 1, len(rows) == 1 and "Token setup" in rows[0], len(rows) == 1 and any("vgs-smoke-absent" in text for text in rows[0])]))'; }
 expect_poll "an unclaimed settings screen keeps its Settings path and names no missing tool, since its press asks for it" '[true, true, false]' settings_unclaimed_screen
 expect "the fixture republishes the absent token" ok ipc acme.status invoke set 'token="absent"'
-expect_poll "an undeclared screen leaves Install the page's one install" 1 settings_install_drawn
+tools_only="$(expected_setup_buttons)" || fail "the tools-only expectations are unreadable"
+expect_poll "an unclaimed screen leaves only the missing tools' Install actions in Needs attention" "$tools_only" setup_buttons
 cp -- "$sandbox/status-action-manifest" "$status_manifest"
 rescan "the fixture restores its optional requirement"
 
@@ -1982,6 +2014,14 @@ type_keys -M ctrl -k Tab -m ctrl || fail "control: sending Ctrl+Tab to the copy'
 type_keys -k Tab -k Tab || fail "control: tabbing to the copy's strip failed"
 expect_poll "control: the copy's strip holds the keyboard" "$strip_focused" page_focus
 expect "control: a page that forwards no key leaves Ctrl+Tab from the back button unanswered" 1 settings_tab
+# The copy opens on Details. Lay out both tabs before scrolling so the
+# shared ScrollArea has room for 300 throughout the switch to Settings.
+type_keys -k Left || fail "control: opening the copy's Settings failed"
+expect_poll "control: the copy shows Settings before scrolling" 0 settings_tab
+expect_poll "control: the copy draws all Settings fields before scrolling" '[40, 0]' scroll_fixture_fields
+expect_poll "control: the copy's Settings have room for the scroll" True page_scroll_ready 300
+type_keys -k Right || fail "control: returning to the copy's Details failed"
+expect_poll "control: the copy shows Details before scrolling" 1 settings_tab
 expect_poll "control: the copy's Details take the row's scroll: fixture content is ready" True page_scroll_ready 300
 expect "control: the copy's Details take the row's scroll" 300 page_scrolled 300
 type_keys -k Left || fail "control: sending Left to the copy's strip failed"
