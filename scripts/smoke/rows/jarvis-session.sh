@@ -3,9 +3,9 @@
 # Boot and manual starts keep their mode and origin and start on the
 # session record, with no account. An Account change reaches no session,
 # Stop is a plain stop, and turning Jarvis off stops nothing. Refused home
-# choices leave the live session's home held. Model/since remain on Setup.
+# choices leave the live session's home held. Model/since remain on Settings.
 # Controls retain duplicate-start detection, refused-home ownership and
-# model/since publication at these existing boundaries. The Setup tab
+# model/since publication at these existing boundaries. The Settings tab
 # draws the Home folder and Jarvis session labels where the screenshot
 # scenes' jarvis_label_shot finds them, by displayed words alone.
 # Settings shows the default Safety level and saves a more cautious choice.
@@ -13,6 +13,7 @@
 # loads: shell/plugins/vgs.jarvis/backend/skills/*.md -- a run-time load by a computed name
 # loads: .agents/skills/jarvis/* bin/lib/account-folders.js bin/lib/anchored.js bin/lib/qml-library.js -- a load past a process the row runs, or a copy
 # loads: scripts/fixtures/jarvis/home.js -- a fixture a harness function the row calls starts or reads
+# loads: shell/Commons/PageReference.js shell/plugins/vgs.jarvis/SetupGate.js -- the judge runs under node over the row's reading
 # loads: scripts/smoke/mutate.py scripts/qml_controls.py scripts/qml_source.py shell/plugins/vgs.jarvis/backend/session-control.js shell/plugins/vgs.jarvis/SessionStart.qml -- the launcher controls edit their private copies
 set -euo pipefail
 # shellcheck disable=SC2168 # smoke_row sources this file inside its function.
@@ -162,7 +163,7 @@ jarvis_setup_requirements "$jarvis_fixture_shim"
 session_set "$(python3 -c 'import json,sys; print(json.dumps({"brain": sys.argv[1], "home": "~/SmokeJarvis"}))' "$session_brain")"
 session_shell_start "$jarvis_fixture_tree" no-package
 expect_poll "a folder that is no Jarvis home yet reads as a choice not made, linking its Set up" \
-  '["Optional", "Set up this home folder first in [Home folder](page:vgs.jarvis/Setup/setupHome)"]' session_row
+  '["Optional", "Set up this home folder first in [Home folder](page:vgs.jarvis/Settings/setupHome)"]' session_row
 
 mkdir -p -- "$session_package/scripts"
 cp -- "$source_repo/scripts/fixtures/jarvis/session-package.py" "$session_package/scripts/jarvis-session"
@@ -173,9 +174,18 @@ expect_poll "with the setting off the row reads not started" "Not started" sessi
 expect "with the setting off the page is offered no session choice" '[]' session_modes
 expect "with the setting off a shell start asks for no start" '[]' session_calls start
 
-session_fault_target="$(python3 -c 'import re,sys; print(re.search(r"^var SESSION_FAULT = \"\[[^]]*\]\(page:([^)]*)\)\";$", open(sys.argv[1]).read(), re.M).group(1))' \
-  "$repo/shell/plugins/vgs.jarvis/SetupGate.js")" || session_fault_target=unread
-expect "the session fault names the session row on Setup" vgs.jarvis/Setup/sessionStart echo "$session_fault_target"
+session_fault_target="$("$node_bin" - "$repo" <<'JS'
+const repo = process.argv[2];
+const { load } = require(repo + "/bin/lib/qml-library.js");
+const PageReference = load(repo + "/shell/Commons/PageReference.js");
+const gate = load(repo + "/shell/plugins/vgs.jarvis/SetupGate.js", { "qs.Commons 1.0": { PageReference } });
+const fault = gate.sessionStart(false, { kind: "blocked", block: "unread" }, "main");
+const summary = gate.sessionSummary({ tone: "ok", text: "Ready" }, fault);
+const link = PageReference.parse(summary.hint);
+console.log(link.page + "/" + link.tab);
+JS
+)" || session_fault_target=unread
+expect "the session fault names the session row on Settings" vgs.jarvis/Settings/sessionStart echo "$session_fault_target"
 session_unread_hint="The Jarvis session program did not answer as expected. Try again."
 session_revealed() {
   ipc smoke itemValues window vgs.settings PluginPage revealedRow.statusKey | py_reply '
@@ -196,22 +206,25 @@ print(str(box[1] >= view[1] and box[1] + box[3] <= view[1] + view[3]).lower())' 
 }
 session_answer status '{"exit": 2, "raw": ""}'
 expected_errors+=('WARN qml: jarvis-session: status=blocked block=unread cause=jarvis: session-status=exit=2 time=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$')
-expect "the session fault's reference opens the Jarvis page" ok ipc shell summon window vgs.settings \
-  "$(python3 -c 'import json,sys; page, tab = sys.argv[1].split("/", 1); print(json.dumps({"plugin": page, "tab": tab}))' "$session_fault_target")"
+expect "the session fault's reference opens the Jarvis page" ok ipc smoke setupNavigation \
+  "${session_fault_target%%/*}" "${session_fault_target##*/}"
+expect_poll "the reference completes its open" ok ipc smoke setupNavigationReply
+expect_poll "the reference opens Jarvis" '"vgs.jarvis"' ipc smoke readInstance window vgs.settings page
 expect_poll "a status outside the contract reads its own cause" "$(python3 -c 'import json,sys; print(json.dumps(["Cannot start", sys.argv[1]]))' "$session_unread_hint")" session_row
-expect_poll "the reference opens Setup" Setup settings_tab_text
+expect_poll "the reference opens Settings" Settings settings_tab_text
 expect_poll "the reference marks the session row" '"sessionStart"' session_revealed
+expect_poll "the reference marks the Jarvis session label" true ipc smoke readMatchingDescendant window vgs.settings StatusLine label "Jarvis session" referenced
 expect_poll "the marked session row lies in view" true session_in_view "$session_unread_hint"
 settings_page_close vgs.jarvis
 session_answer status '{"exit": 0, "object": {"state": "stopped", "reason": "never-started"}}'
-expect "the Jarvis page opens again on Setup" ok ipc shell summon window vgs.settings '{"plugin": "vgs.jarvis", "tab": "Setup"}'
+expect "the Jarvis page opens again on Settings" ok ipc shell summon window vgs.settings '{"plugin": "vgs.jarvis", "tab": "Settings"}'
 expect_poll "viewed again, the row reads not started" "Not started" session_text
-session_label_drawn() { # KEY
-  ipc smoke windowGeometry window vgs.settings DisplayedText "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"][sys.argv[2]]["label"])' "$repo/shell/plugins/vgs.jarvis/manifest.json" "$1")" \
+session_label_drawn() { # LABEL
+  ipc smoke windowGeometry window vgs.settings DisplayedText "$1" \
     | py_reply 'import sys; print("drawn" if sys.stdin.read().startswith("[") else "absent")'
 }
-for key in setupHome sessionStart; do
-  expect_poll "the Setup tab draws the $key label by its words alone" drawn session_label_drawn "$key"
+for label in "Home folder" "Jarvis session"; do
+  expect_poll "the Settings tab draws the $label label by its words alone" drawn session_label_drawn "$label"
 done
 
 session_safety_choice() {
@@ -228,8 +241,8 @@ else:
 session_saved_safety() {
   python3 -c 'import json,sys; row=next(r for r in json.load(open(sys.argv[1]))["plugins"] if r["id"] == "vgs.jarvis"); print(row.get("safetyLevel", "absent"))' "$session_config"
 }
-settings_tab_click Settings || fail "the click on the Settings tab failed"
-expect_poll "the Jarvis page shows Settings" Settings settings_tab_text
+settings_details
+settings_settings
 expect "the fixture has no saved Safety level" absent session_saved_safety
 expect_poll "Safety level offers all three levels and shows Standard by default" \
   '[["cautious", "standard", "trusted"], "standard", "Standard", true]' session_safety_choice
@@ -332,7 +345,7 @@ expect "a shell restart asks for no stop" '[]' session_calls stop
 session_reads="$(session_count status)"
 session_set '{"brain": null}'
 expect "the configuration reloads with Account cleared" ok ipc shell reloadConfig
-expect "the Jarvis page opens after the Account change" ok ipc shell summon window vgs.settings '{"plugin": "vgs.jarvis", "tab": "Setup"}'
+expect "the Jarvis page opens after the Account change" ok ipc shell summon window vgs.settings '{"plugin": "vgs.jarvis", "tab": "Settings"}'
 expect_poll "the page's opening reads the session" true session_read_since "$session_reads"
 expect "an Account change asks for no stop" '[]' session_calls stop
 expect "an Account change asks for no start" '[]' session_calls start
