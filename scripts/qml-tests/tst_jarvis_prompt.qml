@@ -42,8 +42,9 @@ Item {
         function intent(name) {}
         property var acknowledged: []
         property var confirmed: null
+        property var cancelled: null
         function shownApproval(item, hold) { acknowledged = acknowledged.concat([{ item: item, hold: hold }]); }
-        function cancelApproval(hold) {}
+        function cancelApproval(hold, source) { cancelled = { hold: hold, source: source }; }
         function confirmApproval(hold, how) { confirmed = hold; }
         property var always: null
         function alwaysApproval(hold, checked) { always = { hold: hold, checked: checked }; }
@@ -61,6 +62,7 @@ Item {
         property bool presented: true
         property bool visible: true
         property bool presentationAvailable: true
+        property bool delayFeedback: false
         // QtTest's root is a QQuickView, while the second window is a QML Window.
         property var sourceWindow: root.Window.window
         property int frames: 0
@@ -73,7 +75,7 @@ Item {
                 if (!presentedHost.presentationAvailable) return;
                 presentedHost.frames++;
                 presentedHost.feedbackSubmitted(presentedHost.frames);
-                presentedHost.feedbackPresented(presentedHost.frames);
+                if (!presentedHost.delayFeedback) presentedHost.feedbackPresented(presentedHost.frames);
             }
         }
     }
@@ -117,7 +119,8 @@ Item {
         physical: false, verb: "Confirm", destructive: false, text: "Send the summary to Dana?" } })
     function ownerQuestion(id, text) {
         return session({ approval: { kind: "held", purpose: "question", id: id, gen: 1, op: 2, digest: "d",
-            text: text, shownAt: 0, played: true, grantable: false, destructive: false, details: "", label: "" } });
+            text: text, shownAt: 0, played: true, since: null, timeoutMs: 120000,
+            grantable: false, destructive: false, details: "", label: "" } });
     }
     // A held files.write of LINES numbered lines.
     function write(id, lines) {
@@ -164,6 +167,9 @@ Item {
             service.sessionState = null;
             service.acknowledged = [];
             service.confirmed = null;
+            service.cancelled = null;
+            presentedHost.presented = true;
+            presentedHost.delayFeedback = false;
             service.always = null;
             service.microphoneMute = { kind: "ready", muted: false };
             presentedHost.presentationAvailable = true;
@@ -497,6 +503,59 @@ Item {
             compare(service.confirmed, null);
             mouseClick(yes);
             compare(service.confirmed.id, "new");
+        }
+
+        function test_owner_question_answers_wait_for_playback() {
+            const state = root.ownerQuestion("q", "Pay North Street Water $46.20?");
+            state.approval.played = false;
+            put(state);
+            tryVerify(() => acknowledgedOn(bubble, "q"));
+            mouseClick(answer("No"));
+            mouseClick(answer("Yes"));
+            compare(service.confirmed, null);
+            compare(service.cancelled, null);
+            put(root.ownerQuestion("q", state.approval.text));
+            mouseClick(answer("No"));
+            compare(service.cancelled.source, "button");
+            compare(service.cancelled.hold.id, "q");
+        }
+
+        function test_owner_question_lost_presentation_withdraws() {
+            put(root.ownerQuestion("q", "Pay North Street Water $46.20?"));
+            tryVerify(() => acknowledgedOn(bubble, "q"));
+            const yes = answer("Yes");
+            mousePress(yes);
+            presentedHost.presented = false;
+            compare(service.cancelled.hold.id, "q");
+            compare(service.cancelled.source, undefined);
+            presentedHost.presented = true;
+            mouseRelease(yes);
+            mouseClick(yes);
+            compare(service.confirmed, null);
+            verify(!bubble.approvalPresented);
+        }
+
+        function test_owner_question_too_tall_withdraws_before_speech() {
+            const text = "Pay North Street Water $46.20? ".repeat(16);
+            const layer = presentedOn(360, 360, root.ownerQuestion("tall", text));
+            tryVerify(() => service.cancelled !== null);
+            compare(service.cancelled.hold.id, "tall");
+            compare(service.cancelled.source, undefined);
+            verify(!acknowledgedOn(layer, "tall"));
+        }
+
+        function test_owner_question_hidden_before_feedback_stays_withdrawn() {
+            presentedHost.delayFeedback = true;
+            const layer = presentedOn(root.width, root.height, root.ownerQuestion("hidden", "Pay North Street Water $46.20?"));
+            tryVerify(() => layer.submittedFrames.some(frame => frame.hold.id === "hidden"));
+            const serial = layer.submittedFrames.find(frame => frame.hold.id === "hidden").serial;
+            layer.plateLayer.visible = false;
+            verify(service.cancelled !== null);
+            compare(service.cancelled.hold.id, "hidden");
+            compare(service.cancelled.source, undefined);
+            layer.plateLayer.visible = true;
+            presentedHost.feedbackPresented(serial);
+            verify(!acknowledgedOn(layer, "hidden"));
         }
 
         // A held request is acknowledged on the frames of the window that

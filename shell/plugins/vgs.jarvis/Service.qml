@@ -917,9 +917,16 @@ Item {
         return shell.configure.set("alwaysAllow", list.filter(item => item.grant !== key));
     }
 
-    function cancelApproval(hold) {
+    function cancelApproval(hold, source) {
         if (hold === null || lifetime.kind !== "ready" || cause !== "" || !child.running) return;
-        send({ type: "intent", intent: "cancel", gen: hold.gen, id: hold.id });
+        // Only the card's No answers the main. The deny shortcut and loss
+        // of the card withdraw the question without an answer.
+        const cancel = { type: "intent", intent: "cancel", gen: hold.gen, id: hold.id };
+        if (hold.purpose === "question" && source === "button") {
+            cancel.source = source;
+            cancel.digest = hold.digest;
+        }
+        send(cancel);
     }
 
     function sendIntent(name) {

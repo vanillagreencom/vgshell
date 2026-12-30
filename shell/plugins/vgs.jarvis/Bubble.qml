@@ -221,6 +221,7 @@ Item {
     readonly property bool platesPresented: wanted && visible && overlayFits
         && plateHost !== null && plateHost.presented === true
     onPlateWindowChanged: {
+        withdrawQuestion(drawnQuestion);
         approvalFrames = [];
         synchronizedHold = null;
         submittedFrames = [];
@@ -270,6 +271,7 @@ Item {
     // whole and at once while a request holds, so no faded frame
     // acknowledges it.
     readonly property bool approvalWhole: hold !== null && textCard.consentText === hold.text
+        && (hold.purpose !== "question" || hold.id !== withdrawnQuestion && wanted && placed && textCard.visible && !menuOpened)
         && approvalText.height >= approvalText.implicitHeight
         && textCard.opacity === 1
         && overlay.x + textCard.x + approvalText.x >= 0 && overlay.x + textCard.x + approvalText.x + approvalText.width <= width
@@ -279,8 +281,20 @@ Item {
         && (plateHost === null || plateHost.viewportReady !== false)
     readonly property bool approvalPresented: platesPresented && displayedHold !== null && hold !== null
         && displayedHold.id === hold.id && displayedHold.digest === hold.digest && displayedHold.gen === hold.gen && displayedHold.op === hold.op
-        && approvalWhole
+        && approvalWhole && (hold.purpose !== "question" || presentationAvailable)
+    // A loss ends this question even if the same card returns before the
+    // daemon processes the withdrawal. Never acknowledge its queued frames.
+    property string withdrawnQuestion: ""
+    property var drawnQuestion: null
+    function withdrawQuestion(request) {
+        if (request?.purpose !== "question" || service === null || request.id === withdrawnQuestion) return;
+        withdrawnQuestion = request.id;
+        service.cancelApproval(request);
+    }
+    onApprovalPresentedChanged: if (!approvalPresented) withdrawQuestion(displayedHold)
+    onApprovalWholeChanged: if (!approvalWhole) withdrawQuestion(drawnQuestion)
     onHoldChanged: {
+        if (hold?.id !== drawnQuestion?.id) drawnQuestion = null;
         if (hold === null || displayedHold === null || hold.id !== displayedHold.id
                 || hold.gen !== displayedHold.gen || hold.op !== displayedHold.op || hold.digest !== displayedHold.digest) displayedHold = null;
         timeHold();
@@ -319,6 +333,11 @@ Item {
     // the pointer's hover over an answer, can still acknowledge it.
     // https://doc.qt.io/qt-6/qquickwindow.html#afterSynchronizing
     function approvalPolished() {
+        // Wait for the plate's first configured viewport before judging fit.
+        if (hold?.purpose === "question" && wanted && visible && placed && plateHost?.viewportReady !== false) {
+            if (!approvalWhole) withdrawQuestion(hold);
+            else drawnQuestion = hold;
+        }
         approvalFrames.push(wanted && visible && placed && approvalWhole ? hold : null);
     }
     function approvalSynchronized() {
@@ -400,7 +419,8 @@ Item {
         countHold();
     }
     function countHold() {
-        holdLeft = Math.max(0, Math.ceil((Session.APPROVAL_TIMEOUT_MS - (Date.now() - holdArrived)) / 1000));
+        const duration = hold?.purpose === "question" ? hold.timeoutMs : Session.APPROVAL_TIMEOUT_MS;
+        holdLeft = Math.max(0, Math.ceil((duration - (Date.now() - holdArrived)) / 1000));
     }
     Timer {
         interval: root.holdStep
@@ -762,7 +782,10 @@ Item {
 
     visible: shown && (closing ? lastPlacement !== null : hold === null || placed)
     Component.onCompleted: if (service !== null) service.attachBubble(root)
-    Component.onDestruction: if (service !== null) service.detachBubble(root)
+    Component.onDestruction: if (service !== null) {
+        withdrawQuestion(drawnQuestion);
+        service.detachBubble(root);
+    }
 
     // The orb's box: the orb's drawn square around the fixed centre,
     // as wide as the look's layout. Everything else stands from it.
@@ -971,6 +994,7 @@ Item {
                 room: root.atTop ? root.height - root.look.layout.margin - (overlay.y + overlay.cardEdge)
                     : overlay.y + overlay.cardEdge - root.look.layout.margin
                 hold: root.hold
+                answerReady: root.approvalPresented && hold?.played === true && hold.shownAt !== null && hold.since === null
                 holdLeft: root.holdLeft
                 holdStep: root.holdStep
                 unavailableReason: root.approvalUnavailable ? root.unavailableReason : ""
@@ -983,7 +1007,7 @@ Item {
                 visible: root.cardShown && textCard.drawn
                 x: Math.round(overlay.centre - width / 2)
                 y: root.atTop ? overlay.cardEdge : overlay.cardEdge - height
-                onCancelled: if (root.service !== null) root.service.cancelApproval(root.displayedHold)
+                onCancelled: if (root.service !== null) root.service.cancelApproval(root.displayedHold, "button")
                 onConfirmed: if (root.service !== null) root.service.confirmApproval(root.displayedHold, "button")
                 onAlwaysToggled: checked => { if (root.service !== null) root.service.alwaysApproval(root.displayedHold, checked); }
                 onPageActivated: (page, tab) => { if (root.service !== null && root.service.shell !== null) root.service.shell.surfaces.openPage(page, tab); }
