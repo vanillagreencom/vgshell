@@ -3,6 +3,7 @@ import QtTest
 import Quickshell.Hyprland
 import Quickshell.Io
 import qs.Core
+import "../../shell/Core/Lifetime.js" as Lifetime
 import "../../shell/plugins/vgs.settings"
 
 // HyprlandState's binds read, which the key capture's hint reads: a failed
@@ -50,7 +51,7 @@ Item {
         }
 
         function test_key_resolution_lifetime_data() {
-            return ["inactive", "ordinary", "ordinary-during-keys", "ordinary-failure-during-keys", "matching", "expired", "older-during-new", "queued", "repeated", "changed-layout", "matching-failure", "policy-refusal", "stale-failure", "reactivated", "old-helper", "busy", "slow-keys", "slow-helper"].map(name => ({ tag: name, kind: name }));
+            return ["inactive", "ordinary", "ordinary-during-keys", "ordinary-failure-during-keys", "matching", "expired", "older-during-new", "queued", "repeated", "changed-layout", "matching-failure", "policy-refusal", "stale-failure", "reactivated", "old-helper", "fifo", "disconnect", "disposed", "slow-keys", "slow-helper"].map(name => ({ tag: name, kind: name }));
         }
 
         // expected-log: hyprland: devices=failed status=1 -- matching-failure supplies the real reader failure
@@ -91,11 +92,48 @@ Item {
                     compare(owner.devicesFailure, failure);
                     return;
                 }
-                if (data.kind === "busy") {
-                    owner.resolveKeys(["SUPER+K"], value => answers.push(value));
-                    compare(answers.length, 1);
-                    compare(answers[0].error, "refused: keymap=busy");
+                if (["fifo", "disconnect", "disposed"].indexOf(data.kind) !== -1) {
+                    read.readDone(a, keysText(), "");
+                    const order = [];
+                    const lifetime = Lifetime.create(error => { throw error; });
+                    const plugin = owner.provider({ onDispose: lifetime.register, get active() { return lifetime.active; } });
+                    plugin.resolveKeys(["SUPER+K"], value => order.push(value.ok ? "B" : value.error));
+                    owner.resolveKeys(["SUPER+L"], value => { order.push("C"); answers.push(value); });
+                    compare(order, []);
                     compare(owner.keyResolution.token, a);
+                    if (data.kind === "disconnect") {
+                        owner.active = false;
+                        compare(order, ["refused: keymap=inactive", "C"]);
+                        compare(lifetime.count, 0);
+                        compare(answers.length, 2);
+                        compare(answers[0].error, "refused: keymap=inactive");
+                        compare(answers[1].error, "refused: keymap=inactive");
+                        read.readDone(a, keysText(), "");
+                        compare(answers.length, 2);
+                        compare(order, ["refused: keymap=inactive", "C"]);
+                        return;
+                    }
+                    if (data.kind === "disposed") lifetime.drain();
+                    helper(owner).finish(0, 0, resolved());
+                    compare(answers.length, 1);
+                    compare(answers[0].ok, true);
+                    compare(order, []);
+                    const b = owner.keyResolution.token;
+                    verify(b !== a);
+                    if (data.kind === "fifo") {
+                        compare(owner.keyResolution.keys, ["SUPER+K"]);
+                        read.readDone(b, keysText(), "");
+                        helper(owner).finish(0, 0, resolved());
+                        compare(order, ["B"]);
+                    }
+                    compare(owner.keyResolution.keys, ["SUPER+L"]);
+                    read.readDone(owner.keyResolution.token, keysText(), "");
+                    helper(owner).finish(0, 0, resolved());
+                    compare(order, data.kind === "fifo" ? ["B", "C"] : ["C"]);
+                    compare(lifetime.count, 0);
+                    compare(answers.length, 2);
+                    compare(answers[1].ok, true);
+                    compare(owner.keyResolution, null);
                     return;
                 }
                 if (data.kind === "slow-keys") {

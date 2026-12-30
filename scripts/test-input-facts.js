@@ -153,7 +153,7 @@ const client = extra => Object.assign({ address: "0xabc", mapped: true, visible:
     monitor: 0, workspace: { id: 1, name: "1" } }, extra);
 const monitor = { id: 0, name: "WL-1", x: 0, y: 0, activeWorkspace: { id: 1 }, specialWorkspace: { id: 0 } };
 const layers = (extra = {}) => ({ "WL-1": { levels: { "3": [Object.assign({ namespace: "vgs:layer", x: 0, y: 30, w: 400, h: 30 }, extra)] } } });
-const lowerLayers = level => ({ "WL-1": { levels: { [level]: [{ namespace: "vgs:background", x: 0, y: 0, w: 800, h: 600 }] } } });
+const lowerLayers = (level, x = 0, y = 0) => ({ "WL-1": { levels: { [level]: [{ namespace: "vgs:background", x, y, w: 800, h: 600 }] } } });
 const cursor = { x: 150, y: 150 };
 const entries = [{ id: "editor", startupClass: "editor", terminal: false }, { id: "terminal", startupClass: "foot", terminal: true }];
 const batch = (extra = {}) => {
@@ -171,17 +171,26 @@ function dispatchChecks(dispatch) {
         parts: [{ x: 110, y: 5, w: 20, h: 10 }, { x: 200, y: 5, w: 20, h: 10 }] };
     const gap = { x: 150, y: 40 };
     const protectedLayer = target("vgs", "vgs:layer");
+    const translated = {
+        monitors: [{ ...monitor, x: -500, y: 200 }, { ...monitor, id: 1, name: "WL-2" }],
+        clients: [client({ at: [-400, 230] })],
+        layers: { ...layers({ pid: 42, x: -500, y: 230 }), "WL-2": { levels: { "3": [] } } }
+    };
+    translated.layers["WL-1"].levels["2"] = [{ namespace: "vgs:bar", x: -500, y: 200, w: 400, h: 30 }];
     same(dispatch.INPUT_STATE_REQUEST, "j/clients;j/activewindow;j/monitors;j/layers;j/cursorpos", "one compositor snapshot owns every input fact");
     const rows = [
+        ["bar on offset output", translated, { x: -350, y: 210 }, false, target("vgs", "vgs:bar")],
+        ["card on offset output", translated, { x: -380, y: 240 }, false, protectedLayer, [mask]],
+        ["gap on offset output", translated, { x: -350, y: 240 }, false, target("application", "editor", "0xabc"), [mask]],
         ["focused application", {}, null, false, target("application", "editor", "0xabc")],
         ["pointed application", {}, { x: 150, y: 150 }, false, target("application", "editor", "0xabc")],
         ...[[1000, 400], [-1000, -400]].flatMap(([x, y]) => [
             ["translated overlay " + x, { clients: [client({ at: [x + 100, y + 100] })], monitors: [{ ...monitor, x, y }],
-                layers: layers({ y: 100, h: 100 }) }, { x: x + 150, y: y + 150 }, false, target("vgs", "vgs:layer")],
+                layers: layers({ x, y: y + 100, h: 100 }) }, { x: x + 150, y: y + 150 }, false, target("vgs", "vgs:layer")],
             ["translated lower layer under application " + x, { clients: [client({ at: [x + 100, y + 100] })], monitors: [{ ...monitor, x, y }],
-                layers: lowerLayers("0") }, { x: x + 150, y: y + 150 }, false, target("application", "editor", "0xabc")],
+                layers: lowerLayers("0", x, y) }, { x: x + 150, y: y + 150 }, false, target("application", "editor", "0xabc")],
             ["translated lower layer without application " + x, { clients: [], active: {}, monitors: [{ ...monitor, x, y }],
-                layers: lowerLayers("1") }, { x: x + 150, y: y + 150 }, false, target("vgs", "vgs:background")]
+                layers: lowerLayers("1", x, y) }, { x: x + 150, y: y + 150 }, false, target("vgs", "vgs:background")]
         ]),
         ["application covers VGS background", { layers: lowerLayers("0") }, { x: 150, y: 150 }, false, target("application", "editor", "0xabc")],
         ["application covers VGS bottom layer", { layers: lowerLayers("1") }, { x: 150, y: 150 }, false, target("application", "editor", "0xabc")],
@@ -231,9 +240,6 @@ function dispatchChecks(dispatch) {
     const duplicate = layers({ pid: 42 });
     duplicate["WL-1"].levels["3"].push(duplicate["WL-1"].levels["3"][0]);
     check("identical geometry is ambiguous", gap, [mask, mask], protectedLayer, { ...overlay, layers: duplicate });
-    const translated = { ...overlay, monitors: [{ ...monitor, x: -500, y: 200 }], clients: [client({ at: [-400, 230] })] };
-    check("a second output translates the gap", { x: -350, y: 240 }, [mask], app, translated);
-    check("a second output translates the mask", { x: -380, y: 240 }, [mask], protectedLayer, translated);
     const moved = { ...mask.parts[0], x: 160 };
     const shrunk = { ...mask.parts[1], w: 5 };
     const history = dispatch.inputMaskHistory(mask.parts);
@@ -446,12 +452,12 @@ const controls = [
     [dispatchFile, dispatchChecks, "layer level list", 'if (!Array.isArray(surfaces)) return refusal("layers");', 'if (false) return refusal("layers");'],
     [dispatchFile, dispatchChecks, "layer output identity", "origins.length !== 1", "false"],
     [dispatchFile, dispatchChecks, "layer output origin", "!Number.isFinite(origins[0].x) || !Number.isFinite(origins[0].y)", "false"],
-    [dispatchFile, dispatchChecks, "layer horizontal translation", "surface.x + origin.x", "surface.x"],
-    [dispatchFile, dispatchChecks, "layer vertical translation", "surface.y + origin.y", "surface.y"],
+    [dispatchFile, dispatchChecks, "mask horizontal translation", "layer.x - monitor.x", "layer.x"],
+    [dispatchFile, dispatchChecks, "mask vertical translation", "layer.y - monitor.y", "layer.y"],
     [dispatchFile, dispatchChecks, "retired layers have no input recipient", "if (surface && surface.pid === -1) continue;", "if (false) continue;"],
     [dispatchFile, dispatchChecks, "numeric rectangle coordinates", "[r.x, r.y, r.w, r.h].every(Number.isFinite)", "true"],
     [dispatchFile, dispatchChecks, "layer namespace", '!rect(surface) || typeof surface.namespace !== "string"', "!rect(surface) || false"],
-    [dispatchFile, dispatchChecks, "VGS layer pointer protection", 'surface.namespace.indexOf("vgs:") === 0 && contains(absolute, point)', 'surface.namespace.indexOf("vgs:") === 0 && false'],
+    [dispatchFile, dispatchChecks, "VGS layer pointer protection", 'surface.namespace.indexOf("vgs:") === 0 && contains(surface, point)', 'surface.namespace.indexOf("vgs:") === 0 && false'],
     [dispatchFile, dispatchChecks, "application covers only lower VGS layers", "if (Number(level) >= 2)", "if (true)"],
     [dispatchFile, dispatchChecks, "desktop lower-layer protection", "lowerLayer = surface.namespace;", "lowerLayer = null;"],
     [dispatchFile, dispatchChecks, "window rectangle observation", 'if (!rect(box)) return refusal("window-shape");', 'if (false) return refusal("window-shape");'],
