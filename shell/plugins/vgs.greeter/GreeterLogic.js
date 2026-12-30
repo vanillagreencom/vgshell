@@ -539,7 +539,7 @@ function unattendedRestartState(step, choices, saved) {
                 hint: mode === "always" ? RESTART_RISK : "The next restart can skip both password prompts",
                 action: mode, actionValue: mode };
         }
-        reading = ["Choice unavailable", "Pick a different duration in [Settings](page:vgs.greeter/Settings/unattendedRestartMode)"];
+        reading = ["Choice unavailable", "Pick a [different duration](page:vgs.greeter/Settings/unattendedRestartMode)"];
     } else if (step.state === "absent" || step.state === "nixos") {
         reading = ["Boot setup unsupported", "This needs a supported encrypted disk, security chip and VGS login screen"];
     } else if (step.state === "denied") {

@@ -2694,6 +2694,10 @@ cs_shots() {
     tab="${tabs[-1]}"
     at="$(ipc smoke scrollTo "$settings_kind" vgs.settings 0)" && [[ $at == "["* ]] || fail "the Google Drive $tab tab did not scroll to its top: ${at:-no reply}"
     link_hover_shot "googledrive-$m-$s-page-$tab-hover-guide" "Open the step-by-step guide"
+    # Needs attention can push the first Replace link below the guide's screen.
+    if ! at="$(ipc smoke revealText "$settings_kind" vgs.settings RowAction Replace)" || [[ ! $at =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+      row_class=operation fail "the Google Drive $tab tab did not reveal Replace: ${at:-no reply}"
+    fi
     link_hover_shot "googledrive-$m-$s-page-$tab-hover-replace" Replace
     link_focus_shot "googledrive-$m-$s-page-$tab-focus-guide" "Open the step-by-step guide"
     link_focus_shot "googledrive-$m-$s-page-$tab-focus-replace" Replace

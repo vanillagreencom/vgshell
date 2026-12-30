@@ -852,7 +852,7 @@ function accountValue(presence, record) {
 function initializationValue(cloud, presence) {
     if (!cloud.twoWaySync) return { tone: "ok", text: "Copy-only selected" };
     if (!pairListValid(cloud)) return { tone: "warning", text: "Folder list needed", available: false, hint: "Start the folder pair list again first" };
-    if (cloud.pairs.length === 0) return { tone: "info", text: "Folder pair needed", available: false, hint: "Add a folder pair on Settings first" };
+    if (cloud.pairs.length === 0) return { tone: "info", text: "Folder pair needed", available: false, hint: "Add a folder pair first" };
     if (cloud.pairs.some(function (p) { return p.state === "running"; }))
         return { tone: "info", text: "Operation running", available: false, hint: "Wait for the current operation to finish" };
     if (presence === null || presences(presence).some(function (p) { return p !== "present"; }))

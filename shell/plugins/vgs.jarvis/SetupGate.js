@@ -224,7 +224,7 @@ function homeStep(cause, home, repair, copy) {
     if (value.action !== undefined) {
         if (home.kind !== "ready") return { tone: "warning", text: TO_DO, hint: home.kind === "reading"
             ? "Jarvis is finding the file in your [Home folder](page:vgs.jarvis/Settings/home)"
-            : "Jarvis could not find the file. Check your [Home folder in Settings](page:vgs.jarvis/Settings/home)." };
+            : "Jarvis could not find the file. Check your [Home folder](page:vgs.jarvis/Settings/home)." };
         value.file = home.path + HOME_FILES[value.action];
     }
     if (home.kind === "ready") {
@@ -248,7 +248,7 @@ var PACKAGE_SETUP = {
 function homePackageStep(home, main, copy) {
     if (home === undefined || home.kind !== "ready") return { tone: "warning", text: TO_DO, hint: home !== undefined && home.kind === "reading"
         ? "Jarvis is checking how to repair your Home folder"
-        : "Jarvis could not check the repair route. Choose another [Home folder in Settings](page:vgs.jarvis/Settings/home)." };
+        : "Jarvis could not check the repair route. Choose another [Home folder](page:vgs.jarvis/Settings/home)." };
     if (home.repair.kind === "setup") {
         var route = homeSetupRoute(main === true);
         return { tone: "warning", text: TO_DO, action: route, hint: PACKAGE_SETUP[route] };
