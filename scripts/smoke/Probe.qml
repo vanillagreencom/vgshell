@@ -2333,8 +2333,12 @@ Scope {
                         const item = items[j];
                         if (visited.has(item)) continue;
                         visited.add(item);
-                        for (const child of item.children || []) items.push(child);
-                        for (const resource of item.resources || []) items.push(resource);
+                        // QsMenuOpener.children is a model, not a list of
+                        // objects (Quickshell 2b4501a core/qsmenu.hpp).
+                        if (item instanceof Item || item instanceof Scope)
+                            for (const child of item.children || []) items.push(child);
+                        if (item instanceof Item)
+                            for (const resource of item.resources) items.push(resource);
                         const tracker = item.tracker;
                         const popup = item instanceof PopupWindow ? item
                             : tracker === undefined || tracker === null ? null : tracker.popup;

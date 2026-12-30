@@ -1120,13 +1120,35 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
     pointer_at="$2 $3"
     [[ $start == "$failures" ]]
   }
+  # The grab log records a request. The keyboard can still be on a bar.
+  # keyboardFocus reads the active item of each backing window, including
+  # menu and list windows nested under their anchors (Probe.qml).
+  bc_owner_focus_read() {
+    ipc smoke keyboardFocus | py_reply 'import json,sys
+d=json.load(sys.stdin)
+windows=d.get("windows", [])
+if d.get("status") != "read" or len(windows) != 1:
+    print(d)
+else:
+    window=windows[0]
+    target=sys.argv[1]
+    bar=":vgs:bar:" in window and "/popup:" not in window
+    panel=window.startswith("SummonPopup:"+target+":") or window.startswith("SummonLayer:vgs:panel:")
+    print("ready" if not bar and (target=="popup" or panel) else window)' "$1"
+  }
+  bc_owner_key() { # ID or popup, then wtype arguments
+    local target="$1" start="$failures"
+    shift
+    expect_poll "$target has the keyboard before $*" ready bc_owner_focus_read "$target"
+    [[ $start == "$failures" ]] && type_keys "$@"
+  }
   bc_owner_press_checks() {
     local key="bar:$bc_first" x y start="$failures"
     read -r x y < <(bc_owner_point vgs.jarvis) || return 1
     [[ $x =~ ^[0-9]+$ && $y =~ ^[0-9]+$ ]] || return 1
     right_click "$x" "$y" || return 1
     expect_poll "the right click opens the Jarvis menu" true ipc smoke readInstance "$key" vgs.jarvis frameMenuOpen
-    type_keys -k Escape || return 1
+    bc_owner_key popup -k Escape || return 1
     expect_poll "the Jarvis menu closes" false ipc smoke readInstance "$key" vgs.jarvis frameMenuOpen
     expect_poll "the menu releases its grab" True bc_owner_grabs
     wheel "$x" "$y" 1 || return 1
@@ -1201,11 +1223,11 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
   }
   bc_owner_types() { # ID LABEL
     local was
-    was="$(ipc smoke focused panel "$1")" && type_keys -k Tab || return 1
+    was="$(ipc smoke focused panel "$1")" && bc_owner_key "$1" -k Tab || return 1
     expect_poll "$2: Tab moves the focus in $1" moved bc_owner_moved "$1" "$was"
   }
   bc_owner_escapes() { # ID LABEL
-    type_keys -k Escape || return 1
+    bc_owner_key "$1" -k Escape || return 1
     expect_poll "$2: Escape reaches $1 and closes it" closed bc_state "$1"
   }
   bc_owner_menu() { ipc smoke readInstance "bar:$bc_first" "$1" frameMenuOpen; }
@@ -1251,12 +1273,12 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
     bc_owner_rest && read -r x y < <(bc_owner_point vgs.clock) || return 1
     right_click "$x" "$y" || return 1
     expect_poll "a right click opens Clock's menu from nothing" true bc_owner_menu vgs.clock
-    type_keys -k Escape || return 1
+    bc_owner_key popup -k Escape || return 1
     expect_poll "Escape reaches Clock's menu and closes it" false bc_owner_menu vgs.clock
     bc_owner_to vgs.tailscale "for Clock's menu" && right_click "$x" "$y" || return 1
     expect_poll "a right click opens Clock's menu over a panel" true bc_owner_menu vgs.clock
     expect_poll "Clock's menu closed the panel" none bc_others ""
-    type_keys -k Escape || return 1
+    bc_owner_key popup -k Escape || return 1
     expect_poll "Escape reaches the menu that replaced a panel" false bc_owner_menu vgs.clock
     bc_owner_rest && right_click "$x" "$y" || return 1
     expect_poll "a right click opens Clock's menu" true bc_owner_menu vgs.clock
@@ -1268,7 +1290,7 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
     right_click "$x" "$y" || return 1
     expect_poll "a second right click on Clock closes its menu" false bc_owner_menu vgs.clock
     bc_owner_free "after Clock's menu" || return 1
-    bc_owner_tray_menu "tray by key" && type_keys -k Escape || return 1
+    bc_owner_tray_menu "tray by key" && bc_owner_key popup -k Escape || return 1
     expect_poll "Escape reaches the tray menu and closes it" absent bc_owner_tray
     bc_owner_rest && bc_owner_tray_menu "tray to panel" && bc_owner_to vgs.tailscale "from a tray menu" || return 1
     expect_poll "the tray menu is closed" absent bc_owner_tray
@@ -1279,15 +1301,15 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
   bc_owner_output_open() { ipc smoke scopedItemRead panel vgs.sound Section Output Select listOpen; }
   bc_owner_list() {
     bc_owner_rest && bc_owner_to vgs.sound "Sound for its list" || return 1
-    type_keys -k space || return 1
+    bc_owner_key vgs.sound -k space || return 1
     expect_poll "Space opens Sound's output list" true bc_owner_output_open
     expect "Sound stays open under its list" open bc_state vgs.sound
-    type_keys -k Escape || return 1
+    bc_owner_key popup -k Escape || return 1
     expect_poll "Escape closes the list" false bc_owner_output_open
     expect_poll "Sound has the keyboard again" true ipc smoke windowFocused panel vgs.sound
     expect "Sound stays open after its list" open bc_state vgs.sound
     bc_owner_types vgs.sound "after its list" || return 1
-    type_keys -M shift -k Tab -m shift -k space || return 1
+    bc_owner_key vgs.sound -M shift -k Tab -m shift -k space || return 1
     expect_poll "Space opens the list again" true bc_owner_output_open
     bc_owner_to vgs.tailscale "over Sound's open list"
   }
@@ -1320,8 +1342,8 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
   # The pointer goes from Tailscale's icon along the bar and off it, over
   # the first output's window and beside the panel. Hyprland can give the
   # keyboard to the bar there, so the panel takes it back (PopupGrab.qml
-  # barPassed). A key sent before that would miss the panel: the shell's
-  # line for the grab says when to type.
+  # barPassed). The shell's line proves it asked. bc_owner_key waits for
+  # the compositor's reply.
   bc_owner_past() { # LABEL
     local lists line='popup grab: popups=1 bars=2 top=vgs\.tailscale$'
     bc_owner_to vgs.tailscale "$1" && hover 2200 634 || return 1
@@ -1443,7 +1465,7 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
     wait "$locker" || return 1
     expect_poll "neither the lock nor the release opened anything" none bc_others ""
     bc_owner_free "after the lock" && bc_owner_to vgs.clock "after the lock" || return 1
-    type_keys -k Escape || return 1
+    bc_owner_key vgs.clock -k Escape || return 1
     expect_poll "Escape closes the panel opened after the lock" closed bc_state vgs.clock
     bc_owner_free "after the panel that followed the lock"
   }
