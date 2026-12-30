@@ -366,7 +366,6 @@ FocusScope {
                 text: view.text
                 muted: view.muted
                 lines: view.lines
-                plainLines: true
                 hint: view.hint
                 hintLink: view.link === null ? "" : view.link.text
                 onHintLinkActivated: page.panel.openLink(page.row.id, view.link)
@@ -738,9 +737,8 @@ FocusScope {
                 ]
 
                 trailing: [
-                    Button {
+                    RowAction {
                         text: "Open"
-                        variant: "secondary"
                         anchors.verticalCenter: parent.verticalCenter
                         visible: page.row !== null && page.row.opens !== "" && !page.isSelf
                         enabled: page.editable
@@ -872,7 +870,7 @@ FocusScope {
                         onPageActivated: (id, tab) => page.panel.openPage(id, tab)
                     }
 
-                    // The fields of no group, in one box.
+                    // The fields of no group, in one list.
                     GroupList {
                         boxed: true
                         padsRows: true

@@ -14,10 +14,9 @@ import "Steps.js" as Steps
 // (Steps.lineButtons), and emits `actionPressed` with the one pressed;
 // `actionReply`, the last refusal of their presses, reads in place of the
 // entry's own. A presence
-// or a state that needs the user draws as a Badge in the tone the entry
-// carries, a state's further lines each as a Badge of that tone under it,
-// and its hint, the state's sentence where the state carries one, wrapped
-// under them; any other value as one line of text, a time through
+// or a state that needs the user draws as a Badge after the label.
+// Its hint and further lines wrap under the row. Other values draw
+// as one line of text, a time through
 // Timestamp; an entry its plugin will publish soon as Checking…
 // (Steps.statusView). A presence
 // list draws its label and hint alone, "None detected" while the list is

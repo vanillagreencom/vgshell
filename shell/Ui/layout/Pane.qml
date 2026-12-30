@@ -8,8 +8,8 @@ import qs.Ui
 // put switches at the row's end, before the Settings gear when one shows.
 // A plugin names each in `switches`, a PaneSwitch with its name, state and
 // action, and the pane draws every one the same way: its name in the hint
-// role, then the compact switch, each pair and the gear `stack.inline`
-// apart. A switch named as the title, such as Bluetooth's, draws no name:
+// role, then the compact switch `stack.inline` away. Separate pairs
+// by `stack.page`. A switch named as the title, such as Bluetooth's, draws no name:
 // the title already says what it switches off. A switch's
 // `disabledReason` and `unlock` act as on a Switch. No other control in
 // `titleContent` stands in for a header switch
@@ -121,7 +121,7 @@ Item {
         return pairs;
     }
     readonly property real switchHeight: Math.max(0, ...shownPairs.map(pair => pair.control.height))
-    readonly property real switchRoom: shownPairs.length > 0 ? shownPairs.reduce((sum, pair) => sum + pair.width, 0) + shownPairs.length * Theme.stack.inline : 0
+    readonly property real switchRoom: shownPairs.reduce((sum, pair) => sum + pair.width + switchRow.spacing, 0)
     readonly property real titleRowHeight: hasTitle ? Math.max(title !== "" ? titleLabel.implicitHeight : 0, titleSlot.implicitHeight, switchHeight, gear.item ? gear.item.height : 0) : 0
     readonly property real subtitleHeight: subtitleSlot.implicitHeight
     readonly property real subtitleGap: titleRowHeight > 0 && subtitleHeight > 0 ? Theme.row.lineGap : 0
@@ -326,7 +326,7 @@ Item {
             id: switchRow
             x: root.contentWidth - root.gearRoom - width
             height: root.titleRowHeight
-            spacing: Theme.stack.inline
+            spacing: Theme.stack.page
 
             Repeater {
                 id: switchPairs
