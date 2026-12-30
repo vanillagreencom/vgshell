@@ -92,7 +92,7 @@ function sentence(call, scope, grant) {
         // A session grant names both ends and what it leaves to main (D134).
         if (grant !== undefined) text = "Forward requests from Jarvis Voice session " + grant.id + " to " + grant.main
             + " for this live session? This approves sending only. Destructive actions, money and outside commitments need approval at main."
-            + " Requests and answers appear in your Slack channel. Say stop forwarding, press Stop or close the conversation to end this permission."
+            + " Answers come back in this conversation. Say stop forwarding, press Stop or close the conversation to end this permission."
             + "\nFirst request:\n" + args.text;
         break;
     }

@@ -38,7 +38,7 @@ Both read the same Jarvis home, the folder Home folder names. [What belongs in m
 
 ## The answer
 
-On Jarvis main, Jarvis Voice watches for Jarvis's answer to a request it handed over. When a conversation is open, it speaks the answer at the next pause, starting with "From my main brain:". A long answer starts with "From my main brain, in brief:" and gives its opening. Otherwise it shows a notification that Jarvis answered. On a Jarvis satellite, Jarvis main's answer arrives in your Slack channel.
+Jarvis Voice watches for Jarvis's answer to a request it handed over. When a conversation is open, it speaks the answer at the next pause, starting with "From my main brain:". A long answer starts with "From my main brain, in brief:" and gives its opening. Otherwise it shows a notification that Jarvis answered.
 
 ## Your choices
 

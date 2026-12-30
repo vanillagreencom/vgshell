@@ -8,7 +8,8 @@ flowchart LR
     Voice -->|does local work| Satellite[This computer]
     Voice -->|forwards| Package[Jarvis package on this computer]
     Package -->|delivers or keeps trying| Main[Jarvis on Jarvis main]
-    Main -->|answers| Slack[Your Slack channel]
+    Main -->|returns the answer| Voice
+    Main -->|sends a decision, an answer after 10 min, or a file| Slack[Your Slack channel]
 ```
 
 ## Choosing Jarvis main
@@ -40,7 +41,7 @@ A satellite never writes its own memory. When you ask Jarvis Voice on a satellit
 
 When the package delivers the request, Jarvis Voice says it reached Jarvis main. When the package cannot deliver it yet, the request waits in this computer's outbox, and the Jarvis package keeps sending it. Jarvis Voice says the request is queued and not delivered yet, with the cause of the last attempt when the package gives one.
 
-Jarvis on Jarvis main acts on the request under its own rules. The request and Jarvis main's answer appear in your Slack channel. [How do requests and decisions reach Jarvis?](https://github.com/vanillagreencom/kendex/blob/main/skills/jarvis/documentation/HIW-messages.md#a-second-machine) explains a second machine from the Jarvis package's side.
+Jarvis on Jarvis main acts on the request under its own rules. Jarvis Voice watches for the answer and delivers it in the conversation: it speaks the answer at the next pause while the conversation is open, or shows a notification that opens the answer in the Console when the conversation ended or voice is muted. Your Slack channel shows only a question that needs your decision, a final answer that arrives more than ten minutes after the request, and an answer with a file. [How do requests and decisions reach Jarvis?](https://github.com/vanillagreencom/kendex/blob/main/skills/jarvis/documentation/HIW-messages.md#a-second-machine) explains a second machine from the Jarvis package's side.
 
 ## Related pages
 
