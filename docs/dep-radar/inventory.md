@@ -55,4 +55,4 @@ Run this in the pin-move item the owner approves, for the release `v<V>` that th
 3. Update `screenTask` in `artifacts.json`: the version, the commit, the URL, the archive's bytes and SHA-256, and the SHA-256 of each of the three programs. Update the version and commit in the header of `ScreenTask.js`.
 4. Run the verify command and the live set in the nested test desktop. Use `scripts/jarvis-selftest.sh --skydive INPUT --brain ID --out DIR` with the inputs named in the script header. Read each turn's screen events, Skydive report and spoken answer before taking the pin.
 
-The new version reaches a computer with the VGS release. Jarvis then says that the installed program is not the version it knows, and the user installs it again in Setup.
+The new version reaches a computer with the VGS release. Jarvis then says that the installed program is not the version it knows, and the user installs it again with Set up Skydive beside Skydive program, under Skydive on the Jarvis page's Settings tab.
