@@ -81,18 +81,17 @@ function dictationSetup(value, state) {
 // The value of the status row of COMMAND, one the manifest gives a floor:
 // missing, below its floor or installed. OUTDATED is the requirements
 // capability's list of the plugin's commands the core's last scan read
-// below their floor. The row offers no action: the page's Requirements
-// section installs or updates it.
+// below their floor. The reading offers no action. The tool's row on
+// Settings installs or updates it.
 function flooredValue(command, missing, outdated) {
     if (missing.indexOf(command) !== -1) return { tone: "warning", text: "Not installed" };
     if (outdated.indexOf(command) !== -1) return { tone: "warning", text: "Needs an update" };
     return { tone: "ok", text: "Installed" };
 }
 
-// The Setup section of the Jarvis page (the manifest's `Setup` group): its
-// summary and one entry per setup step. The required steps come only from
-// the causes the daemon publishes, ChainedEngine's one readiness judge, by
-// the step each cause names; the optional ones from their own readers.
+// The hidden setup summary and the required steps in Needs attention
+// follow the causes the daemon publishes through ChainedEngine. Each
+// cause names a step. The optional steps on Settings have their own readers.
 var REQUIRED = { home: "setupHome", guidance: "setupHome", speech: "setupVoice", brain: "setupModel" };
 var STEP_NAMES = { setupHome: "Home folder", setupVoice: "Voice", setupModel: "AI model" };
 // What the Voice step and the ElevenLabs voices row say after a failed read
@@ -286,11 +285,9 @@ var HOME_READY = { tone: "ok", text: "Done" };
 // kendex's refresh in the Repair window. A reading that is no answer, such
 // as `unknown`, reads Could not check and names kendex's own fix for a
 // source copy behind the home's record, `kendex source refresh`, which
-// changes no file in the folder (KEN-5547). The row is optional: an update
-// or a failed check never makes Jarvis Voice wait, so it raises no Setup
-// needed, and a caution draws its warning chip on this row alone
-// (Steps.stepView). A missing kendex links the required tools, whose own
-// step reads To do.
+// changes no file in the folder (KEN-5547). A pending update or failed
+// check on this optional row never blocks Jarvis Voice. Its caution appears
+// on this row alone (Steps.stepView). A missing kendex links to Needs attention.
 var TOOLS_HINT = "[Install the missing tools](page:vgs.jarvis/Settings/Attention) first";
 var SOURCE_REFRESH = "kendex source refresh gets the package source again without changing a file in this folder";
 var COULD_NOT_CHECK = "Could not check";
