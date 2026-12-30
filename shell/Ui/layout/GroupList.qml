@@ -36,6 +36,9 @@ Item {
     property bool boxed: false
     property bool padsRows: false
     readonly property real rowPadding: boxed && padsRows ? Theme.groupList.paddingY : 0
+    // A nested list shares its outer edges with its parent's row. Only the
+    // parent pads those edges, so a setting and its extras have one pitch.
+    readonly property real edgePadding: parent !== null && parent.parent instanceof GroupList && parent.parent.rowPadding > 0 ? 0 : rowPadding
 
     readonly property real inkAbove: boxed ? 0 : column.shown.length === 0 ? 0 : Theme.inkAbove(column.shown[0])
     readonly property real inkBelow: boxed ? 0 : height - column.height + (column.shown.length === 0 ? 0 : Theme.inkBelow(column.shown[column.shown.length - 1]))
@@ -71,7 +74,7 @@ Item {
         readonly property var shown: children.filter(child => child.visible && child.width > 0 && child.height > 0)
         readonly property var tops: {
             const out = [];
-            let y = root.rowPadding;
+            let y = root.edgePadding;
             shown.forEach((child, i) => {
                 if (i > 0) y += root.boxed ? 2 * root.rowPadding + Theme.divider.thickness : Theme.groupList.gap - root.headingLift(child);
                 out.push(y);
@@ -84,7 +87,7 @@ Item {
 
         width: root.width
         implicitWidth: Math.max(0, ...shown.map(child => child.width))
-        implicitHeight: shown.length === 0 ? 0 : tops[tops.length - 1] + shown[shown.length - 1].height + root.rowPadding
+        implicitHeight: shown.length === 0 ? 0 : tops[tops.length - 1] + shown[shown.length - 1].height + root.edgePadding
         onTopsChanged: place()
         Component.onCompleted: place()
     }
