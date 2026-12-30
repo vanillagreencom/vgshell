@@ -241,13 +241,14 @@ world(async () => {
             const w = await make(folder, { turns: [[{ stream: parts, hold: gate }]] }, { manual: true });
             const reply = w.say("fixture");
             try {
-                const pending = w.read(reply, texts => texts.length === parts.length);
+                // A missing partial flag fails the timer check first. The
+                // harness then cancels the outstanding read during cleanup.
+                const pending = reply.events.next().catch(error => error);
                 await w.until(() => w.timers.length === 1, "the opening timer");
                 w.advance();
-                const first = await pending;
-                assert.equal(first.reason, null);
-                assert.equal(Buffer.byteLength(first.texts.join("")), 14);
-                assert.deepEqual(first.texts.map(text => Buffer.byteLength(text)), [7, 7]);
+                const first = await bounded(pending, "first partial");
+                assert.deepEqual(first.value, { kind: "text", text: parts[0] });
+                assert.deepEqual(await w.read(reply, texts => texts.length === 1), { texts: parts.slice(1), reason: null });
                 assert.deepEqual(w.timers.map(timer => timer.cleared), [true], "the deadline releases both sentences");
                 assert.equal(fs.existsSync(gate), false);
                 fs.writeFileSync(gate, "");

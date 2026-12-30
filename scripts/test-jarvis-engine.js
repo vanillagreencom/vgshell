@@ -167,6 +167,11 @@ function rig(kit, server, options = {}) {
             executions.push(call);
             done(options.screenResult);
         } });
+    if (options.checkWindows) router.register("windows", { commands: ["hyprctl"], timeoutMs: 30000, cancellable: false,
+        start(call, done) {
+            executions.push(call);
+            done({ outcome: "completed", content: "Draft window" });
+        } });
     if (options.fleet) router.register("guidance", { commands: [], timeoutMs: 30000, cancellable: false, fleet: () => true,
         start(call, done) {
             executions.push(call);
@@ -2080,6 +2085,7 @@ async function cases(kit, server, only = null, mutation = false) {
         labels: ["desktop", "screen"], screenTask: { end: "done" } };
     for (const [name, result, answer, expected] of [
         ["silent", completedScreen, "", "Skydive finished the task."],
+        ["read-after", completedScreen, "", "Skydive finished the task."],
         ["muted", completedScreen, "", "Skydive finished the task."],
         ["spoken", completedScreen, "The draft is saved.", "The draft is saved."],
         ["blocked", { outcome: "failed", content: "Skydive could not finish the task.", screenTask: { end: "blocked" } },
@@ -2093,10 +2099,13 @@ async function cases(kit, server, only = null, mutation = false) {
             ? { id: "folder", name: "files_mkdir", arguments: { path: path.join(w.workspace, "new") } }
             : { id: "screen", name: "screen_task", arguments: { task: "Save the draft.", name: "Save draft" } };
         const end = gate();
-        server.replies.push(calls(call), name === "stop" ? pause(end) : text(answer));
+        server.replies.push(calls(call));
+        if (name === "read-after") server.replies.push(calls({ id: "check", name: "windows_list", arguments: {} }));
+        server.replies.push(name === "stop" ? pause(end) : text(answer));
         await confirmRelease(w);
-        await requested(w, first + 2, "the brain receives the result");
-        assert.equal(w.executions.length, 1);
+        await requested(w, first + (name === "read-after" ? 3 : 2), "the brain receives the result");
+        assert.deepEqual(w.executions.map(call => call.id),
+            name === "read-after" ? ["screen.task", "windows.list"] : [result ? "screen.task" : "files.mkdir"]);
         if (name === "stop") {
             w.runner.dispatch({ type: "stop" });
             end.open();
@@ -2106,7 +2115,7 @@ async function cases(kit, server, only = null, mutation = false) {
         assert.deepEqual(control.spoken, name === "muted" || expected === "" ? [] : [expected]);
         assert.deepEqual(assistantCaptions(w).filter(row => row[2] === "final").map(row => row[4]), expected ? [expected] : []);
         assert.deepEqual(w.faults, []);
-    }, { screenResult: result, actionApproval: true, filesExecutor: true });
+    }, { screenResult: result, actionApproval: true, filesExecutor: true, checkWindows: name === "read-after" });
 
     await run("screen-setup-answer", async w => {
         await say(w, utterance("How do I use Skydive?"));

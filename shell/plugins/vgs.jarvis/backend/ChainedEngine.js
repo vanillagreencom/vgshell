@@ -1957,7 +1957,8 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     const READINESS_KEYS = new Set(Object.values(ScreenTask.READINESS_LINES).map(normalizedLine));
     function callLine(c, turn, tool, value) {
         const result = value.results?.[0];
-        turn.completion = undefined;
+        // A read can check the action's effect without replacing its result.
+        if (Tools.TABLE[tool]?.effect !== "read") turn.completion = undefined;
         if (value.final && tool === "screen.task") {
             turn.completion = ScreenTask.completionLine(value.outcome, result.item.content);
         } else if (value.final && value.outcome === "completed"
