@@ -29,7 +29,14 @@ Item {
     readonly property var steps: shell === null ? null : shell.system.state
     readonly property var step: steps === null ? null : steps.greeter
     readonly property bool ready: step !== null && step !== undefined && step.state === "ready"
-    readonly property var values: ({ greeter: Logic.stepState(step), theme: Logic.themeState(ready, copied) })
+    readonly property var unattendedRestart: steps === null ? null : steps["unattended-restart"]
+    readonly property var restartChoices: Logic.unattendedRestartChoices(unattendedRestart)
+    readonly property var values: ({
+        greeter: Logic.stepState(step),
+        unattendedRestartChoices: restartChoices,
+        unattendedRestart: Logic.unattendedRestartState(unattendedRestart, restartChoices, shell === null ? "" : shell.settings.unattendedRestartMode),
+        theme: Logic.themeState(ready, copied)
+    })
     readonly property string helperPath: String(Qt.resolvedUrl("bin/copy-theme")).replace(/^file:\/\//, "")
 
     onShellChanged: publish()

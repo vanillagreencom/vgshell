@@ -26,7 +26,7 @@ case "${1-}" in
 esac
 uid="$(id -u)"; gid="$(id -g)"; user="$(id -un)"
 ((uid != 0)) || { echo "$suite: status=not-measured reason=runs-as-root"; exit 77; }
-for tool in unshare setsid script find mount sh sha256sum; do
+for tool in unshare setsid script find mount sh sha256sum jq; do
   command -v "$tool" >/dev/null || { echo "$suite: status=not-measured missing=$tool"; exit 77; }
 done
 unshare_bin="$(command -v unshare)"; setsid_bin="$(command -v setsid)"; script_bin="$(command -v script)"
@@ -61,6 +61,7 @@ cp -- "$repo/config/system/udev/69-vgs-disk-sleep.rules" "$disk_rule_src"
 cp -- "$repo/config/system/udev/90-vgs-wake.rules" "$wake_src"
 cp -R -- "$repo/config/system/greeter" "$greeter_src"
 cp -R -- "$repo/config/system/kill-switch" "$vgs/config/system/kill-switch"
+cp -R -- "$repo/config/system/unattended-restart" "$vgs/config/system/unattended-restart"
 cp -- "$repo/shell/plugins/vgs.greeter/Greeter.qml" "$vgs/shell/plugins/vgs.greeter/Greeter.qml"
 cp -- "$repo/shell/greeter.qml" "$vgs/shell/greeter.qml"
 # The greeter account runs the install tree, so only its owner, root as the
@@ -612,7 +613,7 @@ last_out_is() { test "$(tail -n 1 "$tmp/out")" == "$1"; }
 sudo_calls() { cat -- "$tmp/sudo.log" 2>/dev/null; }
 no_sudo() { test ! -e "$tmp/sudo.log"; }
 state_json() { # STATE-REASON per step, table order
-  printf '{"steps":{"apple-displays":{"state":"%s","reason":"%s"},"disk-sleep":{"state":"absent","reason":"no-disk"},"i2c-dev":{"state":"%s","reason":"%s"},"service-bluetooth":{"state":"%s","reason":"%s"},"service-avahi":{"state":"%s","reason":"%s"},"service-tailscaled":{"state":"%s","reason":"%s"},"service-cups":{"state":"%s","reason":"%s"},"service-sshd":{"state":"%s","reason":"%s"},"tailscale-operator":{"state":"%s","reason":"%s"},"tailscale-account-add":{"state":"needed","reason":"account-add"},"greeter":{"state":"%s","reason":"%s"},"bandwhich-capture":{"state":"absent","reason":"bandwhich-missing"},"reboot-notice":{"state":"absent","reason":"hook-missing"},"voxtype-engine":{"state":"absent","reason":"command-missing"},"vgs-quickshell-repository":{"state":"absent","reason":"command-missing"},"wake-sources":{"state":"absent","reason":"no-device"},"dns-cloudflare":{"state":"absent","reason":"networkmanager-missing"},"dns-google":{"state":"absent","reason":"networkmanager-missing"},"dns-custom":{"state":"absent","reason":"networkmanager-missing"},"vpn-kill-switch":{"state":"%s","reason":"%s"},"power-key":{"state":"unknown","reason":"logind-unavailable","values":["poweroff","suspend","hibernate","ignore"],"value":null,"present":true},"lid-switch":{"state":"unknown","reason":"logind-unavailable","values":["suspend","hibernate","ignore"],"value":null,"present":false},"wifi-hotspot":{"state":"absent","reason":"wifi-missing"},"airplay-send-ports":{"state":"ready","reason":"firewall-off"}}}' "$@"
+  printf '{"steps":{"apple-displays":{"state":"%s","reason":"%s"},"disk-sleep":{"state":"absent","reason":"no-disk"},"i2c-dev":{"state":"%s","reason":"%s"},"service-bluetooth":{"state":"%s","reason":"%s"},"service-avahi":{"state":"%s","reason":"%s"},"service-tailscaled":{"state":"%s","reason":"%s"},"service-cups":{"state":"%s","reason":"%s"},"service-sshd":{"state":"%s","reason":"%s"},"tailscale-operator":{"state":"%s","reason":"%s"},"tailscale-account-add":{"state":"needed","reason":"account-add"},"greeter":{"state":"%s","reason":"%s"},"bandwhich-capture":{"state":"absent","reason":"bandwhich-missing"},"reboot-notice":{"state":"absent","reason":"hook-missing"},"voxtype-engine":{"state":"absent","reason":"command-missing"},"vgs-quickshell-repository":{"state":"absent","reason":"command-missing"},"wake-sources":{"state":"absent","reason":"no-device"},"dns-cloudflare":{"state":"absent","reason":"networkmanager-missing"},"dns-google":{"state":"absent","reason":"networkmanager-missing"},"dns-custom":{"state":"absent","reason":"networkmanager-missing"},"vpn-kill-switch":{"state":"%s","reason":"%s"},"power-key":{"state":"unknown","reason":"logind-unavailable","values":["poweroff","suspend","hibernate","ignore"],"value":null,"present":true},"lid-switch":{"state":"unknown","reason":"logind-unavailable","values":["suspend","hibernate","ignore"],"value":null,"present":false},"wifi-hotspot":{"state":"absent","reason":"wifi-missing"},"airplay-send-ports":{"state":"ready","reason":"firewall-off"},"unattended-restart":{"state":"absent","reason":"boot-setup-unsupported","values":["next","always"],"value":null,"present":false}}}' "$@"
 }
 step_state() { # STEP: the state status --json reads for it
   "${row_env[@]}" "$vgs/bin/vgshell" system status --json </dev/null 2>/dev/null |
@@ -871,7 +872,7 @@ run "a step name with a path is refused" 2 "vgs-system: refused: step=../apple-d
 run "status takes only --json" 2 "vgs-system: refused: argument=x" status x
 check "a refused invocation runs no sudo" no_sudo
 check "a refused invocation asks nothing" test ! -e "$tmp/gum.log"
-for value_step in power-key lid-switch; do
+for value_step in power-key lid-switch unattended-restart; do
   run "a value step requires its value: $value_step" 2 "vgs-system: refused: count=1 verb=apply" apply "$value_step"
   run "a value step rejects extra arguments: $value_step" 2 "vgs-system: refused: count=3 verb=apply" apply "$value_step" ignore extra
   for invalid in "" reboot 'suspend; true' $'ignore\npoweroff'; do
@@ -879,8 +880,545 @@ for value_step in power-key lid-switch; do
   done
 done
 run "lid has no poweroff choice" 2 "vgs-system: refused: value=poweroff step=lid-switch" apply lid-switch poweroff
+run "turning unattended restart off takes no value" 2 "vgs-system: refused: count=2 verb=undo" undo unattended-restart always
 check "invalid values never authorize sudo" no_sudo
 check "invalid values never ask a root question" test ! -e "$tmp/gum.log"
+
+# The scratch tree has no UEFI boot setup. Both accepted choices reach that
+# refusal, even if the caller supplies a terminal that would approve Apply.
+tree_snapshot >"$tmp/before-tree"
+for mode in next always; do
+  run_tty "unattended restart $mode refuses an unsupported boot setup" 1 apply unattended-restart "$mode"
+  check "$mode names the unsupported boot setup" out_has "vgs-system: refused: state=absent reason=boot-setup-unsupported step=unattended-restart"
+done
+run "undo without an unattended restart record succeeds" 0 "" undo unattended-restart
+check "undo without a record reports the untouched state" out_is "ok system=unattended-restart state=untouched"
+tree_snapshot >"$tmp/after-tree"
+check "the unsupported boot setup and untouched undo write nothing" untouched
+check "no unsupported boot operation authorizes sudo" no_sudo
+check "no unsupported boot operation asks for consent" test ! -e "$tmp/gum.log"
+
+# The step's reading from its root transaction's owner is data: each word
+# must be one the table names, or the step reads unknown and offers nothing.
+unattended_lib="$vgs/bin/lib/unattended-restart.py"
+cp -- "$unattended_lib" "$tmp/unattended-restart.py.orig"
+while IFS='|' read -r reading want; do
+  printf 'print(%s)\n' "$(python3 -c 'import sys; print(repr(sys.argv[1]))' "$reading")" >"$unattended_lib"
+  check "unattended restart reading [$reading] reads $want" test "$(step_state unattended-restart)" == "$want"
+done <<'READINGS'
+ready armed always true|ready armed
+needed off - true|needed off
+ready armed sometimes true|unknown probe-malformed
+ready armed next;true true|unknown probe-malformed
+ready Armed next true|unknown probe-malformed
+granted armed next true|unknown probe-malformed
+needed off - maybe|unknown probe-malformed
+needed off - true extra|unknown probe-malformed
+|unknown probe-malformed
+READINGS
+printf 'raise SystemExit(1)\n' >"$unattended_lib"
+check "a failed unattended restart reading reads unknown" test "$(step_state unattended-restart)" == "unknown probe-failed"
+printf 'print("ready armed next true")\n' >"$unattended_lib"
+run_tty "an armed restart choice cannot be replaced by another" 1 apply unattended-restart always
+check "replacing an armed choice names its state" out_has "vgs-system: refused: state=ready reason=armed step=unattended-restart"
+check "a refused replacement authorizes no sudo" no_sudo
+cp -- "$tmp/unattended-restart.py.orig" "$unattended_lib"
+
+# Enable, each boot image build and each boot accept a boot partition only
+# when its Limine menu holds the two entries apply rebuilds and every file
+# on it is one the step knows; anything else could boot a stock image that
+# unlocks with the TPM key without using it up. The owner's own judge reads
+# a scratch partition: the row's two managed entries under PREFIX, each path
+# ending in SUFFIX, the row's global lines and entries, and its files. FILE
+# is empty, FILE:limine holds the installed Limine's bytes, FILE:other other
+# bytes, DIR:locked is a directory no one can list, and FILE:menu moves the
+# menu there from the partition's top.
+unattended_entries() { # MENU_FILE FILE[:KIND]...: the judge's three files, or its refusal and text
+  python3 -I - "$unattended_lib" "$@" <<'PYENTRIES'
+import importlib.util, sys, tempfile
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("unattended", sys.argv[1])
+owner = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(owner)
+with tempfile.TemporaryDirectory() as esp, tempfile.TemporaryDirectory() as loaders:
+    (Path(loaders) / "BOOTX64.EFI").write_bytes(b"limine x64")
+    menu, locked = Path(esp, "limine.conf"), []
+    for spec in sys.argv[3:]:
+        name, _, kind = spec.partition(":")
+        path = Path(esp, name)
+        if kind == "menu":
+            menu = path
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if kind == "locked":
+            path.mkdir()
+            (path / "file").write_bytes(b"")
+            locked.append(path)
+            continue
+        path.write_bytes({"limine": b"limine x64", "other": b"another loader"}.get(kind, b""))
+    menu.parent.mkdir(parents=True, exist_ok=True)
+    menu.write_bytes(Path(sys.argv[2]).read_bytes())
+    for path in locked:
+        path.chmod(0)
+    try:
+        files = owner.boot_entries(Path(esp), Path.read_bytes, "11111111-2222-3333-4444-555555555555", "root", Path(loaders))
+        print("ok", *(path.relative_to(esp).as_posix() for path in files))
+    except owner.Refusal as refusal:
+        print("refused", refusal)
+        print(refusal.text)
+    finally:
+        for path in locked:
+            path.chmod(0o700)
+PYENTRIES
+}
+root_args='rd.luks.name=11111111-2222-3333-4444-555555555555=root rd.luks.uuid=11111111-2222-3333-4444-555555555555 root=/dev/mapper/root rw'
+menu_entry() { # TITLE PREFIX IMAGE SUFFIX: an entry in the shape apply rebuilds
+  printf '/%s\n    protocol: linux\n    kernel_path: boot():/%s\n    module_path: boot():/%s\n    cmdline: %s\n' \
+    "$1" "$2vmlinuz-linux$4" "$2$3$4" "$root_args"
+}
+unattended_menu() { # PREFIX SUFFIX GLOBAL ENTRIES: write the row's menu to $tmp/limine.conf
+  {
+    printf 'timeout: 2\neditor_enabled: no\n%b' "${3//ROOT/$root_args}"
+    menu_entry main "$1" initramfs-linux.img "$2"
+    menu_entry recovery "$1" initramfs-linux-fallback.img "$2"
+    printf '%b' "${4//ROOT/$root_args}"
+  } >"$tmp/limine.conf"
+}
+while IFS='|' read -r name prefix suffix global entries files want; do
+  unattended_menu "$prefix" "$suffix" "$global" "$entries"
+  read -ra extra <<<"$files"
+  base=("${prefix}vmlinuz-linux" "${prefix}initramfs-linux.img" "${prefix}initramfs-linux-fallback.img" amd-ucode.img EFI/BOOT/BOOTX64.EFI:limine)
+  check "boot partition with $name reads $want" test "$(unattended_entries "$tmp/limine.conf" "${base[@]}" "${extra[@]}" | head -n 1)" == "$want"
+done <<'MENUS'
+Limine, its menu, the kernel, two images, microcode and systemd's random seed|||||EFI/limine/BOOTX64.EFI:limine loader/random-seed|ok vmlinuz-linux initramfs-linux.img initramfs-linux-fallback.img
+the managed files in a subdirectory|0123abcd/linux/||||EFI/limine/BOOTX64.EFI:limine|ok 0123abcd/linux/vmlinuz-linux 0123abcd/linux/initramfs-linux.img 0123abcd/linux/initramfs-linux-fallback.img
+a hashed managed path|0123abcd/linux/|#c0ffee||||refused boot-entry-hashed
+the menu editor on|||editor_enabled: yes\n|||refused boot-menu-editor-enabled
+an entry on another volume||||/other\n    protocol: linux\n    kernel_path: fslabel(other):/vmlinuz-linux\n    module_path: fslabel(other):/initramfs-linux.img\n    cmdline: ROOT\n||refused boot-entry-unmanaged entry="other"
+a same-root entry with a microcode module||||/extra\n    protocol: linux\n    kernel_path: boot():/vmlinuz-linux\n    module_path: boot():/amd-ucode.img\n    module_path: boot():/initramfs-linux.img\n    cmdline: ROOT\n||refused boot-entry-unmanaged entry="extra"
+a same-root entry with rd.luks.options||||/extra\n    protocol: linux\n    kernel_path: boot():/vmlinuz-linux\n    module_path: boot():/initramfs-linux.img\n    cmdline: ROOT rd.luks.options=discard\n||refused boot-entry-unmanaged entry="extra"
+a same-root fallback of another kernel||||/extra\n    protocol: linux\n    kernel_path: boot():/vmlinuz-linux-lts\n    module_path: boot():/initramfs-linux-lts-fallback.img\n    cmdline: ROOT\n|vmlinuz-linux-lts initramfs-linux-lts-fallback.img|refused boot-entry-unmanaged entry="extra"
+a same-root entry behind a macro|||${ARGS}=ROOT\n|/extra\n    protocol: linux\n    kernel_path: boot():/vmlinuz-linux\n    module_path: boot():/initramfs-linux.img\n    cmdline: ${ARGS}\n||refused boot-entry-unmanaged found=macro
+a UKI entry under a custom name||||/uki\n    protocol: efi\n    path: boot():/arch-linux.uki\n|arch-linux.uki|refused boot-entry-unmanaged entry="uki"
+a UKI under a custom name no entry names|||||arch-linux.uki|refused boot-file-unmanaged path="arch-linux.uki"
+a kernel-install initrd and loader entry|||||arch/6.12.1/linux arch/6.12.1/initrd loader/entries/arch-6.12.1.conf|refused boot-file-unmanaged path="arch/6.12.1/initrd"
+another initramfs|||||initramfs-linux-old.img|refused boot-file-unmanaged path="initramfs-linux-old.img"
+another loader at the fallback path|||||EFI/BOOT/BOOTX64.EFI:other|refused boot-loader-differs path="EFI/BOOT/BOOTX64.EFI"
+a second limine.conf|||||EFI/BOOT/limine.conf|refused boot-menu-unsupported count=2
+a menu where Limine does not look|||||EFI/vendor/limine.conf:menu|refused boot-menu-unsupported path="EFI/vendor/limine.conf"
+a directory no one can list|||||EFI/vendor:locked|refused boot-file-unreadable path="EFI/vendor"
+MENUS
+# The refusal on a setup like limine-mkinitcpio-hook's names the two menu
+# options the owner turns off, since the step never edits the menu: the
+# words are the product's answer to the user.
+snapshot_entry='/Snapshots\n//1 2026-12-01\n    protocol: linux\n    kernel_path: boot():/0123abcd/limine_history/vmlinuz-linux#c0ffee\n    module_path: boot():/0123abcd/limine_history/initramfs-linux.img#c0ffee\n    cmdline: ROOT rootflags=subvol=/@/.snapshots/1/snapshot\n'
+unattended_menu 0123abcd/linux/ '#c0ffee' '' "$snapshot_entry"
+unattended_entries "$tmp/limine.conf" 0123abcd/linux/vmlinuz-linux 0123abcd/linux/initramfs-linux.img 0123abcd/linux/initramfs-linux-fallback.img \
+  0123abcd/limine_history/vmlinuz-linux 0123abcd/limine_history/initramfs-linux.img EFI/BOOT/BOOTX64.EFI:limine >"$tmp/hook-layout"
+check "the hook's layout refuses its snapshot entry" test "$(head -n 1 "$tmp/hook-layout")" == 'refused boot-entry-unmanaged entry="1 2026-12-01"'
+check "the hook's layout refusal names the path checksums option" grep -qF 'ENABLE_VERIFICATION in /etc/limine-entry-tool.conf' "$tmp/hook-layout"
+check "the hook's layout refusal names the snapshot entries option" grep -qF '(limine-snapper-sync)' "$tmp/hook-layout"
+
+# The judges run against a scratch journal and synthetic mount, package,
+# boot menu and disk inputs. A hook that waits on the lock fails this row.
+unattended_rejudge() { # MOMENT CASE: refusal, or phase, cause, phase at wipe, remaining slot ids and greetd configuration
+  timeout 20 python3 -I - "$unattended_lib" "$1" "$2" "$tmp" "$BASH" <<'PYREJUDGE'
+import ast, contextlib, fcntl, importlib.util, io, json, os, subprocess, sys, tempfile
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("unattended", sys.argv[1])
+owner = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(owner)
+moment, judged, temp, bash = sys.argv[2:]
+identity = "11111111-2222-3333-4444-555555555555"
+with tempfile.TemporaryDirectory(dir=temp) as scratch:
+    owner.RECORD_DIR = Path(scratch, "system")
+    owner.RECORD = owner.RECORD_DIR / "unattended-restart.json"
+    owner.RESTART_LOCK = owner.RECORD_DIR / "unattended-restart.lock"
+    owner.MARK = owner.RECORD_DIR / "unattended-restart.check"
+    owner.PROOF, owner.CONSUMED, owner.LOGIN_CONFIG = (Path(scratch, name) for name in ("proof", "consumed", "login"))
+    owner.DMI = Path(scratch, "dmi")
+    owner.BOOT_ID = Path(scratch, "boot-id")
+    owner.BOOT_ID.write_text(identity + "\n")
+    owner.LOADER_PARTITION = Path(scratch, "loader")
+    owner.LOADER_PARTITION.write_bytes(b"\0" * 4 + (identity + "\0").encode("utf-16-le"))
+    owner.trusted = lambda path: None
+    device = Path(scratch, "stand-in")
+    token = {"type": "systemd-tpm2", "keyslots": ["1"], owner.TAG: {"mode": "always"}}
+    disk = {"keyslots": {"0": {"type": "luks2"}, "1": {"type": "luks2"}}, "tokens": {"0": token}}
+    seen = []
+    def run(*args, data=None, prompt=False):
+        if args == ("pacman", "-Qq"):
+            return "\n".join([judged, *installed]).encode()
+        if args[0] == "findmnt":
+            if judged == "mount-unreadable":
+                raise PermissionError(13, "denied")
+            rows = [{"target": "/", "fsroot": "/", "fstype": "ext4", "partuuid": None},
+                    {"target": "/boot", "fsroot": "/inner" if judged == "subdirectory" else "/",
+                     "fstype": "vfat", "partuuid": identity},
+                    {"target": "/boot-backup", "fsroot": "/", "fstype": "ext4", "partuuid": None}]
+            if judged == "nested":
+                rows.append({"target": "/boot/EFI/old loader", "fsroot": "/", "fstype": "tmpfs", "partuuid": None})
+            return json.dumps({"filesystems": rows}).encode()
+        if args == ("systemd-cryptenroll", "--wipe-slot=1", device):
+            if judged == "failed-stop":
+                raise owner.Refusal("systemd-cryptenroll-failed")
+            seen.append(owner.load()["phase"])
+            disk["keyslots"].pop("1"), disk["tokens"].pop("0")
+            return b""
+        if args == ("sync", device):
+            return b""
+        raise AssertionError(args)
+    def entries(*args):
+        if judged == "refuses":
+            raise owner.Refusal('boot-entry-unmanaged entry="Snapshots"', owner.SNAPSHOT_TEXT)
+        if judged == "unreadable":
+            raise PermissionError(13, "denied", "/boot/EFI")
+        return {}
+    owner.run, owner.boot_entries = run, entries
+    owner.header = lambda _: {"keyslots": dict(disk["keyslots"]), "tokens": dict(disk["tokens"])}
+    owner.journal_disk = lambda rec: device
+    owner.RECORD_DIR.mkdir()
+
+    installed = []
+    releases = []
+    def hook(verb="judge-packages"):
+        if verb == "judge-packages":
+            installed.append("limine-entry-tool")
+        sys.argv = [sys.argv[0], verb]
+        sys.stdin = io.StringIO("limine-entry-tool\n")
+        owner.main()
+
+    # A synchronous callback at unlock fixes the order without a sleep.
+    # The hook must return before the interrupted holder can proceed.
+    flock = fcntl.flock
+    def release(fd, op):
+        if op == fcntl.LOCK_UN and owner.load() and owner.load()["phase"] in {"armed", "spent"}:
+            releases.append(1)
+            if judged in {"release", "next-release", "failed-stop"} and len(releases) == 1:
+                hook()
+            if judged == "bound" and len(releases) <= 3:
+                hook("judge")
+            if judged == "after-release" and len(releases) == 1:
+                flock(fd, op)
+                hook()
+                return
+        flock(fd, op)
+    fcntl.flock = release
+
+    if moment == "holders":
+        # The handoff belongs to every transaction, including early returns.
+        tree = ast.parse(Path(sys.argv[1]).read_text())
+        callers = {fn.name for fn in tree.body if isinstance(fn, ast.FunctionDef)
+                   and any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                           and node.func.id == "transaction" for node in ast.walk(fn))}
+        print(",".join(sorted(callers)))
+        sys.exit()
+    if moment in {"enable", "apply", "greetd"}:
+        owner.installed = lambda: None
+        owner.eligible = lambda uid: "user"
+        owner.greeter_base = lambda: b""
+        owner.root_mapping = lambda: (identity, "root", device)
+        owner.recovery_slot = lambda device, metadata: "0"
+        def image_probe(identity, name):
+            owner.boot_layout(identity, name)
+            raise owner.Refusal("image-check-reached")
+        owner.boot_image = image_probe
+    if moment == "apply":
+        root = Path(scratch)
+        owner.HOOK = root / "hook"
+        owner.CONFIG = root / "config"
+        owner.PACMAN_HOOK = root / "pacman.hook"
+        owner.GATE = root / "gate"
+        owner.GREETER_DROP = root / "greeter.conf"
+        owner.IMAGES = {kind: (owner.RECORD_DIR / kind, options)
+                        for kind, (_, options) in owner.IMAGES.items()}
+        images = {kind: root / (kind + ".img") for kind in owner.IMAGES}
+        for path in images.values():
+            path.write_bytes(b"old")
+        owner.os.sync = lambda: None
+        owner.inspect_image = lambda path: ["systemd-cryptsetup-generator", "usr/lib/vgs-unattended-restart"]
+        owner.os.geteuid = lambda: 0
+        disk = {"keyslots": {"0": {"type": "luks2"}}, "tokens": {}}
+        header_file = root / "header"
+        header_file.write_bytes(owner.encode(disk))
+        owner.header = lambda _: json.loads(header_file.read_bytes())
+        imports = []
+        def image(identity, name):
+            owner.boot_layout(identity, name)
+            return root / "kernel", images
+        owner.boot_image = image
+
+        def held(path):
+            fd = os.open(path, os.O_RDONLY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            finally:
+                os.close(fd)
+            return False
+
+        def verify_passphrase(device, slot):
+            assert slot == "0" and held(owner.RECORD_DIR) and held(owner.RESTART_LOCK)
+        owner.verify_passphrase = verify_passphrase
+
+        def commands(*args, data=None, prompt=False):
+            if args == ("pacman", "-Qq"):
+                if judged == "failed-read" and imports == ["pending"]:
+                    raise owner.Refusal("pacman-failed")
+            if args[0] == "systemd-escape":
+                return b"escaped"
+            if args[0] == "mkinitcpio":
+                Path(args[args.index("--generate") + 1]).write_bytes(b"new")
+                hook("judge")
+                return b""
+            if args == ("systemctl", "daemon-reload"):
+                return b""
+            if args[0] == "systemd-cryptenroll" and prompt:
+                assert held(owner.RECORD_DIR) and held(owner.RESTART_LOCK)
+                assert owner.PACMAN_HOOK.is_file()
+                disk["keyslots"]["1"] = {"type": "luks2"}
+                disk["tokens"]["0"] = {"type": "systemd-tpm2", "keyslots": ["1"]}
+                header_file.write_bytes(owner.encode(disk))
+                if judged == "prompt":
+                    hook()
+                return b""
+            if args[:2] == ("cryptsetup", "open") and "--token-only" in args:
+                return b""
+            if args[:3] == ("cryptsetup", "token", "import"):
+                token = json.loads(data)
+                mode = token[owner.TAG]["mode"]
+                assert owner.load()["phase"] == "enrolling"
+                if mode == "always":
+                    if judged == "before-mode":
+                        os._exit(31)
+                    if judged == "after-read":
+                        hook()
+                imports.append(mode)
+                disk["tokens"]["0"] = token
+                header_file.write_bytes(owner.encode(disk))
+                if (mode, judged) in {("pending", "after-import"), ("pending", "image-build"),
+                                      ("pending", "foreign"), ("always", "after-mode")}:
+                    os._exit(31)
+                return b""
+            if args == ("systemd-cryptenroll", "--wipe-slot=1", device):
+                disk.update(owner.header(device))
+                run(*args)
+                header_file.write_bytes(owner.encode(disk))
+                return b""
+            return run(*args, data=data, prompt=prompt)
+        owner.run = commands
+
+        def check_clean():
+            assert owner.header(device) == {"keyslots": {"0": {"type": "luks2"}}, "tokens": {}}
+            assert not owner.RECORD.exists()
+            assert all(path.read_bytes() == b"old" for path in images.values())
+            assert not any(path.exists() for path in (owner.HOOK, owner.CONFIG, owner.GATE,
+                                                       owner.PACMAN_HOOK, owner.GREETER_DROP))
+            assert not any(path.exists() for path, _ in owner.IMAGES.values())
+            assert owner.RESTART_LOCK.exists()
+
+        def image_build():
+            """Run the installed hook's build(), with this process as its judge; return the files it missed."""
+            source = owner.HOOK.read_text()
+            calls, answers, judge = root / "calls", root / "answers", root / "python3"
+            for old, new in (("source=/etc/initcpio/vgs-unattended-restart\n", f"source={owner.GATE}\n"),
+                             ("((EUID == 0))", "((1))"), ("/usr/bin/python3 ", f"{judge} ")):
+                assert source.count(old) == 1
+                source = source.replace(old, new)
+            judge.write_text(f'#!{bash}\nprintf "judge %s\\n" "$*" >{calls}\nread -r _ <{answers}\nexit 1\n')
+            judge.chmod(0o755)
+            os.mkfifo(calls), os.mkfifo(answers)
+            expected = {path.name for path in owner.GATE.iterdir()} - {"judge", "cryptsetup-dropin"}
+            assert "boot" in expected
+            added, missing, judges = set(), 0, 0
+            build = subprocess.Popen(
+                [bash, "--noprofile", "--norc", "-c",
+                 "exec 3>" + str(calls) + "\nadd_binary() { :; }\n"
+                 'add_file() { local found=missing; [[ ! -f $1 || $2 != /* ]] || found=found; printf "%s %s\\n" "$found" "${1##*/}" >&3; }\n'
+                 + source + "\nbuild"], env={"PATH": "/usr/bin:/bin"}, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            with calls.open() as lines:
+                for line in lines:
+                    kind, value = line.rstrip("\n").split(" ", 1)
+                    if kind == "judge":
+                        assert value == f"-I {Path(owner.__file__).resolve()} judge"
+                        hook("judge")
+                        judges += 1
+                        answers.write_text("done\n")
+                    else:
+                        added.add(value)
+                        missing += kind == "missing"
+            assert build.wait() == 0 and judges == 1 and added == expected
+            return missing
+
+        if judged in {"after-import", "image-build", "before-mode", "after-mode", "foreign"}:
+            # The child exits without unwinding the transaction. The parent
+            # reads only the synthetic header the command double persisted.
+            child = os.fork()
+            if child == 0:
+                owner.apply(1000, "always")
+                os._exit(32)
+            _, status = os.waitpid(child, 0)
+            assert os.waitstatus_to_exitcode(status) == 31
+            rec = owner.load()
+            assert rec["phase"] == "enrolling"
+            if judged == "foreign":
+                foreign = owner.header(device)
+                foreign["tokens"]["0"]["other"] = "changed"
+                header_file.write_bytes(owner.encode(foreign))
+                try:
+                    hook("judge")
+                except owner.Refusal as refusal:
+                    assert owner.header(device) == foreign and owner.MARK.exists() and not seen
+                    print(refusal, "retained")
+                sys.exit()
+            # Run only the shipped header reader, with cryptsetup a shell
+            # function supplying stdin. No device or unlock command is used.
+            source = (owner.SOURCE / "boot").read_text()
+            reader = "grant_fields() {" + source.split("grant_fields() {", 1)[1].split("\n}\n", 1)[0] + "\n}"
+            def grant():
+                return subprocess.run([bash, "--noprofile", "--norc", "-c",
+                                       "set -o pipefail\ncryptsetup() { cat; }\n" + reader + "\ngrant_fields"],
+                                      env={"PATH": "/usr/bin:/bin"}, input=header_file.read_bytes(), capture_output=True)
+            result = grant()
+            if judged == "after-mode":
+                assert result.returncode == 0
+                assert result.stdout.decode().split() == ["0", "1", rec["generation"], "always"]
+                outcome = "opens"
+            else:
+                assert result.returncode == 4 and not result.stdout
+                outcome = "declines"
+            if judged == "after-import":
+                owner.undo(1000)
+            elif judged == "image-build":
+                outcome += f" missing={image_build()}"
+                # The image still holds the hook, so the header must stop it.
+                assert grant().returncode == 4
+            else:
+                hook("judge")
+            check_clean()
+            print(outcome, "recovered")
+            sys.exit()
+        try:
+            owner.apply(1000, "always")
+        except owner.Refusal as refusal:
+            if judged == "bound":
+                rec = owner.load()
+                assert rec["phase"] == "disarmed" and owner.MARK.exists()
+                assert owner.header(device) == {"keyslots": {"0": {"type": "luks2"}}, "tokens": {}}
+                print(str(refusal), rec["phase"], len(releases))
+            elif judged == "failed-stop":
+                assert owner.load()["phase"] == "enrolling" and owner.MARK.exists()
+                print(str(refusal).split()[0], "marked")
+            else:
+                check_clean()
+                print(str(refusal).split()[0], ",".join(imports) or "-", "rolled-back")
+        else:
+            rec = owner.load()
+            assert imports == ["pending", "always"]
+            if rec["phase"] == "armed":
+                assert owner.header(device)["tokens"]["0"][owner.TAG]["mode"] == "always"
+                assert not owner.MARK.exists()
+            else:
+                assert owner.header(device) == {"keyslots": {"0": {"type": "luks2"}}, "tokens": {}}
+                assert not owner.MARK.exists()
+            print(rec["phase"], rec.get("cause", "-"), len(releases))
+        sys.exit()
+    if moment == "enable":
+        try:
+            owner.apply(1000, "always")
+        except owner.Refusal as refusal:
+            print(refusal, "untouched" if not owner.RECORD.exists() else "journal-written")
+        sys.exit()
+    mode = "next" if judged.startswith("next") else "always"
+    if moment == "greetd":
+        owner.PROOF.write_text(f"{identity} {'0' * 32} {mode}\n")
+        if mode == "next":
+            # The boot step used the grant up before greetd starts.
+            disk = {"keyslots": {"0": {"type": "luks2"}}, "tokens": {}}
+    owner.save({"uid": 1000, "user": "user", "mode": mode, "uuid": identity,
+                "name": "root", "generation": "0" * 32, "recovery": "0", "recovery_keyslot": "", "greeter": owner.digest(b""),
+                "files": {}, "slot": "1", "token": "0", "token_orig": "", "token_tagged": owner.digest(owner.encode(token))},
+               "armed")
+    owner.os.geteuid = lambda: 0
+    with contextlib.ExitStack() as held:
+        if judged in {"locked", "directory-locked"}:
+            path = owner.RESTART_LOCK if judged == "locked" else owner.RECORD_DIR
+            flags = os.O_CREAT | os.O_RDWR if judged == "locked" else os.O_RDONLY | os.O_DIRECTORY
+            lock = os.open(path, flags, 0o600)
+            held.callback(os.close, lock)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            other = owner.RECORD_DIR / "greeter"
+            other.write_bytes(b"other-step")
+        if moment == "greetd":
+            config = {owner.LOGIN_CONFIG: "sign-in", owner.GREETER_CONFIG: "password"}[owner.greeter_login()]
+        elif moment == "undo":
+            def refused_passphrase(device, slot):
+                hook()
+                raise owner.Refusal("cryptsetup-failed")
+            owner.verify_passphrase = refused_passphrase
+            try:
+                owner.undo(1000)
+            except owner.Refusal as refusal:
+                assert str(refusal) == "cryptsetup-failed"
+            else:
+                raise AssertionError("Off ran without the passphrase")
+        else:
+            sys.argv = [sys.argv[0], moment]
+            sys.stdin = io.StringIO(("limine-entry-tool" if judged.endswith("locked") else judged) + "\n")
+            owner.main()
+    rec = owner.load()
+    if judged.endswith("locked"):
+        assert other.read_bytes() == b"other-step"
+        assert owner.MARK.exists() == (judged == "locked")
+    print(rec["phase"], rec.get("cause", "-"), *(seen or ["-"]),
+          ",".join(disk["keyslots"]), ",".join(disk["tokens"]) or "-", *([config] if moment == "greetd" else []))
+PYREJUDGE
+}
+while IFS='|' read -r moment judged want; do
+  reading=; read_ok=false
+  if reading="$(unattended_rejudge "$moment" "$judged")"; then read_ok=true; fi
+  check "unattended restart $moment with $judged reads $want" test "$read_ok:$reading" == "true:$want"
+done <<'REJUDGE'
+holders|all|apply,greeter_login,judge_armed,undo
+apply|clean|armed - 1
+apply|prompt|boot-menu-tool-installed - rolled-back
+apply|failed-read|pacman-failed pending rolled-back
+apply|after-read|boot-menu-tool-installed pending,always rolled-back
+apply|release|boot-menu-tool-installed pending,always rolled-back
+apply|after-release|disarmed boot-menu-tool-installed 1
+apply|bound|boot-setup-unreadable disarmed 3
+apply|failed-stop|systemd-cryptenroll-failed marked
+apply|after-import|declines recovered
+apply|image-build|declines missing=0 recovered
+apply|before-mode|declines recovered
+apply|after-mode|opens recovered
+apply|foreign|enrollment-ownership-uncertain retained
+enable|nested|boot-mount-nested path="/boot/EFI/old loader" untouched
+enable|subdirectory|boot-mount-subdirectory root="/inner" untouched
+enable|mount-unreadable|boot-mount-unreadable untouched
+enable|limine-mkinitcpio-hook|boot-menu-tool-installed package=limine-mkinitcpio-hook untouched
+enable|limine-entry-tool|boot-menu-tool-installed package=limine-entry-tool untouched
+enable|limine-snapper-sync|boot-menu-tool-installed package=limine-snapper-sync untouched
+judge|passes|armed - - 0,1 0
+judge|refuses|disarmed boot-entry-unmanaged disarming 0 -
+judge|unreadable|disarmed boot-setup-unreadable disarming 0 -
+judge|locked|armed - - 0,1 0
+judge|nested|disarmed boot-mount-nested disarming 0 -
+judge|limine-mkinitcpio-hook|disarmed boot-menu-tool-installed disarming 0 -
+judge|limine-entry-tool|disarmed boot-menu-tool-installed disarming 0 -
+judge|release|disarmed boot-menu-tool-installed disarming 0 -
+undo|refused|disarmed boot-menu-tool-installed disarming 0 -
+greetd|always|armed - - 0,1 0 sign-in
+greetd|next|spent - - 0 - sign-in
+greetd|next-release|disarmed boot-menu-tool-installed - 0 - password
+greetd|failed-stop|disarming boot-menu-tool-installed - 0,1 0 password
+greetd|limine-snapper-sync|disarmed boot-menu-tool-installed disarming 0 - password
+greetd|refuses|disarmed boot-entry-unmanaged disarming 0 - password
+judge-packages|limine-entry-tool|disarmed boot-menu-tool-installed disarming 0 -
+judge-packages|locked|armed - - 0,1 0
+judge-packages|directory-locked|disarmed boot-menu-tool-installed disarming 0 -
+REJUDGE
 
 # status: each probe reads real access, in table order.
 run "status reads every step" 0 "" status --json
@@ -1600,6 +2138,15 @@ check "the shipped PAM service holds the login stack and the keyring" test "$(gr
 # The plugin copies the theme into the directory the step makes.
 plugin_theme_dir() { "$node_bin" -e 'const { load } = require(process.argv[1]); process.stdout.write(load(process.argv[2]).THEME_DIR)' "$repo/bin/lib/qml-library.js" "$repo/shell/plugins/vgs.greeter/GreeterLogic.js"; }
 check "the plugin's theme directory is the step's" test "$(plugin_theme_dir)" == "/var/lib/vgshell/greeter/theme"
+
+# unattended-restart's greetd drop-in names the greeter's configuration, so
+# greeter undo waits for that step's Off.
+rm -f -- "${tmp:?}/sudo.log"
+printf '{}\n' >"$records/unattended-restart.json"
+run "greeter undo refuses while unattended restart is set up" 1 "vgs-system: refused: dependent=unattended-restart step=greeter" undo greeter
+check "the refused greeter undo authorizes no sudo" no_sudo
+check "the refused greeter undo keeps the greeter's configuration" test -f "$greeter_toml"
+rm -f -- "${records:?}/unattended-restart.json"
 
 # undo removes what VGS wrote and made, disables greetd it enabled, reloads.
 rm -f -- "${tmp:?}/sudo.log"
