@@ -49,7 +49,9 @@ The orb shows at the bottom middle of the screen while a conversation is open, o
 
 Click the J in the bar to open the Console. Close Jarvis in More ends the call. Closing the Console window leaves the call open. Change shortcuts under Keys on Settings. Turning Enabled off stops Jarvis Voice and leaves Jarvis, your long-running session, running. Stop on the Jarvis session row on Setup stops it.
 
-Press Talk to open a call. While listening, press again to send your words. An empty recording closes the call. With Hold to talk on, hold the key while speaking and release to send. While a confirmation card is showing, Talk records your answer. Stop interrupts work and keeps the call open. Close Jarvis ends the call, and the next call starts fresh.
+With Hold to talk off, press Talk to open a call. Press again to finish speaking and send your words. This works even if Jarvis starts thinking while you speak. If you say nothing, the second press closes the call. Press Talk to close the call while Jarvis thinks about a request you already sent, speaks or works.
+
+With Hold to talk on, hold the key while speaking and release to send. While a confirmation card is showing, Talk records your answer. Stop interrupts work and keeps the call open. Close Jarvis ends the call, and the next call starts fresh.
 
 Screen to cloud chooses Ask me first, Send without asking or Never send for sending screen images or text outside your computer. Private windows chooses which windows Jarvis paints black before it sends a screenshot. Titles do not reliably identify private browsing.
 

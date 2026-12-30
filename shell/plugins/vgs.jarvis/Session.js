@@ -119,7 +119,14 @@ function closeCapture(s, effects) {
     // still belongs to the recorder's acquired generation.
     var e = effect(s, effects, "capture-close", { gen: s.capture.gen, target: s.capture.op });
     s.capture = { kind: "closing", gen: e.gen, op: e.op };
+    finishSpokenTurn(s);
     if (s.input.kind === "conversation") s.input.heard = false;
+}
+
+// A duplex recorder can span replies. Its aggregate heard flag stays with
+// the recorder, but the current turn stops taking words at output or work.
+function finishSpokenTurn(s) {
+    if (s.turn.capture !== undefined) s.turn.capture = null;
 }
 
 function cancelTurn(s, effects, at) {
@@ -595,7 +602,9 @@ function toggle(s, effects, at) {
         start(s, effects, "conversation", at, true);
         return { outcome: "started" };
     }
-    if (!previewConversation(s) && phaseOf(s) === "listening") {
+    var phase = phaseOf(s);
+    var recording = phase === "thinking" && s.capture.kind === "open" && s.turn.capture === s.capture.op;
+    if (!previewConversation(s) && (phase === "listening" || recording)) {
         finishInput(s, effects, at);
         return { outcome: "finished" };
     }
@@ -955,6 +964,10 @@ function reduce(state, e, restartFor) {
             if (s.conversation.kind === "interrupted") s.conversation = { kind: "active", purpose: s.conversation.purpose };
             spendRestart(s);
             think(s, effects, { text: e.text, delegation: e.id, spoken: true }, e.at);
+            // The first segment can start thinking before the provider
+            // reports its capture aggregate or the user finishes speaking.
+            s.turn.capture = e.continuing === true && s.capture.kind === "open" && s.capture.mode === "conversation"
+                && e.capture === s.capture.op && e.text.trim() !== "" ? e.capture : null;
         } else {
             if (!live(s, e, "turn", ["collecting"])) { stale(s); break; }
             if (String(e.text).trim() === "") {
@@ -1098,6 +1111,7 @@ function reduce(state, e, restartFor) {
         if (!live(s, e, "turn", ["thinking"])) { stale(s); break; }
         if (!canPropose(s)) break;
         toolDuration(e);
+        finishSpokenTurn(s);
         var tool = effect(s, effects, "tool-start", { tool: e.tool, id: e.id });
         s.action = { kind: "running", gen: tool.gen, op: tool.op, tool: e.tool,
             brain: e.op, limit: { kind: "pending", deadline: e.at + e.timeoutMs },
@@ -1118,6 +1132,7 @@ function reduce(state, e, restartFor) {
         if (!live(s, e, "turn", ["thinking"])) { stale(s); break; }
         if (!canPropose(s)) break;
         toolDuration(e);
+        finishSpokenTurn(s);
         var purpose = e.purpose === "release" ? "release" : "action";
         // A line that plays finishes: the card waits beside it, and the
         // answer's capture opens once playback is idle (captureWanted).
@@ -1202,6 +1217,7 @@ function reduce(state, e, restartFor) {
         break;
     case "speak":
         if (!live(s, e, "speech", ["open"])) { stale(s); break; }
+        finishSpokenTurn(s);
         // New output after an interruption answers new input.
         if (s.conversation.kind === "interrupted") s.conversation = { kind: "active", purpose: s.conversation.purpose };
         s.speech.reply = { kind: "waiting" };
@@ -1212,6 +1228,7 @@ function reduce(state, e, restartFor) {
     case "speech-due":
         if (typeof e.due !== "boolean") throw new Error("jarvis: session=speech-due");
         if (!live(s, e, "speech", ["open"])) { stale(s); break; }
+        if (e.due) finishSpokenTurn(s);
         if (e.retired !== undefined) {
             // Unclaimed audio was discarded. Cancel a player that was
             // admitted but has not acquired its old source; a handed source
@@ -1348,10 +1365,16 @@ function validate(s) {
         var r = s[region];
         if (r === null || !Object.prototype.hasOwnProperty.call(REGIONS[region], r.kind)) return false;
         var fields = REGIONS[region][r.kind] === "" ? [] : REGIONS[region][r.kind].split(" ");
+        // Only a native delegation has a recorder to finish while thinking.
+        if (region === "turn" && r.kind === "thinking" && typeof r.origin === "string" && r.origin !== "preview")
+            fields.push("capture");
         if (!exact(r, ["kind"].concat(fields))) return false;
         for (var f of fields) {
             if (["gen", "op", "brain", "source", "epoch"].indexOf(f) !== -1) {
                 if (!Number.isSafeInteger(r[f]) || r[f] < (["op", "brain", "source"].indexOf(f) !== -1 ? 1 : 0)) return false;
+            } else if (f === "capture") {
+                if (r.capture !== null && (s.capture.kind !== "open" || s.capture.mode !== "conversation"
+                        || r.capture !== s.capture.op || r.gen !== s.capture.gen)) return false;
             } else if (f === "device") {
                 if (r[f] !== null && typeof r[f] !== "string") return false;
             } else if (f === "since") {

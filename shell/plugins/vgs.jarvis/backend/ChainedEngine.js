@@ -1681,7 +1681,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         voiceTranscript(c, { role: "assistant", item: "reply-" + turn.op, stage: "final", text: account?.text(report, { caption: true, played }) ?? "" });
     }
 
-    function voiceFrame(c, sink) {
+    function voiceFrame(c, sink, capture) {
         const now = clock.now();
         if (sink.inputSegment === undefined) {
             const previous = c.voiceTurn;
@@ -1697,7 +1697,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                     started: false, timer: null, waiting: [] };
             }
             const voice = c.voiceTurn;
-            sink.inputSegment = { voice, result: null, closed: false };
+            sink.inputSegment = { voice, capture, result: null, closed: false };
             voice.parts.push(sink.inputSegment);
         }
         sink.inputSegment.voice.last = now;
@@ -1722,9 +1722,13 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     function takeVoiceResults(c, voice) {
         if (conversation !== c || voice !== c.voiceTurn) return;
         const old = voice.text;
+        // A delayed result can unblock words from a later recorder.
+        let capture;
         while (voice.parts.length !== 0 && voice.parts[0].closed && voice.parts[0].result !== null) {
-            const result = voice.parts.shift().result;
+            const part = voice.parts.shift();
+            const result = part.result;
             if (result.text === "") continue;
+            capture = part.capture;
             if (voice.text.length + result.text.length + (voice.text === "" ? 0 : 1) > VOICE_TURN_CHARS) fail("live=turn-size");
             voice.id ??= result.id;
             voice.delegation = result.id;
@@ -1734,7 +1738,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             if (old !== "") dispatch({ type: "interrupt", preserveInput: true });
             c.live.select(voice.delegation);
             voiceUserCaption(c, voice, "partial");
-            c.liveOpen.events.delegation({ id: voice.delegation, text: voice.text, continuing: true });
+            c.liveOpen.events.delegation({ id: voice.delegation, text: voice.text, continuing: true, capture });
         }
         wakeVoice(c, voice);
     }
@@ -2696,7 +2700,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                     router.turnAdmission(admitVoiceTool);
                     sink.speechFrame = onset => {
                         if (conversation === c && (sink.inputSegment !== undefined || onset && state().approval.kind !== "held"))
-                            voiceFrame(c, sink);
+                            voiceFrame(c, sink, e.op);
                     };
                     sink.speechEnd = committed => voiceEnded(c, sink, committed);
                 }

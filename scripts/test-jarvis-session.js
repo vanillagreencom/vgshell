@@ -484,6 +484,44 @@ const table = [
             if (s.playback.kind === "playing") assert.equal(has(closed, "playback-flush"), true);
         }
     }],
+    ["toggle-spoken-turn", logic => {
+        const s = echoListening(logic);
+        const words = callback("speech-input-ended", s.speech, 999, { capture: s.capture.op, empty: false });
+        const heard = step(logic, s, words).state;
+        const request = callback("delegation", s.speech, 1000,
+            { id: "first", text: "Spoken words", continuing: true, capture: s.capture.op });
+        for (const input of [s, heard]) {
+            const sent = step(logic, input, request);
+            assert.equal(logic.phaseOf(sent.state), "thinking");
+            assert.equal(logic.validate(sent.state), true);
+            const finish = step(logic, sent.state, event("talk-down", 1200));
+            assert.equal(finish.talk.outcome, "finished");
+            assert.deepEqual(finish.effects.map(e => [e.kind, e.target]), [["capture-close", s.capture.op]]);
+            const closed = step(logic, finish.state, callback("capture-closed", finish.state.capture, 1201, { speech: true })).state;
+            const result = input === s ? step(logic, closed, { ...words, at: 1202 }).state : closed;
+            assert.deepEqual([result.conversation.kind, result.turn.op, result.input.kind],
+                ["active", sent.state.turn.op, "conversation"]);
+            const next = step(logic, result, callback("capture-opened", result.capture, 1203)).state;
+            assert.equal(step(logic, next, event("talk-down", 1500)).talk.outcome, "closed");
+        }
+
+        const turn = step(logic, heard, request).state;
+        assert.equal(logic.validate({ ...turn, turn: { ...turn.turn, capture: s.capture.op + 1 } }), false);
+        const reply = step(logic, turn, callback("speak", turn.speech, 1100)).state;
+        const played = step(logic, reply, callback("played", reply.playback, 1101)).state;
+        const due = step(logic, turn, callback("speech-due", turn.speech, 1100, { due: true })).state;
+        const work = step(logic, turn, callback("tool", turn.turn, 1100,
+            { tool: "fixture", id: "tool", timeoutMs: 1000, cancellable: true })).state;
+        const done = step(logic, work, callback("tool-done", work.action, 1101, { outcome: "completed" })).state;
+        const relay = step(logic, heard, event("relay", 1000, { answer: true, text: "Answer", ask: null, labels: [] })).state;
+        const late = step(logic, heard, { ...request, capture: s.capture.op - 1 }).state;
+        for (const busy of [reply, played, due, work, done, relay, late]) {
+            assert.equal(busy.capture.op, s.capture.op);
+            assert.equal(step(logic, busy, event("talk-down", 1200)).talk.outcome, "closed");
+        }
+        const resumed = step(logic, played, { ...request, at: 1200, id: "next" }).state;
+        assert.equal(step(logic, resumed, event("talk-down", 1201)).talk.outcome, "finished");
+    }],
     ["default-turns", logic => {
         for (const engine of ["chained", "dictation", "duplex"]) {
             let s = listening(logic, false, engine, { sounds: true });

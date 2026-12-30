@@ -2611,15 +2611,21 @@ async function cases(kit, server, only = null, mutation = false) {
             "toggle sends local turn-detection admission to each utterance");
     }, { holdToTalk: false });
 
-    for (const [name, words] of [["empty", ""], ["speech", "Finish this request."]]) {
+    for (const [name, words, delay] of [["empty", "", 0],
+        ...[0, 200, 500, 1000].map(ms => ["speech", "What time is it?", ms])]) {
         await run("second-talk-" + name, async w => {
             const before = server.requests.length;
-            control.utterances.push(utterance(words));
-            if (words !== "") control.utterances.push(utterance(""));
+            control.utterances.push(utterance(words, words === "" ? [] : [words]));
+            if (words !== "") {
+                w.dictation.text = words;
+                control.utterances.push(utterance(""));
+            }
             w.runner.dispatch({ type: "talk-down" });
             await until(() => w.s().capture.kind === "open", "the initial press opens the microphone");
             w.runner.dispatch({ type: "talk-up" });
             w.advanceRunner(w.Session.TOGGLE_DEBOUNCE_MS);
+            if (words !== "") await until(() => w.partials.at(-1) === words, "the local voice heard the words");
+            w.advanceRunner(delay);
             w.runner.dispatch({ type: "talk-down" });
             w.runner.dispatch({ type: "talk-up" });
             if (words === "") {
@@ -2630,9 +2636,13 @@ async function cases(kit, server, only = null, mutation = false) {
                     () => w.s().conversation.kind === "ended");
                 assert.deepEqual(user(body), [words]);
                 assert.equal(w.s().conversation.kind, "active");
-                server.replies.push(text(""));
+                server.replies.push(text("It is noon."));
+                await replyPlays(w, "the local voice answers after " + delay + " ms");
+                await playOut(w);
+                assert.deepEqual(control.spoken, ["It is noon."]);
+                assert.equal(server.requests.length, before + 1);
             }
-        }, { holdToTalk: false });
+        }, { holdToTalk: false, fixture: { dictation: words !== "" } });
     }
 
     // A transcription that fails after its capture closed ends its turn.
@@ -5181,6 +5191,68 @@ const REFUSED_VOICES = [
     { setting: "realtime", account: "openai", base: "wss://api.openai.com/v1/realtime", path: "/v1/realtime", status: 401 },
     { setting: "gemini", account: "gemini", base: "wss://generativelanguage.googleapis.com/ws/", path: "/ws/", status: 403 }
 ];
+// Both providers report the first words on the open capture before they
+// deliver the recognized segment. Keep the brain and the turn gate real.
+async function groupToggleSpeech(root, server) {
+    const kit = Fixture.copy(root);
+    const adapters = {
+        realtime: require(path.join(kit.folder, "backend/Realtime.js")),
+        gemini: require(path.join(kit.folder, "backend/GeminiLive.js"))
+    };
+    for (const { setting, account: provider, base } of REFUSED_VOICES) {
+        const accounts = { ...elevenAccounts, resolve: id => ({ id, provider, source: { kind: "keyring",
+            reference: { provider, account: id, origin: new URL(base.replace("wss:", "https:")).origin } } }) };
+        for (const delay of [200, 0, 500, 1000]) {
+            let events, sink;
+            const answers = [];
+            adapters[setting].create = () => ({
+                port: { open(e, callbacks) { events = callbacks; }, close() {}, release() {}, flush() {} },
+                captureSink: () => ({}), select() {}, heard: () => null,
+                commentary(id, item) { answers.push(item.content); return true; }
+            });
+            Fixture.reset();
+            const w = rig(kit, server, { accounts, holdToTalk: false,
+                settings: { voiceProvider: setting, voiceAccount: "voice" } });
+            try {
+                const ports = w.runner.ports;
+                ports.speech = w.engine.speech;
+                ports.capture = {
+                    open(e, done) { sink = w.engine.captureSink(e); done(); },
+                    close(e, done) { done({ speech: true }); }
+                };
+                w.runner.dispatch({ type: "talk-down" });
+                w.advanceRunner(1000);
+                sink.speechFrame(true);
+                const segment = sink.inputSegment;
+                sink.speechEnd(true);
+                events.inputEnded({ capture: w.s().capture.op, empty: false });
+                const first = server.requests.length;
+                events.recognized(segment, "first", "What time is it?");
+                assert.deepEqual(user(await requested(w, first + 1, "the brain has the words")), ["What time is it?"]);
+                assert.equal(w.s().capture.kind, "open");
+                assert.equal(w.Session.phaseOf(w.s()), "thinking");
+                const capture = w.s().capture.op;
+                w.advanceRunner(delay);
+                w.runner.dispatch({ type: "talk-down" });
+                assert.equal(w.s().conversation.kind, "active", setting + " Talk after " + delay + " ms keeps the request");
+                assert.notEqual(w.s().capture.op, capture, "Talk finishes the original recording");
+                assert.equal(w.s().turn.kind, "thinking");
+                assert.deepEqual(answers, []);
+                server.replies.push(text("It is noon."));
+                w.advanceRunner(1500 - delay);
+                await until(() => w.s().turn.kind === "none", "the reply finishes");
+                assert.deepEqual(answers, ["It is noon."]);
+                assert.equal(server.requests.length, first + 1);
+                assert.deepEqual(w.faults, []);
+            } finally {
+                await w.close();
+                server.closeAll();
+            }
+        }
+    }
+    return 0;
+}
+
 async function keyRefusedHold(root, handshake, engineEdits = []) {
     const origin = "http://127.0.0.1:" + handshake.address().port;
     const from = fs.mkdtempSync(path.join(root, "key-refused-plugin-"));
@@ -5508,7 +5580,7 @@ async function groupElevenLabs(root, server) {
 }
 
 const GROUPS = Object.freeze({ selection: groupSelection, "daemon-speech": groupDaemonSpeech, "daemon-loading": groupDaemonLoading, plants: groupPlants, tasks: groupTasks,
-    elevenlabs: groupElevenLabs });
+    elevenlabs: groupElevenLabs, "toggle-speech": groupToggleSpeech });
 
 async function runGroup(name) {
     await runGroupWithServer(name, GROUPS[name]);
