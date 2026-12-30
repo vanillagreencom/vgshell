@@ -100,7 +100,7 @@ deliver() {
 # between two commands of the loop below, and at once out of its wait.
 recording_since=0
 on_start() {
-  [[ $(cat -- "$run/state") == idle ]] || return 0
+  [[ $(state_now) == idle ]] || return 0
   rm -f -- "${run:?}/cancel"
   if [[ -e $control/voxtype-no-capture ]]; then
     note no-capture
@@ -111,7 +111,7 @@ on_start() {
   note start
 }
 on_stop() {
-  [[ $(cat -- "$run/state") == recording ]] || return 0
+  [[ $(state_now) == recording ]] || return 0
   set_state transcribing
   note stop
   [[ -e $control/voxtype-transcribing ]] && return 0
@@ -120,6 +120,7 @@ on_stop() {
 }
 
 run_daemon() {
+  local state
   if [[ -e $control/voxtype-daemon-fail ]]; then
     printf '%s\n' 'Error: voxtype fixture cannot load its engine' >&2
     note failed
@@ -163,7 +164,8 @@ while True:
     os.write(fd, block)
 PY
     fi
-    if [[ $(cat -- "$run/state") == recording ]]; then
+    state="$(state_now)"
+    if [[ $state == recording ]]; then
       if [[ -e $run/cancel ]]; then
         rm -f -- "${run:?}/cancel" "${override:?}"
         note cancel
@@ -175,7 +177,7 @@ PY
         deliver
         set_state idle
       fi
-    elif [[ $(cat -- "$run/state") == transcribing && ! -e $control/voxtype-transcribing ]]; then
+    elif [[ $state == transcribing && ! -e $control/voxtype-transcribing ]]; then
       deliver
       set_state idle
     fi
