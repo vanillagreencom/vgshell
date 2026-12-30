@@ -45,7 +45,15 @@ function stepView(entry, timeText, plugin, requirements) {
     var held = plugin.enabled && (reading === "checking" || plugin.startState === "failed");
     if (!plugin.enabled || held) Object.assign(view, { tone: "", lines: [], muted: true, text: !held ? "" : reading === "checking" ? CHECKING_LINE : "Not available" });
     if (held) Object.assign(view, { hint: "", link: null });
-    else if (Setup.blockedTools(entry, requirements) !== null) view.hint = Setup.explanation(entry, plugin, requirements, reading);
+    else if (reading === "unavailable") {
+        view.hint = Setup.explanation(entry, plugin, requirements, reading);
+        view.tone = "";
+        view.text = "";
+    } else if (entry.setup === "optional" && entry.type === "state" && entry.tone === "info"
+            && entry.action !== null && entry.action.offered && entry.value.hint === undefined) {
+        // An optional setup offer with no separate explanation stands alone.
+        view.text = "";
+    }
     return view;
 }
 // The actions a line of ENTRY offers for PLUGIN with REQUIREMENTS, the
