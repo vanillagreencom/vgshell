@@ -203,6 +203,10 @@ function verify(logic, producer, readiness = setup) {
             ["pairs", "failed", "Pair a", "State a", [["row", "Check"]], "a"],
             ["pairs", "failed", "Pair b", "State b", [["show", "Show"]], "Settings/pairs"]],
         "lists: a failed key and each failed row count, a list of facts does not, and the fix is the list's own first safe action");
+    const tenDone = Array.from({ length: 10 }, (_, index) => pair(String(index), "ok", []));
+    const oneFailed = problems({ ...allDone, pairs: [pair("a", "danger", ["check"]), ...tenDone] }, [], on);
+    same([oneFailed.map(row => [row.slot, row.kind, offered(row)]), readiness.attentionCount(oneFailed)],
+        [[["pairs/a", "failed", [["row", "Check"]]]], 1], "attention: one failed list row beside ten done rows");
 
     // A failed install (the manager's installFailures entry).
     const failure = { action: "install", manager: "pacman", packages: ["pkg-a", "pkg-b"], lines: ["error: failed retrieving file", "error: failed to commit transaction"] };

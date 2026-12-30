@@ -134,6 +134,21 @@ Item {
             compare(onTab(window, RowsEditor).length, 0, "the same serial opens nothing");
         }
 
+        function test_turning_off_the_plugin_closes_its_editor() {
+            const window = opened("Settings");
+            ask(voiceForm);
+            tryVerify(() => editorOf(window) !== undefined);
+            secretOf(editorOf(window)).text = root.standIn;
+            const row = root.pluginRow();
+            fakeManager.plugins = [Object.assign({}, row, {
+                enabled: false, setupLifecycle: { enabled: false, startState: "starting", failureExplanation: "" }
+            })];
+            tryVerify(() => onTab(window, RowsList).length === 0);
+            fakeManager.plugins = [row];
+            tryVerify(() => onTab(window, RowsList).length === 1);
+            compare(editorOf(window), undefined);
+        }
+
         function test_an_asked_editor_opens_on_settings_with_its_choice_fixed() {
             const window = opened("Details");
             ask(voiceForm);

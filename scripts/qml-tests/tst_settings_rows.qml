@@ -19,8 +19,8 @@ import "../../shell/plugins/vgs.settings"
 // the dots' ink ends on the list's edge. Each button and menu entry hands
 // the manager the entry, the row's id and the row action, and opens no
 // folder. Add stands under the list and acts on the entry alone. The reply
-// of the list's last press reads under it. While the plugin is off the
-// list says so, and on Details it offers Turn on.
+// of the list's last press reads under it. While the plugin is off,
+// Settings omits the list and a list on Details says the plugin is off.
 // The window's capabilities record each act.
 Item {
     id: root
@@ -63,6 +63,7 @@ Item {
             pluginRow("acme.empty", pairsEntry, { pairs: [] }, {}),
             pluginRow("acme.waiting", pairsEntry, {}, {}),
             pluginRow("acme.off", pairsEntry, {}, { enabled: false }),
+            pluginRow("acme.cached", pairsEntry, { pairs: pairs }, { enabled: false }),
             pluginRow("acme.detailsoff", detailsEntry, {}, { enabled: false }),
             pluginRow("acme.facts", factsEntry, { pairs: pairs.map(pair => ({ id: pair.id, label: pair.label, secondary: pair.secondary })) }, {})
         ];
@@ -380,11 +381,8 @@ Item {
         }
 
         function test_an_empty_unreported_or_off_list_says_so_data() {
-            // The title row's switch is the one Turn on of a plugin that is
-            // off, so its lists offer none.
             return [{ tag: "empty", id: "acme.empty", tab: "Settings", text: "None yet", action: "Add a folder pair" },
                 { tag: "unreported", id: "acme.waiting", tab: "Settings", text: "Not reported", action: "" },
-                { tag: "off on Settings", id: "acme.off", tab: "Settings", text: "acme.off is off", action: "" },
                 { tag: "off on Details", id: "acme.detailsoff", tab: "Details", text: "acme.detailsoff is off", action: "" }];
         }
         function test_an_empty_unreported_or_off_list_says_so(data) {
@@ -394,6 +392,19 @@ Item {
             verify(displayedTextItems(listOf(window)).some(item => displayedText(item) === data.text), "the list reads " + data.text);
             const under = descendants(listOf(window)).filter(item => item instanceof Button && item.visible).map(action => action.text);
             compare(under, data.action === "" ? [] : [data.action]);
+        }
+
+        function test_settings_omits_an_off_plugins_list_data() {
+            return [{ tag: "unreported", id: "acme.off" }, { tag: "cached", id: "acme.cached" }];
+        }
+        function test_settings_omits_an_off_plugins_list(data) {
+            const window = opened(data.id, "Settings/pairs");
+            const page = pageOf(window);
+            compare(page.tab, "Settings");
+            compare(onTab(window, RowsList).length, 0);
+            compare(page.revealedRow, null);
+            compare(page.scrollArea.contentY, 0);
+            verify(!page.bare, "the plugin still declares a list");
         }
 
         function test_a_list_of_facts_stands_on_details() {

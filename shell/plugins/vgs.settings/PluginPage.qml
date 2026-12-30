@@ -40,7 +40,7 @@ FocusScope {
     // a `shownWhen` entry or a `hideEmpty` offer, never reads as having no
     // settings.
     readonly property bool bare: row !== null && row.builtins.length === 0 && row.fieldRows.length === 0 && row.binds.length === 0 && paneHolder === null
-        && settingsRows.length === 0 && besideRows.length === 0 && moreSettings.length === 0 && problems.length === 0
+        && settingsContent.empty && moreSettings.length === 0 && problems.length === 0
     // Shortcut descriptions come from live registrations. While the plugin
     // is off, the section would show internal names for keys it cannot edit.
     readonly property bool keysDrawn: editable && (row.binds.length > 0 || keyFields.length > 0)
@@ -105,7 +105,20 @@ FocusScope {
     // `shownWhen` field has no place while the manager row withholds it,
     // its presence entry not reading present or the setting it follows
     // holding another value (PluginLogic.withheldFields).
-    readonly property var besideRows: row === null ? [] : Steps.besideRows(row.status, row.requirements)
+    // While the plugin is off, the switch replaces its live lists and steps.
+    // Keep the stored key note and the tools the user can still install.
+    // Count the declared rows for bare even when the switch hides them.
+    readonly property var settingsContent: {
+        if (row === null) return { beside: [], lists: [], empty: true };
+        const beside = Steps.besideRows(row.status, row.requirements);
+        const lists = Steps.rowsEntries(row.status, "Settings").map(entry => entry.key);
+        return {
+            beside: editable ? beside : beside.filter(item => item.kind !== "step"),
+            lists: editable ? lists : [],
+            empty: beside.length === 0 && lists.length === 0
+        };
+    }
+    readonly property var besideRows: settingsContent.beside
     function rowsUnder(key) {
         return besideRows.filter(beside => beside.setting === key);
     }
@@ -172,7 +185,7 @@ FocusScope {
     readonly property var detailScreens: row === null ? [] : Steps.freeScreens(row.tuis, row.status, "Details", plugin)
     // The keys of the `rows` entries each tab draws as a section of its
     // own: those the manifest places on Settings, and the Details ones.
-    readonly property var settingsRows: row === null ? [] : Steps.rowsEntries(row.status, "Settings").map(entry => entry.key)
+    readonly property var settingsRows: settingsContent.lists
     readonly property var detailRows: row === null ? [] : Steps.rowsEntries(row.status, "Details").map(entry => entry.key)
 
     // The rows editor open the plugin asked for (PluginStatus.openEditor),
@@ -200,7 +213,7 @@ FocusScope {
     // Window.show(), the one writer of the plugin drawn, runs in the same
     // turn (FirstView `drop`).
     onRowChanged: {
-        if (editing !== null && (row === null || row.id !== editing.id)) closeEditor();
+        if (editing !== null && (row === null || !row.enabled || row.id !== editing.id)) closeEditor();
         if (row === null || row.id !== viewId) revealing = "";
         if (row === null) return;
         if (viewId !== "" && row.id !== viewId) settingsPage.drop();

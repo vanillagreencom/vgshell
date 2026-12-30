@@ -682,6 +682,32 @@ Item {
             tryVerify(() => pageOf(window).revealedRow !== null);
             compare(referencedLabels(window).map(item => item.text), [data.label], "the link marks the one label it names");
         }
+        function test_a_disabled_plugin_hides_its_steps_data() {
+            return [
+                { tag: "grouped choice", id: "acme.paged", key: "connection", label: "Connection" },
+                { tag: "extra", id: "acme.optstep", key: "extra", label: "Extra" }
+            ];
+        }
+        function test_a_disabled_plugin_hides_its_steps(data) {
+            const window = opened();
+            const original = fakeManager.plugins;
+            fakeManager.plugins = original.map(row => row.id === data.id ? Object.assign({}, row, {
+                enabled: false, setupLifecycle: { enabled: false, startState: "starting", failureExplanation: "" }
+            }) : row);
+            compare(window.openPage(data.id, "Settings/" + data.key, Qt.TabFocusReason), "ok");
+            renderedFrame(window);
+            const page = pageOf(window);
+            compare(page.tab, "Settings");
+            compare(page.scrollArea.contentY, 0);
+            compare(page.revealedRow, null);
+            compare(fieldOf(window, data.label), undefined);
+            compare(onTab(window, Section).map(section => section.title), data.key === "connection" ? ["Account"] : []);
+            verify(!page.bare);
+            fakeManager.plugins = original;
+            compare(window.openPage(data.id, "Settings/" + data.key, Qt.TabFocusReason), "ok");
+            tryVerify(() => page.revealedRow !== null);
+            compare(referencedLabels(window).map(item => item.text), [data.label]);
+        }
         // The reveal scrolls to the row and marks only its label until the
         // user scrolls. Compare the row and label before and after clearing.
         function test_a_row_reference_scrolls_to_it_and_marks_it_data() {

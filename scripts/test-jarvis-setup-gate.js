@@ -1819,7 +1819,7 @@ function verifyElevenLabsRow(gate, serviceSource) {
     assert.equal(hints.size, 5, "the ElevenLabs voices row: each state words its own hint");
     // The failed read reads as the Voice step does.
     assert.equal(gate.elevenLabsStep(ELEVEN_ROWS[5][1]).hint, readiness(gate, { kind: "answered", causes: ["speech=elevenlabs-voice"] }).setupVoice.hint,
-        "the ElevenLabs voices row: a failed read reads as the Setup tab does");
+        "the ElevenLabs voices row: a failed read uses the Voice step's hint");
 }
 
 // The voiceRoute row the service publishes from the chosen Voice
