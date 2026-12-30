@@ -945,6 +945,7 @@ f = object.__new__(forward.Forwarder)
 # jarvis-session resolves --home as forward.py main does.
 f.home = str(Path(args["home"]).resolve(strict=True))
 f.destination, f.forward_confirm, f.reach, f.deadline = args["main"], "on", None, float("inf")
+f.spoken_approval, f.main_spoken = "off", False
 f.settings = {"JARVIS_MAIN_HOST": args["main"], "JARVIS_FORWARD_CONFIRM": "on"}
 f.role = watch.role(f.settings)
 f.outbox = forward.Outbox(f.home, Path(args["state"]))
@@ -1077,15 +1078,26 @@ except forward.Refusal as refusal:
 
     async function spokenApproval(Satellite, edge = "yes") {
         const folder = fs.mkdtempSync(path.join(process.env.HOME, "spoken-"));
-        const key = "forward-" + "a".repeat(64), ref = "vgs-audit:2026-11-06T19:30:00Z#7:1";
+        const key = "forward-" + "a".repeat(64), ref = "vgs-audit:2026-11-06T19:30:00.000Z#7:1";
         const text = "Pay €19.50 to Café des Arts?";
         const digest = crypto.createHash("sha256").update(text).digest("hex");
-        const question = { id: "ask-1", text, digest, expires_at: "2026-11-06T19:35:00Z" };
         const clock = Date.parse("2026-11-06T19:30:00Z");
+        const ask = { id: "ask-1", kind: "ask", from: "overseer", to: "owner", reserved: true, ask_type: "decision",
+            options: ["yes", "no"], delivery_id: "spoken-ask-0123456789ab", wait: 5, ref: "directive-1",
+            re_delivery_id: key, at: "2026-11-06T19:30:00Z", deadline: "2026-11-06T19:35:00Z", text };
+        const judged = cp.spawnSync("python3", ["-I", "-B", "-c",
+            "import sys, json; sys.path.insert(0, sys.argv[1]); import forward; print(json.dumps(forward.spoken_question(json.load(sys.stdin), int(sys.argv[2]))))",
+            packageLib, String(clock / 1000)], { input: JSON.stringify(ask), encoding: "utf8",
+            env: { PATH: process.env.PATH, LANG: "C.UTF-8" } });
+        assert.equal(judged.status, 0, judged.stderr);
+        const question = JSON.parse(judged.stdout);
+        assert.deepEqual(question, { id: ask.id, text, digest, expires_at: ask.deadline });
         let utc = clock, statusReads = 0, live = true, watcher;
         const offers = [], records = [], delivered = [], cursors = [], withdrawals = [];
-        const row = { key, request: ref, state: "read", question: null };
+        const row = { key, request: ref, state: "read", question: null, cause: null, forwarded: ask.ref,
+            queued_at: ask.at, delivered_at: ask.at, attempts: 1 };
         const status = { v: 1, role: "satellite", main: "main", reachable: true, cause: null, forward_confirm: "off",
+            standing: { forward: true, drain: true }, last_answer: null,
             checked_at: "2026-11-06T19:30:00Z", spoken_approval: "off", requests: [row], answers: [] };
         const value = (data, code = 0) => ({ kind: "exited", code, stdout: JSON.stringify(data), stderr: "" });
         const session = Satellite.create({ home: () => folder, environment: { HOME: process.env.HOME },
@@ -1099,16 +1111,21 @@ except forward.Refusal as refusal:
                     statusReads++;
                     return value(status, edge === "failed" && offers.length ? 1 : 0);
                 }
-                if (argv[4] === "forward") return value({ v: 1, key, request: ref, state: "delivered" });
+                if (argv[4] === "forward") return value({ v: 1, key, request: ref, state: "delivered", forwarded: ask.ref, cause: null });
                 if (argv[4] === "forward-answer") {
                     const file = arg("--record");
                     assert.equal(fs.statSync(file).mode & 0o777, 0o600);
                     const record = JSON.parse(fs.readFileSync(file, "utf8"));
-                    records.push({ file, record });
+                    const checked = cp.spawnSync("python3", ["-I", "-B", "-c",
+                        "import sys, json; sys.path.insert(0, sys.argv[1]); import forward; print(json.dumps(forward.checked_answer(sys.argv[2])))",
+                        packageLib, file], { env: { PATH: process.env.PATH, LANG: "C.UTF-8" }, encoding: "utf8" });
+                    records.push({ file, record, checked });
+                    if (edge === "refused") return { kind: "exited", code: 2, stdout: "",
+                        stderr: "jarvis-session: forward-answer=refused cause=question-answered\n" };
                     if (edge === "uncertain") return value({ v: 1, key, question: record.question,
                         answer: record.answer, state: "unconfirmed", cause: "send-failed" }, 75);
                     return value({ v: 1, key, question: record.question, answer: record.answer,
-                        state: "accepted", envelope: "answer-1" }, edge === "refused" ? 2 : 0);
+                        state: "accepted", envelope: "answer-1" });
                 }
                 assert.equal(argv[4], "forward-wait");
                 if (arg("--key") !== key) return { ...value({}, 2), stderr: "jarvis-session: forward-wait=refused cause=key-unknown" };
@@ -1191,11 +1208,9 @@ except forward.Refusal as refusal:
             if (records.length) {
                 assert.deepEqual(records[0].record, { v: 1, key, question: question.id, digest, answer: "yes",
                     confirmation: { ref, at: "2026-11-06T19:30:00.000Z", method: "voice" } });
-                // KEN-6722 checked_answer uses the same REFERENCE as checked_record.
-                const checked = cp.spawnSync("python3", ["-I", "-B", "-c",
-                    "import sys; sys.path.insert(0, sys.argv[1]); import forward; assert forward.REFERENCE.fullmatch(sys.argv[2])",
-                    packageLib, records[0].record.confirmation.ref], { env: { PATH: process.env.PATH, LANG: "C.UTF-8" } });
-                assert.equal(checked.status, 0, "the package accepts the audit reference");
+                const { checked } = records[0];
+                assert.equal(checked.status, 0, checked.stderr);
+                assert.deepEqual(JSON.parse(checked.stdout), records[0].record);
                 assert.deepEqual(withdrawals, [], "submission consumes the card");
                 assert.equal(fs.existsSync(records[0].file), false);
             }

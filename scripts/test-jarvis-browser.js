@@ -2,6 +2,7 @@
 // Real browser/guidance owners and action judge in J09. Main request
 // answers use lane-mail's public envelope (lane-mail lm_envelope/lm_objects),
 // an injected child port and clock; no session, notification or cloud call.
+// loads: .agents/skills/jarvis/scripts/lib/* -- Python imports the package's pure question and answer judges
 "use strict";
 const { assert, fs, path, tree, world, mutant, pluginCopy } = require("./fixtures/jarvis/policy.js");
 const { daemonStandins, daemonLease, daemonStartup, mode, update, calls } = require("./fixtures/jarvis/browser.js");
@@ -301,7 +302,7 @@ world(async () => {
     const { load } = require("../bin/lib/qml-library.js");
     const Session = load(path.join(tree, "shell/plugins/vgs.jarvis/Session.js"));
     const flush = () => new Promise(resolve => setImmediate(resolve));
-    function mailWorld(implementation) {
+    function mailWorld(implementation, outcome = "accepted") {
         const folder = fs.mkdtempSync(path.join(process.env.HOME, "request-home-"));
         const tool = path.join(folder, ".agents/skills/mailbox/scripts/lane-mail");
         fs.mkdirSync(path.dirname(tool), { recursive: true });
@@ -311,7 +312,7 @@ world(async () => {
         const session = path.join(folder, ".agents/skills/jarvis/scripts/jarvis-session");
         fs.mkdirSync(path.dirname(session), { recursive: true });
         fs.writeFileSync(session, "#!/bin/sh\nexit 1\n", { mode: 0o700 });
-        const status = { v: 1, role: "main", spoken_approval: "off" };
+        const status = { v: 1, role: "main", forward_confirm: "off", spoken_approval: "off" };
         let next = 0, duplicate = false, corrupt = false, hold = false, chosen = folder, main = true, onSend = () => {};
         const clock = { now: () => 0, set: (fn, ms) => { timers.set(fn, ms); return fn; }, clear: fn => timers.delete(fn) };
         const exited = stdout => ({ kind: "exited", code: 0, stdout, stderr: "" });
@@ -328,8 +329,16 @@ world(async () => {
                         const file = argv[argv.indexOf("--record") + 1];
                         assert.equal(fs.statSync(file).mode & 0o777, 0o600);
                         const record = JSON.parse(fs.readFileSync(file, "utf8"));
-                        records.push({ file, record });
+                        const checked = cp.spawnSync("python3", ["-I", "-B", "-c",
+                            "import sys, json; sys.path.insert(0, sys.argv[1]); import forward; print(json.dumps(forward.checked_answer(sys.argv[2])))",
+                            path.join(tree, ".agents/skills/jarvis/scripts/lib"), file],
+                            { env: { PATH: process.env.PATH, LANG: "C.UTF-8" }, encoding: "utf8" });
+                        records.push({ file, record, checked });
                         const { key, question, answer } = record;
+                        if (outcome === "refused") return { kind: "exited", code: 2, stdout: "",
+                            stderr: "jarvis-session: forward-answer=refused cause=question-closed\n" };
+                        if (outcome === "uncertain") return { kind: "exited", code: 75, stderr: "",
+                            stdout: JSON.stringify({ v: 1, key, question, answer, state: "unconfirmed", cause: "send-failed" }) };
                         return exited(JSON.stringify({ v: 1, key, question, answer, state: "accepted", envelope: "answer-1" }));
                     }
                     assert.deepEqual(argv.slice(0, 4), ["--pdeathsig", "KILL", "--", tool]);
@@ -346,7 +355,8 @@ world(async () => {
                         if (duplicate) return { kind: "exited", code: 1, stdout: "", stderr: "lane-mail: duplicate id=" + sent.at(-1) + "\n" };
                         const id = "request-" + ++next;
                         sent.push(id);
-                        inbound.push({ id, text, kind: "directive", from: "owner" });
+                        inbound.push({ id, text, kind: "directive", from: "owner", mail_class: "owner-note",
+                            at: "1970-01-01T00:00:00Z" });
                         onSend(id);
                         return exited("lane-mail: sent item=overseer id=" + id + " bytes=7 monitor=unread\n");
                     }
@@ -413,8 +423,8 @@ world(async () => {
     }
     await mainSnapshot(Help);
 
-    async function mainApproval(implementation) {
-        const h = mailWorld(implementation);
+    async function mainApproval(implementation, outcome = "accepted") {
+        const h = mailWorld(implementation, outcome);
         const offers = [];
         let held = null;
         const issue = { current: () => true, offer(question, submit, current, ref) {
@@ -426,6 +436,7 @@ world(async () => {
         const text = "Pay €19.50 to Café des Arts?";
         const digest = crypto.createHash("sha256").update(text).digest("hex");
         const ask = { kind: "ask", from: "overseer", to: "owner", ref: "request-1", reserved: true,
+            at: "1970-01-01T00:00:00Z", ask_type: "decision",
             options: ["yes", "no"], delivery_id: "spoken-ask-0123456789ab", wait: 5,
             deadline: "1970-01-01T00:05:00Z", text };
         try {
@@ -439,7 +450,7 @@ world(async () => {
                     ["unreserved", { reserved: false }], ["options", { options: ["yes"] }],
                     ["short", { wait: 4 }], ["near", { deadline: "1970-01-01T00:00:59Z" }],
                     ["unmarked", { delivery_id: "plain" }],
-                    ["question-1", {}], ["question-2", {}]
+                    ["question-1", {}], ["question-2", { delivery_id: "spoken-ask-0123456789ac" }]
                 ]) h.over.push({ ...ask, id, ...change });
                 h.inbound.push({ id: "resolution-1", kind: "resolution", re: "closed" },
                     { id: "answer-1", kind: "answer", re: "answered" });
@@ -450,6 +461,13 @@ world(async () => {
             const { question, submit, current, ref } = offers[0];
             assert.equal(ref, "request-1");
             assert.deepEqual(question, { text, digest, expires_at: ask.deadline, id: "question-1" });
+            const judged = cp.spawnSync("python3", ["-I", "-B", "-c",
+                "import sys, json; sys.path.insert(0, sys.argv[1]); import forward; print(json.dumps(forward.spoken_question(json.load(sys.stdin), 0)))",
+                path.join(tree, ".agents/skills/jarvis/scripts/lib")],
+                { input: JSON.stringify(h.over.find(row => row.id === question.id)), encoding: "utf8",
+                    env: { PATH: process.env.PATH, LANG: "C.UTF-8" } });
+            assert.equal(judged.status, 0, judged.stderr);
+            assert.deepEqual(question, JSON.parse(judged.stdout), "the package supplies the same text, digest and deadline");
             assert.ok(current());
             h.inbound.push({ id: "answer-2", kind: "answer", re: question.id });
             await h.tick();
@@ -462,16 +480,13 @@ world(async () => {
             assert.equal(held, "question-2", "the stale card closes before the successor arrives");
             held = null;
             assert.deepEqual(await Promise.all([second.submit("no", "physical", () => true),
-                second.submit("yes", "voice", () => true)]), [true, false]);
+                second.submit("yes", "voice", () => true)]), [outcome === "accepted", false]);
             assert.equal(h.records.length, 1);
             assert.deepEqual(h.records[0].record, { v: 1, key: ref, question: "question-2", digest, answer: "no",
                 confirmation: { ref: "lane-mail:" + ref, at: "1970-01-01T00:00:00.000Z", method: "physical" } });
-            // KEN-6722 checked_answer uses the same REFERENCE as checked_record.
-            const checked = cp.spawnSync("python3", ["-I", "-B", "-c",
-                "import sys; sys.path.insert(0, sys.argv[1]); import forward; assert forward.REFERENCE.fullmatch(sys.argv[2])",
-                path.join(tree, ".agents/skills/jarvis/scripts/lib"), h.records[0].record.confirmation.ref],
-                { env: { PATH: process.env.PATH, LANG: "C.UTF-8" } });
-            assert.equal(checked.status, 0, "the package accepts the mailbox reference");
+            const { checked } = h.records[0];
+            assert.equal(checked.status, 0, checked.stderr);
+            assert.deepEqual(JSON.parse(checked.stdout), h.records[0].record);
             assert.equal(fs.existsSync(h.records[0].file), false);
             h.notice(ref, "The request finished.", { screen_only: true });
             await h.tick();
@@ -480,7 +495,7 @@ world(async () => {
             assert.equal(offers.length, 2);
         } finally { await h.owner.close(); }
     }
-    await mainApproval(Help);
+    for (const outcome of ["accepted", "refused", "uncertain"]) await mainApproval(Help, outcome);
     await mutant(path.join(backend, "ComputerHelp.js"), "answered-question", " || closed.has(row.id)", "", mainApproval);
     await mutant(path.join(backend, "ComputerHelp.js"), "bare-question-reference",
         'confirmationRef: "lane-mail:" + item.id', "confirmationRef: item.id", mainApproval);
