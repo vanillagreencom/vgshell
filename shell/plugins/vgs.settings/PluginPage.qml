@@ -404,7 +404,7 @@ FocusScope {
     // holds an idle stage's time (PluginLogic.fieldRows `idleStage`), the
     // plugin's own or, as a `reference`, another owner's, which `idleField`
     // holds as the core lends it (the manager row's `idleFields`).
-    component ChoiceField: Column {
+    component ChoiceField: GroupList {
         id: choiceField
         required property string modelData
         property string pluginId: page.row.id
@@ -432,9 +432,9 @@ FocusScope {
         onAddWanted: if (page !== null && page.row !== null) page.panel.addChoice(pluginId, key)
         onPreviewWanted: value => { if (page !== null && page.row !== null) page.panel.previewChoice(pluginId, key, value); }
         width: parent === null ? 0 : parent.width
-        spacing: Theme.stack.row
-        // The editor stands as its field does, a key/value row the stored
-        // keys under it stand by (FormRow `rowAbove`).
+        boxed: true
+        padsRows: true
+        // The editor and each extra have the section's row dividers.
         Loader {
             id: editor
             readonly property bool keyValueRow: item !== null && item.keyValueRow === true
@@ -479,20 +479,16 @@ FocusScope {
             }
         }
         ChoiceExtras {
-            width: parent.width
             key: choiceField.key
         }
     }
 
     // The rows that stand under a field (Steps.besideRows).
-    component ChoiceExtras: Column {
+    component ChoiceExtras: Repeater {
         id: choiceExtras
         required property string key
-        spacing: Theme.stack.row
-        Repeater {
-            model: ScriptModel { values: page.rowsUnder(choiceExtras.key); objectProp: "slot" }
-            BesideRow {}
-        }
+        model: ScriptModel { values: page.rowsUnder(choiceExtras.key); objectProp: "slot" }
+        BesideRow {}
     }
 
     // Show the page as it opens: on TAB, a tab's text, or on Settings when
@@ -982,7 +978,6 @@ FocusScope {
                                         onOpenPage: (id, tab) => { if (page !== null && page.panel !== null) page.panel.openPage(id, tab); }
                                     }
                                     ChoiceExtras {
-                                        width: groupedListSection.width
                                         key: groupedListSection.modelData
                                     }
                                 }
@@ -1020,7 +1015,6 @@ FocusScope {
                                 onOpenPage: (id, tab) => { if (page !== null && page.panel !== null) page.panel.openPage(id, tab); }
                             }
                             ChoiceExtras {
-                                width: listSection.width
                                 key: listSection.modelData
                             }
                         }
