@@ -220,6 +220,84 @@ Item {
             verify(started.monitors.layoutRules({}) !== null);
             compare(started.state.fill(ctx, "DP-1", () => {}), null);
         }
+        // An Extend lease taken to PHASE, with every call its consumer got.
+        function extendState(phase) {
+            const started = activeState();
+            const before = homeReply(1);
+            started.reader.finish(0, 0, before);
+            started.lister.finish(0, 0, "");
+            started.reader.finish(0, 0, before);
+            const events = [];
+            const ctx = { active: true, onDispose: () => () => {} };
+            const release = started.state.extend(ctx, (state, value) => events.push([state, value || ""]));
+            verify(release !== null);
+            const lease = started.state.lease;
+            const output = lease.output;
+            const rows = JSON.parse(before);
+            rows.push(Object.assign({}, rows[0], { id: 2, name: output, width: 1920, height: 1080,
+                x: 4448, y: 0, scale: 1, transform: 0, availableModes: ["1920x1080@60.00Hz"] }));
+            const extended = JSON.stringify(rows);
+            const result = Object.assign({ before: before, extended: extended, events: events, release: release,
+                output: output, id: lease.id }, started);
+            compare(started.monitors.layoutRules({}), null);
+            compare(started.monitors.trial({ "DP-2": { transform: 1 } }, {}), "refused: monitors-lease=active");
+            if (phase !== "reserving") {
+                started.reader.finish(0, 0, before);
+                compare(started.state.lease.phase, "arming");
+            }
+            if (phase === "confirming" || phase === "active") {
+                Hyprland.rawEvent({ name: "monitoradded", data: output });
+                Hyprland.rawEvent({ name: "monitoraddedv2", data: "2," + output + "," });
+                started.reader.finish(0, 0, extended);
+                started.reader.finish(0, 0, extended);
+                compare(started.state.lease.phase, "arming");
+                started.state.checkLease();
+                started.recovery.finish(0, 0, JSON.stringify({ id: lease.id, state: "active", output: output }));
+                compare(events, []);
+            }
+            if (phase === "active") {
+                started.reader.finish(0, 0, extended);
+                compare(events, [["active", output]]);
+                events.length = 0;
+            }
+            compare(started.state.lease.phase, phase);
+            return result;
+        }
+        // The sender must stop before the guard has put the displays back,
+        // and hear one end: neither the event's v2 form nor the finished
+        // release may add a second or replace its cause.
+        function test_extend_consumer_hears_one_end_at_once_data() {
+            const added = [{ name: "monitoradded", data: "DP-3" }, { name: "monitoraddedv2", data: "3,DP-3,Dell" }];
+            return ["reserving", "arming", "confirming", "active"].map(phase =>
+                ({ tag: phase, phase: phase, posted: added, cause: "displays" })).concat([
+                { tag: "unplug", phase: "active", cause: "displays",
+                    posted: [{ name: "monitorremoved", data: "DP-1" }, { name: "monitorremovedv2", data: "1,DP-1,Apple" }] },
+                { tag: "own output gone", phase: "active", cause: "",
+                    posted: [{ name: "monitorremoved", data: "leased" }, { name: "monitorremovedv2", data: "2,leased," }] },
+                { tag: "reload", phase: "active", cause: "", posted: [{ name: "configreloaded", data: "" }] }
+            ]);
+        }
+        function test_extend_consumer_hears_one_end_at_once(data) {
+            const started = extendState(data.phase);
+            for (const event of data.posted) {
+                Hyprland.rawEvent({ name: event.name, data: event.data.replace("leased", started.output) });
+                compare(started.events, [["revoked", data.cause]]);
+            }
+            // A lease with no guard yet has nothing to restore.
+            compare(started.monitors.temporaryMode, data.phase !== "reserving");
+            if (data.phase !== "reserving") {
+                compare(started.state.lease.phase, "releasing");
+                compare(started.monitors.trial({ "DP-2": { transform: 1 } }, {}), "refused: monitors-lease=active");
+                started.recovery.finish(0, 0, JSON.stringify({ id: started.id, state: "released" }));
+                compare(started.monitors.temporaryMode, true);
+                compare(started.monitors.layoutRules({}), null);
+            }
+            // A read asked for while another runs follows it.
+            while (started.reader.running) started.reader.finish(0, 0, started.before);
+            compare(started.monitors.temporaryMode, false);
+            compare(started.events, [["revoked", data.cause]]);
+            verify(started.monitors.layoutRules({}) !== null);
+        }
         function test_guard_token_at_activation_holds_the_copy() {
             const started = activeState();
             started.reader.finish(0, 0, homeReply(0));

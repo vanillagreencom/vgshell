@@ -1,6 +1,7 @@
 import QtQuick
 import qs.Commons
 import qs.Ui
+import "MirroringLogic.js" as Logic
 
 BarWidget {
     id: root
@@ -18,7 +19,7 @@ BarWidget {
         iconName: "cast"
         label: "Screen mirroring"
         tone: root.sharing ? Theme.color.danger : root.bar ? root.bar.foreground : Theme.bar.foreground
-        tooltip: root.sharing ? "Mirroring to " + root.mirror.name : label
+        tooltip: root.sharing ? Logic.words(root.mirror.extending).active + " to " + root.mirror.name : label
         onClicked: root.shell.surfaces.toggle("panel", "{}", root)
     }
 }

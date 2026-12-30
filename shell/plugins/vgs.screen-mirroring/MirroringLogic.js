@@ -11,7 +11,7 @@ function view() {
     service.openView();
     return () => { if (owner === service) service.closeView(); };
 }
-function choose(id) { return owner !== null && owner.choose(id); }
+function choose(id, mode) { return owner !== null && owner.choose(id, mode); }
 function submitPin(pin) {
     if (owner === null || typeof pin !== "string" || !/^[0-9]{4}$/.test(pin)) return false;
     return owner.sendPin(pin);
@@ -24,13 +24,15 @@ const reserve = {
     desktop: { chromecast: 500, airplay: 500 }
 };
 
-function castStart(device, settings) {
+function bestFor(settings, extending) { return extending ? settings.extendBestFor : settings.bestFor; }
+
+function castStart(device, settings, extending) {
     return { cmd: "start", device: device.id, protocol: "chromecast",
-        audio: settings.sound, fps: 60, delay: reserve[settings.bestFor].chromecast };
+        audio: settings.sound, fps: 60, delay: reserve[bestFor(settings, extending)].chromecast };
 }
 
 function airplayArgs(settings) {
-    const args = ["-target-latency-ms", String(reserve[settings.bestFor].airplay),
+    const args = ["-target-latency-ms", String(reserve[bestFor(settings, false)].airplay),
         "-resolution", "max", "-fps", "60", "-port-range", "60000-60002"];
     if (settings.sound === "local") args.push("-no-audio");
     return args;
@@ -144,7 +146,26 @@ function survivesLock(phase, source) {
     return phase === "mirroring" && source === "screen";
 }
 
-function sharingNotice(continues) {
+// Why Extend cannot use a TV of this protocol, or "". The picker must
+// show the TV's own screen, and only a verified cast-helper opens it.
+// The Capture plugin offers that picker. Only text names it.
+function extendBlock(protocol, castMissing, pickerOffered, freshPicker) {
+    if (protocol !== "chromecast") return "Extend works with Google Cast TVs only";
+    if (castMissing) return "Install Google Cast support to extend to this TV";
+    if (!pickerOffered) return "Turn on Capture to extend to this TV";
+    return freshPicker ? "" : "VGS cannot extend with this version of cast-helper";
+}
+
+const modeWords = {
+    mirror: { heading: "Mirror this screen to", active: "Mirroring", stop: "Stop mirroring",
+        confirm: "Choose what to share", retry: "Choose a screen to start again.", bar: "Show the bar to mirror this screen." },
+    extend: { heading: "Extend to", active: "Extending", stop: "Stop extending",
+        confirm: "Press Share in the window that opens", retry: "Start again, then press Share.", bar: "Show the bar to extend to a TV." }
+};
+function words(extending) { return extending === true ? modeWords.extend : modeWords.mirror; }
+
+function sharingNotice(extending, continues) {
+    if (extending === true) return "The TV is a second screen. Your windows come back when you stop.";
     const privacy = "Anyone near the TV can see what you share.";
     return continues === true ? privacy : privacy + " Mirroring stops when the screen locks.";
 }
@@ -155,25 +176,28 @@ function mayRetry(attempts, elapsed, locked, presented) {
 
 function message(mirror) {
     const name = mirror.name;
+    const text = words(mirror.extending);
     switch (mirror.problem) {
     case "unreachable": return "Cannot reach " + name + ".";
     case "lost": return "The connection to " + name + " was lost.";
-    case "locked": return "Mirroring stopped when the screen locked.";
+    case "locked": return text.active + " stopped when the screen locked.";
     case "fillLost": return "Mirroring stopped when the screen changed.";
-    case "bar": return "Show the bar to mirror this screen.";
-    case "receiverStopped": return "Mirroring was stopped on the TV.";
+    case "displays": return text.active + " stopped when a screen was added or removed.";
+    case "picker": return text.active + " stopped because Capture stopped.";
+    case "bar": return text.bar;
+    case "receiverStopped": return text.active + " was stopped on the TV.";
     case "refused": return "The TV refused. Allow casting in its settings.";
     case "encoder": return "This computer cannot encode video for the TV.";
-    case "timeout": return "Choose a screen to start again.";
+    case "timeout": return text.retry;
     case "pairing": return "Pairing failed. Check the code on the TV and try again.";
     case "firewall": return "Your firewall blocks AirPlay to this computer.";
     case "doubletake": return "AirPlay needs one more program.";
     case "discovery": return "VGS could not find TVs on this network.";
     case "update": return "Update cast-helper to find TVs.";
-    case "missing": return "Mirroring to a TV needs one more program.";
+    case "missing": return "Sharing to a TV needs one more program.";
     case "busy": return "The TV is busy.";
     case "unavailable": return "VGS could not start AirPlay.";
-    case "failed": return "Mirroring stopped. Try again.";
+    case "failed": return text.active + " stopped. Try again.";
     default: return "";
     }
 }

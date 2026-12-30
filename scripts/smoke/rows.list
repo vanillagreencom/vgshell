@@ -153,6 +153,8 @@ screen-mirroring
 screen-mirroring-lock
 # Reads the first Cast geometry at the picker boundary and the restored mode.
 screen-mirroring-fill
+# Extend checks the leased output, picker, lock, workspace return and recovery.
+screen-mirroring-extend
 # The latency row owns disposable copies and restores its fixture inputs
 # before it leaves an ordinary harness shell for the closing judges.
 launcher-latency

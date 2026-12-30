@@ -78,8 +78,15 @@ FocusScope {
         }
         remember = request.remember;
         switchTab(0);
+        // Extend preselects the leased screen. The user still confirms
+        // with Share, and Capture checks the submitted choice again.
+        if (request.preferred) select(screens.findIndex(screen => screen.name === request.preferred));
     }
     function close() { if (shell !== null && sharing) shell.ipc.call("share-close", JSON.stringify({ id: request.id })); }
+    onScreensChanged: {
+        if (sharing && request.preferred && selected < 0 && tab === 0)
+            select(screens.findIndex(screen => screen.name === request.preferred));
+    }
     function select(index) {
         if (selected !== index || region.width <= 0) {
             selected = index;

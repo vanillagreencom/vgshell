@@ -137,6 +137,12 @@ Singleton {
 
     // One picker owner lends one observation to an instance. Neither party
     // receives the other's identity or a handle to its portal requests.
+    // The caller hears READY once its sender may start, with the leased
+    // output for Extend, then REPORT with each proved source, null while
+    // none is proved. An Extend outlives a lost proof (the rule is at
+    // ShareSession.sourceAttempt), so its end is a fact of its own: ENDED,
+    // once and at any stage, with a cause or "". Mirror and Fill hear
+    // their end as no source.
     property var shareSourceOwner: null
     function registerShareSource(ctx, observe) {
         if (!ctx.active || shareSourceOwner !== null || typeof observe !== "function") return null;
@@ -148,26 +154,36 @@ Singleton {
         });
     }
 
-    function observeShareSource(ctx, ready, report, fill) {
+    function observeShareSource(ctx, ready, report, mode, ended) {
         const owner = shareSourceOwner;
         if (!ctx.active || owner === null || !owner.ctx.active || owner.withdraw !== null
-                || typeof ready !== "function" || typeof report !== "function") return null;
+                || !["mirror", "fill", "extend"].includes(mode)
+                || typeof ready !== "function" || typeof report !== "function"
+                || (mode === "extend" && typeof ended !== "function")) return null;
         let started = false;
         let observing = true;
-        const end = owner.observe(() => {
+        const end = owner.observe(output => {
             if (!observing || !ctx.active || started) return;
             started = true;
-            ready();
+            ready(mode === "extend" && typeof output === "string" ? output : "");
         }, (source, filled) => {
             if (!observing || !ctx.active || !started) return;
-            const applied = fill === true && filled === true;
+            const applied = mode === "fill" && filled === true;
             if (source?.type === "screen" && typeof source.output === "string" && source.output !== "")
                 report({ type: "screen", output: source.output }, applied);
             else if (source?.type === "window" || source?.type === "region") report({ type: source.type }, false);
             else report(null, applied);
-        }, fill === true ? (output, done) => {
+        }, mode === "fill" ? (output, done) => {
             if (!observing || !ctx.active || !started || !owner.ctx.active) return null;
             return root.monitors.fill(owner.ctx, output, done);
+        } : null, mode === "extend" ? done => {
+            if (!observing || !ctx.active || started || !owner.ctx.active) return null;
+            return root.monitors.extend(owner.ctx, done);
+        } : null, mode === "extend" ? cause => {
+            if (!observing || !ctx.active) return;
+            // The causes an owner may pass on: MonitorLogic.leaseEndCause's
+            // and ShareSession's.
+            ended(["displays", "cancelled", "timeout"].includes(cause) ? cause : "");
         } : null);
         if (end === null) return null;
         const release = ctx.onDispose(() => {
@@ -178,8 +194,9 @@ Singleton {
         owner.withdraw = () => {
             release();
             if (ctx.active) {
-                if (started) report(null, false);
-                else ready();
+                if (mode === "extend") ended("picker");
+                else if (started) report(null, false);
+                else ready("");
             }
         };
         return release;
@@ -218,8 +235,9 @@ Singleton {
         ipc: commands.provider,
         handoff: handoffs.provider,
         shareSource: ctx => Object.freeze({
+            get offered() { return root.shareSourceOwner !== null; },
             register: observe => root.registerShareSource(ctx, observe),
-            observe: (ready, report, fill) => root.observeShareSource(ctx, ready, report, fill)
+            observe: (ready, report, mode, ended) => root.observeShareSource(ctx, ready, report, mode, ended)
         }),
         lock: sessionLock.provider,
         session: sessionLock.sessionProvider,

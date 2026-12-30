@@ -170,12 +170,22 @@ Scope {
     }
 
     function fill(ctx, output, done) {
-        if (!ctx.active || typeof output !== "string" || typeof done !== "function"
+        if (typeof output !== "string") return null;
+        return reserveLease(ctx, "fill", output, done);
+    }
+
+    function extend(ctx, done) {
+        return reserveLease(ctx, "extend", "", done);
+    }
+
+    function reserveLease(ctx, kind, output, done) {
+        if (!ctx.active || typeof done !== "function" || lease !== null
                 || recovery !== "settled" || trialState.phase !== "idle" || guard !== "settled" || layerHeld) return null;
         const id = [Quickshell.processId, Date.now(), ++leaseSerial].join("-");
+        if (kind === "extend") output = "VGS-EXTEND-" + id;
         // The hold precedes the read. A writer already in flight must
         // finish before that read can authorize a plan.
-        lease = { id: id, phase: "reserving", output: output, done: done, ctx: ctx };
+        lease = { id: id, kind: kind, phase: "reserving", output: output, done: done, ctx: ctx, added: [] };
         const release = () => root.releaseLease(id);
         lease.dispose = ctx.onDispose(release);
         return release;
@@ -186,7 +196,8 @@ Scope {
     }
 
     function armLease() {
-        const plan = outputsPending ? null : Monitors.fillPlan(outputs, lease.output);
+        const plan = outputsPending ? null : lease.kind === "extend"
+            ? Monitors.extendPlan(outputs, lease.output) : Monitors.fillPlan(outputs, lease.output);
         if (plan === null) return finishLease();
         setLeasePhase("arming");
         // execDetached returns void. The guard's matching status and lock
@@ -208,6 +219,22 @@ Scope {
         checkLease();
     }
 
+    // Core ends the lease on its own reading. An Extend consumer hears it
+    // now, with CAUSE from MonitorLogic.leaseEndCause or "", and hears
+    // nothing more: its sender must stop while the guard still restores the
+    // displays, which `temporaryMode` covers until finishLease. A Fill
+    // consumer waits for finishLease, since its picker answer may leave
+    // only after the mode is back.
+    function revokeLease(cause) {
+        const ended = lease;
+        if (ended.kind === "extend" && ended.done !== null && ended.ctx.active) {
+            lease = Object.assign({}, ended, { done: null });
+            ended.done("revoked", cause);
+        }
+        // The consumer may have released it, and a reserving one is gone.
+        releaseLease(ended.id);
+    }
+
     function requestRelease() {
         Quickshell.execDetached({ command: [guardPath, "--lease-release", leaseDir, hyprlandSignature, lease.id],
             environment: { VGSHELL_RUNNER_PID: null } });
@@ -218,7 +245,7 @@ Scope {
         lease = null;
         leaseCheck.stop();
         ended.dispose();
-        if (ended.ctx.active) ended.done("released");
+        if (ended.done !== null && ended.ctx.active) ended.done("released");
         if (recovery === "checking") checkLease();
     }
 
@@ -269,6 +296,12 @@ Scope {
             }
             if (result.state === "active" && lease.phase !== "releasing") {
                 if (lease.phase === "arming") {
+                    if (lease.kind === "extend") {
+                        if (result.output !== lease.output) return revokeLease("");
+                        setLeasePhase("confirming");
+                        readOutputs();
+                        return;
+                    }
                     setLeasePhase("active");
                     readOutputs();
                     lease.done("active");
@@ -481,7 +514,7 @@ Scope {
             // pair drops a panel once.
             switch (event.name) {
             case "configreloaded":
-                if (root.lease !== null) root.releaseLease(root.lease.id);
+                if (root.lease !== null) root.revokeLease("");
                 root.readOutputs();
                 return;
             case "monitoraddedv2":
@@ -499,7 +532,10 @@ Scope {
             }
             // Marked before the read starts, so the hold stands until it
             // answers.
-            if (root.lease !== null) root.releaseLease(root.lease.id);
+            if (root.lease !== null) {
+                if (Monitors.expectedAddition(root.lease, event)) root.lease.added.push(event.name);
+                else root.revokeLease(Monitors.leaseEndCause(root.lease, event));
+            }
             root.outputsPending = true;
             if (root.recovery === "failed" || root.recovery === "absent") root.startRecovery();
             root.readOutputs();
@@ -514,6 +550,7 @@ Scope {
             const read = failure === "" ? Monitors.parseOutputs(text) : { ok: false, error: failure };
             if (!read.ok) {
                 if (root.lease?.phase === "reserving") root.finishLease();
+                else if (root.lease?.kind === "extend") root.revokeLease("");
                 root.outputs = null;
                 if (read.error !== root.outputsFailure) console.error("monitors: " + read.error);
                 root.outputsFailure = read.error;
@@ -543,6 +580,13 @@ Scope {
                 if (root.lease?.id === request) {
                     if (root.lease.phase === "rereading") root.finishLease();
                     else if (root.canArm) root.armLease();
+                    else if (root.lease.kind === "extend" && ["confirming", "active"].includes(root.lease.phase)) {
+                        if (!Monitors.extended(root.outputs, root.lease.output)) root.revokeLease("");
+                        else if (root.lease.phase === "confirming") {
+                            root.setLeasePhase("active");
+                            root.lease.done("active", root.lease.output);
+                        }
+                    }
                 }
             }
         }

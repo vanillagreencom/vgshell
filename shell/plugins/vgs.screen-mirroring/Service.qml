@@ -26,6 +26,9 @@ Item {
     property bool castSent: false
     property bool castSeen: false
     property string fill: ""
+    // Like lastName, this keeps the ended session's mode for its message.
+    property bool extending: false
+    property string extendOutput: ""
     property bool authorized: false
     property string prefix: ""
     property double retryStart: 0
@@ -41,6 +44,7 @@ Item {
     readonly property var missing: shell === null ? [] : shell.requirements.missing
     readonly property bool canSearch: !missing.includes("python3") && !missing.includes("avahi-browse")
     readonly property bool castAvailable: !missing.includes("cast-helper")
+    readonly property bool pickerOffered: shell?.shareSource.offered === true
     readonly property var avahi: shell === null ? undefined : shell.system.state["service-avahi"]
     readonly property var firewall: shell === null ? undefined : shell.system.state["airplay-send-ports"]
     readonly property bool ready: checked || (!castAvailable && devices.length > 0)
@@ -49,6 +53,7 @@ Item {
     readonly property bool survivesLock: allowsLock()
     readonly property var mirror: ({
         phase: phase, name: target === null ? lastName : target.name, since: since, key: key,
+        extending: extending, canExtend: castFreshPicker, pickerOffered: pickerOffered,
         survivesLock: survivesLock, fill: fill, canFill: castFreshPicker && shell?.monitors.canFill === true,
         problem: problem, warning: warning, ready: ready, searching: searchWait.running, noCast: noCast
     })
@@ -89,7 +94,7 @@ Item {
         if (shell === null || registered) return;
         registered = true;
         key = String(Date.now());
-        shell.shortcut.register("stop", "Stop mirroring", () => stop(""));
+        shell.shortcut.register("stop", "Stop mirroring or extending", () => stop(""));
         shell.ipc.handle("stop", () => stop(""));
         Logic.attach(root);
         publish("mirror", mirror);
@@ -119,7 +124,7 @@ Item {
     function enforceLock() {
         if (locked && target !== null && phase !== "idle" && phase !== "stopping" && !allowsLock()) stop("locked");
     }
-    onRestoringChanged: if (!restoring && phase === "stopping" && !helperRunning) finish()
+    onRestoringChanged: if (!restoring && phase === "stopping") finish()
     onBarPresentedChanged: {
         if (barPresented) hidden.stop();
         else if (target !== null && phase !== "stopping") hidden.start();
@@ -237,10 +242,13 @@ Item {
         }
     }
 
-    function choose(id) {
+    function choose(id, mode) {
         if (target !== null || views === 0 || locked || !ready || connection.running || !canSearch) return false;
         const device = devices.find(row => row.id === id);
         if (device === undefined) return false;
+        if (mode !== "mirror" && mode !== "extend") return false;
+        if (mode === "extend" && Logic.extendBlock(device.protocol, !castAvailable, pickerOffered, castFreshPicker) !== "") return false;
+        extending = mode === "extend";
         problem = "";
         warning = "";
         if (device.protocol === "chromecast" && !castAvailable) {
@@ -258,7 +266,7 @@ Item {
         attempts = 0;
         retryStart = 0;
         connection.options = shell.settings;
-        fill = !connection.options.fill ? "" : device.protocol === "chromecast" ? "pending" : "airplay";
+        fill = extending || !connection.options.fill ? "" : device.protocol === "chromecast" ? "pending" : "airplay";
         if (device.protocol === "airplay") closeFinder();
         launch();
         return true;
@@ -323,12 +331,13 @@ Item {
             if (connection.result !== 0 || !checked || !barPresented || locked)
                 return stop(problem || "failed");
             const chosen = target;
-            const start = () => {
+            const start = output => {
                 if (target !== chosen || phase === "stopping") return;
                 if (locked || !barPresented || !checked || !finder.running)
                     return stop(locked ? "locked" : !barPresented ? "bar" : "failed");
+                if (extending) extendOutput = output;
                 castSent = true;
-                send(Logic.castStart(chosen, connection.options));
+                send(Logic.castStart(chosen, connection.options, extending));
                 // cast-helper reserves the target on start. Close discovery
                 // as soon as the list gives way to the active session.
                 stopDiscovery();
@@ -336,12 +345,19 @@ Item {
             if (castFreshPicker) {
                 castSourceRelease = shell.shareSource.observe(start, (source, filled) => {
                     if (target !== chosen || phase === "stopping") return;
+                    // No source is only unproved: enforceLock judges it.
+                    if (extending && source !== null && (source.type !== "screen" || source.output !== extendOutput))
+                        return stop("failed");
                     if (fill === "applied" && !filled) return stop("fillLost");
                     if (fill === "pending") fill = filled ? "applied" : "skipped";
                     castSource = source;
-                }, fill === "pending");
+                }, extending ? "extend" : fill === "pending" ? "fill" : "mirror", cause => {
+                    if (target !== chosen || phase === "stopping") return;
+                    stop(cause === "cancelled" ? "" : cause || "failed");
+                });
                 if (castSourceRelease !== null) return;
             }
+            if (extending) return stop(pickerOffered ? "failed" : "picker");
             if (fill === "pending") fill = "skipped";
             start();
         } else if (retryLost || (phase === "reconnecting" && problem !== "pairing" && problem !== "unavailable")) {
@@ -403,14 +419,19 @@ Item {
     }
 
     Timer { id: stopDeadline; interval: 2000; onTriggered: if (connection.running) connection.signal(9) }
+    // An end waits for the process this stop ends and for the displays. A
+    // finder that only searches keeps running and holds nothing. Each of
+    // these calls finish again as it leaves.
     function finish() {
+        if (connection.running || (castSent && finder.running)) return;
         stopDeadline.stop();
-        if (restoring && fill !== "") return;
+        if (restoring && (extending || fill !== "")) return;
         castSent = false;
         castSeen = false;
         since = 0;
         warning = "";
         fill = "";
+        extendOutput = "";
         phase = "idle";
         target = null;
         if (views > 0) search();
