@@ -431,11 +431,11 @@ snd_page_close
 
 # Open the actual flyout picker and read the same mark that its MenuItem
 # draws. The current label locates the picker even if the choice is stale.
-snd_output_property() { ipc smoke readDescendant panel vgs.sound Select "$1"; }
+snd_output_property() { ipc smoke scopedItemRead "${2:-panel}" vgs.sound Section Output Select "$1"; }
 snd_output_open() {
   local label
   label="$(snd_output_property currentText | py_reply 'import json,sys; print(json.load(sys.stdin))')" || return
-  click_in vgs:panel panel vgs.sound Select "$label" || return
+  click_scoped_in vgs:panel panel vgs.sound Section Output Select "$label" || return
   expect_poll "the flyout opens its output choices" true snd_output_property listOpen
 }
 snd_output_checked() { ipc smoke popupItemRead panel vgs.sound "" "" MenuItem "$1" checked; }
@@ -669,10 +669,10 @@ expect_poll "System opens with the keyboard in its search field" true snd_search
 snd_system_keyboard "SUPER+COMMA gives System the keyboard"
 type_keys -k Return || fail "Enter failed"
 expect_poll "Enter puts the keyboard on the output's Select" '["Select",""]' snd_focus
-expect "the Select shows the speakers" '"Smoke Speakers"' ipc smoke readDescendant window vgs.sound Select currentText
+expect "the Select shows the speakers" '"Smoke Speakers"' snd_output_property currentText window
 rm -f -- "${devices_dir:?}/calls/pactl.calls"
 type_keys -k Down || fail "Down on the Select failed"
-expect_poll "Down chooses the headphones" '"Smoke Headphones"' ipc smoke readDescendant window vgs.sound Select currentText
+expect_poll "Down chooses the headphones" '"Smoke Headphones"' snd_output_property currentText window
 expect_poll "the headphones become WirePlumber's default sink" '"vgs-smoke-headphones"' snd_audio '["defaults"]["sink"]'
 expect_poll "pactl is asked to move the player alone" "$snd_list, [\"move-sink-input\", \"42\", \"vgs-smoke-headphones\"]]" snd_pactl
 headphones="$(snd_volume vgs-smoke-headphones)"
@@ -796,7 +796,7 @@ snd_dsp_step() { # LABEL
   expect "$1: System opens on the Sound section" ok ipc shell summon window vgs.system '{"pane":"vgs.sound"}'
   snd_system_keyboard "$1: the deep link gives System the keyboard"
   expect_poll "$1: the deep link puts the keyboard on the output's Select" '["Select",""]' snd_focus
-  expect "$1: the Select holding the keyboard is the output's" true ipc smoke readDescendant window vgs.sound Select activeFocus
+  expect "$1: the Select holding the keyboard is the output's" true snd_output_property activeFocus window
   type_keys -k Tab || fail "$1: Tab to the mute button failed"
   expect_poll "$1: Tab reaches the output's mute button" '["IconButton","Mute output"]' snd_focus
   type_keys -k Tab || fail "$1: Tab to the slider failed"

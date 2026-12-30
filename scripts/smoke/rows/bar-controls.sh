@@ -1276,18 +1276,19 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
     expect_poll "a second right click on the tray icon closes its menu" absent bc_owner_tray
     bc_owner_free "after the tray menu"
   }
+  bc_owner_output_open() { ipc smoke scopedItemRead panel vgs.sound Section Output Select listOpen; }
   bc_owner_list() {
     bc_owner_rest && bc_owner_to vgs.sound "Sound for its list" || return 1
     type_keys -k space || return 1
-    expect_poll "Space opens Sound's output list" true ipc smoke readDescendant panel vgs.sound Select listOpen
+    expect_poll "Space opens Sound's output list" true bc_owner_output_open
     expect "Sound stays open under its list" open bc_state vgs.sound
     type_keys -k Escape || return 1
-    expect_poll "Escape closes the list" false ipc smoke readDescendant panel vgs.sound Select listOpen
+    expect_poll "Escape closes the list" false bc_owner_output_open
     expect_poll "Sound has the keyboard again" true ipc smoke windowFocused panel vgs.sound
     expect "Sound stays open after its list" open bc_state vgs.sound
     bc_owner_types vgs.sound "after its list" || return 1
     type_keys -M shift -k Tab -m shift -k space || return 1
-    expect_poll "Space opens the list again" true ipc smoke readDescendant panel vgs.sound Select listOpen
+    expect_poll "Space opens the list again" true bc_owner_output_open
     bc_owner_to vgs.tailscale "over Sound's open list"
   }
   bc_owner_closes() {

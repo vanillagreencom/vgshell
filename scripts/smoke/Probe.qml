@@ -1679,7 +1679,8 @@ Scope {
         const draws = node => root.descendants(node).some(child => root.visibleInTree(child) && root.displayedText(child) === scopeText);
         const scope = root.descendants(item).find(child => root.matchesType(child, scopeType) && child.visible && draws(child));
         if (scope === undefined) return null;
-        const found = root.descendants(scope).find(child => root.matchesType(child, type) && root.reads(child, text) && child.visible && child.enabled);
+        // A null text lets a property reader follow the same control as its value changes.
+        const found = root.descendants(scope).find(child => root.matchesType(child, type) && (text === null || root.reads(child, text)) && child.visible && child.enabled);
         return found === undefined ? null : found;
     }
 
@@ -4209,6 +4210,10 @@ Scope {
         function scopedItemHovered(hostKey: string, id: string, scopeType: string, scopeText: string, type: string, text: string): string {
             const found = root.scopedItem(hostKey, id, scopeType, scopeText, type, text);
             return found === null ? "absent" : String(root.pointerHovered(found));
+        }
+        function scopedItemRead(hostKey: string, id: string, scopeType: string, scopeText: string, type: string, property: string): string {
+            const found = root.scopedItem(hostKey, id, scopeType, scopeText, type, null);
+            return found === null ? "absent" : root.json(found[property]);
         }
         function windowGeometry(hostKey: string, id: string, type: string, text: string): string {
             return root.labelledBox(hostKey, id, type, text, true);

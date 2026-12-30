@@ -189,7 +189,8 @@ expect_poll "the Settings window is one window" 1 window_count Plugins
 main_monitor="$(first_monitor)" || fail "the first monitor's name is unreadable"
 geometry expect_poll "the window is the token width, grows for its titled content up to the cap, centred across at the pinned top" '[]' window_fits "$main_monitor"
 expect_poll "the window takes the keyboard when it opens" true ipc smoke activeFocusIn window vgs.settings
-listed_names() { ipc smoke itemTexts window vgs.settings NavigationRow | py_reply 'import json,sys; print(json.dumps([t[0] for t in json.load(sys.stdin)]))'; }
+# itemTexts returns an empty list for each hidden row.
+listed_names() { ipc smoke itemTexts window vgs.settings NavigationRow | py_reply 'import json,sys; print(json.dumps([t[0] for t in json.load(sys.stdin) if t]))'; }
 type_keys probe || fail "typing into the Settings search failed"
 expect_poll "typing filters the list to the matching plugin" '["Probe"]' listed_names
 type_keys -k BackSpace -k BackSpace -k BackSpace -k BackSpace -k BackSpace || fail "clearing the Settings search failed"
@@ -328,7 +329,7 @@ settings_self_listing() { row_of vgs.settings icon source capabilities binds err
 expect "the Settings plugin lists itself, bundled, with its icon, capabilities and key" '["plug", "bundled", ["ipc", "manager", "run", "screens", "shortcut", "surfaces", "tui"], [{"shortcut": "toggle", "key": "SUPER+PERIOD", "keys": ["SUPER+PERIOD"], "default": "SUPER+PERIOD"}], []]' settings_self_listing
 expect "an installed fixture is listed as installed with its manifest icon" '["Probe", "flask-conical", "installed", "acme"]' row_of acme.probe name icon source author
 expect "a plugin without a manifest icon is listed with the package icon" '["package"]' row_of acme.bare icon
-expect "a manager row carries each requirement with its state and placement" '[[{"name": "sh", "title": "sh", "bus": null, "packages": {"pacman": "bash"}, "optional": false, "purpose": "A command every sandbox has", "floor": null, "onRequest": false, "drmDriver": null, "requestOnly": false, "state": "present", "badge": {"text": "Present", "tone": "success"}}, {"name": "vgs-smoke-absent", "title": "vgs-smoke-absent", "bus": null, "packages": {}, "optional": true, "purpose": "A command no sandbox has", "floor": null, "onRequest": false, "drmDriver": null, "requestOnly": false, "state": "missing", "badge": {"text": "Optional", "tone": "info"}}]]' row_of acme.bare requirements
+expect "a manager row carries each requirement with its state and placement" '[[{"name": "sh", "title": "sh", "bus": null, "packages": {"pacman": "bash"}, "optional": false, "purpose": "A command every sandbox has", "floor": null, "onRequest": false, "drmDriver": null, "requestOnly": false, "setting": "", "group": "", "state": "present", "badge": {"text": "Present", "tone": "success"}}, {"name": "vgs-smoke-absent", "title": "vgs-smoke-absent", "bus": null, "packages": {}, "optional": true, "purpose": "A command no sandbox has", "floor": null, "onRequest": false, "drmDriver": null, "requestOnly": false, "setting": "", "group": "", "state": "missing", "badge": {"text": "Optional", "tone": "info"}}]]' row_of acme.bare requirements
 
 # The cursor over the list: the hand over each control that takes a click,
 # the Add plugin button, a row, the switch in it and its chevron, which
@@ -1021,7 +1022,8 @@ geometry expect_poll "the Details page's rows share the Settings fields' label e
 # `size.control.md` tall; the back button's glyph, not its box, sits on the
 # content edge the page's first hint line starts at; the title's capital centre sits
 # on the row's centre; each read-only metadata row (Author, Version)
-# uses the same `row.height` as the setting rows. Each check holds
+# uses `row.height`. A row with a hint grows to fit the label, hint and
+# field gap. The hidden Settings tab keeps its own boxes. Each check holds
 # within one pixel and reads containment, so a larger theme font passes.
 # The control plants a copy of the same reading with the back button 8 px
 # right, the title 8 px down and the first key/value row 8 px taller,
@@ -1031,7 +1033,7 @@ page_geometry() { # [PLANT]
   rows="$(settings_geometry)" || return
   md="$(ipc smoke themeValue size.control.md)" || return
   row_height="$(ipc smoke themeValue row.height)" || return
-  gap="$(ipc smoke themeValue stack.row)" || return
+  gap="$(ipc smoke themeValue field.gap)" || return
   glyph="$(ipc smoke readShownDescendant window vgs.settings IconButton glyphStart)" || return
   cap="$(ipc smoke readShownDescendant window vgs.settings TitleButton capCentre)" || return
   python3 - "$rows" "$md" "$row_height" "$gap" "$glyph" "$cap" "${1:-}" <<'PY'
@@ -1049,7 +1051,7 @@ def inside(j, i):
         if j == i: return True
         j = rows[j]["parent"]
     return False
-def shown(r): return r["box"][2] > 0 and r["box"][3] > 0
+def shown(r): return r["visible"] and r["box"][2] > 0 and r["box"][3] > 0
 def check(name, got, want):
     if abs(got - want) > 1: out.append("%s=%.2f want=%.2f" % (name, got, want))
 pages = [i for i, r in enumerate(rows) if r["type"] == "PluginPage" and shown(r)]
@@ -1067,17 +1069,19 @@ if plant:
 if header["box"][3] < md - 1: out.append("header.height=%.2f min=%d" % (header["box"][3], md))
 check("back.glyph.x", back["box"][0] + glyph, rows[hints[0]]["box"][0])
 check("title.capCentre", title["box"][1] + cap, header["box"][1] + header["box"][3] / 2)
-field_rows = [dict(r) for i, r in enumerate(rows) if r.get("name") == "fieldRow" and inside(i, pages[0]) and shown(r)]
+field_rows = [i for i, r in enumerate(rows) if r.get("name") == "fieldRow" and inside(i, pages[0]) and shown(r)]
 if plant and field_rows:
-    field_rows[0]["box"] = field_rows[0]["box"][:3] + [field_rows[0]["box"][3] + 8]
+    rows[field_rows[0]]["box"][3] += 8
 if not field_rows:
     out.append("fieldRows=0")
-for n, row in enumerate(field_rows):
-    check("fieldRow%d.height" % n, row["box"][3], row_height)
+for n, i in enumerate(field_rows):
+    lines = [r for r in rows if r["parent"] == i and r["displayedOwner"] and shown(r)]
+    height = max(row_height, sum(r["box"][3] for r in lines) + gap * (len(lines) - 1))
+    check("fieldRow%d.height" % n, rows[i]["box"][3], height)
 print(json.dumps(out))
 PY
 }
-geometry expect_poll "the plugin page's header puts the back glyph on the content edge, the title on its centre and each key/value row at one height" '[]' page_geometry
+geometry expect_poll "the back glyph meets the content edge, the title centres on the header and each Details row fits its text" '[]' page_geometry
 page_planted() { page_geometry shift | py_reply 'import json,sys; o=json.load(sys.stdin); print(all(any(e.startswith(p) for e in o) for p in ("back.glyph.x=", "title.capCentre=", "fieldRow0.height=")))'; }
 expect "control: a shifted back glyph, a lowered title and a taller key/value row are each refused" True page_planted
 type_keys -k Escape || fail "sending Escape to the page failed"
