@@ -5790,7 +5790,8 @@ async function groupElevenLabs(root, server, mine, last) {
 async function questionCase(kit, server, scenario) {
     Fixture.reset({ dictation: true });
     server.replies.length = 0;
-    const w = rig(kit, server);
+    const handsFree = scenario === "hands-free";
+    const w = rig(kit, server, { holdToTalk: !handsFree });
     const replies = [];
     let issue;
     let current = true;
@@ -5807,9 +5808,21 @@ async function questionCase(kit, server, scenario) {
             } });
         server.replies.push(calls({ id: "forward", name: "fleet_forward", arguments: { text: "Ask about a bill." } }), text("Sent."));
         w.dictation.text = "Ask about a bill.";
-        await say(w, utterance(w.dictation.text));
-        await until(() => issue && w.s().turn.kind === "none", "the spoken request reaches the executor");
+        if (handsFree) {
+            control.utterances.push(utterance(w.dictation.text, [], null, { afterFrames: 3 }),
+                utterance("idle", [], null, { afterFrames: 100000 }));
+            w.runner.dispatch({ type: "talk-down" });
+            await replyPlays(w, "the spoken request reaches the executor");
+        } else {
+            await say(w, utterance(w.dictation.text));
+            await until(() => issue && w.s().turn.kind === "none", "the spoken request reaches the executor");
+        }
         await playOut(w);
+        if (handsFree) {
+            await until(() => w.s().capture.kind === "open" && w.s().turn.kind === "collecting"
+                && w.dictation.calls.length === 3, "an idle conversation recorder is open");
+            assert.equal(w.s().capture.mode, "conversation");
+        }
         const offer = () => issue.offer(question, (answer, method, live) => {
             if (live()) replies.push([answer, method]);
         }, () => current, issue.ref);
@@ -5818,6 +5831,11 @@ async function questionCase(kit, server, scenario) {
         const hold = w.s().approval;
         assert.equal(hold.text, textOfQuestion);
         assert.equal(hold.grantable, false);
+        if (handsFree) {
+            await until(() => w.s().capture.kind === "closed" && w.dictation.calls.length === 4,
+                "retire the idle recording before presentation");
+            assert.equal(w.dictation.calls.at(-1), "dictation.cancel");
+        }
         const from = control.spoken.length;
         w.runner.dispatch({ type: "shown", gen: hold.gen, op: hold.op, id: hold.id });
         if (scenario === "stale") current = false;
@@ -5872,17 +5890,19 @@ async function questionCase(kit, server, scenario) {
                 else if (scenario === "gap") mic.write(Buffer.concat([voice, Buffer.alloc(9600), voice]));
                 else mic.write(voice);
                 if (scenario === "early") w.dictation.release();
-                if (["yes", "no", "wait", "clipped", "idle"].includes(scenario))
+                if (["yes", "no", "wait", "clipped", "idle", "hands-free"].includes(scenario))
                     await until(() => control.frames > frames, "the sidecar receives the onset");
             }
             assert.deepEqual(replies, [], "speech alone never submits before Talk release");
             release(w);
             await until(() => w.s().approval.kind === "none", "the recording discharges its hold");
             w.audio.spawn = spawn;
-            assert.deepEqual(replies, ["yes", "no"].includes(scenario) ? [[scenario, "voice"]] : [], scenario);
+            assert.deepEqual(replies, handsFree ? [["yes", "voice"]]
+                : ["yes", "no"].includes(scenario) ? [[scenario, "voice"]] : [], scenario);
         }
         assert.equal(w.s().approval.kind, "none");
         assert.equal(w.audio.questionReference, null);
+        if (handsFree) return;
         const before = server.requests.length;
         w.dictation.stop = "ok";
         w.dictation.text = "Ask again.";
@@ -5897,7 +5917,7 @@ async function questionCase(kit, server, scenario) {
 
 async function groupQuestions(root, server) {
     const kit = Fixture.copy(root);
-    for (const scenario of ["yes", "no", "press", "wait", "clipped", "gap", "early", "echo", "replay", "overlap", "idle", "late", "stale"])
+    for (const scenario of ["hands-free", "yes", "no", "press", "wait", "clipped", "gap", "early", "echo", "replay", "overlap", "idle", "late", "stale"])
         await questionCase(kit, server, scenario);
     const mutant = Fixture.copy(root, [["TaskVoice.phrase(captioned) === TaskVoice.phrase(stopped)", "true"]]);
     await assert.rejects(() => questionCase(mutant, server, "clipped"), assert.AssertionError);

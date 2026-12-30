@@ -1814,8 +1814,8 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
 
     function offer(c, issue, value, submit, current, ref) {
         const s = state();
-        // Native duplex voices speak by asking their model for a response.
-        // Only the chained dictation routes have a dedicated TTS adapter.
+        // REVISIT(D163): Native duplex voices ask their model for a response.
+        // Require a dedicated TTS route and a separate recording.
         if (question !== null || c.live !== null || !c.plan.speech.dictation || s.voiceMute.kind !== "off"
                 || session.relayRefusal(s, true) !== null) return false;
         const exact = Object.freeze({ ...value });

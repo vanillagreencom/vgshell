@@ -176,9 +176,16 @@ const table = [
         const played = step(logic, playing.state, callback("played", playing.state.playback, 900));
         assert.equal(played.state.approval.played, true);
         assert.equal(has(played, "capture-open"), false, "no continuous reopening");
+        const resumed = answer(logic, played.state, "confirm");
+        assert.equal(resumed.state.capture.mode, "conversation", "toggle mode resumes after a decision");
+        assert.equal(has(answer(logic, played.state, "approval-cancel", { source: undefined }), "capture-open"), false);
+        assert.equal(has(step(logic, played.state, event("stop", 1000)), "capture-open"), false);
+        assert.equal(has(step(logic, played.state, callback("deadline", offered.approval, offered.approval.deadline)), "capture-open"), false);
         const short = question(logic, between(logic), 60500);
         const late = step(logic, short, callback("shown", short.approval, 600, { id: short.approval.id }));
         assert.equal(late.state.approval.kind, "none");
+        const reviewed = step(logic, short, callback("shown", short.approval, 100, { id: short.approval.id })).state;
+        assert.equal(has(step(logic, reviewed, callback("deadline", reviewed.approval, 800)), "playback-start"), false);
         for (const busy of [thinking(logic), acting(logic), speaking(logic), held(logic), listening(logic)])
             assert.deepEqual(question(logic, busy).approval, busy.approval);
     }],
@@ -218,6 +225,9 @@ const table = [
         assert.deepEqual(record(started, "capture-open").map(e => e.mode), ["hold"]);
         assert.equal(has(started, "collect"), false);
         const open = step(logic, started.state, callback("capture-opened", started.state.capture, 1901)).state;
+        const lost = step(logic, open, event("indicator", 1950, { shown: false }));
+        assert.equal(lost.state.approval.kind, "none");
+        assert.equal(has(lost, "capture-close"), true);
         const closing = step(logic, open, event("talk-up", 2200)).state;
         const closed = step(logic, closing, callback("capture-closed", closing.capture, 2300)).state;
         assert.equal(closed.capture.kind, "closed");
@@ -2323,6 +2333,15 @@ try {
         ["approval-id", 'e.id !== approval.id', '(false && e.id !== approval.id)', "approval-identity"],
         ["release-behind-line", "if (behindLine) announceRelease(s, e.at);", "void behindLine;", "card-waits-for-line"],
         ["approval-draw", 'e.at - approval.shownAt < APPROVAL_DRAW_MS', 'false', "approval-identity"],
+        ["question-early-speech", 'at - hold.shownAt >= APPROVAL_DRAW_MS', 'true', "question-presentation"],
+        ["question-expiry", 'hold.deadline - at < APPROVAL_TIMEOUT_MS', 'false', "question-presentation"],
+        ["question-stop", 'if (!question) s.input = releasedInput(s);', 's.input = releasedInput(s);', "question-presentation"],
+        ["question-talk-before-quiet", 'at - s.approval.playedAt < VOICE_QUIET_MS', 'false', "question-recording"],
+        ["question-talk-repeat", '|| s.approval.since !== null', '', "question-recording"],
+        ["question-before-close", '|| s.capture.kind !== "closed"\n                || e.source === "key"', '\n                || e.source === "key"', "question-recording"],
+        ["question-key", '|| e.source === "key" || (approval.since', '|| (approval.since', "question-press"],
+        ["question-no", 'e.type === "confirm" ? "yes" : "no"', '"yes"', "question-press"],
+        ["question-withdrawal", 'if (s.playback.source === s.approval.op) flushPlayback(s, effects);', 'void effects;', "question-withdrawal"],
         ["stop-tool-cancel", 's.action.cancellation.kind !== "available"', 'false', "tool-lifetime"],
         ["brain-retain", 'if (s.brain.kind === "closed") s.brain =', 'if (true) s.brain =', "brain-lifetime"],
         ["history-reset-epoch", 'epoch: s.history.epoch + 1, reason: reason', 'epoch: s.history.epoch, reason: reason', "new-conversation"],
