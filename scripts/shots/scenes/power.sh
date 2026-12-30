@@ -160,15 +160,17 @@ power_shot_charge_take() { # NAME: record the real flyout for the shared item cr
 }
 
 # Power's Settings window page while it is on, power-<mode>-page-<tab>SUFFIX
-# for its Settings, Setup and Details tabs, every screen of each, where the
-# tree's Settings is a window. A tree that ships Power's section takes them
+# for Settings and Details, plus Setup on a before tree. Each tab shows
+# every screen. A tree that ships Power's section takes them
 # in power_shot_pane, while System is on and the page offers it.
 power_shot_pages() { # MODE SUFFIX
   local tab
   [[ $manager_scene == settings ]] || return 0
   expect "the Settings window opens for Power's page" ok ipc shell summon "$settings_kind" vgs.settings '{}'
   expect_poll "the Settings window maps for Power's page" 1 settings_count
-  for tab in settings setup details; do plugin_page_shots "$1" vgs.power "power-$1-page-$tab$2" "$tab"; done
+  local tabs=(settings)
+  if "$has_setup_tab"; then tabs+=(setup); fi
+  for tab in "${tabs[@]}" details; do plugin_page_shots "$1" vgs.power "power-$1-page-$tab$2" "$tab"; done
   settings_close
 }
 

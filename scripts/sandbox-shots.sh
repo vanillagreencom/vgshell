@@ -26,8 +26,9 @@
 # captures the default scenes that the selected tree ships. --rev uses this
 # checkout's runner and scenes with the revision's product and plugin fixtures.
 #
-# --pages LIST selects plugin IDs and optional :settings, :setup or
-# :details tabs in the plugin-pages scene. --info LIST selects ID:KEY
+# --pages LIST selects plugin IDs and optional :settings or
+# :details tabs in the plugin-pages scene, plus :setup on a before tree.
+# --info LIST selects ID:KEY
 # explainer dialogs. --click PANE follows the explainer's page link in its
 # light pass. Include light in --modes for this check with --rev.
 #
@@ -1381,7 +1382,7 @@ hover_card() {
   return 1
 }
 
-setup_tab_page() { # ID
+settings_open_plugin_page() { # ID
   expect "the window opens the $1 page" ok ipc smoke invokeInstance "$settings_kind" vgs.settings openPlugin "$1"
   expect_poll "the $1 page is shown" "\"$1\"" settings_page
 }
@@ -2026,7 +2027,7 @@ voice_setup_press() { # LABEL [BUTTON]
   expect "$1: the Settings window opens" ok ipc shell summon "$settings_kind" vgs.settings '{}'
   expect_poll "$1: the Settings window maps" 1 settings_count
   if ! "$has_setup_tab"; then
-    setup_tab_page vgs.voice
+    settings_open_plugin_page vgs.voice
     page_setup
     expect_poll "$1: Voice draws the $state state" "$state" voice_setup_state
     settings_press "${2:-Set up}" || { fail "$1: the Voice button could not be pressed"; return 1; }

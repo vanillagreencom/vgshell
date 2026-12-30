@@ -64,7 +64,10 @@ plugin_printers_shots() { # MODE REQUESTED_TAB_SUFFIX
     expect_poll "the Printers $state printing row is reported" reported plugin_printers_report
     close_notices
     shot_tab="$tab"
-    [[ $state == ready ]] || shot_tab=setup
+    if [[ $state != ready ]]; then
+      shot_tab=settings
+      if "$has_setup_tab"; then shot_tab=setup; fi
+    fi
     plugin_page_shots "$mode" vgs.printers "plugin-pages-$mode-vgs.printers-$shot_tab-$state" "$shot_tab"
   done
   expect "Printers stops after its page states" ok ipc shell setPluginEnabled vgs.printers false
