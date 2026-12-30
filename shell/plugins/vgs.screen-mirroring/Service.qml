@@ -20,6 +20,9 @@ Item {
     property double since: 0
     property string key: ""
     property bool checked: false
+    property bool castFreshPicker: false
+    property var castSource: null
+    property var castSourceRelease: null
     property bool castSent: false
     property bool castSeen: false
     property bool authorized: false
@@ -38,9 +41,9 @@ Item {
     readonly property var avahi: shell === null ? undefined : shell.system.state["service-avahi"]
     readonly property var firewall: shell === null ? undefined : shell.system.state["airplay-send-ports"]
     readonly property bool ready: checked || (!castAvailable && devices.length > 0)
-    // Neither helper exposes a source type for this portal session. Even
-    // after restore, a previous picker result cannot prove a whole screen.
-    readonly property bool survivesLock: Logic.survivesLock(phase, "unknown")
+    // AirPlay may restore a saved window without opening its own picker.
+    // Only a fresh Cast start can use Capture's live source reading.
+    readonly property bool survivesLock: Logic.survivesLock(phase, castSource?.type)
     readonly property var mirror: ({
         phase: phase, name: target === null ? lastName : target.name, since: since, key: key,
         survivesLock: survivesLock,
@@ -102,6 +105,7 @@ Item {
         if (locked && target !== null && !survivesLock) stop("locked");
         if (!locked && registered) search();
     }
+    onSurvivesLockChanged: if (locked && target !== null && !survivesLock) stop("locked")
     onBarPresentedChanged: {
         if (barPresented) hidden.stop();
         else if (target !== null && phase !== "stopping") hidden.start();
@@ -137,6 +141,7 @@ Item {
     }
     function closeFinder() {
         checked = false;
+        castFreshPicker = false;
         devices = [];
         noCast = "";
         if (!finder.running || finder.closing) return;
@@ -157,6 +162,7 @@ Item {
                 problem = "update";
                 closeFinder();
             } else {
+                castFreshPicker = event.freshPicker;
                 checked = true;
                 send({ cmd: "discover", on: true });
             }
@@ -290,8 +296,19 @@ Item {
         if (target.protocol === "chromecast") {
             if (connection.result !== 0 || !checked || !barPresented || locked)
                 return stop(problem || "failed");
-            castSent = true;
-            send(Logic.castStart(target, connection.options));
+            const chosen = target;
+            const start = () => {
+                if (target !== chosen || phase === "stopping") return;
+                if (locked || !barPresented || !checked || !finder.running)
+                    return stop(locked ? "locked" : !barPresented ? "bar" : "failed");
+                castSent = true;
+                send(Logic.castStart(chosen, connection.options));
+            };
+            if (castFreshPicker) {
+                castSourceRelease = shell.shareSource.observe(start, source => { root.castSource = source; });
+                if (castSourceRelease !== null) return;
+            }
+            start();
         } else if (retryLost || (phase === "reconnecting" && problem !== "pairing" && problem !== "unavailable")) {
             if (retryStart === 0 || (retryLost && Date.now() - retryStart >= 30000)) {
                 retryStart = Date.now();
@@ -331,6 +348,11 @@ Item {
         if (target === null || phase === "stopping") return "ok";
         phase = "stopping";
         problem = reason;
+        if (castSourceRelease !== null) {
+            castSourceRelease();
+            castSourceRelease = null;
+        }
+        castSource = null;
         hidden.stop();
         retry.stop();
         retryDeadline.stop();

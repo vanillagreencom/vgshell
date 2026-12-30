@@ -20,6 +20,7 @@ for (const [protocol, version, ok] of [
 ]) {
     const report = logic.castLine(JSON.stringify({ event: "check", protocol, version }));
     assert.equal(report.ok, ok, "version and protocol floor");
+    assert.equal(report.freshPicker, protocol === 8 && version === "0.4.0", "only the verified helper proves a fresh start");
 }
 for (const line of ["", "{", "null", "{\"event\":\"state\"}", "{\"event\":\"restoreToken\",\"token\":\"private\"}"])
     assert.equal(logic.castLine(line), null);

@@ -298,7 +298,7 @@ import sys
 path = Path(sys.argv[1])
 source = path.read_text()
 for old, new in [
-    ('Logic.survivesLock(phase, "unknown")', 'Logic.survivesLock(phase, "screen")'),
+    ('Logic.survivesLock(phase, castSource?.type)', 'Logic.survivesLock(phase, "screen")'),
     ('if (finder.closing || phase === "stopping") return;',
      'if (phase === "stopping" && line.includes(\'"casting"\')) phase = "mirroring";\n        ' +
      'if (finder.closing || phase === "stopping") return;')

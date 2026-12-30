@@ -9,7 +9,8 @@ Share this computer's screen with a TV on the same network. Open Screen mirrorin
 - Pick a TV, then choose what to share. If the TV shows a code, type it in the menu.
 - A TV with both Google Cast and AirPlay uses Google Cast. An AirPlay TV can play sound too.
 - Open Options to save your choices. Film gives video more time to play smoothly. Desktop responds sooner. Under Sound, On the TV plays sound on the TV. Here keeps it on this computer.
-- The red icon shows that sharing is active. Select Stop mirroring or press Super+Alt+M to stop. Locking the screen also stops sharing.
+- The red icon shows that sharing is active. Select Stop mirroring or press Super+Alt+M to stop.
+- A whole-screen mirror can continue at lock on Google Cast. Window, area and AirPlay sharing stop at lock.
 
 ## Setup
 

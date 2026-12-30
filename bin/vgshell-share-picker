@@ -422,18 +422,26 @@ def portal_started_ns(stopped):
     return int(match[1]) * 1000
 
 
-def portal_state(config, stopped):
+def portal_status(config, stopped):
     # xdph reads its config once, in CPortalManager's constructor. systemd's
     # ExecMainStartTimestamp is a uint64 CLOCK_REALTIME microsecond value:
     # https://www.freedesktop.org/software/systemd/man/org.freedesktop.systemd1.html
     # A backend older than the file cannot have accepted that write, even
     # when a refused restart leaves it inactive.
-    if portal_active(stopped) not in ("active", "inactive"):
-        return "needed"
-    return "ready" if portal_started_ns(stopped) >= config.st_mtime_ns else "needed"
+    active = portal_active(stopped)
+    if active not in ("active", "inactive"):
+        return "needed", None
+    started = portal_started_ns(stopped)
+    if started < config.st_mtime_ns:
+        return "needed", None
+    return "ready", str(started) if active == "active" and started > 0 else None
 
 
-def probe(stopped):
+def portal_state(config, stopped):
+    return portal_status(config, stopped)[0]
+
+
+def probe(stopped, report_epoch=False):
     try:
         directory = config_directory(create=False)
     except FileNotFoundError:
@@ -442,9 +450,12 @@ def probe(stopped):
         original, text = read_config(directory)
         if original is None or rewrite_config(text, str(Path(__file__).resolve())) != text:
             return {"state": "needed"}
-        state = portal_state(original, stopped)
+        state, epoch = portal_status(original, stopped)
         same_config(directory, original)
-        return {"state": state}
+        result = {"state": state}
+        if report_epoch and epoch is not None:
+            result["epoch"] = epoch
+        return result
     finally:
         os.close(directory)
 
@@ -661,14 +672,15 @@ def main():
     mode.add_argument("--configure", action="store_true")
     mode.add_argument("--release", action="store_true")
     mode.add_argument("--probe", action="store_true")
+    mode.add_argument("--probe-epoch", action="store_true")
     args = parser.parse_args()
     stopped = threading.Event()
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(number, lambda signum, frame: stopped.set())
     try:
-        if args.probe:
+        if args.probe or args.probe_epoch:
             try:
-                result = probe(stopped)
+                result = probe(stopped, args.probe_epoch)
             except (OSError, UnicodeError, PickerError, ValueError) as error:
                 result = {"state": "needed", "error": str(error)}
             print(json.dumps(result, separators=(",", ":")))

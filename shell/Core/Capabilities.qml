@@ -134,6 +134,51 @@ Singleton {
             throw new Error("refused: " + kind + "=" + JSON.stringify(name) + " malformed");
     }
 
+    // One picker owner lends one observation to an instance. Neither party
+    // receives the other's identity or a handle to its portal requests.
+    property var shareSourceOwner: null
+    function registerShareSource(ctx, observe) {
+        if (!ctx.active || shareSourceOwner !== null || typeof observe !== "function") return null;
+        const owner = { ctx: ctx, observe: observe, withdraw: null };
+        shareSourceOwner = owner;
+        return ctx.onDispose(() => {
+            if (owner.withdraw !== null) owner.withdraw();
+            root.shareSourceOwner = null;
+        });
+    }
+
+    function observeShareSource(ctx, ready, report) {
+        const owner = shareSourceOwner;
+        if (!ctx.active || owner === null || !owner.ctx.active || owner.withdraw !== null
+                || typeof ready !== "function" || typeof report !== "function") return null;
+        let started = false;
+        let observing = true;
+        const end = owner.observe(() => {
+            if (!observing || !ctx.active || started) return;
+            started = true;
+            ready();
+        }, source => {
+            if (!observing || !ctx.active || !started) return;
+            if (source?.type === "screen" && typeof source.output === "string" && source.output !== "")
+                report({ type: "screen", output: source.output });
+            else if (source?.type === "window" || source?.type === "region") report({ type: source.type });
+            else report(null);
+        });
+        if (end === null) return null;
+        const release = ctx.onDispose(() => {
+            observing = false;
+            owner.withdraw = null;
+            if (root.shareSourceOwner === owner) end();
+        });
+        owner.withdraw = () => {
+            release();
+            if (!ctx.active) return;
+            if (started) report(null);
+            else ready();
+        };
+        return release;
+    }
+
     readonly property var factories: ({
         compositor: ctx => {
             const out = {};
@@ -166,6 +211,10 @@ Singleton {
         cover: coverPresentation.provider,
         ipc: commands.provider,
         handoff: handoffs.provider,
+        shareSource: ctx => Object.freeze({
+            register: observe => root.registerShareSource(ctx, observe),
+            observe: (ready, report) => root.observeShareSource(ctx, ready, report)
+        }),
         lock: sessionLock.provider,
         session: sessionLock.sessionProvider,
         notifications: notifications.provider,

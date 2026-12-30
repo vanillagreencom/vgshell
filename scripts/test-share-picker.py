@@ -793,6 +793,12 @@ class PickerTests(unittest.TestCase):
                 result = self.run_picker("--probe")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(result.stdout), {"state": state})
+                result = self.run_picker("--probe-epoch")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                expected = {"state": state}
+                if active == "active" and state == "ready":
+                    expected["epoch"] = str(started)
+                self.assertEqual(json.loads(result.stdout), expected)
                 self.assertEqual(self.restarts(), [])
         bus_calls = [json.loads(line) for line in (self.home / "busctl.jsonl").read_text().splitlines()]
         self.assertTrue(bus_calls)

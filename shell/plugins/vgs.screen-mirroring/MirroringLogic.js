@@ -74,7 +74,12 @@ function castLine(line) {
     let report;
     try { report = JSON.parse(line); } catch (error) { return null; }
     if (!report || typeof report !== "object") return null;
-    if (report.event === "check") return { kind: "check", ok: compatible(report) };
+    // cast-helper 0.4.0 main.go handle/start passes the supplied options
+    // through, and session.go requests the portal with that restoreToken.
+    // castStart omits the token and this client never issues move, the
+    // command that supplies the helper's cached token.
+    if (report.event === "check") return { kind: "check", ok: compatible(report),
+        freshPicker: report.protocol === 8 && report.version === "0.4.0" };
     if (report.event === "error") {
         const known = Object.prototype.hasOwnProperty.call(errors, report.code);
         return { kind: "error", problem: known ? errors[report.code] : "failed" };
@@ -132,7 +137,7 @@ function airplayLine(line) {
 }
 
 // Neither supported helper reports the source type outside debug output.
-// Only a type bound to the running stream can exempt a mirror from lock.
+// Capture's observation must still prove the running source at lock.
 function survivesLock(phase, source) {
     return phase === "mirroring" && source === "screen";
 }

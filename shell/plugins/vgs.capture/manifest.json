@@ -9,7 +9,8 @@
   "icon": "camera",
   "kinds": ["service", "bar-widget", "window"],
   "entryPoints": { "service": "Service.qml", "bar-widget": "Widget.qml", "window": "Window.qml" },
-  "capabilities": ["compositor", "configure", "ipc", "monitors", "notify", "requirements", "run", "screens", "screencopy", "shortcut", "status", "surfaces", "tui"],
+  "capabilities": ["compositor", "configure", "ipc", "monitors", "notify", "requirements", "run", "screens", "screencopy", "shareSource", "shortcut", "status", "surfaces", "tui"],
+  "capabilityKinds": { "shareSource": ["service"] },
   "defaultSection": "right",
   "unplacedSection": "center",
   "requirements": [

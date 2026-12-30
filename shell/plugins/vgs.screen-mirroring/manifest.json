@@ -9,11 +9,11 @@
   "icon": "cast",
   "kinds": ["service", "bar-widget", "panel", "pane"],
   "entryPoints": { "service": "Service.qml", "bar-widget": "Widget.qml", "panel": "Panel.qml", "pane": "Pane.qml" },
-  "capabilities": ["configure", "ipc", "layers", "requirements", "session", "shortcut", "status", "surfaces", "system"],
+  "capabilities": ["configure", "ipc", "layers", "requirements", "session", "shareSource", "shortcut", "status", "surfaces", "system"],
   "capabilityKinds": {
     "configure": ["panel", "pane"], "ipc": ["service", "panel", "pane"],
     "layers": ["service"], "requirements": ["service", "panel", "pane"],
-    "session": ["service"], "shortcut": ["service"], "surfaces": ["bar-widget"], "system": ["service"]
+    "session": ["service"], "shareSource": ["service"], "shortcut": ["service"], "surfaces": ["bar-widget"], "system": ["service"]
   },
   "defaultSection": "right",
   "unplacedSection": "right",
