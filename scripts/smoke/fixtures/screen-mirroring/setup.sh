@@ -48,6 +48,11 @@ sm_open() {
 sm_read_devices() {
   sm_read panel devices | py_reply 'import json,sys; print(json.dumps([x["id"] for x in json.load(sys.stdin)]))'
 }
+# Each TV the open menu draws, with whether a press on it can start.
+sm_tvs() {
+  ipc smoke itemValues panel "$sm_id" DeviceRow visible,text,clickable | py_reply 'import json,sys
+print(json.dumps([[row["text"],row["clickable"]] for row in json.load(sys.stdin) if row["visible"]]))'
+}
 # The unanchored panel is a layer. As in themes.sh, use its compositor
 # position with the window-local box and let point_item settle the hover.
 sm_segment_box() {
@@ -94,7 +99,7 @@ sm_cleanup() {
   sm_acquired=false
 }
 
-# The lock and Fill rows use the real picker with the same isolated portal
+# The lock, Fill and Extend rows use the real picker with the same isolated portal
 # epoch and PipeWire sources. The caller owns the sandbox paths and cleanup.
 sl_save() {
   local file
@@ -174,6 +179,53 @@ EOF
   expect_poll "Capture has the configured picker" ok sl_picker_ready
 }
 
+# Capture alone, for the menu. No portal runs here, so its picker setup ends
+# in a warning, and turning Capture off again finds no portal to restart and
+# leaves no process that waits for one (bin/vgshell-share-picker, release).
+# Capture asks for its tools, and the caller answers that notice.
+sm_capture_on() {
+  device_reply systemctl 0 $'LoadState=loaded\nActiveState=inactive' --user show --property=LoadState --property=ActiveState xdg-desktop-portal-hyprland.service || return
+  expect "Capture turns on" ok ipc shell setPluginEnabled vgs.capture true
+  expect_poll "Capture has tried its picker setup" warning sl_picker_ready
+}
+sm_capture_picker() {
+  grep -qs custom_picker_binary -- "$home/.config/hypr/xdph.conf" && echo held || echo released
+}
+
+# A plugin's tools notice takes the keyboard from every window. Capture
+# always raises one when it turns on, since qml-smoke.sh hides tesseract,
+# and Lock can raise one after a restart. sm_tools_notices answers each
+# with Escape. The scene uses sandbox-shots.sh's close_notices.
+# sm_notice prints the notice on the screen, `none`, or `unsettled`.
+sm_notice() {
+  local shown layers
+  shown="$(notice_shown)" && layers="$(layer_count vgs:notice)" || return
+  if [[ $layers == 1 && $shown != null ]]; then printf '%s\n' "$shown"
+  elif [[ $layers == 0 && $shown == null ]]; then echo none
+  else printf 'unsettled shown=%s layers=%s\n' "$shown" "$layers"
+  fi
+}
+sm_notice_after() { # ANSWERED
+  local now
+  now="$(sm_notice)" || return
+  if [[ $now == unsettled* || $now == "$1" ]]; then printf '%s\n' "$now"; else echo settled; fi
+}
+sm_tools_notices() {
+  local answered=""
+  # Capture, Lock and Displays can each hold one.
+  for _ in 1 2 3 4; do
+    expect_poll "The tools notices have settled" settled sm_notice_after "$answered"
+    [[ $(sm_notice_after "$answered") == settled ]] || return 1
+    answered="$(sm_notice)" || return
+    [[ $answered != none ]] || return 0
+    expect_poll "The tools notice holds the keyboard" true ipc smoke noticeFocused
+    [[ $(ipc smoke noticeFocused) == true ]] || return 1
+    type_keys -k Escape || return
+  done
+  fail "A tools notice still shows after three answers"
+  return 1
+}
+
 sl_picker_ready() {
   ipc smoke statusValues vgs.capture | py_reply 'import json,sys; print((json.load(sys.stdin).get("sharing") or {}).get("tone"))'
 }
@@ -230,17 +282,20 @@ sl_choose() { # TYPE
   sl_picker_pid=""
   expect "The picker delivers the $1 choice to its caller" "$line" cat -- "$log"
 }
-sl_stream() {
+sl_node() { # MEDIA_NAME
   sl_serial=$((sl_serial + 1))
   local name="vgs-smoke-mirror-picker-$sl_serial"
   "${shell_env[@]}" pw-cli create-node adapter "{
     factory.name = support.null-audio-sink
     node.name = $name
-    media.name = xdph-streaming-smoke-lock-$sl_serial
+    media.name = $1-$sl_serial
     media.class = Video/Source
     object.linger = true
   }" >/dev/null || return
   sl_streams+=("$name")
+}
+sl_stream() {
+  sl_node xdph-streaming-smoke-lock || return
   if [[ ${1:-} == second ]]; then return; fi
   # The stand-in only declares casting once its first source is present.
   touch "$sm_dir/frame"
@@ -250,7 +305,12 @@ sl_start() {
   sm_open
   rm -f -- "$sm_dir/frame" "$sm_dir/cast-start"
   touch "$sm_dir/picker"
-  expect "The Cast TV accepts a start" true sm_action choose chromecast:abc
+  if [[ ${1:-} == extend ]]; then
+    expect "The Cast TV accepts Extend" true ipc smoke invokeInstanceArgs service "$sm_id" choose \
+      '{"args":["chromecast:abc","extend"]}'
+  else
+    expect "The Cast TV accepts a start" true sm_action choose chromecast:abc
+  fi
   expect_poll "The helper received the start" ready sm_file cast-start
   expect "Capture is observing before the picker opens" true sl_attempt_end
   expect_poll "The sender waits for the picker" connecting sl_phase

@@ -583,6 +583,63 @@ function fillPlan(outputs, name) {
     return null;
 }
 
+// Whether OUTPUT shows a picture of its own, with a size and scale to
+// place it by.
+function usable(output) {
+    return !output.disabled && output.mirrorOf === null && output.width > 0 && output.height > 0 && output.scale > 0;
+}
+
+// The bare headless output takes the user's own rule for unnamed outputs,
+// and no persistent rule is installed. The guard checks the live layout.
+function extendPlan(outputs, name) {
+    if (!Array.isArray(outputs) || fallbackLit(outputs).lit || !/^VGS-EXTEND-\d+-\d+-\d+$/.test(name)) return null;
+    if (outputs.some(function (row) { return row.name === name; })) return null;
+    if (!outputs.some(usable)) return null;
+    return { kind: "extend", before: outputs, output: name };
+}
+
+// OUTPUT's place as Hyprland v0.57.2 holds it: output/Monitor.cpp rounds
+// each logical side, and MonitorPositionController.cpp puts the next
+// output on that edge. An unrounded side can seem to overlap it.
+function placedRect(output) {
+    var rect = logicalRect(normalizedRule(output, {}));
+    return { x: rect.x, y: rect.y, width: Math.round(rect.width), height: Math.round(rect.height) };
+}
+
+// Whether the leased output NAME is an upright screen of its own, clear of
+// the others. Its scale, side and mode are the user's rule's choice, for
+// the reasons in bin/vgshell-display-guard's create_extend, which judges
+// the same and alone knows whether another screen moved.
+function extended(outputs, name) {
+    if (!Array.isArray(outputs) || fallbackLit(outputs).lit) return false;
+    var matches = outputs.filter(function (row) { return row.name === name; });
+    if (matches.length !== 1) return false;
+    var output = matches[0];
+    return usable(output) && output.transform === 0 && !outputs.some(function (row) {
+        return row !== output && usable(row) && overlap(placedRect(output), placedRect(row));
+    });
+}
+
+// Hyprland posts the two forms beside each other. Only the first of each
+// for the newly reserved connector can be part of this lease's own create.
+function expectedAddition(lease, event) {
+    return lease.kind === "extend" && ["arming", "confirming", "active"].includes(lease.phase)
+        && !lease.added.includes(event.name) && ["monitoradded", "monitoraddedv2"].includes(event.name)
+        && eventOutput(event) === lease.output;
+}
+
+// The connector a monitor event names, in either form (supportWithout).
+function eventOutput(event) {
+    return event.name.endsWith("v2") ? String(event.data).split(",")[1] : event.data;
+}
+
+// Why EVENT ends LEASE, for its consumer: "displays" when another screen
+// came or went. The leased connector going, as when the guard undoes a
+// failed create, is no change to the user's screens.
+function leaseEndCause(lease, event) {
+    return eventOutput(event) === lease.output ? "" : "displays";
+}
+
 function luaList(ids) {
     return "{ " + ids.map(luaString).join(", ") + " }";
 }

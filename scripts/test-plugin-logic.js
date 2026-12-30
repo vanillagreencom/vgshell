@@ -4807,12 +4807,16 @@ function sourceCapabilityFixture() {
         const life = lifetime.create(error => { throw error; });
         return { get active() { return life.active; }, onDispose: life.register, dispose: life.drain };
     };
+    const factory = CAPABILITIES_SOURCE.match(/\n        shareSource: (ctx => Object\.freeze\(\{\n[\s\S]*?\n        \}\)),\n/);
+    if (factory === null) throw new Error("shareSource: capability provider not found");
     const owner = makeContext();
     const caller = makeContext();
+    const lent = vm.runInNewContext(factory[1], scope)(caller);
     let notify, started, switchMode, closed = 0;
     const events = [];
     const receive = (source, filled) => events.push([source, filled]);
     const ready = () => events.push("ready");
+    report("shareSource: no picker is offered without an owner", lent.offered, false);
     scope.registerShareSource(owner, (start, send, fill) => {
         switchMode = fill;
         report("shareSource: Fill reaches only the live picker owner", typeof fill, "function");
@@ -4820,28 +4824,88 @@ function sourceCapabilityFixture() {
         notify = send;
         return () => { closed += 1; };
     });
-    scope.observeShareSource(caller, ready, receive, true);
+    report("shareSource: an owner's picker reads as offered", lent.offered, true);
+    scope.observeShareSource(caller, ready, receive, "fill");
     report("shareSource: a pending start cannot change modes", switchMode("DP-1", receive), null);
-    report("shareSource: one observation is admitted", scope.observeShareSource(caller, ready, receive), null);
+    report("shareSource: one observation is admitted", scope.observeShareSource(caller, ready, receive, "mirror"), null);
     notify({ type: "screen", output: "early" });
     started();
     started();
     notify({ type: "screen", output: "DP-1", request: "private" }, true);
     owner.dispose();
+    report("shareSource: the picker leaves with its owner", lent.offered, false);
     report("shareSource: a released picker cannot change modes", switchMode("DP-1", receive), null);
     notify({ type: "screen", output: "stale" });
     report("shareSource: only the current typed source reaches the caller", events,
         ["ready", [{ type: "screen", output: "DP-1" }, true], [null, false]]);
     report("shareSource: withdrawing the owner ends its observation once", closed, 1);
 
-    scope.registerShareSource(makeContext(), (start, _send) => {
+    const withdraw = scope.registerShareSource(makeContext(), (start, _send) => {
         started = start;
         return () => { closed += 1; };
     });
-    scope.observeShareSource(caller, ready, receive);
+    scope.observeShareSource(caller, ready, receive, "mirror");
     caller.dispose();
     started();
     report("shareSource: disposing the caller drops its pending start", [events.length, closed], [3, 2]);
+    withdraw();
+
+    const extending = makeContext();
+    const picker = makeContext();
+    const outputs = [];
+    scope.monitors = { extend: (ctx, done) => {
+        report("shareSource: the picker owns the lease", ctx === picker, true);
+        done("active", "VGS-EXTEND-1-2-3");
+        return () => outputs.push("released");
+    } };
+    scope.registerShareSource(picker, (start, send, fill, extend) => {
+        report("shareSource: Extend excludes Fill", fill, null);
+        const release = extend((phase, output) => start(output));
+        return release;
+    });
+    report("shareSource: Extend needs a way to hear its end", scope.observeShareSource(extending, ready, receive, "extend"), null);
+    scope.observeShareSource(extending, output => outputs.push(output), receive, "extend", () => {});
+    extending.dispose();
+    report("shareSource: Extend sends the connector and releases it", outputs, ["VGS-EXTEND-1-2-3", "released"]);
+
+    // Each caller hears the same proof. Only Extend can hear an end, apart
+    // from a lost proof, and only in a word Core knows. An owner that leaves
+    // is Core's own word, at any stage.
+    picker.dispose();
+    const output = "VGS-EXTEND-1-2-3";
+    const screen = { type: "screen", output: output };
+    const opened = ["ready", output];
+    for (const [label, mode, act, want] of [
+        ["a proof lost and found", "extend", say => { say.ready(output); say.report(screen); say.report(null); say.report(screen); },
+            [opened, ["report", screen], ["report", null], ["report", screen]]],
+        ["an end before the start", "extend", say => say.ended("displays"), [["ended", "displays"]]],
+        ["a closed picker", "extend", say => { say.ready(output); say.ended("cancelled"); }, [opened, ["ended", "cancelled"]]],
+        ["a deadline", "extend", say => { say.ready(output); say.ended("timeout"); }, [opened, ["ended", "timeout"]]],
+        ["an owner's own word", "extend", say => { say.ready(output); say.ended("picker"); }, [opened, ["ended", ""]]],
+        ["the owner leaves before the start", "extend", say => say.leave(), [["ended", "picker"]]],
+        ["the owner leaves after a lost proof", "extend", say => { say.ready(output); say.report(null); say.leave(); },
+            [opened, ["report", null], ["ended", "picker"]]],
+        ["the owner leaves before the start", "mirror", say => say.leave(), [["ready", ""]]],
+        ["the owner leaves", "mirror", say => { say.ready(); say.report(screen); say.leave(); },
+            [["ready", ""], ["report", screen], ["report", null]]]
+    ]) {
+        const leaving = makeContext();
+        const heard = [];
+        const say = { leave: leaving.dispose };
+        let released = 0;
+        scope.registerShareSource(leaving, (start, send, _fill, _extend, end) => {
+            Object.assign(say, { ready: start, report: send, ended: end });
+            return () => { released += 1; };
+        });
+        report("shareSource: " + mode + " starts for " + label, typeof scope.observeShareSource(makeContext(),
+            output => heard.push(["ready", output]), source => heard.push(["report", source]), mode,
+            cause => heard.push(["ended", cause])), "function");
+        report("shareSource: only Extend can hear an end", say.ended !== null, mode === "extend");
+        act(say);
+        report("shareSource: " + mode + " hears " + label, heard, want);
+        leaving.dispose();
+        report("shareSource: " + mode + " releases its observation once after " + label, released, 1);
+    }
 }
 sourceCapabilityFixture();
 if (failures > 0) { console.log("test-plugin-logic: " + failures + " failing"); process.exit(1); }

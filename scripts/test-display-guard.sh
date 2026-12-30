@@ -159,6 +159,44 @@ if sys.argv[3:] == ["-j", "monitors", "all"]:
         sys.exit(1)
     print(state.read_text())
     sys.exit(0)
+if sys.argv[3:] in (["-j", "workspaces"], ["-j", "clients"]):
+    print((root / (sys.argv[4] + ".json")).read_text())
+    sys.exit(0)
+if sys.argv[3:5] == ["output", "create"]:
+    assert sys.argv[5:] == ["headless", "VGS-EXTEND-10-20-1"]
+    values = json.loads(state.read_text())
+    fixture = json.loads((root / "create.json").read_text())
+    values[0].update(fixture["original"])
+    values.append(dict(values[0], name=sys.argv[6], id=len(values), make="", model="", serial="",
+                       focused=False, **fixture["output"]))
+    state.write_text(json.dumps(values))
+    if (root / "hold").exists():
+        (root / "applying").touch()
+        while not (root / "continue").exists():
+            time.sleep(0.01)
+    print("ok")
+    sys.exit(0)
+if sys.argv[3:5] == ["output", "remove"]:
+    assert sys.argv[5:] == ["VGS-EXTEND-10-20-1"]
+    values = json.loads(state.read_text())
+    assert [row["name"] for row in values].count(sys.argv[5]) == 1
+    if not (root / "leak").exists():
+        values = [row for row in values if row["name"] != sys.argv[5]]
+        if (root / "blackout").exists():
+            values = [dict(values[0], name="FALLBACK", id=9)]
+        for row in values:
+            if row["name"] == "DP-3":
+                # The compositor closes the gap to the left of the new peer.
+                row["x"] = 1280
+        state.write_text(json.dumps(values))
+        if not (root / "strand").exists():
+            lit = next(row for row in values if not row["disabled"])
+            for file, placement in (("clients", {"monitor": lit["id"]}),
+                                    ("workspaces", {"monitor": lit["name"], "monitorID": lit["id"]})):
+                path = root / (file + ".json")
+                path.write_text(json.dumps([dict(row, **placement) for row in json.loads(path.read_text())]))
+    print("ok")
+    sys.exit(0)
 assert len(sys.argv) == 5 and sys.argv[3] == "eval"
 operation = sys.argv[4]
 assert operation in ("fill", "restore")
@@ -380,6 +418,181 @@ def case(label, scenario):
                 shell.stdin.close()
 
 
+# The original display, the output the user's rule for unnamed outputs
+# makes beside it, and what the create changes on the original.
+CREATED = {"width": 1920, "height": 1080, "x": 1280, "y": 0, "scale": 1, "transform": 0}
+ACCEPTED = {
+    # 2560 / 1.6666666 is just above 1536, the edge the compositor uses.
+    "scaled": ({"width": 2560, "height": 1600, "scale": 1.6666666}, {"x": 1536, "scale": 1.5}, {}),
+    "left": ({}, {"x": -1920}, {}),
+    "other-mode": ({}, {"width": 2560, "height": 1440, "refreshRate": 144}, {}),
+    "rotated-original": ({"transform": 1}, {"x": 800}, {}),
+}
+REFUSED = {
+    "overlap": ({}, {"x": 1279}, {}),
+    "sideways": ({}, {"transform": 1}, {}),
+    "original-moved": ({}, {}, {"x": 1920}),
+}
+# How the user's own displays can change while Extend runs, and how the
+# lease then ends.
+CHANGED = {
+    "unplugged": (lambda first, *rest: [*rest], "release"),
+    "disabled": (lambda first, *rest: [dict(first, disabled=True), *rest], "guard"),
+    "moved": (lambda first, *rest: [dict(first, x=-40, scale=1.25), *rest], "release"),
+}
+
+
+def extend_case(scenario):
+    root = scratch / ("extend-" + scenario)
+    root.mkdir()
+    lease = "10-20-1"
+    name = "VGS-EXTEND-" + lease
+    outputs = root / "outputs.json"
+    fields, created, moved = {**ACCEPTED, **REFUSED}.get(scenario, ({}, {}, {}))
+    base = dict(original, focused=True, activeWorkspace={"address": "1"})
+    base.update(fields)
+    before = [base]
+    if scenario in CHANGED:
+        before.append(dict(peer, x=1280, focused=False))
+        created = {"x": 2560}
+    outputs.write_text(json.dumps(before))
+    (root / "create.json").write_text(json.dumps({"original": moved, "output": dict(CREATED, **created)}))
+    spaces = root / "workspaces.json"
+    clients = root / "clients.json"
+    spaces.write_text("[]")
+    clients.write_text("[]")
+    leases = root / "leases"
+    journal = leases / "fixture.journal.json"
+    status = leases / "fixture.status.json"
+    env = dict(os.environ, PATH=f"{scratch / 'lease-bin'}:{os.environ['PATH']}",
+               HYPRLAND_INSTANCE_SIGNATURE="fixture", LEASE_FIXTURE=str(root))
+    plan = {"kind": "extend", "before": [dict(row, mirrorOf=None) for row in before], "output": name}
+
+    def args(verb, *extra):
+        return [guard, verb, str(leases), "fixture", *extra]
+
+    def run(verb, *extra, code=0):
+        result = subprocess.run(args(verb, *extra), env=env, capture_output=True, text=True, timeout=6)
+        assert result.returncode == code, result
+        return json.loads(result.stdout) if result.stdout else None
+
+    def listed():
+        return json.loads(outputs.read_text())
+
+    def held():
+        assert journal.exists() and json.loads(status.read_text())["state"] == "pending"
+
+    def settled(expected):
+        assert run("--lease-recover") == {"state": "idle"}
+        assert json.loads(status.read_text())["state"] == "released"
+        assert listed() == expected and not journal.exists()
+
+    if scenario == "hold":
+        (root / "hold").touch()
+    with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"],
+                          stdin=subprocess.PIPE) as shell:
+        worker = subprocess.Popen(args("--lease", str(shell.pid), lease, json.dumps(plan)), env=env)
+        try:
+            if scenario in REFUSED:
+                assert worker.wait(timeout=6) == 1
+                assert json.loads(status.read_text())["state"] == "refused"
+                assert listed() == [dict(base, **moved)] and not journal.exists()
+                return
+            if scenario == "hold":
+                until((root / "applying").exists)
+                worker.kill()
+                worker.wait(timeout=5)
+                assert run("--lease-recover", code=75) == {"state": "busy"}
+                (root / "continue").touch()
+                until(lambda: subprocess.run(args("--lease-recover"), env=env, capture_output=True,
+                                             timeout=5).returncode == 0)
+                settled([base])
+                return
+            until(lambda: status.exists() and json.loads(status.read_text())["state"] == "active")
+            assert run("--lease-check", lease) == {"id": lease, "state": "active", "output": name}
+            assert json.loads(journal.read_text())["origin"] == {"monitor": "DP-1", "workspace": "1"}
+            leased = listed()[-1]
+
+            def place(display):
+                spaces.write_text(json.dumps([{"address": "2", "monitor": display["name"],
+                                               "monitorID": display["id"]}]))
+                clients.write_text(json.dumps([{"address": "0x42", "mapped": True,
+                                                "workspace": {"address": "2"}, "monitor": display["id"]}]))
+
+            if scenario in CHANGED:
+                # The compositor claims a removal that never was, with no
+                # window to show it. Then the connector goes and leaves
+                # its window behind.
+                change, end = CHANGED[scenario]
+                left = change(*before)
+                outputs.write_text(json.dumps([*left, leased]))
+                (root / "leak").touch()
+                if end == "guard":
+                    worker.kill()
+                    worker.wait(timeout=5)
+                    assert run("--lease-check", lease) == {"id": lease, "state": "pending"}
+                else:
+                    run("--lease-release", lease)
+                    assert worker.wait(timeout=6) == 75
+                held()
+                assert listed() == [*left, leased]
+                (root / "leak").unlink()
+                (root / "strand").touch()
+                place(leased)
+                assert run("--lease-recover", code=75) == {"state": "pending"}
+                held()
+                assert listed() == left
+                place(next(row for row in left if not row["disabled"]))
+                assert run("--lease-check", lease) == {"id": lease, "state": "released", "reason": "removed"}
+                settled(left)
+                return
+            if scenario == "dark":
+                # The leased output is the last one lit, so it stays. Then
+                # the last display goes just as the output is removed.
+                outputs.write_text(json.dumps([leased]))
+                run("--lease-release", lease)
+                assert worker.wait(timeout=6) == 75
+                held()
+                assert listed() == [leased]
+                outputs.write_text(json.dumps([base, leased]))
+                (root / "blackout").touch()
+                assert run("--lease-recover", code=75) == {"state": "pending"}
+                held()
+                assert [row["name"] for row in listed()] == ["FALLBACK"]
+                outputs.write_text(json.dumps([base]))
+                settled([base])
+                return
+            place(leased)
+            expected = [base]
+            if scenario == "hotplug":
+                added = dict(peer, id=2, name="DP-3", x=3200)
+                outputs.write_text(json.dumps([*listed(), added]))
+                expected.append(dict(added, x=1280))
+            if scenario == "owner":
+                shell.stdin.close()
+            elif scenario in ("guard", "replacement"):
+                worker.kill()
+            else:
+                run("--lease-release", lease)
+            assert worker.wait(timeout=6) == (-9 if scenario in ("guard", "replacement") else 0)
+            if scenario == "replacement":
+                changed = [base, dict(leased, id=2)]
+                outputs.write_text(json.dumps(changed))
+                assert run("--lease-recover", code=75) == {"state": "pending"}
+                held()
+                assert listed() == changed
+                return
+            settled(expected)
+            assert json.loads(clients.read_text())[0]["monitor"] == 0
+        finally:
+            (root / "continue").touch()
+            if worker.poll() is None:
+                worker.kill()
+                worker.wait(timeout=5)
+            if not shell.stdin.closed:
+                shell.stdin.close()
+
+
 for label, scenario in (
     ("lease-stop", "release"),
     ("lease-early-stop", "early"),
@@ -396,6 +609,9 @@ for label, scenario in (
 ):
     case(label, scenario)
     print(f"  ok    {label}")
+for scenario in ("release", "owner", "guard", "hold", "hotplug", "replacement", "dark", *CHANGED, *ACCEPTED, *REFUSED):
+    extend_case(scenario)
+    print(f"  ok    extend-{scenario}")
 PY
 
 if (( failures > 0 )); then
