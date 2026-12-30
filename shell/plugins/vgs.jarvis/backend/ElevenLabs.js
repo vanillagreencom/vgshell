@@ -82,7 +82,7 @@ function deadline(clock, stop) {
  * idle(door) resolves once no request of net owner DOOR is in flight.
  * close() ends every request and zeroes the key.
  */
-function create({ provider, net, key, grants, clock }) {
+function create({ provider, net, key, grants, clock, transfer }) {
     Providers.assertRow(provider);
     if (typeof net !== "function" || typeof grants !== "function" || clock === undefined) fail("owner");
     if (provider.driver !== "elevenlabs") fail("row");
@@ -105,7 +105,7 @@ function create({ provider, net, key, grants, clock }) {
         for await (const item of sentences) {
             if (closed) fail("closed");
             if (item.content.trim() === "") fail("sentence-empty");
-            const body = Policy.item(JSON.stringify({ text: item.content, model_id: provider.model }), item.labels);
+            const body = Policy.speechBody(item, provider.model);
             if (secret === null) secret = key.secrets.lookup(key.reference);
             const wait = deadline(clock, stop);
             const door = net();
@@ -116,8 +116,9 @@ function create({ provider, net, key, grants, clock }) {
             try {
                 wait.arm();
                 try {
-                    answer = await door.request(body, { url, headers: { "content-type": "application/json" },
+                    const start = () => door.request(body, { url, headers: { "content-type": "application/json" },
                         key: keyFor(key, secret), signal: wait.signal }, grants());
+                    answer = await (Policy.claimed(body) ? transfer(body, start) : start());
                 } catch (error) {
                     if (wait.expired) fail("timeout");
                     throw error;
@@ -125,6 +126,7 @@ function create({ provider, net, key, grants, clock }) {
                 wait.disarm();
                 // A withheld or asked sentence opened no connection and is
                 // not spoken, as for any speech row.
+                if (answer.kind !== "response" && Policy.claimed(body)) fail("release-" + answer.kind);
                 if (answer.kind !== "response") continue;
                 const response = answer.response;
                 if (response.status !== 200) {

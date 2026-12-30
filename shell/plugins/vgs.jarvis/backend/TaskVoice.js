@@ -5,14 +5,9 @@
 // A turn end is never a finished task: "done" is only the agent's report.
 "use strict";
 const Policy = require("./Policy.js");
-const Speakable = require("./Speakable.js");
-const Tools = require("./Tools.js");
 
 const TITLE = "Coding task";
 const ANSWER_NOTICE = Object.freeze({ title: "Jarvis Voice", body: "Jarvis answered your request" });
-// Chosen spoken length, not a latency budget. Longer answers take an
-// extractive opening summary, retaining every source label through release.
-const ANSWER_CHARS = 800;
 // TaskRelay's bound on a reply's text.
 const MAX_REPLY = 4096;
 const CONTROL = /[\x00-\x09\x0b-\x1f\x7f]/g;
@@ -25,24 +20,6 @@ const WAITING = "The coding agent stopped and is waiting.";
 const ASKS = 2;
 
 function fail(reason) { throw new Error("jarvis: task-voice=" + reason); }
-
-function answerLine(item) {
-    const flat = item.content.replace(CONTROL, " ").trim();
-    const long = flat.length > ANSWER_CHARS;
-    let text = flat;
-    if (long) {
-        const head = flat.slice(0, ANSWER_CHARS);
-        const sentences = [...head.matchAll(/[.!?](?=\s)/g)];
-        const end = sentences.at(-1)?.index;
-        text = end === undefined ? head.slice(0, head.lastIndexOf(" ") > 0 ? head.lastIndexOf(" ") : head.length) + "…"
-            : head.slice(0, end + 1);
-    }
-    // The session's answer is agent text, not a fixed task prompt: code,
-    // tables and tool status do not become spoken instructions.
-    const speech = Speakable.create("en", { tools: Object.keys(Tools.TABLE) });
-    const words = [...speech.push(text), ...speech.finish()].join(" ");
-    return words === "" ? null : Policy.summary((long ? "From my main brain, in brief: " : "From my main brain: ") + words, [item]);
-}
 
 // The agent's text as one sentence of Jarvis's line.
 function quoted(text) {
@@ -186,7 +163,7 @@ const key = prompt => prompt.task + "/" + prompt.id;
  * card is its text. answer(item) takes a labelled Jarvis session answer;
  * its card is always ANSWER_NOTICE, even when release or playback stops it.
  */
-function create({ session, state, dispatch, notify, log, defer = queueMicrotask }) {
+function create({ session, state, dispatch, notify, log, screen, defer = queueMicrotask }) {
     // Per task, the facts of the view last seen; null before the first observation.
     let seen = null;
     let held = [];
@@ -223,6 +200,7 @@ function create({ session, state, dispatch, notify, log, defer = queueMicrotask 
         });
     }
     function sendItem(item) {
+        if (item.shown) return;
         if (item.forward) item.forward.open();
         else send(item.notice === undefined ? item.text : item.notice.body, item.notice === undefined ? TITLE : item.notice.title);
     }
@@ -250,6 +228,7 @@ function create({ session, state, dispatch, notify, log, defer = queueMicrotask 
     }
 
     function refusalFor(s, item) {
+        if (item.shown && item.stops !== s.stops) return "ended";
         if (item.gen !== s.gen || item.forward && !item.forward.current()) return "ended";
         if (item.notice && s.voiceMute.kind === "on") return "muted";
         return session.relayRefusal(s, item.notice !== undefined);
@@ -293,7 +272,7 @@ function create({ session, state, dispatch, notify, log, defer = queueMicrotask 
             const [item] = queue.splice(next, 1);
             delivered = { ...item, outcome: "pending" };
             dispatch({ type: "relay", text: item.text, labels: item.labels, ask: null,
-                ...(item.notice === undefined ? {} : { answer: true }) });
+                ...(item.notice === undefined ? {} : { answer: true, item: item.line }) });
             return;
         }
         if (session.relayRefusal(s) !== null) return;
@@ -307,13 +286,24 @@ function create({ session, state, dispatch, notify, log, defer = queueMicrotask 
     }
 
     return Object.freeze({
-        answer(item, forward) {
+        answer(item, forward, gen = forward?.gen ?? state().gen, current = forward?.current) {
             if (closed) return;
-            const labelled = Policy.item(item.content, item.labels);
-            const spoken = answerLine(labelled);
-            const delivery = { notice: ANSWER_NOTICE, gen: forward?.gen ?? state().gen, forward };
+            if (item.screen_only === true) {
+                const stops = state().stops;
+                const displayed = shown => {
+                    if (!shown || closed || !current?.() || state().stops !== stops) return;
+                    const line = Policy.item("The answer is on the screen.", ["desktop"]);
+                    queue.push({ gen, stops, shown: true, notice: ANSWER_NOTICE, text: line.content, labels: line.labels, line });
+                    pump();
+                };
+                if (forward) forward.open(true, displayed);
+                else screen(item.content, displayed);
+                return;
+            }
+            const spoken = Policy.answerLine(item);
+            const delivery = { notice: ANSWER_NOTICE, gen, forward };
             if (spoken === null) { sendItem(delivery); return; }
-            queue.push({ ...delivery, text: spoken.content, labels: spoken.labels });
+            queue.push({ ...delivery, text: spoken.content, labels: spoken.labels, line: spoken });
             pump();
         },
         observe(views) {

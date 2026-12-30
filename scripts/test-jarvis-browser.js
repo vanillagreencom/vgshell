@@ -478,7 +478,8 @@ world(async () => {
     // notification keeps its approved name. No model API is involved.
     for (const [name, needle, replacement] of [
         ["answer-old-short-prefix", '"From my main brain: "', '"Jarvis answered: "'],
-    ]) await mutant(path.join(backend, "TaskVoice.js"), name, needle, replacement, answerChannels);
+    ]) await mutant(path.join(backend, "Policy.js"), name, needle, replacement,
+        (_policy, folder) => answerChannels(require(path.join(folder, "TaskVoice.js"))));
 
     // Prompt ownership outlives its playback. A main answer must not make
     // the next words look like a follow-up while a task still consumes them.

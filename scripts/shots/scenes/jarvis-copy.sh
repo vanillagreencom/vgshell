@@ -29,6 +29,9 @@ scene_jarvis-copy() { # MODE
   local plugin="$repo/shell/plugins/vgs.jarvis" saved="$sandbox/jarvis-copy-$1"
   local gates="$sandbox/jarvis-copy-$1-gates" sheet_file="$repo/shell/plugins/vgs.jarvis/JarvisCopySheet.qml"
   local cases="$sandbox/jarvis-copy-$1-cases.json" sheet=jarvis-copy-sheet mode="$1" theme_name pages suffix
+  # A focused retake uses --pages jarvis-copy-first with this scene alone.
+  local first_only=false
+  if [[ ${page_ids[*]} == jarvis-copy-first && ${scenes[*]} == jarvis-copy ]]; then first_only=true; fi
   local long_path="/home/sam/Documents/Projects/2026/Quarterly-Reports/Final-Drafts/Reviewed-by-Finance/Expense-Reconciliation-Q4-Version-17-final.xlsx"
   local long_answer="You have three things today, and the afternoon is the busy part. The design review is at ten in the large room on the third floor, and Priya asked you to bring the printed mock-ups. Lunch with Sam is at noon at the Italian place on Market Street; he wants to talk about the hiring plan for next quarter. The dentist is at half past four, so you should leave the office by four. After that the evening is free, except for the reminder to call your mother about the trip in March."
   # The second theme of each mode, drawn with the larger text size.
@@ -49,9 +52,7 @@ scene_jarvis-copy() { # MODE
   # and its details (a screen task's way and words under More), as
   # scripted.js does, after Tools.refine accepts the call. A screen task's
   # name is a request ("Fill in the expense form") in Tools.js's
-  # screenTaskName form. A release question has no callable owner
-  # (ChainedEngine's releaseLabel is inside the engine), so its text is
-  # written in that owner's form: "Send <sources> to <recipients>?". A
+  # screenTaskName form. ChainedEngine.releaseQuestion words a release. A
   # fault draws its one step only where the step links a page
   # (WidgetView.faultStep). A state's name shows at motion scale 0
   # (WidgetView.overlayCard's `still`).
@@ -62,7 +63,8 @@ def tool(label, id, **args): return {"label": label, "kind": "question", "call":
 def delete(label, path): return tool(label, "files.delete", path=path)
 def screen_question(label, name, task):
     return {"label": label, "kind": "screen-question", "call": {"id": "screen.task", "args": {"task": task, "name": name}}}
-def release(label, text): return {"label": label, "kind": "question", "tool": "release", "text": text}
+def release(label, sources, providers, answer=False):
+    return {"label": label, "kind": "question", "tool": "release", "sources": sources, "providers": providers, "answer": answer}
 def answer(label, text): return {"label": label, "kind": "answer", "text": text}
 def heard(label, text): return {"label": label, "kind": "heard", "text": text}
 def screen(label, name, place=None):
@@ -82,7 +84,8 @@ settings = "[Settings > Jarvis](page:vgs.jarvis/Settings)"
 pages = [
     ("first", [
         state("motion off: state name", "Working"),
-        release("one line: question", "Send clipboard text to OpenAI?"),
+        release("one line: question", ["clipboard"], ["openai"]),
+        release("Jarvis answer: question", ["agent"], ["claude", "openai"], True),
         delete("short: file question", "/home/sam/notes.txt"),
         screen_question("short: screen task", "Reply to Dana and send it", "Reply to Dana's mail about the invoice and send it."),
         answer("one word: answer", "Yes."),
@@ -100,7 +103,7 @@ pages = [
         fault("normal: fault", "Choose another microphone in [Settings > Sound](page:vgs.sound/Settings)."),
     ]),
     ("very-long", [
-        release("very long: question", "Send clipboard text and file text and screen content and web page text and command output and agent output to OpenAI and ElevenLabs?"),
+        release("very long: question", ["clipboard", "file", "screen", "web", "command", "agent"], ["openai", "elevenlabs"]),
         screen_question("very long: screen task", "Reconcile every expense report since January",
                         "Open the finance portal, match each receipt in the shared folder to its line in every expense report since January, mark the ones with no receipt, and leave them as drafts for me."),
         answer("very long: answer", long_answer),
@@ -162,8 +165,13 @@ const router = path.join(backend, "ToolRouter.js");
 const owner = require("node:vm").runInNewContext(fs.readFileSync(router, "utf8") + "\n({sentence})",
     { require: require("node:module").createRequire(router), module: { exports: {} }, Buffer });
 const Tools = require(path.join(backend, "Tools.js"));
+const { releaseQuestion } = require(path.join(backend, "ChainedEngine.js"));
 const pages = JSON.parse(fs.readFileSync(file, "utf8"));
 for (const page of pages) for (const c of page.cases) {
+    if (c.tool === "release") {
+        const [brain, ...speech] = c.providers.map(provider => ({ provider, kind: "network", origin: "https://example.invalid" }));
+        c.text = releaseQuestion({ brain, speech }, c.sources, c.answer);
+    }
     if (c.call === undefined) continue;
     const refined = Tools.refine(c.call);
     if (refined.kind !== "call") throw new Error("jarvis-copy: " + c.label + " refused=" + refined.reason);
@@ -175,6 +183,7 @@ fs.writeFileSync(file, JSON.stringify(pages));
 JSROUTER
   pages="$(python3 -c 'import json,sys; print(" ".join(p["page"] for p in json.load(open(sys.argv[1]))))' "$cases")" ||
     { fail "the copy pages are unreadable"; return 1; }
+  if [[ $first_only == true ]]; then pages=first; fi
 
   # The sheet: a layer of the Jarvis namespace over the output, which lays
   # one page's OverlayCard copies out in rows, each under its case's name,
@@ -482,6 +491,7 @@ PYPATH
       -alt-glass) jcopy_alt on || continue ;;
     esac
     if ! jcopy_sheet "$suffix"; then fail "the copy sheet$suffix was not captured whole"; fi
+    if [[ $first_only == true ]]; then break; fi
     if ! jcopy_gaps "$suffix"; then fail "the real boxes$suffix were not captured whole"; fi
     if [[ $suffix != -alt-glass ]]; then
       if ! jcopy_settings "$suffix"; then fail "the settings page$suffix was not captured"; fi

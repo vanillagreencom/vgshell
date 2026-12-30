@@ -399,12 +399,14 @@ function create({ provider, clock, conversation, captionLimit, log, answerAtStar
         try { connect(session, conversation(session.effect)); } catch (error) { failed(session, reasonOf(error)); }
     }
     function send(session, value, items = [Policy.item("", ["speech"])]) {
-        const frame = Policy.summary(JSON.stringify(value), items);
+        sendFrame(session, Policy.summary(JSON.stringify(value), items), value.type);
+    }
+    function sendFrame(session, frame, type) {
         const answer = session.transfer(frame, () => session.channel.send(frame, session.grants()));
         if (answer.kind !== "send") fail("release-" + answer.kind);
         // The frame left, so OpenAI bills what it asks for.
-        if (value.type === "response.create") session.billing.response = { id: null };
-        else if (value.type === "input_audio_buffer.commit") session.billing.commits++;
+        if (type === "response.create") session.billing.response = { id: null };
+        else if (type === "input_audio_buffer.commit") session.billing.commits++;
         if (session.channel.bufferedAmount > SEND_BACKLOG_BYTES) fail("send-backlog");
     }
     function append(session, pcm) {
@@ -522,9 +524,7 @@ function create({ provider, clock, conversation, captionLimit, log, answerAtStar
         // user message there carries the words as a JSON string, the one text
         // each request gives the reader, and no user item can reach it.
         try {
-            send(session, { type: "response.create", response: { conversation: "none", output_modalities: ["audio"],
-                instructions: session.reader, input: [{ type: "message", role: "user",
-                    content: [{ type: "input_text", text: JSON.stringify(words.text) }] }] } }, [words.item]);
+            sendFrame(session, Policy.readerFrame("realtime", session.reader, words), "response.create");
         } catch (error) { failed(session, reasonOf(error)); return false; }
         return true;
     }

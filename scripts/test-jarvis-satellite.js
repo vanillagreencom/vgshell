@@ -285,6 +285,7 @@ world(async () => {
         let selected = main, timer = null, acknowledge = true;
         let waiter = "current", reach = null;
         const live = { gen: 7, conversation: { kind: "active", purpose: "conversation" }, stops: 0 };
+        const marks = new Map(), waitMarks = new Map();
         const waits = {}, replies = [{ key: key("f"), request: "other", answer: "other", text: "x".repeat(24000) }];
         const ledger = path.join(h.folder, "receipts.json");
         const read = () => fs.existsSync(ledger) ? JSON.parse(fs.readFileSync(ledger, "utf8")) : [];
@@ -296,12 +297,16 @@ world(async () => {
             publish(value) { reach = value; }, log: line => logs.push(line), waiting: (gen, active) => visible.push([gen, active]),
             receipts: { read, write: rows => fs.writeFileSync(ledger, JSON.stringify(rows)) },
             answer(item, gen, id, current, settle) {
+                marks.set(id, item.screen_only);
                 notices.push([item.content, item.labels, gen, id, current()]);
                 if (acknowledge !== null) settle(acknowledge);
             },
             run: async (file, argv, options) => {
                 const result = await require(path.join(backend, "Child.js")).run(file, argv, options);
                 if (argv.includes("forward-wait")) watchEnded.push([argv[argv.indexOf("--key") + 1], result.kind, result.reason]);
+                const mark = waitMarks.get(argv[argv.indexOf("--key") + 1]);
+                if (argv.includes("forward-wait") && result.code === 0 && mark !== undefined)
+                    return { ...result, stdout: JSON.stringify({ ...JSON.parse(result.stdout), screen_only: mark }) };
                 return result;
             },
             clock: { set(fn, ms) { return timer = { fn, ms }; }, clear() { timer = null; } } });
@@ -344,12 +349,14 @@ world(async () => {
             await until(() => timer !== null, "initial reach read");
             await issue("1", 0, true);
             await issue("2", 75);
+            waitMarks.set(key("1"), true);
             assert.deepEqual(visible, [[7, true]], "two pending requests share a waiting line");
             await ready("2", true);
+            assert.equal(marks.get(key("2")), undefined);
             assert.deepEqual(visible, [[7, true]], "one delivered answer leaves the other wait visible");
-            s.newRequest();
-            assert.deepEqual(visible, [[7, true], [7, false]], "a new request clears waiting immediately");
-            await ready("1", false);
+            await ready("1", true);
+            assert.equal(marks.get(key("1")), true, "a wait alone can protect the answer");
+            assert.deepEqual(visible, [[7, true], [7, false]], "the final answer clears the wait");
             assert.equal(read().length, 0, "both delivered keys retired");
 
             await issue("3");
@@ -411,6 +418,33 @@ world(async () => {
             assert.deepEqual(notices.at(-1), ["Answer 8", ["agent"], 7, key("8"), false],
                 "retry uses another notification even if the conversation survives");
             assert.equal(read().length, 0, "only a successful retry retires the key");
+
+            await issue("a");
+            const marked = { key: key("a"), request: "a", answer: "answer-a", text: "Private detail.", screen_only: true };
+            replies.push(marked);
+            waits[marked.key] = { exit: 0, state: "answered", answer: marked.answer };
+            snapshot();
+            await until(() => marks.has(marked.key), "the snapshot marks the answer");
+            assert.equal(marks.get(marked.key), true);
+
+            await issue("b");
+            const malformed = { key: key("b"), request: "b", answer: "answer-b", text: "Private detail.", screen_only: false };
+            replies.push(malformed);
+            waits[malformed.key] = { exit: 0, state: "answered", answer: malformed.answer };
+            waitMarks.set(malformed.key, false);
+            snapshot();
+            await until(() => logs.includes("jarvis: satellite=forward-wait cause=unread"), "a malformed wait is rejected");
+            assert.equal(marks.has(malformed.key), false);
+            waitMarks.set(malformed.key, true);
+            s.refresh();
+            await until(() => logs.includes("jarvis: satellite=answer cause=unread"), "a malformed snapshot is rejected");
+            assert.equal(marks.has(malformed.key), false);
+            waitMarks.delete(malformed.key);
+            delete malformed.screen_only;
+            snapshot();
+            s.refresh();
+            await until(() => marks.has(malformed.key), "a valid re-read recovers the answer");
+            assert.equal(marks.get(malformed.key), true, "a true mark survives an unmarked re-read");
 
             // A package already able to forward can lack the newer read.
             // Probe the changed route before any request leaves the host.
@@ -1072,8 +1106,8 @@ except forward.Refusal as refusal:
 
     const sessionFile = path.join(backend, "SessionCommand.js");
     for (const [name, file, needle, replacement, check] of [
-        ["answer-new-request", satelliteFile, "item.request === request && item.binding === binding",
-            "item.binding === binding", forwardedAnswers],
+        ["answer-stopped", satelliteFile, "item.binding === binding && binding !== null",
+            "binding !== null", forwardedAnswers],
         ["answer-failed-settlement", satelliteFile, "if (success === true) retireReceipt(id, item);",
             "if (success === true || success === false) retireReceipt(id, item);", forwardedAnswers],
         ["old-answer-package", satelliteFile, 'if (ARGUMENTS.test(result.stderr)) return "package-old";',

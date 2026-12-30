@@ -554,7 +554,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
             entries: Protocol.memoryInboxEntries(entries === null ? memory.pending() : entries) };
     }
 
-    function publishAnswer(key, content, settle) {
+    function publishAnswer(key, content, settle, screenOnly = false) {
         // Finish every chunk of one card before starting another. A package
         // answer can exceed both the wire line bound and stdout's buffer.
         const text = content.replace(/[\x00-\x09\x0b-\x1f\x7f]/g, " ");
@@ -566,7 +566,8 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                 const more = i + Protocol.FORWARD_CHARS < text.length;
                 if (!more) answerNotices.set(key, settle);
                 write({ v: 1, type: "forward-answer", gen: runner.state.gen, revision: context.revision,
-                    key, text: text.slice(i, i + Protocol.FORWARD_CHARS), more });
+                    key, text: text.slice(i, i + Protocol.FORWARD_CHARS), more,
+                    ...(screenOnly ? { screen_only: true } : {}) });
             }
         }).catch(fatal);
     }
@@ -656,7 +657,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                     intentIdentity(message);
                     const settle = answerNotices.get(message.key);
                     answerNotices.delete(message.key);
-                    settle?.(message.delivery === "delivered");
+                    settle?.(message.delivery !== "failed", message.delivery === "shown");
                     continue;
                 }
                 // The Jarvis console's open state sets the owner-asks read period
@@ -936,7 +937,8 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                     // not yet read is not main.
                     const jarvisMain = () => satellite !== null && satellite.main();
                     browser = Browser.install({ router, environment: process.env, main: jarvisMain,
-                        answer: item => voice.answer(item), log: line => diagnostic(line + "\n"),
+                        answer: (item, gen, current) => voice.answer(item, undefined, gen, current),
+                        log: line => diagnostic(line + "\n"),
                         shared: { "vgs-diagnose": require("./Core.js").diagnoseSkill() },
                         home: () => homeFolder.state.kind === "ready" ? homeFolder.state.path : null });
                     satellite = Satellite.create({ environment: process.env, acceptReach: Protocol.mainReach,
@@ -953,7 +955,11 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                             if (!ending) runner.dispatch({ type: "forward-wait", gen, waiting });
                         },
                         answer: (item, gen, key, current, settle) => voice.answer(item,
-                            { gen, current, spoken: () => settle(true), open: () => publishAnswer(key, item.content, settle) }),
+                            { gen, current, spoken: () => settle(true),
+                                open: (screenOnly, displayed) => publishAnswer(key, item.content, (success, shown) => {
+                                    displayed?.(shown);
+                                    settle(success);
+                                }, screenOnly) }),
                         publish: (reach, home) => {
                             if (!ending) write({ v: 1, type: "main-reach", gen: runner.state.gen, revision: context.revision, home, reach });
                         } });
@@ -981,6 +987,8 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                     // runs its notification, outside the router and policy.
                     voice = TaskVoice.create({ session: Session, state: () => runner.state,
                         dispatch: event => runner.dispatch(event), log: line => diagnostic(line + "\n"),
+                        screen: (content, displayed) => publishAnswer("forward-" + require("node:crypto").randomBytes(32).toString("hex"),
+                            content, (_success, shown) => displayed(shown), true),
                         notify: (title, body, signal) => {
                             const file = commandFile("notify-send");
                             return file === null ? null : Desktop.runCommand(file, "notify-send",
@@ -1047,10 +1055,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                         refused: e => e.purpose === "release" ? engine.release.refused(e) : actionApproval.refused(e)
                     };
                     runner.ports.release = engine.release;
-                    runner.ports.brain = { ...engine.brain, send(e, done) {
-                        if (typeof e.text === "string" && e.text.trim() !== "") satellite.newRequest();
-                        engine.brain.send(e, done);
-                    } };
+                    runner.ports.brain = engine.brain;
                     runner.ports.restart = engine.restart;
                     runner.ports.speech = engine.speech;
                     runner.ports.capture = { ...runner.ports.capture, collect: engine.collect };

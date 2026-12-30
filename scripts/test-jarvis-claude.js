@@ -778,11 +778,24 @@ world(async () => {
                     captionLimit: 4096, dispatch: e => w.runner.dispatch(e), clock: w.runnerClock,
                     harness: {bridge: w.bridge, gate: {}, env: {...process.env, ...PLANTED}, runtime: () => w.runtime}});
                 owners.push(() => engine.close()); w.installEngine(engine);
+                const played = [];
+                w.runner.ports.playback = engine.playback({
+                    async start(event, done) {
+                        const source = engine.playbackSource(event.source);
+                        assert.equal(source.spoken, true);
+                        for await (const chunk of source.readable) {
+                            if (chunk.sentence) played.push(chunk.sentence.text);
+                        }
+                        done();
+                    }
+                });
                 assert.deepEqual(engine.configure({brain: "claude-fixture"}), {kind: "ready", cautions: []});
                 const {gen, turn: {op}} = w.runner.state;
                 let verdict;
                 engine.brain.send({gen, op, owner: 1, text: "read twice"}, kind => { if (kind === "brain-done") verdict = kind; });
                 await w.until(() => w.runner.state.approval.kind === "held", "Claude result asks for release");
+                await w.until(() => w.runner.state.playback.kind === "idle", "the waiting line finishes while the card is held");
+                assert.deepEqual(played, ["I'm waiting for your permission."]);
                 const held = w.runner.state.approval;
                 assert.equal(held.purpose, "release");
                 assert.equal(w.account.events().filter(row => row.kind === "tool-result").length, 0, "no result before decision");
@@ -793,6 +806,7 @@ world(async () => {
                 const results = w.account.events().filter(row => row.kind === "tool-result").map(row => row.answer.result.content[0].text);
                 assert.deepEqual(results, Array(2).fill(accept ? "private fixture clipboard" : "[withheld: clipboard content]"));
                 assert.equal(w.rows().filter(row => row.kind === "release" && row.decision === "ask").length, 1);
+                assert.deepEqual(played, ["I'm waiting for your permission."], "both reads share one spoken hold");
                 const recipients = Fixture.control.opened.at(-1).recipients;
                 w.runner.dispatch({type: "stop"});
                 assert.equal(await engine.release.prepare({gen, op, results: [{item: w.Policy.item("late", ["clipboard"])}]}, recipients), null,

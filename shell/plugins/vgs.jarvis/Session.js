@@ -288,6 +288,8 @@ function captureWanted(s) {
     var checking = s.input.kind === "check" && (s.gate.kind === "up" || s.gate.reason === "unconfigured")
         && s.fault.kind === "none" && ["waiting", "recording"].indexOf(s.check.kind) !== -1;
     return (canEngage(s) || checking)
+        && !(s.approval.purpose === "release" && s.speech.kind === "open"
+            && (s.speech.reply.kind !== "none" || s.playback.kind === "playing"))
         && ((s.playback.kind === "idle" || overlapping(s) && s.playback.kind === "playing")
             || s.playback.kind === "flushing" && overlapping(s))
         && s.cue.kind === "none" && s.turn.kind !== "cancelling"
@@ -462,10 +464,19 @@ function canPlayback(s) {
 }
 
 // A duplex reply plays when the conversation is live. Half duplex never runs
-// capture and playback together, so a held talk key keeps the microphone.
+// capture and playback together. A held release speaks before its answer.
 function canSpeak(s) {
     return canEngage(s) && s.conversation.kind === "active" && s.playback.kind === "idle"
-        && s.input.kind !== "held";
+        && (s.input.kind !== "held" || s.approval.purpose === "release");
+}
+
+// Only the held release can start its own fixed line. The approval's
+// operation separates it from the brain turn's acknowledgement and reply.
+function announceRelease(s, at) {
+    if (s.approval.purpose !== "release" || s.approval.tool !== "release" || s.engine.kind === "duplex"
+            || s.playback.kind !== "idle" || s.voiceMute.kind === "on" || !canEngage(s)) return;
+    s.playback = { kind: "feedback", gen: s.gen, op: operation(s), source: s.approval.op, cue: "line",
+        admission: { kind: "waiting" }, deadline: at + PLAYBACK_TIMEOUT_MS, reply: { kind: "none" } };
 }
 
 function reconcile(s, effects, at) {
@@ -1014,6 +1025,7 @@ function reduce(state, e, restartFor) {
         var relay = { text: e.text, ask: e.ask, labels: e.labels };
         if (e.answer === true) {
             relay.answer = true;
+            if (e.item !== undefined) relay.item = e.item;
             if (s.turn.kind === "collecting") closeCapture(s, effects);
         }
         think(s, effects, { relay: relay }, e.at);
@@ -1055,7 +1067,7 @@ function reduce(state, e, restartFor) {
         break;
     case "play":
         if (!live(s, e, "turn", ["thinking"])) { stale(s); break; }
-        if (s.playback.kind === "feedback" && s.playback.cue === "line" && s.playback.source === e.op) {
+        if (s.playback.kind === "feedback" && s.playback.cue === "line") {
             s.playback.reply = { kind: "waiting", gen: e.gen, source: e.op, interruptible: e.interruptible, deadline: null };
             break;
         }
@@ -1072,11 +1084,13 @@ function reduce(state, e, restartFor) {
         break;
     case "played":
         if (!live(s, e, "playback", ["playing", "feedback"])) { stale(s); break; }
+        var behindLine = s.approval.kind === "held" && s.playback.source !== s.approval.op;
         var lineReply = s.playback.kind === "feedback" ? s.playback.reply : { kind: "none" };
         s.playback = lineReply.kind === "waiting" && lineReply.gen === s.gen && s.conversation.kind === "active" && canEngage(s)
             ? { kind: "playing", gen: lineReply.gen, op: operation(s), source: lineReply.source,
                 interruptible: lineReply.interruptible, admission: { kind: "waiting" }, deadline: lineReply.deadline }
             : { kind: "idle" };
+        if (behindLine) announceRelease(s, e.at);
         activity(s, e.at);
         break;
     case "flushed":
@@ -1148,6 +1162,7 @@ function reduce(state, e, restartFor) {
         // The held request has its own full interval. The scheduler selects
         // that interval, then thinking gets a fresh interval after a decision.
         s.turn.deadline = s.approval.deadline + RESPONSE_TIMEOUT_MS;
+        announceRelease(s, e.at);
         break;
     case "shown":
         if (!live(s, e, "approval", ["held"])) { stale(s); break; }

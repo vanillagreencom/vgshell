@@ -155,6 +155,11 @@ function eventRecord(event, time) {
     }
     // A stream's cause is one of these keys, never the fault's own text.
     if (event.cause !== undefined && (kind !== "release" || outcome !== "failed" || !STREAM_CAUSES.includes(event.cause))) fail("cause");
+    const { forwardRef } = event;
+    if (forwardRef !== undefined && (kind !== "release" || decision !== "send" || outcome !== "pending"
+            || confirmed !== "none" || event.standing !== undefined || typeof forwardRef !== "string"
+            || !/^(?:vgs-audit:\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z#\d+:[1-9]\d*|[A-Za-z0-9._-]{1,128})$/.test(forwardRef)))
+        fail("forward-ref");
     const reason = event.failure === undefined ? event.reason : visionReason(event.failure);
     if ((event.failure !== undefined || reason !== undefined) && (kind !== "action" || outcome !== "failed"
             || !Object.hasOwn(Tools.TABLE, tool) || Tools.TABLE[tool].executor !== "vision"
@@ -180,6 +185,7 @@ function eventRecord(event, time) {
         args: Redact.argumentsFor(kind, tool, event.args), effect, decision, confirmed, outcome,
         ...(refusal === undefined ? {} : { refusal }),
         ...(event.cause === undefined ? {} : { cause: event.cause }),
+        ...(forwardRef === undefined ? {} : { forwardRef }),
         ...(reason === undefined ? {} : { reason }),
         ...(screenTask === undefined ? {} : { screenTask: { end: screenTask.end, cause: screenTask.cause, exit: screenTask.exit,
             ...(screenTask.repeated === true ? { repeated: true } : {}) } }),

@@ -1179,13 +1179,16 @@ function accept(line, direction) {
     case "forward-notice":
         if (direction !== "shell") fail("direction-forward-notice");
         keys(message, ["v", "type", "gen", "revision", "key", "delivery"], "forward-notice");
-        if (!forwardKey(message.key) || (message.delivery !== "delivered" && message.delivery !== "failed"))
+        if (!forwardKey(message.key) || !["delivered", "failed", "shown"].includes(message.delivery))
             fail("forward-notice");
         break;
     case "forward-answer":
         if (direction !== "daemon") fail("direction-forward-answer");
-        keys(message, ["v", "type", "gen", "revision", "key", "text", "more"], "forward-answer");
+        var answerKeys = ["v", "type", "gen", "revision", "key", "text", "more"];
+        if (message.screen_only !== undefined) answerKeys.push("screen_only");
+        keys(message, answerKeys, "forward-answer");
         if (!forwardKey(message.key)
+                || (message.screen_only !== undefined && message.screen_only !== true)
                 || typeof message.more !== "boolean" || typeof message.text !== "string"
                 || message.text.length === 0 || message.text.length > FORWARD_CHARS || /[\x00-\x09\x0b-\x1f\x7f]/.test(message.text))
             fail("forward-answer");

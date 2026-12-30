@@ -128,6 +128,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
     const spent = new Set();
     let closed = false;
     let turnAdmission = null;
+    let answerContext = null;
 
     function sync(s) {
         // A forward or screen task still reading status has proposed no action.
@@ -188,8 +189,14 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
 
     // final is false only while Session still holds a timed-out action, whose
     // actual completion delivers again under the same call id.
-    function deliver(value, outcome, content, labels = [], final = true, image = undefined, line = undefined) {
+    function deliver(value, outcome, content, labels = [], final = true, image = undefined, line = undefined, fixed = false) {
         const s = state();
+        // A desktop label says nothing about who wrote the result. A launch
+        // can return a page title, and new executors default to foreign.
+        const home = value.refined?.source === "home" && labels.length === 1 && labels[0] === "home";
+        const request = outcome !== "cancelled" && (value.call.id === "fleet.request" || value.call.id === "fleet.forward");
+        const local = labels.length === 0 && (fixed || request);
+        if (image !== undefined || !(home || local)) answerContext?.foreign(value.turn);
         if (s.gen === value.turn.gen && s.turn.kind === "thinking" && s.turn.op === value.turn.op)
             observeLabels(labels);
         const item = answer(content, labels);
@@ -223,7 +230,10 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         const written = record(value, "refuse", "cancelled", reason);
         const refusal = written.kind === "refuse" ? { kind: "refuse", reason: written.reason }
             : { kind: "refuse", reason, ...(safetyLevel === undefined ? {} : { safetyLevel }), ...(message === undefined ? {} : { message }) };
-        deliver(value, "cancelled", JSON.stringify(refusal), [], final, undefined, written.kind === "refuse" ? undefined : line);
+        // Input refusals can carry a reason from the target observation.
+        const fixed = (value.refined === undefined || value.refined.input === null)
+            && (message === undefined || message === UNANSWERED || message === SCREEN_RETRY.message);
+        deliver(value, "cancelled", JSON.stringify(refusal), [], final, undefined, written.kind === "refuse" ? undefined : line, fixed);
         return refusal;
     }
 
@@ -580,6 +590,8 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
                         tainted: Policy.TAINT_SOURCES.some(label => conversationLabels.has(label)) })
                     : undefined;
                 let forward;
+                const issue = (forwards || value.call.id === "fleet.request") && taint.kind === "clean"
+                    ? answerContext?.issue(value.turn) : undefined;
                 if (forwards) {
                     if (value.forwardRoute.mode === "off") forward = Object.freeze({ request });
                     else {
@@ -595,6 +607,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
                         forward = Object.freeze({ request, confirmation: Object.freeze(consent), session: value.binding });
                     }
                 }
+                if (issue !== undefined) forward = Object.freeze({ ...forward, issue });
                 value.executor.start(value.call, answer => {
                     if (closed) return;
                     if (answer?.outcome === "refused" && hasInput && typeof answer.reason === "string" && answer.reason !== "") {
@@ -664,7 +677,8 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
             }
             deliver(value, e.outcome, withheld ? JSON.stringify(written)
                 : value.answer?.content ?? "tool-outcome:" + e.outcome, labels, final,
-                withheld ? undefined : value.answer?.image, withheld ? undefined : value.answer?.line);
+                withheld ? undefined : value.answer?.image, withheld ? undefined : value.answer?.line,
+                withheld || value.answer === undefined);
         }
         if (final) pending = null;
     }
@@ -705,6 +719,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         }
     };
     return Object.freeze({ register, offer, route, observe, interrupted, ports,
+        answerContext(context) { answerContext = context; },
         turnAdmission(admit) { turnAdmission = admit; } });
 }
 

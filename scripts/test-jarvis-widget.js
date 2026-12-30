@@ -744,23 +744,24 @@ function verifyRestartNotice(service, view) {
 }
 const serviceSource = fs.readFileSync(path.join(dir, "Service.qml"), "utf8");
 verifyRestartNotice(serviceSource, load(path.join(dir, "WidgetView.js")));
-// The production decoder and service assemble a private answer. Only the
-// action of its own notice hands the full text to the Console.
+// The production decoder and service assemble a private answer. A protected
+// answer can open immediately on an unlocked desktop.
 {
     const notices = [], windows = [], acknowledgements = [];
     const revision = "a".repeat(64), key = "forward-" + "b".repeat(64);
-    let noticeReply = "ok", locked = false;
+    let noticeReply = "ok", locked = false, windowReply = "ok";
     const ctx = vm.createContext({ Protocol: load(path.join(dir, "JarvisProtocol.js")), outputTail: "", cause: "", lifetime: { kind: "ready" },
         childSerial: 1, child: { running: true }, answerChunks: null, lockObservation: () => locked, broken: value => assert.fail(value),
         send: fields => acknowledgements.push(copy(fields)),
         shell: { manifest: { __revision: revision }, notify: { send(options, done) { notices.push({ options: copy(options), done }); return noticeReply; } },
-            surfaces: { summon(kind, payload) { windows.push([kind, JSON.parse(payload)]); return "ok"; } } } });
+            surfaces: { summon(kind, payload) { windows.push([kind, JSON.parse(payload)]); return windowReply; } } } });
     for (const name of ["receive", "forwardAnswer", "notice"]) {
         const found = serviceSource.match(new RegExp("^    function " + name + "\\([^\\n]*\\) \\{\\n[\\s\\S]*?^    \\}", "m"));
         assert.ok(found, name);
         ctx[name] = vm.runInContext("(" + found[0] + ")", ctx);
     }
-    const part = (key, text, more) => ctx.receive(JSON.stringify({ v: 1, type: "forward-answer", revision, gen: 4, key, text, more }) + "\n");
+    const part = (key, text, more, screen_only) =>
+        ctx.receive(JSON.stringify({ v: 1, type: "forward-answer", revision, gen: 4, key, text, more, screen_only }) + "\n");
     part(key, "Private first paragraph", true);
     assert.equal(notices.length, 0);
     assert.deepEqual(acknowledgements, [], "a partial answer leaves the receipt pending");
@@ -811,6 +812,28 @@ verifyRestartNotice(serviceSource, load(path.join(dir, "WidgetView.js")));
     notices[5].done(notices[5].options.actions[0].id, "delivered");
     assert.equal(windows.length, 2, "a replaced daemon's notice cannot open while locked");
     assert.deepEqual(acknowledgements, [opened, dismissed, failed, refused]);
+
+    const protectedKey = "forward-" + "1".repeat(64);
+    part(protectedKey, "Private answer", false, true);
+    assert.equal(windows.length, 2, "a locked desktop gets the ordinary notice");
+    assert.ok(!JSON.stringify(notices[6].options).includes("Private"));
+    locked = false;
+    notices[6].done("open", "delivered");
+    assert.deepEqual(windows.at(-1), ["window", { forwardedAnswer: "Private answer" }]);
+    assert.deepEqual(acknowledgements.at(-1), acknowledgement(protectedKey, "delivered"));
+
+    const immediateKey = "forward-" + "2".repeat(64);
+    part(immediateKey, "First ", true, true);
+    assert.equal(windows.length, 3, "a partial protected answer stays private");
+    assert.throws(() => ctx.forwardAnswer({ key: immediateKey, text: "second", more: false }), /forward-answer-order/);
+    part(immediateKey, "second", false, true);
+    assert.deepEqual(windows.at(-1), ["window", { forwardedAnswer: "First second" }]);
+    assert.equal(notices.length, 7, "immediate display posts no notice");
+    assert.deepEqual(acknowledgements.at(-1), acknowledgement(immediateKey, "shown"));
+    windowReply = "failed";
+    const unavailableKey = "forward-" + "3".repeat(64);
+    part(unavailableKey, "Private answer", false, true);
+    assert.deepEqual(acknowledgements.at(-1), acknowledgement(unavailableKey, "failed"));
 }
 {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), "jarvis-restart-control-"));

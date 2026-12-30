@@ -282,8 +282,9 @@ function taskWorld(kit, runner, Session, faults) {
     const directories = { state: path.join(root, "state"), runtime: path.join(root, "run") };
     const producer = Tasks.publish(path.join(root, "data"), backend);
     const env = { PATH: process.env.PATH, LANG: "C.UTF-8" };
-    const notes = [], logs = [];
+    const notes = [], logs = [], screens = [];
     const voice = TaskVoice.create({ session: Session, state: () => runner.state, dispatch: e => runner.dispatch(e),
+        screen: (content, displayed) => screens.push({ content, displayed }),
         notify: (title, body) => { notes.push([title, body]); return Promise.resolve({ kind: "exited", code: 0 }); },
         log: line => logs.push(line) });
     const tasks = TaskRunner.create({ directories, engine: producer, backend, settings: () => ({ taskTerminal: "floating" }),
@@ -301,7 +302,7 @@ function taskWorld(kit, runner, Session, faults) {
     };
     const prompts = path.join(directories.runtime, "prompts");
     const groups = [];
-    return { voice, port, notes, logs, prompts, Relay, TaskVoice,
+    return { voice, port, notes, logs, screens, prompts, Relay, TaskVoice,
         task(id) {
             const group = cp.spawn("sleep", ["600"], { detached: true, stdio: "ignore" });
             groups.push(group);
@@ -1532,6 +1533,7 @@ async function cases(kit, server, only = null, mutation = false) {
         const h = w.s().approval;
         assert.equal(h.purpose, purpose);
         assert.equal(h.physical, false);
+        if (purpose === "release") await playOut(w);
         w.runner.dispatch({ type: "shown", gen: h.gen, op: h.op, id: h.id });
         w.advanceRunner(1100);
         control.utterances.push(utterance("Yes."));
@@ -1544,7 +1546,7 @@ async function cases(kit, server, only = null, mutation = false) {
         server.replies.push(text("Done."));
         await until(() => w.s().turn.kind === "none", "the approved reply completes");
         await playOut(w);
-        assert.deepEqual(control.spoken, ["Done."]);
+        assert.deepEqual(control.spoken, purpose === "release" ? ["I'm waiting for your permission.", "Done."] : ["Done."]);
         assert.ok(w.writes.slice(writes).some(write => write.pcm.includes(0x11)), "later speech acquires a fresh player");
         assert.equal(w.s().approval.kind, "none");
         assert.deepEqual(w.faults, []);
@@ -1680,7 +1682,8 @@ async function cases(kit, server, only = null, mutation = false) {
         assert.equal(control.spoken.includes("Reading the clipboard"), false, "no line plays over a held approval");
         assert.deepEqual([w.s().playback.kind, w.s().playback.cue], ["feedback", "line"], "the card does not cut the line that plays");
         await playOut(w);
-        assert.equal(w.audio.lastPlayback.writtenFrames, 3 * Fixture.WORD_FRAMES, "the line plays to its end beside the card");
+        assert.equal(w.audio.lastPlayback.writtenFrames, 5 * Fixture.WORD_FRAMES, "the waiting line plays to its end beside the card");
+        assert.deepEqual(control.spoken, ["Reading your clipboard.", "I'm waiting for your permission."]);
         assert.equal(w.s().approval.kind, "held", "the card waits");
         w.runner.dispatch({ type: "confirm", gen: h.gen, id: h.id, digest: h.digest, source: "button" });
         await w.observed(() => w.s().approval.kind === "none", "the clipboard hold releases");
@@ -2972,9 +2975,19 @@ async function cases(kit, server, only = null, mutation = false) {
         await requested(w, first + 1, "a live turn starts");
         const Policy = require(path.join(kit.folder, "backend/Policy.js"));
         const recipients = control.opened[0].recipients;
+        const grant = { recipients, labels: ["agent"] };
+        for (const protectedAnswer of [
+            Policy.requestAnswer("Private detail.", undefined, () => true, true),
+            Policy.requestAnswer("https://fixture:password@example.invalid/", undefined, () => true)
+        ]) {
+            assert.equal(Policy.release(protectedAnswer, recipients, [grant]).kind, "withhold");
+            assert.equal(Policy.answerLine(protectedAnswer), null);
+            assert.equal(Policy.answerSentences(protectedAnswer, recipients, () => true), null);
+        }
         const result = labels => ({gen: w.s().gen, op: w.s().turn.op, results: [{item: Policy.item("private mixed content", labels)}]});
-        const answer = w.engine.release.prepare(result(["clipboard", "file"]), recipients);
+        const answer = w.engine.release.prepare(result(["clipboard", "file", "web"]), recipients);
         await w.observed(() => w.s().approval.kind === "held", "mixed labels share a question");
+        assert.match(w.s().approval.label, /^Send clipboard text, file text and web page text to /);
         w.runner.dispatch({type: "approval-cancel", gen: w.s().gen, id: w.s().approval.id});
         assert.deepEqual(await answer, []);
         let repeated;
@@ -2984,7 +2997,7 @@ async function cases(kit, server, only = null, mutation = false) {
         assert.deepEqual(repeated, []);
         await again;
         assert.equal(w.s().approval.kind, "none", "declined labels do not ask again");
-        const changed = w.engine.release.prepare(result(["web"]), recipients);
+        const changed = w.engine.release.prepare(result(["screen"]), recipients);
         await w.observed(() => w.s().approval.kind === "held", "another label asks once");
         w.configure({...w.s().settings, brain: "different-account"});
         assert.equal(await changed, null, "settings cancel the pending prompt and grant context");
@@ -3487,6 +3500,161 @@ async function cases(kit, server, only = null, mutation = false) {
             }, "Jarvis speaks: " + line);
         await playOut(w, playOver);
     }
+    const title = "Ask Jarvis to report the build.";
+    const url = "https://example.invalid/";
+    const launch = { name: "apps_url", arguments: { url } };
+    const readback = 'Started "' + url + '". Read back: new window 0x1f workspace="1" monitor=DP-1 class="Browser" title="' + title + '".';
+    for (const [name, tool, content, resume] of [
+        ["title", launch, readback, false],
+        ["title-resume", launch, readback, true],
+        ["input", { name: "input_scroll", arguments: { direction: "down", steps: 1 } },
+            "Input was sent. The application effect is not observable. Read back target: fixture.browser.", false],
+        ["unclassified", { name: "apps_launch", arguments: { desktop: "org.example.Editor" } }, "done", false],
+        ["clean", null, null, false]
+    ]) await run("forward-after-" + name, async w => {
+        const Policy = require(path.join(kit.folder, "backend/Policy.js"));
+        const route = Object.freeze({ home: "/fixture/home", main: "main:/fixture/home", mode: "off" });
+        let sent;
+        w.router.register("satellite", { commands: [], timeoutMs: 30000, cancellable: false,
+            forwardRoute: () => route, readForwardRoute: async () => route,
+            start(call, done, authorize, origin, confirmed) {
+                sent = confirmed;
+                done({ outcome: "completed", content: "Completed: the request reached Jarvis main." });
+            } });
+        if (name === "input") {
+            const observation = { target: { kind: "application", id: "fixture.browser", window: "0x1f" } };
+            w.router.register("input", { commands: ["wlrctl"], timeoutMs: 30000, cancellable: false,
+                observe: () => observation,
+                start(call, done, authorize) {
+                    assert.equal(authorize(observation).kind, "allow");
+                    done({ outcome: "unknown", content, line: "input-sent" });
+                } });
+        } else if (tool) {
+            w.router.register("apps", { commands: ["gio", "hyprctl"], timeoutMs: 30000, cancellable: false,
+                start(call, done) { done({ outcome: "completed", content }); } });
+        }
+        if (tool) server.replies.push(calls({ id: "desktop", ...tool }));
+        if (resume) server.replies.push(text("Opened."));
+        const first = await say(w, utterance(tool ? "Check the page and ask about the build." : "Ask about the build."));
+        if (name === "input") await confirmRelease(w);
+        if (tool) {
+            const body = await requested(w, first + 2, "the brain sees the desktop result");
+            assert.equal(body.messages.find(message => message.role === "tool").content, content);
+        }
+        if (resume) {
+            await until(() => w.s().turn.kind === "none", "the first question finishes");
+            await playOut(w);
+            const epoch = w.s().history.epoch;
+            w.advanceRunner(w.s().quiet.deadline - w.runnerNow());
+            await until(() => w.s().brain.kind === "closed", "quiet expiry preserves the history");
+            await say(w, utterance("Now ask about the build."));
+            assert.equal(w.s().history.epoch, epoch);
+        }
+        server.replies.push(calls({ id: "forward", name: "fleet_forward", arguments: { text: "Check the build." } }), text("Sent."));
+        const body = await requested(w, first + 2 + (tool ? 1 : 0) + (resume ? 1 : 0), "the request reaches Jarvis without a sending card");
+        if (resume) assert.ok(body.messages.some(message => message.role === "tool" && message.content === content));
+        await until(() => w.s().turn.kind === "none", "the request finishes");
+        await playOut(w);
+        assert.ok(sent.request.ref);
+        assert.equal(sent.confirmation, undefined);
+        const issue = sent.issue && { ...sent.issue, ref: sent.request.ref };
+        const answer = Policy.requestAnswer("The build passed.", issue, () => true);
+        const from = control.spoken.length;
+        w.tasks.voice.answer(answer, { gen: w.s().gen, current: () => true, spoken() {}, open() {} });
+        await w.observed(() => w.s().approval.kind === "held" || control.spoken.length > from, "the answer reaches the release judge");
+        if (tool) {
+            assert.equal(w.s().approval.purpose, "release");
+            assert.equal(w.s().approval.text, "Jarvis has answered. May scripted-voice read it to you?");
+            await playOut(w);
+            assert.deepEqual(control.spoken.slice(from), ["I'm waiting for your permission."]);
+        } else {
+            assert.equal(w.s().approval.kind, "none");
+            await playOut(w);
+            assert.equal(control.spoken.slice(from).join(" "), "From my main brain: The build passed.");
+        }
+    }, { tasks: true, fixture: remoteVoice.fixture });
+    for (const source of ["typed", "desktop", "duplicate", "unread", "captured", "password", "key"]) {
+        await run("main-answer-" + source, async w => {
+            const folder = fs.mkdtempSync(path.join(process.env.HOME, "main-answer-"));
+            const tool = path.join(folder, ".agents/skills/mailbox/scripts/lane-mail");
+            fs.mkdirSync(path.dirname(tool), { recursive: true });
+            fs.mkdirSync(path.join(folder, ".git"));
+            fs.mkdirSync(path.join(folder, "tmp/lane-mail/overseer"), { recursive: true });
+            fs.writeFileSync(tool, "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+            let read = null, sent = false;
+            const notice = { id: "notice-1", box: "to-overseer", count: 1, line: 1, kind: "notice",
+                to: "owner", ref: "mail-1", text: "The tests passed." };
+            const secret = source === "password" ? "https://fixture:password@example.invalid/"
+                : source === "key" ? "sk-ant-abcdefghijklmnopqrstuv" : null;
+            if (secret) notice.text = "Private detail. ".repeat(100) + secret;
+            const mail = require(path.join(kit.folder, "backend/ComputerHelp.js")).create(undefined, null, () => folder, {}, () => true, {
+                clock: { now: () => 0, set: fn => { read = fn; return fn; }, clear: () => { read = null; } },
+                answer: (item, gen, current) => w.tasks.voice.answer(item, undefined, gen, current),
+                async run(file, argv) {
+                    assert.equal(file, "setpriv");
+                    assert.equal(argv[3], tool);
+                    const exited = stdout => ({ kind: "exited", code: 0, stdout });
+                    if (argv[4] === "send") {
+                        sent = true;
+                        if (source === "duplicate")
+                            return { kind: "exited", code: 1, stdout: "", stderr: "lane-mail: duplicate id=mail-1\n" };
+                        return exited("lane-mail: sent item=overseer id=mail-1 bytes=1 monitor=none\n");
+                    }
+                    if (argv.includes("to-overseer")) return exited(sent
+                        ? "count=1 first=notice-1\n" + JSON.stringify(notice) + "\n" : "count=0 first=\n");
+                    if (!sent || source === "unread") return exited("count=0 first=\n");
+                    const row = { id: "mail-1", kind: "directive", text: "Check the tests.", box: "to-lane", count: 1, line: 1 };
+                    return exited("count=1 first=mail-1\n" + JSON.stringify(row) + "\n");
+                }
+            });
+            w.router.register("guidance", mail);
+            try {
+                if (source === "desktop") {
+                    server.replies.push(calls({ id: "windows", name: "windows_list", arguments: {} }), text("Done."));
+                    const first = await say(w, utterance("List my windows."));
+                    await requested(w, first + 2, "the brain receives the window title");
+                    await until(() => w.s().turn.kind === "none", "finish the listing");
+                    await playOut(w);
+                }
+                server.replies.push(calls({ id: "main", name: "fleet_request", arguments: { text: "Check the tests." } }), text("Sent."));
+                if (source === "typed") w.runner.dispatch({ type: "say", text: "Check the tests." });
+                else await say(w, utterance("Check the tests."));
+                await confirmRelease(w);
+                await until(() => read !== null && w.s().turn.kind === "none", "the mailbox request finishes");
+                await playOut(w);
+                const from = control.spoken.length;
+                read();
+                if (secret) {
+                    await until(() => w.tasks.screens.length === 1, "the whole answer stays on the desktop");
+                    const screen = w.tasks.screens[0];
+                    assert.equal(screen.content, notice.text);
+                    assert.deepEqual(control.spoken.slice(from), []);
+                    assert.equal(w.s().approval.kind, "none");
+                    screen.displayed(source === "key");
+                    if (source === "key") {
+                        await until(() => control.spoken.length > from, "confirmed local display gets a fixed line");
+                        await playOut(w);
+                        assert.equal(control.spoken.slice(from).join(" "), "The answer is on the screen.");
+                    } else assert.deepEqual(control.spoken.slice(from), []);
+                    assert.ok(!JSON.stringify([w.rows(), w.tasks.notes, w.tasks.logs, server.requests]).includes(secret));
+                    return;
+                }
+                await until(() => w.s().approval.kind === "held" || control.spoken.length > from, "the notice reaches the release judge");
+                if (source !== "captured") {
+                    assert.equal(w.s().approval.purpose, "release", source);
+                    assert.equal(w.s().approval.text, "Jarvis has answered. May scripted-voice read it to you?");
+                    assert.match(w.s().approval.label, /Jarvis answers and coding agent messages/);
+                    await playOut(w);
+                    assert.deepEqual(control.spoken.slice(from), ["I'm waiting for your permission."]);
+                } else {
+                    assert.equal(w.s().approval.kind, "none");
+                    assert.equal(control.spoken.slice(from).join(" "), "From my main brain: The tests passed.");
+                    await playOut(w);
+                    assert.ok(w.rows().some(row => row.kind === "release" && row.forwardRef === "mail-1"));
+                }
+            } finally { await mail.close(); }
+        }, { tasks: true, checkWindows: true, fixture: remoteVoice.fixture });
+    }
     await run("forwarded-answer", async w => {
         await opened(w);
         const from = control.spoken.length, cards = [], receipts = [], requests = server.requests.length;
@@ -3780,6 +3948,7 @@ async function cases(kit, server, only = null, mutation = false) {
             () => control.spoken.some(sentence => sentence.includes("Which branch")) || t.notes.length > 0,
             "agent text asks for release first");
         assert.equal(w.s().approval.purpose, "release");
+        assert.match(w.s().approval.text, /the coding agent's message/);
         const h = w.s().approval;
         w.runner.dispatch({ type: "approval-cancel", gen: h.gen, id: h.id });
         await settled(() => t.notes.length === 1 && w.s().turn.kind === "none",
@@ -4781,6 +4950,8 @@ async function groupPlants(root, server) {
         ["dictation-idle-fault", 'if (result.cause === "speech=dictation-idle" && utterance.state === "ending" && captioned.trim() !== "") {',
             "if (false) {", "dictation-idle-then-talk"],
         ["release-always-unsaved", "allow(pending.keys[label], Policy.grantLine(releaseLabel(c, [label])));", "void label;", "release-always-allow"],
+        ["release-wait-silent", "stream.queue(WAITING_FOR_PERMISSION);", "stream.queue(Policy.item('Other words.', ['desktop']));",
+            "progress-after-refused-line"],
         ["release-standing-ignored", "const { keys, standing } = Policy.releaseGrants(c.recipients, needed, allowed());",
             "const { keys, standing } = Policy.releaseGrants(c.recipients, needed, []);", "release-always-allow"],
         ["release-decline-once", "for (const label of pending.labels) c.decisions.add(label);", "void pending.labels;", "release-decisions"],
@@ -4851,10 +5022,10 @@ async function groupPlants(root, server) {
         ["partial-revision", "event.rev <= rev", "false", "partial-revision"],
         ["end-aborts-transcription", "            if (utterance) utterance.abort();", "            void utterance;", "close-capture"],
         ["caption-revision", "text: turn.caption, stage, rev: ++c.rev", "text: turn.caption, stage, rev: 1", "turn-loop"],
-        ["caption-before-release", "        transfer(c, turn, item, () => {\n            if (turn.speech === null) {",
-            "        caption(c, turn, sentence);\n        transfer(c, turn, item, () => {\n            if (turn.speech === null) {", "audit-refusal-speech"],
-        ["audit-skipped", '"pending"), start);\n        if (result.kind !== "started") fail("audit-write");\n        return result.value;',
-            '"pending"), () => {});\n        void result;\n        return start();', "audit-refusal-line"],
+        ["caption-before-release", "        } else transfer(c, turn, item, queue);\n        caption(c, turn, sentence);",
+            "        } else {\n            caption(c, turn, sentence);\n            transfer(c, turn, item, queue);\n        }", "audit-refusal-speech"],
+        ["audit-skipped", 'const result = audit.before(event, start);\n        if (result.kind !== "started") fail("audit-write");\n        return result.value;',
+            "const result = audit.before(event, () => {});\n        void result;\n        return start();", "audit-refusal-line"],
         ["caption-dropped", "        caption(c, turn, sentence);\n", "", "turn-loop"],
         ["caption-final", '                        clearProgress(turn);\n                        turn.phase = "done";\n                        c.turn = null;\n                        turn.speech?.end();\n                        concluded(c, turn);\n                        turn.done("brain-done");',
             '                        clearProgress(turn);\n                        turn.phase = "done";\n                        c.turn = null;\n                        turn.speech?.end();\n                        turn.done("brain-done");', "turn-loop"],
@@ -4863,8 +5034,9 @@ async function groupPlants(root, server) {
         ["caption-failure-final", "        concluded(c, turn);\n        const reason = keyed(error);", "        const reason = keyed(error);", "caption-segments"],
         ["speakable-bypass", "for (const sentence of sentences) say(c, turn, sentence);",
             "say(c, turn, event.text);", "turn-loop"],
-        ["line-refused-retry", "if (c.live === null && turn.lineStream !== null) {",
-            "if (c.live === null && (turn.lineStream !== null || turn.pendingLine !== null)) {", "progress-after-refused-line"],
+        ["line-refused-retry", 'if (state().approval.kind === "held") return false;',
+            'if (state().approval.kind === "held") turn.pendingLine = [Policy.item(text, labels)];\n'
+            + "        if (turn.pendingLine !== null) return false;", "progress-after-refused-line"],
         ["line-flush-heard", 'report === null || flushedLine ? "" : report.heardText', 'report === null ? "" : report.heardText', "line-held-reply-interrupt"],
         ["preview-speaker", ".speak(sentenceInput, speaker ?? c.plan.speech.speaker)", '.speak(sentenceInput, "fixture")', "voice-preview"],
         ["preview-unspoken", "fixedLine(c, turn, PREVIEW_LINE);", 'turn.done("brain-done");', "voice-preview"],

@@ -310,7 +310,9 @@ function create({ provider, clock, conversation, captionLimit, log }) {
         try { connect(session, conversation(session.effect)); } catch (error) { failed(session, reasonOf(error)); }
     }
     function send(session, value, items = [Policy.item("", ["speech"])]) {
-        const frame = Policy.summary(JSON.stringify(value), items);
+        sendFrame(session, Policy.summary(JSON.stringify(value), items));
+    }
+    function sendFrame(session, frame) {
         const answer = session.transfer(frame, () => session.channel.send(frame, session.grants()));
         if (answer.kind !== "send") fail("release-" + answer.kind);
         if (session.channel.bufferedAmount > SEND_BACKLOG_BYTES) fail("send-backlog");
@@ -444,8 +446,7 @@ function create({ provider, clock, conversation, captionLimit, log }) {
         // A model turn that never ends would hold every later word.
         session.timers.words = clock.set(() => failed(session, "live=response-timeout"), RESPONSE_WAIT_MS);
         try {
-            send(session, { clientContent: { turns: [{ role: "user", parts: [{ text: session.reader + "\n\n" + JSON.stringify(words.text) }] }],
-                turnComplete: true } }, [words.item]);
+            sendFrame(session, Policy.readerFrame("gemini", session.reader, words));
         } catch (error) { failed(session, reasonOf(error)); return false; }
         return true;
     }

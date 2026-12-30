@@ -3,6 +3,7 @@
 "use strict";
 const crypto = require("node:crypto");
 const Tools = require("./Tools.js");
+const Redact = require("./Redact.js");
 
 /** @typedef {{kind: "clean"}|{kind: "tainted"}} Taint */
 /** @typedef {import("./Tools.js").Effect} Effect */
@@ -19,6 +20,8 @@ const PROFILES = {
 const SOURCES = Object.freeze(["speech", "desktop", "home", "clipboard", "file", "screen", "web", "command", "agent"]);
 const TAINT_SOURCES = ["file", "screen", "web", "agent"];
 const recipientSets = new WeakSet();
+const answers = new WeakMap();
+const ANSWER_CHARS = 800;
 
 // A settings row id: the status rows judge takes one only as one TUI
 // argument (PluginLogic.statusRowFits).
@@ -82,6 +85,87 @@ function summary(content, items) {
     return item(content, items.flatMap(value => labels(value.labels)));
 }
 
+// A receipt lends its own answer to one relay. Only these immutable items
+// carry the permission, never a copy, a label or a summary.
+function requestAnswer(content, issue, current, screenOnly = false) {
+    if (screenOnly || Redact.secret(content))
+        return Object.freeze({ ...item(content, ["agent"]), screen_only: true });
+    const value = item(content, ["agent"]);
+    if (issue != null && issue.current() && current()) {
+        assertRecipients(issue.recipients);
+        const hash = crypto.createHash("sha256").update(content).digest("hex");
+        answers.set(value, { ref: issue.ref, recipients: issue.recipients, hash,
+            current: () => current() && issue.current(), stage: "answer" });
+    }
+    return value;
+}
+
+// Longer answers take an extractive opening summary. Code, tables and
+// tool status do not become spoken instructions.
+function answerLine(value) {
+    if (value.screen_only === true) return null;
+    const flat = value.content.replace(/[\x00-\x09\x0b-\x1f\x7f]/g, " ").trim();
+    const long = flat.length > ANSWER_CHARS;
+    let text = flat;
+    if (long) {
+        const head = flat.slice(0, ANSWER_CHARS);
+        const sentences = [...head.matchAll(/[.!?](?=\s)/g)];
+        const end = sentences.at(-1)?.index;
+        text = end === undefined ? head.slice(0, head.lastIndexOf(" ") > 0 ? head.lastIndexOf(" ") : head.length) + "…"
+            : head.slice(0, end + 1);
+    }
+    const speech = require("./Speakable.js").create("en", { tools: Object.keys(Tools.TABLE) });
+    const words = [...speech.push(text), ...speech.finish()].join(" ");
+    if (words === "") return null;
+    const line = summary((long ? "From my main brain, in brief: " : "From my main brain: ") + words, [value]);
+    const record = answers.get(value);
+    if (record?.stage === "answer" && record.hash === crypto.createHash("sha256").update(value.content).digest("hex")) {
+        record.stage = "line";
+        answers.set(line, record);
+    }
+    return line;
+}
+
+function answerSentences(line, selected, live) {
+    if (line.screen_only === true) return null;
+    const record = answers.get(line);
+    if (record !== undefined && record.stage !== "line") return null;
+    const speech = require("./Speakable.js").create("");
+    const sentences = [...speech.push(line.content), ...speech.finish()].map(text => item(text, line.labels));
+    if (record !== undefined) {
+        record.stage = "used";
+        if (record.recipients === selected && record.current()) {
+            const claim = { ...record, stage: "speaking", live };
+            for (const sentence of sentences) answers.set(sentence, claim);
+        }
+    }
+    return sentences;
+}
+
+// The readers split a sentence before framing. Only a single exact input
+// in the adapter's own envelope can inherit the sentence's permission.
+function readerFrame(family, reader, words) {
+    if (!["realtime", "gemini"].includes(family) || typeof reader !== "string" || typeof words.text !== "string")
+        throw new Error("jarvis: release=reader");
+    const text = JSON.stringify(words.text);
+    const value = family === "realtime"
+        ? { type: "response.create", response: { conversation: "none", output_modalities: ["audio"],
+            instructions: reader, input: [{ type: "message", role: "user", content: [{ type: "input_text", text }] }] } }
+        : { clientContent: { turns: [{ role: "user", parts: [{ text: reader + "\n\n" + text }] }], turnComplete: true } };
+    const frame = item(JSON.stringify(value), words.item.labels);
+    if (answers.has(words.item) && words.text && words.item.content.includes(words.text))
+        answers.set(frame, answers.get(words.item));
+    return frame;
+}
+
+function speechBody(sentence, model) {
+    const body = item(JSON.stringify({ text: sentence.content, model_id: model }), sentence.labels);
+    if (answers.has(sentence)) answers.set(body, answers.get(sentence));
+    return body;
+}
+
+function claimed(value) { return answers.get(value)?.stage === "speaking"; }
+
 /**
  * Freeze one whole conversation recipient set, never one transfer's destination.
  * The session creates a new set when provider, account or policy changes and
@@ -137,6 +221,14 @@ function release(value, selected, grants = []) {
     for (const grant of grants) {
         if (!grant || !recipientSets.has(grant.recipients)) throw new Error("jarvis: release=grant-context");
         labels(grant.labels);
+    }
+    if (value.screen_only === true)
+        return { kind: "withhold", content: "[withheld: agent content]", labels: current.labels };
+    const record = answers.get(value);
+    if (record?.stage === "speaking") {
+        if (record.recipients === selected && record.current() && record.live())
+            return { kind: "send", ...current, forwardRef: record.ref };
+        return { kind: "withhold", content: "[withheld: agent content]", labels: current.labels };
     }
     if (selected.offline) return { kind: "send", ...current };
     const marker = "[withheld: " + current.labels.map(source => source === "file" ? "file text" : source + " content").join(", ") + "]";
@@ -468,4 +560,6 @@ function grantKind(key) {
     return head === "application" || head === "site" || head === "fleet.forward" ? head : head + ":" + second;
 }
 
-module.exports = { grantKind, grantLine, standingForward, inputApprovalTarget, decide, observe, item, summary, recipients, assertRecipients, release, releaseGrants, labels, SOURCES, TAINT_SOURCES };
+module.exports = { grantKind, grantLine, standingForward, inputApprovalTarget, decide, observe, item, summary,
+    requestAnswer, answerLine, answerSentences, readerFrame, speechBody, claimed,
+    recipients, assertRecipients, release, releaseGrants, labels, SOURCES, TAINT_SOURCES };

@@ -1114,9 +1114,24 @@ const table = [
         assert.equal(asked.state.approval.kind, "held", "the card shows");
         assert.equal(has(asked, "playback-flush"), false, "the card does not cut the line");
         assert.deepEqual([asked.state.playback.kind, asked.state.playback.op], ["feedback", line.op]);
-        const played = step(logic, asked.state, callback("played", line, 42));
-        assert.equal(played.state.playback.kind, "idle", "the line played to its end");
+        const announced = step(logic, asked.state, callback("played", line, 42));
+        assert.equal(announced.state.playback.source, asked.state.approval.op, "the hold owns the next line");
+        assert.equal(has(announced, "playback-start"), true);
+        assert.equal(has(announced, "capture-open"), false);
+        const played = step(logic, announced.state, callback("played", announced.state.playback, 43));
+        assert.equal(played.state.playback.kind, "idle", "the hold speaks only once");
         assert.equal(played.state.approval.kind, "held", "the card waits beside it");
+        const extra = step(logic, played.state, callback("feedback", played.state.turn, 44, { cue: "line" }));
+        assert.equal(has(extra, "playback-start"), false, "other lines cannot play through a hold");
+        const shown = step(logic, asked.state, callback("shown", asked.state.approval, 42, { id: "held" })).state;
+        const approved = confirm(logic, shown, 800).state;
+        assert.equal(step(logic, approved, callback("played", line, 801)).state.playback.kind, "idle",
+            "a decision during the first line leaves no waiting announcement");
+        const accepted = confirm(logic, step(logic, announced.state,
+            callback("shown", announced.state.approval, 43, { id: "held" })).state, 800).state;
+        const queued = step(logic, accepted, callback("play", accepted.turn, 801, { interruptible: true })).state;
+        assert.equal(queued.playback.reply.source, accepted.turn.op, "a quick approval queues the actual reply");
+        assert.equal(step(logic, queued, callback("played", queued.playback, 802)).state.playback.kind, "playing");
         const talked = step(logic, asked.state, event("talk-down", 42));
         assert.equal(has(talked, "playback-flush"), true, "a Talk press to answer cuts a line that holds no reply");
         assert.equal(talked.state.approval.kind, "held", "and keeps the card");
@@ -2165,6 +2180,7 @@ try {
         ["play-before-close", '&& (s.capture.kind === "closed" || overlapping(s)', '&& (true || overlapping(s)', "half-duplex"],
         ["echo-route-required", 'e.engine === "duplex" && e.echoCancel === true', 'e.engine === "duplex"', "echo-route-admission"],
         ["approval-id", 'e.id !== approval.id', '(false && e.id !== approval.id)', "approval-identity"],
+        ["release-behind-line", "if (behindLine) announceRelease(s, e.at);", "void behindLine;", "card-waits-for-line"],
         ["approval-draw", 'e.at - approval.shownAt < APPROVAL_DRAW_MS', 'false', "approval-identity"],
         ["stop-tool-cancel", 's.action.cancellation.kind !== "available"', 'false', "tool-lifetime"],
         ["brain-retain", 'if (s.brain.kind === "closed") s.brain =', 'if (true) s.brain =', "brain-lifetime"],

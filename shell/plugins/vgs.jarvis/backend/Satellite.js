@@ -14,6 +14,7 @@ const { performance } = require("node:perf_hooks");
 const Child = require("./Child.js");
 const Home = require("./Home.js");
 const Redact = require("./Redact.js");
+const Policy = require("./Policy.js");
 const SessionCommand = require("./SessionCommand.js");
 
 // Above the package's 45 s budget for one forward run (forward.py
@@ -143,6 +144,10 @@ function reading(answer, value, acceptReach) {
     return reach !== null && acceptReach(reach) ? reach : unread;
 }
 
+function validAnswerMark(row) {
+    return row.screen_only === undefined || row.screen_only === true;
+}
+
 function statusKeys(snapshot) {
     if (!Array.isArray(snapshot.requests) || !Array.isArray(snapshot.answers)) return null;
     const byRef = new Map(), seen = new Set();
@@ -158,7 +163,8 @@ function statusKeys(snapshot) {
     for (const row of snapshot.requests)
         if (!add(row) || !["queued", "delivered", "read"].includes(row.state)) return null;
     for (const row of snapshot.answers)
-        if (!add(row) || typeof row.answer !== "string" || !REF.test(row.answer) || typeof row.text !== "string") return null;
+        if (!add(row) || typeof row.answer !== "string" || !REF.test(row.answer)
+                || typeof row.text !== "string" || !validAnswerMark(row)) return null;
     return byRef;
 }
 
@@ -225,7 +231,6 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
     const shutdown = new AbortController();
     let waitRoute = null;
     let waitFailure = "package-unread";
-    let request = {};
     let waitingGen = null;
     let closeWork = null;
 
@@ -263,7 +268,7 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
     }
 
     function current(item) {
-        return !closed && item.request === request && item.binding === binding && binding !== null
+        return !closed && item.binding === binding && binding !== null
             && item.route === selectedRoute();
     }
 
@@ -274,11 +279,6 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
         if (waitingGen !== null) waiting(waitingGen, false);
         waitingGen = gen;
         if (gen !== null) waiting(gen, true);
-    }
-
-    function newRequest() {
-        request = {};
-        showWait();
     }
 
     function selectedRoute() {
@@ -311,7 +311,7 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
         }
         let state;
         try { state = JSON.parse(result.stdout); } catch { state = null; }
-        if (state?.v === 1 && state.key === item.key) {
+        if (state?.v === 1 && state.key === item.key && validAnswerMark(state)) {
             if (result.code === 1 && state.state === "failed" && state.answer === null
                     && ["answer-unseen", "stop", "answered-already"].includes(state.cause)) {
                 retireReceipt(id, item);
@@ -320,6 +320,7 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
             if (result.code === 0 && state.state === "answered" && typeof state.answer === "string"
                     && /^[!-~]{1,128}$/.test(state.answer) && state.cause === null) {
                 item.answerId = state.answer;
+                if (state.screen_only === true) item.screenOnly = true;
                 refresh();
                 return;
             }
@@ -332,11 +333,16 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
     function collectAnswers(location, route, snapshot) {
         for (const [id, item] of pending) {
             if (item.route !== route || item.key === null || item.delivering) continue;
+            // A protected reading survives a retry even when a later
+            // snapshot omits the mark or the wait has not yet returned.
+            if (Array.isArray(snapshot.answers) && snapshot.answers.some(row =>
+                row?.key === item.key && row.request === item.ref && row.screen_only === true)) item.screenOnly = true;
             if (item.answerId !== undefined) {
                 const matches = Array.isArray(snapshot.answers)
                     ? snapshot.answers.filter(row => row?.key === item.key && row.answer === item.answerId)
                     : [];
                 if (matches.length !== 1 || matches[0].request !== item.ref
+                        || !validAnswerMark(matches[0])
                         || typeof matches[0].text !== "string" || !matches[0].text.trim()) {
                     log("jarvis: satellite=answer cause=unread");
                     // Recheck the key through its owner if a ready answer
@@ -356,8 +362,9 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
                 item.delivering = settle;
                 showWait();
                 try {
-                    answer({ content: matches[0].text, labels: ["agent"] }, item.gen, item.key,
-                        () => !item.retryNotice && current(item), settle);
+                    const live = () => !item.retryNotice && current(item) && item.delivering === settle;
+                    const value = Policy.requestAnswer(matches[0].text, item.issue, live, item.screenOnly);
+                    answer(value, item.gen, item.key, live, settle);
                 } catch {
                     settle(false);
                     log("jarvis: satellite=answer cause=delivery");
@@ -442,7 +449,7 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
     function stopForwarding() {
         retireLease();
         binding = null;
-        newRequest();
+        showWait();
     }
 
     function sync(state) {
@@ -736,13 +743,14 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
         return typeof cause === "string" && /^[a-z0-9-]{1,60}$/.test(cause) ? cause : "";
     }
 
-    function retainAccepted(issuing, result) {
+    function retainAccepted(issuing, result, issue) {
         if (result.kind !== "exited" || (result.code !== 0 && result.code !== 75)) return;
         let receipt;
         try { receipt = JSON.parse(result.stdout); } catch { receipt = null; }
         if (receipt?.v === 1 && receipt.request === issuing.ref && typeof receipt.key === "string"
                 && KEY.test(receipt.key) && receipt.state === (result.code === 0 ? "delivered" : "queued")) {
             issuing.key = receipt.key;
+            if (issue !== undefined) issuing.issue = { ...issue, ref: issuing.ref };
             saveReceipts();
             showWait();
         } else log("jarvis: satellite=answer cause=receipt-unread");
@@ -766,7 +774,7 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
         // its answer still belongs to this live conversation.
         const bound = confirmed.session ?? currentSession();
         const issuing = answer === null || voiceSession === null || bound === null ? null : {
-            request, binding: bound, gen: voiceSession.gen, ref: confirmed.request.ref,
+            binding: bound, gen: voiceSession.gen, ref: confirmed.request.ref,
             route: routeOf(bound.home, bound.main), key: null, recoverAfter: Infinity
         };
         if (issuing !== null) {
@@ -803,7 +811,7 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
                 saveReceipts();
             }
             result = await session(location, ["forward", "--record", recordFile], FORWARD_MS, shutdown.signal);
-            if (!closed && issuing !== null) retainAccepted(issuing, result);
+            if (!closed && issuing !== null) retainAccepted(issuing, result, confirmed.issue);
         } finally {
             if (issuing !== null) issuing.recoverAfter = now();
             fs.rmSync(scratch, { recursive: true, force: true });
@@ -869,7 +877,7 @@ function create({ home, ready = () => true, environment, runtime, publish, accep
                 done({ outcome: "completed", content: "Completed: the forwarding permission for this conversation ended."
                     + (standing ? " Always allow is still saved for Jarvis main, so requests still go there without a question. Remove it under Always allowed in Jarvis settings." : "") });
             } },
-        refresh, sync, main, newRequest, session: currentSession,
+        refresh, sync, main, session: currentSession,
         close() {
             if (closeWork !== null) return closeWork;
             closed = true;

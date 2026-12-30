@@ -1493,30 +1493,35 @@ Item {
     }
 
     function forwardAnswer(message) {
-        if (answerChunks === null) answerChunks = { key: message.key, parts: [] };
-        if (answerChunks.key !== message.key) throw new Error("jarvis: protocol=forward-answer-order");
+        if (answerChunks === null) answerChunks = { key: message.key, screenOnly: message.screen_only, parts: [] };
+        if (answerChunks.key !== message.key || answerChunks.screenOnly !== message.screen_only)
+            throw new Error("jarvis: protocol=forward-answer-order");
         answerChunks.parts.push(message.text);
         if (message.more) return;
         const answer = answerChunks.parts.join("");
         answerChunks = null;
         const serial = childSerial;
-        const done = (action, delivery) => {
+        const done = (action, delivery, immediate) => {
             if (delivery === "delivered" && action === "open") {
                 if (lockObservation()) delivery = "failed";
                 else if (shell.surfaces.summon("window", JSON.stringify({ forwardedAnswer: answer })) !== "ok") {
                     console.error("jarvis: forwarded answer window could not open");
                     delivery = "failed";
-                }
+                } else if (immediate === true) delivery = "shown";
             }
             // The notice carries its answer across a daemon restart. Only
             // the daemon that sent the answer can settle its receipt.
             if (serial !== childSerial || lifetime.kind !== "ready" || !child.running) return;
             send({ type: "forward-notice", key: message.key, delivery: delivery });
         };
+        if (message.screen_only === true && !lockObservation()) {
+            done("open", "delivered", true);
+            return;
+        }
         // The send's return accepts the operation. Delivery is known
         // after the user acts or dismisses, or the notification fails.
         const posted = notice({ title: "Jarvis main answered", message: "", tone: "info", icon: "vgs-letter-j",
-            actions: [{ id: "open", label: "Open answer" }] }, done);
+            actions: [{ id: "open", label: "Open answer" }] }, (action, delivery) => done(action, delivery, false));
         if (!posted) done("", "failed");
     }
 

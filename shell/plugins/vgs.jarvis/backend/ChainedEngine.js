@@ -68,6 +68,29 @@ const SENTENCE_TEXT = 8 * 1024 * 1024;
 const CAPTURE_BYTES = 16 * 1024;
 // Release records name the transfer leaving the machine.
 const RELEASE_EFFECT = "external";
+const WAITING_FOR_PERMISSION = Policy.item("I'm waiting for your permission.", ["desktop"]);
+const RELEASE_SOURCES = { clipboard: "clipboard text", file: "file text", screen: "screen content",
+    web: "web page text", command: "command output", agent: "Jarvis answers and coding agent messages" };
+
+function joinNames(names) {
+    return names.length <= 2 ? names.join(" and ") : names.slice(0, -1).join(", ") + " and " + names.at(-1);
+}
+
+function releaseNames(recipients, speechOnly = false) {
+    const audience = speechOnly ? recipients.speech : [recipients.brain, ...recipients.speech];
+    return [...new Set(audience
+        .filter(recipient => recipient.kind === "network" && !Net.endpoint(recipient.origin).loopback)
+        .map(recipient => PROVIDERS.find(row => row.id === recipient.provider)?.label ?? recipient.provider))];
+}
+
+function releaseQuestion(recipients, labels, answer = false) {
+    const names = releaseNames(recipients, answer);
+    if (answer && labels.length === 1 && labels[0] === "agent")
+        return "Jarvis has answered. May " + (joinNames(names) || "I") + " read it to you?";
+    const agent = answer ? "Jarvis's answer" : "the coding agent's message";
+    const sources = labels.map(label => label === "agent" ? agent : RELEASE_SOURCES[label]);
+    return "Send " + joinNames(sources) + " to " + joinNames(names) + "?";
+}
 // The cause a failed duplex stream's closing release row keeps, by the
 // adapters' keyed fault (Realtime.js, GeminiLive.js); any other fault keeps
 // voice-stopped. Audit.js refuses any other cause.
@@ -534,6 +557,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         c.owner = null;
         c.resume = null;
         c.historyLabels.clear();
+        c.foreign = false;
         c.turns = 0;
         c.heard = null;
         c.prior = null;
@@ -722,6 +746,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         }
         // Policy.item keeps each label set in one canonical order.
         const labels = item.labels.join(",");
+        if (Policy.claimed(item)) return transfer(c, identity, item, start);
         if (!stream.released.has(labels)) return transfer(c, identity, item, () => {
             stream.released.add(labels);
             return start();
@@ -742,11 +767,15 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     }
     // Every transfer is judged against the whole set, then audited first.
     function sendable(c, item) {
-        if (Policy.release(item, c.recipients, c.grants).kind !== "send") fail("release-" + item.labels.join("-"));
+        const decision = Policy.release(item, c.recipients, c.grants);
+        if (decision.kind !== "send") fail("release-" + item.labels.join("-"));
+        return decision;
     }
     function transfer(c, identity, item, start) {
-        sendable(c, item);
-        const result = audit.before(releaseEvent(c, identity, item.labels, "send", "pending"), start);
+        const decision = sendable(c, item);
+        const event = releaseEvent(c, identity, item.labels, "send", "pending");
+        if (decision.forwardRef !== undefined) event.forwardRef = decision.forwardRef;
+        const result = audit.before(event, start);
         if (result.kind !== "started") fail("audit-write");
         return result.value;
     }
@@ -777,7 +806,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         const c = { gen, plan: activePlan, entry, recipients, net, retired: new Set(), speech: null, spoken: null, liveOpen: null, brainOwner: { value: null }, guidance: null, owner: null, fleet: "", grants: [], heard: null, relay: null, retried: null, unmatched: null,
             decisions: new Set(), releasePending: null, late: new Map(), results: [], turn: null, last: null,
             collection: null, answerUtterance: null, rev: 0, quiet: Promise.resolve(), live: null, stream: null,
-            turns: 0, historyLabels: new Set(), failedAccounts, resume: null, selection, prior: null, closingPlayback: null,
+            turns: 0, historyLabels: new Set(), foreign: false, failedAccounts, resume: null, selection, prior: null, closingPlayback: null,
             voiceTurn: null, voiceCaption: null, captionFlush: null };
         if (savedBrain !== null) {
             const saved = savedBrain;
@@ -791,6 +820,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             c.results = saved.results;
             c.turns = saved.turns;
             c.historyLabels = saved.labels;
+            c.foreign = saved.foreign;
             c.quiet = saved.quiet;
             c.resume = saved.brain;
         }
@@ -813,7 +843,8 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 // A failover replaces the net owner and the grants, so the
                 // voice reads both at each request.
                 if (plan.speech.spoken !== undefined) c.spoken = ElevenLabs.create({ provider: plan.speech.spoken.provider,
-                    net: () => c.net, key: plan.speech.spoken.key, grants: () => c.grants, clock });
+                    net: () => c.net, key: plan.speech.spoken.key, grants: () => c.grants, clock,
+                    transfer: (item, start) => transfer(c, c.last, item, start) });
             }
         } catch (error) {
             c.brainOwner.value?.close();
@@ -881,7 +912,8 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         if (keepHistory && ownedBrain !== null) {
             forgetBrain();
             savedBrain = { brain: ownedBrain, quiet, owner: c.brainOwner, entry: c.plan.brain, index: c.entry, guidance: c.guidance, fleet: c.fleet,
-                context: c.prior ?? c, results: c.results, turns: c.turns, labels: c.historyLabels, selection: c.selection, failedAccounts: c.failedAccounts };
+                context: c.prior ?? c, results: c.results, turns: c.turns, labels: c.historyLabels, foreign: c.foreign,
+                selection: c.selection, failedAccounts: c.failedAccounts };
         } else {
             c.brainOwner.value = null;
             ownedBrain?.close();
@@ -1226,7 +1258,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         }
     }
 
-    function say(c, turn, sentence, labels = [...turn.labels], fromCall = false) {
+    function say(c, turn, sentence, labels = [...turn.labels], fromCall = false, spokenItem = null) {
         if (turn.stopped) return;
         if (turn.fixed !== undefined) {
             const key = normalizedLine(sentence);
@@ -1241,7 +1273,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         // finishes first, as Session holds the reply behind it.
         turn.pendingLine = null;
         turn.waitingLine = null;
-        const item = Policy.item(sentence, labels);
+        const item = spokenItem ?? Policy.item(sentence, labels);
         if (c.live !== null) {
             // The provider's transcript follows playback. Keep the released
             // words for the muted overlay, separate from the heard account.
@@ -1250,7 +1282,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 displayWords(turn, sentence);
             return;
         }
-        transfer(c, turn, item, () => {
+        const queue = () => {
             if (turn.speech === null) {
                 turn.speech = speech(c, turn.voice ?? null);
             }
@@ -1260,7 +1292,11 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 turn.done("play", { interruptible: true });
             }
             turn.speech.queue(item);
-        });
+        };
+        if (c.spoken !== null && Policy.claimed(item)) {
+            sendable(c, item);
+            queue();
+        } else transfer(c, turn, item, queue);
         caption(c, turn, sentence);
     }
 
@@ -1276,6 +1312,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     // one plays waits, replacing an older waiting one.
     function line(c, turn, text, labels) {
         if (turn.stopped || turn.speaking || turn.replyStarted || Redact.secret(text)) return false;
+        if (state().approval.kind === "held") return false;
         const key = normalizedLine(text);
         if (key === "" || key === HANDOFF_KEY || key === RETRY_KEY || turn.lines.has(key)) return false;
         try {
@@ -1297,7 +1334,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             // A duplex voice captions the words it speaks, as for a reply.
             if (c.live !== null) {
                 voiceOutput(c, turn, allowed => {
-                    if (!allowed || turn.speaking || turn.replyStarted) return;
+                    if (!allowed || turn.speaking || turn.replyStarted || state().approval.kind === "held") return;
                     for (const item of items) c.live.commentary(turn.delegation, item, { line: true });
                 });
                 return true;
@@ -1373,6 +1410,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         c.results = [];
         c.heard = null;
         c.historyLabels.clear();
+        c.foreign = false;
         c.turns = 0;
         if (c.brainOwner.value !== null) {
             const brain = c.brainOwner.value;
@@ -1541,15 +1579,9 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         return Array.isArray(saved) ? saved.map(row => row.grant) : [];
     }
 
-    // "Send screen content to Codex": the release question without its
-    // mark, and a saved key's Settings line.
+    // Always allow covers the whole label, including later answers.
     function releaseLabel(c, labels) {
-        const names = [...new Set([c.recipients.brain, ...c.recipients.speech]
-            .filter(recipient => recipient.kind === "network" && !Net.endpoint(recipient.origin).loopback)
-            .map(recipient => PROVIDERS.find(row => row.id === recipient.provider)?.label ?? recipient.provider))];
-        const sources = { clipboard: "clipboard text", file: "file text", screen: "screen content",
-            web: "web page text", command: "command output", agent: "agent output" };
-        return "Send " + labels.map(label => sources[label]).join(" and ") + " to " + names.join(" and ");
+        return "Send " + joinNames(labels.map(label => RELEASE_SOURCES[label])) + " to " + joinNames(releaseNames(c.recipients));
     }
 
     async function requestRelease(c, identity, labels) {
@@ -1564,13 +1596,15 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             needed = needed.filter(label => !standing.includes(label));
             if (!needed.length) return;
         }
-        const text = releaseLabel(c, needed) + "?";
+        // A relay's answer goes straight to speech. The saved key still
+        // covers the whole recipient set, including the brain.
+        const text = releaseQuestion(c.recipients, needed, identity.relay?.answer === true);
         const id = crypto.randomUUID();
         const digest = crypto.createHash("sha256").update(JSON.stringify({ labels: needed, recipients: c.recipients })).digest("hex");
         record(c, identity, needed, "ask");
         let resolve;
         const answered = new Promise(done => { resolve = done; });
-        c.releasePending = { id, labels: needed, identity, recipients: c.recipients, keys, resolve };
+        c.releasePending = { id, labels: needed, identity, recipients: c.recipients, keys, resolve, announced: false };
         dispatch({ type: "approval", gen: identity.gen, op: identity.op, purpose: "release", id, digest,
             text, physical: false, tool: "release", timeoutMs: session.RESPONSE_TIMEOUT_MS, cancellable: false,
             grantable: needed.every(label => Object.hasOwn(keys, label)),
@@ -1742,6 +1776,22 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         }
         wakeVoice(c, voice);
     }
+
+    router?.answerContext?.({
+        foreign(turn) {
+            if (conversation?.gen === turn.gen) conversation.foreign = true;
+        },
+        issue(turn) {
+            const c = conversation;
+            if (c === null || c.gen !== turn.gen || c.turn?.op !== turn.op || !c.turn.captured
+                    || c.foreign || [...c.historyLabels].some(label => !["speech", "desktop", "home"].includes(label)))
+                return undefined;
+            const recipients = c.recipients;
+            const { stops } = state();
+            return Object.freeze({ recipients, gen: c.gen,
+                current: () => conversation?.recipients === recipients && state().stops === stops });
+        }
+    });
 
     // Every brain's tool arrives at the router, including a native approval.
     function admitVoiceTool(identity, release) {
@@ -2012,26 +2062,40 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     // conversation's recipients goes to TaskVoice instead. Speakable reads it
     // as text, not as a brain's reply: a prompt holds the command the user
     // is asked to allow, as JSON, and every word of it is theirs to hear.
-    async function relayLine(c, turn, text, labels) {
+    async function relayLine(c, turn, text, labels, line) {
         try {
             if (tasks === null) fail("tasks-port");
-            const item = Policy.item(text, labels);
-            let judged = Policy.release(item, c.recipients, c.grants);
+            const item = line ?? Policy.item(text, labels);
+            const sentences = line === undefined ? undefined : Policy.answerSentences(item, c.recipients,
+                () => conversation === c && c.last === turn && !turn.stopped && !turn.relay.done);
+            if (sentences === null || sentences?.length === 0) {
+                unheard(c, turn);
+                turn.phase = "done";
+                c.turn = null;
+                turn.done("brain-done");
+                return;
+            }
+            const first = sentences?.[0] ?? item;
+            let judged = Policy.release(first, c.recipients, c.grants);
             if (judged.kind === "ask") {
                 await requestRelease(c, turn, judged.needed);
                 if (turn.stopped || conversation !== c) return;
-                judged = Policy.release(item, c.recipients, c.grants);
+                judged = Policy.release(first, c.recipients, c.grants);
             }
             if (judged.kind === "send") {
                 if (turn.relay.answer && state().voiceMute.kind === "on") unheard(c, turn);
-                else if (c.live !== null) {
+                else if (c.live !== null && turn.delegation === undefined) {
                     turn.delegation = c.live.beginRelay();
                     if (turn.delegation === null) unheard(c, turn);
                 }
                 for (const label of item.labels) turn.labels.add(label);
                 const speakable = Speakable.create(LANGUAGE);
                 if (!turn.relay.done)
-                    for (const sentence of [...speakable.push(text), ...speakable.finish()]) say(c, turn, sentence);
+                    if (sentences === undefined) {
+                        for (const sentence of [...speakable.push(text), ...speakable.finish()]) say(c, turn, sentence);
+                    } else {
+                        for (const sentence of sentences) say(c, turn, sentence.content, sentence.labels, false, sentence);
+                    }
                 if (turn.stopped) return;
             } else {
                 record(c, turn, judged.kind === "ask" ? judged.needed : judged.labels, "withhold");
@@ -2127,7 +2191,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             if (e.relay !== undefined) {
                 const turn = relayTurn(c, e, done, { ask: e.relay.ask, line: e.relay.ask === null ? e.relay.text : null, done: false });
                 turn.relay.answer = e.relay.answer === true;
-                void relayLine(c, turn, e.relay.text, e.relay.labels);
+                void relayLine(c, turn, e.relay.text, e.relay.labels, e.relay.item);
                 return;
             }
             if (c.relay !== null && e.text.trim() !== "") {
@@ -2187,6 +2251,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 c.owner = null;
                 c.turns = 0;
                 c.historyLabels.clear();
+                c.foreign = false;
                 c.heard = null;
                 c.results = [];
                 dispatch({ type: "conversation-reset", gen: e.gen, op: e.op, reason: "turn-limit", text: e.text });
@@ -2212,7 +2277,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             } else if (c.owner !== e.owner) fail("brain-owner");
             if (c.turn !== null) fail("brain-busy");
             const turn = { gen: e.gen, op: e.op, done, labels: new Set(), speech: null, stopped: false, speaking: false, delegation: e.delegation,
-                relay: null,
+                relay: null, captured: e.spoken === true,
                 phase: "queued", calls: [], answers: new Map(), routing: null, caption: "", resendText: e.text, owner: e.owner,
                 routed: false, released: false, replyStarted: false, progressTimer: null, progressDue: false, step: null, lines: new Set(),
                 lineStream: null, pendingLine: null, waitingLine: null, fixed: new Set() };
@@ -2232,6 +2297,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                         c.owner = null;
                         c.resume = null;
                         c.historyLabels.clear();
+                        c.foreign = false;
                         c.turns = 0;
                         c.prior = null;
                         if (!openBrain(c, e.owner, done)) return;
@@ -2378,7 +2444,8 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 return port.start(e, (...result) => {
                     // A prompt heard to its end holds the conversation's
                     // next words; a flushed one is asked again later.
-                    if (turn?.relay && conversation === c && c.last === turn && turn.op === e.source && turn.phase === "done") {
+                    if (turn?.relay && conversation === c && c.last === turn && turn.op === e.source && turn.phase === "done"
+                            && (c.live === null || !turn.relay.answer)) {
                         if (turn.relay.answer && !turn.relay.done) tasks.spoken?.(c.gen, turn.relay.line);
                         turn.relay.done = true;
                         if (turn.relay.ask !== null) c.relay = turn.relay.ask;
@@ -2387,7 +2454,8 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                         const account = turn?.voiceTurn === undefined ? null : c.live.heard(turn.delegation);
                         c.live.played(e.source);
                         if (turn?.voiceTurn !== undefined) finishVoiceCaption(c, turn, account, null, true);
-                        if (turn?.relay?.answer && !turn.relay.done && c.live.heard(turn.delegation)?.pending === false) {
+                        if (turn?.relay?.answer && turn.phase === "done" && !turn.relay.done
+                                && c.live.heard(turn.delegation)?.pending === false) {
                             tasks.spoken?.(c.gen, turn.relay.line);
                             turn.relay.done = true;
                         }
@@ -2618,13 +2686,31 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 conversation.collection = null;
             }
             const conversationCue = s.playback.kind === "feedback" && ["start", "stop"].includes(s.playback.cue);
-            if (cue !== null && (!conversationCue || cue.gen !== s.gen || cue.source !== s.playback.source)) {
+            if (cue !== null && (s.playback.kind !== "feedback" || cue.gen !== s.gen || cue.source !== s.playback.source)) {
                 cue.readable.destroy();
                 cue = null;
             }
             if (conversationCue && cue === null)
                 cue = { gen: s.gen, source: s.playback.source, readable: Readable.from([earcon(s.playback.cue)],
                     { objectMode: true, highWaterMark: SPEECH_CHUNKS }) };
+            const held = conversation?.releasePending;
+            if (held && !held.announced && active?.op === held.identity.op && s.approval.id === held.id && s.voiceMute.kind === "off"
+                    && (conversation.live !== null || s.playback.source === s.approval.op)) {
+                held.announced = true;
+                try {
+                    if (conversation.live !== null) {
+                        if (active.relay && active.delegation === undefined) active.delegation = conversation.live.beginRelay();
+                        conversation.live.commentary(active.delegation, WAITING_FOR_PERMISSION, { line: true });
+                    } else {
+                        transfer(conversation, active, WAITING_FOR_PERMISSION, () => {
+                            const stream = speech(conversation);
+                            stream.queue(WAITING_FOR_PERMISSION);
+                            stream.end();
+                            cue = { gen: s.gen, source: s.playback.source, readable: stream.readable, spoken: true };
+                        });
+                    }
+                } catch (error) { failed(conversation, active, error); }
+            }
             if (s.playback.kind === "feedback" && s.playback.cue === "line") {
                 const c = current(s.gen);
                 if (c.turn !== null && c.turn.op === s.playback.source && c.turn.lineStream === null) lineAdmitted(c, c.turn);
@@ -2728,6 +2814,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         // Audio's {readable, spoken}: conversation cues and a voice preview are
         // not Jarvis's spoken words, so voice mute leaves them audible.
         playbackSource(op) {
+            if (cue?.source === op && cue.spoken) return { readable: cue.readable, spoken: true };
             if (cue?.source === op) return { readable: cue.readable, spoken: false };
             if (conversation?.live !== null && conversation?.live !== undefined) return conversation.live.playbackSource(op);
             const turn = conversation?.last;
@@ -2786,6 +2873,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                     events.inputEnded(result);
                 }, failed: reason => {
                     if (c.stream?.op === e.op) closeStream(c, reason);
+                    if (c.last?.relay?.answer) unheard(c, c.last);
                     // The adapter has released its account, but Session still
                     // owns queued words and playback after the brain finishes.
                     const restart = restartFor(c, pendingTurn(c), reason);
@@ -2846,4 +2934,4 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     });
 }
 
-module.exports = { clockLine, create, failoverCause, restartOf };
+module.exports = { clockLine, create, failoverCause, restartOf, releaseQuestion };

@@ -14,6 +14,7 @@ const path = require("node:path");
 const Child = require("./Child.js");
 const Tools = require("./Tools.js");
 const Home = require("./Home.js");
+const Policy = require("./Policy.js");
 const ROOT = path.join(__dirname, "skills/computer");
 const LIMIT = 8192;
 // The key a failed call's cause follows, by row; a help read's otherwise.
@@ -51,7 +52,7 @@ const CLOCK = { now: Date.now, set: (fn, ms) => setTimeout(fn, ms), clear: timer
 
 // lane-mail usage, Events and Envelope: logical numbers survive compaction.
 // Read the entire snapshot before advancing any request's cursor.
-function events(result) {
+function events(result, box = "to-overseer") {
     if (result.kind !== "exited" || result.code !== 0) throw new Error("events-unread");
     const lines = result.stdout.trimEnd().split("\n");
     const header = /^count=(\d+) first=([A-Za-z0-9._-]*)$/.exec(lines.shift());
@@ -60,7 +61,7 @@ function events(result) {
     let previous = 0;
     const rows = lines.map(line => {
         const row = JSON.parse(line);
-        if (row === null || typeof row !== "object" || row.box !== "to-overseer" || row.count !== count
+        if (row === null || typeof row !== "object" || row.box !== box || row.count !== count
                 || !Number.isSafeInteger(row.line) || row.line <= previous || row.line > count)
             throw new Error("events-row");
         previous = row.line;
@@ -161,7 +162,11 @@ function create(root = ROOT, browser = null, home = () => null, environment = {}
                         || row.progress === true || typeof row.text !== "string" || row.text.trim() === "") continue;
                 item.kind = "answered";
                 item.until = clock.now() + DUPLICATE_MS;
-                answer({ content: row.text, labels: ["agent"] });
+                const issue = item.issue;
+                delete item.issue;
+                const value = Policy.requestAnswer(row.text, issue, () => !closed && own === reader
+                    && main() && home() === folder);
+                answer(value, issue?.gen, issue?.current);
             }
             for (const item of pending) if (item.kind === "waiting") {
                 item.after = snapshot.count;
@@ -173,13 +178,13 @@ function create(root = ROOT, browser = null, home = () => null, environment = {}
         }).finally(() => { reading = null; later(); });
         await reading;
     }
-    function watch(id, checkpoint, folder) {
+    function watch(id, checkpoint, folder, issue) {
         sync();
         if (closed || !main() || home() !== folder) return;
         folderRead = folder;
         const existing = requests.get(id);
         if (existing === undefined)
-            requests.set(id, { kind: "waiting", id, after: checkpoint.count, first: checkpoint.first });
+            requests.set(id, { kind: "waiting", id, after: checkpoint.count, first: checkpoint.first, issue });
         else if (existing.kind === "answered") existing.until = clock.now() + DUPLICATE_MS;
         later();
     }
@@ -195,7 +200,7 @@ function create(root = ROOT, browser = null, home = () => null, environment = {}
     // names landed before the count. A run that ended before it could
     // append is failed; one that may have appended and did not read back is
     // unknown.
-    async function request(text) {
+    async function request(text, issue) {
         if (closed) return failed("closed");
         sync();
         // A request held while the user named a main goes nowhere: the
@@ -237,13 +242,30 @@ function create(root = ROOT, browser = null, home = () => null, environment = {}
         // exit, or an exit 0 with none, may have appended.
         else if (sent.kind !== "exited" || sent.code !== 0 || id === undefined)
             return { outcome: "unknown", content: "Unknown: lane-mail ended without a receipt, so the request may be in the Jarvis session's mailbox or not." };
-        // A duplicate may already have its answer before this checkpoint.
-        if (checkpoint !== null) watch(id, duplicate === undefined ? checkpoint : { ...checkpoint, count: 0 }, folder);
-        const back = await mail(tool, folder, ["events", "--box", "to-lane", "--after", after]);
-        const rows = back.kind === "exited" && back.code === 0 ? back.stdout.split("\n").slice(1) : [];
-        const found = rows.some(line => {
-            try { return JSON.parse(line).id === id; } catch { return false; }
-        });
+        // Keep the pre-send checkpoint so a fast reply still reaches the
+        // reader. Only a fresh row read back can lend its answer to speech.
+        let found = false;
+        let fresh = false;
+        try {
+            const back = await mail(tool, folder, ["events", "--box", "to-lane", "--after", after]);
+            const rows = back.kind === "exited" && back.code === 0 ? back.stdout.split("\n").slice(1) : [];
+            found = rows.some(line => {
+                try { return JSON.parse(line).id === id; } catch { return false; }
+            });
+            if (found && duplicate === undefined && issue !== undefined) {
+                const snapshot = events(back, "to-lane");
+                const matches = snapshot.rows.filter(row => row.id === id);
+                fresh = matches.length === 1 && matches[0].line > Number(after)
+                    && matches[0].kind === "directive" && matches[0].text === text;
+            }
+        } catch {
+            found = false;
+        } finally {
+            if (checkpoint !== null) {
+                watch(id, duplicate === undefined ? checkpoint : { ...checkpoint, count: 0 }, folder,
+                    fresh ? { ...issue, ref: id } : undefined);
+            }
+        }
         return found
             ? { outcome: "completed", content: "Completed: the request is in the Jarvis session's mailbox as row " + id + ". The session acts on it when it next reads its mail." }
             : { outcome: "unknown", content: "Unknown: lane-mail sent the request as row " + id + ", but the row did not read back from the Jarvis session's mailbox." };
@@ -274,11 +296,11 @@ function create(root = ROOT, browser = null, home = () => null, environment = {}
             if (browser === null) throw new Error("help-browser-unavailable");
             if (!shipped.includes("browser")) shipped.push("browser");
         },
-        start(call, done) {
+        start(call, done, authorize, origin, confirmed) {
             let fd;
             try {
                 if (call.id === "fleet.request") {
-                    request(call.args.text).then(done, error => done(failed(error.code || error.message)));
+                    request(call.args.text, confirmed?.issue).then(done, error => done(failed(error.code || error.message)));
                     return;
                 }
                 const topic = call.args.topic;

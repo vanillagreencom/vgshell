@@ -58,6 +58,24 @@ world(async () => {
                     for (const granted of [false, true]) cell(Policy, profile, vision, name, brain, speech, source, granted);
 
     const selected = select(Policy);
+    const { releaseQuestion } = require(path.join(path.dirname(file), "ChainedEngine.js"));
+    const audience = select(Policy, "standard", "ask", { ...remote, provider: "openai" }, [local, elevenLabs]);
+    for (const [source, wording] of [
+        ["clipboard", "clipboard text"], ["file", "file text"], ["screen", "screen content"],
+        ["web", "web page text"], ["command", "command output"], ["agent", "the coding agent's message"]
+    ]) {
+        const needed = Policy.release(Policy.item("private", [source]), audience).needed;
+        assert.equal(releaseQuestion(audience, needed), "Send " + wording + " to OpenAI and ElevenLabs?");
+    }
+    const claude = { ...remote, provider: "claude" };
+    const openai = { ...cloudSpeech, provider: "openai" };
+    const both = select(Policy, "standard", "ask", claude, [openai]);
+    assert.equal(releaseQuestion(both, ["agent"], true), "Jarvis has answered. May OpenAI read it to you?");
+    assert.equal(releaseQuestion(both, ["file"]), "Send file text to Claude Code and OpenAI?");
+    assert.equal(releaseQuestion({ ...both, speech: [local] }, ["agent"], true), "Jarvis has answered. May I read it to you?");
+    assert.equal(releaseQuestion({ brain: claude, speech: [openai, elevenLabs] }, ["screen", "web", "file"]),
+        "Send screen content, web page text and file text to Claude Code, OpenAI and ElevenLabs?");
+    assert.equal(releaseQuestion(audience, ["agent", "file"], true), "Send Jarvis's answer and file text to ElevenLabs?");
     // Always allow for a release: each needed label's key names the label
     // and the remote recipients; a saved key marks its label standing, and
     // another provider's, account's or origin's key covers none.
@@ -110,6 +128,47 @@ world(async () => {
     assert.equal(labelled.content.toString(), "PRIVATE image", "producer buffer is copied");
     assert.equal(Policy.release(labelled, select(Policy, "trusted", "never")).content, "[withheld: screen content]");
 
+    // An answer is available once and only through its own speech path.
+    const ref = "vgs-audit:2026-11-03T08:10:36.642Z#7:3";
+    const issue = { ref, recipients: selected, current: () => true };
+    let live = true;
+    const original = Policy.requestAnswer("The build passed.", issue, () => live);
+    const line = Policy.answerLine(original);
+    const [sentence] = Policy.answerSentences(line, selected, () => true);
+    for (const [name, value] of [
+        ["another answer", Policy.item(original.content, ["agent"])],
+        ["copy", { ...sentence }],
+        ["summary", Policy.summary(sentence.content, [sentence])],
+        ["two answers", Policy.summary(sentence.content, [sentence, original])],
+        ["second use", Policy.answerLine(original)],
+        ...["file", "screen", "web", "clipboard", "command"].map(label =>
+            [label, Policy.summary("mixed", [sentence, Policy.item("outside", [label])])])
+    ]) assert.equal(Policy.release(value, selected).kind, "ask", name);
+    assert.equal(Policy.answerSentences(line, selected, () => true), null, "a replay cannot start a second relay");
+    for (const changed of [
+        { brain: { ...remote, provider: "other" } }, { brain: { ...remote, account: "other" } },
+        { speech: [{ ...cloudSpeech, provider: "other" }] }, { speech: [{ ...cloudSpeech, account: "other" }] },
+        { conversation: "other" }, {}
+    ]) {
+        const next = Policy.recipients({ ...selected, ...changed });
+        assert.equal(Policy.release(sentence, next).kind, "withhold");
+        const other = Policy.requestAnswer(original.content, issue, () => true);
+        const [plain] = Policy.answerSentences(Policy.answerLine(other), next, () => true);
+        assert.equal(Policy.release(plain, next).kind, "ask");
+    }
+    assert.equal(Policy.release(sentence, selected).forwardRef, ref);
+    for (const frame of [
+        Policy.readerFrame("realtime", "Reader", { item: sentence, text: sentence.content }),
+        Policy.readerFrame("gemini", "Reader", { item: sentence, text: sentence.content }),
+        Policy.speechBody(sentence, "model")
+    ]) assert.equal(Policy.release(frame, selected).forwardRef, ref);
+    const mixed = Policy.readerFrame("realtime", "Reader", { item: sentence, text: sentence.content + " Other text." });
+    assert.equal(Policy.release(mixed, selected).kind, "ask");
+    live = false;
+    assert.equal(Policy.release(sentence, selected, [{ recipients: selected, labels: ["agent"] }]).kind,
+        "withhold", "a stopped request cannot send another frame even under a grant");
+    assert.equal(Policy.release(Policy.item("Other agent output.", ["agent"]), selected).kind, "ask");
+
     // New sets invalidate grants. Ending the old net owner and dropping its
     // context belongs to the session, not to this pure judge.
     for (const next of [
@@ -155,6 +214,19 @@ world(async () => {
 
     let controls = 0;
     function control(name, needle, replacement, check) { mutant(file, name, needle, replacement, check); controls++; }
+    control("answer-recipient", "if (record.recipients === selected && record.current()) {", "if (record.current()) {", logic => {
+        const recipients = select(logic);
+        const answer = logic.requestAnswer("The build passed.", { ...issue, recipients }, () => true);
+        const [spoken] = logic.answerSentences(logic.answerLine(answer), select(logic), () => true);
+        assert.equal(logic.release(spoken, recipients).kind, "ask");
+    });
+    control("answer-replay", 'if (record !== undefined && record.stage !== "line") return null;', "", logic => {
+        const recipients = select(logic);
+        const value = logic.requestAnswer("The build passed.", { ...issue, recipients }, () => true);
+        const line = logic.answerLine(value);
+        logic.answerSentences(line, recipients, () => true);
+        assert.equal(logic.answerSentences(line, recipients, () => true), null);
+    });
     control("summary-labels", "items.flatMap(value => labels(value.labels))", "items.flatMap(value => labels(value.labels)).slice(0, 1)",
         logic => assert.deepEqual(logic.summary("summary", contributing).labels, sources));
     control("label-inventory", "!value.every(source => SOURCES.includes(source))", "false",

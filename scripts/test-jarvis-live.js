@@ -2841,8 +2841,7 @@ world(async () => {
             const recording = '"env": dict(os.environ)';
             assert.equal(packageFake.split(recording).length, 2, "record only the fake forward, without its environment");
             fs.writeFileSync(command, packageFake.replace(recording, '"env": {}'), { mode: 0o700 });
-            // On mode: these scenarios answer each forward's card.
-            const status = { main: mainHost, reachable: true, forward_confirm: "on" };
+            const status = { main: mainHost, reachable: true, forward_confirm: voiceStage === "two" ? "off" : "on" };
             if (forwarding) {
                 status.forward = { exit: 0, key: forwardKey };
                 status.waits = { [forwardKey]: null };
@@ -2945,7 +2944,7 @@ setInterval(() => {
                 .trim().split("\\n").filter(Boolean).map(JSON.parse));
         const before = auditRows().length;
         const answer = session.transfer(frame, () => {
-            fs.appendFileSync(${JSON.stringify(frameAudits)}, JSON.stringify({ frame: value, labels: frame.labels, before, records: auditRows().slice(before) }) + "\\n");
+            fs.appendFileSync(${JSON.stringify(frameAudits)}, JSON.stringify({ frame: JSON.parse(frame.content), labels: frame.labels, before, records: auditRows().slice(before) }) + "\\n");
             return session.channel.send(frame, session.grants());
         });`));
         // "wrong-key" stores the other cloud voice's key, at the same origin,
@@ -3248,7 +3247,7 @@ setInterval(() => {
             const conn = main.conns.find(conn => conn.rig === null && !conn.taken); conn.taken = true;
             take(conn);
             conn.auto = 1;
-            if (forwarding) conn.defaultVoiceBytes = 2400;
+            if (forwarding || only === "release") conn.defaultVoiceBytes = 2400;
             assert.equal(P.noTools(await P.open(conn)), true, "the daemon's voice has no tools");
             await wait(() => last()?.capture.kind === "open", "synthetic capture opens behind the indicator");
             if (only === "teardown-stdout") {
@@ -3332,11 +3331,18 @@ setInterval(() => {
                     fs.writeFileSync(offset, String(++approvals * 1000));
                     send({ type: "intent", intent: "confirm", id: approval.id, digest: approval.digest, source: "key" });
                 }
+                if (voiceStage === "foreign") {
+                    server.replies.push(BrainFixture.calls({ id: "read_call", name: "files_read", arguments: { path: victim } }));
+                }
                 server.replies.push(BrainFixture.calls({ id: "forward_call", name: "fleet_forward", arguments: { text: "Check the build." } }),
                     BrainFixture.text("Sent."));
                 if (P === GEMINI) conn.send({ serverContent: { inputTranscription: { text: "Check the build.", finished: true } } });
                 else P.turn(conn, "Check the build.");
-                await confirm();
+                if (voiceStage === "foreign") {
+                    await confirm();
+                    await wait(() => last().approval.tool === "fleet.forward", "the file release finishes before the forward");
+                }
+                if (voiceStage !== "two") await confirm();
                 const waiting = () => last().forwardWait.kind === "waiting";
                 await wait(waiting, "the real forward returned its package receipt");
                 const gen = last().gen;
@@ -3354,8 +3360,12 @@ setInterval(() => {
                     await release();
                     server.replies.push(BrainFixture.text("Okay."));
                     P.turn(conn, "Ask something else.");
+                    await wait(() => last().capture.kind === "closed" && last().turn.kind === "none"
+                        && last().speech.reply.kind === "none" && last().playback.kind === "idle",
+                    "the next question finishes");
+                    assert.equal(waiting(), true, "another question keeps the first wait");
                 }
-                if (["stop", "close", "replacement"].includes(voiceStage))
+                if (["stop", "close"].includes(voiceStage))
                     await wait(() => !waiting(), "the real user intent ends the wait");
                 if (voiceStage === "muted") {
                     send({ type: "intent", intent: "voice-mute" });
@@ -3364,47 +3374,120 @@ setInterval(() => {
                 const beforeAnswer = last();
                 assert.equal(beforeAnswer.gen, voiceStage === "close" ? gen + 1 : gen);
                 if (voiceStage === "close") assert.equal(beforeAnswer.conversation.kind, "ended");
-                const answer = voiceStage === "muted" ? "Private detail. ".repeat(25000) : "The build passed.";
+                const protectedAnswer = ["marked", "secret", "dismissed", "stale-screen"].includes(voiceStage);
+                const answer = protectedAnswer ? "Private detail. ".repeat(2500)
+                    + (voiceStage === "secret" ? "sk-ant-abcdefghijklmnopqrstuv" : "This answer stays on screen.")
+                    : voiceStage === "muted" ? "Private detail. ".repeat(25000) : "The build passed.";
                 const status = JSON.parse(fs.readFileSync(packageState));
-                const calls = fs.readFileSync(callsFile, "utf8").trim().split("\n").map(JSON.parse);
-                const forwardingCall = calls.find(call => call.record !== undefined);
+                const requests = () => fs.readFileSync(callsFile, "utf8").trim().split("\n").map(JSON.parse)
+                    .filter(call => call.record !== undefined);
+                const forwardingCall = requests()[0];
                 const receipt = { key: forwardKey, request: forwardingCall.record.request.ref };
                 status.waits[receipt.key] = { state: "answered", answer: "answer-1", exit: 0 };
                 status.answers = [{ ...receipt, answer: "answer-1", text: answer }];
-                fs.writeFileSync(packageState + ".incoming", JSON.stringify(status));
-                fs.renameSync(packageState + ".incoming", packageState);
+                if (protectedAnswer && voiceStage !== "secret") status.answers[0].screen_only = true;
+                const publish = () => {
+                    fs.writeFileSync(packageState + ".incoming", JSON.stringify(status));
+                    fs.renameSync(packageState + ".incoming", packageState);
+                };
+                // Capture playback before the action that can start it. A short
+                // answer can finish before the next poll sees the cleared card.
+                let start = messages.length;
+                if (voiceStage === "cut") conn.voice.push(4 * PCM_RATE * 2);
+                publish();
                 const answerFrames = () => conn.events.filter(value => P.kind(value) === P.SPEAK
                     && P.words(value).includes(voiceStage === "muted" ? "Private detail." : answer));
                 const cards = () => messages.filter(m => m.type === "forward-answer");
-                if (voiceStage === "active" || voiceStage === "cut") {
+                const kept = () => JSON.parse(fs.readFileSync(path.join(directories.state, "forward-receipts.json"), "utf8"));
+                if (voiceStage === "foreign") {
                     await wait(() => last().approval.kind === "held" && last().approval.purpose === "release",
-                        "the real package answer reaches the recipient release gate");
-                    assert.equal(answerFrames().length, 0, "agent-labelled answer has not left for speech");
-                    const start = messages.length;
-                    if (voiceStage === "cut") conn.voice.push(4 * PCM_RATE * 2);
+                        "the file result prevents automatic release of the answer");
+                    assert.equal(answerFrames().length, 0);
+                    start = messages.length;
                     await confirm();
-                    await wait(() => answerFrames().length > 0, "the existing voice speaks the correlated package answer");
+                    await wait(() => last().approval.kind === "none", "the release approval finishes");
+                }
+                const plays = ["active", "cut", "replacement", "two", "foreign"].includes(voiceStage);
+                if (plays) {
+                    await wait(() => answerFrames().length > 0 || voiceStage !== "foreign" && last().approval.kind === "held",
+                        "the existing voice speaks the correlated package answer");
+                    assert.equal(last().approval.kind, "none", "the answer plays without a pending card");
                     assert.equal(P.words(answerFrames()[0]), "From my main brain: " + answer);
-                    assert.ok(sent().some(frame => P.kind(frame.frame) === P.SPEAK && frame.labels.includes("agent")));
-                    if (voiceStage === "active") {
-                        await wait(() => messages.slice(start).some(m => m.state?.playback.kind === "playing") && last().playback.kind === "idle",
+                    const frames = () => sent().filter(frame => P.kind(frame.frame) === P.SPEAK && frame.labels.includes("agent"));
+                    assert.equal(frames()[0].records.find(row => row.kind === "release")?.forwardRef,
+                        voiceStage === "foreign" ? undefined : receipt.request);
+                    if (voiceStage !== "cut") {
+                        await wait(() => messages.slice(start).some(m => m.state?.playback.kind === "playing") && last().playback.kind === "idle"
+                            && kept().length === 0,
                             "the private speaker plays the released words to completion");
+                        if (voiceStage === "two") {
+                            const key = "forward-" + "b".repeat(64);
+                            status.forward.key = key;
+                            status.waits[key] = null;
+                            publish();
+                            press();
+                            await wait(() => last().capture.kind === "open", "capture opens for the second question");
+                            await release();
+                            server.replies.push(BrainFixture.calls({ id: "second_call", name: "fleet_forward", arguments: { text: "Check the tests." } }),
+                                BrainFixture.text("Sent."));
+                            P.turn(conn, "Check the tests.");
+                            await wait(waiting, "the second request gets its own receipt");
+                            await wait(() => last().turn.kind === "none" && last().playback.kind === "idle"
+                                && last().speech.reply.kind === "none", "the second request finishes");
+                            const request = requests()[1].record.request.ref;
+                            status.waits[key] = { state: "answered", answer: "answer-2", exit: 0 };
+                            status.answers.push({ key, request, answer: "answer-2", text: "The tests passed." });
+                            publish();
+                            await wait(() => frames().length === 2 || last().approval.kind === "held", "the second answer reaches the reader");
+                            assert.equal(last().approval.kind, "none");
+                            assert.equal(P.words(frames()[1].frame), "From my main brain: The tests passed.");
+                            assert.equal(frames()[1].records[0]?.forwardRef, request);
+                            await wait(() => kept().length === 0, "playback settles the second receipt");
+                        }
                         assert.deepEqual(cards(), []);
                     } else {
                         await wait(() => last().playback.kind === "playing", "the forwarded answer starts playing before Stop");
                         send({ type: "intent", intent: "stop" });
                     }
                 }
-                if (voiceStage !== "active") {
+                if (!plays || voiceStage === "cut") {
                     await wait(() => cards().some(m => !m.more), "the entire matched answer reaches the shell for its notification");
                     assert.equal(cards().filter(m => !m.more).length, 1);
                     assert.ok(cards().every(m => m.key === receipt.key));
+                    assert.ok(cards().every(m => m.screen_only === (protectedAnswer ? true : undefined)));
                     assert.equal(cards().map(m => m.text).join(""), answer);
-                    const kept = () => JSON.parse(fs.readFileSync(path.join(directories.state, "forward-receipts.json"), "utf8"));
                     assert.ok(kept().some(row => row.key === receipt.key), "a written packet alone does not consume the receipt");
-                    send({ type: "forward-notice", key: receipt.key, delivery: "delivered" });
+                    const screenLine = () => sent().filter(frame => P.kind(frame.frame) === P.SPEAK
+                        && P.words(frame.frame) === "The answer is on the screen.");
+                    if (protectedAnswer) assert.equal(screenLine().length, 0);
+                    if (voiceStage === "stale-screen") {
+                        send({ type: "intent", intent: "stop" });
+                        await wait(() => last().stops !== beforeAnswer.stops, "Stop ends the issuing conversation's permission");
+                    }
+                    const shown = protectedAnswer && voiceStage !== "dismissed";
+                    start = messages.length;
+                    send({ type: "forward-notice", key: receipt.key, delivery: shown ? "shown" : "delivered" });
                     await wait(() => kept().length === 0, "the shell acknowledgement consumes that receipt");
                     if (voiceStage !== "cut") assert.equal(answerFrames().length, 0, "the late or muted answer stays off the speaker");
+                    if (protectedAnswer) {
+                        if (shown && voiceStage !== "stale-screen") {
+                            await wait(() => screenLine().length === 1, "the voice confirms the local display");
+                            assert.deepEqual(screenLine()[0].labels, ["desktop"]);
+                            await wait(() => messages.slice(start).some(m => m.state?.playback.kind === "playing")
+                                && last().speech.reply.kind === "none" && last().playback.kind === "idle",
+                                "the fixed line finishes");
+                            const next = server.requests.length;
+                            press();
+                            await wait(() => last().capture.kind === "open", "capture opens for the next question");
+                            await release();
+                            server.replies.push(BrainFixture.text("Okay."));
+                            P.turn(conn, "What happened?");
+                            await wait(() => server.requests[next]?.body != null, "the next turn sends its history");
+                        } else assert.equal(screenLine().length, 0);
+                        const output = JSON.stringify([server.requests, conn.events, sent(), rows(), stderr,
+                            messages.filter(m => m.type !== "forward-answer")]);
+                        assert.ok(!output.includes("Private detail.") && !output.includes("sk-ant-abcdefghijklmnopqrstuv"));
+                    }
                 }
                 assert.equal(last().gen, beforeAnswer.gen, "the answer never opens a conversation");
                 if (voiceStage === "close") assert.equal(last().conversation.kind, "ended");
@@ -3640,14 +3723,22 @@ setInterval(() => {
                     "release names the selected account provider");
                 assert.equal(last().approval.text.includes(P.row), false, "release shows no adapter id");
                 assert.equal(server.requests.length, 1, "no tool result reaches the brain while release is held");
+                const waits = () => sent().filter(event => P.kind(event.frame) === P.SPEAK && event.labels.includes("desktop"));
+                await wait(() => waits().length !== 0, "the voice announces the hold");
+                assert.deepEqual(waits().map(event => P.words(event.frame)), ["I'm waiting for your permission."]);
+                await wait(() => last().playback.kind === "playing", "the waiting line reaches playback");
+                await wait(() => last().playback.kind === "idle", "the waiting line ends while the card is held");
+                assert.equal(last().approval.purpose, "release");
                 send({ type: "intent", intent: "cancel", id: last().approval.id });
-                await wait(() => server.requests.length === 2 && conn.count(P.SPEAK) > 0, "the refused release completes with a withheld result");
+                await wait(() => server.requests.length === 2 && conn.count(P.SPEAK) > 1, "the refused release completes with a withheld result");
                 assert.equal(server.requests.length, 2);
                 const tool = server.requests[1].body.messages.find(value => value.role === "tool");
                 assert.equal(tool.tool_call_id, "read_call");
                 assert.equal(tool.content.includes("fixture"), false, "the private file does not leave for the brain");
                 assert.ok(rows().some(row => row.kind === "release" && row.decision === "ask"));
                 assert.ok(rows().some(row => row.kind === "release" && row.decision === "withhold"));
+                assert.equal(waits().filter(event => P.words(event.frame) === "I'm waiting for your permission.").length, 1,
+                    "a hold speaks once");
             } else if (only === "display") {
                 const displays = () => messages.filter(m => m.type === "display").map(m => m.text);
                 const transcript = () => messages.filter(m => m.type === "transcript" && m.role === "assistant");
@@ -4243,7 +4334,14 @@ setInterval(() => {
         daemonForwardedAnswerStopped: kit => daemonDelegation(kit, "forwarded-answer", REALTIME, "stop"),
         daemonForwardedAnswerClosed: kit => daemonDelegation(kit, "forwarded-answer", REALTIME, "close"),
         daemonForwardedAnswerReplaced: kit => daemonDelegation(kit, "forwarded-answer", REALTIME, "replacement"),
+        daemonForwardedAnswerTwo: kit => daemonDelegation(kit, "forwarded-answer", REALTIME, "two"),
+        geminiForwardedAnswer: kit => daemonDelegation(kit, "forwarded-answer", GEMINI),
+        daemonForwardedAnswerForeign: kit => daemonDelegation(kit, "forwarded-answer", REALTIME, "foreign"),
         daemonForwardedAnswerMuted: kit => daemonDelegation(kit, "forwarded-answer", REALTIME, "muted"),
+        daemonForwardedAnswerMarked: kit => daemonDelegation(kit, "forwarded-answer", REALTIME, "marked"),
+        daemonForwardedAnswerSecret: kit => daemonDelegation(kit, "forwarded-answer", REALTIME, "secret"),
+        daemonForwardedAnswerDismissed: kit => daemonDelegation(kit, "forwarded-answer", REALTIME, "dismissed"),
+        daemonForwardedAnswerStaleScreen: kit => daemonDelegation(kit, "forwarded-answer", REALTIME, "stale-screen"),
         geminiFailoverOrigins: kit => daemonDelegation(kit, "failover", GEMINI),
         geminiForwardCompletion: kit => daemonDelegation(kit, "gemini-forward-completion", GEMINI),
         daemonFailover: kit => daemonDelegation(kit, "failover"),
@@ -4376,6 +4474,19 @@ setInterval(() => {
             currentCase = name;
             await check(kitFrom(backend));
         }
+        for (const [name, needle, replacement, P] of [
+            ["out-of-band", 'response: { conversation: "none", ', "response: { ", REALTIME],
+            ["exact-words", "const text = JSON.stringify(words.text);", 'const text = JSON.stringify("");', REALTIME],
+            ["voice-guidance", "instructions: reader, input:", 'instructions: "", input:', REALTIME],
+            ["own-context", 'instructions: reader, input: [{ type: "message", role: "user", content: [{ type: "input_text", text }] }] } }',
+                'instructions: reader + "\\n\\n" + text } }', REALTIME],
+            ["turn-complete", "turnComplete: true } };", "turnComplete: false } };", GEMINI]
+        ]) {
+            currentCase = "control=" + name;
+            const kit = kitFrom(backend, [["Policy.js", needle, replacement]]);
+            await assert.rejects(() => P === REALTIME ? roundTrip(kit) : groundTrip(kit), assert.AssertionError, name);
+            controls++;
+        }
         for (const name of SHARED) {
             currentCase = name;
             await cases[name](kitFrom(backend), GEMINI);
@@ -4446,14 +4557,8 @@ setInterval(() => {
             ["preview-spoken", "spoken: session.preview === null };", "spoken: true };", as("preview")],
             ["reply-unspoken", "spoken: session.preview === null };", "spoken: false };", as("roundTrip")],
             ["no-trace", "...provider.noStore } };", "} };", as("roundTrip")],
-            ["out-of-band", 'response: { conversation: "none", ', "response: { ", as("roundTrip")],
-            ["exact-words", 'text: JSON.stringify(words.text) }', 'text: JSON.stringify("") }', as("roundTrip")],
-            ["voice-guidance", "instructions: session.reader, input:", 'instructions: "", input:', as("roundTrip")],
-            // The defect this context fixed: the words in the instructions, and
-            // the default conversation, the user's audio included, as the context.
-            ["own-context", 'instructions: session.reader, input: [{ type: "message", role: "user",\n                    content: [{ type: "input_text", text: JSON.stringify(words.text) }] }] } }',
-                'instructions: session.reader + "\\n\\n" + JSON.stringify(words.text) } }', as("roundTrip")],
-            ["frame-labels", "}, [words.item]);", "});", as("labels")],
+            ["frame-labels", 'Policy.readerFrame("realtime", session.reader, words)',
+                'Policy.readerFrame("realtime", session.reader, { ...words, item: Policy.item(words.text, ["speech"]) })', as("labels")],
             ["reply-due", "session.events.due(true);", "", as("replyDue")],
             ["reply-due-carried", 'if (session.next === null && !(session.playing !== null && session.playing.kind === "open")) session.events.due(true);',
                 "session.events.due(true);", as("replyDue")],
@@ -4607,7 +4712,8 @@ setInterval(() => {
             ["input-rate", 'const INPUT_MIME = "audio/pcm;rate=16000";', 'const INPUT_MIME = "audio/pcm;rate=24000";', as("groundTrip")],
             ["resample-mean", "(all.readInt16LE(group * 6 + 2) + all.readInt16LE(group * 6 + 4)) >> 1", "all.readInt16LE(group * 6 + 2)", as("groundTrip")],
             ["resample-carry", "session.carry = Buffer.from(all.subarray(groups * 6));", "session.carry = Buffer.alloc(0);", as("groundTrip")],
-            ["turn-complete", "turnComplete: true } }, [words.item]);", "turnComplete: false } }, [words.item]);", as("groundTrip")],
+            ["frame-labels", 'Policy.readerFrame("gemini", session.reader, words)',
+                'Policy.readerFrame("gemini", session.reader, { ...words, item: Policy.item(words.text, ["speech"]) })', as("labels"), "frame-labels"],
             ["hold-words", "turns, text: \"\", delegated: false };\n            session.hold = true;", "turns, text: \"\", delegated: false };", as("gheld")],
             ["hold-model", unasked, "            if (active === null) void 0;\n            else if", as("gthought")],
             ["hold-model-timeout", unasked, "            if (active === null) void 0;\n            else if", as("gunbiddenTimeout")],
@@ -4719,8 +4825,8 @@ setInterval(() => {
             ["daemon-gemini-router-approval", "router.route(call, { gen: turn.gen, op: turn.op });", "void call;", "action", GEMINI],
             ["daemon-gemini-heard-report", "if (account !== null && c.last === turn) heard(c, turn, account.text(report));",
                 "void report;", "heard", GEMINI],
-            ["daemon-gemini-audit-before-send", 'const result = audit.before(releaseEvent(c, identity, item.labels, "send", "pending"), start);',
-                `if (item.content.startsWith('{"clientContent"')) return start();\n        const result = audit.before(releaseEvent(c, identity, item.labels, "send", "pending"), start);`, "action", GEMINI],
+            ["daemon-gemini-audit-before-send", 'const result = audit.before(event, start);',
+                `if (item.content.startsWith('{"clientContent"')) return start();\n        const result = audit.before(event, start);`, "action", GEMINI],
             ["daemon-commentary", "c.live.commentary(turn.delegation, item) && !Redact.secret(sentence)", "false", "action"],
             ["daemon-router-tools", "c.brainOwner.value.start({ instructions: c.guidance.instructions, tools });",
                 "c.brainOwner.value.start({ instructions: c.guidance.instructions, tools: [] });", "action"],
@@ -4738,8 +4844,8 @@ setInterval(() => {
             ["daemon-stream-ended", "closeStream(c, null);\n        cancelRelease(c);", "cancelRelease(c);", "stale"],
             ["daemon-stream-row-per-frame", "if (!stream.released.has(labels)) return transfer(", "if (true) return transfer(", "stale"],
             ["daemon-stream-recipients-reset", "if (stream.recipients !== c.recipients) {", "if (false) {", "failover"],
-            ["daemon-audit-before-send", 'const result = audit.before(releaseEvent(c, identity, item.labels, "send", "pending"), start);',
-                `if (item.content.startsWith('{"type":"response.create"')) return start();\n        const result = audit.before(releaseEvent(c, identity, item.labels, "send", "pending"), start);`, "action"]
+            ["daemon-audit-before-send", 'const result = audit.before(event, start);',
+                `if (item.content.startsWith('{"type":"response.create"')) return start();\n        const result = audit.before(event, start);`, "action"]
         ]) {
             currentCase = "control=" + name;
             const kit = kitFrom(backend, [["ChainedEngine.js", needle, replacement]]);

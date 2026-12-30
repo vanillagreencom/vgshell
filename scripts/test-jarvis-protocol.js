@@ -154,8 +154,12 @@ const display = { v: 1, type: "display", gen: 0, revision: hello.revision, op: 1
 const forwardAnswer = { v: 1, type: "forward-answer", gen: 1, revision: hello.revision, key: "forward-" + "a".repeat(64), text: "first\nsecond", more: false };
 const forwardNotice = { v: 1, type: "forward-notice", gen: 1, revision: hello.revision, key: forwardAnswer.key, delivery: "delivered" };
 const changed = (message, extra) => JSON.stringify({ ...message, ...extra });
-for (const delivery of ["delivered", "failed"])
+for (const delivery of ["delivered", "failed", "shown"])
     assert.equal(Protocol.accept(changed(forwardNotice, { delivery }), "shell").delivery, delivery);
+assert.equal(Protocol.accept(changed(forwardAnswer, { screen_only: true }), "daemon").screen_only, true);
+for (const screen_only of [false, null, "true", 1])
+    assert.throws(() => Protocol.accept(changed(forwardAnswer, { screen_only }), "daemon"), /forward-answer/);
+
 const inputReply = { ...reply, kind: "input.observe", data: { ok: true, target: { kind: "application", id: "fixture", window: "0xa1" }, cursor: { x: 1, y: 2 } } };
 const keysReply = { ...reply, kind: "input.keys", data: { ok: true, keys: [{ modifiers: ["SUPER"], keycode: 38, keysym: "a", codepoint: 97 }], translation: [{ modifiers: ["SUPER"], keycode: 38, keysym: "a", codepoint: 97 }], effective: [] } };
 const inputReady = { ...status, type: "input-ready", commands: ["wtype", "wlrctl"] };

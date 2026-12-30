@@ -221,7 +221,7 @@ world(async () => {
     }
     await withheld(kitFor(origin));
     for (const [name, needle, replacement] of [
-        ["relabelled", "model_id: provider.model }), item.labels);", 'model_id: provider.model }), ["speech"]);'],
+        ["relabelled", "Policy.speechBody(item, provider.model);", 'Policy.speechBody(Policy.item(item.content, ["speech"]), provider.model);'],
         ["withheld-fails", 'if (answer.kind !== "response") continue;', 'if (answer.kind !== "response") fail("withheld");'],
         ["grants-dropped", "signal: wait.signal }, grants());", "signal: wait.signal }, []);"]]) {
         await assert.rejects(() => withheld(kitFor(origin, [["ElevenLabs.js", needle, replacement]])), assert.AssertionError, name + " must turn red");
