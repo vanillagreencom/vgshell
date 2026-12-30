@@ -82,7 +82,13 @@ notice_banner_settings_shots() {
   expect "Launcher resets its shortcut" ok ipc smoke invokeInstanceArgs window vgs.settings writeKey '{"args":["vgs.launcher","toggle"]}'
   expect_poll "the reset clears the Launcher conflict banner" false notice_banner_settings_conflict
   expect "Launcher refuses an undeclared setting" 'refused: setting=missing-setting undeclared' ipc smoke invokeInstanceArgs window vgs.settings writeSetting '{"args":["vgs.launcher","missing-setting",false]}'
-  expect "Launcher refuses an install when all tools are present" 'refused: requirements=vgs.launcher reason=satisfied' ipc smoke invokeInstance window vgs.settings installRequirements vgs.launcher
+  if tree_has shell/plugins/vgs.settings/Window.qml 'function installRequirements(id, commands)'; then
+    expect "Launcher refuses an install when all tools are present" 'refused: requirements=vgs.launcher reason=satisfied' \
+      ipc smoke invokeInstanceArgs window vgs.settings installRequirements '{"args":["vgs.launcher",["fzf"]]}'
+  else
+    expect "Launcher refuses an install when all tools are present" 'refused: requirements=vgs.launcher reason=satisfied' \
+      ipc smoke invokeInstance window vgs.settings installRequirements vgs.launcher
+  fi
   expect "Launcher refuses to retry a setup that never failed" 'refused: install=vgs.launcher reason=no-failure' ipc smoke invokeInstance window vgs.settings retryInstall vgs.launcher
   expect_poll "the tool-install refusal is visible" true notice_banner_text window vgs.settings text 'All tools are installed.'
   expect_poll "the retry refusal is visible" true notice_banner_text window vgs.settings text 'VGS could not complete this action. Close Plugins and open it again to retry.'
