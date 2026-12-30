@@ -17,7 +17,12 @@ var TO_DO = "To do";
 // offered: voxtype is the program the core's dictation setup gets ready.
 function setupValue(value, requires, missing, required) {
     var lacking = requires.filter(function (command) { return missing.indexOf(command) !== -1; });
-    if (lacking.length === 0) return value;
+    if (lacking.length === 0) {
+        // The optional setup probe offers its own action once its tools
+        // are present. A check failure carries a separate explanation.
+        if (!required && requires.length > 0 && value.action === true && value.hint === undefined) return optionalStep(value);
+        return value;
+    }
     var withheld = { tone: "warning", text: "Needs " + lacking.join(" and "),
         hint: "[Install the missing tools](page:vgs.jarvis/Settings/tool:" + lacking[0] + ") first" };
     if (value.action === "dictation") { withheld.action = "dictation"; delete withheld.hint; }
@@ -986,6 +991,7 @@ function clonedVoiceStep(value, provider, selected, ready) {
     if (reason !== null) {
         if (reason.hint !== undefined) row.hint = reason.hint;
         if (reason.aside === true) row.aside = true;
+        if (row.hint !== undefined && row.action === undefined && row.aside !== true) row.available = false;
     } else if (value.hint !== undefined) row.hint = value.hint;
     else if (row.tone === "ok") row.hint = CLONE_READY_HINT;
     return row;

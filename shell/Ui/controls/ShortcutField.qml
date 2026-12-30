@@ -152,7 +152,18 @@ FocusScope {
     // after the keys' room.
     readonly property real toolsInset: (Theme.textField.height - tools.height) / 2
     readonly property real toolsRoom: tools.width + toolsInset + Theme.space.xs
-    readonly property bool toolsBelow: editable && width - inset - toolsRoom < Theme.field.minWidth
+    // Use the unwrapped caps, independent of the tools' position. Keep a
+    // chord together whenever it fits the field, even with the tools hidden.
+    readonly property real keyRoom: {
+        let room = 0;
+        for (let i = 0; i < groupRepeater.count; ++i) {
+            const group = groupRepeater.itemAt(i);
+            if (group !== null) room = Math.max(room, group.chips.implicitWidth);
+        }
+        return room;
+    }
+    readonly property real rowMinimumWidth: Math.min(Theme.field.maxWidth, keyRoom + 2 * inset)
+    readonly property bool toolsBelow: editable && width - inset - toolsRoom < Math.max(Theme.field.minWidth, keyRoom)
     readonly property real endPadding: editable && !toolsBelow ? toolsRoom : sidePadding
     // Keep the row's label beside the first line of keys, also when the
     // tools or a hint stand below the box.
