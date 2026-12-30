@@ -30,14 +30,18 @@ Column {
     readonly property var missing: shell === null ? [] : shell.requirements.missing
     readonly property bool discoveryOff: !!values.discovery && values.discovery.action === true
     readonly property var tools: missing.filter(name => name === "python3" || name === "avahi-browse")
+    readonly property var receiver: values.receiver || ({ phase: "off", name: "" })
+    readonly property bool receiving: receiver.phase === "on" || receiver.phase === "starting"
+    readonly property string receiverBlock: release === null ? "unavailable" : Logic.receiverBlock()
+    readonly property var receiverTools: missing.filter(name => name === "uxplay" || tools.includes(name))
     readonly property string message: Logic.message(mirror)
     spacing: Theme.stack.group
 
-    function open() {
+    function open(panel) {
         options.expanded = false;
         writeProblem = "";
         pin.clear();
-        if (release === null) release = Logic.view();
+        if (release === null) release = Logic.view(panel);
     }
     function close() {
         pin.clear();
@@ -109,7 +113,7 @@ Column {
             text: root.mirror.problem === "unreachable"
                 ? "It may be off, or this network keeps devices apart. Turn the TV on, or use an HDMI cable." : ""
             linkText: root.mirror.problem === "doubletake" ? "Install"
-                : root.mirror.problem === "firewall" && root.values.firewall && root.values.firewall.action === true ? "Allow AirPlay" : ""
+                : root.mirror.problem === "firewall" && root.values.firewall && root.values.firewall.action === true ? "Allow AirPlay to a TV" : ""
             onActivated: {
                 if (root.mirror.problem === "doubletake") root.shell.requirements.offer(["doubletake"]);
                 else root.shell.status.act("firewall");
@@ -275,6 +279,44 @@ Column {
             variant: root.active ? "danger" : "secondary"
             enabled: root.mirror.phase !== "stopping"
             onClicked: root.shell.ipc.call("stop", "")
+        }
+    }
+    Divider { width: parent.width }
+    Field {
+        id: receiverField
+        objectName: "airplay-receiver-field"
+        width: parent.width
+        inline: true
+        label: "AirPlay to this computer"
+        readonly property string block: root.receiverBlock
+        readonly property string action: block === "tools" ? "Install"
+            : block === "discovery" && root.discoveryOff ? "Turn on"
+            : block === "firewall" && root.values.receiverFirewall?.action === true ? "Allow AirPlay" : ""
+        hint: root.receiver.phase === "on" ? "Shows as " + root.receiver.name + " on your iPhone, iPad or Mac"
+            : root.receiver.phase === "starting" ? "Starting AirPlay"
+            : root.receiver.phase === "stopping" ? "Stopping AirPlay"
+            : block === "tools" ? "AirPlay needs another program. " + action
+            : block === "discovery" ? action ? "The service that finds devices is off. " + action : "Check the service that finds devices in Setup."
+            : block === "firewall" ? action ? "Your firewall blocks AirPlay to this computer. " + action : root.values.receiverFirewall?.hint || "Check the firewall in Setup."
+            : block === "offline" ? root.receiver.phase === "ended" ? "AirPlay stopped. Reconnect to Wi-Fi or Ethernet." : "Connect to Wi-Fi or Ethernet."
+            : root.receiver.phase === "ended" ? "AirPlay stopped. Turn it on again." : ""
+        hintLink: action
+        onHintLinkActivated: {
+            if (block === "tools") root.shell.requirements.offer(root.receiverTools);
+            else if (block === "discovery") root.shell.status.act("discovery");
+            else if (block === "firewall") root.shell.status.act("receiverFirewall");
+        }
+        control: Switch {
+            objectName: "airplay-receiver"
+            size: "sm"
+            Accessible.name: receiverField.label
+            enabled: root.receiver.phase !== "stopping" && (root.receiving || root.receiverBlock === "")
+            checked: root.receiving
+            onToggled: {
+                const wanted = checked;
+                checked = Qt.binding(() => root.receiving);
+                Logic.setReceiver(wanted);
+            }
         }
     }
 }

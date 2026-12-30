@@ -1,9 +1,7 @@
-# The baseline pair includes the Settings search, the menu and Extend. A run
-# without a side takes the closed menu, which scripts/readme-shots.sh crops
-# for the README, and the active states. An active retake and a running
-# Extend use the shipped picker and the same private graph as the lock and
-# Extend rows. A tree without Extend takes the matching Mirror states under
-# the Extend names.
+# The baseline compares the menu at rest, its bar icon and the plugin page.
+# Only the receiver's new states need after pictures. The older sender uses
+# a different Avahi command, so the pair never starts a sender preflight.
+# Ordinary README retakes still use the private picker for active states.
 scene_screen-mirroring_ships() {
   ships_plugin vgs.screen-mirroring || [[ $baseline_side == before ]]
 }
@@ -18,6 +16,55 @@ sm_menu_close() {
   expect_poll "The panel is gone" absent sm_read panel optionsOpen
   expect_poll "The helper exits" false sm_read service helperRunning
 }
+sm_receiver_shots() { # PREFIX
+  expect "The menu opens for AirPlay" ok ipc shell summon panel "$sm_id" '{"zone":"right"}'
+  expect_poll "The menu has drawn" drawn ipc smoke windowDrawn panel "$sm_id"
+  expect_poll "AirPlay starts off" false sm_receiver_switch
+  expect_poll "The TV list settles above the switch" '["chromecast:abc", "airplay:aa:bb:cc:dd:ee:ff"]' sm_read_devices
+  sm_receiver_click || { fail "The AirPlay switch did not take the click"; return 1; }
+  expect_poll "The private receiver has started" on sm_receiver_phase
+  expect_poll "The switch shows AirPlay on" true sm_receiver_switch
+  expect_poll "The bar draws the AirPlay dot" '"success"' ipc smoke readDescendant "$(bar_key)" "$sm_id" BarItem stateDot
+  expect_poll "The receiver name has drawn" drawn ipc smoke windowDrawn panel "$sm_id"
+  take "$1-airplay-on"
+  sm_menu_close
+  take "$1-airplay-bar"
+  # Only the private UxPlay stand-in can answer the marker. Read visibility
+  # alone and leave the synthetic digits in the picture, never the log.
+  touch -- "$sm_dir/receiver-pin" || return
+  expect_poll "A pairing request opens the menu" drawn ipc smoke windowDrawn panel "$sm_id"
+  expect_poll "The code is visible" true sm_receiver_code
+  take "$1-airplay-code"
+  touch -- "$sm_dir/receiver-crash" || return
+  expect_poll "The stopped receiver clears the code" false sm_receiver_code
+  expect_poll "The switch shows AirPlay off" false sm_receiver_switch
+  expect_poll "The receiver has ended" ended sm_receiver_phase
+  expect_poll "The ended state has drawn" drawn ipc smoke windowDrawn panel "$sm_id"
+  take "$1-airplay-ended"
+  sm_menu_close
+}
+
+sm_setup_drawn() {
+  ipc smoke setupRows "$settings_kind" vgs.settings | py_reply 'import json,sys
+text=sys.stdin.read()
+rows=json.loads(text) if text.startswith("[") else []
+keys={"optional-tools", "firewall"}
+if sys.argv[1] == "true":
+    keys.add("receiverFirewall")
+print(str(isinstance(rows, list) and keys.issubset({row["key"] for row in rows if row["chips"]})).lower())' "$receiver"
+}
+
+sm_setup_shot() { # PREFIX
+  expect "Settings opens for the setup steps" ok ipc shell summon "$settings_kind" vgs.settings '{}'
+  expect_poll "Settings maps for the setup steps" 1 settings_count
+  expect "The plugin page opens" ok ipc smoke invokeInstance "$settings_kind" vgs.settings openPlugin "$sm_id"
+  expect_poll "The plugin page has drawn" "\"$sm_id\"" settings_page
+  page_setup || return
+  expect_poll "The plugin page has drawn the tools and firewall steps" true sm_setup_drawn
+  take "$1-setup"
+  settings_close
+}
+
 sm_plugin_off() {
   expect "The widget leaves the bar" ok ipc shell setPluginPlaced "$sm_id" false
   expect "The plugin stops" ok ipc shell setPluginEnabled "$sm_id" false
@@ -94,55 +141,6 @@ sm_extend_active() { # MODE
   [[ $failed == false ]]
 }
 
-# Extend needs the picker that Capture offers. Capture's own widget stays
-# out of the pictures, so the bar matches the other menu states.
-sm_extend_menu_open() { # PREFIX
-  local found
-  found="$(capture_shot_state)" || found="unreadable: $found"
-  capture_shot_known "$found" || { fail "Capture's state is unreadable before the Extend menu: $found"; return 1; }
-  if [[ $found == False* ]]; then
-    sm_capture_on || return
-    expect "Capture's widget stays out of the pictures" ok ipc shell setPluginPlaced vgs.capture false
-    close_notices
-  fi
-  sm_extend_menu "$1" true
-  capture_shot_return "$found"
-  # The portal fixture after this writes the same file.
-  if [[ $found == False* ]]; then expect_poll "Capture gives the picker back" released sm_capture_picker; fi
-}
-
-sm_extend_menu() { # PREFIX EXTEND
-  expect "The panel opens for Extend" ok ipc shell summon panel "$sm_id" '{"zone":"right"}'
-  expect_poll "The Extend menu lists both TVs" '["chromecast:abc", "airplay:aa:bb:cc:dd:ee:ff"]' sm_read_devices
-  if [[ $2 == true ]]; then
-    sm_segment_click Extend
-    expect_poll "The menu shows Extend" true sm_read panel extend
-    expect_poll "Extend can use the Google Cast TV" '[["Living Room TV", true], ["Hotel Roku", false]]' sm_tvs
-  fi
-  expect_poll "The Extend menu has drawn" drawn ipc smoke windowDrawn panel "$sm_id"
-  expect "The Extend menu starts with Options closed" false sm_read panel optionsOpen
-  take "$1-extend-panel"
-  sm_action toggleOptions >/dev/null
-  expect_poll "The Extend menu opens Options" true sm_read panel optionsOpen
-  expect_poll "The Extend options have drawn" drawn ipc smoke windowDrawn panel "$sm_id"
-  if [[ $2 == true ]]; then expect "Extend offers no Fill" false sm_read panel fillVisible; fi
-  take "$1-extend-options"
-  if [[ $2 == true ]]; then
-    sm_segment_click Mirror
-    expect_poll "The menu returns to Mirror" false sm_read panel extend
-  else
-    expect "The matching mirror starts" true sm_action choose chromecast:abc
-    expect_poll "The matching mirror runs" '"mirroring"' sm_read service phase
-    expect_poll "The matching panel has drawn" drawn ipc smoke windowDrawn panel "$sm_id"
-    take "$1-extend-active"
-    expect "The matching mirror stops" ok ipc "$sm_id" invoke stop ''
-    expect_poll "The matching mirror has ended" '"idle"' sm_read service phase
-  fi
-  expect "The Extend menu closes" ok ipc shell hide panel "$sm_id"
-  expect_poll "The Extend menu is gone" absent sm_read panel optionsOpen
-  expect_poll "The Extend menu's helper exits" false sm_read service helperRunning
-}
-
 sm_active_retake() {
   local sl_dir="" sl_config="$home/.config/hypr/xdph.conf" sl_tree="$repo"
   local sm_pid="" sl_picker_pid="" sl_serial=0 screen_name
@@ -156,8 +154,18 @@ sm_active_retake() {
   sm_extend_active "$1"
 }
 
+sm_baseline_shots() { # PREFIX
+  if [[ $receiver == true ]]; then
+    expect_poll "The receiver is available before opening the menu" true sm_receiver_ready
+  fi
+  take "$1-bar" || return
+  sm_panel_shot "$1" || return
+  sm_menu_close || return
+  if [[ $receiver == true ]]; then sm_receiver_shots "$1"; fi
+}
+
 scene_screen-mirroring() {
-  local prefix="screen-mirroring-$1" available=false extend=false
+  local prefix="screen-mirroring-$1" available=false receiver=false
   if ships_plugin vgs.screen-mirroring; then
     available=true
     # loads: scripts/smoke/fixtures/mirroring.py -- a fixture a harness function the row calls starts or reads
@@ -188,28 +196,16 @@ scene_screen-mirroring() {
   take "$prefix-settings"
   settings_close
   [[ $available == true ]] || return 0
-  take "$prefix-bar"
-  sm_panel_shot "$prefix"
-  sm_action toggleOptions >/dev/null
-  expect_poll "The menu opens Options" true sm_read panel optionsOpen
-  expect_poll "Options has drawn" drawn ipc smoke windowDrawn panel "$sm_id"
-  if [[ $baseline_side == after && $shot_size == 1600x1000 && $scale == 1 ]]; then
-    expect_poll "The 16:10 screen offers Fill the TV" true sm_read panel fillVisible
-  fi
-  take "$prefix-options"
-  expect "The dual TV accepts a Cast start" true sm_action choose chromecast:abc
-  expect_poll "The service mirrors" '"mirroring"' sm_read service phase
-  expect_poll "The mirroring panel has drawn" drawn ipc smoke windowDrawn panel "$sm_id"
-  take "$prefix-active"
-  expect "The mirror stops" ok ipc "$sm_id" invoke stop ''
-  expect_poll "The service returns to idle" '"idle"' sm_read service phase
-  sm_menu_close
-  if tree_has shell/plugins/vgs.screen-mirroring/manifest.json '"extendBestFor"'; then
-    extend=true
-    sm_extend_menu_open "$prefix" || return
+  if tree_has shell/plugins/vgs.screen-mirroring/manifest.json '"airplay-ports"'; then
+    receiver=true
+    sm_receiver_network up || return
+    local receiver_failed=false
+    sm_baseline_shots "$prefix" || receiver_failed=true
+    sm_receiver_network down || return
+    [[ $receiver_failed == false ]] || return 1
   else
-    sm_extend_menu "$prefix" false
+    sm_baseline_shots "$prefix" || return
   fi
-  sm_plugin_off || return
-  if [[ $extend == true ]]; then sm_extend_active "$1"; fi
+  sm_setup_shot "$prefix" || return
+  sm_plugin_off
 }

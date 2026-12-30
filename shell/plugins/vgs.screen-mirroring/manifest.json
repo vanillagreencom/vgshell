@@ -13,7 +13,7 @@
   "capabilityKinds": {
     "configure": ["panel", "pane"], "ipc": ["service", "panel", "pane"],
     "layers": ["service"], "monitors": ["service"], "requirements": ["service", "panel", "pane"],
-    "session": ["service"], "shareSource": ["service"], "shortcut": ["service"], "surfaces": ["bar-widget"], "system": ["service"]
+    "session": ["service"], "shareSource": ["service"], "shortcut": ["service"], "surfaces": ["service", "bar-widget"], "system": ["service"]
   },
   "defaultSection": "right",
   "unplacedSection": "right",
@@ -21,15 +21,18 @@
   "requirements": [
     { "command": "cast-helper", "packages": { "aur": "cast-helper" }, "optional": true, "purpose": "Finds TVs and shares your screen with Google Cast" },
     { "command": "doubletake", "packages": { "aur": "doubletake" }, "optional": true, "purpose": "Shares your screen with AirPlay" },
-    { "command": "avahi-browse", "packages": { "pacman": "avahi", "apt": "avahi-utils", "dnf": "avahi-tools", "nix": "avahi" }, "optional": true, "purpose": "Finds TVs on this network" },
-    { "command": "python3", "packages": { "pacman": "python", "apt": "python3", "dnf": "python3", "nix": "python3" }, "optional": true, "purpose": "Checks whether this computer can reach the TV" }
+    { "command": "uxplay", "packages": { "aur": "uxplay", "apt": "uxplay", "dnf": "uxplay", "nix": "uxplay" }, "optional": true, "purpose": "Receives AirPlay on this computer" },
+    { "command": "avahi-browse", "packages": { "pacman": "avahi", "apt": "avahi-utils", "dnf": "avahi-tools", "nix": "avahi" }, "optional": true, "purpose": "Finds devices on this network" },
+    { "command": "python3", "packages": { "pacman": "python", "apt": "python3", "dnf": "python3", "nix": "python3" }, "optional": true, "purpose": "Checks TV connections and starts the AirPlay receiver" }
   ],
-  "systemSteps": ["service-avahi", "airplay-send-ports"],
+  "systemSteps": ["service-avahi", "airplay-send-ports", "airplay-ports"],
   "status": {
     "mirror": { "type": "data", "label": "Screen sharing" },
     "devices": { "type": "data", "label": "TVs" },
-    "discovery": { "type": "state", "label": "Find TVs", "setup": "optional", "action": { "label": "Turn on", "system": "service-avahi" } },
-    "firewall": { "type": "state", "label": "AirPlay", "setup": "optional", "action": { "label": "Allow AirPlay", "system": "airplay-send-ports" } }
+    "receiver": { "type": "data", "label": "AirPlay to this computer" },
+    "discovery": { "type": "state", "label": "Find devices", "setup": "optional", "action": { "label": "Turn on", "system": "service-avahi" } },
+    "firewall": { "type": "state", "label": "AirPlay to a TV", "setup": "optional", "action": { "label": "Allow AirPlay to a TV", "system": "airplay-send-ports" } },
+    "receiverFirewall": { "type": "state", "label": "AirPlay to this computer", "setup": "optional", "action": { "label": "Allow AirPlay to this computer", "system": "airplay-ports" } }
   },
   "settings": { "mode": "mirror", "bestFor": "film", "extendBestFor": "desktop", "fill": false, "sound": "tv" },
   "schema": {

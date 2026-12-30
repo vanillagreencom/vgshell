@@ -28,7 +28,9 @@ def receivers(route, deadline):
     # cast-helper v0.4.0 main.go omits the address and port. Its discovery.go
     # derives IDs from TXT records and ignores AirPlay audio-only speakers.
     service = "_airplay._tcp" if route == "airplay" else "_googlecast._tcp"
-    result = subprocess.run(["avahi-browse", "-rpt", service], capture_output=True,
+    # avahi-browse(1) includes local advertisements by default. Exclude
+    # our receiver both from discovery and from a stale target's preflight.
+    result = subprocess.run(["avahi-browse", "-rpt", "--ignore-local", service], capture_output=True,
                             env=dict(os.environ, LC_ALL="C"),
                             timeout=deadline - time.monotonic(), check=True)
     # Avahi v0.8 avahi-browse.c prints escaped labels and quoted TXT fields.

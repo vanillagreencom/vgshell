@@ -1,8 +1,9 @@
 import QtQuick
 import Quickshell.Io
+import Quickshell.Networking
 import "MirroringLogic.js" as Logic
 
-// The service owns the discovery lease, both routes and the stop deadline.
+// The service owns discovery, both sending routes and the AirPlay receiver.
 // Process drains its parsers before runningChanged on exit (Quickshell 0.3.1,
 // src/io/process.cpp, Process::onFinished). Only then may a new run start.
 Item {
@@ -10,9 +11,13 @@ Item {
     property var shell: null
     property bool registered: false
     property int views: 0
+    property bool panelOpen: false
     property string phase: "idle"
     property var target: null
-    property var devices: []
+    property var discovered: []
+    // A finder can report the local advertisement before the helper's
+    // ready line. Keep that list private until the identity is known.
+    readonly property var devices: airplay.phase === "starting" ? [] : Logic.remoteDevices(discovered, airplay.localId)
     property string noCast: ""
     property string problem: ""
     property string lastName: ""
@@ -47,6 +52,19 @@ Item {
     readonly property bool pickerOffered: shell?.shareSource.offered === true
     readonly property var avahi: shell === null ? undefined : shell.system.state["service-avahi"]
     readonly property var firewall: shell === null ? undefined : shell.system.state["airplay-send-ports"]
+    readonly property var receiverFirewall: shell === null ? undefined : shell.system.state["airplay-ports"]
+    readonly property var receiver: ({ phase: airplay.phase, name: airplay.name })
+    // A local link can carry AirPlay without Internet access.
+    // https://quickshell.org/docs/v0.3.1/types/Quickshell.Networking/Networking/
+    // https://quickshell.org/docs/v0.3.1/types/Quickshell.Networking/Device/
+    readonly property bool online: Networking.devices.values.some(device => device.connected &&
+        (device.type === DeviceType.Wired || (device.type === DeviceType.Wifi && Networking.wifiEnabled)))
+    readonly property string receiverBlock: !registered || shell === null ? "unavailable"
+        : !canSearch || missing.includes("uxplay") ? "tools"
+        : avahi?.state !== "ready" ? "discovery"
+        : receiverFirewall?.state !== "ready" ? "firewall"
+        : !online ? "offline" : ""
+    property string receiverPin: ""
     readonly property bool ready: checked || (!castAvailable && devices.length > 0)
     // AirPlay may restore a saved window without opening its own picker.
     // Only a fresh Cast start can use Capture's live source reading.
@@ -64,12 +82,15 @@ Item {
         if (!shell.status.isOk(reply)) {
             console.error("screen mirroring: status refused");
             if (target !== null && phase !== "stopping") stop("failed");
+            if (name === "receiver") stopReceiver(false);
         }
     }
 
     function setup(step, discovery) {
         if (step === undefined) return null;
         if (step.state === "ready") return { tone: "ok", text: "Ready" };
+        if (step.reason === "firewalld-active")
+            return { tone: "info", text: "Unavailable", available: false, hint: "AirPlay is unavailable while firewalld is running" };
         if (step.state === "needed" || step.state === "nixos")
             return { tone: "warning", text: discovery ? "Off" : "Blocked", action: true };
         if (discovery && step.state === "absent")
@@ -90,6 +111,9 @@ Item {
         search();
     }
     onFirewallChanged: publish("firewall", setup(firewall, false))
+    onReceiverFirewallChanged: publish("receiverFirewall", setup(receiverFirewall, false))
+    onReceiverChanged: publish("receiver", receiver)
+    onReceiverBlockChanged: if (receiverBlock !== "") stopReceiver(false)
     onShellChanged: {
         if (shell === null || registered) return;
         registered = true;
@@ -101,16 +125,23 @@ Item {
         publish("devices", devices);
         publish("discovery", setup(avahi, true));
         publish("firewall", setup(firewall, false));
+        publish("receiverFirewall", setup(receiverFirewall, false));
+        publish("receiver", receiver);
     }
-    function turnedOff() { stop(""); }
+    function turnedOff() {
+        stopReceiver(true);
+        stop("");
+    }
     Component.onDestruction: {
         Logic.release(root);
+        stopReceiver(true);
         if (castSent && finder.running) send({ cmd: "stop" });
         stopDiscovery();
         if (connection.running) connection.signal(15);
     }
 
     onLockedChanged: {
+        if (locked) clearReceiverPin();
         enforceLock();
         if (!locked && registered) search();
     }
@@ -131,14 +162,86 @@ Item {
     }
     Timer { id: hidden; interval: 3000; onTriggered: if (!root.barPresented) root.stop("bar") }
 
-    function openView() {
+    // Receiving outlives the menu. Only the switch starts a run, even after
+    // the link returns. A previous run holds the slot through its exit.
+    function setReceiver(on) {
+        if (!on) {
+            stopReceiver(true);
+            return "";
+        }
+        if (airplay.running) return "busy";
+        if (locked) return "locked";
+        if (receiverBlock !== "") return receiverBlock;
+        airplay.running = true;
+        if (airplay.running) airplay.phase = "starting";
+        return "";
+    }
+
+    function clearReceiverPin() {
+        pinExpiry.stop();
+        receiverPin = "";
+    }
+
+    function stopReceiver(requested) {
+        if (!airplay.running || airplay.phase === "stopping") return;
+        clearReceiverPin();
+        airplay.requestedStop = requested;
+        airplay.phase = "stopping";
+        receiverDeadline.start();
+        airplay.signal(15);
+    }
+
+    function readReceiver(line) {
+        const event = Logic.receiverLine(line);
+        if (event === null) return;
+        if (airplay.phase === "starting" && event.kind === "ready") {
+            airplay.localId = event.id;
+            airplay.name = event.name;
+            airplay.phase = "on";
+        } else if (airplay.phase === "on" && event.kind === "clear") {
+            clearReceiverPin();
+        } else if (airplay.phase === "on" && !locked && event.kind === "pin") {
+            receiverPin = event.pin;
+            pinExpiry.restart();
+            // Reopening an anchored panel as a layer would close the
+            // sender's PIN field. Its header already follows this code.
+            if (!panelOpen) shell.surfaces.summon("panel", "{}");
+        }
+    }
+
+    Timer { id: pinExpiry; interval: 60000; onTriggered: root.clearReceiverPin() }
+    Timer { id: receiverDeadline; interval: 2000; onTriggered: if (airplay.running) airplay.signal(9) }
+    Process {
+        id: airplay
+        property string phase: "off"
+        property string name: ""
+        // Discovery can still have the last advertisement after UxPlay exits.
+        property string localId: ""
+        property bool requestedStop: false
+        command: ["python3", "-I", decodeURIComponent(String(Qt.resolvedUrl("bin/airplay-target")).replace(/^file:\/\//, ""))]
+        stdout: SplitParser { onRead: line => root.readReceiver(line) }
+        stderr: SplitParser {}
+        onStarted: if (phase === "stopping") signal(15)
+        onRunningChanged: {
+            if (running) return;
+            receiverDeadline.stop();
+            root.clearReceiverPin();
+            name = "";
+            phase = requestedStop ? "off" : "ended";
+            requestedStop = false;
+        }
+    }
+
+    function openView(panel) {
+        if (panel) panelOpen = true;
         views++;
         if (views !== 1 || target !== null) return;
         searchWait.restart();
         search();
     }
 
-    function closeView() {
+    function closeView(panel) {
+        if (panel) panelOpen = false;
         if (views === 0) return;
         views--;
         if (views > 0) return;
@@ -161,7 +264,7 @@ Item {
     function closeFinder() {
         checked = false;
         castFreshPicker = false;
-        devices = [];
+        discovered = [];
         noCast = "";
         if (!finder.running || finder.closing) return;
         finder.closing = true;
@@ -193,7 +296,7 @@ Item {
             }
         } else if (event.kind === "state" && (checked || !finder.cast)) {
             if (!finder.cast || finder.discovering) {
-                devices = event.devices;
+                discovered = event.devices;
                 noCast = event.noCast;
             }
             if (!castSent) return;

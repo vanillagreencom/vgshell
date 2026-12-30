@@ -5,16 +5,32 @@
 var owner = null;
 function attach(service) { owner = service; }
 function release(service) { if (owner === service) owner = null; }
-function view() {
+function view(panel) {
     const service = owner;
     if (service === null) return null;
-    service.openView();
-    return () => { if (owner === service) service.closeView(); };
+    service.openView(panel);
+    return () => { if (owner === service) service.closeView(panel); };
 }
 function choose(id, mode) { return owner !== null && owner.choose(id, mode); }
+function setReceiver(on) { return owner === null ? "unavailable" : owner.setReceiver(on); }
+function receiverPin() { return owner === null ? "" : owner.receiverPin; }
+function receiverBlock() { return owner === null ? "unavailable" : owner.receiverBlock; }
 function submitPin(pin) {
     if (owner === null || typeof pin !== "string" || !/^[0-9]{4}$/.test(pin)) return false;
     return owner.sendPin(pin);
+}
+
+// The helper reports the listener's device ID only after a successful bind.
+function receiverLine(line) {
+    if (line === "clear") return { kind: "clear" };
+    const ready = /^ready ([A-Za-z0-9][A-Za-z0-9._-]{0,62}) ((?:[a-f0-9]{2}:){5}[a-f0-9]{2})$/.exec(line);
+    if (ready) return { kind: "ready", name: ready[1], id: "airplay:" + ready[2] };
+    const pin = /^pin ([0-9]{4})$/.exec(line);
+    return pin ? { kind: "pin", pin: pin[1] } : null;
+}
+
+function remoteDevices(rows, localId) {
+    return localId === "" ? rows : rows.filter(row => row.id.toLowerCase() !== localId);
 }
 
 // The delay is a playback reserve in milliseconds. Below 500 ms the Roku
@@ -190,7 +206,7 @@ function message(mirror) {
     case "encoder": return "This computer cannot encode video for the TV.";
     case "timeout": return text.retry;
     case "pairing": return "Pairing failed. Check the code on the TV and try again.";
-    case "firewall": return "Your firewall blocks AirPlay to this computer.";
+    case "firewall": return "Your firewall blocks AirPlay to the TV.";
     case "doubletake": return "AirPlay needs one more program.";
     case "discovery": return "VGS could not find TVs on this network.";
     case "update": return "Update cast-helper to find TVs.";

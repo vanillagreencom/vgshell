@@ -255,6 +255,11 @@ cp -- "$tests/stand-ins/GlobalShortcut.qml" "$imports/Quickshell/Hyprland/Global
 cp -- "$tests/stand-ins/Hyprland.qml" "$imports/Quickshell/Hyprland/Hyprland.qml"
 cp -- "$tests/stand-ins/HyprlandFocusGrab.qml" "$imports/Quickshell/Hyprland/HyprlandFocusGrab.qml"
 printf 'module Quickshell.Hyprland\nGlobalShortcut 1.0 GlobalShortcut.qml\nHyprlandFocusGrab 1.0 HyprlandFocusGrab.qml\nsingleton Hyprland 1.0 Hyprland.qml\n' >"$imports/Quickshell/Hyprland/qmldir"
+# Screen mirroring reads the local links. The test owns the device list.
+mkdir -p -- "$imports/Quickshell/Networking"
+printf 'pragma Singleton\nimport QtQml\nQtObject { property var devices: ({ values: [] }); property bool wifiEnabled: false }\n' >"$imports/Quickshell/Networking/Networking.qml"
+printf 'import QtQml\nQtObject { enum Type { Wifi, Wired } }\n' >"$imports/Quickshell/Networking/DeviceType.qml"
+printf 'module Quickshell.Networking\nsingleton Networking 1.0 Networking.qml\nDeviceType 1.0 DeviceType.qml\n' >"$imports/Quickshell/Networking/qmldir"
 # Jarvis reads the current default source and tracks its ready/audio fields.
 # Tests own these observations; this module connects to no audio service.
 mkdir -p -- "$imports/Quickshell/Services/Pipewire"

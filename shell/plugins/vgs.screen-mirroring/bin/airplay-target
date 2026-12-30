@@ -1,0 +1,179 @@
+"""Service.qml's private UxPlay reader. Only ready, pin and clear reach it."""
+import ctypes
+import fcntl
+import os
+from pathlib import Path
+import pty
+import re
+import select
+import signal
+import stat
+import subprocess
+import sys
+
+
+# UxPlay 1.73.7 uxplay.cpp:2954,3162–3175 gives the banner, requested
+# ports and device ID. Only lib/httpd.c:694 confirms the listener.
+BANNER = b"UxPlay 1.73.7: An Open-Source AirPlay mirroring and audio-streaming server."
+PORTS = b"using network ports UDP 7011 6001 6000 TCP 7100 7000 7001"
+MAC = re.compile(rb"using (?:system|randomly-generated) MAC address ((?:[a-fA-F0-9]{2}:){5}[a-fA-F0-9]{2})")
+LISTENING = b"Initialized server socket(s)"
+SOCKET_ERRORS = (b"*** ERROR: Error initialising socket ", b"*** ERROR: Error listening to IPv4 socket",
+                 b"*** ERROR: Error listening to IPv6 socket")
+PIN = re.compile(rb'\*\*\* CLIENT MUST NOW ENTER PIN = "([0-9]{4})" AS AIRPLAY PASSWORD')
+stopping = False
+
+
+def stop(_signal, _frame):
+    global stopping
+    stopping = True
+
+
+def state_directory():
+    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    if not state.is_absolute() or ".." in state.parts:
+        raise ValueError
+    directory = state / "vgshell/screen-mirroring"
+    for path in reversed((directory, *directory.parents)):
+        path.mkdir(mode=0o700, exist_ok=True)
+        if not stat.S_ISDIR(path.lstat().st_mode):
+            raise ValueError
+    info = directory.lstat()
+    if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise ValueError
+    return directory
+
+
+def private_file(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return path
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+            or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1):
+        raise ValueError
+    return path
+
+
+def records(master, child):
+    # Never match the tail of an oversized line or buffer an unbounded
+    # line of client metadata. The private PTY turns LF into CRLF.
+    pending = b""
+    while not stopping and child.poll() is None:
+        if not select.select([master], [], [], 0.1)[0]:
+            continue
+        data = os.read(master, 4096)
+        if not data:
+            return
+        lines = (pending + data).split(b"\n")
+        pending = lines.pop()
+        if len(pending) > 512:
+            pending = b"!"
+        for line in lines:
+            if len(line) <= 512:
+                yield line.removesuffix(b"\r")
+
+
+def relay(master, child, name):
+    # raop_handlers.h logs PAIR-PIN-START before display_pin's image
+    # and the exact PIN line. At info level the end is registration
+    # (uxplay.cpp), authentication failure or socket close (httpd.c).
+    # uxplay.cpp log() prefixes raop_handlers.h LOGGER_ERR (level 3)
+    # with "*** ERROR: " before printing the handler's failure text.
+    banner = ports = ready = waiting = showing = False
+    device = None
+    for line in records(master, child):
+        # httpd.c:670–688 can fail without exiting UxPlay. The IPv6
+        # initialization warning alone still permits an IPv4 listener.
+        if line.startswith(SOCKET_ERRORS):
+            raise ValueError
+        if not ready:
+            if line == BANNER:
+                banner = True
+            elif banner and line == PORTS:
+                ports = True
+            elif ports and (match := MAC.fullmatch(line)):
+                device = match[1].decode("ascii").lower()
+            elif line == LISTENING:
+                if not device:
+                    raise ValueError
+                ready = True
+                print("ready", name, device, flush=True)
+            continue
+        if line == b"client sent PAIR-PIN-START request":
+            waiting = True
+        elif waiting and (match := PIN.fullmatch(line)):
+            print("pin", match[1].decode("ascii"), flush=True)
+            waiting = False
+            showing = True
+        elif line.startswith((b"registered new client: ", b"*** ERROR: Client Authentication Failure",
+                              b"*** ERROR: pair-pin-setup (step 3): client authentication failed",
+                              b"Connection closed on socket ")):
+            if showing:
+                print("clear", flush=True)
+            waiting = showing = False
+
+
+def run():
+    if len(sys.argv) != 1:
+        raise ValueError
+    name = os.uname().nodename
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}", name):
+        raise ValueError
+    os.umask(0o077)
+    os.set_blocking(sys.stdout.fileno(), False)
+    directory = state_directory()
+    # Keep the lock in both processes across shell replacement. Linux
+    # flock belongs to the shared open file description, even after fork.
+    lock = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    # Explicit -rc bypasses UXPLAYRC and both home files. UxPlay reads
+    # pin without a value as random and p alone as its six legacy ports.
+    # -nh prevents a second hostname. -reg and -key keep UxPlay's client
+    # register and persistent identity out of its default home files.
+    settings = os.open(Path(__file__).with_suffix(".rc"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    if not stat.S_ISREG(os.fstat(settings).st_mode) or os.read(settings, 7) != b"pin\np\n":
+        raise ValueError
+    # UxPlay continues after a failed config open (read_config_file).
+    # Pin the checked file and require authentication in argv as well.
+    command = ["uxplay", "-rc", f"/proc/self/fd/{settings}", "-n", name, "-nh",
+               "-reg", private_file(directory / "airplay.register"),
+               "-key", private_file(directory / "airplay.pem"), "-pin", "-p"]
+    parent = os.getpid()
+    libc = ctypes.CDLL(None)
+
+    def guard():
+        # This helper is single threaded. PR_SET_PDEATHSIG covers a
+        # killed helper, and the PPID check closes the fork race.
+        if libc.prctl(1, signal.SIGKILL, 0, 0, 0) or os.getppid() != parent:
+            os._exit(1)
+
+    # Linux UxPlay buffers stdout on pipes. A private PTY keeps it
+    # line-buffered without attaching the child to the user's terminal.
+    master, slave = pty.openpty()
+    if stopping:
+        return
+    child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=slave,
+                             stderr=subprocess.DEVNULL, pass_fds=(lock, settings),
+                             preexec_fn=guard)
+    try:
+        os.close(slave)
+        relay(master, child, name)
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+        os.close(master)
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, stop)
+    try:
+        run()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        # No raw output or traceback may reach the shell's logs.
+        sys.exit(1)

@@ -1,11 +1,17 @@
 #!/usr/bin/env node
-// The two helper contracts, including unresolved starts and late frames, and
-// what an observed Cast attempt tells its consumer. Neither helper runs. The
+// Sender contracts, unresolved starts, late frames and Cast source proof.
+// The receiver helper runs against the private UxPlay stand-in. The
 // real service's stdin and lifetimes are exercised in the screen-mirroring
 // sandbox row, and Capture's real picker and PipeWire in the Extend row.
+// loads: scripts/smoke/fixtures/screen-mirroring/setup.sh -- the private UxPlay shim is installed by sm_install_receiver
+// loads: scripts/smoke/fixtures/mirroring.py shell/plugins/vgs.screen-mirroring/bin/connect.py -- the private Avahi command supplies a local-only world to the sender
+// loads: shell/plugins/vgs.screen-mirroring/bin/airplay-target shell/plugins/vgs.screen-mirroring/bin/airplay-target.rc -- Python starts the receiver and reads its sibling settings
 "use strict";
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const os = require("node:os");
+const { spawn, spawnSync } = require("node:child_process");
+const { setTimeout: delay } = require("node:timers/promises");
 const path = require("node:path");
 const vm = require("node:vm");
 const { load } = require("../bin/lib/qml-library.js");
@@ -270,4 +276,129 @@ for (const [label, [act, cause]] of Object.entries(early)) {
     assert.deepEqual(plain(world.heard), [["ready", leased], ["ended", cause]], label);
     assert.equal(world.released, 1, label + " releases the display");
 }
-console.log("screen mirroring: helper contracts, source proof, stop, lock, retry and PIN checks passed");
+for (const line of ["pin 123", "pin 01234", "pin 0123 extra", "ready -n", "ready a\nb", "clear extra"])
+    assert.equal(logic.receiverLine(line), null);
+
+async function until(check, name) {
+    const deadline = performance.now() + 2500;
+    while (!check()) {
+        assert.ok(performance.now() < deadline, name);
+        await delay(10);
+    }
+}
+
+function localDiscovery(shim, fixture, env) {
+    // Run the browse entry alone. The fixture's loopback server is never
+    // started and even an incorrect preflight cannot open a socket here.
+    const source = path.join(__dirname, "smoke/fixtures/mirroring.py");
+    const connect = path.join(__dirname, "../shell/plugins/vgs.screen-mirroring/bin/connect.py");
+    fs.copyFileSync(source, path.join(fixture, "mirroring.py"));
+    fs.chmodSync(path.join(fixture, "mirroring.py"), 0o700);
+    fs.symlinkSync(path.join(fixture, "mirroring.py"), path.join(shim, "avahi-browse"));
+    fs.symlinkSync("/usr/bin/python3", path.join(shim, "python3"));
+    fs.writeFileSync(path.join(fixture, "receiver-only"), "");
+    const run = arg => spawnSync("/usr/bin/python3", ["-I", "-c", `
+import runpy, socket, sys
+def no_socket(*args):
+    raise AssertionError("the local-only world reached a socket")
+socket.socket = no_socket
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+`, connect, arg], { env, encoding: "utf8", timeout: 3000 });
+    const discovery = run("discover");
+    assert.equal(discovery.status, 0, "both remote-only Avahi queries succeeded");
+    assert.deepEqual(JSON.parse(discovery.stdout).devices, [], "only our receiver is advertised");
+    const preflight = run("airplay:02:10:20:30:40:50");
+    assert.equal(preflight.status, 1, "a stale local target has no endpoint");
+    assert.equal(preflight.stderr, "unreachable\n");
+}
+
+async function receiver(mode) {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "airplay-")));
+    const shim = path.join(root, "shim");
+    const fixture = path.join(shim, "mirroring");
+    const marker = name => path.join(fixture, "receiver-" + name);
+    const trigger = name => fs.writeFileSync(marker(name), "");
+    const state = path.join(root, "state");
+    const directory = path.join(state, "vgshell", "screen-mirroring");
+    const helper = path.join(__dirname, "../shell/plugins/vgs.screen-mirroring/bin/airplay-target");
+    const setup = path.join(__dirname, "smoke/fixtures/screen-mirroring/setup.sh");
+    const env = { HOME: root, XDG_STATE_HOME: state, XDG_CONFIG_HOME: path.join(root, "config"),
+        XDG_DATA_HOME: path.join(root, "data"), XDG_CACHE_HOME: path.join(root, "cache"),
+        TMPDIR: root, VGS_TEST_RUN: "1", PATH: shim, UXPLAYRC: path.join(root, "ignored") };
+    const run = ["/usr/bin/python3", ["-I", helper], { env, stdio: ["ignore", "pipe", "pipe"] }];
+    let child, ended;
+    try {
+        fs.mkdirSync(fixture, { recursive: true, mode: 0o700 });
+        const install = spawnSync("/usr/bin/bash", ["-c", 'source "$1"; sm_install_receiver "$2"', "bash", setup, shim],
+            { env: { ...env, PATH: "/usr/bin:/bin" }, timeout: 2000 });
+        assert.equal(install.status, 0, "private receiver installed");
+        // The helper's entire PATH is this one directory. A failed shim
+        // cannot fall through to a host UxPlay.
+        assert.equal(fs.statSync(path.join(shim, "uxplay")).ino, fs.statSync(path.join(fixture, "uxplay")).ino);
+        if (mode === "stall") trigger("stall");
+        if (mode.endsWith("-fail")) trigger(mode);
+        child = spawn(...run);
+        const pid = child.pid;
+        assert.ok(pid > 0);
+        let output = "", errors = "", closed = false;
+        child.stdout.on("data", chunk => { output += chunk; });
+        child.stderr.on("data", chunk => { errors += chunk; });
+        ended = new Promise(resolve => child.once("close", () => { closed = true; resolve(); }));
+        const lock = () => spawnSync("/usr/bin/flock", ["-n", "-E", "75", marker("lock"), "/usr/bin/true"],
+            { env, timeout: 1000 }).status;
+        if (mode.endsWith("-fail")) {
+            await until(() => closed, mode + " ends the receiver");
+            assert.equal(child.exitCode, 1);
+            assert.equal(output, "", "a failed bind never reports ready");
+            assert.equal(errors, "");
+            assert.equal(lock(), 0, "a failed bind releases the child");
+            return;
+        }
+        const ready = "ready " + os.hostname() + " 02:10:20:30:40:50\n";
+        await until(() => output.includes(ready), "receiver started");
+        assert.equal(lock(), 75, "the stand-in holds its own lifetime lock");
+        if (mode === "normal") localDiscovery(shim, fixture, env);
+        const duplicate = spawnSync(...run.slice(0, 2), { ...run[2], timeout: 2000 });
+        assert.equal(duplicate.status, 1, "an overlapping receiver is refused");
+        assert.equal(duplicate.stdout.length + duplicate.stderr.length, 0);
+        trigger("pin");
+        await until(() => output.includes("pin 0421\n"), "the exact PIN reached the reader");
+        if (mode === "crash") trigger("crash");
+        else {
+            trigger("clear");
+            await until(() => output.includes("clear\n"), "registration cleared the code");
+            child.kill(mode === "parent" ? "SIGKILL" : "SIGTERM");
+        }
+        await until(() => closed, "receiver helper ended");
+        await until(() => lock() === 0, "no UxPlay child remains");
+        assert.equal(fs.existsSync(marker("stop")), mode === "normal", "SIGTERM reaches the child");
+        assert.ok(errors === "", "no child diagnostics escape");
+        assert.ok(output === ready + "pin 0421\n" + (mode === "crash" ? "" : "clear\n"), "only receiver records escape");
+        const events = output.trimEnd().split("\n").map(logic.receiverLine);
+        assert.deepEqual(plain(events[1]), { kind: "pin", pin: "0421" });
+        assert.equal(events[0].kind, "ready");
+        if (mode !== "crash") assert.equal(events[2].kind, "clear");
+        assert.equal(fs.statSync(directory).mode & 0o777, 0o700);
+        for (const name of ["airplay.pem", "airplay.register"]) {
+            const file = path.join(directory, name);
+            assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+            assert.equal(fs.readFileSync(file).includes("0421"), false, "no PIN in receiver state");
+        }
+        const args = fs.readFileSync(marker("args"), "utf8").split("\n");
+        assert.deepEqual(args.slice(5), ["-reg", path.join(directory, "airplay.register"),
+            "-key", path.join(directory, "airplay.pem"), "-pin", "-p"]);
+        assert.ok(!args.some(arg => arg === "0421"), "no PIN in argv");
+        assert.ok(!fs.existsSync(path.join(root, ".uxplay.pem")) && !fs.existsSync(path.join(root, ".uxplay.register")));
+    } finally {
+        if (child && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        if (ended) await ended;
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+}
+
+async function receiverChecks() {
+    for (const mode of ["normal", "bind-fail", "listen-fail", "stall", "crash", "parent"]) await receiver(mode);
+    console.log("screen mirroring: helper contracts, source proof, stop, lock, retry and PIN checks passed");
+}
+receiverChecks().catch(error => { console.error(error); process.exitCode = 1; });

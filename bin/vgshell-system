@@ -101,6 +101,10 @@
 #                        source has its own rule. Undo removes only the rules
 #                        VGS added. The same firewall checks as wifi-hotspot
 #                        apply. With UFW off the step reads ready.
+#   airplay-ports        Allow incoming AirPlay on TCP 7000, 7001 and 7100
+#                        and UDP 6000, 6001 and 7011 from the same private
+#                        networks. Its 18 rules and undo are separate from
+#                        airplay-send-ports.
 #   bandwhich-capture    grant cap_sys_ptrace, cap_dac_read_search, cap_net_raw
 #                        and cap_net_admin, effective and permitted, on the
 #                        resolved, root-owned bandwhich binary; undo removes
@@ -279,8 +283,8 @@
 # While replacing an owned override, `prior-dropin=<sha256>` also names the
 # file being replaced until publication succeeds, so a failed write leaves
 # either owned version available to undo or retry.
-# The AirPlay record names the UFW comment's `ufw-id`. Its `ufw-stamp`
-# follows confirmation of all nine rules. A partial apply keeps the comment
+# Each AirPlay record names the UFW comment's `ufw-id`. Its `ufw-stamp`
+# follows confirmation of every rule. A partial apply keeps the comment
 # identity so undo can remove just the rules already written.
 # `undo` reverts only the recorded change: it removes the rule
 # and the greeter's files only while their bytes still hash to the record,
@@ -456,7 +460,7 @@ declare -A dns_ipv4=([cloudflare]='1.1.1.1#cloudflare-dns.com,1.0.0.1#cloudflare
 declare -A dns_ipv6=([cloudflare]='2606:4700:4700::1111#cloudflare-dns.com,2606:4700:4700::1001#cloudflare-dns.com' [google]='2001:4860:4860::8888#dns.google,2001:4860:4860::8844#dns.google')
 
 # The closed table, in the order status prints it.
-steps=(apple-displays disk-sleep i2c-dev service-bluetooth service-avahi service-tailscaled service-cups service-sshd tailscale-operator tailscale-account-add greeter bandwhich-capture reboot-notice voxtype-engine vgs-quickshell-repository wake-sources dns-cloudflare dns-google dns-custom vpn-kill-switch power-key lid-switch wifi-hotspot airplay-send-ports unattended-restart)
+steps=(apple-displays disk-sleep i2c-dev service-bluetooth service-avahi service-tailscaled service-cups service-sshd tailscale-operator tailscale-account-add greeter bandwhich-capture reboot-notice voxtype-engine vgs-quickshell-repository wake-sources dns-cloudflare dns-google dns-custom vpn-kill-switch power-key lid-switch wifi-hotspot airplay-send-ports airplay-ports unattended-restart)
 # Only this table owns accepted action values. Shell consumers read it from
 # status --json; neither a manifest nor plugin text supplies root commands.
 declare -A step_values=([power-key]='poweroff suspend hibernate ignore' [lid-switch]='suspend hibernate ignore' [unattended-restart]='next always')
@@ -510,6 +514,8 @@ declare -A step_description=(
   [undo:dns-custom]='Return address lookups to the network default. Each network gets back the DNS servers it had before VGS changed them.'
   [apply:airplay-send-ports]='Let devices on private networks send AirPlay traffic to this computer on three UDP ports. These firewall rules stay after you stop mirroring.'
   [undo:airplay-send-ports]='Remove the AirPlay firewall rules that VGS added.'
+  [apply:airplay-ports]='Let devices on private networks send AirPlay to this computer. These firewall rules stay after you turn off AirPlay.'
+  [undo:airplay-ports]='Remove the firewall rules VGS added for receiving AirPlay.'
   [apply:unattended-restart]='Unlock the disk with the security chip in this computer and sign you in at the next restart only. That start removes the chip key before the disk is used, so later restarts ask for both passwords again. Until then, another system started from a USB stick or other disk with the same firmware settings can unlock the disk. Your disk passphrase keeps working.'
   [apply:unattended-restart:always]='Unlock the disk with the security chip in this computer and sign you in at every restart until you turn this off. While this is on, someone with the whole computer can start their own system and read the disk, for example from a USB stick or other disk with the same firmware settings. Your disk passphrase keeps working.'
   [undo:unattended-restart]='Turn off unattended restart. This removes the security chip key and the automatic sign-in VGS added, so the disk passphrase and login prompts return. Your disk passphrase keeps working.'
@@ -1659,12 +1665,12 @@ probe_firewall() {
   if [[ $hotspot_firewalld == active ]]; then set_probe denied firewalld-active; return 1; fi
 }
 
-probe_airplay_ports() {
+probe_airplay_ports() { # STEP
   local code=0 stamp
   probe_firewall || return 0
   if [[ $hotspot_ufw != active ]]; then set_probe ready firewall-off; return; fi
   if detect_system && [[ $detected_system == nix ]]; then set_probe denied nixos-unsupported; return; fi
-  read_record airplay-send-ports probe || code=$?
+  read_record "$1" probe || code=$?
   if ((code == 2)); then set_probe denied other-account; return; fi
   stamp="$(hotspot_ufw_stamp)" || { set_probe unknown firewall-unreadable; return; }
   if [[ $stamp == "${record[ufw-stamp]-}" ]]; then set_probe ready configured; return; fi
@@ -1757,7 +1763,7 @@ probe() { # STEP
     greeter) probe_greeter ;;
     vpn-kill-switch) probe_vpn_kill_switch ;;
     wifi-hotspot) probe_hotspot ;;
-    airplay-send-ports) probe_airplay_ports ;;
+    airplay-send-ports|airplay-ports) probe_airplay_ports "$1" ;;
     bandwhich-capture) probe_bandwhich_capture ;;
     reboot-notice) probe_reboot_notice ;;
     voxtype-engine) probe_voxtype_engine ;;
@@ -1876,7 +1882,7 @@ read_record() { # STEP [probe]
     bandwhich-capture) allowed=' uid binary hash ' ;;
     reboot-notice) allowed=' uid link hooks-dir ' ;;
     voxtype-engine|vgs-quickshell-repository) allowed=' uid enabled ' ;;
-    airplay-send-ports) allowed=' uid ufw-id ufw-stamp ' ;;
+    airplay-send-ports|airplay-ports) allowed=' uid ufw-id ufw-stamp ' ;;
     wifi-hotspot) allowed=' uid boot phy ifindex wdev ufw-id ufw-stamp ' ;;
     dns) allowed=' uid provider ipv4 ipv6 dropin dropin-dir ' ;;
     power-key|lid-switch) allowed=' uid value dropin prior-dropin ' ;;
@@ -1905,7 +1911,7 @@ read_record() { # STEP [probe]
     record[$key]="$value"
   done <"$file" || refuse 1 "record=unreadable path=$file"
   [[ -n ${record[uid]+set} ]] || refuse 1 "record=malformed path=$file"
-  if [[ $name == airplay-send-ports && -z ${record[ufw-id]-} ]]; then
+  if [[ $name == airplay*-ports && -z ${record[ufw-id]-} ]]; then
     refuse 1 "record=malformed path=$file"
   fi
   if [[ -n ${step_values[$name]-} ]]; then
@@ -2681,10 +2687,12 @@ hotspot_record() { # TEXT
 
 firewall_rule_of() { # KEY
   # UFW accepts only one source per rule. A port range would require
-  # multiport support, so each private network gets three single ports.
+  # multiport support, so each private network gets single ports.
   if [[ $1 == *:* ]]; then
-    firewall_rule=(allow from "${1%:*}" to any port "${1#*:}" proto udp comment "$firewall_comment")
-    firewall_added="allow from ${1%:*} to any port ${1#*:} proto udp"
+    local source protocol port
+    IFS=: read -r source protocol port <<<"$1"
+    firewall_rule=(allow from "$source" to any port "$port" proto "$protocol" comment "$firewall_comment")
+    firewall_added="allow from $source to any port $port proto $protocol"
     return
   fi
   local any=0.0.0.0/0 from="$hotspot_subnet" to="$hotspot_address"
@@ -2717,7 +2725,7 @@ firewall_rule_of() { # KEY
 # same selector may be another family's rule: it conflicts, and is never
 # taken as this rule or as its absence.
 firewall_match() {
-  awk -v want="$firewall_added" -v comment="$firewall_comment" -v iface="$hotspot_interface" '
+  awk -v want="$firewall_added" -v comment="$firewall_comment" -v iface="$hotspot_interface" -v skip_edits="$skip_edits" '
     function split_rule(line, parts) {
       parts["route"] = substr(line, 1, 6) == "route "
       if (parts["route"]) line = substr(line, 7)
@@ -2742,7 +2750,8 @@ firewall_match() {
       else foreign = 1
     }
     END {
-      if (foreign || owned > 1) print "conflict"
+      if (foreign && !owned && skip_edits) print "missing"
+      else if (foreign || owned > 1) print "conflict"
       else if (owned) print "owned"
       else print "missing"
     }
@@ -2751,33 +2760,41 @@ firewall_match() {
 
 # A report of any other shape is unreadable, never an empty rule set.
 firewall_read() {
-  local before line first=1 none=0
+  local before line first=1 none=0 entries=0
   before="$(hotspot_ufw_stamp)" || refuse 1 'firewall=unreadable'
   firewall_contents="$(sudo -- "$env" LC_ALL=C "$ufw" show added 2>/dev/null)" || refuse 1 'firewall=unreadable'
   while IFS= read -r line; do
     if ((first)); then
       [[ $line == "Added user rules (see 'ufw status' for running firewall):" ]] || refuse 1 'firewall=unreadable'
       first=0
-    elif [[ $line == '(None)' && $none == 0 ]]; then none=1
+    elif [[ $line == '(None)' && $entries == 0 ]]; then none=1
     elif ((none)) || [[ $line != 'ufw '* ]]; then refuse 1 'firewall=unreadable'
     fi
+    entries=$((entries + 1))
   done <<<"$firewall_contents"
-  ((first == 0)) || refuse 1 'firewall=unreadable'
+  ((entries > 1)) || refuse 1 'firewall=unreadable'
   firewall_stamp="$(hotspot_ufw_stamp)" || refuse 1 'firewall=unreadable'
   [[ $before == "$firewall_stamp" ]] || refuse 1 'firewall=changed'
 }
 
 # check reads UFW and refuses a conflict; apply adds the missing rules and
-# undo deletes the owned ones, each confirmed by a fresh report. A conflict
-# refuses before any change, so the record stays for a later undo.
-firewall() { # check|apply|undo hotspot|airplay UFW_ID
-  local verb="$1" ufw env rule match status firewall_contents firewall_comment= firewall_added want source port
-  local -a firewall_rule command rules=(dhcp udp tcp route)
-  if [[ -n $3 ]]; then firewall_comment="vgs-$2-$3"; fi
-  if [[ $2 == airplay ]]; then
+# undo deletes the owned ones. A changed AirPlay rule belongs to the user.
+# An ambiguous match still refuses before any change. Refresh only checks
+# whether a sibling step still owns its complete set.
+firewall() { # check|apply|undo|refresh hotspot|airplay-ports|airplay-send-ports UFW_ID
+  local verb="$1" ufw env rule match status firewall_contents firewall_comment='' firewall_added want source port
+  local skip_edits=0 tag="$2"
+  local -a firewall_rule command rules=(dhcp udp tcp route) ports=()
+  case "$2" in
+    airplay-send-ports) tag=airplay; ports=(udp:60000 udp:60001 udp:60002) ;;
+    airplay-ports) ports=(tcp:7000 tcp:7001 tcp:7100 udp:6000 udp:6001 udp:7011) ;;
+  esac
+  if [[ -n $3 ]]; then firewall_comment="vgs-$tag-$3"; fi
+  if ((${#ports[@]})); then
+    if [[ $verb == undo ]]; then skip_edits=1; fi
     rules=()
     for source in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
-      for port in 60000 60001 60002; do rules+=("$source:$port"); done
+      for port in "${ports[@]}"; do rules+=("$source:$port"); done
     done
   fi
   program ufw ufw
@@ -2795,11 +2812,13 @@ firewall() { # check|apply|undo hotspot|airplay UFW_ID
   if [[ $mode == run ]]; then
     for rule in "${rules[@]}"; do
       firewall_rule_of "$rule"
-      [[ $(firewall_match) != conflict ]] ||
+      match="$(firewall_match)" || refuse 1 'firewall=unreadable'
+      if [[ $verb == refresh && $match != owned ]]; then return 1; fi
+      [[ $match != conflict ]] ||
         refuse 1 "firewall=conflict rule=$rule" "Another UFW rule matches the one VGS needs. Nothing changed in UFW."
     done
   fi
-  [[ $verb != check ]] || return 0
+  [[ $verb != check && $verb != refresh ]] || return 0
   for rule in "${rules[@]}"; do
     firewall_rule_of "$rule"
     command=("$ufw" "${firewall_rule[@]}")
@@ -2809,7 +2828,7 @@ firewall() { # check|apply|undo hotspot|airplay UFW_ID
       fi
     fi
     if [[ $mode == show ]]; then cmd "${command[@]}"; continue; fi
-    match="$(firewall_match)"
+    match="$(firewall_match)" || refuse 1 'firewall=unreadable'
     if [[ $verb == apply && $match == missing ]] || [[ $verb == undo && $match == owned ]]; then
       cmd "${command[@]}"
       firewall_read
@@ -2822,7 +2841,7 @@ firewall() { # check|apply|undo hotspot|airplay UFW_ID
   [[ $verb == apply ]] || want=missing
   for rule in "${rules[@]}"; do
     firewall_rule_of "$rule"
-    match="$(firewall_match)"
+    match="$(firewall_match)" || refuse 1 'firewall=unreadable'
     [[ $match == "$want" ]] || refuse 1 "firewall=unverified rule=$rule"
   done
 }
@@ -2903,26 +2922,47 @@ undo_hotspot() {
   record_drop wifi-hotspot
 }
 
-apply_airplay_ports() {
-  local firewall_stamp ufw_id text
-  probe_airplay_ports
-  [[ $probe_state == needed && $probe_reason == setup ]] ||
-    refuse 1 "state=$probe_state reason=$probe_reason step=airplay-send-ports"
-  ufw_id="${record[ufw-id]:-$boot}"
-  text="uid=$uid"$'\n'"ufw-id=$ufw_id"
-  # An unrecorded rule always conflicts, even with a matching comment.
-  firewall check airplay "${record[ufw-id]-}"
-  record_put airplay-send-ports "$text"
-  firewall apply airplay "$ufw_id"
-  record_put airplay-send-ports "$text"$'\n'"ufw-stamp=${firewall_stamp-}"
+# Both steps change user.rules. Keep a confirmed sibling ready only if a
+# fresh report still names all its rules. Never stamp a partial grant or
+# write another account's record.
+refresh_airplay_sibling() { # STEP
+  local sibling=airplay-ports firewall_stamp text
+  if [[ $1 == airplay-ports ]]; then sibling=airplay-send-ports; fi
+  read_record "$sibling" probe || return 0
+  [[ -n ${record[ufw-stamp]-} ]] || return 0
+  firewall refresh "$sibling" "${record[ufw-id]}" || return 0
+  text="uid=$uid"$'\n'"ufw-id=${record[ufw-id]}"$'\n'"ufw-stamp=${firewall_stamp-}"
+  record_put "$sibling" "$text"
 }
 
-undo_airplay_ports() {
+apply_airplay_ports() { # STEP
+  local firewall_stamp ufw_id text
+  probe_airplay_ports "$1"
+  [[ $probe_state == needed && $probe_reason == setup ]] ||
+    refuse 1 "state=$probe_state reason=$probe_reason step=$1"
+  # Generate once for the preview and both passes under the lock. A retry
+  # keeps its recorded ID, but a new grant must not reuse a retired comment.
+  if [[ $1 == airplay-ports && -z ${record[ufw-id]-} && -z $airplay_id ]]; then
+    airplay_id="$(<"$prefix/proc/sys/kernel/random/uuid")" || refuse 1 'firewall=id-unreadable'
+    [[ $airplay_id =~ ^$hex{8}-$hex{4}-$hex{4}-$hex{4}-$hex{12}$ ]] || refuse 1 'firewall=id-malformed'
+  fi
+  ufw_id="${record[ufw-id]:-${airplay_id:-$boot}}"
+  text="uid=$uid"$'\n'"ufw-id=$ufw_id"
+  # An unrecorded rule always conflicts, even with a matching comment.
+  firewall check "$1" "${record[ufw-id]-}"
+  record_put "$1" "$text"
+  firewall apply "$1" "$ufw_id"
+  record_put "$1" "$text"$'\n'"ufw-stamp=${firewall_stamp-}"
+  refresh_airplay_sibling "$1"
+}
+
+undo_airplay_ports() { # STEP
   local firewall_stamp
-  read_record airplay-send-ports || refuse 1 'record=changed step=airplay-send-ports'
+  read_record "$1" || refuse 1 "record=changed step=$1"
   if [[ $mode == show ]]; then shown+="${record[ufw-id]}"$'\n'; fi
-  firewall undo airplay "${record[ufw-id]}"
-  record_drop airplay-send-ports
+  firewall undo "$1" "${record[ufw-id]}"
+  record_drop "$1"
+  refresh_airplay_sibling "$1"
 }
 
 # Calls VERB's plan for STEP in the current mode.
@@ -2936,7 +2976,7 @@ plan() { # VERB STEP
     greeter) "$1_greeter" ;;
     vpn-kill-switch) "$1_vpn_kill_switch" ;;
     wifi-hotspot) "${1}_hotspot" ;;
-    airplay-send-ports) "${1}_airplay_ports" ;;
+    airplay-send-ports|airplay-ports) "${1}_airplay_ports" "$2" ;;
     bandwhich-capture) "$1_bandwhich_capture" ;;
     reboot-notice) "$1_reboot_notice" ;;
     voxtype-engine) "$1_voxtype_engine" ;;
@@ -3155,7 +3195,7 @@ json_status() {
 # (nixos_snippet). NetworkManager's absence stays absent: the DNS lines do
 # not install it.
 nixos_grants() { # STEP
-  [[ $1 != tailscale-account-add && $1 != wifi-hotspot && $1 != airplay-send-ports && $1 != unattended-restart ]] || return 1
+  [[ $1 != tailscale-account-add && $1 != wifi-hotspot && $1 != airplay*-ports && $1 != unattended-restart ]] || return 1
   if [[ -n ${step_values[$1]-} && $probe_state == ready ]]; then return 0; fi
   [[ $probe_state != needed ]] || return 0
   case "$1 $probe_state $probe_reason" in
@@ -3198,7 +3238,7 @@ verb_status() { # [--json]
 }
 
 verb_apply() { # STEP [VALUE]
-  local step="$1"
+  local step="$1" airplay_id=
   if [[ $step == unattended-restart ]]; then verb_apply_unattended "$2"; return; fi
   if [[ -n ${step_values[$step]-} ]]; then verb_apply_value "$step" "$2"; return; fi
   probe "$step"

@@ -2,13 +2,95 @@
 sm_id=vgs.screen-mirroring
 sm_dir="$shim/mirroring"
 sm_acquired=false
-sm_tools=(cast-helper avahi-browse doubletake)
+sm_tools=(cast-helper avahi-browse doubletake uxplay)
 sm_read() { ipc smoke readInstance "$1" "$sm_id" "$2"; }
 sm_action() { ipc smoke invokeInstance panel "$sm_id" "$1" "${2:-}"; }
 sm_file() { [[ -s $sm_dir/$1 ]] && echo ready || echo waiting; }
+sm_receiver_phase() {
+  ipc smoke statusValues "$sm_id" | py_reply 'import json,sys; print((json.load(sys.stdin).get("receiver") or {}).get("phase", "absent"))'
+}
+sm_receiver_switch() { ipc smoke readMatchingDescendant panel "$sm_id" Switch objectName airplay-receiver checked; }
+sm_receiver_code() { ipc smoke readMatchingDescendant panel "$sm_id" Label objectName airplay-code visible; }
+sm_receiver_ready() {
+  local block
+  block="$(sm_read service receiverBlock)" || return
+  if [[ $block == '""' ]]; then echo true; else echo false; fi
+}
+sm_receiver_network() { # up|down
+  [[ $1 == up || $1 == down ]] || return 1
+  "${shell_env[@]}" python3 "$repo/scripts/smoke/fixtures/devices/network.py" "unix:path=$rt_dir/system-bus" "wifi-$1"
+}
+
+# UxPlay 1.73.7's uxplay.cpp banner, legacy ports, device ID and client
+# registration, httpd.c's listener result and raop_handlers.h's pairing.
+# Receiver markers live in the private shim tree shared with the Node test.
+sm_install_receiver() { # SHIM
+  local dir="$1/mirroring"
+  cat >"$dir/uxplay" <<'PY' || return
+#!/usr/bin/python3 -I
+import fcntl
+import os
+from pathlib import Path
+import signal
+import sys
+import time
+
+root = Path(__file__).parent / "mirroring"
+args = sys.argv[1:]
+if args in (["--version"], ["-v"]):
+    print('UxPlay version 1.73.7; for help, use option "-h"')
+    sys.exit(0)
+if (len(args) != 11 or args[:1] != ["-rc"] or args[2] != "-n"
+        or args[4:6] != ["-nh", "-reg"] or args[7] != "-key"
+        or args[9:] != ["-pin", "-p"] or Path(args[1]).read_bytes() != b"pin\np\n"):
+    sys.exit(2)
+lock = (root / "receiver-lock").open("w")
+fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+for path in (args[6], args[8]):
+    Path(path).touch()
+
+def stop(_signal, _frame):
+    (root / "receiver-stop").touch()
+    sys.exit(0)
+
+signal.signal(signal.SIGTERM, signal.SIG_IGN if (root / "receiver-stall").exists() else stop)
+(root / "receiver-args").write_text("\n".join(args))
+(root / "receiver-start").write_text(str(os.getpid()))
+print("UxPlay 1.73.7: An Open-Source AirPlay mirroring and audio-streaming server.")
+print("using network ports UDP 7011 6001 6000 TCP 7100 7000 7001")
+print("using system MAC address 02:10:20:30:40:50")
+if (root / "receiver-bind-fail").exists():
+    print("*** ERROR: Error initialising socket 98")
+elif (root / "receiver-listen-fail").exists():
+    print("*** ERROR: Error listening to IPv4 socket")
+else:
+    print("Initialized server socket(s)")
+print("private receiver stderr 0421", file=sys.stderr)
+while True:
+    if (root / "receiver-pin").exists():
+        (root / "receiver-pin").unlink()
+        print('*** CLIENT MUST NOW ENTER PIN = "0123" AS AIRPLAY PASSWORD')
+        print("client sent PAIR-PIN-START request")
+        print("private receiver stdout 0421")
+        print('*** CLIENT MUST NOW ENTER PIN = "123" AS AIRPLAY PASSWORD')
+        print('*** CLIENT MUST NOW ENTER PIN = "0421" AS AIRPLAY PASSWORD extra')
+        print('x' * 6000 + '*** CLIENT MUST NOW ENTER PIN = "0421" AS AIRPLAY PASSWORD')
+        print('*** CLIENT MUST NOW ENTER PIN = "0421" AS AIRPLAY PASSWORD')
+    if (root / "receiver-clear").exists():
+        (root / "receiver-clear").unlink()
+        print("registered new client: private device DeviceID = private PK = \nprivate key")
+    if (root / "receiver-crash").exists():
+        (root / "receiver-crash").unlink()
+        print("private crash 0421", file=sys.stderr)
+        os._exit(17)
+    time.sleep(0.02)
+PY
+  chmod 700 -- "$dir/uxplay" || return
+  ln -- "$dir/uxplay" "$1/uxplay"
+}
 
 sm_setup() {
-  local tool
+  local tool fixture
   for tool in "${sm_tools[@]}"; do
     if [[ $(shell_resolves "$tool") != none || -e $shim/$tool || -L $shim/$tool ]]; then
       fail "Mirror: a host command would be reachable for $tool"
@@ -17,6 +99,7 @@ sm_setup() {
   done
   mkdir -m 700 -- "$sm_dir" || return
   sm_acquired=true
+  sm_install_receiver "$shim" || return
   if [[ ${2:-9} == 8 ]]; then touch "$sm_dir/protocol8"; fi
   install -m 700 -- "$1/scripts/smoke/fixtures/mirroring.py" "$sm_dir/mirroring.py" || return
   spawn "$sm_dir/receiver.log" "${shell_env[@]}" "$sm_dir/mirroring.py" || return
@@ -24,14 +107,16 @@ sm_setup() {
   expect_poll "The private TV accepts loopback connections" ready sm_file port
   [[ -s $sm_dir/port ]] || return 1
   for tool in "${sm_tools[@]}"; do
-    if [[ $(shell_resolves "$tool") != "$shim/$tool" || ! $shim/$tool -ef $sm_dir/mirroring.py ]]; then
+    fixture="$sm_dir/mirroring.py"
+    if [[ $tool == uxplay ]]; then fixture="$sm_dir/uxplay"; fi
+    if [[ $(shell_resolves "$tool") != "$shim/$tool" || ! $shim/$tool -ef $fixture ]]; then
       fail "Mirror: $tool does not resolve to the stand-in"
       return 1
     fi
   done
   device_reply systemctl 0 "" is-active --quiet avahi-daemon.service || return
   device_reply systemctl 3 inactive is-active -- firewalld.service || return
-  rescan "The shell reads the three stand-ins" --allow-plain-ok
+  rescan "The shell reads the four stand-ins" --allow-plain-ok
   expect "Screen mirroring is enabled" ok ipc shell setPluginEnabled "$sm_id" true
   expect_poll "The mirroring service is built" True record_exists "$sm_id"
   expect "The mirroring widget is placed" ok ipc shell setPluginPlaced "$sm_id" true
@@ -57,13 +142,23 @@ print(json.dumps([[row["text"],row["clickable"]] for row in json.load(sys.stdin)
 # position with the window-local box and let point_item settle the hover.
 sm_segment_box() {
   local rect layer
-  rect="$(ipc smoke windowGeometry panel "$sm_id" QQuickButton "$1")" || return 1
+  rect="$(ipc smoke windowGeometry panel "$sm_id" "${2:-QQuickButton}" "$1")" || return 1
   if [[ $rect == absent ]]; then echo absent; return; fi
   layer="$(surface_box vgs:panel)" || return 1
   python3 -c 'import json,sys; l,r=map(json.loads,sys.argv[1:]); print(json.dumps([l[0]+r[0],l[1]+r[1],r[2],r[3]]))' "$layer" "$rect"
 }
 sm_segment_ready() {
   sm_segment_box "$1" | py_reply 'import sys; print(sys.stdin.read().startswith("["))'
+}
+sm_receiver_click() {
+  local shown
+  shown="$(ipc smoke revealText panel "$sm_id" Switch "")" || return
+  [[ $shown == unscrolled || $shown =~ ^[0-9]+([.][0-9]+)?$ ]] || return 1
+  (
+    smoke_poll_scope=$((smoke_poll_scope + 1))
+    control_box() { sm_segment_box "$4" Switch; }
+    click_item panel "$sm_id" Switch ""
+  )
 }
 sm_segment_click() {
   expect_poll "The $1 segment appears" True sm_segment_ready "$1"
@@ -78,7 +173,7 @@ sm_segment_click() {
 }
 
 sm_cleanup() {
-  local tool
+  local tool fixture
   [[ $sm_acquired == true ]] || return 0
   if [[ -n ${sm_pid:-} ]]; then
     display_record_call stop-process "$sm_pid" "$BASHPID" "$stop_lock_wait_s" >/dev/null || return
@@ -86,7 +181,9 @@ sm_cleanup() {
     sm_pid=""
   fi
   for tool in "${sm_tools[@]}"; do
-    if [[ $shim/$tool -ef $sm_dir/mirroring.py ]]; then
+    fixture="$sm_dir/mirroring.py"
+    if [[ $tool == uxplay ]]; then fixture="$sm_dir/uxplay"; fi
+    if [[ $shim/$tool -ef $fixture ]]; then
       rm -- "$shim/$tool" || return
     fi
     if [[ $(shell_resolves "$tool") != none ]]; then
