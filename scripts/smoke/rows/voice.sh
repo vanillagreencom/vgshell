@@ -231,6 +231,35 @@ voice_feedback_dropped=$(printf %q "$voice_feedback_dropped")
 EOF_STUB
 cp -- "$repo/scripts/smoke/fixtures/voxtype/wtype" "$voice_wtype"
 chmod 755 "$voice_stub" "$voice_wtype"
+
+# Remove state between loop reads. The daemon must stay quiet and keep
+# polling until its stop signal arrives.
+voice_state_removal() {
+  local probe="$sandbox/voice-state-removal"
+  mkdir -p -- "$probe/shim" || return 1
+  cp -- "$voice_stub" "$probe/shim/voxtype" || return 1
+  XDG_RUNTIME_DIR="$probe" "$BASH" -c '
+    daemon=$$
+    cat() {
+      command cat "$@" || return 1
+      [[ ${!#} != "$run/state" ]] || rm -- "$run/state"
+    }
+    polled=false
+    wait() {
+      builtin wait "$@" || exit 1
+      if [[ $polled == true ]]; then
+        kill -TERM "$daemon" || exit 1
+        exit 1
+      fi
+      polled=true
+    }
+    source "$0"
+  ' "$probe/shim/voxtype" daemon 2>"$probe/stderr" &&
+    [[ ! -e $probe/voxtype/state && ! -s $probe/stderr ]] &&
+    [[ $(cat -- "$probe/voxtype-daemon.log") == $'started\nstopped' ]] || fail "voxtype state removal: $(cat -- "$probe/stderr")"
+}
+voice_state_removal
+
 # The bridge's protocol: a connected line, then one frame each 50 ms, and a
 # disconnected line once the row asks for it.
 cat >"$voice_bridge_stub" <<EOF_BRIDGE
