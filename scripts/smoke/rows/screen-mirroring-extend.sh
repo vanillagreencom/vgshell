@@ -16,7 +16,7 @@ local sl_dir="" sl_config="$home/.config/hypr/xdph.conf" sl_tree="$repo"
 local sm_pid="" sl_picker_pid="" sl_serial=0
 local -a sl_streams=()
 local extend_name="" extend_before extend_window="" extend_pid="" extend_hotplug=""
-local extend_control=false extend_leases="$home/.local/state/vgshell/display-leases"
+local extend_control=false extend_unnamed=false extend_leases="$home/.local/state/vgshell/display-leases"
 local extend_hdr
 extend_hdr_option() {
   hypr -j getoption render:cm_auto_hdr | py_reply 'import json,sys; print(json.load(sys.stdin)["int"])'
@@ -75,6 +75,10 @@ extend_cleanup() {
   if [[ -n $extend_pid ]]; then close_toplevel "$extend_pid" "The test window closes" cleanup || return; fi
   if [[ -n $extend_hotplug ]]; then create_output_remove "$extend_hotplug" || return; fi
   if [[ $extend_control == true ]]; then create_output_remove "$extend_name" || return; fi
+  if [[ $extend_unnamed == true ]]; then
+    extend_check expect "Restore the nested display rules" ok hypr reload config-only
+    extend_unnamed=false
+  fi
   sl_restore || return
   if [[ $(extend_hdr_option) != "$extend_hdr" ]]; then
     extend_check expect "Restore the Displays fixture's starting HDR option" ok hypr eval \
@@ -213,6 +217,53 @@ extend_clean() {
   [[ $(extend_layout) == "$extend_before" && ! -e $extend_leases/$signature.journal.json &&
     -z $extend_pid && -z $sl_picker_pid && ${#sl_streams[@]} == 0 && $(sl_phase) == idle ]] && echo clean || echo busy
 }
+extend_trial() {
+  ipc smoke readInstance service vgs.displays trialState | py_reply 'import json,sys
+print(json.load(sys.stdin)[sys.argv[1]])' "$1"
+}
+extend_bind() {
+  hypr -j binds | py_reply 'import json,sys
+print(json.dumps([[b["modmask"],b["key"]] for b in json.load(sys.stdin)
+    if b["description"]=="vgs.settings:toggle" and b.get("submap","") in ("","default")]))'
+}
+extend_saved() {
+  grep -F "hl.monitor({ output = \"$screen_name\"" -- "$hypr_layer" >/dev/null || return 1
+  [[ $(settings_key) == "\"SUPER+SHIFT+$1\"" ]] || return 1
+  extend_bind
+}
+extend_cleared() {
+  [[ -s $hypr_layer ]] || return 1
+  if grep -F "hl.monitor({ output = \"$screen_name\"" -- "$hypr_layer" >/dev/null; then return 1; fi
+  extend_bind
+}
+extend_settings() {
+  local token key="$1" rule
+  rule="$(mode_scale_of "$screen_name")" || return
+  extend_check expect_poll "Displays accepts a trial after Extend" ok ipc smoke invokeInstance service \
+    vgs.displays trialRules "{\"$screen_name\":{\"scale\":${rule##*scale=}}}"
+  extend_check expect_poll "Displays can keep the trial" holding extend_trial phase
+  token="$(extend_trial token)" || return
+  extend_check expect "Keep saves the display setting" ok ipc smoke invokeInstance service vgs.displays keepTrial "{\"token\":\"$token\"}"
+  settings_page_open vgs.settings
+  extend_check expect "Change the Settings shortcut" applied ipc smoke invokeInstance window vgs.settings applyKey \
+    "{\"id\":\"vgs.settings\",\"shortcut\":\"toggle\",\"key\":\"shift+super+$key\"}"
+  extend_check expect_poll "The saved display rule and shortcut reach Hyprland" "[[65, \"$key\"]]" extend_saved "$key"
+  key_reset "Restore the Settings shortcut"
+  settings_page_close vgs.settings
+  extend_check expect "Clear the trial rule" ok ipc smoke invokeInstance service vgs.displays clearRules ''
+  extend_check expect_poll "The saved trial has ended" idle extend_trial phase
+  extend_check expect_poll "The layer drops both settings before the next case" '[[64, "PERIOD"]]' extend_cleared
+}
+extend_unnamed_rule() {
+  local mode
+  [[ $screen_name =~ ^[A-Za-z0-9_-]+$ ]] || return 1
+  mode="$(mode_scale_of "$screen_name")" || return
+  extend_check expect "Pin the laptop before changing the unnamed rule" ok output_mode \
+    "$screen_name" "${mode% scale=*}" "${mode##*scale=}"
+  extend_unnamed=true
+  extend_check expect "Set the rule for unnamed displays" ok hypr eval "hl.monitor({ output = \"\", $1 })"
+  extend_check expect_poll "The unnamed rule leaves the laptop alone" "$extend_before" extend_layout
+}
 extend_run() {
   local end="$1" output_id workspace workspace_id physical_id killed running
   extend_check expect_poll "A clean layout and idle sender precede $end" clean extend_clean
@@ -276,6 +327,10 @@ print(row["id"],row["activeWorkspace"]["address"],row["activeWorkspace"]["id"])'
   extend_check expect_poll "The picker is ready again" ok sl_picker_ready
 }
 for extend_end in stop lost disable exit crash; do
+  case $extend_end in
+    stop) extend_unnamed_rule "mirror = \"$screen_name\"" || return 1 ;;
+    lost) extend_unnamed_rule "disabled = true" || return 1 ;;
+  esac
   if ! extend_run "$extend_end"; then
     fail "Extend $extend_end could not complete"
     extend_diagnose "$extend_end"
@@ -288,6 +343,12 @@ for extend_end in stop lost disable exit crash; do
     start_shell "$repo" "$sl_dir/$extend_end-recovery.log" || return 1
     extend_check expect_poll "The interrupted case leaves a clean layout" clean extend_clean
     [[ $(extend_clean) == clean ]] || return 1
+  fi
+  if [[ $extend_unnamed == true ]]; then
+    extend_check expect "Restore the nested display rules" ok hypr reload config-only
+    extend_unnamed=false
+    extend_check expect_poll "The original layout survives the reload" "$extend_before" extend_layout
+    if [[ $extend_end == stop ]]; then extend_settings M; else extend_settings J; fi
   fi
 done
 

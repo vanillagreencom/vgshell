@@ -109,17 +109,17 @@ python3 - "$sl_tree/bin/vgshell-display-guard" "$sl_dir" <<'PY'
 from pathlib import Path
 import sys
 path = Path(sys.argv[1])
-old = '            checked_eval(files, lock, plan["apply"], after)'
+old = '                apply_fill(files, lock, plan["apply"], after)'
 source = path.read_text()
 assert source.count(old) == 1
 pause = f'''
-            control = Path({sys.argv[2]!r})
-            if (control / "pause").exists():
-                (control / "applied").touch()
-                deadline = time.monotonic() + 20
-                while not (control / "continue").exists():
-                    require(time.monotonic() < deadline, "fixture-timeout")
-                    time.sleep(0.02)'''
+                control = Path({sys.argv[2]!r})
+                if (control / "pause").exists():
+                    (control / "applied").touch()
+                    deadline = time.monotonic() + 20
+                    while not (control / "continue").exists():
+                        require(time.monotonic() < deadline, "fixture-timeout")
+                        time.sleep(0.02)'''
 path.write_text(source.replace(old, old + pause))
 PY
 stop_shell
@@ -175,10 +175,10 @@ python3 - "$sl_tree/bin/vgshell-display-guard" <<'PY'
 from pathlib import Path
 import sys
 path = Path(sys.argv[1])
-old = 'checked_eval(files, lock, plan["restore"], expected)'
+old = 'eval_rule(files, lock, plan["restore"])'
 source = path.read_text()
 assert source.count(old) == 1
-path.write_text(source.replace(old, "pass"))
+path.write_text(source.replace(old, 'return "restored"'))
 PY
 sf_start
 (

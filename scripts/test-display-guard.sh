@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# loads: bin/lib/qml-library.js shell/Core/MonitorLogic.js -- the Extend fixture asks Node for the lease plan from Python
 set -euo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -164,11 +165,20 @@ if sys.argv[3:] in (["-j", "workspaces"], ["-j", "clients"]):
     sys.exit(0)
 if sys.argv[3:5] == ["output", "create"]:
     assert sys.argv[5:] == ["headless", "VGS-EXTEND-10-20-1"]
+    (root / "created").touch()
     values = json.loads(state.read_text())
     fixture = json.loads((root / "create.json").read_text())
     values[0].update(fixture["original"])
     values.append(dict(values[0], name=sys.argv[6], id=len(values), make="", model="", serial="",
                        focused=False, **fixture["output"]))
+    # The unnamed rule applies only when the connector has no named rule.
+    if (root / "named").exists():
+        # Hyprland 0.57.2 chose 2 on the nested headless output without
+        # an explicit scale. A fixture can still override the readback.
+        if "scale" not in fixture["output"]:
+            values[-1]["scale"] = 1 if "scale = 1," in (root / "named").read_text() else 2
+    else:
+        values[-1].update(fixture["unnamed"])
     state.write_text(json.dumps(values))
     if (root / "hold").exists():
         (root / "applying").touch()
@@ -180,6 +190,10 @@ if sys.argv[3:5] == ["output", "remove"]:
     assert sys.argv[5:] == ["VGS-EXTEND-10-20-1"]
     values = json.loads(state.read_text())
     assert [row["name"] for row in values].count(sys.argv[5]) == 1
+    if not any(row["name"] == sys.argv[5] and not row["disabled"] and row["mirrorOf"] == "none"
+               for row in values):
+        print("output not found")
+        sys.exit(0)
     if not (root / "leak").exists():
         values = [row for row in values if row["name"] != sys.argv[5]]
         if (root / "blackout").exists():
@@ -199,6 +213,16 @@ if sys.argv[3:5] == ["output", "remove"]:
     sys.exit(0)
 assert len(sys.argv) == 5 and sys.argv[3] == "eval"
 operation = sys.argv[4]
+if operation.startswith('hl.monitor({ output = "VGS-EXTEND-10-20-1", '):
+    assert operation.endswith('disabled = false, mirror = "" })')
+    if (root / "rule-refused").exists():
+        print("refused")
+        sys.exit(0)
+    (root / "named").write_text(operation)
+    if (root / "rule-unread").exists():
+        (root / "unread").touch()
+    print("ok")
+    sys.exit(0)
 assert operation in ("fill", "restore")
 with (root / "evals").open("a") as log:
     print(operation, file=log)
@@ -212,6 +236,13 @@ if operation == "fill" and (root / "hold").exists():
 values = json.loads(state.read_text())
 values[0]["width"] = 1600 if operation == "fill" else 1280
 values[0]["height"] = 900 if operation == "fill" else 800
+if operation == "restore":
+    if (root / "peer-unplugged").exists():
+        values.pop(1)
+    if (root / "peer-moved").exists():
+        values[1]["x"] = 1800
+    if (root / "stranded").exists():
+        values.pop(1)
 next_state = root / "outputs.next"
 next_state.write_text(json.dumps(values))
 next_state.replace(state)
@@ -251,13 +282,25 @@ def until(condition):
         time.sleep(0.02)
 
 
+PEER_CHANGES = {"peer-unplugged": [original], "peer-moved": [original, dict(peer, x=1800)]}
+
+
+def place(root, display):
+    (root / "workspaces.json").write_text(json.dumps([{"address": "2", "monitor": display["name"],
+                                                       "monitorID": display["id"]}]))
+    (root / "clients.json").write_text(json.dumps([{"address": "0x42", "mapped": True,
+                                                    "workspace": {"address": "2"}, "monitor": display["id"]}]))
+
+
 def case(label, scenario):
     root = scratch / label
     root.mkdir()
     state = root / "outputs.json"
     missing = scenario in ("unplug", "replug", "replacement")
-    outputs = [original, peer] if missing else [original]
+    outputs = [original, peer] if missing or scenario in PEER_CHANGES or scenario == "stranded" else [original]
     state.write_text(json.dumps(outputs))
+    (root / "workspaces.json").write_text("[]")
+    (root / "clients.json").write_text("[]")
     launch_plan = json.loads(plan)
     launch_plan["before"] = [dict(row, mirrorOf=None) for row in outputs]
     calls = root / "evals"
@@ -376,7 +419,24 @@ def case(label, scenario):
                         assert json.loads(state.read_text()) == [original, moved]
                         assert calls.read_text().splitlines() == ["fill", "restore"]
                     return
-                if scenario == "release":
+                if scenario == "stranded":
+                    place(root, peer)
+                    (root / scenario).touch()
+                    release()
+                    assert worker.wait(timeout=6) == 75
+                    assert read_status() == "pending" and journal.exists()
+                    assert json.loads(state.read_text()) == [original]
+                    place(root, original)
+                    checked("released")
+                    recovered("idle", 0)
+                elif scenario in PEER_CHANGES:
+                    place(root, original)
+                    (root / scenario).touch()
+                    release()
+                    assert worker.wait(timeout=6) == 0, status.read_text()
+                    checked("released")
+                    recovered("idle", 0)
+                elif scenario == "release":
                     release()
                     assert worker.wait(timeout=5) == 0
                 elif scenario == "owner":
@@ -403,7 +463,7 @@ def case(label, scenario):
                 assert json.loads(state.read_text())[0]["width"] == 1600
                 assert calls.read_text().splitlines() == ["fill"]
             else:
-                assert json.loads(state.read_text()) == [original]
+                assert json.loads(state.read_text()) == PEER_CHANGES.get(scenario, [original])
                 assert calls.read_text().splitlines() == ["fill", "restore"]
         finally:
             if worker.poll() is None:
@@ -418,9 +478,9 @@ def case(label, scenario):
                 shell.stdin.close()
 
 
-# The original display, the output the user's rule for unnamed outputs
-# makes beside it, and what the create changes on the original.
-CREATED = {"width": 1920, "height": 1080, "x": 1280, "y": 0, "scale": 1, "transform": 0}
+# Changes to the original display, the new display's geometry, and any
+# changes to the original during creation.
+CREATED = {"width": 1920, "height": 1080, "x": 1280, "y": 0, "transform": 0}
 ACCEPTED = {
     # 2560 / 1.6666666 is just above 1536, the edge the compositor uses.
     "scaled": ({"width": 2560, "height": 1600, "scale": 1.6666666}, {"x": 1536, "scale": 1.5}, {}),
@@ -433,6 +493,8 @@ REFUSED = {
     "sideways": ({}, {"transform": 1}, {}),
     "original-moved": ({}, {}, {"x": 1920}),
 }
+UNNAMED = {"unnamed-mirror": {"mirrorOf": "0"}, "unnamed-disabled": {"disabled": True}}
+PRECREATE_REFUSED = ("missing-rule", "rule-refused", "rule-unread")
 # How the user's own displays can change while Extend runs, and how the
 # lease then ends.
 CHANGED = {
@@ -456,7 +518,8 @@ def extend_case(scenario):
         before.append(dict(peer, x=1280, focused=False))
         created = {"x": 2560}
     outputs.write_text(json.dumps(before))
-    (root / "create.json").write_text(json.dumps({"original": moved, "output": dict(CREATED, **created)}))
+    (root / "create.json").write_text(json.dumps({"original": moved, "output": dict(CREATED, **created),
+                                                 "unnamed": UNNAMED.get(scenario, {})}))
     spaces = root / "workspaces.json"
     clients = root / "clients.json"
     spaces.write_text("[]")
@@ -466,7 +529,15 @@ def extend_case(scenario):
     status = leases / "fixture.status.json"
     env = dict(os.environ, PATH=f"{scratch / 'lease-bin'}:{os.environ['PATH']}",
                HYPRLAND_INSTANCE_SIGNATURE="fixture", LEASE_FIXTURE=str(root))
-    plan = {"kind": "extend", "before": [dict(row, mirrorOf=None) for row in before], "output": name}
+    plan = json.loads(subprocess.check_output(["node", "-e", """
+const root = process.argv[1];
+const logic = require(root + "/bin/lib/qml-library.js").load(root + "/shell/Core/MonitorLogic.js");
+const outputs = JSON.parse(require("fs").readFileSync(0, "utf8"));
+console.log(JSON.stringify(logic.extendPlan(outputs, process.argv[2])));
+""", str(Path(guard).parents[1]), name], input=json.dumps([dict(row, mirrorOf=None) for row in before]),
+        text=True, timeout=5))
+    if scenario == "missing-rule":
+        del plan["apply"]
 
     def args(verb, *extra):
         return [guard, verb, str(leases), "fixture", *extra]
@@ -489,14 +560,18 @@ def extend_case(scenario):
 
     if scenario == "hold":
         (root / "hold").touch()
+    if scenario in PRECREATE_REFUSED:
+        (root / scenario).touch()
     with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"],
                           stdin=subprocess.PIPE) as shell:
         worker = subprocess.Popen(args("--lease", str(shell.pid), lease, json.dumps(plan)), env=env)
         try:
-            if scenario in REFUSED:
+            if scenario in REFUSED or scenario in PRECREATE_REFUSED:
                 assert worker.wait(timeout=6) == 1
                 assert json.loads(status.read_text())["state"] == "refused"
                 assert listed() == [dict(base, **moved)] and not journal.exists()
+                assert (root / "created").exists() == (scenario in REFUSED)
+                assert run("--lease-recover") == {"state": "idle"}
                 return
             if scenario == "hold":
                 until((root / "applying").exists)
@@ -510,14 +585,13 @@ def extend_case(scenario):
                 return
             until(lambda: status.exists() and json.loads(status.read_text())["state"] == "active")
             assert run("--lease-check", lease) == {"id": lease, "state": "active", "output": name}
-            assert json.loads(journal.read_text())["origin"] == {"monitor": "DP-1", "workspace": "1"}
+            saved = json.loads(journal.read_text())
+            assert saved["origin"] == {"monitor": "DP-1", "workspace": "1"}
+            assert saved["plan"] == {key: plan[key] for key in ("kind", "before", "output")}
             leased = listed()[-1]
-
-            def place(display):
-                spaces.write_text(json.dumps([{"address": "2", "monitor": display["name"],
-                                               "monitorID": display["id"]}]))
-                clients.write_text(json.dumps([{"address": "0x42", "mapped": True,
-                                                "workspace": {"address": "2"}, "monitor": display["id"]}]))
+            if scenario in UNNAMED:
+                assert leased["scale"] == 1, leased
+            assert not leased["disabled"] and leased["mirrorOf"] == "none"
 
             if scenario in CHANGED:
                 # The compositor claims a removal that never was, with no
@@ -538,11 +612,11 @@ def extend_case(scenario):
                 assert listed() == [*left, leased]
                 (root / "leak").unlink()
                 (root / "strand").touch()
-                place(leased)
+                place(root, leased)
                 assert run("--lease-recover", code=75) == {"state": "pending"}
                 held()
                 assert listed() == left
-                place(next(row for row in left if not row["disabled"]))
+                place(root, next(row for row in left if not row["disabled"]))
                 assert run("--lease-check", lease) == {"id": lease, "state": "released", "reason": "removed"}
                 settled(left)
                 return
@@ -562,7 +636,7 @@ def extend_case(scenario):
                 outputs.write_text(json.dumps([base]))
                 settled([base])
                 return
-            place(leased)
+            place(root, leased)
             expected = [base]
             if scenario == "hotplug":
                 added = dict(peer, id=2, name="DP-3", x=3200)
@@ -595,6 +669,9 @@ def extend_case(scenario):
 
 for label, scenario in (
     ("lease-stop", "release"),
+    ("lease-peer-unplugged", "peer-unplugged"),
+    ("lease-peer-moved", "peer-moved"),
+    ("lease-stranded", "stranded"),
     ("lease-early-stop", "early"),
     ("lease-late-launch", "late"),
     ("lease-stale-layout", "stale"),
@@ -609,7 +686,8 @@ for label, scenario in (
 ):
     case(label, scenario)
     print(f"  ok    {label}")
-for scenario in ("release", "owner", "guard", "hold", "hotplug", "replacement", "dark", *CHANGED, *ACCEPTED, *REFUSED):
+for scenario in (*UNNAMED, *PRECREATE_REFUSED, "release", "owner", "guard", "hold", "hotplug", "replacement",
+                 "dark", *CHANGED, *ACCEPTED, *REFUSED):
     extend_case(scenario)
     print(f"  ok    extend-{scenario}")
 PY

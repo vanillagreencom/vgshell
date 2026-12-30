@@ -198,8 +198,12 @@ def current_outputs(files):
     return projected_outputs(monitors(files), raw=True)
 
 
-def checked_eval(files, lock, lua, expected):
+def eval_rule(files, lock, lua):
     require(compositor(files.instance, "eval", lua, lock=lock).strip() == "ok", "eval-refused")
+
+
+def apply_fill(files, lock, lua, expected):
+    eval_rule(files, lock, lua)
     until = time.monotonic() + READBACK_SECONDS
     while True:
         if same_layout(current_outputs(files), expected):
@@ -244,16 +248,16 @@ def extend_identity(output, before):
     return {key: output[key] for key in IDENTITY}
 
 
-def create_extend(files, lock, record, before, name):
-    # No named rule survives removal, so the user's rule with an empty
-    # output name decides the new output (Hyprland v0.57.2
-    # MonitorRuleManager.cpp, get). It can set the scale, the side and,
-    # since Aquamarine v0.16.0 Headless.cpp::test takes every mode, the
-    # size. cast-helper v0.5.0 session.go::fitToScreen fits any screen
-    # size, so the lease asks only for an upright output of its own.
-    # MonitorLogic.extended judges the same for the shell.
+def create_extend(files, lock, record, before, name, apply):
     visible = [row for row in before.values() if usable(row)]
     require(visible, "extend-layout")
+    # Hyprland v0.57.2 cannot remove a mirrored or disabled headless
+    # output by name. The named rule from MonitorLogic.extendPlan wins
+    # over the empty selector and matches only this lease's unique
+    # connector until config reload
+    # (MonitorRuleManager.cpp get, output/Monitor.cpp matchesStaticSelector).
+    eval_rule(files, lock, apply)
+    require(same_layout(current_outputs(files), before), "layout-changed")
     record["phase"] = "creating"
     files.write(files.journal, record)
     reply = compositor(files.instance, "output", "create", "headless", name, lock=lock)
@@ -283,7 +287,7 @@ def create_extend(files, lock, record, before, name):
 
 def workspace_owners(files):
     # Hyprland 0.57.1 Commands.cpp getWorkspaceData/getWindowData. Only
-    # identity and placement survive in the journal, never window titles.
+    # identity and placement matter here, never window titles.
     spaces = json.loads(compositor(files.instance, "-j", "workspaces"))
     clients = json.loads(compositor(files.instance, "-j", "clients"))
     require(isinstance(spaces, list) and isinstance(clients, list), "workspace-unread")
@@ -305,11 +309,28 @@ def workspace_owners(files):
     return places, windows
 
 
-def lit_displays(rows, name):
+def lit_displays(rows, name=None):
     # Hyprland v0.57.2 FallbackState.cpp lights FALLBACK once no other
     # output is left, so it never counts as a display to return to.
     return {} if "FALLBACK" in rows else {
         key: row for key, row in rows.items() if key != name and usable(row)}
+
+
+def wait_for_return(files, ready, reason):
+    # The compositor can move or lose another display during teardown.
+    # Only the lease's own change must be undone. Every mapped window
+    # must agree with its workspace on a lit display.
+    until = time.monotonic() + READBACK_SECONDS
+    while True:
+        current = current_outputs(files)
+        lit = {key: row["id"] for key, row in lit_displays(current).items()}
+        if lit and ready(current):
+            places, windows = workspace_owners(files)
+            if all(lit.get(places[space][0]) == places[space][1] == monitor
+                   for space, monitor in windows.values()):
+                return
+        require(time.monotonic() < until, reason)
+        time.sleep(0.05)
 
 
 def remove_extend(files, lock, record):
@@ -317,18 +338,15 @@ def remove_extend(files, lock, record):
     origin = record["origin"]
     require(origin["monitor"] in before and isinstance(origin["workspace"], str)
             and origin["workspace"], "extend-origin")
+    if record["phase"] == "intent":
+        return "removed"
     live = current_outputs(files)
     target = live.get(name)
     require(lit_displays(live, name), "survivors-unread")
-    if record["phase"] == "intent":
-        return "removed"
     if target is not None:
         identity = extend_identity(target, before)
         require(record["phase"] == "creating" or record["identity"] == identity, "extend-identity")
-        places, windows = workspace_owners(files)
         record["identity"] = identity
-        record["windows"] = [address for address, (space, monitor) in windows.items()
-                             if places[space][0] == name or monitor == target["id"]]
         record["phase"] = "removing"
         files.write(files.journal, record)
         require(compositor(files.instance, "output", "remove", name, lock=lock).strip() == "ok",
@@ -336,30 +354,12 @@ def remove_extend(files, lock, record):
     elif record["phase"] == "creating":
         return "removed"
     require(record["identity"]["name"] == name, "extend-identity")
-    until = time.monotonic() + READBACK_SECONDS
-    while True:
-        current = current_outputs(files)
-        lit = {key: row["id"] for key, row in lit_displays(current, name).items()}
-        # Extend changes no other display, and create refuses one that
-        # moved. A display that went, went dark or moved since then has
-        # new physical settings, which stay. Only the absence of our
-        # connector and a lit display for each window are owed.
-        if name not in current and lit:
-            places, windows = workspace_owners(files)
-            # Native removal returns the workspace. If any surviving window
-            # is stranded, retain the journal and report failure. Only the
-            # Core compositor queue can issue a workspace dispatch.
-            if all(lit.get(places[space][0]) == places[space][1] == monitor
-                   for address, (space, monitor) in windows.items()
-                   if address in record.get("windows", []) or monitor == record["identity"]["id"]
-                   or places[space][0] == name):
-                return "removed"
-        require(time.monotonic() < until, "extend-return-unproved")
-        time.sleep(0.05)
+    wait_for_return(files, lambda rows: name not in rows, "extend-return-unproved")
+    return "removed"
 
 
 def restore_lease(files, lock, record):
-    lease, plan = record["id"], record["plan"]
+    plan = record["plan"]
     before, after, output = generated_plan(plan)
     live = current_outputs(files)
     current = live.get(output)
@@ -377,26 +377,17 @@ def restore_lease(files, lock, record):
         return "absent"
     if not same_fields(current, before[output], IDENTITY):
         return "output-replaced"
-    if same_fields(current, before[output], MODE):
-        if record["phase"] == "restoring":
-            require(same_layout(live, projected_outputs(record.get("restoreExpected"))), "readback-mismatch")
-        elif record["phase"] == "intent":
-            require(same_layout(live, before), "readback-mismatch")
-        return "already-restored"
-    if not same_fields(current, after[output], MODE):
-        return "external-mode"
-    require(same_fields(current, after[output], GEOMETRY), "geometry-changed")
-    expected = dict(live)
-    expected[output] = dict(current, **{key: before[output][key] for key in MODE})
-    # If the apply itself moved a peer, restoration must give the whole
-    # previous layout back. Once active, a later hotplug can own other rows.
-    if record["phase"] == "restoring":
-        expected = projected_outputs(record.get("restoreExpected"))
-    elif record["phase"] == "intent" and live.keys() == before.keys():
-        expected = before
-    files.write(files.journal, dict(record, phase="restoring", restoreExpected=list(expected.values())))
-    checked_eval(files, lock, plan["restore"], expected)
-    return "restored"
+    reason = "already-restored"
+    if not same_fields(current, before[output], MODE):
+        if not same_fields(current, after[output], MODE):
+            return "external-mode"
+        require(same_fields(current, after[output], GEOMETRY), "geometry-changed")
+        files.write(files.journal, dict(record, phase="restoring"))
+        eval_rule(files, lock, plan["restore"])
+        reason = "restored"
+    wait_for_return(files, lambda rows: same_fields(rows.get(output), before[output], (*IDENTITY, *MODE)),
+                    "readback-mismatch")
+    return reason
 
 
 def finish(files, lock, record, state):
@@ -427,6 +418,12 @@ def reason_for(error):
 def run_lease(files, lock, pid, lease, plan):
     try:
         plan = json.loads(plan)
+        require(isinstance(plan, dict), "plan")
+        # The named rule is needed only before create. Recovery needs the
+        # connector and original layout, never another compositor write.
+        if plan.get("kind") == "extend":
+            apply = plan.pop("apply", None)
+            require(isinstance(apply, str) and apply, "plan-lua")
         before, after, output = generated_plan(plan, lease)
         shell = os.pidfd_open(pid)
     except (OSError, ValueError) as error:
@@ -455,9 +452,9 @@ def run_lease(files, lock, pid, lease, plan):
             return 1
         try:
             if after is None:
-                create_extend(files, lock, record, before, output)
+                create_extend(files, lock, record, before, output, apply)
             else:
-                checked_eval(files, lock, plan["apply"], after)
+                apply_fill(files, lock, plan["apply"], after)
         except (OSError, ValueError, KeyError, TypeError):
             finish(files, lock, record, "refused")
             return 1

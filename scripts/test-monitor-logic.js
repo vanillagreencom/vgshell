@@ -172,15 +172,22 @@ function suite(lib, check) {
     const name = "VGS-EXTEND-1-2-3";
     const bare = monitor(1, name, { width: 1920, height: 1080, x: 1756, scale: 1 });
     const extended = lib.parseOutputs(reply([JSON.parse(NESTED_REPLY)[0], bare])).outputs;
-    check("Extend reserves an absent output without a rule", lib.extendPlan(nested.outputs, name),
-        { kind: "extend", before: nested.outputs, output: name });
+    check("Extend names only its own independent output", lib.extendPlan(nested.outputs, name),
+        { kind: "extend", before: nested.outputs, output: name,
+            apply: 'hl.monitor({ output = "VGS-EXTEND-1-2-3", mode = "1920x1080@60", position = "1756x0", scale = 1, transform = 0, disabled = false, mirror = "" })' });
+    const right = { ...nested.outputs[0], name: "DP-2", x: 1756, y: -30,
+        width: 2560, height: 1600, scale: 1.6666666, transform: 1 };
+    const off = { ...right, name: "DP-3", x: 5000, disabled: true };
+    check("Extend uses the last lit screen's rounded, rotated right edge",
+        lib.extendPlan([right, off, ...nested.outputs], name).apply,
+        'hl.monitor({ output = "VGS-EXTEND-1-2-3", mode = "1920x1080@60", position = "2716x-30", scale = 1, transform = 0, disabled = false, mirror = "" })');
     check("Extend refuses an existing connector", lib.extendPlan(extended, name), null);
     check("Extend refuses a fallback-only layout", lib.extendPlan([{ ...nested.outputs[0], name: "FALLBACK" }], name), null);
     check("Extend needs a live screen", lib.extendPlan([{ ...nested.outputs[0], disabled: true }], name), null);
     // The first output, the new one beside it, and whether it can serve.
     for (const [label, first, second, expected] of [
         ["the preferred placement", {}, {}, true],
-        ["a catch-all scale", {}, { scale: 1.5 }, true],
+        ["a different scale", {}, { scale: 1.5 }, true],
         ["another mode", {}, { width: 2560, height: 1440, refreshRate: 144 }, true],
         ["a place to the left", {}, { x: -1920 }, true],
         // 2560 / 1.6666666 is just above 1536, the edge Hyprland uses.
