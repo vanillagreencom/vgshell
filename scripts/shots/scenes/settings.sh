@@ -236,8 +236,7 @@ else:
 # status fixture's Set up token and Install
 # the tool, Automations' Enable while logged out, Agent Warden's Set up, and
 # Themes' Install browser theming once the chromium target ships. A tool a
-# plugin requires installs from Requirements, which setup-tab's and
-# traffic's requirements shots show.
+# plugin requires installs from Needs attention.
 # step_offered ID KEY: whether plugin ID's Settings page offers the step of
 # its status entry KEY.
 step_offered() { status_row "$1" "$2" | py_reply 'import json,sys; r=json.load(sys.stdin); print(str(bool(r["action"] and r["action"]["offered"])).lower())'; }
@@ -261,17 +260,16 @@ step_shot() {
     ok "skipped setup-$1-$5: $2 offers no $4 here"
     return 0
   fi
-  # The page draws its first open step's action as its one primary Button
-  # and every other as a RowAction (Steps.markPrimary), and reveals only a
-  # shown one, so the step's action is whichever of the two is revealed.
-  for control in Button RowAction; do
+  # Reveal the action in Needs attention, beside a setting or on the
+  # before tree's Setup tab.
+  for control in Button StepButton RowAction; do
     if shown="$(ipc smoke revealText "$settings_kind" vgs.settings "$control" "$4")" &&
       [[ -n $shown && $shown != absent ]]; then
       break
     fi
     shown=""
   done
-  [[ $shown =~ ^[0-9.]+$ ]] || { fail "the $4 button was not revealed: $shown"; return 0; }
+  [[ $shown == unscrolled || $shown =~ ^[0-9.]+$ ]] || { fail "the $4 button was not revealed: $shown"; return 0; }
   park_pointer
   take "setup-$1-$5"
 }
@@ -299,7 +297,7 @@ scene_setup_steps() { # MODE
   expect "the status fixture publishes a check that offers its install" ok ipc acme.status invoke set 'check={"tone":"warning","text":"Tool missing","action":true}'
   expect "the window opens the status fixture's page" ok ipc smoke invokeInstance "$settings_kind" vgs.settings openPlugin acme.status
   expect_poll "the status fixture's page is shown" '"acme.status"' settings_page
-  page_details
+  page_setup
   park_pointer
   take "setup-$1-actions"
   # The harness's loginctl sentinel answers lingering off on every host, so
@@ -330,8 +328,8 @@ scene_setup_steps() { # MODE
 # value over its save bar, under the prompt the back button then raises, dragged down
 # its scroll bar, scrolled a third and two thirds down, which match on the
 # settled bar's region, and with its Label select open, then with the
-# pointer on an entry that is not the choice; a plugin with keys; the
-# automations' page at its Status section; the Jarvis page with its
+# pointer on an entry that is not the choice; a shortcut at rest and under
+# the pointer; the automations' page at its Status section; the Jarvis page with its
 # daemon ready; the Scratchpads page at its Pads section, holding one pad; the
 # title's menu open with the pointer on its first entry, and scrolled half
 # an entry; the notifications' page scrolled to its
@@ -344,6 +342,30 @@ settings_empty() {
 }
 
 page_keys() { page_status vgs.notifications slackTokens; }
+
+# The newer row shows its tools under the pointer anywhere on the row.
+# The before tree only builds the controls while their slot is hovered.
+settings_shortcut_hover() { # MODE
+  local x y type=KeyField text="Open or close the launcher"
+  local failures_before="$failures"
+  local reader=(ToolSlot label "Type the keys" inUse)
+  if "$has_setup_tab"; then
+    type=ToolSlot
+    text="Type the keys"
+  else
+    reader=(ShortcutField shortcut toggle pointed)
+  fi
+  if ! read -r x y < <(window_point "$settings_surface" "$settings_kind" vgs.settings "$type" "$text") ||
+      [[ ! $x =~ ^[0-9]+$ || ! $y =~ ^[0-9]+$ ]]; then
+    fail "the launcher's shortcut hover target is unreadable"
+    return 1
+  fi
+  shots_baseline_safety expect "the shortcut is at rest" false ipc smoke readMatchingDescendant "$settings_kind" vgs.settings "${reader[@]}"
+  hover "$((x - 1))" "$y" && hover "$x" "$y" || { fail "the pointer did not reach the shortcut"; return 1; }
+  shots_baseline_safety expect_poll "the shortcut reports the pointer" true ipc smoke readMatchingDescendant "$settings_kind" vgs.settings "${reader[@]}"
+  if [[ $failures == "$failures_before" ]]; then take_posed "settings-$1-keys-hover"; fi
+  park_pointer
+}
 
 scene_settings() { # MODE
   # A section shot keeps its heading margin px below the area's top edge.
@@ -480,6 +502,7 @@ print(rows[0]["text"] if rows else "none")')" && [[ $row != none ]]; then
   fi
   park_pointer
   take "settings-$1-keys"
+  settings_shortcut_hover "$1"
   ipc smoke scrollTo "$settings_kind" vgs.settings 0 >/dev/null || fail "the Keys screenshot did not restore its page's scroll"
   expect_poll "the Keys screenshot leaves the page at its top" True settings_at_top
   if "$has_agent_warden"; then
@@ -512,7 +535,7 @@ EOF
     expect_poll "vgs.voice is built" True record_exists vgs.voice
     expect "the window opens the Voice page" ok ipc smoke invokeInstance "$settings_kind" vgs.settings openPlugin vgs.voice
     expect_poll "the Voice page is shown" '"vgs.voice"' settings_page
-    page_details
+    if "$has_setup_tab"; then page_details; else page_setup; fi
     expect_poll "the Voice setup row is reported" True page_reported vgs.voice
     settings_scroll_to 0 >/dev/null || fail "the Voice page did not scroll to the top"
     expect_poll "the Voice page is at its top" True settings_at_top
@@ -531,16 +554,16 @@ EOF
     expect_poll "vgs.ai-usage is built" True record_exists vgs.ai-usage
     expect "the window opens the AI Usage page" ok ipc smoke invokeInstance "$settings_kind" vgs.settings openPlugin vgs.ai-usage
     expect_poll "the AI Usage page is shown" '"vgs.ai-usage"' settings_page
-    # The manifest makes the sign-in entries optional steps, which the page
-    # draws on its Setup tab under its one Setup section.
+    # The sign-in steps sit beside their providers on Settings.
     page_status vgs.ai-usage claude
     expect_poll "the AI Usage sign-in rows are reported" True page_reported vgs.ai-usage
-    # The Setup section's heading at the top, down to Codex's sign-in row.
-    if section="$(settings_section Setup EntryRow Codex)"; then
+    local group=Providers row_type=StatusLine row_label="Codex sign-in"
+    if "$has_setup_tab"; then group=Setup; row_type=EntryRow; row_label=Codex; fi
+    if section="$(settings_section "$group" "$row_type" "$row_label")"; then
       read -r start _ _ <<<"$section"
-      settings_scroll_to "$((start - margin))" || fail "the scroll to AI Usage's Setup section failed"
+      settings_scroll_to "$((start - margin))" || fail "the scroll to AI Usage's $group section failed"
     else
-      fail "AI Usage's Setup section is unreadable: $section"
+      fail "AI Usage's $group section is unreadable: $section"
     fi
     park_pointer
     take "settings-$1-ai-usage"

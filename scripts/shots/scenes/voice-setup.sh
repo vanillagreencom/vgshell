@@ -5,9 +5,9 @@ scene_voice-setup_ships() { ships_plugin vgs.voice vgs.settings; }
 # Voice's Set up as a first-time user meets it. A tree whose Voice requires
 # voxtype and its bridge raises their requirement notice when the scene
 # enables Voice without them; that notice closes with Not now before the
-# shots. Without voxtype, Set up on
-# the Settings window raises the core's requirement notice, which a stand-in
-# bin/vgshell-pkg answers with pacman and paru, so voxtype's AUR package
+# shots. Without voxtype, Install on Settings raises the requirement
+# notice, which a stand-in bin/vgshell-pkg answers with pacman and paru,
+# so voxtype's AUR package
 # shows whatever the host runs; Escape closes it and drops the Set up it
 # owed. Then a voxtype stand-in reports the speech model missing, Set up
 # runs, the stand-in terminal runs `true` for the script (harness.sh's
@@ -17,28 +17,19 @@ scene_voice-setup_ships() { ships_plugin vgs.voice vgs.settings; }
 # which the scene enables with Silence off for it; an older one after a
 # bounded wait. Voice's Settings page is shot without voxtype and once the
 # stand-ins report the model installed and a systemctl stand-in the
-# service enabled and running, scrolled so the Setup tab's sections are
-# whole in view. A tree whose Voice dictates through the core
+# service enabled and running. The page shows Needs attention in full
+# while work remains. A tree whose Voice dictates through the core
 # (voice_dictates) has no Set up screen of its own: its setup entry's step
 # raises the notice without voxtype and opens the core's dictation setup
-# with it, over the smoke's voxtype stand-in, and its page reads Ready
-# once that stand-in reports the model. A tree whose Voice hides its setup
-# state without voxtype offers no step then: the Requirements section's
-# Install all missing raises the notice, and the page draws no chip. A
-# tree whose Voice puts its setup state in the Setup group is shot once
-# the section draws its chip. Enablement, stand-ins and the package script
-# are put back, and the Settings window is hidden again.
+# with it, over the smoke's voxtype stand-in. The ready page drops the
+# group, while a before tree retains its Done steps. Enablement, stand-ins
+# and the package script are put back, and the Settings window is hidden again.
 scene_voice-setup() { # MODE
   local voice_scene_failures="$failures"
-  local voice_found settings_found notes_found=True silence_found=false pkg_real="$sandbox/voice-setup-vgshell-pkg.real" systemctl_saved="$sandbox/voice-setup-systemctl.saved" stood=() command before notifies=false missing_chip="Requirements missing" missing_press=voice_setup_press
+  local voice_found settings_found notes_found=True silence_found=false pkg_real="$sandbox/voice-setup-vgshell-pkg.real" systemctl_saved="$sandbox/voice-setup-systemctl.saved" stood=() command before notifies=false
   voice_setup_key=vgs.voice/setup
   if voice_dictates; then
     voice_setup_key=core/dictation-setup
-    missing_chip="Setup needed"
-  fi
-  if tree_has shell/plugins/vgs.voice/VoiceLogic.js "hidden: true"; then
-    missing_chip=none
-    missing_press=voice_install_press
   fi
   voice_found="$(plugin_enabled vgs.voice)" || voice_found=unread
   settings_found="$(plugin_enabled vgs.settings)" || settings_found=unread
@@ -86,7 +77,7 @@ scene_voice-setup() { # MODE
   voice_enable_notice_closed "enabling Voice without voxtype"
   expect "no notice shows before Set up" null notice_shown
 
-  "$missing_press" "the Voice setup dialog"
+  voice_setup_press "the Voice setup dialog" Install
   expect_poll "voxtype's install raises Voice's notice" '"vgs.voice"' notice_plugin
   expect_poll "Voice's notice maps its surface" 1 layer_count vgs:notice
   expect_poll "Voice's notice holds the keyboard" true ipc smoke noticeFocused
@@ -94,7 +85,7 @@ scene_voice-setup() { # MODE
   voice_take "voice-setup-$1-dialog"
   type_keys -k Escape || fail "sending Escape to Voice's notice failed"
   expect_poll "Escape closes Voice's notice" 0 layer_count vgs:notice
-  voice_setup_page "Voice's page without voxtype" "voice-setup-$1-page-missing" "$missing_chip"
+  voice_setup_page "Voice's page without voxtype" "voice-setup-$1-page-missing" missing
 
   if voice_dictates; then
     voice_stand_ins
@@ -111,12 +102,13 @@ esac
 EOF
     chmod 755 "$shim/voxtype"
   fi
-  rescan "the voxtype stand-in is scanned"
+  voice_bridge_stand_in
+  rescan "the voxtype stand-ins are scanned"
   expect_poll "Voice finds the voxtype stand-in" true ipc smoke readInstance service vgs.voice voxtypePresent
   if voice_dictates; then
     expect_poll "the core waits for the missing fixture model" "absent idle" voice_daemon
     expect_poll "Voice offers Set up while the model is missing" setup voice_setup_wanted
-    voice_setup_page "Voice's page with Set up offered" "voice-setup-$1-page-needed" "Setup needed"
+    voice_setup_page "Voice's page with Set up offered" "voice-setup-$1-page-needed" needed
   fi
   terminal_stand_in
   capture_terminal_ready
@@ -182,7 +174,7 @@ EOF
     rescan "the ready stand-ins are scanned"
     expect_poll "Voice reads its setup ready" False voice_setup_wanted
   fi
-  voice_setup_page "Voice's page once set up" "voice-setup-$1-page-ready" "Ready"
+  voice_setup_page "Voice's page once set up" "voice-setup-$1-page-ready" ready
   if [[ $voice_found == False ]]; then
     expect "disabling vgs.voice after the Voice setup scene is allowed" ok ipc shell setPluginEnabled vgs.voice false
     expect_poll "vgs.voice is gone after the Voice setup scene" False record_exists vgs.voice
@@ -197,6 +189,7 @@ EOF
     expect_poll "vgs.notifications is gone after the Voice setup scene" False record_exists vgs.notifications
   fi
   voice_stand_ins_removed
+  rm -f -- "${shim:?}/voxtype-audio-bridge"
   if ! voice_dictates; then
     rm -f -- "${shim:?}/systemctl"
     if [[ -e $systemctl_saved ]]; then mv -- "$systemctl_saved" "$shim/systemctl"; fi
@@ -204,16 +197,6 @@ EOF
   for command in "${stood[@]}"; do rm -f -- "${shim:?}/$command"; done
   cp -- "$pkg_real" "$repo/bin/vgshell-pkg.next" && mv -T -- "$repo/bin/vgshell-pkg.next" "$repo/bin/vgshell-pkg"
   rescan "the Voice setup scene's stand-ins are removed"
-}
-
-# voice_install_press LABEL: Install all missing pressed for Voice on the
-# Settings window, through the manager's installRequirements as the
-# Requirements section's button hands it on, then the window hidden.
-voice_install_press() { # LABEL
-  expect "$1: the Settings window opens" ok ipc shell summon "$settings_kind" vgs.settings '{}'
-  expect_poll "$1: the Settings window maps" 1 settings_count
-  expect "$1: Install all missing is answered" ok ipc smoke invokeInstance "$settings_kind" vgs.settings installRequirements vgs.voice
-  settings_close
 }
 
 voice_setup_requirement() { ipc shell listPlugins | py_reply 'import json,sys; print([r["state"] for p in json.load(sys.stdin)["plugins"] if p["id"] == "vgs.voice" for r in p["requirements"] if r["name"] == sys.argv[1]][0])' "$1"; }
