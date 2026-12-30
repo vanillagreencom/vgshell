@@ -1813,6 +1813,12 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                     if (turn.stopped) return;
                     if (event.reason === "tool-calls") next(c, turn);
                     else {
+                        // A harness or wire brain can finish without any words.
+                        // Only a known final result can stand in for its reply.
+                        if (!turn.speaking && !turn.replyStarted && turn.completion !== undefined) {
+                            if (state().voiceMute.kind === "on") caption(c, turn, turn.completion);
+                            else say(c, turn, turn.completion, ["desktop"], true);
+                        }
                         clearProgress(turn);
                         turn.phase = "done";
                         c.turn = null;
@@ -1950,9 +1956,17 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     const RETRY_KEY = normalizedLine(SCREEN_RETRY.message);
     const READINESS_KEYS = new Set(Object.values(ScreenTask.READINESS_LINES).map(normalizedLine));
     function callLine(c, turn, tool, value) {
+        const result = value.results?.[0];
+        turn.completion = undefined;
+        if (value.final && tool === "screen.task") {
+            turn.completion = ScreenTask.completionLine(value.outcome, result.item.content);
+        } else if (value.final && value.outcome === "completed"
+                && ["files.write", "files.mkdir", "files.move", "files.delete"].includes(tool)) {
+            turn.completion = FAST_LINES.completed;
+        }
         const text = value.kind === "safety-refusal" ? value.message
-            : value.results[0].line === SCREEN_RETRY.line ? SCREEN_RETRY.message
-            : CALL_LINES[tool]?.[value.results[0].line ?? value.outcome];
+            : result.line === SCREEN_RETRY.line ? SCREEN_RETRY.message
+            : CALL_LINES[tool]?.[result.line ?? value.outcome];
         if (text === undefined) return true;
         try {
             const speakable = Speakable.create(LANGUAGE);

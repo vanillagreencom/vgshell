@@ -248,6 +248,18 @@ const ENDS = Object.freeze({
     "crashed-late": ["unknown", "Skydive ended with an error." + PART]
 });
 
+// A silent brain leaves the engine only the result item and its outcome.
+// Match the executor's own sentence, never the client's quoted report.
+function completionLine(outcome, content) {
+    for (const [end, [status, message]] of Object.entries(ENDS)) {
+        if (end === "stopped" || status !== outcome || !content.startsWith(message)) continue;
+        // The first sentence states the outcome. Later sentences can be
+        // directions for the brain or an account of the client's report.
+        return message.slice(0, message.indexOf(".") + 1);
+    }
+    return undefined;
+}
+
 // Audit checks the same end and cause pairs on write and on restart.
 function preflightEnd({ end, cause, repeated }) {
     if (repeated !== undefined) return false;
@@ -810,4 +822,4 @@ function install({ router, session, data, ...options }) {
     return { close() { lifetime = "closed"; return screen.close(); } };
 }
 
-module.exports = { install, start, BOUNDS, validEnd, preflightEnd, READINESS_LINES };
+module.exports = { install, start, BOUNDS, validEnd, preflightEnd, READINESS_LINES, completionLine };

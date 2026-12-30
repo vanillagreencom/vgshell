@@ -162,6 +162,11 @@ function rig(kit, server, options = {}) {
         preflight: async () => () => ({ outcome: "failed", content: options.unready.text, line: options.unready.end,
             screenTask: { end: options.unready.end } }),
         start() { assert.fail("an unready screen task cannot start"); } });
+    if (options.screenResult) router.register("screen-task", { commands: [], timeoutMs: 30000, cancellable: false,
+        start(call, done) {
+            executions.push(call);
+            done(options.screenResult);
+        } });
     if (options.fleet) router.register("guidance", { commands: [], timeoutMs: 30000, cancellable: false, fleet: () => true,
         start(call, done) {
             executions.push(call);
@@ -2070,6 +2075,38 @@ async function cases(kit, server, only = null, mutation = false) {
         assert.equal(assistantCaptions(w).filter(row => row[2] === "final").at(-1)[4], control.spoken.join(" "));
         assert.deepEqual(w.faults, []);
     }, { unready: { end, text: line } });
+
+    const completedScreen = { outcome: "completed", content: 'Skydive finished the task. It reported: "Saved the draft."',
+        labels: ["desktop", "screen"], screenTask: { end: "done" } };
+    for (const [name, result, answer, expected] of [
+        ["silent", completedScreen, "", "Skydive finished the task."],
+        ["muted", completedScreen, "", "Skydive finished the task."],
+        ["spoken", completedScreen, "The draft is saved.", "The draft is saved."],
+        ["blocked", { outcome: "failed", content: "Skydive could not finish the task.", screenTask: { end: "blocked" } },
+            "", "Skydive could not finish the task."],
+        ["folder", null, "", "Done."],
+        ["stop", completedScreen, "", ""]
+    ]) await run("completion-" + name, async w => {
+        if (name === "muted") w.runner.dispatch({ type: "voice-mute-toggle" });
+        const first = await say(w, utterance("Please finish the requested work."));
+        const call = result === null
+            ? { id: "folder", name: "files_mkdir", arguments: { path: path.join(w.workspace, "new") } }
+            : { id: "screen", name: "screen_task", arguments: { task: "Save the draft.", name: "Save draft" } };
+        const end = gate();
+        server.replies.push(calls(call), name === "stop" ? pause(end) : text(answer));
+        await confirmRelease(w);
+        await requested(w, first + 2, "the brain receives the result");
+        assert.equal(w.executions.length, 1);
+        if (name === "stop") {
+            w.runner.dispatch({ type: "stop" });
+            end.open();
+        }
+        await until(() => w.s().turn.kind === "none", "the turn ends");
+        await playOut(w);
+        assert.deepEqual(control.spoken, name === "muted" || expected === "" ? [] : [expected]);
+        assert.deepEqual(assistantCaptions(w).filter(row => row[2] === "final").map(row => row[4]), expected ? [expected] : []);
+        assert.deepEqual(w.faults, []);
+    }, { screenResult: result, actionApproval: true, filesExecutor: true });
 
     await run("screen-setup-answer", async w => {
         await say(w, utterance("How do I use Skydive?"));
@@ -4755,6 +4792,7 @@ async function groupPlants(root, server) {
         ["fleet-route-kept", "fleetRoute(router.offer()) !== c.fleet", "false", "fleet-route"],
         ["fleet-resume-route-kept", "fleetRoute(router.offer()) !== c.fleet", "c.owner === e.owner && fleetRoute(router.offer()) !== c.fleet", "fleet-route-resume"],
         ["fixed-line-repeated", "            if (turn.fixed.has(key)) return;\n", "", "screen-signed-out"],
+        ["silent-completion", "if (!turn.speaking && !turn.replyStarted && turn.completion !== undefined)", "if (false)", "completion-silent"],
         ["fleet-line-early", "            if (!fromCall && key === HANDOFF_KEY) return;\n", "", "fleet-request-before-and-after"],
         ["fast-match", "whole ? Tools.match(e.text) : null;", "null;", "fast-path"],
         ["fast-account", "c.results.push(fastAccount(turn.fast.e.text, call, outcome, item));", "", "fast-path"],
