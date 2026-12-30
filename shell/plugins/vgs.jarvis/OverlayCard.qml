@@ -43,16 +43,14 @@ Item {
     // The height the layer leaves the box on the orb's free side, which a
     // long payload scrolls within.
     property real room: 0
-    // The held request, or null, its seconds left, and its answers' keys
-    // and Confirm's locked reason, "" for none.
+    // The held request, or null, its seconds left, and Confirm's locked
+    // reason, "" for none.
     property var hold: null
     property int holdLeft: 0
     readonly property int holdWarning: 10
     // The countdown's step in ms, over which the running-out border moves
     // from one second's length to the next (Bubble's countdown).
     property int holdStep: 1000
-    property string cancelKey: ""
-    property string confirmKey: ""
     property string unavailableReason: ""
     // A muted answer's words, which stream into the body.
     property string answerText: ""
@@ -63,12 +61,6 @@ Item {
     component Answer: Button {
         required property var look
         property bool quiet: false
-        // The answer's key, on hover and keyboard focus: the
-        // shared button draws no key inside it. A locked answer shows its
-        // reason instead (Button's disabledReason).
-        property string shortcut: ""
-        readonly property string hint: shortcut === "" ? "" : "Shortcut: " + shortcut
-        Tooltip { text: parent.disabledReason === "" ? parent.hint : "" }
         readonly property var form: quiet ? look.answer.quiet : variant === "danger" ? look.answer.danger : look.answer.tinted
         size: "sm"
         controlHeight: look.answer.height
@@ -889,7 +881,6 @@ Item {
                     Answer {
                         id: cancel
                         look: box.look
-                        shortcut: box.cancelKey
                         variant: "ghost"
                         quiet: true
                         width: (answerButtons.width - answerButtons.spacing) / 2
@@ -899,7 +890,6 @@ Item {
                     Answer {
                         id: confirm
                         look: box.look
-                        shortcut: box.confirmKey
                         variant: box.hold !== null && box.hold.destructive ? "danger" : "secondary"
                         iconName: variant === "danger" ? "circle-alert" : ""
                         width: (answerButtons.width - answerButtons.spacing) / 2

@@ -767,11 +767,11 @@ MUTATIONS = {
     "launcher-unresolved-tui": Binding(
         "shell/plugins/vgs.launcher/Launcher.qml", "Item", "onTuiEntriesChanged", "{}", "root",
     ),
-    "launcher-row-image-hint": (
+    "launcher-row-image-action": (
         Binding("shell/plugins/vgs.launcher/LauncherRow.qml", "Item", "imageShown", "imageIcon", "row"),
         Binding(
-            "shell/plugins/vgs.launcher/LauncherRow.qml", "Item", "openWithHintShown",
-            'live && hasCursor && (kind === "file" || kind === "folder")', "row",
+            "shell/plugins/vgs.launcher/LauncherRow.qml", "Loader", "visible",
+            "row.hasCursor && row.isFile", "openWith",
         ),
     ),
     "lock-stand-in-check": (

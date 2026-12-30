@@ -12,8 +12,6 @@ Item {
     width: 640
     height: 600
 
-    // The panel's surface under the rows, as ThemesPanel draws it.
-    Surface { id: panel; width: Theme.size.panel.lg; height: 400 }
     Column {
         id: rows
         width: Theme.size.panel.lg
@@ -28,7 +26,6 @@ Item {
             rowKey: "own"
             currentKey: "own"
             listActiveFocus: true
-            hintGround: panel.hintGround
             swatch: ({background: Theme.color.background, foreground: Theme.color.text,
                       accent: Theme.color.accent, success: Theme.color.success,
                       warning: Theme.color.warning, danger: Theme.color.danger, info: Theme.color.info})
@@ -41,6 +38,11 @@ Item {
             actionLabel: "Install"
             packageState: "catalog"
         }
+    }
+
+    Component {
+        id: themesPanel
+        ThemesPanel { width: Theme.size.panel.lg; height: 600 }
     }
 
     Component {
@@ -166,36 +168,45 @@ Item {
             verify(nearerOwnName(detached));
         }
 
-        // The selected row's Alt+D keys stand on the list plate, which
-        // shows through their translucent fill. On the ground the panel
-        // hands, their ink keeps the text floor there.
-        function test_selected_row_keys_read_on_the_list_plate_data() {
-            return [
-                { tag: "glass off", appearance: "", ground: () => Theme.surface.level.base.background },
-                { tag: "glass on", appearance: JSON.stringify({ glassSurfaces: { windows: "on", tooltips: "on", flyouts: "on", menus: "on", launcher: "on", notifications: "on", jarvis: "on", dialogs: "on", indicators: "on", clipboard: "on" } }), ground: () => Theme.glassSolid(Qt.color(Theme.themeGlass.glass.themed)) }
-            ];
+        // An installed catalog theme with undownloaded wallpapers has a
+        // second action. Both inputs must ask for its wallpapers, not apply it.
+        function test_catalog_wallpapers_data() {
+            return [{ tag: "pointer", pointer: true }, { tag: "keyboard", pointer: false }];
         }
 
-        // The selected row's Alt+D keys stand on the list plate, which
-        // shows through their translucent fill, over the ground the panel's
-        // surface publishes: its own fill, or its glass made opaque.
-        function test_selected_row_keys_read_on_the_list_plate(data) {
-            Theme.appearanceInput = data.appearance;
-            own.installed = true;
-            own.applicable = true;
-            own.actionLabel = "Download wallpapers";
-            const chord = find(own, child => child.shortcut === "ALT+D");
-            verify(chord !== null && chord.visible, "the selected row shows Alt+D");
-            const over = (fill, base) => Qt.rgba(base.r + (fill.r - base.r) * fill.a, base.g + (fill.g - base.g) * fill.a, base.b + (fill.b - base.b) * fill.a, 1);
-            const ground = over(Qt.color(Theme.kbd.background), over(Qt.color(Theme.listItem.selected), Qt.color(data.ground())));
-            verify(Theme.contrastRatio(Qt.color(Theme.kbd.foreground), ground) < 4.5, "the default key ink fails this plate");
-            const keys = chord.children.filter(child => child.ink !== undefined);
-            compare(keys.length, 2);
-            for (const key of keys) verify(Theme.contrastRatio(key.children[0].color, ground) >= 4.5, "a key on the plate reads " + Theme.contrastRatio(key.children[0].color, ground));
-            Theme.appearanceInput = "";
-            own.installed = false;
-            own.applicable = false;
-            own.actionLabel = "Install";
+        function test_catalog_wallpapers(data) {
+            const panel = createTemporaryObject(themesPanel, rows.parent);
+            const entry = {
+                name: "sample", mode: "dark", palette: {}, installed: true,
+                definitionUpdate: false, imageryUpdate: false, imageryInstalled: false,
+                imagery: { size: 1200 }
+            };
+            const calls = [];
+            panel.shell = {
+                theme: {
+                    listing: { packages: [], file: null },
+                    last: { applying: null, result: null, downloading: null },
+                    wallpapers: name => { calls.push(["wallpapers", name]); return "ok"; },
+                    apply: name => { calls.push(["apply", name]); return "ok"; }
+                },
+                ipc: {
+                    call: verb => verb === "browser-data"
+                        ? JSON.stringify({ revision: 1, listReason: "", catalog: { reason: null, entries: [entry] } })
+                        : "ok"
+                }
+            };
+            panel.open("{}");
+            panel.initialFocus.forceActiveFocus(Qt.TabFocusReason);
+            verify(renderedFrame(panel));
+            const row = panel.rowItemAt(0);
+            verify(row.selected);
+            compare(find(row, item => item instanceof KeyCaps), null);
+            const link = action(row);
+            verify(link.visible && link.enabled);
+            if (data.pointer) mouseClick(link);
+            else keyClick(Qt.Key_D, Qt.AltModifier);
+            compare(calls, [["wallpapers", "sample"]]);
         }
+
     }
 }

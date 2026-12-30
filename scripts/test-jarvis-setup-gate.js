@@ -1052,26 +1052,18 @@ function helloSettings(gate, serviceSource, providers, manifest, settings, reade
     return JSON.parse(wire).settings;
 }
 
-// The console under a voice that takes speech only: its notice says how to
-// talk in the talk sentence (SetupGate.talkHint) of the Hold to talk
-// preference.
-function verifyConsoleTalk(gate, consoleSource) {
-    const named = ["speechOnlyLine"].map(name =>
-        consoleSource.match(new RegExp("^    function " + name + "\\([a-z, ]*\\) \\{\\n[\\s\\S]*?^    \\}", "m")));
-    assert.ok(named.every(found => found !== null), "the console's talk functions");
-    const scope = { Gate: gate, PageReference: pageReference };
-    vm.runInNewContext(named.map(found => found[0]).join("\n"), scope);
-    assert.ok(/readonly property string talkLine: Gate\.talkHint\(shell !== null && shell\.settings\.holdToTalk, spelledKeys\.talk\) \+ "\."/.test(consoleSource),
-        "the console uses the saved Hold to talk preference");
-    assert.ok(consoleSource.includes("readonly property var spelledKeys: WidgetView.spelledKeys("), "the console spells the keys as the bar does");
-    for (const hold of [false, true])
-        for (const key of ["Super+J", null, "[Shortcut settings](page:vgs.settings)"]) {
-            const talk = gate.talkHint(hold, key) + ".";
-            const line = scope.speechOnlyLine({ tone: "info", text: "Gemini Live" }, talk);
-            const ending = key === "Super+J" ? " " + talk : key === null
-                ? "\n[Set Talk key](page:vgs.jarvis/Settings/Keys)" : "\n[Set Talk key](page:vgs.settings)";
-            assert.equal(line, "Gemini Live takes speech only." + ending, hold + " " + key + ": speech-only repair links have their own action line");
-        }
+// A duplex voice links the current Talk binding in both input modes.
+function verifyConsoleTalk(consoleSource) {
+    const speech = consoleSource.match(/^    function speechOnlyLine\(route, hold\) \{\n[\s\S]*?^    \}/m);
+    assert.ok(speech, "the console's speech-only notice");
+    const scope = {};
+    vm.runInNewContext(speech[0], scope);
+    const lines = [true, false].map(hold => scope.speechOnlyLine({ tone: "info", text: "Gemini Live" }, hold));
+    assert.notEqual(lines[0], lines[1], "the two input modes have different instructions");
+    for (const line of lines) {
+        const links = pageReference.references(line).links.map(link => [link.page, link.tab]);
+        assert.deepEqual(plain(links), [["vgs.jarvis", "Settings/Keys"]]);
+    }
 }
 
 // The account reader's shipped publication as a script over `root`: publish
@@ -2968,7 +2960,7 @@ function verifyLimitPresentation(gate) {
     vm.runInNewContext(refusalText[0], refusalContext);
     assert.ok(refusalText[0].includes("Gate.numberText(messageLimit.maximum)"), "the typed rejection renders its actual bound");
     assert.equal(typeof refusalContext.refusalText("say-text"), "string", "the typed rejection renders without a QML-only formatter");
-    verifyConsoleTalk(gate, consoleSource);
+    verifyConsoleTalk(consoleSource);
     const fileProblem = consoleSource.match(/LinkText\s*\{[^}]*text: root\.memoryProblemText\(modelData\.problem\)[^}]*onPageActivated:/);
     assert.ok(fileProblem, "the console draws memory file references with an open handler");
     const layers = { "home/persona": "/.agents/skills/jarvis/persona.md", "home/AGENTS.md": "/AGENTS.md", "home/voice-rules": "/skills/",
@@ -3608,12 +3600,10 @@ try {
     console.log("test-jarvis-setup-gate: case=home-switch passed=true");
     const consoleText = fs.readFileSync(path.join(path.dirname(file), "Console.qml"), "utf8");
     for (const [label, needle, replacement] of [
-        ["console-talk-line-fixed", 'readonly property string talkLine: Gate.talkHint(shell !== null && shell.settings.holdToTalk, spelledKeys.talk) + "."',
-            'readonly property string talkLine: "Tap or hold " + spelledKeys.talk + ", then speak."'],
-        ["console-speech-line-drops-talk", 'message + " " + talk',
-            'message']]) {
+        ["console-talk-link", "page:vgs.jarvis/Settings/Keys", "page:vgs.jarvis/Settings"],
+        ["console-talk-mode", "return message + (hold ?", "return message + (true ?"]]) {
         assert.equal(consoleText.split(needle).length, 2, label + ": the text to replace occurs once");
-        assert.throws(() => verifyConsoleTalk(load(file), consoleText.replace(needle, replacement)), assert.AssertionError, label + " must turn red");
+        assert.throws(() => verifyConsoleTalk(consoleText.replace(needle, replacement)), assert.AssertionError, label + " must turn red");
         console.log("test-jarvis-setup-gate: control=" + label + " rejected=true");
     }
     {

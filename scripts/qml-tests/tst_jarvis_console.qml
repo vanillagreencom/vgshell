@@ -23,7 +23,6 @@ Item {
 
     property var recoveryConsole: null
     property int destroyedRecoveryConsoles: 0
-    property var savedShortcutNames: null
 
     // Status values over Session's initial record with REGIONS set, the
     // AI model the daemon names beside it.
@@ -65,8 +64,6 @@ Item {
 
         function init() {
             UnitTheme.reset();
-            root.savedShortcutNames = ShortcutLabels.names;
-            ShortcutLabels.names = Object.assign({}, ShortcutLabels.symbolNames, { "CODE:44": { keysym: "j", codepoint: 106 } });
             jarvisConsole.close();
             jarvisConsole.historyType = 0;
             historyControls(jarvisConsole).search.text = "";
@@ -233,7 +230,6 @@ Item {
             jarvisConsole.close();
             jarvisConsole.visible = true;
             wait(0);
-            ShortcutLabels.names = root.savedShortcutNames;
         }
 
         // Each section holds its own tasks under a filter that counts what
@@ -1158,8 +1154,6 @@ Item {
 
         function setRegions(regions) {
             const shell = root.shellWith(regions === null ? {} : root.values(regions));
-            // With no Talk key the speech hint itself is a focusable link.
-            shell.shortcut.keys.talk = "";
             jarvisConsole.shell = shell;
         }
 
@@ -1358,8 +1352,14 @@ Item {
             const controls = composerControls();
             verify(controls.speechHint.visible);
             verify(controls.speechHint.text.indexOf("Fixture cloud voice") !== -1, "Console retains its voice reading");
-            verify(controls.speechHint.text.indexOf(jarvisConsole.talkLine) !== -1, "Console retains the current Talk guidance");
-            verify(jarvisConsole.talkLine.indexOf("Super+J") !== -1);
+            const link = PageReference.parse(controls.speechHint.text);
+            compare([link.page, link.tab], ["vgs.jarvis", "Settings/Keys"]);
+            verify(!link.text.includes("Super+J") && !link.text.includes("code:44"));
+            const opened = [];
+            shell.surfaces.openPage = (page, tab) => opened.push([page, tab]);
+            controls.speechHint.forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Return);
+            compare(opened, [["vgs.jarvis", "Settings/Keys"]]);
         }
 
         // Tab runs through the header and Chat as one chain, from History to
@@ -1381,12 +1381,12 @@ Item {
             const speech = collect(jarvisConsole, n => n instanceof Callout && n.visible && n.text === jarvisConsole.speechOnlyText, [])[0];
             const heads = ["historyAction", "tasksAction", "newConversationAction", "moreButton", "settingsButton"].map(header);
             const box = [controls.entry].concat(data.last === "send" ? [controls.send] : data.last === "stop" ? [controls.stop] : []);
-            const chat = speech !== undefined ? [speech.firstStop].concat(box) : box;
+            const chat = speech !== undefined ? [speech.firstStop, ...collect(speech, n => n instanceof RowAction && n.visible, [])].concat(box) : box;
             verify(heads.concat(chat).every(item => item !== undefined && item !== null && item.visible), "every stop shows");
             heads[0].forceActiveFocus(Qt.TabFocusReason);
             for (const next of heads.slice(1).concat(chat, [heads[0]])) {
                 keyClick(Qt.Key_Tab);
-                tryCompare(next, "activeFocus", true);
+                tryCompare(next, "activeFocus", true, 1000, "Tab to " + next);
             }
             // Backtab skips the speech-only notice: the message box goes
             // straight back to Settings.

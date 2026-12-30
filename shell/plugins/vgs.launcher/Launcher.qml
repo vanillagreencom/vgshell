@@ -774,6 +774,7 @@ Item {
     }
 
     function showOpenWith(path, name) {
+        Ui.KeyNavLogic.returnFocus(field);
         fileFlyout.dismiss();
         openWithTarget = { path: path, name: name };
         openWithApps = [];
@@ -1049,8 +1050,7 @@ Item {
 
     // ------------------------------------------------------------ drawing
 
-    // The shared hint resolves ink for the same glass branch the card
-    // draws, including the selected plate and its full sheen range.
+    // The launcher latency probe reads the card and plate's glass branch.
     readonly property var hintBackgroundContext: ({ fill: card.effectiveFill, plate: look.highlight.plate, sheen: look.highlight.sheen })
 
     // A click outside the card closes it.

@@ -292,7 +292,6 @@ Item {
     implicitHeight: layout.implicitHeight
 
     Surface {
-        id: panelSurface
         anchors.fill: parent
     }
 
@@ -506,8 +505,6 @@ Item {
                             source: entry.mode + ", " + root.wallpaperText(entry)
                             packageState: "catalog"
                             swatch: root.catalogSwatch(entry)
-                            // The rows lie over the panel's surface, not inside it.
-                            hintGround: panelSurface.hintGround
                             installed: entry.installed
                             displayed: entry.installed && entry.name === Theme.name
                             definitionUpdate: entry.definitionUpdate

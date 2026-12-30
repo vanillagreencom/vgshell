@@ -229,8 +229,11 @@ expect_poll "the search ranks the planted application first" '["app", "Smoke Lau
 # row shows the application glyph on a tile, so its title never keeps an empty tile's
 # indentation. The control is at the end of the file search block.
 glyph_tiles() { ipc smoke itemValues overlay vgs.launcher IconTile iconName,visible | py_reply 'import json,sys; print("app-window" in [v["iconName"] for v in json.load(sys.stdin) if v["visible"]])'; }
-# Whether the row under the cursor draws its Shift+Enter open with hint.
-cursor_hint() { ipc smoke readMatchingDescendant overlay vgs.launcher LauncherRow hasCursor true openWithHintShown; }
+# The row under the cursor alone offers Open with until its flyout opens.
+open_with_shown() {
+  ipc smoke itemValues overlay vgs.launcher Button text,visible | py_reply 'import json,sys
+print(json.dumps(sum(1 for v in json.load(sys.stdin) if v["text"] == "Open with" and v["visible"]) == 1))'
+}
 expect_poll "an application whose icon no theme has shows the glyph tile" True glyph_tiles
 type_keys -k Return || fail "sending Return failed"
 expect_poll "Enter launched the application" True bash -c '[[ -f $1 ]] && echo True' _ "$home/launched-app"
@@ -990,17 +993,17 @@ expect "the launcher summons for files" ok ipc shell summon overlay vgs.launcher
 expect_poll "f: lists both files of one name, newest first" '[["smoke-report.txt", "~/launcher-files"], ["smoke-report.txt", "~/launcher-files/older"]]' rows_of file
 expect "the file index lives in the launcher's cache" True bash -c '[[ -s $1 ]] && echo True' _ "$home/.cache/vgshell/launcher/f.idx"
 selected_before_flyout="$(read_launcher selectedIndex)"
-expect_poll "the selected file draws its open with hint" true cursor_hint
+expect_poll "the selected file draws its Open with button" true open_with_shown
 type_keys -k Menu || fail "opening the file flyout with the Menu key failed"
 expect_poll "Menu opens the selected file's flyout" true ipc smoke readShownDescendant overlay vgs.launcher ContextMenu opened
-expect_poll "the file's open flyout hides its open with hint" false cursor_hint
+expect_poll "the file's open flyout hides its Open with button" false open_with_shown
 expect_poll "the file flyout has a keyboard selection" 0 ipc smoke readShownDescendant overlay vgs.launcher ContextMenu hovered
 type_keys -k Down || fail "sending Down in the file flyout failed"
 expect "Down in the file flyout leaves the launcher list selection alone" "$selected_before_flyout" read_launcher selectedIndex
 expect_poll "Down in the file flyout moves its own selection" 1 ipc smoke readShownDescendant overlay vgs.launcher ContextMenu hovered
 type_keys -k Escape || fail "closing the file flyout with Escape failed"
 expect_poll "Escape closes the file flyout and keeps the launcher open" false ipc smoke readShownDescendant overlay vgs.launcher ContextMenu opened
-expect_poll "the closed flyout gives the file its open with hint back" true cursor_hint
+expect_poll "the closed flyout gives the file its Open with button back" true open_with_shown
 type_keys -M shift -k F10 -m shift || fail "opening the file flyout with Shift+F10 failed"
 expect_poll "Shift+F10 opens the selected file's flyout" true ipc smoke readShownDescendant overlay vgs.launcher ContextMenu opened
 type_keys -k Escape || fail "closing the Shift+F10 flyout failed"
@@ -1021,15 +1024,15 @@ rm -f -- "${home:?}/.cache/vgshell/launcher"
 expect_poll "no file search helper outlives the launcher" 0 file_search_children
 # Control: a copy of the row that shows its image slot whatever the image
 # loaded draws no glyph tile for the same application, and one that keeps
-# its open with hint whatever flyout is open draws it under the file's.
+# its Open with button whatever flyout is open draws it under the file's.
 row_qml="$repo/shell/plugins/vgs.launcher/LauncherRow.qml"
 cp -p -- "$row_qml" "$sandbox/LauncherRow.qml.kept" ||
-  { fail "the launcher image hint control could not save its source"; return 1; }
+  { fail "the launcher image and action control could not save its source"; return 1; }
 smoke_row_abandon=(launcher_publish "$row_qml" "$sandbox/LauncherRow.qml.kept")
-if ! copy_tree launcher-row-image-hint ||
-  ! python3 -B "$repo/scripts/smoke/mutate.py" launcher-row-image-hint "$sandbox" ||
-  ! launcher_publish "$row_qml" "$sandbox/tree-launcher-row-image-hint/shell/plugins/vgs.launcher/LauncherRow.qml"; then
-  fail "the launcher image hint control could not be prepared"
+if ! copy_tree launcher-row-image-action ||
+  ! python3 -B "$repo/scripts/smoke/mutate.py" launcher-row-image-action "$sandbox" ||
+  ! launcher_publish "$row_qml" "$sandbox/tree-launcher-row-image-action/shell/plugins/vgs.launcher/LauncherRow.qml"; then
+  fail "the launcher image and action control could not be prepared"
   return 1
 fi
 rescan "a rescan builds the row copy that always shows its image slot"
@@ -1044,7 +1047,7 @@ expect_poll "the row copy lists the files" '[["smoke-report.txt", "~/launcher-fi
 focused
 type_keys -k Menu || fail "opening the row copy's file flyout failed"
 expect_poll "Menu opens the row copy's file flyout" true ipc smoke readShownDescendant overlay vgs.launcher ContextMenu opened
-expect_poll "control: the row copy keeps its open with hint under the flyout" true cursor_hint
+expect_poll "control: the row copy keeps its Open with button under the flyout" true open_with_shown
 type_keys -k Escape -k Escape -k Escape || fail "sending Escape failed"
 expect_poll "the row copy's file search closed" 0 layer_count vgs:overlay
 launcher_publish "$row_qml" "$sandbox/LauncherRow.qml.kept"

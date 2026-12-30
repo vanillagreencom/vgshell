@@ -545,13 +545,12 @@ jarvis_bubble_orb_diameter() {
   box="$(jarvis_bubble_required_box ParticleOrb active true)" || return 1
   python3 -c 'import json,sys; x,y,w,h=json.loads(sys.argv[1]); print(round(w) if w>0 and w==h else "invalid")' "$box"
 }
-# Whether each drawn answer names its key on hover and focus: `keys`, or
-# `unnamed` where one names none.
+# Both answers must be drawn without a shortcut or a hint.
 jarvis_bubble_answer_keys() {
-  ipc smoke layerItems vgs.jarvis Answer hint,visible | py_reply '
+  ipc smoke layerItems vgs.jarvis Answer shortcut,hint,visible | py_reply '
 import json,sys
 rows=[v for _,_,v in json.load(sys.stdin) if v["visible"]]
-print("keys" if len(rows)==2 and all(v["hint"] for v in rows) else "unnamed")
+print("unnamed" if len(rows)==2 and all(not v.get("hint") and not v.get("shortcut") for v in rows) else "unexpected")
 '
 }
 # The drawn orb's centre against its one place: the layer's middle, the
@@ -1133,7 +1132,7 @@ for jarvis_bubble_answer in key Delete Cancel Yes No; do
   expect_poll "a held request draws the confirming look" confirming jarvis_bubble_look
   geometry expect "the held request leaves the orb in its place" fixed jarvis_bubble_centre
   expect "Stop steps aside for the held request's own Cancel" 0 jarvis_bubble_buttons "Stop Jarvis"
-  expect "each answer names its key on hover and focus" keys jarvis_bubble_answer_keys
+  expect "neither answer names a key" unnamed jarvis_bubble_answer_keys
   expect "the request's card draws no status line" none jarvis_bubble_status
   expect "the drawn hold binds its typed call and ordered button roles without a duplicate caption" 1 jarvis_bubble_request
   expect "drawing a hold starts no request" "$jarvis_bubble_before" jarvis_key_effects "$jarvis_bubble_effect"

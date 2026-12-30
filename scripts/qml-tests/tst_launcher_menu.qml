@@ -21,8 +21,6 @@ Item {
     id: root
     width: 800
     height: 600
-    property var rowLauncher: hintLauncher
-
     Launcher {
         id: realLauncher
         anchors.fill: parent
@@ -30,45 +28,9 @@ Item {
 
     FontMetrics { id: headerMetrics }
 
-    // A selected file/folder row uses the real delegate inside its view.
-    QtObject {
-        id: hintLauncher
-        property bool cursorActive: true
-        property int selectedIndex: 0
-        property int layoutSerial: 0
-        property string filterText: "f: sample"
-        property string flyoutPath: ""
-        property var freshIds: ({})
-        readonly property var listMotion: realLauncher.listMotion
-        readonly property var hintBackgroundContext: realLauncher.hintBackgroundContext
-        function rowHeightFor(detail) { return 56; }
-        function selectFromPointer(index, item, point) {}
-    }
-    ListView {
-        id: hintList
-        y: 500
-        width: 600
-        height: 60
-        model: 1
-        property string entryKind: "file"
-        delegate: LauncherRow {
-            width: hintList.width
-            look: realLauncher.look
-            listMotion: hintLauncher.listMotion
-            launcher: root.rowLauncher
-            plate: hintPlate
-            itemId: "hint-file"
-            kind: hintList.entryKind
-            icon: ""
-            appIcon: ""
-            label: "Sample"
-            target: ""
-            detail: "/sandbox"
-            path: "/sandbox/sample"
-            childCount: 0
-            section: "files"
-        }
-        ListCursor { id: hintPlate; parent: hintList.contentItem }
+    Component {
+        id: fileLauncher
+        Launcher { anchors.fill: parent }
     }
 
     Component {
@@ -93,7 +55,6 @@ Item {
         when: windowShown
 
         function init() {
-            root.rowLauncher = hintLauncher;
             UnitTheme.reset();
             Theme.appearanceInput = JSON.stringify({ glassSurfaces: { windows: "on", tooltips: "on", flyouts: "on", menus: "on", launcher: "on", notifications: "on", jarvis: "on", dialogs: "on", indicators: "on", clipboard: "on" } });
         }
@@ -102,44 +63,84 @@ Item {
             Theme.appearanceInput = "";
         }
 
-        function test_selected_file_and_folder_use_the_shared_hint() {
-            const descendants = item => {
-                const found = [item];
-                for (let i = 0; i < found.length; i++)
-                    for (const child of found[i].children || []) found.push(child);
-                return found;
+        // Only the selected row's button and Shift+Enter should open the
+        // application list for that path.
+        function test_open_with_data() {
+            return [
+                { tag: "file", query: "f: sample" },
+                { tag: "folder", query: "F: sample" }
+            ];
+        }
+
+        function test_open_with(data) {
+            const launcher = createTemporaryObject(fileLauncher, root);
+            const path = "/sandbox/sample";
+            launcher.shippedSettled = true;
+            launcher.userSettled = true;
+            launcher.rowsLoaded = true;
+            launcher.filterText = data.query;
+            launcher.cursorActive = true;
+            launcher.show();
+            // Supply the file helper's rows after icon resolution. The
+            // offscreen Quickshell has no iconPath; an empty icon uses
+            // the launcher's glyph. Escape rebuilds from the helper again.
+            const results = [
+                launcher.row("file:" + path, data.tag, "", "", "sample", "", "/sandbox", path),
+                launcher.row("file:/sandbox/other/sample", data.tag, "", "", "sample", "", "/sandbox/other", "/sandbox/other/sample")
+            ];
+            const restoreResults = () => {
+                launcher.reconcileRows(results, true);
+                launcher.layoutSerial++;
             };
-            tryVerify(() => hintList.itemAtIndex(0) !== null);
-            const row = hintList.itemAtIndex(0);
-            const hint = descendants(row).find(item => String(item).indexOf("KeyHints") === 0);
-            verify(hint !== undefined, "the delegate composes the shared hint");
-            for (const kind of ["file", "folder"]) {
-                hintList.entryKind = kind;
-                hintLauncher.flyoutPath = "";
-                hintLauncher.cursorActive = true;
-                verify(waitForPolish(root.Window.window));
-                compare(row.openWithHintShown, true);
-                compare(hint.visible, true);
-                compare(hint.afterActions, false);
-                compare(hint.hints.length, 1);
-                compare(hint.hints[0].key, "Shift+Enter");
-                verify(hint.width > 0);
-                const at = hint.mapToItem(row, 0, 0);
-                verify(at.x >= 0 && at.x + hint.width <= row.width, "the reserved hint width fits the row");
-                hintLauncher.flyoutPath = row.path;
-                compare(hint.visible, false, "the file flyout covers this hint");
-                hintLauncher.flyoutPath = "";
-                hintLauncher.cursorActive = false;
-                compare(hint.visible, false, "an unselected row has no hint");
-            }
-            hintLauncher.cursorActive = true;
-            try {
-                root.rowLauncher = null;
-                compare(row.live, false);
-                compare(hint.backgroundContext, null, "the released launcher leaves no hint background");
-            } finally {
-                root.rowLauncher = hintLauncher;
-            }
+            restoreResults();
+            tryVerify(() => launcher.selectedFileRow() !== null);
+            const field = headerParts(launcher).field;
+            tryVerify(() => field.activeFocus);
+            const find = item => {
+                if (item instanceof LauncherRow && item.hasCursor) return item;
+                for (const child of item.children) {
+                    const row = find(child);
+                    if (row) return row;
+                }
+                return null;
+            };
+            tryVerify(() => find(launcher) !== null);
+            const row = find(launcher);
+            const other = row.ListView.view.itemAtIndex(1);
+            verify(other !== null);
+            const otherButton = other.children.find(child => child instanceof Loader).item;
+            verify(!otherButton.visible && !otherButton.activeFocus && !otherButton.focus);
+            const button = row.children.find(child => child instanceof Loader).item;
+            verify(button.visible);
+            const at = button.mapToItem(row, 0, 0);
+            verify(button.width > 0 && at.x >= 0 && at.x + button.width <= row.width);
+            verify(!row.children.some(child => child instanceof KeyHints));
+            tryCompare(row, "opacity", 1);
+            const title = row.children.find(child => child instanceof Column).children[0];
+            const geometry = [title.x, title.y, title.width];
+            launcher.cursorActive = false;
+            compare(button.visible, false);
+            compare([title.x, title.y, title.width], geometry);
+            launcher.cursorActive = true;
+            mouseClick(button);
+            compare(launcher.openWithTarget.path, path);
+            verify(field.activeFocus);
+            keyClick(Qt.Key_Escape);
+            compare(launcher.openWithTarget, null);
+            verify(field.activeFocus);
+            restoreResults();
+            keyClick(Qt.Key_Return, Qt.ShiftModifier);
+            compare(launcher.openWithTarget.path, path);
+            keyClick(Qt.Key_Escape);
+            restoreResults();
+            tryVerify(() => find(launcher) !== null);
+            const next = find(launcher).children.find(child => child instanceof Loader).item;
+            next.forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Return);
+            compare(launcher.openWithTarget.path, path);
+            keyClick(Qt.Key_Escape);
+            compare(launcher.openWithTarget, null);
+            verify(field.activeFocus);
         }
 
         // The flyout among the launcher's children, and its glass surface.
@@ -216,14 +217,14 @@ Item {
         }
 
         // The header row's search field, its drawn line and its magnifier.
-        function headerParts() {
+        function headerParts(launcher = realLauncher) {
             let field = null;
             const walk = item => {
                 if (field !== null) return;
                 if (item.cursorRectangle !== undefined && item.selectionColor !== undefined) field = item;
                 else for (const child of item.children) walk(child);
             };
-            walk(realLauncher);
+            walk(launcher);
             verify(field !== null, "the launcher holds its search field");
             const row = field.parent;
             return {

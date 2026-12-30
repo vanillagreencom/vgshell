@@ -161,14 +161,10 @@ FocusScope {
     readonly property bool waitingForMain: state !== null && state.forwardWait.kind === "waiting"
     // The header's status chip: the bar widget's own state reading.
     readonly property var statusLook: WidgetView.stateView(values, Providers.cloudVoice(shell === null ? "" : shell.settings.voiceProvider))
-    // The shortcut keys as people read them, the bar's own spelling.
-    readonly property var spelledKeys: WidgetView.spelledKeys(shell === null ? null : shell.shortcut.keys, ShortcutLabels.shortcutText)
-    // How to talk now: the sentence the Voice step and the bar say it with.
-    readonly property string talkLine: Gate.talkHint(shell !== null && shell.settings.holdToTalk, spelledKeys.talk) + "."
     // Chat's first control: the message box, locked under a voice that
     // takes speech only, so the reason it gives stays in reach.
     readonly property Item composerFocus: entryField
-    readonly property string speechOnlyText: speechOnlyLine(values.voiceRoute, talkLine)
+    readonly property string speechOnlyText: speechOnlyLine(values.voiceRoute, shell !== null && shell.settings.holdToTalk)
     // The model and effort choices the plugin offers for the chosen sign-in
     // (Accounts.qml), each { label, value }.
     readonly property var modelChoices: Array.isArray(values.models) ? values.models : []
@@ -380,13 +376,12 @@ FocusScope {
     }
 
     // The notice over the locked message box under a voice that takes
-    // speech only (ROUTE, the Voice provider reading), saying how to talk
-    // (TALK).
-    function speechOnlyLine(route, talk) {
+    // speech only. The Talk link opens the current binding in Settings.
+    function speechOnlyLine(route, hold) {
         const message = (route === undefined || route === null ? "This voice" : route.text) + " takes speech only.";
-        const repair = PageReference.parse(talk);
-        return repair.page === "" ? message + " " + talk
-            : message + "\n[Set Talk key](page:" + repair.page + (repair.tab === "" ? "" : "/" + repair.tab) + ")";
+        const talk = "[Talk key](page:vgs.jarvis/Settings/Keys)";
+        return message + (hold ? " Hold the " + talk + " while you speak."
+            : " Press the " + talk + " to talk, then press it again to finish.");
     }
 
     // Chat's line for REACH, the daemon's reading of this computer's role

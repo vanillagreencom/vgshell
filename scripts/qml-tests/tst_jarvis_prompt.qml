@@ -347,6 +347,7 @@ Item {
             compare(String(confirm.foreground), String(Qt.color(form.ink)));
             mouseMove(confirm, confirm.width / 2, confirm.height / 2);
             tryCompare(confirm, "hovered", true);
+            compare(confirm.children.filter(child => child instanceof Tooltip).length, 0, "hovering the answer shows no shortcut");
             tryVerify(() => String(confirm.background.color) === String(Qt.color(form.hoverFill)), 1000, data.confirm + "'s fill moves under the pointer: " + confirm.background.color);
             compare(String(confirm.foreground), String(Qt.color(form.ink)), "the label keeps its ink under the pointer");
         }
