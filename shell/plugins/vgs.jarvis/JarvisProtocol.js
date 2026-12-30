@@ -50,6 +50,9 @@ var ROW_ID_UNPRINTABLE = /[\u0000-\u001f\u007f-\u009f]/;
 // which the service refuses while the session is locked.
 // Shell.compositor owns each dispatcher's argument rules.
 var REQUESTS = {
+    "screen.ready": { args: ["text"], data: "none", acts: true },
+    "screen.blank": { args: ["text"], data: "none", acts: true },
+    "screen.restore": { args: ["text"], data: "none", acts: true },
     "compositor.focusWorkspace": { args: ["text"], data: "none", acts: true },
     "compositor.focusWindow": { args: ["text"], data: "none", acts: true },
     "compositor.moveWindowToWorkspace": { args: ["text", "text"], data: "none", acts: true },
@@ -689,11 +692,38 @@ function replyWrite(value) {
             .indexOf(value.cause) !== -1;
 }
 
-// Return the judged message, or throw a keyed protocol error.
+// ScreenTask publishes a name alone until it has a display. Only screen.show
+// binds that display to a turn and gives the overlay an ending report.
+function screenTask(task) {
+    if (task === null) return;
+    if (!object(task) || !printable(task.name, 1, 60) || task.sharedWith !== "OpenAI"
+            || ["starting", "working", "ending"].indexOf(task.phase) === -1) fail("screen-task");
+    var fields = ["name", "phase", "sharedWith"];
+    if (task.op !== undefined) {
+        fields.push("op", "monitor");
+        if (!Number.isSafeInteger(task.op) || task.op < 1 || !printable(task.monitor, 1, FIELD_MAX)) fail("screen-task");
+    }
+    if (task.marks !== undefined) {
+        fields.push("marks", "size", "inset");
+        if (task.op === undefined || task.phase !== "ending" || !Array.isArray(task.marks)
+                || task.marks.length < 1 || task.marks.length > 2
+                || ![task.size, task.inset].every(pair => Array.isArray(pair) && pair.length === 2
+                    && pair.every(n => Number.isSafeInteger(n) && n >= 0))) fail("screen-marks");
+        for (var box of task.marks) {
+            keys(box, ["x", "y", "w", "h"], "screen-mark");
+            if (![box.x, box.y, box.w, box.h].every(Number.isSafeInteger)
+                    || box.x < 0 || box.y < 0 || box.w < 1 || box.h < 1
+                    || box.x + box.w > task.size[0] || box.y + box.h > task.size[1]) fail("screen-marks");
+        }
+    }
+    keys(task, fields, "screen-task");
+}
+
 function forwardKey(value) {
     return typeof value === "string" && /^forward-[a-f0-9]{64}$/.test(value);
 }
 
+// Return the judged message, or throw a keyed protocol error.
 function accept(line, direction) {
     if (typeof line !== "string") fail("line-not-string");
     bounded(line);
@@ -974,11 +1004,7 @@ function accept(line, direction) {
     case "screen-task":
         if (direction !== "daemon") fail("direction-screen-task");
         keys(message, ["v", "type", "gen", "revision", "screenTask"], "screen-task");
-        if (message.screenTask === null) break;
-        if (!object(message.screenTask)) fail("screen-task");
-        keys(message.screenTask, ["name", "phase", "sharedWith"], "screen-task");
-        if (!printable(message.screenTask.name, 1, 60) || message.screenTask.sharedWith !== "OpenAI"
-                || ["starting", "working", "ending"].indexOf(message.screenTask.phase) === -1) fail("screen-task");
+        screenTask(message.screenTask);
         break;
     case "task-prompts":
         if (direction !== "daemon") fail("direction-task-prompts");

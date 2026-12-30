@@ -12,7 +12,8 @@ import "AccountProviders.js" as Providers
 // the Orb place setting names, bottom middle or top middle, and one card
 // of text on the orb's free side, above it at the bottom and below it at
 // the top. The orb's centre follows only the layer's size, the setting and
-// the open's move. No text, control, request or console moves it. The card holds the
+// the open's move. A screen.show mark can use the other place to clear
+// the target through the answer. The card holds the
 // status line nearest the orb and the body beyond it, as
 // WidgetView.overlayCard chooses them; it grows away from the orb only,
 // from an edge that clears both the orb and its capsule. Opening moves the
@@ -50,8 +51,9 @@ Item {
     readonly property string orbStyle: service === null || service.shell === null ? "" : service.shell.settings.orbStyle
     // The Orb place setting: the top middle, or the bottom middle, the
     // manifest's default. A close keeps the place it drew in.
+    readonly property bool configuredTop: service !== null && service.shell !== null && service.shell.settings.orbPlace === "top"
     readonly property bool atTop: retainedPlacement !== null ? retainedPlacement.top
-        : service !== null && service.shell !== null && service.shell.settings.orbPlace === "top"
+        : showPlacement !== null && showPlacement.moved ? !configuredTop : configuredTop
     readonly property var state: service === null ? null : service.sessionState
     readonly property string phase: state === null ? "down" : Session.phaseOf(state)
     readonly property bool hidden: state !== null && state.visibility.kind === "hidden"
@@ -61,8 +63,7 @@ Item {
     // The orb's fixed centre in this layer: the orb's drawn radius
     // and its place's edge gap, the look's `layout.top` or `layout.bottom`,
     // from the edge its place holds, moved `rise` toward that edge while it
-    // opens or closes. It reads nothing else: no card, capsule,
-    // request or console.
+    // opens or closes.
     readonly property real orbRadius: drawnRadius(look.orb.size)
     readonly property real edgeGap: atTop ? look.layout.top : look.layout.bottom
     readonly property real restCentre: atTop ? edgeGap + orbRadius : height - edgeGap - orbRadius
@@ -93,6 +94,116 @@ Item {
     // away from the middle, no larger than its button.
     readonly property var screenTask: service === null || !service.screenTask ? null : service.screenTask
     readonly property bool skydiving: screenTask !== null
+    // Keep both windows mapped with empty input while grim takes its one
+    // picture. The same presented-frame queue as a held card identifies
+    // the plate's ready, blank and restored frames.
+    readonly property var showTask: service !== null && service.showTask && screen !== null
+        && service.showTask.monitor === screen.name && wanted ? service.showTask : null
+    property var showFrame: null
+    readonly property bool showBlank: showFrame !== null && ["hiding", "blank"].includes(showFrame.kind)
+    readonly property bool showPending: showFrame !== null && showFrame.done !== null
+    readonly property bool showActive: showTask !== null && showTask.phase === "working" && state !== null
+        && state.capture.kind === "closed" && liveHold === null && !menuOpened && !consoleOpen && !hidden
+        && plateRoot.parent !== root && plateWindow !== null && presentationAvailable
+    readonly property bool showReady: showActive && rest === 1 && capturePresented && platesPresented
+        && plateHost.viewportReady && textCard.visible && textCard.opacity === 1 && stop.visible
+        && card.kind === "screen" && card.status === showTask.name
+    onShowActiveChanged: if (!showActive && showFrame !== null && showFrame.kind !== "restored") finishShow("refused: screen=interrupted")
+    onShowReadyChanged: if (showReady && showPending) plateWindow.update()
+    onShowTaskChanged: {
+        if (showTask === null) {
+            finishShow("refused: screen=interrupted");
+            showPlacement = null;
+        } else if (showTask.marks !== undefined && showFrame?.kind === "restored") {
+            placeMarks(showTask);
+        }
+    }
+
+    // ScreenTask waits up to two seconds for readiness and 200 ms for
+    // restoration. Reserve a frame for recovery if grim never answers.
+    // https://quickshell.org/docs/v0.3.1/types/Quickshell/ElapsedTimer/
+    ElapsedTimer { id: blankClock }
+    Timer {
+        id: frameDeadline
+        onTriggered: root.finishShow("refused: screen=expired")
+    }
+    function screenFrame(kind, done) {
+        if (!showActive) return done("refused: screen=inactive");
+        if (kind === "screen.ready" && showFrame === null) {
+            showFrame = { kind: "ready", done: done };
+            frameDeadline.interval = 1000;
+        } else if (kind === "screen.blank" && showFrame?.kind === "armed" && showReady) {
+            blankClock.restart();
+            showFrame = { kind: "hiding", done: done, orb: false, plates: false };
+            frameDeadline.interval = 180;
+        } else if (kind === "screen.restore" && showFrame?.kind === "blank" && blankClock.elapsedMs() < frameDeadline.interval) {
+            showFrame = { kind: "restoring", done: done, orb: false, plates: false };
+            frameDeadline.interval = 200;
+        } else return done("refused: screen=unavailable");
+        frameDeadline.restart();
+        plateWindow.update();
+    }
+    function finishShow(answer) {
+        const frame = showFrame;
+        if (frame === null) return;
+        frameDeadline.stop();
+        showFrame = showTask === null ? null : { kind: "expired", done: null };
+        if (frame.done !== null) frame.done(answer);
+    }
+    // LayerHost invalidates its presentation on each indicator edge.
+    onPresentedChanged: if (presented && showPending && host.frameIndicatorDrawn === !showBlank) showPresented("orb")
+    function showPresented(part) {
+        const frame = showFrame;
+        if (!showPending) return;
+        frame[part] = true;
+        if (frame.kind === "ready") {
+            if (!showReady) return;
+            showFrame = { kind: "armed", done: null };
+        } else {
+            if (!frame.orb || !frame.plates) return;
+            if (showBlank && blankClock.elapsedMs() >= frameDeadline.interval) return finishShow("refused: screen=expired");
+            if (!showBlank && !showReady) return finishShow("refused: screen=interrupted");
+            showFrame = { kind: showBlank ? "blank" : "restored", done: null };
+        }
+        if (!showBlank) frameDeadline.stop();
+        frame.done("ok");
+    }
+
+    // LayerHost anchors at the reserved left/top, as Service.readConsoleBox
+    // does. A changed output or a clipped rectangle gets speech alone.
+    // https://quickshell.org/docs/v0.3.1/types/Quickshell/ShellScreen/
+    property var showPlacement: null
+    readonly property bool showMisplaced: showPlacement !== null && (showTask === null || consoleOpen
+        || width !== showPlacement.width || height !== showPlacement.height
+        || screen === null || screen.width !== showTask.size[0] || screen.height !== showTask.size[1])
+    onShowMisplacedChanged: if (showMisplaced) showPlacement = null
+    readonly property var showMarks: showPlacement === null ? [] : showPlacement.boxes
+    function placeMarks(task) {
+        if (screen.width !== task.size[0] || screen.height !== task.size[1]
+                || !visible || !stop.visible || !textCard.visible || consoleOpen) return;
+        const boxes = task.marks.map(box => ({
+            x: box.x - task.inset[0], y: box.y - task.inset[1], w: box.w, h: box.h
+        }));
+        if (boxes.some(box => box.x < 0 || box.y < 0 || box.x + box.w > width || box.y + box.h > height)) return;
+        // Project the same orb, pill and screen line at both existing
+        // centres, including the full drawn radius and the plates' paint.
+        const touches = (box, x, y, w, h) => box.x <= x + w && box.x + box.w >= x
+            && box.y <= y + h && box.y + box.h >= y;
+        const blocked = top => {
+            const y = top ? look.layout.top : height - look.layout.bottom - 2 * orbRadius;
+            const outset = textCard.paintOutset;
+            const cardY = y + overlay.orbCentre + (top ? overlay.cardGap : -overlay.cardGap - textCard.height);
+            return cardY - outset < 0 || cardY + textCard.height + outset > height
+                || boxes.some(box => touches(box, width / 2 - orbRadius, y, 2 * orbRadius, 2 * orbRadius)
+                    || touches(box, overlay.x + iconPill.x - outset, y + iconPill.y - outset,
+                        iconPill.width + 2 * outset, iconPill.height + 2 * outset)
+                    || touches(box, overlay.x + textCard.x - outset, cardY - outset,
+                        textCard.width + 2 * outset, textCard.height + 2 * outset));
+        };
+        const moved = blocked(configuredTop);
+        if (!moved || !blocked(!configuredTop))
+            showPlacement = { moved: moved, boxes: boxes, width: width, height: height };
+    }
     // How far the orb over the console, with the plates' gap, reaches
     // into the console's box from the edge it covers, or the held request's
     // card while it stands over the console: the strip the console keeps
@@ -258,7 +369,7 @@ Item {
     // { serial, hold }, until the compositor answers them.
     property var submittedFrames: []
     // The plate host requests feedback while a held approval waits.
-    readonly property bool platePresentationWanted: hold !== null
+    readonly property bool platePresentationWanted: hold !== null || showPending
     readonly property bool presentationAvailable: plateHost !== null && plateHost.presentationAvailable === true
     // Without the compositor's answer no frame can acknowledge the request,
     // so Confirm stays refused (Session's `early`) until the request ends.
@@ -319,7 +430,9 @@ Item {
     // the pointer's hover over an answer, can still acknowledge it.
     // https://doc.qt.io/qt-6/qquickwindow.html#afterSynchronizing
     function approvalPolished() {
-        approvalFrames.push(wanted && visible && placed && approvalWhole ? hold : null);
+        if (root.showPending && (root.showReady || root.showBlank && platesPresented && !plateRoot.visible))
+            approvalFrames.push(showFrame);
+        else approvalFrames.push(wanted && visible && placed && approvalWhole ? hold : null);
     }
     function approvalSynchronized() {
         synchronizedHold = approvalFrames.length === 0 ? null : approvalFrames.shift();
@@ -329,6 +442,11 @@ Item {
     }
     function approvalSubmitted(serial) {
         const drawn = synchronizedHold;
+        if (root.showPending) {
+            if (drawn === showFrame) submittedFrames.push({ serial: serial, hold: drawn });
+            else if (plateWindow !== null && approvalFrames.includes(showFrame)) plateWindow.update();
+            return;
+        }
         if (displayedHold !== null) return;
         // QQuickWindow::update forces one more polish, sync and swap
         // (QSGThreadedRenderLoop::update sets forceRenderPass). It is asked
@@ -350,6 +468,10 @@ Item {
         submittedFrames = submittedFrames.filter(record => record.serial > serial);
         if (frame === undefined || displayedHold !== null) return;
         const drawn = frame.hold;
+        if (root.showPending && drawn === showFrame && platesPresented) {
+            showPresented("plates");
+            return;
+        }
         if (!platesPresented || !approvalWhole || hold === null || hold.id !== drawn.id || hold.gen !== drawn.gen
                 || hold.op !== drawn.op || hold.digest !== drawn.digest) return;
         displayedHold = drawn;
@@ -627,10 +749,10 @@ Item {
     // The input items in this layer, and those on the plates, which the
     // host lends the plate layer (LayerHost.qml); while the plates still
     // draw in this layer, its input holds theirs too.
-    readonly property var inputItems: (!wanted || !visible || skydiving ? [] : (active && !hidden ? [orbHit] : [])
+    readonly property var inputItems: (!wanted || !visible || skydiving || showBlank ? [] : (active && !hidden ? [orbHit] : [])
         .concat(active && iconsShown ? [bridge] : []))
         .concat(plateRoot.parent === root ? plateInputItems : [])
-    readonly property var plateInputItems: !wanted || !visible ? []
+    readonly property var plateInputItems: !wanted || !visible || showBlank ? []
         : skydiving && hold === null ? (stopShown ? [stop] : [])
         : (active && pillShown ? [iconPill] : [])
         .concat(active && !skydiving ? textItems.filter(item => root.drawn(item)) : [])
@@ -762,12 +884,40 @@ Item {
 
     visible: shown && (closing ? lastPlacement !== null : hold === null || placed)
     Component.onCompleted: if (service !== null) service.attachBubble(root)
-    Component.onDestruction: if (service !== null) service.detachBubble(root)
+    Component.onDestruction: {
+        finishShow("refused: screen=removed");
+        if (service !== null) service.detachBubble(root);
+    }
+
+    // The accent stays on the target. Its contrasting ink edges it against
+    // an application of either brightness. Neither outline takes input.
+    Repeater {
+        model: root.showMarks
+        delegate: Rectangle {
+            required property var modelData
+            objectName: "showMark"
+            x: modelData.x
+            y: modelData.y
+            width: modelData.w
+            height: modelData.h
+            color: root.look.answer.clear
+            border.color: root.look.answer.tinted.ink
+            border.width: root.look.layout.gap / 2
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: parent.border.width / 2
+                color: root.look.answer.clear
+                border.color: root.look.palette.accent
+                border.width: parent.border.width
+            }
+        }
+    }
 
     // The orb's box: the orb's drawn square around the fixed centre,
     // as wide as the look's layout. Everything else stands from it.
     Item {
         id: overlay
+        visible: !root.showBlank
         // The box scripts/smoke/rows/jarvis-bubble.sh places.
         objectName: "overlay"
         readonly property real centre: width / 2
@@ -947,7 +1097,7 @@ Item {
         height: root.height
         // Reparenting to the plate layer bypasses the overlay's own screen
         // and placement gates. Keep both windows on the same visibility.
-        visible: root.visible
+        visible: root.visible && !root.showBlank
 
         Item {
             id: plateBox

@@ -945,6 +945,7 @@ f = object.__new__(forward.Forwarder)
 # jarvis-session resolves --home as forward.py main does.
 f.home = str(Path(args["home"]).resolve(strict=True))
 f.destination, f.forward_confirm, f.reach, f.deadline = args["main"], "on", None, float("inf")
+f.spoken_approval, f.main_spoken = "off", False
 f.settings = {"JARVIS_MAIN_HOST": args["main"], "JARVIS_FORWARD_CONFIRM": "on"}
 f.role = watch.role(f.settings)
 f.outbox = forward.Outbox(f.home, Path(args["state"]))

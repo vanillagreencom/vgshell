@@ -16,6 +16,7 @@ const { StringDecoder } = require("node:string_decoder");
 const Child = require("./Child.js");
 const Policy = require("./Policy.js");
 const Private = require("./Private.js");
+const Redact = require("./Redact.js");
 const Screen = require("./Screen.js");
 
 const ARTIFACTS = path.join(__dirname, "../artifacts.json");
@@ -41,6 +42,9 @@ const SLACK_MS = 3000;
 const OUTPUT_BYTES = 16 * 1024 * 1024;
 const LINE_CHARS = 1024 * 1024;
 const REPORT_CHARS = 400;
+// VGS-2951: the drawing ends with playback, at most 15 seconds after the report.
+const MARK_LIMIT = 15000;
+const WITHHELD = "I can’t share what’s on the screen.";
 
 const INNER = "/run/jarvis";
 const CONTROL = INNER + "/control";
@@ -51,6 +55,16 @@ const MONITORS = "monitors.json", WINDOW = "activewindow.json", MARKER = "privat
 const ETC = ["/etc/ssl/certs", "/etc/ssl/cert.pem", "/etc/ca-certificates", "/etc/pki/tls/certs",
     "/etc/pki/tls/cert.pem", "/etc/pki/ca-trust/extracted", "/etc/resolv.conf", "/run/systemd/resolve",
     "/etc/hosts", "/etc/nsswitch.conf", "/etc/localtime", "/etc/fonts"];
+
+// The drawing sandbox mounts the x86-64 loader and only the named files.
+// These are the libraries of the listed utilities and pinned Rust clients
+// (Freefall's Cargo.toml and release.yml). Neither the helper nor a directory
+// of programs is available, even through a second path to /usr/bin.
+const SHOW_BIN = ["/usr/bin/sh", "/usr/bin/cat", "/usr/bin/rm", "/usr/bin/mv", "/usr/bin/flock", "/usr/bin/sleep", GRIM];
+const SHOW_LIB = ["libc.so.6", "libm.so.6", "libXau.so.6", "libXdmcp.so.6", "libdrm.so.2", "libexpat.so.1", "libgbm.so.1", "libxcb.so.1",
+    "libgcc_s.so.1", "libstdc++.so.6", "libreadline.so.8", "libncursesw.so.6", "libwayland-client.so.0",
+    "libffi.so.8", "libpixman-1.so.0", "libpng16.so.16", "libjpeg.so.8", "libz.so.1", "libpipewire-0.3.so.0",
+    "libopus.so.0", "libxkbcommon.so.0", "libacl.so.1", "libattr.so.1"];
 
 // Freefall starts frames alongside the terminal, which reads stdin only
 // after session.created. The initial prompt can only hold fixed instructions.
@@ -68,6 +82,14 @@ const CONTEXT = "There is no microphone. You will hear nothing. The user's reque
     + "or with \"BLOCKED:\" and why. Then send the hangup command at once. Do not wait for further instructions.\n"
     + "Do not ask questions. If a step needs a decision that the request does not give, stop and end with BLOCKED.";
 
+const SHOW_CONTEXT = "There is no microphone. Wait for one typed question. The user will see boxes drawn by Jarvis. "
+    + "Use one ordinary text1 reply only, with no label, pen marks or other drawing. "
+    + "Write DONE: [x,y,width,height] | explanation or DONE: [x,y,width,height] [x,y,width,height] | explanation for two targets. "
+    + "Use whole pixels on the image you see, measured from its top left. Enclose only the requested controls. "
+    + "After the vertical bar, give one short spoken sentence explaining where to find them, without coordinates or labels. "
+    + "If you cannot find them, use BLOCKED: | explanation. Never click, drag, move the pointer, type or press keys. "
+    + "Do not hang up, clear the marks or send further commands.";
+
 // The client finds a Hyprland session through hyprctl. The sandbox holds no
 // Hyprland socket: this answers its two reads from the control folder and
 // accepts the pointer move, which the virtual pointer has already done.
@@ -76,6 +98,10 @@ const HYPRCTL = "#!/bin/sh\ncase \"$*\" in\n"
     + "\"activewindow -j\") exec cat " + CONTROL + "/" + WINDOW + " ;;\n"
     + "\"dispatch hl.dsp.cursor.move(\"*) echo ok ;;\n"
     + "*) exit 1 ;;\nesac\n";
+// Only monitor discovery is needed. Withhold the active window too: its
+// XWayland identity could select Freefall's in-process text path (linux.rs).
+const SHOW_HYPRCTL = "#!/bin/sh\n[ \"$#\" = 2 ] && [ \"$1\" = monitors ] && [ \"$2\" = -j ] || exit 1\n"
+    + "exec cat " + CONTROL + "/" + MONITORS + "\n";
 // The client captures a Hyprland display through grim alone
 // (src/backend/capture.rs capture_grim). A frame leaves only when the marker
 // is absent before the capture and after it: the last reading was in time and
@@ -85,6 +111,44 @@ const CAPTURE = "#!/bin/sh\nstop=" + CONTROL + "/" + MARKER + "\nframe=/tmp/fram
     + GRIM + " \"$@\" >\"$frame\" || { rm -f \"$frame\"; exit 1; }\n"
     + "[ -e \"$stop\" ] && { rm -f \"$frame\"; exit 1; }\n"
     + "cat \"$frame\"; rm -f \"$frame\"\n";
+
+// Freefall 0.20.0 disconnects on repeated capture failures (session.rs
+// frames). The wrapper gets one grant, after the blank frame is presented,
+// then waits for a fresh window check and restoration before handing it on.
+// Only the fixed event names leave through the pipe. The picture stays in
+// tmpfs. The lock serializes the first handoff and every repeat.
+const SHOW_CAPTURE = `#!/bin/sh
+stop=${CONTROL}/${MARKER}
+hold=${CONTROL}/hold
+last=/tmp/last
+frame=/tmp/frame.$$
+trap 'rm -f "$frame"' EXIT
+notify() { printf '%s\\n' "$1" >${CONTROL}/events || exit 1; }
+wait_for() {
+    while [ ! -e "${CONTROL}/$1" ]; do
+        [ ! -e "$hold" ] || exit 1
+        sleep 0.005
+    done
+    [ ! -e "$stop" ] && [ ! -e "$hold" ] || exit 1
+}
+exec 8<${CONTROL}
+flock -x 8 || exit 1
+if [ -s "$last" ]; then
+    [ ! -e "$stop" ] || exit 1
+    cat "$last" && [ ! -e "$stop" ] || exit 1
+    exit 0
+fi
+[ ! -e "$hold" ] && [ ! -e /tmp/taken ] || exit 1
+: > /tmp/taken
+notify capture
+wait_for grant
+${GRIM} "$@" >"$frame" || { notify failed; exit 1; }
+notify captured
+wait_for commit
+[ -s "$frame" ] && cat "$frame" && [ ! -e "$stop" ] || exit 1
+mv "$frame" "$last" || exit 1
+notify handoff
+`;
 
 // Supervises the client inside the sandbox, and outlives a killed daemon.
 // Descriptor 0 is the client's input and 4 the life pipe; the daemon's death
@@ -97,7 +161,7 @@ const CAPTURE = "#!/bin/sh\nstop=" + CONTROL + "/" + MARKER + "\nframe=/tmp/fram
 // for one that hangs a fresh helper sets the modifiers to none. This shell is
 // the first process of its process space, so its exit ends every other one.
 const STARTED = "[SCREEN TASK] Client started";
-const SUPERVISOR = "exec 3<&0 0</dev/null\n"
+const CLIENT = "exec 3<&0 0</dev/null\n"
     + "\"$@\" <&3 3<&- 4<&- &\n"
     + "client=$!\n"
     + "echo '" + STARTED + "'\n"
@@ -105,7 +169,8 @@ const SUPERVISOR = "exec 3<&0 0</dev/null\n"
     + "{ read -r now || sleep " + BOUNDS.stop / 1000 + "; kill -KILL \"$client\"; } <&4 2>/dev/null &\n"
     + "exec 4<&-\n"
     + "wait \"$client\"\n"
-    + "status=$?\n"
+    + "status=$?\n";
+const SUPERVISOR = CLIENT
     // The kernel names a process by 15 characters.
     + "held() { for file in /proc/[0-9]*/comm; do read -r name 2>/dev/null <\"$file\" && [ \"$name\" = freefall-waylan ] && return 0; done; return 1; }\n"
     + "turn=0\n"
@@ -132,14 +197,22 @@ const SUPERVISOR = "exec 3<&0 0</dev/null\n"
  * descriptor 5 bwrap names the first process of the sandbox. The sandbox does
  * not die with the daemon: its supervisor ends it, held keys first.
  */
-function start({ programs, names, system, signIn, socket, control, monitor, trace }) {
-    const args = ["--unshare-all", "--share-net", "--as-pid-1", "--new-session", "--cap-drop", "ALL", "--clearenv",
-        "--ro-bind", "/usr", "/usr"];
-    for (const [name, target] of system)
-        args.push(...(target === null ? ["--ro-bind", name, name] : ["--symlink", target, name]));
+function start({ programs, names, system, signIn, socket, control, monitor, trace, show = false }) {
+    const args = ["--unshare-all", "--share-net", "--as-pid-1", "--new-session", "--cap-drop", "ALL", "--clearenv"];
+    if (show) {
+        names = ["freefall", "freefall-rtc"];
+        args.push("--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib", "/lib64");
+        for (const file of [...SHOW_BIN, "/usr/lib/ld-linux-x86-64.so.2"]) args.push("--ro-bind", file, file);
+        for (const lib of SHOW_LIB) args.push("--ro-bind-try", "/usr/lib/" + lib, "/usr/lib/" + lib);
+    } else {
+        args.push("--ro-bind", "/usr", "/usr");
+        for (const [name, target] of system)
+            args.push(...(target === null ? ["--ro-bind", name, name] : ["--symlink", target, name]));
+    }
     for (const file of ETC) args.push("--ro-bind-try", file, file);
-    args.push("--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/home", "--dir", HOME, "--dir", INNER,
-        "--ro-bind", signIn, HOME + "/.codex/auth.json");
+    // process.rs sibling() reads /proc/self/exe to locate freefall-rtc.
+    args.push("--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/home", "--dir", HOME, "--dir", INNER);
+    args.push("--ro-bind", signIn, HOME + "/.codex/auth.json");
     for (const name of names) args.push("--ro-bind", path.join(programs, name), INNER + "/programs/" + name);
     args.push("--ro-bind", control, CONTROL, "--ro-bind", socket, INNER + "/wayland-0");
     // No DISPLAY: the client finds no X server. The Hyprland signature only
@@ -148,15 +221,16 @@ function start({ programs, names, system, signIn, socket, control, monitor, trac
         PATH: CONTROL + "/bin:" + INNER + "/programs:/usr/bin", LANG: "C.UTF-8", XDG_RUNTIME_DIR: INNER, WAYLAND_DISPLAY: "wayland-0",
         HYPRLAND_INSTANCE_SIGNATURE: "vgs", XDG_CURRENT_DESKTOP: "Hyprland", XDG_SESSION_TYPE: "wayland" }))
         args.push("--setenv", name, value);
-    const supervisor = trace ? SUPERVISOR.replace("status=$?", "status=$?\necho client-exit >&2")
-        .replace('exit "$status"', 'echo helper-exit >&2\nexit "$status"') : SUPERVISOR;
+    let supervisor = show ? CLIENT + 'exit "$status"\n' : SUPERVISOR;
+    if (trace && !show) supervisor = supervisor.replace("status=$?", "status=$?\necho client-exit >&2");
+    if (trace && !show) supervisor = supervisor.replace('exit "$status"', 'echo helper-exit >&2\nexit "$status"');
     args.push("--chdir", HOME, "--info-fd", "5", "--", "/usr/bin/sh", "-c", supervisor, "screen-task", INNER + "/programs/freefall",
         "--mode", "linux", "--transport", "rust", "--interactive", "--no-mic", "--no-auto-update", "--no-wake-word",
         "--no-planner", "--no-task-memory", "--no-hyprland-bindings", "--monitors=" + monitor,
         // Without a value the client ends after 35 s. This owner's limit acts first.
         "--timeout", String(BOUNDS.limit / 1000 + 10),
         "--prompt", "There is no sound. Wait for the next typed message, which contains the one task. Do not speak, act or end the session before it arrives.",
-        "--context=" + CONTEXT);
+        "--context=" + (show ? SHOW_CONTEXT : CONTEXT));
     return { file: "/usr/bin/sh", args: ["-c", "exec \"$@\" <&3 3<&-", "screen-task", BWRAP, ...args] };
 }
 
@@ -191,10 +265,42 @@ function mayHaveActed(raw, trace) {
     let batch;
     try { batch = JSON.parse(raw); }
     catch { trace?.("cut-batch"); return true; }
-    if (!Array.isArray(batch?.updates)) return true;
+    if (!Array.isArray(batch?.updates)) { trace?.("cut-batch"); return true; }
     const inputs = batch.updates.filter(update => update?.op === "ready" && INPUT.has(update.command?.type));
     if (trace) for (const input of inputs) trace(input.command.type);
     return inputs.length !== 0;
+}
+
+// Hyprland's logical output box is Screen.plan's. Freefall capture.rs
+// hyprland_rect and scale_screen use that box, a height of 720 and a
+// rounded width made even. Project the edges back outwards to whole pixels.
+function drawing(text, view) {
+    // Bound the whole report before scanning for secrets. Clipping could
+    // split a secret, and an unbroken string can stall Stop in the URL check.
+    if (text.length > REPORT_CHARS) return { text: "", marks: [] };
+    const split = text.indexOf("|");
+    const explanation = split < 0 ? text : text.slice(split + 1);
+    const words = explanation.replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, " ").trim();
+    if (/[@\[\]|]|\b(?:DONE|BLOCKED):/i.test(words) || Redact.secret(words)) return { text: "", marks: [] };
+    const result = { text: words, marks: [] };
+    if (split < 0 || !result.text) return result;
+    const coords = text.slice(0, split).trim();
+    if (!/^\[\d+,\d+,\d+,\d+\](?: +\[\d+,\d+,\d+,\d+\])?$/.test(coords)) return result;
+    const { box, target } = view;
+    const height = 720;
+    const width = Math.ceil(Math.round(box.w * height / box.h) / 2) * 2;
+    const marks = [];
+    for (const token of coords.split(/ +/)) {
+        const [left, top, w, h] = token.slice(1, -1).split(",").map(Number);
+        if (w < 1 || h < 1 || left + w > width || top + h > height) return result;
+        const x = Math.floor(left * box.w / width), y = Math.floor(top * box.h / height);
+        const right = Math.ceil((left + w) * box.w / width), bottom = Math.ceil((top + h) * box.h / height);
+        if (x + box.x < target.at[0] || y + box.y < target.at[1]
+                || right + box.x > target.at[0] + target.size[0] || bottom + box.y > target.at[1] + target.size[1])
+            return result;
+        marks.push({ x, y, w: right - x, h: bottom - y });
+    }
+    return { ...result, marks };
 }
 
 /** The tagged event of one stdout line, or null. */
@@ -251,6 +357,7 @@ const ENDS = Object.freeze({
 // A silent brain leaves the engine only the result item and its outcome.
 // Match the executor's own sentence, never the client's quoted report.
 function completionLine(outcome, content) {
+    if (content === WITHHELD) return content;
     for (const [end, [status, message]] of Object.entries(ENDS)) {
         if (end === "stopped" || status !== outcome || !content.startsWith(message)) continue;
         // The first sentence states the outcome. Later sentences can be
@@ -365,13 +472,14 @@ function createVeil({ request, captureHidden, file, gone, clock }) {
  *   released(item)    whether the engine's release judge now sends item to the
  *                     conversation's recipients with no question
  *   observe(turn, labels)  the router's
- *   publish(value)    null, or {name, phase, sharedWith} for the running task
+ *   publish(value)    null, or the task and any marks for the shell
+ *   bindSession(fn)   subscribe to Session transitions for the drawing's lifetime
  *   clock             {now, set, clear}
  * A daemon that ended during a task leaves its client the supervisor's own
  * bound to leave. Its frames are shut here, and recover cleans up after it.
  */
 function create({ environment, read, captureHidden, directory, client, state, settings, locked, request, onScreen, workspaceKey,
-    released, observe, publish, clock }) {
+    released, observe, publish, clock, bindSession }) {
     let release;
     const gone = new Promise(resolve => { release = resolve; });
     const ended = new AbortController();
@@ -390,6 +498,12 @@ function create({ environment, read, captureHidden, directory, client, state, se
         ? (kind, report) => fs.appendFileSync(file + ".screen", JSON.stringify({ at: Date.now(), kind, report }) + "\n",
             { mode: 0o600, flag: fs.constants.O_APPEND | fs.constants.O_CREAT | fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW })
         : null;
+
+    // Session publishes every transition, even a complete playback between
+    // two window reads. Once the reply ends, the old turn cannot hold ink.
+    bindSession?.(() => {
+        if (running?.show && !holds(running)) running.cancel();
+    });
 
     // null, or the end that names why the programs cannot run. A program is
     // hashed again when its file changed.
@@ -448,7 +562,14 @@ function create({ environment, read, captureHidden, directory, client, state, se
         // nothing into it.
         const window = addresses.includes(String(active.address || "").toLowerCase()) ? {}
             : Object.fromEntries(["address", "class", "title", "xwayland", "pid"].filter(key => active[key] !== undefined).map(key => [key, active[key]]));
-        return { kind: "shared", monitor, window, bare: (active.address ?? "") === "" };
+        const target = value.state.clients.find(c => c.mapped && c.address === active.address && c.monitor === monitor.id
+            && onScreen(c, monitors));
+        const anchor = target && window.address && monitor.focused && [target.at, target.size].every(pair =>
+            Array.isArray(pair) && pair.length === 2 && pair.every(Number.isSafeInteger))
+            ? JSON.stringify([window, target.at, target.size, workspaceKey(target.workspace), monitor.id, monitor.name,
+                monitor.transform, monitor.reserved, plan.key])
+            : null;
+        return { kind: "shared", monitor, window, bare: (active.address ?? "") === "", anchor, box: plan.box, target };
     }
 
     // Why the keyboard focus ends the task, or null. bare says that the same
@@ -475,14 +596,54 @@ function create({ environment, read, captureHidden, directory, client, state, se
         fs.renameSync(next, path.join(control, name));
     }
 
-    function prepare(control, view) {
+    function prepare(control, view, show) {
         Private.directory(directory);
         fs.mkdirSync(path.join(control, "bin"), { recursive: true, mode: 0o700 });
-        for (const [name, text] of [["hyprctl", HYPRCTL], ["grim", CAPTURE]])
+        for (const [name, text] of [["hyprctl", show ? SHOW_HYPRCTL : HYPRCTL], ["grim", show ? SHOW_CAPTURE : CAPTURE]])
             fs.writeFileSync(path.join(control, "bin", name), text, { mode: 0o700, flag: "wx" });
         put(control, MONITORS, [view.monitor]);
-        put(control, WINDOW, view.window);
+        if (!show) put(control, WINDOW, view.window);
         fs.writeFileSync(path.join(control, MARKER), "");
+    }
+
+    // The only return path from the wrapper is a FIFO in the read-only
+    // control mount. No writable file, provider text or picture crosses it.
+    // Short reads are bounded even if the client writes an unexpected line.
+    async function handoffs(control, task, receive) {
+        const pipe = path.join(control, "events");
+        const made = await Child.run("/usr/bin/mkfifo", [pipe], {
+            cwd: "/", env: { PATH: "/usr/bin", LANG: "C.UTF-8" }, limit: 1024, deadline: BOUNDS.request,
+            signal: task.abort.signal, clock, group: true
+        });
+        if (made.kind !== "exited" || made.code !== 0) throw new Error("jarvis: show=pipe");
+        const fd = fs.openSync(pipe, fs.constants.O_RDWR | fs.constants.O_NONBLOCK);
+        const bytes = Buffer.alloc(64);
+        let tail = "", timer;
+        function drain() {
+            let count;
+            try { count = fs.readSync(fd, bytes, 0, bytes.length, null); }
+            catch (error) { if (error.code === "EAGAIN") return false; throw error; }
+            if (count === 0) return false;
+            const lines = (tail + bytes.toString("ascii", 0, count)).split("\n");
+            tail = lines.pop();
+            if (tail.length > 16) throw new Error("jarvis: show=pipe-line");
+            for (const kind of lines) {
+                if (!["capture", "captured", "failed", "handoff"].includes(kind))
+                    throw new Error("jarvis: show=pipe-event");
+                receive(kind);
+            }
+            return true;
+        }
+        function poll() {
+            drain();
+            if (!task.shared) timer = clock.set(poll, 5);
+        }
+        poll();
+        return { drain, close() {
+            clock.clear(timer);
+            try { while (drain()) {} }
+            finally { fs.closeSync(fd); }
+        } };
     }
 
     function pause(ms, signal) {
@@ -500,8 +661,27 @@ function create({ environment, read, captureHidden, directory, client, state, se
     // records a refusal as a call that did nothing.
     function holds(task) {
         const now = state();
-        return settings().skydive && !locked() && now.gate.kind === "up"
-            && now.turn.kind === "thinking" && now.turn.gen === task.action.gen && now.turn.op === task.action.brain
+        const config = settings();
+        if (!config.skydive || locked() || now.gate.kind !== "up") return false;
+        const thinking = now.turn.kind === "thinking" && now.turn.gen === task.action.gen && now.turn.op === task.action.brain;
+        if (task.show) {
+            if (task.abort.signal.aborted || now.stops !== task.stops || now.gen !== task.action.gen || now.conversation.kind !== "active"
+                    || config.cloudVision === "never" || config.privateWindows !== task.privateWindows
+                    || (task.duplex && (now.speech.kind !== "open" || now.speech.op !== task.source))) return false;
+            const player = now.playback;
+            const waiting = player.reply?.kind === "waiting";
+            if (!task.delivered && (player.kind === "playing" || waiting || now.speech.reply?.kind === "waiting")) return false;
+            if (task.delivered) {
+                // The duplex speech owner spans turns. Only a new player for
+                // the same owner can hold the drawing, and only until it ends.
+                const playing = player.kind === "playing" && player.source === task.source;
+                if (playing) task.playback ??= player.op;
+                if (task.playback !== null) return playing && player.op === task.playback;
+                if (waiting) return player.reply.source === task.source;
+                return thinking || (task.duplex && ["due", "waiting"].includes(now.speech.reply.kind));
+            }
+        }
+        return thinking
             && now.action.kind === "running" && now.action.op === task.action.op;
     }
 
@@ -515,7 +695,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
         // A task that ended waits for no reading.
         const over = new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
         for (;;) {
-            const late = clock.set(shut, BOUNDS.late);
+            const late = clock.set(() => { shut(); if (task.show) ended("stopped"); }, BOUNDS.late);
             let read;
             // The client sends no input before its first command.
             try { read = await Promise.race([over, look(name).then(async view => [view, acting() ? await focus(view.bare === true) : null])]); }
@@ -525,6 +705,11 @@ function create({ environment, read, captureHidden, directory, client, state, se
             if (view.kind !== "shared") shut();
             if (!holds(task)) { ended("stopped"); return; }
             if (held !== null) { ended(held); return; }
+            if (task.show && (view.kind !== "shared" || view.anchor !== task.view.anchor)) {
+                shut();
+                ended("stopped");
+                return;
+            }
             if (view.kind === "private") {
                 if (!await veil.hide(view.addresses)) { ended("private-late"); return; }
                 if (signal.aborted) return;
@@ -532,8 +717,10 @@ function create({ environment, read, captureHidden, directory, client, state, se
                 continue;
             }
             if (view.kind === "shared") {
-                put(control, MONITORS, [view.monitor]);
-                put(control, WINDOW, view.window);
+                if (!task.show) {
+                    put(control, MONITORS, [view.monitor]);
+                    put(control, WINDOW, view.window);
+                }
                 fs.rmSync(marker, { force: true });
             }
             await pause(BOUNDS.poll, signal);
@@ -551,18 +738,80 @@ function create({ environment, read, captureHidden, directory, client, state, se
             if (timers[name] !== null) clock.clear(timers[name]);
             timers[name] = clock.set(act, ms);
         };
-        let input = null, end = null, watcher = null, first = null;
+        let input = null, end = null, watcher = null, first = null, delivery = null;
+        let blank = false, requested = false, handoff = false;
+        let restored = null;
+        const marker = path.join(control, MARKER);
+        const same = view => !watching.signal.aborted && holds(task) && view.kind === "shared" && view.anchor === task.view.anchor;
+        const ask = (kind, ms) => new Promise(resolve => request("screen." + kind, [monitor], ms,
+            reply => resolve(reply.kind === "answer" && reply.answer === "ok")));
+        function restore() {
+            if (blank) {
+                blank = false;
+                restored = ask("restore", 200);
+            }
+            return restored;
+        }
+        async function capture() {
+            if (requested || !same(await look(monitor))) { end("guard"); return; }
+            requested = true;
+            if (!await ask("ready", BOUNDS.request) || !same(await look(monitor))) { end("guard"); return; }
+            blank = true;
+            if (!await ask("blank", 150)) { end("guard"); return; }
+            if (!blank || !same(await look(monitor)) || fs.existsSync(marker)) { end("guard"); return; }
+            fs.writeFileSync(path.join(control, "grant"), "");
+        }
+        async function captured() {
+            if (!await restore() || !same(await look(monitor)) || fs.existsSync(marker)) { end("guard"); return; }
+            fs.writeFileSync(path.join(control, "commit"), "");
+        }
+        const pipe = task.show ? await handoffs(control, task, kind => {
+            if (kind === "handoff") {
+                handoff = true;
+                task.shared = true;
+                return;
+            }
+            if (watching.signal.aborted) return;
+            if (kind === "failed") { end("guard"); return; }
+            (kind === "capture" ? capture() : captured()).catch(() => end("guard"));
+        }) : null;
+        async function hold() {
+            // Close at the report line, before the next watch or any other
+            // command. Drain a handoff already writing to the client pipe
+            // before handing the report to the router.
+            fs.writeFileSync(path.join(control, "hold"), "");
+            const remaining = Math.min(MARK_LIMIT, task.deadline - clock.now());
+            if (remaining <= 0) { end("timeout"); return; }
+            later("report", remaining, () => {
+                task.clear();
+                watching.abort();
+                end("mark-limit");
+            });
+            const barrier = await Child.run("/usr/bin/flock", ["-x", control, "/usr/bin/true"], {
+                cwd: "/", env: { PATH: "/usr/bin", LANG: "C.UTF-8" }, limit: 1024, deadline: BOUNDS.late,
+                signal: task.abort.signal, clock, group: true
+            });
+            if (barrier.kind !== "exited" || barrier.code !== 0) { end("guard"); return; }
+            pipe.drain();
+            const view = await look(monitor);
+            if (!same(view) || !handoff || fs.existsSync(marker) || clock.now() >= task.deadline) { end("guard"); return; }
+            const report = drawing(seen.report.text, task.view);
+            if (seen.report.state !== "done") report.marks = [];
+            task.deliver({ end: seen.report.state, ...report });
+            if (!task.marked) end("report");
+        }
         function stdout(line) {
             // A second sandbox can fail before its supervisor starts Freefall.
             if (line === STARTED && task.shared) task.repeated = true;
-            const found = event(line, trace);
+            const found = event(line, task.show ? null : trace);
             if (found === null) return;
+            if (task.show && (seen.report !== null || task.abort.signal.aborted || seen.guard !== null)) return;
             switch (found.kind) {
             case "created": seen.created = true; task.phase("working"); break;
             case "command":
                 seen.commands = true;
                 seen.mayHaveActed ||= found.mayHaveActed;
-                later("quiet", BOUNDS.quiet, () => end("quiet"));
+                if (!task.show) later("quiet", BOUNDS.quiet, () => end("quiet"));
                 break;
             // Its drawings would stand over the user's windows. The fixed
             // words keep a task from being read as a command of the client.
@@ -572,6 +821,11 @@ function create({ environment, read, captureHidden, directory, client, state, se
             case "ended": task.phase("ending"); later("report", BOUNDS.report, () => end("ended")); break;
             case "report":
                 seen.report = { state: found.state, text: found.text };
+                if (task.show) {
+                    if (timers.report !== null) clock.clear(timers.report);
+                    delivery = hold().catch(() => end("guard"));
+                    break;
+                }
                 task.phase("ending");
                 later("report", BOUNDS.report, () => end("report"));
                 break;
@@ -579,14 +833,16 @@ function create({ environment, read, captureHidden, directory, client, state, se
             }
         }
         function stderr(line) {
-            if (trace && (line === "client-exit" || line === "helper-exit")) trace(line);
+            if (trace && !task.show && (line === "client-exit" || line === "helper-exit")) trace(line);
             seen.cause ??= cause(line);
         }
         const result = await Child.run(command.file, command.args, {
             env: { PATH: "/usr/bin", LANG: "C.UTF-8" }, cwd: "/", limit: OUTPUT_BYTES, deadline, group: true, extra: 3,
             signal: task.abort.signal, clock,
             shutdown(child) {
-                task.phase("ending");
+                restore();
+                if (task.show) task.clear();
+                else task.phase("ending");
                 // No frame leaves any more, so nothing is left to watch. A
                 // router asked after a stop would record a refused call.
                 watching.abort();
@@ -594,7 +850,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
                 const [input, life] = [child.stdio[3], child.stdio[4]];
                 input.end();
                 // Before a session exists the client holds nothing.
-                life.end(seen.created ? "" : "now\n");
+                life.end(seen.created && !task.show ? "" : "now\n");
                 later("hard", BOUNDS.hard, () => {
                     // bwrap holds its child's process number until it exits.
                     if (child.exitCode !== null || child.signalCode !== null) return;
@@ -623,17 +879,31 @@ function create({ environment, read, captureHidden, directory, client, state, se
                     });
                     child[name].on("end", () => { if (tail !== "") take(tail); });
                 }
-                watcher = watch(task, control, monitor, watching.signal, () => seen.commands,
-                    why => { seen.guard = why; stop("guard"); })
+                watcher = watch(task, control, monitor, watching.signal, () => !task.show && seen.commands,
+                    why => { seen.guard = why; task.clear(); watching.abort(); stop("guard"); })
                     .catch(error => { stop("watch"); throw error; });
                 // The awaited copy below reports it.
                 watcher.catch(() => {});
             }
         });
+        await restore();
+        await delivery;
+        pipe?.close();
+        // A remote hangup can precede playback. Jarvis owns the marks, so
+        // the same turn, window and report timer still govern their lifetime.
+        if (task.delivered && task.marked && !watching.signal.aborted) {
+            const stop = () => watching.abort();
+            task.abort.signal.addEventListener("abort", stop, { once: true });
+            if (!task.abort.signal.aborted) await watcher;
+            task.abort.signal.removeEventListener("abort", stop);
+        }
         for (const timer of Object.values(timers)) if (timer !== null) clock.clear(timer);
         watching.abort();
         await watcher;
-        if (seen.created) task.shared = true;
+        if (seen.created && !task.show) task.shared = true;
+        if (task.show && seen.guard !== null) return { end: seen.guard, text: "" };
+        if (task.show && (seen.report !== null || result.reason === "guard"))
+            return { end: result.reason === "timeout" ? "limit" : "stopped", text: "" };
         if (seen.report !== null) {
             const end = seen.report.state === "blocked" && seen.denied ? "denied" : seen.report.state;
             // A report alone cannot make a failed or interrupted client safe to repeat.
@@ -643,19 +913,22 @@ function create({ environment, read, captureHidden, directory, client, state, se
         }
         if (seen.guard !== null) return { end: seen.guard, text: "" };
         const unreported = { end: seen.denied ? "denied" : "unconfirmed", text: "", mayHaveActed: seen.mayHaveActed };
+        // The client can take the picture before connecting. Once its session
+        // exists, the picture may already be at OpenAI before any command.
+        const started = seen.commands || (task.show && seen.created && task.shared);
         switch (result.kind) {
         case "stopped":
             switch (result.reason) {
             case "timeout": return { end: "limit", text: "" };
             case "quiet":
             case "ended": return unreported;
-            default: return { end: seen.commands ? "crashed-late" : "crashed", text: "" };
+            default: return { end: started ? "crashed-late" : "crashed", text: "" };
             }
         case "exited":
             // The client's status 0 also means its time limit or a lost
             // connection, so only a report line states an end.
             if (result.code === 0) return unreported;
-            if (seen.commands) return { end: "crashed-late", text: "" };
+            if (started) return { end: "crashed-late", text: "" };
             if (result.code === null) return { end: "crashed", text: "" };
             return { ...seen.cause ?? { end: "crashed", cause: "unrecognized" }, exit: result.code, text: "" };
         case "error": return { end: "crashed", text: "" };
@@ -674,6 +947,12 @@ function create({ environment, read, captureHidden, directory, client, state, se
     }
 
     async function preflight() {
+        // A second screen request cannot inherit a held drawing, even if
+        // the model starts it before this turn finishes speaking.
+        if (running?.delivered) {
+            running.cancel();
+            await running.settled;
+        }
         const value = await readiness().catch(() => ({ end: "crashed", cause: "internal", text: "" }));
         // Only a live, still permitted call records an end.
         return value.end === undefined ? null : () => finish(value);
@@ -693,16 +972,18 @@ function create({ environment, read, captureHidden, directory, client, state, se
             // One more opened meanwhile. The user can ask again.
             if (view.kind === "private") return { end: "private", text: "" };
         }
-        if (view.kind === "unread") return { end: "display", text: "" };
+        if (view.kind === "unread" || (task.show && view.anchor === null)) return { end: "display", text: "" };
         if (task.abort.signal.aborted || !holds(task)) return { end: "stopped", text: "" };
         // The router's rejudge: a lock or a changed setting since the Yes.
         const verdict = authorize(undefined);
         if (verdict.kind !== "allow") return { refusal: verdict.reason };
         const control = path.join(directory, crypto.randomUUID());
         try {
-            prepare(control, view);
+            prepare(control, view, task.show);
+            task.view = view;
+            if (task.show) task.phase("working");
             const command = start({ programs, names: Object.keys(pins), system: systemLinks(), signIn: auth, socket: wayland, control,
-                monitor: view.monitor.name, trace });
+                monitor: view.monitor.name, trace: task.show ? null : trace, show: task.show });
             const now = clock.now();
             task.deadline ??= now + BOUNDS.limit;
             const remaining = task.deadline - now;
@@ -713,7 +994,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
 
     async function perform(task, authorize) {
         const first = await attempt(task, authorize);
-        if (!first.repeat) return first;
+        if (task.show || !first.repeat) return first;
         if (task.abort.signal.aborted || !holds(task)) return { end: "stopped", text: "" };
         if (clock.now() >= task.deadline) return { end: "limit", text: "" };
         task.phase("starting");
@@ -737,12 +1018,13 @@ function create({ environment, read, captureHidden, directory, client, state, se
         const words = value.text.replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, " ").slice(0, REPORT_CHARS).trim();
         if (words !== "") {
             const labels = ["desktop", "screen"];
-            const content = answer.content + " It reported: " + JSON.stringify(words);
+            const content = value.marks === undefined ? answer.content + " It reported: " + JSON.stringify(words) : words;
             if (released(Policy.item(content, labels))) {
-                trace?.("report", words);
+                if (value.marks === undefined) trace?.("report", words);
                 return { ...answer, content, labels };
             }
         }
+        if (value.marks !== undefined) answer.content = WITHHELD;
         return answer;
     }
 
@@ -757,15 +1039,45 @@ function create({ environment, read, captureHidden, directory, client, state, se
     }
 
     function begin(call, done, authorize) {
-        if (ended.signal.aborted || running !== null || call.id !== "screen.task" || typeof authorize !== "function")
+        const show = call.id === "screen.show";
+        if (ended.signal.aborted || running !== null || (!show && call.id !== "screen.task") || typeof authorize !== "function")
             throw new Error("jarvis: screen-task=call id=" + call.id);
-        const { action } = state();
+        const { action, stops, engine, speech } = state();
+        const duplex = show && engine.kind === "duplex";
         let phase = null;
-        const task = { call, action, abort: new AbortController(), shared: false, repeated: false, deadline: null, phase(next) {
-            if (phase === next || (phase === "ending" && next !== "starting")) return;
-            phase = next;
-            publish({ name: call.args.name, phase, sharedWith: "OpenAI" });
-        } };
+        const task = { call, action, stops, show, duplex, source: duplex ? speech.op : action.brain,
+            privateWindows: settings().privateWindows, delivered: false, playback: null, marked: false,
+            abort: new AbortController(), shared: false, repeated: false, deadline: show ? clock.now() + BOUNDS.limit : null,
+            cancel() {
+                if (show) task.clear();
+                task.abort.abort();
+            },
+            clear() {
+                if (phase === null) return;
+                task.marked = false;
+                phase = null;
+                publish(null);
+            },
+            deliver(value) {
+                const result = finish({ ...value, repeated: task.repeated });
+                task.delivered = true;
+                if (value.marks?.length && result.labels?.includes("screen")) {
+                    task.marked = true;
+                    const { monitor, box } = task.view;
+                    phase = "ending";
+                    publish({ name: "Show " + call.args.name, phase, sharedWith: "OpenAI", op: action.brain,
+                        monitor: monitor.name, marks: value.marks, size: [box.w, box.h], inset: monitor.reserved?.slice(0, 2) ?? [0, 0] });
+                } else task.clear();
+                if (task.shared) observe({ gen: action.gen, op: action.brain }, ["screen"]);
+                done(result);
+            },
+            phase(next) {
+                if (task.delivered) return;
+                if (phase === next || (phase === "ending" && next !== "starting")) return;
+                phase = next;
+                const output = task.show && task.view ? { monitor: task.view.monitor.name, op: action.brain } : {};
+                publish({ name: show ? "Show " + call.args.name : call.args.name, phase, sharedWith: "OpenAI", ...output });
+            } };
         running = task;
         task.phase("starting");
         task.settled = perform(task, authorize).finally(() => ended.signal.aborted ? undefined : veil.restore())
@@ -773,14 +1085,13 @@ function create({ environment, read, captureHidden, directory, client, state, se
             // Stop can still arrive while the client drains or private windows return.
             if (task.abort.signal.aborted && value.refusal === undefined) value = { end: "stopped", text: "" };
             running = null;
-            publish(null);
-            if (task.shared) observe({ gen: action.gen, op: action.brain }, ["screen"]);
-            done(finish({ ...value, repeated: task.repeated }));
+            if (!task.delivered) task.deliver(value);
+            task.clear();
         });
     }
 
     return { record: { commands: [], available: () => settings().skydive, withheld: ENDS.off[1], cancellable: true, preflight, start: begin, timeoutMs: BOUNDS.limit + BOUNDS.hard + SLACK_MS,
-        cancel: call => { if (running !== null && running.call === call) running.abort.abort(); } },
+        cancel: call => { if (running !== null && running.call === call) running.cancel(); } },
     // Clean up after a daemon that ended during a task, before the first one.
     async recover() {
         if (left.length !== 0) await pause(BOUNDS.stop + BOUNDS.helper + BOUNDS.clear, ended.signal);
@@ -794,7 +1105,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
         ended.abort();
         release(null);
         if (running === null) return Promise.resolve();
-        running.abort.abort();
+        running.cancel();
         return running.settled;
     } };
 }

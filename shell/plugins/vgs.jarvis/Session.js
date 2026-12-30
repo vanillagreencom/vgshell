@@ -287,6 +287,8 @@ function captureWanted(s) {
     var checking = s.input.kind === "check" && (s.gate.kind === "up" || s.gate.reason === "unconfigured")
         && s.fault.kind === "none" && ["waiting", "recording"].indexOf(s.check.kind) !== -1;
     return (canEngage(s) || checking)
+        // The shell can acknowledge screen.ready only after the recorder closes.
+        && !(s.action.kind === "running" && s.action.tool === "screen.show")
         && !(s.approval.purpose === "release" && s.speech.kind === "open"
             && (s.speech.reply.kind !== "none" || s.playback.kind === "playing"))
         && ((s.playback.kind === "idle" || overlapping(s) && s.playback.kind === "playing")

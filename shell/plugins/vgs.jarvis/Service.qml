@@ -297,6 +297,93 @@ Item {
         return { name: task.name.trim(), phase: typeof task.phase === "string" ? task.phase : "",
             sharedWith: typeof task.sharedWith === "string" ? task.sharedWith.trim() : "" };
     }
+    // Geometry stays with this service. Only the card's three fields go
+    // through status. A stopped turn cannot reacquire its drawing from a
+    // report already in flight.
+    property var showTask: null
+    property var showOwner: null
+    onBubbleWantedChanged: if (!bubbleWanted) showTask = null
+    onFocusedOutputChanged: showTask = null
+
+    function screenStatus(message) {
+        const task = message.screenTask;
+        if (task === null || task.op === undefined) {
+            showTask = null;
+            showOwner = null;
+            return task;
+        }
+        const s = sessionState;
+        const card = { name: task.name, phase: task.phase, sharedWith: task.sharedWith };
+        if (s === null || message.gen !== s.gen || task.monitor !== focusedOutput) return card;
+        if (showOwner === null) {
+            const action = s.action;
+            if (task.phase !== "working" || action.kind !== "running" || action.tool !== "screen.show"
+                    || action.gen !== s.gen || action.brain !== task.op) return card;
+            const duplex = s.engine.kind === "duplex";
+            if (duplex && s.speech.kind !== "open") return card;
+            showOwner = { gen: s.gen, stops: s.stops, source: duplex ? s.speech.op : task.op,
+                player: null, privateWindows: shell.settings.privateWindows };
+        } else if (showTask === null || showTask.op !== task.op || showTask.monitor !== task.monitor
+                || showTask.marks !== undefined) return card;
+        showTask = task;
+        checkShow();
+        return card;
+    }
+
+    function checkShow() {
+        if (showTask === null) return;
+        const s = sessionState;
+        const owner = showOwner;
+        if (shell === null || !bubbleWanted || !child.running || destroying || s === null || s.gen !== owner.gen
+                || s.stops !== owner.stops || s.gate.kind !== "up" || s.visibility.kind !== "shown"
+                || s.conversation.kind !== "active" || s.fault.kind !== "none" || s.approval.kind !== "none"
+                || !shell.settings.skydive || shell.settings.cloudVision === "never"
+                || shell.settings.privateWindows !== owner.privateWindows) {
+            showTask = null;
+            return;
+        }
+        const duplex = s.engine.kind === "duplex";
+        if (duplex && (s.speech.kind !== "open" || s.speech.op !== owner.source)) {
+            showTask = null;
+            return;
+        }
+        const player = s.playback;
+        if (player.kind === "playing") {
+            if (showTask.marks !== undefined && player.source === owner.source) {
+                if (owner.player === null) owner.player = player.op;
+                if (player.op === owner.player) return;
+            }
+            showTask = null;
+            return;
+        }
+        // Duplex speech queues words before the first audio. A reply can
+        // also wait behind a feedback line or a flushing player.
+        // Once its own player has started, even a thinking turn cannot
+        // extend the drawing beyond that player's end.
+        const waiting = player.reply?.kind === "waiting" && player.reply.source === owner.source
+            || duplex && ["due", "waiting"].includes(s.speech.reply.kind);
+        const thinking = s.turn.kind === "thinking" && s.turn.gen === s.gen && s.turn.op === showTask.op;
+        if (owner.player !== null || !thinking && !(showTask.marks !== undefined && waiting)
+                || showTask.marks === undefined && (s.action.kind !== "running" || s.action.brain !== showTask.op
+                    || s.action.cancellation.kind !== "available")) showTask = null;
+    }
+
+    function screenRequest(message) {
+        const serial = childSerial;
+        const done = answer => {
+            if (serial === childSerial && lifetime.kind === "ready" && child.running && !destroying)
+                reply(message, { answer: answer, data: null });
+        };
+        const task = showTask;
+        const s = sessionState;
+        if (task === null || lockObservation() || message.gen !== s.gen || message.args[0] !== task.monitor
+                || s.action.kind !== "running" || s.action.tool !== "screen.show" || s.action.brain !== task.op
+                || s.action.gen !== s.gen || s.capture.kind !== "closed" || task.phase !== "working")
+            return done("refused: screen=inactive");
+        const target = bubbles.find(item => item !== null && item.screen !== null && item.screen.name === task.monitor);
+        if (target === undefined) return done("refused: screen=missing");
+        target.screenFrame(message.kind, done);
+    }
     readonly property var spelledTalk: View.spelledKeys(effectiveKeys, ShortcutLabels.shortcutText).talk
     // Display names resolve independently of the daemon and raw bindings.
     // Qt.callLater coalesces calls to the same function after bindings settle:
@@ -422,6 +509,7 @@ Item {
     onDaemonSilentChanged: if (daemonSilent && mainReach === null) readRoleAlone()
 
     onShellChanged: {
+        checkShow();
         refreshTextOffer();
         if (shell === null) return;
         if (roleReading !== null && roleReading.home !== shell.settings.home)
@@ -553,6 +641,7 @@ Item {
     onIndicatorPresentedChanged: queueIndicator()
     onBarIndicatorChanged: queueIndicator()
     onSessionStateChanged: {
+        checkShow();
         queueIndicator();
         if (displayAnswer !== null && (sessionState === null || sessionState.gen !== displayAnswer.gen
                 || sessionState.voiceMute.kind !== "on" || sessionState.fault.kind !== "none"
@@ -670,6 +759,8 @@ Item {
 
     function start() {
         childSerial += 1;
+        showTask = null;
+        showOwner = null;
         lifetime = { kind: "starting" };
         sentRequirementsRevision = -1;
         outputTail = "";
@@ -923,6 +1014,7 @@ Item {
     }
 
     function sendIntent(name) {
+        if (["stop", "close", "hide", "new-conversation"].includes(name)) showTask = null;
         send({ type: "intent", intent: name });
     }
 
@@ -1617,6 +1709,10 @@ Item {
     }
 
     function serve(message) {
+        if (message.kind === "screen.ready" || message.kind === "screen.blank" || message.kind === "screen.restore") {
+            screenRequest(message);
+            return;
+        }
         if (message.kind === "dictation.start") {
             queueStart(message);
             return;
@@ -1916,7 +2012,7 @@ Item {
                     continue;
                 }
                 if (message.type === "screen-task") {
-                    const reply = StatusPublication.write(shell.status, "screenTask", message.screenTask);
+                    const reply = StatusPublication.write(shell.status, "screenTask", screenStatus(message));
                     if (!shell.status.isOk(reply)) throw new Error("jarvis: " + reply);
                     if (reply !== "ok") return;
                     continue;

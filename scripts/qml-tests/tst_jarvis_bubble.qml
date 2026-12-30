@@ -33,6 +33,8 @@ Item {
     QtObject {
         id: presentedHost
         property bool presented: true
+        property bool frameIndicatorDrawn: true
+        property bool viewportReady: true
         property bool visible: true
         property bool presentationAvailable: true
         property int frames: 0
@@ -68,6 +70,7 @@ Item {
         property var placementKey: null
         property var effectiveKeys: null
         property var screenTask: null
+        property var showTask: null
         property var conversationLog: []
         property var values: ({})
         property string orbStyle: "glass-bead"
@@ -134,6 +137,7 @@ Item {
             service.consoleBox = null;
             service.consoleFooter = 0;
             service.screenTask = null;
+            service.showTask = null;
             service.effectiveKeys = null;
             service.conversationLog = [];
             service.values = {};
@@ -146,7 +150,13 @@ Item {
             root.height = 600;
             mouseMove(root, 1, 1);
         }
-        function cleanup() { QsWindow.window = null; }
+        function cleanup() {
+            service.showTask = null;
+            bubble.plateLayer.parent = bubble;
+            presentedHost.presented = true;
+            presentedHost.frameIndicatorDrawn = true;
+            QsWindow.window = null;
+        }
 
         function collect(node, test, out) {
             if (test(node)) out.push(node);
@@ -182,6 +192,156 @@ Item {
                     cancellable: false, brain: 4, grantable: true, always: false, pressNeeded: false, label: "Deleting files", details: "" } }, over || {}));
         }
         readonly property var skydive: ({ name: "Fill in the expense form", phase: "working", sharedWith: "OpenAI" })
+
+        // LayerHost lends the plates a separate parent. The unit host
+        // forwards the plate swaps and the test advances the orb's indicator
+        // feedback separately, so one window alone cannot grant a picture.
+        function showScreen(task) {
+            QsWindow.window = presentedHost;
+            bubble.plateLayer.parent = root;
+            bubble.screen = { name: "SMOKE-1", width: 620, height: 640 };
+            if (task === undefined) {
+                service.sessionState = conversation({ turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 },
+                    action: { kind: "running", gen: 0, op: 7, tool: "screen.show", brain: 4,
+                        limit: { kind: "expired" }, cancellation: { kind: "available" } } });
+                task = skydive;
+            }
+            service.screenTask = task;
+            service.showTask = Object.assign({ monitor: "SMOKE-1", op: service.sessionState.action.brain }, task);
+            const answers = [];
+            const done = answer => answers.push(answer);
+            bubble.screenFrame("screen.ready", done);
+            compare(answers.length, 0, "the card needs a presented frame");
+            tryVerify(() => answers.length === 1);
+            compare(answers[0], "ok");
+            bubble.screenFrame("screen.blank", done);
+            verify(bubble.showBlank);
+            verify(!orbOf().visible && !bubble.plateLayer.visible);
+            compare(bubble.inputItems.length + bubble.plateInputItems.length, 0);
+            verify(renderedFrame(bubble));
+            compare(answers.length, 1, "the plate alone cannot grant capture");
+            presentedHost.presented = false;
+            presentedHost.frameIndicatorDrawn = false;
+            presentedHost.presented = true;
+            tryVerify(() => answers.length === 2);
+            compare(answers[1], "ok");
+            bubble.screenFrame("screen.restore", done);
+            verify(!bubble.showBlank && orbOf().visible && bubble.plateLayer.visible);
+            presentedHost.presented = false;
+            presentedHost.frameIndicatorDrawn = true;
+            presentedHost.presented = true;
+            compare(answers.length, 2, "the orb alone cannot grant handoff");
+            tryVerify(() => answers.length === 3);
+            compare(answers[2], "ok");
+            bubble.screenFrame("screen.blank", done);
+            compare(answers[3], "refused: screen=unavailable");
+            verify(!bubble.showBlank);
+        }
+
+        // The scripted brain ends its turn immediately after play. The first
+        // player must release the drawing before the next question can ask
+        // for a new blank on the same output and in the same conversation.
+        function test_show_twice_through_playback() {
+            let at = 0;
+            service.sessionState = Session.initial();
+            const step = (type, owner, fields) => {
+                const event = Object.assign({ type: type, gen: owner.gen, op: owner.op, at: at += 1000 }, fields);
+                service.sessionState = Session.reduce(service.sessionState, event).state;
+            };
+            step("snapshot", service.sessionState, { locked: false, configured: true, engine: "chained", settings: { holdToTalk: true } });
+            step("indicator", service.sessionState, { shown: true, bar: "gone" });
+            let first = null;
+            for (const name of ["page width", "paper size"]) {
+                const question = "Where is the " + name + "?";
+                step("say", service.sessionState, { text: question });
+                const turn = service.sessionState.turn;
+                if (first === null) first = turn;
+                else {
+                    compare(turn.gen, first.gen);
+                    verify(turn.op !== first.op);
+                }
+                const id = "show-" + turn.op;
+                const digest = "a".repeat(64);
+                step("approval", turn, { id: id, digest: digest, purpose: "action", physical: true,
+                    text: "Show " + name + "?\nOpenAI sees this screen. Nothing is clicked or typed.\n" + question,
+                    tool: "screen.show", timeoutMs: 30000, cancellable: true });
+                const hold = service.sessionState.approval;
+                step("shown", hold, { id: id });
+                step("confirm", hold, { id: id, digest: digest, source: "button" });
+                compare(service.sessionState.approval.kind, "none");
+                const action = service.sessionState.action;
+                compare(action.brain, turn.op);
+                showScreen({ name: "Show " + name, phase: "working", sharedWith: "OpenAI" });
+                const paper = name === "paper size";
+                const y = paper ? centreOf(orbOf()).y : root.height / 2;
+                const mark = { x: 220, y: y + 16, w: 180, h: 48 };
+                service.showTask = Object.assign({}, service.showTask, { phase: "ending", marks: [mark],
+                    size: [620, 640], inset: [20, 40] });
+                step("tool-done", action, { outcome: "completed" });
+                step("play", turn, { interruptible: true });
+                step("brain-done", turn, {});
+                const player = service.sessionState.playback;
+                compare(player.source, turn.op);
+                compare(service.sessionState.turn.kind, "none");
+                verify(renderedFrame(bubble));
+                compare(orbOf().phase, "speaking");
+                compare(bubble.atTop, paper);
+                compare(bubble.showMarks.length, 1);
+                compare(bubble.showMarks[0].y, y - 24);
+                step("played", player, {});
+                // The daemon publishes screen-task null on the player's end.
+                service.showTask = null;
+                service.screenTask = null;
+                verify(renderedFrame(bubble));
+                compare(bubble.showMarks.length, 0);
+                compare(bubble.atTop, false);
+            }
+        }
+
+        function test_show_placement_data() {
+            return [
+                { tag: "clear", target: "clear", top: false, moved: false },
+                { tag: "bottom orb", target: "orb", top: false, moved: true },
+                { tag: "top orb", target: "orb", top: true, moved: true },
+                { tag: "Stop", target: "stop", top: false, moved: true },
+                { tag: "card", target: "card", top: false, moved: true },
+                { tag: "both places", target: "both", top: false, moved: false },
+                { tag: "reserved bar", target: "bar", top: false, moved: false }
+            ];
+        }
+        function test_show_placement(data) {
+            service.orbPlace = data.top ? "top" : "bottom";
+            showScreen();
+            const orb = centreOf(orbOf());
+            const stop = findChild(bubble.plateLayer, "orbStop");
+            const card = findChild(bubble.plateLayer, "overlayCard");
+            const box = point => ({ x: point.x + 20, y: point.y + 40, w: 20, h: 20 });
+            const points = {
+                clear: [Qt.point(40, 40), Qt.point(40, 100)], orb: [orb],
+                stop: [centreOf(stop)], card: [centreOf(card)],
+                both: [orb, Qt.point(orb.x, bubble.look.layout.top + bubble.orbRadius)],
+                bar: [Qt.point(40, -1)]
+            };
+            const marks = points[data.target].map(box);
+            service.showTask = Object.assign({}, service.showTask, { phase: "ending", marks: marks,
+                size: [620, 640], inset: [20, 40] });
+            verify(renderedFrame(bubble));
+            const outlines = collect(bubble, item => item.objectName === "showMark", []);
+            const count = ["both", "bar"].includes(data.target) ? 0 : marks.length;
+            compare(outlines.length, count);
+            compare(bubble.atTop, data.moved ? !data.top : data.top);
+            for (let i = 0; i < count; ++i) {
+                compare(outlines[i].x, marks[i].x - 20);
+                compare(outlines[i].y, marks[i].y - 40);
+                verify(Qt.colorEqual(outlines[i].children[0].border.color, bubble.look.palette.accent));
+                verify(Qt.colorEqual(outlines[i].border.color, bubble.look.answer.tinted.ink));
+            }
+            compare(bubble.plateInputItems.length, 1);
+            verify(bubble.plateInputItems[0] === stop);
+            service.showTask = null;
+            compare(bubble.showMarks.length, 0);
+            compare(bubble.atTop, data.top);
+        }
 
         // Every state of a talk, as the owner's table lists them, posed on
         // the stand-in service.

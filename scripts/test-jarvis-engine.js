@@ -182,9 +182,14 @@ function rig(kit, server, options = {}) {
         preflight: async () => () => ({ outcome: "failed", content: options.unready.text, line: options.unready.end,
             screenTask: { end: options.unready.end } }),
         start() { assert.fail("an unready screen task cannot start"); } });
-    if (options.screenResult) router.register("screen-task", { commands: [], timeoutMs: 30000, cancellable: false,
+    if (options.screenResult) router.register("screen-task", { commands: [], timeoutMs: 30000, cancellable: true,
+        cancel(call) { held.push(call); },
         start(call, done) {
             executions.push(call);
+            if (options.loseScreenAudit) {
+                fs.renameSync(path.join(state, "audit"), path.join(state, "audit-saved"));
+                fs.writeFileSync(path.join(state, "audit"), "not a directory\n");
+            }
             done(options.screenResult);
         } });
     if (options.checkWindows) router.register("windows", { commands: ["hyprctl"], timeoutMs: 30000, cancellable: false,
@@ -2145,6 +2150,74 @@ async function cases(kit, server, only = null, mutation = false) {
         assert.deepEqual(assistantCaptions(w).filter(row => row[2] === "final").map(row => row[4]), expected ? [expected] : []);
         assert.deepEqual(w.faults, []);
     }, { screenResult: result, actionApproval: true, filesExecutor: true, checkWindows: name === "read-after" });
+
+    // The executor stands in for Skydive. Exercise the voice turn, approval,
+    // audit, reply and history with the same calls a wire brain can batch.
+    const location = "The paper size is below the margins.";
+    const question = { task: "Show me the paper size.", name: "the paper size" };
+    for (const [name, outcome, end, content] of [
+        ["done", "completed", "done", location],
+        ["blocked", "failed", "blocked", location],
+        ["withheld", "completed", "done", "I can’t share what’s on the screen."],
+        ["declined", null, null, null]
+    ]) await run("show-" + name, async w => {
+        const first = await say(w, utterance(question.task));
+        const call = { id: "show", name: "screen_show", arguments: question };
+        server.replies.push(calls(call, { ...call, id: "again" },
+            { id: "act", name: "screen_task", arguments: { task: "Change the paper size.", name: "Change size" } },
+            { id: "focus", name: "windows_focus", arguments: { window: "0x1f" } }));
+        await w.observed(() => w.s().approval.kind === "held", "the location question waits for consent");
+        const card = w.s().approval;
+        assert.deepEqual([card.tool, card.verb, card.grantable, card.details], ["screen.show", "Show", false, ""]);
+        assert.equal(card.text, "Show the paper size?\nOpenAI sees this screen. Nothing is clicked or typed.\n" + question.task);
+        assert.deepEqual(w.executions, []);
+        if (outcome === null) {
+            server.replies.push(text("I stopped."));
+            w.runner.dispatch({ type: "approval-cancel", gen: card.gen, id: card.id });
+        } else if (name === "done") {
+            w.runner.dispatch({ type: "shown", gen: card.gen, op: card.op, id: card.id });
+            w.advanceRunner(1100);
+            control.utterances.push(utterance("Yes."));
+            w.runner.dispatch({ type: "talk-down" });
+            await until(() => w.s().capture.kind === "open", "the show card admits spoken consent");
+            release(w);
+        } else await confirmRelease(w);
+        await until(() => w.s().turn.kind === "none", "the location question ends with one card");
+        assert.deepEqual(w.executions, outcome === null ? [] : [{ id: "screen.show", args: question }]);
+        assert.equal(server.requests.length, first + (outcome === null ? 2 : 1));
+        if (outcome !== null) assert.equal(w.s().playback.source, card.brain);
+        await playOut(w);
+        assert.deepEqual(control.spoken, [content ?? "I stopped."]);
+        assert.deepEqual(assistantCaptions(w).filter(row => row[2] === "final").map(row => row[4]), control.spoken);
+        const actions = w.rows().filter(row => row.kind === "action");
+        assert.equal(actions.filter(row => row.outcome === "pending").length, outcome === null ? 1 : 2);
+        assert.deepEqual(actions.filter(row => row.refusal === "turn-limit").map(row => row.tool),
+            ["screen.show", "screen.task", "windows.focus"]);
+        assert.deepEqual(actions.filter(row => row.screenTask).map(row => row.screenTask), end ? [{ end }] : []);
+        assert.ok(!JSON.stringify(actions).includes(location));
+        if (name === "done") {
+            assert.equal(actions.find(row => row.screenTask).confirmed, "voice");
+            assert.ok(control.labels.has("screen"), "the explanation keeps the screen label through speech");
+            await say(w, utterance("Thank you."));
+            const body = await requested(w, first + 2, "the turn after a show retains its tool result");
+            assert.equal(body.messages.find(message => message.role === "tool").content, location);
+            server.replies.push(text(""));
+            await until(() => w.s().turn.kind === "none", "the new turn ends");
+        }
+        assert.deepEqual(w.faults, []);
+    }, { screenResult: { outcome, content, screenTask: { end }, ...(content === location ? { labels: ["desktop", "screen"] } : {}) } });
+
+    await run("show-audit-refusal", async w => {
+        const first = await say(w, utterance(question.task));
+        server.replies.push(calls({ id: "show", name: "screen_show", arguments: question }));
+        await confirmRelease(w);
+        await until(() => w.s().fault.kind === "error", "the refused audit ends the turn");
+        assert.equal(w.s().fault.reason, "engine=audit-write");
+        assert.deepEqual(w.held, [{ id: "screen.show", args: question }], "the executor clears its marks");
+        assert.equal(server.requests.length, first + 1);
+        assert.deepEqual(control.spoken, []);
+        assert.deepEqual(assistantCaptions(w), []);
+    }, { loseScreenAudit: true, screenResult: { outcome: "completed", content: location, labels: ["desktop", "screen"], screenTask: { end: "done" } } });
 
     await run("screen-setup-answer", async w => {
         await say(w, utterance("How do I use Skydive?"));
@@ -4963,8 +5036,10 @@ async function groupPlants(root, server, mine, last) {
         ["deadline-routed-facts", 'return c.turn ?? (pending ? c.last : null);', 'return pending ? c.last : null;', "restart-deadline-routed"],
         ["start-earcon-silenced", 'pcm.writeInt16LE(Math.round(2600 * envelope * Math.sin(2 * Math.PI * phase)), frame * 2);',
             'pcm.writeInt16LE(0, frame * 2);', "feedback-start"],
-        ["acknowledgement", 'line(c, turn, Speakable.acknowledgement(e.text), ["speech"]);',
+        ["acknowledgement", 'line(c, turn, acknowledgement, ["speech"]);',
             '', "spoken-lines"],
+        ["show-acknowledgement", 'if (!acknowledgement.startsWith("Showing") || !router.offer().some(tool => tool.id === "screen.show"))',
+            "if (true)", "show-done"],
         ["step-drain", "for (const step of stream.steps()) {",
             "for (const step of []) {", "spoken-lines"],
         ["progress-threshold", "const PROGRESS_AFTER_MS = 4000;", "const PROGRESS_AFTER_MS = 0;", "progress-short-request"],

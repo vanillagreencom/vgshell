@@ -623,6 +623,10 @@ world(() => {
             const repeated = { end: "done", repeated: true };
             assert.equal(writer.record({ ...action, outcome: "completed", screenTask: repeated }).kind, "recorded");
             assert.deepEqual(records(root).at(-1).screenTask, repeated);
+            const show = { ...action, tool: "screen.show", confirmed: "voice", outcome: "completed", screenTask: { end: "done" } };
+            assert.equal(writer.record(show).kind, "recorded");
+            assert.deepEqual(records(root).at(-1).screenTask, { end: "done" });
+            assert.equal(writer.record({ ...show, screenTask: repeated }).cause, "screen-task");
             failures = writer.failures();
         });
         withWriter(logic, { state: root }, writer => assert.deepEqual(writer.failures(), failures));
