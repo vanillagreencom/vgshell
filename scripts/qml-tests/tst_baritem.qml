@@ -148,46 +148,55 @@ Item {
             compare(item.children.find(child => child.objectName === "bar-item-state-dot").active, false);
         }
 
-        function test_reserved_badges_clear_the_ink_and_keep_their_place() {
-            const item = createTemporaryObject(readingCase, root, { iconName: "vgs-letter-j",
-                label: "Jarvis", reserveBadges: true });
-            verify(item !== null);
+        function test_badges_share_the_ink_corners_without_moving_the_letter() {
+            const item = createTemporaryObject(readingCase, root, { iconName: "vgs-letter-j", label: "Jarvis" });
+            const route = createTemporaryObject(readingCase, root, { iconName: "route", label: "Tailscale", y: 40 });
+            verify(item !== null && route !== null);
             const glyph = firstIcon(item);
             const start = glyph.mapToItem(item, 0, 0);
-            const restWidth = item.width;
-            compare(item.stateDotItem, null);
-            compare(badgeOf(item), null);
-            item.stateDot = "success";
-            compare(item.width, restWidth, "the dot uses its reserved room");
-            const dot = item.stateDotItem;
             const right = start.x + glyph.painted[2];
-            const mark = dot.mapToItem(item, 0, 0);
-            compare(mark.x, Math.ceil(right) + Theme.border.thin, "one clear pixel beside the ink");
-            verify(mark.y <= start.y + glyph.painted[1] && mark.y + dot.height > start.y + glyph.painted[1]);
-            compare(restWidth, Math.max(item.height, mark.x + dot.width), "only the dot's clearance is reserved");
+            const bottom = start.y + glyph.painted[3];
             for (const [form, motion] of [["full", "none"], ["ring", "none"], ["line", "none"],
                     ["arc", "turning"], ["full", "beating"]]) {
                 item.stateDotForm = form;
                 item.stateDotMotion = motion;
-                for (const count of ["", "1", "9", "13"]) {
-                    item.count = count;
-                    compare(glyph.mapToItem(item, 0, 0), start, form);
-                    compare(dot.mapToItem(item, 0, 0), mark, form);
-                    compare([dot.opacity, dot.scale, dot.rotation], [1, 1, 0], "the host observes a fixed badge");
-                    const badge = badgeOf(item);
-                    compare(item.width, restWidth + (badge === null ? 0 : Math.ceil(badge.width)), form + " " + count);
-                    if (count !== "") {
-                        verify(badge !== null);
-                        const x = badge.mapToItem(item, 0, 0).x;
-                        verify(x >= mark.x + dot.width && x + badge.width <= item.width, form + " " + count);
+                for (const role of ["", "success"]) {
+                    item.stateDot = role;
+                    const dot = item.stateDotItem;
+                    compare(dot !== null, role !== "");
+                    if (dot) {
+                        const mark = dot.mapToItem(item, 0, 0);
+                        verify(right - mark.x >= 1 && right - mark.x <= 3);
+                        fuzzyCompare(mark.y + dot.height / 2, bottom, 0.5);
+                        verify(mark.x >= 0 && mark.y >= 0 && mark.x + dot.width <= item.width && mark.y + dot.height <= item.height);
+                        compare([dot.opacity, dot.scale, dot.rotation], [1, 1, 0], "the host observes a fixed badge");
+                    }
+                    for (const count of ["", "3", "13"]) {
+                        item.count = count;
+                        route.count = count;
+                        compare(route.width, route.height);
+                        compare(glyph.mapToItem(item, 0, 0), start, form);
+                        const badge = badgeOf(item);
+                        compare(badge !== null, count !== "");
+                        if (!badge) {
+                            compare(item.width, item.height);
+                            continue;
+                        }
+                        const at = badge.mapToItem(item, 0, 0);
+                        const peer = badgeOf(route);
+                        compare(peer.mapToItem(route, 0, 0), Qt.point(route.width - peer.width, 0));
+                        compare(at.y, 0);
+                        verify(right - at.x >= 1 && right - at.x <= 3);
+                        compare(item.width, Math.max(item.height, Math.ceil(at.x + badge.width)));
+                        if (dot) {
+                            const mark = dot.mapToItem(item, 0, 0);
+                            compare(at.x, mark.x);
+                            verify(at.y + badge.height < mark.y);
+                        }
                         compare(badge.displayedText, count === "13" ? "9+" : count);
                     }
                 }
             }
-            item.stateDot = "";
-            item.count = "";
-            compare(item.width, restWidth);
-            compare(glyph.mapToItem(item, 0, 0), start);
         }
 
         // Each count, at each width it takes: the badge's figures, whether

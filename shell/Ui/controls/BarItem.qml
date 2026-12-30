@@ -41,16 +41,14 @@ import "../foundation/KeyNavLogic.js" as KeyNavLogic
 // width is the wider line at its sample, so the room sits before the
 // block and both lines fit inside the item. The item is as wide as its
 // padding and what it draws, and reserves no room after it. The item is
-// never narrower than it is tall. An icon alone centres in a square unless
-// the item reserves room for its state dot.
+// never narrower than it is tall. An icon alone centres in a square.
 //
-// `count`, a whole number as text, is the one way a bar item shows a
-// number count: Badge's unread count at its `corner` size, at the item's
-// top-right corner, over the icon's corner, which reads "9+" above 9 and
-// takes its fill from `countLevel` (Badge.qml). It takes no room in the
-// row by default. With `reserveBadges`, an icon-only item always leaves
-// room beside its ink for the dot and adds the count's width only while
-// the count shows. The icon stays in place. "" draws no badge. The tooltip and
+// `count`, a whole number as text, draws Badge's unread count at its
+// `corner` size, over the top right of the icon's ink. It reads "9+"
+// above 9 and takes its fill from `countLevel` (Badge.qml). The state
+// dot sits beside the count. On a narrow glyph the count and dot
+// straddle the right edge of the ink, the count above the dot. Only
+// the overhang adds width, on the right. "" draws no badge. The tooltip and
 // the item's accessible name leave the count out: a widget with a count
 // names it in its `label` and `tooltip`.
 //
@@ -130,12 +128,7 @@ T.AbstractButton {
     // and animate only its ink: BarHost.whole rejects a transformed item.
     property string stateDotForm: "full" // full, ring, arc, line
     property string stateDotMotion: "none" // none, turning (arc), beating (full)
-    // Keep the dot's place when it goes. The count takes its own width.
-    property bool reserveBadges: false
     readonly property real dotDiameter: Theme.badge.unread.corner.height / 2 + 2 * Theme.badge.unread.corner.border
-    readonly property bool separateBadges: reserveBadges && iconOnly
-    readonly property real dotOffset: Math.ceil(glyph.painted[2]) + Theme.border.thin
-    readonly property real dotX: leftPadding + Math.round((content.width - glyph.width) / 2) + dotOffset
     // The host observes the existing drawn dot, not merely its requested role.
     readonly property Item stateDotItem: stateBadge.item
     // The widest form of `text` and of `detail`, held by their Readings.
@@ -185,12 +178,9 @@ T.AbstractButton {
     implicitHeight: Theme.bar.item.height
     readonly property bool iconOnly: text === "" && detail === "" && caption === ""
     leftPadding: iconOnly ? Math.floor((Theme.bar.item.height - Theme.bar.item.icon) / 2) : Theme.bar.item.paddingX
-    // Leave exactly the icon's width in the content box, including when
-    // the square already fits the dot. The row and the masked icon both
-    // centre there, so adding a count only moves the item's right edge.
-    rightPadding: separateBadges
-        ? Math.max(implicitHeight - leftPadding, dotOffset + dotDiameter) - glyph.width
-            + (badge.active ? Math.ceil(badge.width) : 0)
+    // Keep the content box the same width as the count grows to the right.
+    rightPadding: narrowInk && badge.active
+        ? Math.max(leftPadding, Math.ceil(badge.x + badge.width) - leftPadding - glyph.width)
         : leftPadding
     spacing: Theme.bar.item.iconGap
     hoverEnabled: true
@@ -343,17 +333,20 @@ T.AbstractButton {
         onPageActivated: (page, tab) => root.tooltipPageActivated(page, tab)
     }
 
-    // The corner count, over the content at the item's top-right corner,
-    // built only while there is a count, so an item without one holds no
-    // Badge for a reader of its icon or labels to find. The Loader takes
-    // the Badge's size
+    // A single figure could cover a narrow glyph. Let both marks hang
+    // from its painted edge, even when the widget paints its own mask.
+    readonly property bool narrowInk: iconOnly && iconName !== "" && !spinning
+        && glyph.painted[2] - glyph.painted[0] < Theme.badge.unread.corner.height
+    readonly property real markX: Math.round(leftPadding + glyph.painted[2]) - 2 * Theme.border.thin
+
+    // Build the count only while it shows. The Loader takes the Badge's size
     // (https://doc.qt.io/qt-6/qml-qtquick-loader.html#loader-sizing-behavior).
     Loader {
         id: badge
         objectName: "bar-item-count"
         active: root.count !== ""
         z: 2
-        x: root.separateBadges ? root.dotX + root.dotDiameter : root.width - width
+        x: root.narrowInk ? root.markX : root.width - width
         y: 0
         sourceComponent: Badge {
             variant: "unread"
@@ -367,8 +360,8 @@ T.AbstractButton {
         objectName: "bar-item-state-dot"
         active: root.stateDot !== ""
         z: badge.z
-        x: root.separateBadges ? root.dotX : root.width - width - (badge.active ? badge.width : 0)
-        y: root.separateBadges ? Math.round((root.height - glyph.height - height) / 2 + glyph.painted[1]) : 0
+        x: root.narrowInk ? root.markX : root.width - width - (badge.active ? badge.width : 0)
+        y: root.narrowInk ? Math.min(root.height - height, Math.round((root.height - glyph.height - height) / 2 + glyph.painted[3])) : 0
         sourceComponent: Badge {
             id: dot
             variant: "unread"
