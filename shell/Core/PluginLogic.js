@@ -7020,8 +7020,9 @@ function idleWatchRefusal(seconds, onChange) {
 }
 
 // The first defect of where STATUS's entries and REQUIREMENTS draw on a
-// plugin page, or "" (docs/architecture/design-system.md § Settings
-// pages). `setup` makes a displayed state or presence a step: `true` a
+// plugin page, or ""
+// (docs/architecture/design-system.md § Settings pages).
+// `setup` makes a displayed state or presence a step: `true` a
 // required step, one the plugin needs to work, which stands in Needs
 // attention until it is done, and "optional" (SETUP_OPTIONAL) an extra the
 // plugin works without, whose row Settings always draws and which never

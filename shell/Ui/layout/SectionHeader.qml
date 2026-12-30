@@ -7,8 +7,8 @@ import qs.Ui
 // inside a group, such as a card's details or a navigation list's group,
 // `subheader`. It spans its parent, as a heading does, unless
 // given a width; a surface that insets its rows sets `leftPadding` and
-// `rightPadding` to match. `info` gives the title a dotted help underline;
-// its dialog takes `infoTitle`, the title unless set.
+// `rightPadding` to match. A title with `info` opens that help when
+// pressed, in a dialog titled `infoTitle`, the title unless set.
 //
 // It owns the space on both sides, so no page pads a heading. Above, it
 // leaves `spaceAbove`, `stack.heading`, from the lowest drawn pixel of the

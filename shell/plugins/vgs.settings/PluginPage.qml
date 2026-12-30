@@ -64,32 +64,6 @@ FocusScope {
         return blocks;
     }
 
-    // One switch of the title row, named beside it. The manager's row holds
-    // its state, so a press asks for the change and the switch follows it.
-    component TitleSwitch: Row {
-        id: titleSwitch
-        property string text: ""
-        property bool checked: false
-        signal toggled()
-        spacing: Theme.stack.inline
-        anchors.verticalCenter: parent === null ? undefined : parent.verticalCenter
-        Label {
-            role: "button"
-            text: titleSwitch.text
-            anchors.verticalCenter: parent.verticalCenter
-        }
-        Switch {
-            size: "sm"
-            checked: titleSwitch.checked
-            anchors.verticalCenter: parent.verticalCenter
-            Accessible.name: titleSwitch.text
-            onToggled: {
-                checked = Qt.binding(() => titleSwitch.checked);
-                titleSwitch.toggled();
-            }
-        }
-    }
-
     Component {
         id: stickyTabsBackground
         Item {
@@ -702,6 +676,25 @@ FocusScope {
         // This page's pinned tab track is its scrolling header's line.
         dividerWidth: 0
 
+        switches: [
+            PaneSwitch {
+                objectName: "settings-enabled"
+                name: SettingValues.PAGE_LABELS.enabled
+                shown: page.row !== null && !page.row.alwaysOn
+                checked: page.row !== null && page.row.enabled
+                onToggled: page.panel.setEnabled(page.row.id, !page.row.enabled)
+            },
+            // A plugin whose one kind is its widget is on while the widget
+            // is in the bar.
+            PaneSwitch {
+                objectName: "settings-show-in-bar"
+                name: SettingValues.PAGE_LABELS.showInBar
+                shown: page.row !== null && page.row.kinds.indexOf("bar-widget") !== -1 && page.row.kinds.some(kind => kind !== "bar" && kind !== "bar-widget")
+                checked: page.row !== null && page.row.placed
+                enabled: page.editable
+                onToggled: page.panel.togglePlaced(page.row.id)
+            }
+        ]
         titleContent: [
             PageHeader {
                 id: titleHeader
@@ -720,33 +713,13 @@ FocusScope {
                 ]
 
                 trailing: [
-                    Row {
+                    Button {
+                        text: "Open"
+                        variant: "secondary"
                         anchors.verticalCenter: parent.verticalCenter
-                        spacing: Theme.stack.group
-
-                        TitleSwitch {
-                            text: SettingValues.PAGE_LABELS.enabled
-                            visible: page.row !== null && !page.row.alwaysOn
-                            checked: page.row !== null && page.row.enabled
-                            onToggled: page.panel.setEnabled(page.row.id, !page.row.enabled)
-                        }
-                        // A plugin whose one kind is its widget is on while
-                        // the widget is in the bar.
-                        TitleSwitch {
-                            text: SettingValues.PAGE_LABELS.showInBar
-                            visible: page.row !== null && page.row.kinds.indexOf("bar-widget") !== -1 && page.row.kinds.some(kind => kind !== "bar" && kind !== "bar-widget")
-                            checked: page.row !== null && page.row.placed
-                            enabled: page.editable
-                            onToggled: page.panel.togglePlaced(page.row.id)
-                        }
-                        Button {
-                            text: "Open"
-                            variant: "secondary"
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: page.row !== null && page.row.opens !== "" && !page.isSelf
-                            enabled: page.editable
-                            onClicked: page.panel.openSurface(page.row.id)
-                        }
+                        visible: page.row !== null && page.row.opens !== "" && !page.isSelf
+                        enabled: page.editable
+                        onClicked: page.panel.openSurface(page.row.id)
                     }
                 ]
 
