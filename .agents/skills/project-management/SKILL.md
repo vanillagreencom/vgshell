@@ -28,6 +28,12 @@ Every new issue, including manually mirrored GitHub intake, belongs to team vgs 
 
 Legacy projects are reference-only; do not route new work there. Creating a new project is an owner decision: propose it, do not create it unprompted.
 
+### Project taxonomy
+
+```json
+{"priority_defaults": {"ci-infra": 1}}
+```
+
 ## Project issue label taxonomy
 
 Use this taxonomy with the linear skill's label-inventory preflight for roadmap creation, audit-created issues, research issues, and any other issue create/update path.
@@ -81,7 +87,7 @@ Source: Jarvis delegate note 1792036738-329613-10972 quotes owner Slack 17920366
 | `bug` | Defect in shipped behavior. |
 | `feature` | New feature or request. |
 | `chore` | Mechanical/maintenance work, no behavior change. |
-| `docs` | Documentation work. |
+| `documentation` | Documentation work. |
 | `security` | Security-relevant surface or hardening work. |
 | `refactor` | Restructure/migration/cleanup where behavior should mostly remain unchanged. |
 | `research` | Research spike/issue whose primary output is findings/decision support. Pair with `agent:researcher`. |

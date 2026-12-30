@@ -6105,13 +6105,13 @@
     "skill:project-management:claude": {
       "installation": "060213f3706dd430",
       "sourceRepo": "vanillagreencom/kendex",
-      "sourceHash": "8ffcb0f511bef6fb38a2d7d4f4a1a833dfd3c88fd9cca2a977fa945461c6404f",
+      "sourceHash": "a49d2e1e9416c8aa0ae977888c868bb4c710a02bd1402af12595737d41a7257d",
       "sourceCommit": "c27bd0c7ac3104f4280d2804e29e3b4410ce6fe6",
       "selector": {
         "sourceRev": null,
         "rev": null
       },
-      "renderedHash": "27275bd6d29cf4b5839600d745964ea1dcd1bcf478513a6a36900532b4f4e1bc",
+      "renderedHash": "71ce1a6daeb69cfe91b1bbb8260df41a71c90b4982185f14393e511fd7bfda4c",
       "enabled": true,
       "emitted": {
         "kind": "skill",
@@ -6127,13 +6127,13 @@
     "skill:project-management:codex": {
       "installation": "c7d0ab1e4c686077",
       "sourceRepo": "vanillagreencom/kendex",
-      "sourceHash": "8ffcb0f511bef6fb38a2d7d4f4a1a833dfd3c88fd9cca2a977fa945461c6404f",
+      "sourceHash": "a49d2e1e9416c8aa0ae977888c868bb4c710a02bd1402af12595737d41a7257d",
       "sourceCommit": "c27bd0c7ac3104f4280d2804e29e3b4410ce6fe6",
       "selector": {
         "sourceRev": null,
         "rev": null
       },
-      "renderedHash": "27275bd6d29cf4b5839600d745964ea1dcd1bcf478513a6a36900532b4f4e1bc",
+      "renderedHash": "71ce1a6daeb69cfe91b1bbb8260df41a71c90b4982185f14393e511fd7bfda4c",
       "enabled": true,
       "emitted": {
         "kind": "skill",
@@ -6148,13 +6148,13 @@
     "skill:project-management:copilot": {
       "installation": "56019ad5521a11c0",
       "sourceRepo": "vanillagreencom/kendex",
-      "sourceHash": "8ffcb0f511bef6fb38a2d7d4f4a1a833dfd3c88fd9cca2a977fa945461c6404f",
+      "sourceHash": "a49d2e1e9416c8aa0ae977888c868bb4c710a02bd1402af12595737d41a7257d",
       "sourceCommit": "c27bd0c7ac3104f4280d2804e29e3b4410ce6fe6",
       "selector": {
         "sourceRev": null,
         "rev": null
       },
-      "renderedHash": "27275bd6d29cf4b5839600d745964ea1dcd1bcf478513a6a36900532b4f4e1bc",
+      "renderedHash": "71ce1a6daeb69cfe91b1bbb8260df41a71c90b4982185f14393e511fd7bfda4c",
       "enabled": true,
       "emitted": {
         "kind": "skill",
@@ -6169,13 +6169,13 @@
     "skill:project-management:pi": {
       "installation": "f46022c4709acc75",
       "sourceRepo": "vanillagreencom/kendex",
-      "sourceHash": "8ffcb0f511bef6fb38a2d7d4f4a1a833dfd3c88fd9cca2a977fa945461c6404f",
+      "sourceHash": "a49d2e1e9416c8aa0ae977888c868bb4c710a02bd1402af12595737d41a7257d",
       "sourceCommit": "c27bd0c7ac3104f4280d2804e29e3b4410ce6fe6",
       "selector": {
         "sourceRev": null,
         "rev": null
       },
-      "renderedHash": "27275bd6d29cf4b5839600d745964ea1dcd1bcf478513a6a36900532b4f4e1bc",
+      "renderedHash": "71ce1a6daeb69cfe91b1bbb8260df41a71c90b4982185f14393e511fd7bfda4c",
       "enabled": true,
       "emitted": {
         "kind": "skill",
