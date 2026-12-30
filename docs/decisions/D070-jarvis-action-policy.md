@@ -14,7 +14,7 @@
 
 **Direct speech**: On a clean turn, the user's final speech transcript can authorize one step of “scroll up” or “scroll down” under the pointer, “next tab”, “previous tab” or “go back” in the focused application. The local matcher must propose the exact typed action in the phrase table. “Open NAME” uses the existing reversible launch action when exactly one installed application matches. Typed text, IPC, model calls and assistant captions carry no speech authority.
 
-**Questions from Jarvis main**: [D162](D162-one-question-approval.md) uses the same serial hold for a decision on a live spoken request. Only the held card or its own fresh answer recording can submit a choice to the package.
+**Questions from Jarvis main**: [D163](D163-one-question-approval.md) uses the same serial hold for a decision on a live spoken request. Only the held card or its own fresh answer recording can submit a choice to the package.
 
 The gate still refuses input to the lock screen, a permission window, VGS surfaces and terminals. A pointer in a pass-through gap of a matched passive layer can reach the application beneath it ([D161](D161-passive-layer-input-parts.md)). The gate checks the target and shortcuts again before delivery and audits the action. A tainted turn follows the usual consent rule. The microphone can hear an echo of Jarvis's own words as user speech.
 
