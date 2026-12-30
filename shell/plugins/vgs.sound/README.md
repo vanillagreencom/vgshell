@@ -19,7 +19,7 @@ Choose Sound settings in the flyout to open the Sound section of System Settings
 
 Open Plugins and choose Sound. On its Settings tab, Volume step changes how much the volume keys and mouse wheel adjust the volume. Change shortcuts under Settings/Keys.
 
-Sound uses PipeWire. When `pactl` is missing, choose Install pactl under Playing apps in either Sound view. You can also choose Review all missing or outdated tools on the Tools step of Sound's Setup tab. This tool checks input availability and moves playing apps to the output you choose. Without it, input availability cannot be checked; new apps use the new output, but apps already playing stay where they are.
+Sound uses PipeWire. When `pactl` is missing, choose Install pactl under Playing apps in either Sound view. You can also select Install beside `pactl` under Needs attention, at the top of Sound's page in Plugins. This tool checks input availability and moves playing apps to the output you choose. Without it, input availability cannot be checked; new apps use the new output, but apps already playing stay where they are.
 
 ## Licence
 

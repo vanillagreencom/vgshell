@@ -14,7 +14,7 @@ Share this computer's screen with a TV on the same network. Open Screen mirrorin
 
 ## Setup
 
-Use the plugin's Setup page to install the tools and turn on the service that finds TVs. AirPlay may need a firewall change. Allow AirPlay opens three UDP ports to devices on private networks.
+Under Extras on the plugin's Settings tab, install the missing tools, then select Turn on beside Find TVs to start the service that finds them. AirPlay may need a firewall change. Allow AirPlay opens three UDP ports to devices on private networks.
 
 Some hotel networks keep devices apart. Pair with the TV first if the hotel asks. If the TV stays out of reach, use an HDMI cable.
 
