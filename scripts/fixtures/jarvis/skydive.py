@@ -215,8 +215,18 @@ def card(name, folder):
 
 
 def actions_ok(actions, reads):
-    tools = [row["tool"] for row in actions]
-    return tools.count("screen.task") == 1 and all(tool == "screen.task" or tool in reads for tool in tools)
+    tasks = 0
+    for row in actions:
+        tool = row["tool"]
+        if tool == "screen.task":
+            tasks += 1
+            continue
+        # Tools.refine can narrow shell.argv to a read. A refusal before
+        # refinement can leave the audit effect null.
+        effect = row.get("effect")
+        if effect != "read" and not (effect is None and tool in reads):
+            return False
+    return tasks == 1
 
 
 def tool_prefixes(brain, offset):
@@ -287,7 +297,7 @@ def result(folder, name, number, audit, brain, reads, provider):
     if name == "slow-original" and not task and answer and audio and checks["spoken-reasoning"]:
         judgment, problems = "not judged", ["read the original request's other action and spoken answer"]
     return dict(name=name, turn=int(number), request=request, heard=heard, cards=cards, end=end,
-                actions=[dict(tool=row.get("tool"), outcome=row["outcome"]) for row in actions],
+                actions=[dict(tool=row["tool"], effect=row["effect"], outcome=row["outcome"]) for row in actions],
                 toolPrefixes=prefixes,
                 desktop=effects_ok, clean=clean, checksPassed=passed, verdict=judgment,
                 cause=", ".join(problems), spokenVerdict="read" if not stopped else "silent",
