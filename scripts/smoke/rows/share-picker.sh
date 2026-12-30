@@ -32,8 +32,8 @@ print(len(tabs)==3 and abs(strip["box"][2]-hint["box"][2])<1 and all(abs(t["box"
 }
 share_tabs_width_check() { expect "the page tabs fill the content width equally" True share_tabs_span; }
 # share_area_fits fits|scrolls: True when Area draws its preview,
-# selection, four sliders and actions inside a window that ends inside its
-# cap (OverlayState.windowRoom): from the top at `size.window.topShare` of
+# selection, four sliders, Remember and actions inside a window that ends
+# inside its cap (OverlayState.windowRoom): from the top at `size.window.topShare` of
 # the output's height, rounded half up as the window rule's `rint` rounds
 # it, `size.window.tallHeightShare` of that height, or to the work area's
 # bottom less the gutter when that is less. `fits`: the body fits
@@ -69,7 +69,10 @@ preview=next(r for r in rows if r['type']=='ScreencopyPreview')
 image_index=rows[preview['parent']]['parent']; image=rows[image_index]
 viewport=next(r for r in rows if r['type']=='ScrollArea' and r['visible'])
 actions=[r for r in rows if r['type']=='Button' and r.get('text') in ('Cancel','Share') and r['visible']]
+remember=[r for r in rows if r['type']=='Checkbox' and r['visible']]
 sliders=[r for r in rows if r['type']=='Slider' and r['visible']]
+fields=[r for r in rows if r['type']=='FormRow' and r['visible']]
+sources=[r for r in rows if r['type']=='ContentRow' and r['visible']]
 selection=[r for r in rows if r['parent']==image_index and r['type']=='QQuickRectangle' and r['visible']]
 hint=next(r for r in rows if r['displayedOwner'] and r.get('role')=='hint' and r['visible'])
 def inside(a,b):
@@ -80,12 +83,15 @@ vx,vy,vw,_=viewport['box']
 # The scrolled content in the window's coordinates: what the body reaches.
 reach=viewport['box'] if fits else [vx,vy-scroll[0]['contentY'],vw,scroll[0]['contentHeight']] if len(scroll)==1 else [0,0,0,0]
 compact=len({round(r['box'][0]) for r in sliders})==2 and len({round(r['box'][1]) for r in sliders})==2
-print(len(actions)==2 and len(sliders)==4 and len(selection)==1
+print(len(actions)==2 and len(remember)==1 and len(sliders)==len(fields)==4 and len(selection)==1 and len(sources)>0
       and inside(frame,room) and window[1]+window[3]<=pinned+cap+1
       and actions[0]['parent']==actions[1]['parent'] and inside(rows[actions[0]['parent']]['box'],rows[0]['box'])
-      and all(inside(r['box'],rows[0]['box']) for r in actions)
+      and all(inside(r['box'],rows[0]['box']) for r in actions+remember)
+      and (remember[0]['box'][1]+remember[0]['box'][3]<=actions[0]['box'][1]+1
+           or remember[0]['box'][0]+remember[0]['box'][2]<=actions[0]['box'][0]+1)
       and all(inside(r['box'],rows[0]['box']) and r['box'][1]+r['box'][3]<=vy+1 for r in [image,hint])
-      and all(inside(r['box'],reach) for r in sliders)
+      and all(inside(r['box'],reach) for r in sources+fields+sliders)
+      and (not compact or all(abs(slider['box'][2]-field['box'][2])<1 for slider,field in zip(sliders,fields)))
       and inside(selection[0]['box'],image['box'])
       and aspect['width']>0 and aspect['height']>0
       and abs(aspect['width']/aspect['height']-current['width']/current['height'])<0.01
@@ -751,23 +757,29 @@ share_evidence_theme() {
 # is less; each output is as wide as the window and a gutter a side. A
 # failed read or computation leaves the three empty and fails by name.
 share_area_outputs() {
-  local name value rows modes values=()
+  local name value rows scroll modes values=()
   share_minimum_mode="" share_full_mode="" share_short_mode=""
-  for name in row.height stack.row size.window.gutter size.window.width size.window.topShare size.window.tallHeightShare size.preview.minHeight; do
+  for name in row.height size.window.gutter size.window.width size.window.topShare size.window.tallHeightShare size.preview.minHeight; do
     if ! value="$(ipc smoke themeValue "$name")" || [[ ! $value =~ ^[0-9]+(\.[0-9]+)?$ ]]; then fail "share-picker: reading theme value $name failed: [$value]"; return 1; fi
     values+=("$value")
   done
-  for name in fullHeight fullPreviewHeight sourcesRoom; do
+  for name in fullHeight sourcesRoom; do
     if ! value="$(share_read "$name")" || [[ ! $value =~ ^[0-9]+(\.[0-9]+)?$ ]]; then fail "share-picker: reading $name failed: [$value]"; return 1; fi
     values+=("$value")
   done
   if ! rows="$(ipc smoke descendantGeometry window vgs.capture)" || [[ $rows != \[* ]]; then fail "share-picker: reading the Area tab's geometry failed"; return 1; fi
-  modes="$(py_dumps "${values[@]}" "$rows" <<'PY'
+  if ! scroll="$(ipc smoke itemValues window vgs.capture ScrollArea contentHeight,height)" || [[ $scroll != \[* ]]; then fail "share-picker: reading the Area tab's scroll range failed"; return 1; fi
+  modes="$(py_dumps "${values[@]}" "$rows" "$scroll" <<'PY'
 import json,math,sys
-row,stack,gutter,width,top,cap,preview_min,full,preview,room=(float(a) for a in sys.argv[1:11])
-drawn=sum(r['box'][3] for r in json.loads(sys.argv[11]) if r['type']=='ContentRow' and r['visible'])
+row,gutter,width,top,cap,preview_min,full,room=(float(a) for a in sys.argv[1:9])
+rows,scroll=map(json.loads,sys.argv[9:])
+drawn=sum(r['box'][3] for r in rows if r['type']=='ContentRow' and r['visible'])
+preview=next(r['box'][3] for r in rows if r['type']=='ScreencopyPreview' and r['visible'])
+body,=scroll
 def least(need): return next(h for h in range(need, 4*need) if math.floor(min(cap*h, h-gutter-math.floor(top*h+0.5))) >= need)
-minimum=math.ceil(full-2*(row+stack)-preview+preview_min)
+# Measure the actual compact header, footer and stacked fields. The
+# viewport can have spare room, and the longer list may be on another tab.
+minimum=math.ceil(rows[0]['box'][3]-body['height']-preview+preview_min+body['contentHeight']+room-drawn)
 print(" ".join("%dx%d" % (math.ceil(width+2*gutter), least(need)) for need in (minimum, math.ceil(full), minimum-math.ceil(room-drawn)-math.ceil(row))))
 PY
 )" || { fail "share-picker: computing the Area outputs failed"; return 1; }
