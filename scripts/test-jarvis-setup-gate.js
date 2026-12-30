@@ -2,8 +2,8 @@
 // Which setup step Jarvis offers while a command its setup needs is missing,
 // shell/plugins/vgs.jarvis/SetupGate.js, under node: the value a setup reader
 // publishes for its probe's value and the requirements capability's missing
-// list, the value of a requirement's own Install row, and the Setup
-// section's summary and steps from the daemon's answer, read by their tone,
+// list, the value of a requirement's own Install row, and the readiness
+// summary and steps from the daemon's answer, read by their tone,
 // action and line count. The shipped account and service callbacks also
 // determine the model action. No shell process, network or audio is used.
 //
@@ -236,12 +236,13 @@ const INPUT_ABSENT = { tone: "warning", text: "Input tools unavailable", action:
 const INPUT_READY = { tone: "ok", text: "Keys ready; pointer ready", action: true };
 const LOCAL_ABSENT = { tone: "warning", text: "Not set up", action: true };
 const LOCAL_READY = { tone: "ok", text: "Ready: small", action: false };
-// Required Setup and optional Details actions from the published status:
+// Required steps in Settings and optional actions in Details:
 // browser and input each offer their action once while it applies, and
 // local voice only on the Voice step while that step offers it.
-// Provider key actions belong beside their Account fields. [label, the voice the daemon runs, the daemon's causes, the local
-// voice, browser and input readings, the rows of the tab that offer those
-// three screens, the Local voice row's chip tone].
+// Provider key actions belong beside their Account fields. [label, the
+// voice the daemon runs, the daemon's causes, the local voice, browser
+// and input readings, the rows that offer those three screens, the Local
+// voice row's chip tone].
 const ONCE = [
     ["partial under Local", "local", ["brain=unselected", "speech=local-not-set-up"], LOCAL_ABSENT, ABSENT, INPUT_ABSENT,
         { "setup-local": ["setupVoice"], "setup-browser": ["browser"], "setup-input": ["input"] }, "info"],
@@ -253,8 +254,8 @@ const ONCE = [
     ["partial under Realtime", "realtime", ["brain=unselected"], LOCAL_ABSENT, ABSENT, INPUT_ABSENT,
         { "setup-local": [], "setup-browser": ["browser"], "setup-input": ["input"] }, "info"]
 ];
-// One task, setting up the local voice, takes one open step of the Setup
-// tab (VGS-1508). Every pair of a Voice step and a Local voice reading under
+// One task, setting up the local voice, takes one open step in Settings
+// (VGS-1508). Every pair of a Voice step and a Local voice reading under
 // each voice: `voice` is [label, the daemon's answer the Voice step reads],
 // `local` is [label, setup-local's reading, or the kind of a failed check
 // (SetupGate.checkFailure)].
@@ -344,7 +345,7 @@ const FLEET = [
 // home showed "Auto: Large" chosen while the row said Needs the Large
 // model; the clone probe read the Large model not ready (comment of 28
 // November), the "a chosen Large that is not set up" case. The row is an
-// Optional step of Setup: no value of it opens the required Setup warning.
+// optional step in Settings. It never adds a Needs attention entry.
 const CLONE_ANSWER = { tone: "info", text: "Not set up", action: "setup", recording: false, tierReady: true };
 const CLONE_READY = { tone: "ok", text: "Ready", action: "remove", recording: true, tierReady: true };
 const LARGE_READY = ["large", "large"];
@@ -417,13 +418,12 @@ const FLOORED = [
     ["below its floor", [], ["pi", "agent-browser"], { tone: "warning", text: "Needs an update" }]
 ];
 
-// The Setup section from the daemon's answer: [label, answer, the summary's
+// The readiness summary from the daemon's answer: [label, answer, the summary's
 // tone, the steps still to do, the steps to do that keep their declared
 // hint, the AI model's named action while to do, "key" when left out, null
-// for none]. A
-// step to do is a warning with its action and, unless its action already
+// for none]. A step to do is a warning with its action and, unless its action already
 // says what it asks, a hint of its own; a done step is ok with neither.
-// No value the Setup group draws holds a keyed cause (area=cause): the
+// No value the summary or steps draw holds a keyed cause (area=cause): the
 // summary says its state and hint, and each step words its own cause.
 const READINESS = [
     ["ready", { kind: "answered", causes: [] }, "ok", [], []],
@@ -493,7 +493,7 @@ const VOICE_KEY_CHOICE = two => [
     ["the sole ElevenLabs key is chosen", [...KEY, ...ELEVEN_KEY], { voiceProvider: "elevenlabs", voiceAccount: "" }, ["eleven-1"], [["voiceAccount", "eleven-1"]]]
 ];
 // The keyed start causes the service can publish before the first ready state.
-// The widget and the Setup page both read these words from SetupGate.
+// The widget and the Settings steps both read these words from SetupGate.
 const START_CAUSES = [
     ["hello timeout", "jarvis: hello=timeout", "hello-timeout"],
     ["Node too old", "jarvis: node=20.19.5 need=22", "node-too-old"],
@@ -827,8 +827,8 @@ function verifyListRead(providers, accountsSource) {
     }
 }
 
-// The shipped Setup row projection reads the published status; the nested
-// smoke and pictures check the rendered page.
+// The Settings rows read the published status. The nested smoke and
+// pictures check the rendered page.
 const serviceFile = path.join(path.dirname(file), "Service.qml");
 const accountsFile = path.join(path.dirname(file), "Accounts.qml");
 const localRuntimeFile = path.join(path.dirname(file), "LocalRuntime.qml");
@@ -1187,7 +1187,7 @@ function verifyVoiceConsumers(gate) {
 }
 
 // The keyed causes (area=cause, or jarvis: area=cause) among VALUE's FIELDS,
-// as the Setup group draws them.
+// as the readiness summary and steps draw them.
 function keyedCauses(value, fields) {
     return fields.flatMap(field => value[field] === undefined ? [] : [].concat(value[field]))
         .filter(text => /(^|\s)(jarvis: )?[a-z-]+=[a-z0-9-]/.test(text));
@@ -1523,7 +1523,7 @@ function verifySession(gate) {
 }
 
 // A satellite, a computer whose Jarvis package names a main, starts no
-// session by itself: its Setup shows the Jarvis main row in place of the
+// session by itself: Settings shows the Jarvis main row in place of the
 // session row, with no Start and no summary fault, and Settings withholds
 // Start Jarvis at boot and Session at boot while their stored values stay.
 // The role is the package's reading alone (SetupGate.role).
@@ -1992,7 +1992,7 @@ function verifyInterruptionNotice(gate, serviceSource) {
     }
 }
 
-// Every Jarvis session row beside every Setup summary, its states taken
+// Every Jarvis session row beside every readiness summary, its states taken
 // from SetupGate.js's own tables and required to hold the contract's: a
 // warning or danger row stands beside a Ready summary only when that
 // summary names the session, and a summary beside any other row is
@@ -2022,7 +2022,7 @@ function verifyOneSessionJudgement(gate, only) {
     }
 }
 
-// Every hint the Jarvis page draws on its Setup, Settings and Details tabs
+// Every hint the Jarvis page draws on its Settings and Details tabs
 // keeps the copy rule (judge.hintFits): the manifest's status hints and setting
 // descriptions, a description being its field's hint, and each hint
 // SetupGate.js and AccountStatus.js word over the cases this suite builds.
@@ -2182,13 +2182,13 @@ function verifyOverBudget(gate, serviceSource) {
 }
 
 // The Home folder step beside the home's package drift reading (D126,
-// backend/Drift.js): [the reading's kind, the step's reading on Setup, the
+// backend/Drift.js): [the reading's kind, the step's reading in Settings, the
 // screen or route its action opens, null for none, whether the step adds a
 // line]. Only `behind` offers Update, which runs kendex's refresh in the
 // Repair window; a missing kendex links the tools review, whose required
 // step holds the install; every reading that is no answer stays visible
 // beside Done and never reads as current.
-// The Jarvis package row for each drift kind the wire carries: [its Setup
+// The Jarvis package row for each drift kind the wire carries: [its
 // reading (SetupState.stepReading), the screen its action opens or null, its
 // state]. The states are the Jarvis settings design's (decision 5): Up to
 // date, Update available and Could not check, beside Checking while kendex
@@ -2222,8 +2222,8 @@ function verifyHomeDrift(gate, serviceSource) {
             const step = status.find(entry => entry.key === "setupPackage");
             assert.equal(setupState.stepReading(step, jarvisOn, []), reading === "optional" ? "todo" : reading, label + ": the row's reading");
             assert.equal(value.text, state, label + ": the row's state");
-            // The Home folder step stays Done, and the tab's mark, its
-            // banner and the Plugins list's Setup needed stay clear.
+            // The Home folder step stays Done. The package reading adds no
+            // Needs attention entry.
             assert.deepEqual([status.find(entry => entry.key === "setupHome").value.text, needsUser(status)], ["Done", false],
                 label + ": a package reading leaves Home folder Done and Setup needing nothing");
             // A caution draws its own chip on this row alone (decision B).
@@ -2972,7 +2972,7 @@ function verifyLimitPresentation(gate) {
     const combinedInfo = gate.startTextInfo(Object.keys(layers).map(layer => ({ layer })), Array.from(protocol.SETUP_CAUTIONS), home);
     const combinedLinks = Array.from(pageReference.references(combinedInfo).links, link => pageReference.file(link.page));
     for (const suffix of Object.values(layers)) assert.ok(combinedLinks.includes(home.path + suffix), "each start text file remains a distinct link");
-    // The bar's home fault links its Setup row once; that row's file links
+    // The bar's home fault links its Settings row once; that row's file links
     // open the chosen files (the home cause table above).
     const homeFault = widget.faultText({ kind: "error", reason: "home=text", category: "other" }, "dictation", {});
     assert.deepEqual(Array.from(pageReference.references(homeFault.action).links, link => [link.page, link.tab]),
@@ -3053,10 +3053,10 @@ function verifyRepliesRows(gate, serviceSource) {
     }
 }
 
-// The Conversation start text row, an optional Setup step since it left
+// The Conversation start text row, an optional step in Settings since it left
 // Details (the Jarvis settings design, decision 5): Within its target, or
 // Longer than its target with the owner's sentence and an action that
-// opens the text, or the folder for several. It never raises Setup needed.
+// opens the text, or the folder for several. It never adds a Needs attention entry.
 // On a satellite it opens nothing and says where the copy changes.
 const START_LONGER = "The text Jarvis Voice reads at the start of every conversation is longer than its target. Jarvis Voice still reads all of it. Longer text makes each answer slower and costs more.";
 function verifyStartTextRow(gate, serviceSource) {
@@ -4165,7 +4165,7 @@ function verifyFleetRoute(gate, judged) {
 }
 // The Agent fleet step offers the home's Set up, whose Jarvis bundle holds
 // the mail tool: in MANIFEST, a judged manifest, the launcher lists no
-// home setup TUI, the step is an Optional step of the Setup tab that hides
+// home setup TUI, the step is optional in Settings and hides
 // while no home is chosen and is never a Details fact, and the offered step
 // draws its button, whose press the core turns into that terminal, kendex
 // missing or not: the press asks for it first.
