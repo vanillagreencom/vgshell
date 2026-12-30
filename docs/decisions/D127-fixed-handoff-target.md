@@ -4,7 +4,7 @@
 
 **Date**: 2026-11-06
 
-**Status**: Active
+**Status**: Active (confirmation of reversible actions → D162)
 
 **Research**: [VGS-2190](https://linear.app/vanillagreen/issue/VGS-2190)
 

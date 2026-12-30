@@ -105,6 +105,32 @@ Item {
     readonly property bool checkingSetup: action !== "" || setupPending || statusReads < freshStatusAfter || accountReads < freshAccountsAfter
 
     readonly property var connection: Logic.connection(missing, snapshot)
+    property var releaseConnectOffer: null
+    // Jarvis uses withdrawal to time its next check of the main. Keep the
+    // offer while Tailscale reports Off, including during a change or refresh.
+    readonly property var connectOfferReason: {
+        if (shell === null) return null;
+        switch (connection.state) {
+        case "stopped": return "";
+        case "running": return "Tailscale is connected.";
+        case "unavailable": return "Tailscale status is unavailable.";
+        default: return connection.text;
+        }
+    }
+    onConnectOfferReasonChanged: {
+        if (releaseConnectOffer !== null) {
+            releaseConnectOffer();
+            releaseConnectOffer = null;
+        }
+        const reason = connectOfferReason;
+        if (reason === null) return;
+        const accept = reason === "" ? () => {
+            const reply = root.act('{"kind":"connect"}');
+            return { ok: reply === "ok", reason: Logic.replyText(reply) };
+        } : null;
+        releaseConnectOffer = shell.handoff.offer("connect", accept, reason);
+    }
+
     readonly property var setup: checkingSetup && !missing ? null : Logic.setup({ missing: missing, state: snapshot.state,
         service: stepState("service-tailscaled"), operator: stepState("tailscale-operator") })
     readonly property var published: Logic.published(missing, snapshot, setup,

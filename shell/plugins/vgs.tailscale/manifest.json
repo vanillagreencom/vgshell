@@ -21,6 +21,7 @@
   },
   "capabilities": [
     "configure",
+    "handoff",
     "ipc",
     "requirements",
     "run",
@@ -29,6 +30,15 @@
     "system",
     "tui"
   ],
+  "capabilityKinds": {
+    "handoff": ["service"]
+  },
+  "handoffs": {
+    "connect": {
+      "label": "Tailscale",
+      "kind": "action"
+    }
+  },
   "defaultSection": "right",
   "pane": {
     "group": "Connectivity",

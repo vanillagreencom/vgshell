@@ -364,6 +364,16 @@ Item {
         return run === undefined || run === null ? null : run.endedAt;
     }))
     onRoleStepsChanged: readRole()
+    // Connect stays offered while Tailscale still reports Off. Once its
+    // service withdraws the offer, read the main again even if Chat has closed.
+    property bool recheckAfterTailscale: false
+    readonly property bool tailscaleConnectAvailable: View.tailscaleConnectTarget(shell) !== null
+    onTailscaleConnectAvailableChanged: finishTailscaleRecheck()
+    function finishTailscaleRecheck() {
+        if (!recheckAfterTailscale || tailscaleConnectAvailable || shell === null || destroying) return;
+        recheckAfterTailscale = false;
+        readRole();
+    }
     // The role, read again: by the daemon while it runs; while it does not
     // run, and so reports no role, through the same owner's one-shot read
     // (backend/Satellite.js readOnce), so the Jarvis session's boot and
@@ -447,6 +457,13 @@ Item {
             // The bar widget's click opens the console, as the Console key does.
             shell.ipc.handle("console", () => { summonConsole(); return "ok"; });
             shell.ipc.handle("console-toggle", () => root.toggleConsole());
+            shell.ipc.handle("recheck-main-after-tailscale", () => {
+                if (mainReach?.cause === "main-unreachable") {
+                    recheckAfterTailscale = true;
+                    finishTailscaleRecheck();
+                }
+                return "ok";
+            });
             // The console's open and close: while it shows, its model and
             // effort choices read the sign-in's list (Accounts.qml).
             shell.ipc.handle("console-footer", text => {

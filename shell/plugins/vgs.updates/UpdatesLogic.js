@@ -1053,6 +1053,44 @@ function windowNotice(values) {
     return { tone: tone, title: title, text: check.hint === undefined ? "" : RETRY_ENDINGS[checkHintRow(check.hint)[1]].window };
 }
 
+// Keep the notice short enough to leave room for the sources. The log
+// holds every package and its full cause.
+function autoPackageLines(packages) {
+    var rows = [];
+    var reasons = {
+        excluded: "The recipe did not pass review.",
+        "build-failed": "The build failed.",
+        "test-failed": "The package tests failed.",
+        "install-failed": "The installation failed.",
+        unattempted: "The update stopped before installation.",
+        unchanged: "The package manager left this package unchanged."
+    };
+    for (var i = 0; i < Math.min(5, packages.length); i++) {
+        var pkg = packages[i];
+        var cause = typeof pkg.cause === "string" ? pkg.cause.replace(/\s+/g, " ").trim() : "";
+        rows.push(pkg.name + ": " + (cause || reasons[pkg.result]).slice(0, 200));
+    }
+    return { rows: rows, more: packages.length - rows.length };
+}
+
+// The mise step reports its own exit. A successful upgrade need not have
+// changed a tool. A failed step leaves the package inventory intact.
+function autoMiseNotice(step) {
+    if (step === undefined) return null;
+    if (!isPlainObject(step) || typeof step.cause !== "string")
+        return { tone: "warning", text: "The result is unavailable." };
+    if (step.status === "finished" && step.exit === 0)
+        return { tone: "info", text: "The update finished." };
+    if (step.status === "skipped" && step.exit === null) return null;
+    if (step.status === "unavailable" && step.exit === null)
+        return { tone: "warning", text: "mise is not installed." };
+    if (step.status === "failed" && (step.exit === null || (Number.isSafeInteger(step.exit) && step.exit > 0))) {
+        var cause = step.cause.replace(/\s+/g, " ").trim().slice(0, 200);
+        return { tone: "danger", text: "The update failed." + (cause ? " " + cause : "") };
+    }
+    return { tone: "warning", text: "The result is unavailable." };
+}
+
 // bin/vgshell-pkg publishes the run and its immutable log together. A
 // reaped presenter can leave the previous result in place. Never show it
 // as the answer of a different run, or infer a count from partial evidence.
@@ -1066,25 +1104,25 @@ function autoOutcome(value, endedRun, endedAt, logRun) {
             || typeof value.cause !== "string" || typeof value.incomplete !== "boolean" || !Array.isArray(value.packages))
         return partial;
     var result = { status: value.status, endedAt: value.endedAt, logRun: logRun, cause: value.cause.slice(0, 200),
-        unchanged: null, updated: 0, reasons: [] };
+        unchanged: null, updated: 0, mise: autoMiseNotice(value.mise) };
     if (value.status === "skipped") return result;
     var incomplete = value.incomplete || value.status === "incomplete" || (Array.isArray(value.inventory) && value.inventory.length > 0);
     var names = Object.create(null);
-    var unchanged = 0;
+    var unchanged = [];
     for (var i = 0; i < value.packages.length; i++) {
         var pkg = value.packages[i];
-        if (!isPlainObject(pkg) || typeof pkg.name !== "string" || pkg.name === "" || hasOwn(names, pkg.name)
+        if (!isPlainObject(pkg) || typeof pkg.name !== "string" || !/^[!-~]{1,256}$/.test(pkg.name) || hasOwn(names, pkg.name)
                 || typeof pkg.pending !== "boolean" || ["updated", "unchanged", "excluded", "build-failed", "test-failed", "install-failed", "unattempted", "unknown"].indexOf(pkg.result) < 0)
             return partial;
         names[pkg.name] = true;
         if (!pkg.pending) continue;
         if (pkg.result === "unknown") incomplete = true;
         else if (pkg.result === "updated") result.updated++;
-        else {
-            unchanged++;
-            if (result.reasons.indexOf(pkg.result) < 0) result.reasons.push(pkg.result);
-        }
+        else unchanged.push(pkg);
     }
+    // An incomplete inventory can still establish individual results.
+    // Show those without claiming a total for the whole run.
+    result.packages = autoPackageLines(unchanged);
     // A failed engine repair still needs attention after any AUR build
     // failure. Keep the runner's cause and the Update all recovery path.
     if (value.engine && (value.engine.cause || ["mismatch", "unread"].indexOf(value.engine.state) >= 0)) {
@@ -1096,53 +1134,53 @@ function autoOutcome(value, endedRun, endedAt, logRun) {
         if (value.status !== "failed") result.status = "incomplete";
         return result;
     }
-    if (value.status === "failed" && (value.systemExit !== 0 || !result.reasons.some(function (reason) {
-        return reason === "build-failed" || reason === "test-failed";
+    if (value.status === "failed" && (value.systemExit !== 0 || !unchanged.some(function (pkg) {
+        return pkg.result === "build-failed" || pkg.result === "test-failed";
     }))) return result;
-    if (unchanged !== value.unchanged) return partial;
+    if (unchanged.length !== value.unchanged) return partial;
     // A system upgrade that finished can leave a failed build or test
     // behind. The package-level warning names what remains.
     result.status = "finished";
-    result.unchanged = unchanged;
+    result.unchanged = unchanged.length;
     return result;
 }
 
 function autoNotice(outcome, now, timeText) {
     if (!isPlainObject(outcome)) return null;
     var time = Number.isSafeInteger(outcome.endedAt) ? timeText(outcome.endedAt, now) : "";
-    var when = time === "" ? "" : " · " + time;
-    var notice = { tone: "info", title: "Last Auto update" + when, text: "", logRun: outcome.logRun, plain: true };
+    var notice = { tone: "info", title: "Last Auto update", text: "", logRun: outcome.logRun,
+        access: autoAccessNeeded(outcome) };
+    var lines = [];
     if (outcome.status === "skipped") {
-        notice.title = "Auto update skipped" + when;
-        notice.text = outcome.cause;
+        notice.title = "Auto update skipped";
+        if (outcome.cause) lines.push(outcome.cause);
     } else if (outcome.status === "failed") {
         notice.tone = "danger";
-        notice.title = "Auto update failed" + when;
-        notice.text = outcome.cause || "Refresh to check which updates are available.";
-        if (outcome.engineRepair) notice.text += "\nRun Update all before restarting VGS.";
-        if (autoAccessNeeded(outcome)) {
-            notice.plain = false;
-            notice.text = "System updates need permission. [Set up access in Updates](page:vgs.updates/Settings/autoAccess).";
-        }
+        notice.title = "Auto update failed";
+        lines.push(notice.access ? "System updates need permission." : outcome.cause || "Refresh to check which updates are available.");
+        if (outcome.engineRepair) lines.push("Run Update all before restarting VGS.");
     } else if (outcome.status === "incomplete") {
         notice.tone = "warning";
-        notice.title = "Auto update incomplete" + when;
-        notice.text = "Some updates could not be checked. " + (outcome.updated > 0
-            ? "Updated " + countText(outcome.updated, "package") + "." : "Refresh to see what is still available.");
+        notice.title = "Auto update incomplete";
+        lines.push("Some updates could not be checked. " + (outcome.updated > 0
+            ? "Updated " + countText(outcome.updated, "package") + "." : "Refresh to see what is still available."));
     } else if (outcome.unchanged > 0) {
         notice.tone = "warning";
         notice.title = "Last Auto update left " + countText(outcome.unchanged, "package") + " unchanged";
-        var reasons = [];
-        if (outcome.reasons.indexOf("excluded") >= 0) reasons.push("A recipe review");
-        if (outcome.reasons.indexOf("build-failed") >= 0) reasons.push("a build");
-        if (outcome.reasons.indexOf("test-failed") >= 0) reasons.push("a package test");
-        if (reasons.length === 3) notice.text = "A recipe review, a build and a package test did not pass.";
-        else if (reasons.length > 0) notice.text = reasons[0].charAt(0).toUpperCase() + reasons[0].slice(1) + " did not pass.";
-        else notice.text = "The package manager left updates for the next run.";
-        if (time !== "") notice.text += "\n" + time;
     } else {
-        notice.text = outcome.updated > 0 ? "Updated " + countText(outcome.updated, "package") + "." : "The packages were already up to date.";
+        lines.push(outcome.updated > 0 ? "Updated " + countText(outcome.updated, "package") + "." : "The packages were already up to date.");
     }
+    if (outcome.packages) {
+        lines = lines.concat(outcome.packages.rows);
+        if (outcome.packages.more > 0)
+            lines.push(countText(outcome.packages.more, "more package") + (notice.logRun ? " in the log." : " unchanged."));
+    }
+    if (outcome.mise) {
+        lines.push("mise tools: " + outcome.mise.text);
+        if (outcome.mise.tone === "danger" || notice.tone === "info") notice.tone = outcome.mise.tone;
+    }
+    if (time !== "") lines.push(time);
+    notice.text = lines.join("\n");
     return notice;
 }
 

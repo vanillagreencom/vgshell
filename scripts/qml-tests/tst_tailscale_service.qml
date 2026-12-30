@@ -4,6 +4,7 @@ import Quickshell.Io
 import qs.Core
 import "../../shell/plugins/vgs.tailscale" as Tailscale
 import "../../shell/plugins/vgs.tailscale/TailscaleLogic.js" as Logic
+import "../../shell/Core/Lifetime.js" as Lifetime
 
 // Drives the production service and its Process boundaries. The elevated
 // transaction's recovery itself is proved by test-vgshell-system.sh.
@@ -13,6 +14,7 @@ Item {
     property var setupDone: []
     property var actionDone: null
     property var writes: ({})
+    property var missingTools: []
     property bool oldTools: false
     property var offers: []
     // The core's system step reading: none before its first probe, then
@@ -21,9 +23,10 @@ Item {
     property string operatorStep: "ready"
     readonly property var profileRows: [{ id: "saved", selected: true, account: "saved@example.test", tailnet: "example.test" }]
     readonly property string running: JSON.stringify({ BackendState: "Running", Self: { ID: "self", HostName: "desk", TailscaleIPs: ["100.64.0.1"] } })
+    readonly property var handoffManifest: ({ __revision: "fixture", handoffs: { connect: { label: "Tailscale", kind: "action" } } })
     property var facade: ({
         settings: { pollSeconds: 30, hideConnectTags: "" },
-        requirements: { missing: [], get outdated() { return root.oldTools ? ["tailscale"] : []; }, revision: 0, offer: commands => { root.offers = root.offers.concat([commands]); return "ok"; } },
+        requirements: { get missing() { return root.missingTools; }, get outdated() { return root.oldTools ? ["tailscale"] : []; }, revision: 0, offer: commands => { root.offers = root.offers.concat([commands]); return "ok"; } },
         system: { get state() { return root.stepsRead ? { "service-tailscaled": { state: "ready" }, "tailscale-operator": { state: root.operatorStep }, "tailscale-account-add": { state: "needed" } } : {}; },
             refresh: done => { root.setupDone = root.setupDone.concat([done]); return "ok"; } },
         status: { isOk: PluginLogic.statusReplyOk, set: (key, value) => { root.writes = Object.assign({}, root.writes, { [key]: value }); return "ok"; },
@@ -31,10 +34,16 @@ Item {
         ipc: { handle: () => "ok" },
         run: { detached: argv => "ok" }
     })
+    HandoffRegistry {
+        id: handoffs
+        manifests: ({ "vgs.tailscale": root.handoffManifest })
+        enabledIds: ["vgs.tailscale"]
+    }
     Component { id: serviceComponent; Tailscale.Service {} }
     TestCase {
         name: "tailscale_service"
         property var service: null
+        property var handoffLifetime: null
         function process(verb) {
             const found = ProcessRegistry.runningWithVerb(verb);
             compare(found.length, 1, verb + " has one owner");
@@ -58,8 +67,17 @@ Item {
             else process("status").finish(0, 0, JSON.stringify({ BackendState: backend }), "");
         }
         function start() {
+            const lifetime = Lifetime.create(error => fail(error.message));
+            handoffLifetime = lifetime;
+            const handoff = handoffs.provider({ id: "vgs.tailscale", manifest: root.handoffManifest,
+                get active() { return lifetime.active; }, onDispose: lifetime.register });
             service = createTemporaryObject(serviceComponent, root);
-            service.shell = root.facade;
+            service.shell = Object.assign({}, root.facade, { handoff: handoff });
+        }
+        function stopService() {
+            handoffLifetime.drain();
+            service.destroy();
+            wait(0);
         }
         function setup() {
             const done = root.setupDone[root.setupDone.length - 1];
@@ -81,12 +99,73 @@ Item {
             ProcessRegistry.clear();
             root.setupDone = []; root.actionDone = null; root.writes = {}; root.oldTools = false; root.offers = [];
             root.stepsRead = true; root.operatorStep = "ready";
-            root.facade.requirements.missing = [];
+            root.missingTools = [];
             start();
             fresh();
             compare(service.checkingSetup, false);
         }
-        function cleanup() { service.destroy(); wait(0); }
+        function cleanup() { stopService(); }
+        function connectTarget() { return handoffs.targets().find(target => target.key === "handoff:vgs.tailscale/connect"); }
+        function test_connect_handoff_withdraws_outside_stopped_data() {
+            return [
+                { tag: "checking" },
+                { tag: "missing", backend: "Stopped", missing: true },
+                { tag: "running", backend: "Running" },
+                { tag: "starting", backend: "Starting" },
+                { tag: "signed-out", backend: "NeedsLogin" },
+                { tag: "needs-approval", backend: "NeedsMachineAuth" },
+                { tag: "service-off", backend: "", errors: "failed to connect to local tailscaled" },
+                { tag: "unavailable", backend: "", errors: "fixture unavailable" }
+            ];
+        }
+        function test_connect_handoff_withdraws_outside_stopped(data) {
+            if (data.backend === undefined) {
+                stopService();
+                start();
+            } else {
+                service.runPoll("tick");
+                statusAs("Stopped", "");
+                verify(connectTarget().available);
+                if (data.missing) root.missingTools = ["tailscale"];
+                else {
+                    service.runPoll("tick");
+                    statusAs(data.backend, data.errors);
+                }
+            }
+            const target = connectTarget();
+            compare(target.available, false);
+            verify(target.reason.trim() !== "");
+            compare(target.open("connect").ok, false);
+            compare(ProcessRegistry.runningWithVerb("up").length, 0);
+        }
+        function test_connect_handoff_runs_only_connect_and_waits_for_status() {
+            service.runPoll("tick");
+            statusAs("Stopped", "");
+            const target = connectTarget();
+            verify(target.available);
+            const opened = target.open('{"kind":"logout"}');
+            compare(opened, { ok: true, reason: "" });
+            const actor = process("up");
+            compare(actor.command, ["tailscale", "up"]);
+            verify(connectTarget().available);
+            const busy = connectTarget().open("a second request");
+            compare(busy.ok, false);
+            verify(busy.reason.trim() !== "");
+            compare(process("up"), actor);
+            actor.finish(0, 0, "", "");
+            verify(connectTarget().available);
+            const checking = connectTarget().open("while checking setup");
+            compare(checking.ok, false);
+            verify(checking.reason.trim() !== "");
+            compare(ProcessRegistry.runningWithVerb("up").length, 0);
+            statusAs("Stopped", "");
+            accounts(); setup();
+            verify(connectTarget().available);
+            service.runPoll("tick");
+            statusAs("Starting", "");
+            compare(connectTarget().available, false);
+            compare(target.open("stale request").ok, false);
+        }
         function test_add_serializes_until_scoped_failure_and_requests_fresh_reads() {
             service.refresh();
             verify(root.writes.tailscale.accountsPending);
@@ -260,7 +339,7 @@ Item {
             return [{ tag: "after the read", whileRead: false }, { tag: "while the read runs", whileRead: true }];
         }
         function test_startup_read_runs_again_once_the_access_lands(data) {
-            service.destroy(); wait(0);
+            stopService();
             ProcessRegistry.clear();
             root.setupDone = []; root.writes = {};
             root.stepsRead = false;
@@ -366,7 +445,7 @@ Item {
             return [{ tag: "shell", missing: ["sh"] }, { tag: "opener", missing: ["xdg-open"] }, { tag: "both", missing: ["sh", "xdg-open"] }];
         }
         function test_missing_opener_tool(data) {
-            root.facade.requirements.missing = data.missing;
+            root.missingTools = data.missing;
             compare(act("sign-in", "saved"), "ok");
             process("switch").finish(0, 0, "", ""); accounts();
             compare(ProcessRegistry.runningWithVerb("up").length, 0);
@@ -490,7 +569,7 @@ Item {
             ];
         }
         function test_a_poll_with_no_table_to_read_publishes_its_gate(data) {
-            root.facade.requirements.missing = data.missing;
+            root.missingTools = data.missing;
             service.refresh();
             process("status").finish(0, 0, data.status, "");
             compare(sockets().length, 0, "no socket read starts");

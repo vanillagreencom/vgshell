@@ -11,7 +11,7 @@
   "windowMode": "tiled",
   "entryPoints": { "bar-widget": "Widget.qml", "service": "Service.qml", "window": "Console.qml" },
   "capabilities": ["compositor", "configure", "handoff", "ipc", "requirements", "run", "session", "status", "notify", "tui", "shortcut", "layers", "hyprland", "surfaces", "screens", "sounds", "dictation"],
-  "capabilityKinds": {"handoff": ["service"]},
+  "capabilityKinds": {"handoff": ["service", "window"]},
   "handoffs": {"compose": {"label": "Jarvis"}},
   "defaultSection": "right",
   "settings": { "holdToTalk": false, "microphone": "", "speaker": "", "brain": "", "model": "", "effort": "", "fallbacks": [], "taskTerminal": "auto", "safetyLevel": "standard", "cloudVision": "ask", "memoryNotes": "ask",

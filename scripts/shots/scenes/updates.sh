@@ -77,28 +77,42 @@ updates_auto_settings() { # MODE
   expect_poll "the daily time is hidden again" absent updates_auto_time
 }
 
-updates_auto_notice() { # MODE
-  local dir="$home/.local/state/vgshell/updates/auto" box
-  python3 - "$dir" <<'PY' || return 1
+updates_auto_notice() { # MODE COUNT
+  local dir="$home/.local/state/vgshell/updates/auto" box name="updates-$1-auto"
+  if [[ $2 == 7 ]]; then name+="-seven"; fi
+  python3 - "$dir" "$2" <<'PY' || return 1
 import json, pathlib, sys, time
 folder = pathlib.Path(sys.argv[1])
 run = "shots-1"
 log = folder / run / "update.log"
 log.parent.mkdir(parents=True)
-log.write_text("Auto update\n")
 now = int(time.time() * 1000)
-packages = [dict(name=name, source="aur", pending=True, result=result, cause="")
-            for name, result in [("first", "excluded"), ("second", "build-failed"), ("third", "test-failed")]]
+packages = [dict(name=name, source="aur", pending=True, result=result, cause=cause)
+            for name, result, cause in [
+                ("vsys-bin", "excluded", "The review did not give a clean verdict."),
+                ("example-git", "build-failed", "The build failed."),
+                ("example-tools", "test-failed", "The package tests failed."),
+                ("example-cli", "excluded", "Depends on vsys-bin."),
+                ("example-docs", "build-failed", "The build failed."),
+                ("example-qt", "test-failed", "The package tests failed."),
+                ("example-utils", "excluded", "The review was interrupted.")][:int(sys.argv[2])]]
+mise = dict(status="failed", cause="The download timed out.", exit=1)
+log.write_text("Auto update\n" + "".join("{name} {result} {cause}\n".format(**row) for row in packages)
+               + "mise {status} {cause}\n".format(**mise))
 result = dict(run=run, startedAt=now-900000, endedAt=now-720000, status="finished", cause="",
-              packages=packages, unchanged=3, incomplete=False, snapshot="taken", restart=False, log=run+"/update.log")
+              packages=packages, unchanged=len(packages), incomplete=False, snapshot="taken", restart=False, log=run+"/update.log", mise=mise)
 (folder / "outcome.json").write_text(json.dumps(result))
 PY
   ipc smoke invokeInstance service vgs.updates readAutoOutcome '' >/dev/null || return 1
   expect_poll "the notice offers the bound log" '"See log"' ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto linkText
+  expect_poll "the notice counts the unchanged packages" "\"Last Auto update left $2 packages unchanged\"" ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto title
+  if tree_has shell/plugins/vgs.updates/UpdatesLogic.js 'lines.push("mise tools: "'; then
+    expect_poll "the notice shows the failed mise update" '"danger"' ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto tone
+  fi
   park_pointer
-  take "updates-$1-auto"
+  take "$name"
   box="$(surface_box window:Updates)" || return 1
-  record_item "updates-$1-auto" "$box"
+  record_item "$name" "$box"
   rm -f -- "$dir/outcome.json" "$dir/shots-1/update.log"
   rmdir -- "$dir/shots-1" "$dir"
   ipc smoke invokeInstance service vgs.updates readAutoOutcome '' >/dev/null || return 1
@@ -159,7 +173,8 @@ scene_updates() { # MODE
   box="$(surface_box window:Updates)" || return 1
   record_item "updates-$1-window" "$box"
   if tree_has shell/plugins/vgs.updates/Service.qml 'function readAutoOutcome()'; then
-    updates_auto_notice "$1" || fail "the Auto update notice shot failed"
+    updates_auto_notice "$1" 3 || fail "the Auto update notice shot failed"
+    updates_auto_notice "$1" 7 || fail "the seven-package Auto update notice shot failed"
   fi
   # A refresh can replace the cache while the window is open. Build the
   # partial check from the known packages with a fresh timestamp.

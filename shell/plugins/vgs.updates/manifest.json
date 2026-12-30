@@ -50,7 +50,7 @@
     "intervalHours": {"type": "number", "label": "Check interval", "min": 1, "max": 48, "step": 1, "unit": "hours", "group": "Schedule"},
     "autoUpdate": {
       "type": "boolean", "label": "Auto update", "group": "Schedule",
-      "description": "AUR recipes get an AI review before installation",
+      "description": "Updates system packages and mise tools daily. AUR recipes get an AI review before installation.",
       "info": "VGS updates system packages. It installs only AUR packages whose recipes pass review.\nSystem updates need passwordless sudo. Use [Set up access](page:vgs.updates/Settings/autoAccess) to choose how long your account has it.\nAuto update never restarts the computer or VGS."
     },
     "autoTime": {
