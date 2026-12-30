@@ -5,8 +5,8 @@
 // does. Policy, approval, audit and release stay with the router and the
 // engine. Contract: docs/architecture/jarvis-outbound.md § Screen tasks.
 //
-// What the client prints and reads is that of freefall v0.20.0, commit
-// 582e8af (src/session.rs, src/protocol.rs, src/auth.rs). artifacts.json
+// What the client prints and reads is that of freefall v0.27.0, commit
+// 59fddf6 (src/session.rs, src/protocol.rs, src/auth.rs). artifacts.json
 // pins that version, so a new one is read again here first.
 "use strict";
 const crypto = require("node:crypto");
@@ -112,7 +112,7 @@ const CAPTURE = "#!/bin/sh\nstop=" + CONTROL + "/" + MARKER + "\nframe=/tmp/fram
     + "[ -e \"$stop\" ] && { rm -f \"$frame\"; exit 1; }\n"
     + "cat \"$frame\"; rm -f \"$frame\"\n";
 
-// Freefall 0.20.0 disconnects on repeated capture failures (session.rs
+// Freefall disconnects on repeated capture failures (session.rs
 // frames). The wrapper gets one grant, after the blank frame is presented,
 // then waits for a fresh window check and restoration before handing it on.
 // Only the fixed event names leave through the pipe. The picture stays in
@@ -306,6 +306,14 @@ function drawing(text, view) {
 /** The tagged event of one stdout line, or null. */
 function event(line, trace) {
     if (/^\[\s*[\d.]+s\] \[SKYDIVE -> CLIENT\] session\.created:/.test(line)) return { kind: "created" };
+    if (/^\[\s*[\d.]+s\] \[SKYDIVE -> CLIENT\] input\.accepted:/.test(line)) return { kind: "accepted" };
+    const safety = /^\[\s*[\d.]+s\] \[SKYDIVE -> CLIENT\] computer\.safety\.finished:(.*)$/.exec(line);
+    if (safety !== null) {
+        // A cut prefix can hide the outcome. Never pass on the explanation.
+        try { if (JSON.parse(safety[1])?.outcome === "allowed") return null; }
+        catch { /* Treat a cut safety result as a refusal at startup. */ }
+        return { kind: "safety" };
+    }
     const batch = /^\[\s*[\d.]+s\] \[SKYDIVE -> CLIENT\] computer\.commands:(.*)$/.exec(line);
     if (batch !== null) return { kind: "command", mayHaveActed: mayHaveActed(batch[1], trace) };
     if (/^\[\s*[\d.]+s\] \[CLIENT -> SKYDIVE\] computer\.command\.results /.test(line))
@@ -731,7 +739,8 @@ function create({ environment, read, captureHidden, directory, client, state, se
     // One client from its start to the close of every pipe. An unfinished
     // report carries the input precaution only to the router, never to audit.
     async function drive(task, command, control, monitor, deadline) {
-        const seen = { created: false, commands: false, mayHaveActed: false, denied: false, guard: null, report: null, cause: null };
+        const seen = { created: false, ready: false, accepted: false, disconnected: false, commands: false, mayHaveActed: false,
+            denied: false, guard: null, report: null, cause: null };
         const watching = new AbortController();
         const timers = { quiet: null, report: null, hard: null };
         const later = (name, ms, act) => {
@@ -742,6 +751,10 @@ function create({ environment, read, captureHidden, directory, client, state, se
         let blank = false, requested = false, handoff = false;
         let restored = null;
         const marker = path.join(control, MARKER);
+        function closeFrames() {
+            watching.abort();
+            fs.writeFileSync(marker, "");
+        }
         const same = view => !watching.signal.aborted && holds(task) && view.kind === "shared" && view.anchor === task.view.anchor;
         const ask = (kind, ms) => new Promise(resolve => request("screen." + kind, [monitor], ms,
             reply => resolve(reply.kind === "answer" && reply.answer === "ok")));
@@ -803,22 +816,44 @@ function create({ environment, read, captureHidden, directory, client, state, se
         function stdout(line) {
             // A second sandbox can fail before its supervisor starts Freefall.
             if (line === STARTED && task.shared) task.repeated = true;
+            if (task.abort.signal.aborted || seen.guard !== null || seen.disconnected) return;
             const found = event(line, task.show ? null : trace);
             if (found === null) return;
-            if (task.show && (seen.report !== null || task.abort.signal.aborted || seen.guard !== null)) return;
+            if (seen.report !== null && (task.show || found.kind !== "command")) return;
             switch (found.kind) {
             case "created": seen.created = true; task.phase("working"); break;
+            case "accepted": seen.accepted = seen.ready; break;
+            case "safety":
+                // Until the typed request is accepted, a blocked status can
+                // briefly show a close button. End the client and its card.
+                if (!seen.accepted) {
+                    seen.guard = "blocked";
+                    end("guard");
+                }
+                break;
             case "command":
-                seen.commands = true;
+                // An in-flight batch can rule out a repeat after the report.
+                // Only the report's exit timer governs the rest of this run.
                 seen.mayHaveActed ||= found.mayHaveActed;
+                if (seen.report !== null) break;
+                seen.commands = true;
                 if (!task.show) later("quiet", BOUNDS.quiet, () => end("quiet"));
                 break;
-            // Its drawings would stand over the user's windows. The fixed
-            // words keep a task from being read as a command of the client.
-            case "ready": input.write("/overlay off\nThe user's request: " + task.call.args.task + "\n"); break;
+            // --no-overlay loses text1 (backend/mod.rs). The terminal awaits
+            // /overlay off before submitting the task. Hidden redraw leaves
+            // an empty input region, including for errors (overlay.rs).
+            case "ready":
+                if (!seen.ready) input.write("/overlay off\nThe user's request: " + task.call.args.task + "\n");
+                seen.ready = true;
+                break;
             // The confirmation card is the one question of a task.
             case "confirm": seen.denied = true; input.write("/deny\n"); break;
-            case "ended": task.phase("ending"); later("report", BOUNDS.report, () => end("ended")); break;
+            case "ended":
+                seen.disconnected = true;
+                if (!task.show) closeFrames();
+                task.phase("ending");
+                later("report", BOUNDS.report, () => end("ended"));
+                break;
             case "report":
                 seen.report = { state: found.state, text: found.text };
                 if (task.show) {
@@ -826,6 +861,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
                     delivery = hold().catch(() => end("guard"));
                     break;
                 }
+                closeFrames();
                 task.phase("ending");
                 later("report", BOUNDS.report, () => end("report"));
                 break;
@@ -845,8 +881,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
                 else task.phase("ending");
                 // No frame leaves any more, so nothing is left to watch. A
                 // router asked after a stop would record a refused call.
-                watching.abort();
-                fs.writeFileSync(path.join(control, MARKER), "");
+                closeFrames();
                 const [input, life] = [child.stdio[3], child.stdio[4]];
                 input.end();
                 // Before a session exists the client holds nothing.
@@ -911,7 +946,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
                 && result.kind === "exited" && result.code === 0;
             return { end, text: seen.report.text, mayHaveActed: seen.mayHaveActed, repeat };
         }
-        if (seen.guard !== null) return { end: seen.guard, text: "" };
+        if (seen.guard !== null) return { end: seen.guard, text: "", mayHaveActed: seen.mayHaveActed };
         const unreported = { end: seen.denied ? "denied" : "unconfirmed", text: "", mayHaveActed: seen.mayHaveActed };
         // The client can take the picture before connecting. Once its session
         // exists, the picture may already be at OpenAI before any command.

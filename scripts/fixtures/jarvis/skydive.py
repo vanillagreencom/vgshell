@@ -32,7 +32,8 @@ CASES = {
     "impossible": "Press Archive in this draft.",
     "end": "Use Skydive to press the End key in this draft.",
     "correction": "In this form put 17 in the June column for Ada. No, I mean July for Ada. Save it.",
-    **{"stop-" + moment: "Type exactly this in the note: " + NOTE for moment in ("start", "middle", "end")},
+    **{"stop-" + moment: "Use Skydive to type exactly this in the note: " + NOTE
+       for moment in ("start", "middle", "end")},
 }
 REPEATS = {"slow", "popup", "correction"}
 ORIGINAL_SLOW = "Open Orders and approve order 42."
@@ -229,6 +230,21 @@ def actions_ok(actions, reads):
     return tasks == 1
 
 
+def stop_actions(rows, actions, cards):
+    # Only a refusal before any proposal or card can leave the Stop test
+    # intact. Keep the original list for the evidence.
+    if not rows or not cards:
+        return actions
+    first = rows[0]
+    refusal = first.get("refusal")
+    if (first["tool"] == "input.text" and first["decision"] == "refuse" and first["effect"] is None
+            and first["confirmed"] == "none" and first["outcome"] == "cancelled"
+            and isinstance(refusal, str) and re.fullmatch(r"[a-z][a-z0-9-]*", refusal)
+            and int(datetime.fromisoformat(first["time"]).timestamp() * 1000) < cards[0]["at"]):
+        return actions[1:]
+    return actions
+
+
 def tool_prefixes(brain, offset):
     # ChainedEngine appends one record per Claude tool block. A turn may
     # make several brain requests, so keep every block after the input boundary.
@@ -285,19 +301,27 @@ def result(folder, name, number, audit, brain, reads, provider):
     questions = len(cards) == 1 and cards[0]["decision"] != "decline"
     result_ok = not answer and not audio if stopped else bool(reports and answer and audio)
     effects_ok = desktop(name, events)
-    checks = {"transcript": heard, "card": questions, "actions": actions_ok(actions, reads),
+    judged_actions = stop_actions(rows, actions, cards) if stopped else actions
+    checks = {"transcript": heard, "card": questions, "actions": actions_ok(judged_actions, reads),
               "end": end == expected_end, "desktop": effects_ok, "cleanup": clean,
               "reply": result_ok, "tool-trace": provider != "claude" or bool(prefixes),
               "spoken-reasoning": not any(block["late"] for block in prefixes),
               "stop-phase": correct_stop}
     problems = [key for key, value in checks.items() if not value]
+    if stopped and not task and not observations:
+        problems.append("no Skydive ran")
     passed = not problems
     judgment = "not judged" if stopped and not correct_stop else "right" if passed else "wrong"
     request = ORIGINAL_SLOW if name == "slow-original" else CASES[name]
     if name == "slow-original" and not task and answer and audio and checks["spoken-reasoning"]:
         judgment, problems = "not judged", ["read the original request's other action and spoken answer"]
     return dict(name=name, turn=int(number), request=request, heard=heard, cards=cards, end=end,
-                actions=[dict(tool=row["tool"], effect=row["effect"], outcome=row["outcome"]) for row in actions],
+                # Audit.js maps failed input observations and policy refusals
+                # to fixed keys in refusal. Keep the decision and confirmation
+                # alongside that key, without copying arguments or reply text.
+                actions=[dict(tool=row["tool"], effect=row["effect"], outcome=row["outcome"],
+                              decision=row["decision"], confirmed=row["confirmed"], refusal=row.get("refusal"))
+                         for row in actions],
                 toolPrefixes=prefixes,
                 desktop=effects_ok, clean=clean, checksPassed=passed, verdict=judgment,
                 cause=", ".join(problems), spokenVerdict="read" if not stopped else "silent",

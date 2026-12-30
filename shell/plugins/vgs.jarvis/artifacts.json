@@ -44,16 +44,16 @@
     }
   },
   "screenTask": {
-    "version": "0.20.0",
-    "revision": "582e8afa34b14ea5a456a347843e195b0fcd64f5",
+    "version": "0.27.0",
+    "revision": "59fddf69cab75d13418d34fae347e0b5cc537115",
     "softwareLicense": "MIT",
-    "url": "https://github.com/colonelpanic8/freefall/releases/download/v0.20.0/freefall-v0.20.0-linux-x86_64.tar.gz",
-    "sha256": "2b180753d37e1a44f1b29a411d7fca15a6da9f38cf4e62f2c9f7db74ce68431d",
-    "bytes": 34710439,
+    "url": "https://github.com/colonelpanic8/freefall/releases/download/v0.27.0/freefall-v0.27.0-linux-x86_64.tar.gz",
+    "sha256": "32ac8ef48fb664d76b968184cbb13d663e1e33dc54cc8347d4e6d28c113f1173",
+    "bytes": 35785191,
     "programs": {
-      "freefall": "806ebc8d8a6c98814f8f9646038ad0af9f5ab2e739312e1f189e8c9600c5b587",
-      "freefall-rtc": "8191567c23e04d3394d7e0bb337323bff3a0154fe928653f70e89e167954cab5",
-      "freefall-wayland": "8d93dad648b9dfb0689897a1c1d2d38785b970a42ece455184cc38feecbe2f0d"
+      "freefall": "2409029cce3be0758dbe3753aadc45d6654167aeab3e34ba85b0e01015ac0cf9",
+      "freefall-rtc": "75c705ec8085f4a9dd33f7c066faacf5f1330264d023106f2553b0b37543aed6",
+      "freefall-wayland": "04164b817d0f0b765222ad1299ff06047aaff04bb08f7ca99771e24aa7aca98d"
     }
   },
   "fixture": {
