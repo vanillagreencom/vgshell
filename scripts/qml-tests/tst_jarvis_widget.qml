@@ -1,12 +1,17 @@
 import QtQuick
+import QtQuick.Window
 import QtTest
+import Quickshell
 import qs.Commons
 import qs.Core
 import qs.Ui
 import qs.Unit
 import "../../shell/plugins/vgs.jarvis"
+import "../../shell/plugins/vgs.jarvis/Appearance.js" as Appearance
+import "../../shell/plugins/vgs.jarvis/Conversation.js" as Conversation
 import "../../shell/plugins/vgs.jarvis/JarvisProtocol.js" as Protocol
 import "../../shell/plugins/vgs.jarvis/Session.js" as Session
+import "../../shell/plugins/vgs.jarvis/WidgetView.js" as View
 
 // The Jarvis bar widget: the icon and tone it draws for the status values a
 // stand-in `shell` hands it, that a click, Space, Return and keypad Enter
@@ -27,6 +32,14 @@ Item {
     property string reply: "ok"
     property bool synchronousMicrophone: false
     property var microphoneMenuStates: []
+    readonly property QtObject host: QtObject {
+        // The console's Popover also reads the attached output's geometry.
+        readonly property QtObject screen: QtObject {
+            readonly property string name: "fixture-1"
+            readonly property int width: 1280
+            readonly property int height: 720
+        }
+    }
 
     // A shell with VALUES as its status and an ipc that records each call.
     function shellWith(values) {
@@ -59,6 +72,23 @@ Item {
     }
 
     Widget { id: widget }
+    Component { id: frameSpy; SignalSpy { signalName: "frameSwapped" } }
+    // A frame belongs to a window. Keep the console, menu and other
+    // cases' deferred layout out of the idle measurement.
+    Component {
+        id: idleWindow
+        Window {
+            width: root.width
+            height: root.height
+            visible: true
+            property alias subject: resting
+            Widget {
+                id: resting
+                anchors.centerIn: parent
+                shell: root.shellWith(root.ready({}))
+            }
+        }
+    }
     // Both real views consume the same status publication. The hidden
     // console is read for its Owner Tasks icon's own count.
     Console { id: jarvisConsole; visible: false; shell: widget.shell }
@@ -70,7 +100,6 @@ Item {
         function init() {
             UnitTheme.reset();
             ShortcutLabels.names = Object.assign({}, ShortcutLabels.symbolNames, { "CODE:44": { keysym: "j", codepoint: 106 } });
-            root.calls = [];
             root.pages = [];
             root.reply = "ok";
             root.synchronousMicrophone = false;
@@ -82,9 +111,15 @@ Item {
             // https://doc.qt.io/qt-6/qml-qtquick-window.html#requestActivate-method
             root.Window.window.requestActivate();
             tryCompare(root.Window.window, "active", true);
+            root.calls = [];
         }
 
         function cleanup() {
+            // Finish the reply's exit before another case reads its tooltip
+            // or starts recording calls from the bar's menu.
+            widget.shell = root.shellWith(root.ready({}));
+            tryCompare(find(widget, item => item instanceof ReplyCard), "drawing", false);
+            QsWindow.window = null;
             // Withdraw the frame through BarWidget's lifetime owner, including
             // after a failed assertion left its grabbing popup open.
             // https://doc.qt.io/qt-6/qml-qttest-testcase.html#cleanup-method
@@ -123,47 +158,220 @@ Item {
             return JSON.parse(request.responseText).tokens;
         }
 
-        // The J stays in every state. Its shared dot draws the Theme.color
-        // role beside it, under vgs and flexoki-light.
+        // Reduced motion gives each state a fixed drawing. Compare the
+        // actual ink, geometry and badge, without the state name or label.
         function test_states_draw_their_icon_tone_and_tooltip_data() {
             return [{ tag: "vgs", theme: "vgs" }, { tag: "flexoki-light", theme: "catalog/flexoki-light" }];
         }
         function test_states_draw_their_icon_tone_and_tooltip(data) {
-            compare(UnitTheme.override(themeTokens(data.theme)), "ok");
-            // This is the bar's status-only output contract. Console's
-            // independent voice and Talk guidance are checked in its suite.
+            const tokens = themeTokens(data.theme);
+            tokens.motion = { scale: 0 };
+            compare(UnitTheme.override(tokens), "ok");
             const muted = root.ready({});
             muted.microphoneMute = { kind: "ready", muted: true };
+            const capture = { kind: "open", gen: 1, op: 2, mode: "conversation" };
+            const hearing = root.ready({ capture: capture });
+            hearing.level = { capture: 0.2, playback: 0 };
+            const playing = { kind: "playing", gen: 1, op: 5, source: 4, interruptible: true,
+                admission: { kind: "started" }, deadline: null };
+            const speaking = root.ready({ playback: playing });
+            speaking.level = { capture: 0, playback: 0.4 };
+            const held = { kind: "held", purpose: "action", gen: 1, op: 6, id: "a1", digest: "d1",
+                deadline: 90, shownAt: null, physical: true, verb: "Confirm", destructive: false,
+                text: "Fixture action", tool: "fixture", timeoutMs: 1000, cancellable: false, brain: 4,
+                grantable: false, always: false, pressNeeded: false, label: "", details: "" };
+            const action = { kind: "running", gen: 1, op: 7, tool: "shell", brain: 4,
+                limit: { kind: "expired" }, cancellation: { kind: "available" } };
             const rows = [
-                [{ daemon: { tone: "info", text: "Starting" }, detail: null }, Theme.color.info, "info", "Jarvis: Starting", 0],
-                [root.ready({}), Theme.bar.foreground, "", "Jarvis: Ready", 0],
-                [root.ready({ conversation: { kind: "active", purpose: "conversation" } }), Theme.bar.foreground, "", "Jarvis: Ready", 0],
-                [root.ready({ capture: { kind: "open", gen: 1, op: 2, mode: "conversation" } }), Theme.color.accent, "success", "Jarvis: Listening", 0],
-                [root.ready({ turn: { kind: "thinking", gen: 1, op: 3, origin: 3, deadline: 70 } }), Theme.color.info, "info", "Jarvis: Thinking", 0],
-                [root.ready({ playback: { kind: "playing", gen: 1, op: 5, source: 4, interruptible: true, admission: { kind: "started" }, deadline: null } }), Theme.color.accent, "success", "Jarvis: Speaking", 0],
-                [muted, Theme.color.textMuted, "warning", "Jarvis: Microphone muted", 0],
-                [root.ready({ gate: { kind: "down", reason: "unconfigured" } }), Theme.color.textMuted, "warning", "Jarvis: Not set up", 1],
-                [root.ready({ fault: { kind: "error", reason: "brain=stream-error", category: "other" } }), Theme.color.danger, "danger", "Jarvis: Problem", 1]
+                ["starting", { daemon: { tone: "info", text: "Starting" }, detail: null }, "", "full", "Starting", 0],
+                ["idle", root.ready({}), "", "full", "Ready", 0],
+                ["listening", root.ready({ capture: capture }), "success", "full", "Listening", 0],
+                ["hearing", hearing, "success", "full", "Listening", 0],
+                ["thinking", root.ready({ turn: { kind: "thinking", gen: 1, op: 3, origin: 3, deadline: 70 } }), "", "full", "Thinking", 0],
+                ["acting", root.ready({ action: action }), "info", "arc", "Running a task", 0],
+                ["confirming", root.ready({ approval: held }), "warning", "full", "Waiting for confirmation", 0],
+                ["speaking", speaking, "", "full", "Speaking", 0],
+                ["muting", muted, "warning", "line", "Microphone muted", 0],
+                ["waiting", root.ready({ forwardWait: { kind: "waiting" } }), "info", "ring", "Waiting for Jarvis main", 0],
+                ["offline", root.ready({ fault: { kind: "voice-connection", reason: "net=socket-not-open", category: "connection" } }), "danger", "ring", "Offline", 1],
+                ["error", root.ready({ fault: { kind: "error", reason: "brain=stream-error", category: "other" } }), "danger", "full", "Problem", 1],
+                ["down", root.ready({ gate: { kind: "down", reason: "lock-unknown" } }), "", "full", "Checking screen lock", 0],
+                ["locked", root.ready({ gate: { kind: "down", reason: "locked" } }), "", "full", "Screen locked", 0],
+                ["unconfigured", root.ready({ gate: { kind: "down", reason: "unconfigured" } }), "", "full", "Not set up", 1]
             ];
-            const badges = [Theme.badge.tone.info, Theme.badge.tone.accent, Theme.badge.tone.neutral, Theme.badge.tone.danger].map(t => String(Qt.color(t.foreground)));
-            for (const [values, colour, dotRole, text, actionLines] of rows) {
+            const keys = rows.map(row => row[0]);
+            compare(keys.slice().sort(), Object.keys(View.STATES).sort(), "every state is exercised once");
+            for (const phase of Object.keys(Appearance.STATES)) verify(keys.includes(phase), "orb phase " + phase);
+            const seen = new Set();
+            const ink = find(widget, n => n.objectName === "jarvis-ink");
+            const band = find(ink, n => n.objectName === "jarvis-band");
+            const fill = find(ink, n => n.objectName === "jarvis-fill");
+            const restWidth = button().width;
+            const centre = icon().mapToItem(button(), icon().width / 2, icon().height / 2);
+            for (const [key, values, dotRole, form, title, actionLines] of rows) {
+                values.ownerAskCounts = { open: 13, snoozed: 0 };
                 widget.shell = root.shellWith(values);
-                compare(icon().name, "vgs-letter-j", text);
-                compare(String(icon().color), String(Qt.color(colour)), text + " colour");
-                verify(badges.indexOf(String(icon().color)) === -1, text + " draws no badge foreground");
-                compare(button().label, text);
-                compare(tooltip().text, text);
-                compare(tooltip().details.length, actionLines);
+                compare(widget.meter.key, key);
+                compare(icon().name, "vgs-letter-j", key);
+                compare(icon().mapToItem(button(), icon().width / 2, icon().height / 2), centre, key);
+                compare(ink.mapToItem(button(), ink.width / 2, ink.height / 2), centre, key);
+                compare(tooltip().text, "Jarvis: " + title);
+                compare(button().label, tooltip().text + ", 13 Owner Tasks");
+                compare(tooltip().details.length, actionLines + 1);
+                const count = find(button(), n => n.objectName === "bar-item-count");
+                compare(count.item.displayedText, "9+");
+                compare(button().width, restWidth + Math.ceil(count.width), key);
+                verify(count.x + count.width <= button().width && count.x >= centre.x + icon().width / 2, key);
+                compare(button().stateDotForm, form, key);
                 compare(button().stateDot, dotRole);
                 const dot = find(button(), n => n.objectName === "bar-item-state-dot");
                 verify(dot !== null, "the shared BarItem owns the dot");
                 tryCompare(dot, "active", dotRole !== "");
                 if (dotRole !== "") {
                     verify(dot.item !== null);
-                    compare(String(dot.item.color), String(Qt.color(Theme.color[dotRole])));
+                    compare(String(dot.item.ink), String(Qt.color(Theme.color[dotRole])));
+                    verify(dot.x + dot.width <= count.x, key);
                 }
-                compare(collect(button(), n => n instanceof Badge).length, dotRole === "" ? 0 : 1, "no second dot or private badge");
+                compare(collect(button(), n => n instanceof Badge && n.visible).length, dotRole === "" ? 1 : 2);
+                if (key === "listening" || key === "hearing") {
+                    verify(Theme.contrastRatio(ink.base, Qt.color(Theme.bar.background)) >= 1.8, key + " against the bar");
+                    for (const stop of fill.gradient.stops)
+                        verify(Theme.contrastRatio(ink.base, stop.color) >= 2, key + " against the fill");
+                }
+                compare(fill.height, key === "hearing" ? ink.extent * (2 / 3) : 0, key);
+                compare(ink.brightness, key === "speaking" ? 2 / 3 : 0, key);
+                compare(band.visible, key === "thinking" || key === "waiting", key);
+                const drawing = JSON.stringify([String(ink.base), fill.height, ink.brightness,
+                    band.visible ? band.y : null, button().stateDot, button().stateDotForm]);
+                verify(!seen.has(drawing), key + " must look different");
+                seen.add(drawing);
+                if (key === "hearing" || key === "speaking") {
+                    values.level = { capture: 0.9, playback: 0.9 };
+                    widget.shell = root.shellWith(values);
+                    compare(fill.height, key === "hearing" ? ink.extent * (2 / 3) : 0, key);
+                    compare(ink.brightness, key === "speaking" ? 2 / 3 : 0, key);
+                }
+                // The test window also lays out the hidden console and
+                // tooltips. Read the J and badge themselves across frames.
+                if (band.visible || key === "acting" || key === "confirming") {
+                    verify(renderedFrame(root));
+                    const marks = dot.item === null ? [] : collect(dot.item, n => n.visible);
+                    const paint = () => [band.travel, ink.base, ink.fill, ink.brightness,
+                        collect(ink, n => n.visible).map(n => n.opacity),
+                        marks.map(n => [n.scale, n.rotation])];
+                    const still = paint();
+                    wait(120);
+                    compare(paint(), still, key + " stays still with motion off");
+                }
             }
+        }
+
+        function test_capture_fills_the_painted_height_from_the_hook() {
+            const capture = { kind: "open", gen: 1, op: 2, mode: "conversation" };
+            const ink = find(widget, n => n.objectName === "jarvis-ink");
+            const fill = find(ink, n => n.objectName === "jarvis-fill");
+            const bounds = icon().painted;
+            for (const level of [0, 0.25, 1, 0.5, 0]) {
+                const values = root.ready({ capture: capture, visibility: { kind: "hidden" } });
+                values.level = { capture: level, playback: 1 };
+                widget.shell = root.shellWith(values);
+                compare(widget.presentationKey, "0:listening");
+                compare(button().stateDot, "success");
+                tryCompare(ink, "base", button().tone);
+                tryCompare(fill, "height", level * (bounds[3] - bounds[1]));
+                fuzzyCompare(fill.y + fill.height, bounds[3], 0.001);
+                compare(fill.visible, level > 0);
+            }
+            compare(String(fill.gradient.stops[1].color), String(Qt.color(Theme.color.warning)));
+        }
+
+        function test_duplex_playback_keeps_the_capture_indicator() {
+            const values = root.ready({ visibility: { kind: "hidden" },
+                capture: { kind: "open", gen: 1, op: 2, mode: "conversation" },
+                playback: { kind: "playing", gen: 1, op: 5, source: 4, interruptible: true,
+                    admission: { kind: "started" }, deadline: null } });
+            const ink = find(widget, n => n.objectName === "jarvis-ink");
+            for (const level of [0.8, 0.3, 0]) {
+                values.level = { capture: 0.5, playback: level };
+                widget.shell = root.shellWith(values);
+                compare(widget.presentationKey, "0:listening");
+                compare(button().stateDot, "success");
+                compare(button().stateDotMotion, "none");
+                compare(widget.meter.key, "speaking");
+                compare(ink.fill, 0);
+                tryCompare(ink, "brightness", level);
+                tryCompare(ink, "base", Qt.color(Theme.color.success));
+            }
+        }
+
+        function test_work_stays_visible_with_the_microphone_open_or_requested() {
+            const turn = { kind: "thinking", gen: 1, op: 4, origin: "3:request", deadline: 70, capture: null };
+            const action = { kind: "running", gen: 1, op: 7, tool: "shell", brain: 4,
+                limit: { kind: "expired" }, cancellation: { kind: "available" } };
+            const held = { kind: "held", purpose: "action", gen: 1, op: 6, id: "a1", digest: "d1",
+                deadline: 90, shownAt: null, physical: true, verb: "Confirm", destructive: false,
+                text: "Fixture action", tool: "fixture", timeoutMs: 1000, cancellable: false, brain: 4,
+                grantable: false, always: false, pressNeeded: false, label: "", details: "" };
+            for (const [key, regions, title] of [
+                ["thinking", { turn: turn }, "Thinking"],
+                ["acting", { turn: turn, action: action }, "Running a task"],
+                ["confirming", { turn: turn, approval: held }, "Waiting for confirmation"],
+                ["waiting", { forwardWait: { kind: "waiting" } }, "Waiting for Jarvis main"]
+            ]) {
+                for (const capture of [{ kind: "closed" }, { kind: "open", gen: 1, op: 2, mode: "conversation" }]) {
+                    turn.capture = capture.kind === "open" ? capture.op : null;
+                    const values = root.ready(Object.assign({ gen: 1, nextOp: 8, engine: { kind: "duplex" },
+                        speech: { kind: "open", gen: 1, op: 3, reply: { kind: "none" } },
+                        visibility: { kind: "hidden" }, capture: capture, input: { kind: "conversation", heard: false },
+                        conversation: { kind: "active", purpose: "conversation" } }, regions));
+                    verify(Session.validate(values.detail.state));
+                    verify(Session.captureWanted(values.detail.state));
+                    values.level = { capture: 0.8, playback: 0 };
+                    widget.shell = root.shellWith(values);
+                    compare(widget.meter.key, key);
+                    compare(widget.presentationKey, "1:listening");
+                    compare([button().stateDot, button().stateDotForm, button().stateDotMotion], ["success", "full", "none"]);
+                    compare(button().label, "Jarvis: " + title + ", listening (hidden)");
+                    compare(button().tooltip, button().label);
+                    verify(button().stateDotItem !== null && button().stateDotItem.visible);
+                }
+            }
+        }
+
+        function test_rest_draws_no_frames() {
+            const window = createTemporaryObject(idleWindow, null);
+            verify(window !== null);
+            const subject = window.subject;
+            const ink = find(subject, n => n.objectName === "jarvis-ink");
+            verify(renderedFrame(subject), "the isolated widget is exposed");
+            verify(waitForPolish(window), "the initial layout has settled");
+            tryCompare(ink, "active", false);
+            verify(renderedFrame(subject), "the resting J has drawn");
+            const frames = createTemporaryObject(frameSpy, root, { target: window });
+            verify(frames.valid);
+            // Exposure and polish can leave a swap queued. Require a full
+            // quiet interval within a bounded wait before measuring.
+            function swapsDuring(ms) {
+                frames.clear();
+                wait(ms);
+                return frames.count;
+            }
+            let quiet = false;
+            for (let attempt = 0; attempt < 6 && !quiet; attempt++)
+                quiet = swapsDuring(300) === 0;
+            verify(quiet, "the window must settle before the idle reading");
+            compare(swapsDuring(1000), 0, "the resting widget schedules no frames");
+            subject.shell = root.shellWith(root.ready({ capture: { kind: "open", gen: 1, op: 2, mode: "conversation" } }));
+            tryVerify(() => frames.count > 0, 1000, "a changed state draws");
+
+            // The same observer and interval must reject a repeating
+            // drawing, beyond the first frame of the state change.
+            subject.shell = root.shellWith(root.ready({
+                turn: { kind: "thinking", gen: 1, op: 3, origin: 3, deadline: 70 }
+            }));
+            const band = find(ink, n => n.objectName === "jarvis-band");
+            tryVerify(() => band.visible && band.travel > 0);
+            verify(swapsDuring(1000) > 1, "the moving band fails the same zero-frame check");
         }
 
         function test_owner_asks_accepts_fractional_observation_time() {
@@ -189,6 +397,8 @@ Item {
             ];
         }
         function test_count_equals_console_owner_tasks(data) {
+            const restWidth = button().implicitWidth;
+            const letter = icon().mapToItem(button(), 0, 0);
             const values = root.ready({ capture: { kind: "open", gen: 1, op: 2, mode: "conversation" } });
             // The list gave its room to another reading.
             values.ownerAsks = null;
@@ -197,12 +407,13 @@ Item {
             const tasks = find(jarvisConsole, n => n.objectName === "tasksAction");
             verify(tasks !== null, "read the real Console's Owner Tasks icon");
             compare([button().count, tasks.count], [data.count, data.count], data.tag);
-            compare(button().implicitWidth, button().implicitHeight, "count takes no row width");
+            compare(icon().mapToItem(button(), 0, 0), letter, "the letter stays in place");
             compare(tooltip().text, "Jarvis: Listening");
             compare(Array.from(tooltip().details), data.words === "" ? [] : [data.words], "the tooltip names the count");
             const count = find(button(), n => n.objectName === "bar-item-count");
             verify(count !== null, "the shared BarItem owns the count");
             tryCompare(count, "active", data.count !== "");
+            compare(button().implicitWidth, restWidth + (count.active ? Math.ceil(count.width) : 0), "only the count adds width");
             if (data.count !== "") {
                 verify(count.item !== null);
                 compare(count.item.text, data.count, "full total reaches the shared badge");
@@ -212,10 +423,159 @@ Item {
             const dot = find(button(), n => n.objectName === "bar-item-state-dot");
             verify(dot !== null && dot.item !== null);
             compare(button().stateDot, "success", "the state remains independent of asks");
-            compare(collect(button(), n => n instanceof Badge).length, data.count === "" ? 1 : 2, "one dot and at most one count");
+            compare(collect(button(), n => n instanceof Badge && n.visible).length, data.count === "" ? 1 : 2, "one dot and at most one count");
             if (data.count !== "") verify(dot.x + dot.width <= count.x, "dot and count do not overlap");
         }
 
+
+        // ChainedEngine.caption grows a partial row, and concluded closes
+        // it. Exercise both shapes with the same voice and injected times.
+        function test_each_sentence_is_written_once_data() {
+            return [{ tag: "one growing caption", separate: false }, { tag: "separate final rows", separate: true }];
+        }
+        function test_each_sentence_is_written_once(data) {
+            QsWindow.window = root.host;
+            const sentences = ["Let me check my main brain for that.", "The task is complete.", "You can close the window."];
+            const times = [10, 3010, 9010];
+            let turn = { kind: "thinking", gen: 1, op: 4, origin: 4, deadline: 70 };
+            const playing = { kind: "playing", gen: 1, op: 5, source: 4, interruptible: true,
+                admission: { kind: "started" }, deadline: null };
+            const idle = { kind: "idle" };
+            let log = [];
+            let caption = null;
+            let bound = null;
+            function publish(playback, text, stage, at) {
+                const values = root.ready({ gen: 1, nextOp: 6, visibility: { kind: "hidden" },
+                    conversation: { kind: "active", purpose: "conversation" }, turn: turn, playback: playback });
+                verify(Session.validate(values.detail.state));
+                if (text !== undefined) {
+                    caption = { gen: 1, role: "assistant", text: text, stage: stage, origin: null, rev: caption === null ? 1 : caption.rev + 1 };
+                    bound = View.replyCaptionOf(caption, values.detail.state);
+                    log = Conversation.update(log, Object.assign({ session: "1:0", at: at, source: "conversation" }, caption));
+                }
+                values.transcript = caption;
+                values.conversation = log;
+                values.replyCard = View.replyCard(log, values.detail.state, "1:0", bound, null);
+                values.replyCard.output = root.host.screen.name;
+                widget.shell = root.shellWith(values);
+            }
+
+            publish(playing, sentences[0], "partial", times[0]);
+            const popup = find(widget, item => item instanceof ReplyCard);
+            const window = Array.from(popup.data).find(child => child instanceof Window);
+            const row = find(window.contentItem, item => item.sender === "Jarvis");
+            const words = find(window.contentItem, item => item.objectName === "replyWords");
+            verify(words !== null);
+            let previous = words.count;
+            let written = words.list.slice(0, previous);
+            let replayed = false;
+            function recordWords() {
+                if (words.count < previous) replayed = true;
+                written = written.concat(words.list.slice(previous, words.count));
+                previous = words.count;
+            }
+            words.countChanged.connect(recordWords);
+            let text = "";
+            for (let i = 0; i < sentences.length; i++) {
+                text = data.separate ? sentences[i] : sentences.slice(0, i + 1).join(" ");
+                if (i > 0) {
+                    // A new row starts its own words. The growing row
+                    // keeps the count already reached across each pause.
+                    if (data.separate) words.countChanged.disconnect(recordWords);
+                    publish(playing, text, "partial", times[i]);
+                    if (data.separate) {
+                        compare(words.count, 0, "a new sentence starts its own reveal");
+                        previous = 0;
+                        words.countChanged.connect(recordWords);
+                    }
+                }
+                compare(find(window.contentItem, item => item.objectName === "replyWords"), words);
+                tryVerify(() => words.settled && words.shown === text);
+                verify(renderedFrame(window.contentItem));
+                if (data.separate || i === sentences.length - 1)
+                    publish(playing, text, "final", times[i]);
+                publish(idle);
+                compare(find(window.contentItem, item => item.objectName === "replyWords"), words);
+                compare(words.shown, text);
+                compare(row.stateText, "", "the pause keeps the words without the speaking label");
+                verify(!replayed, "a pause must not rewind words");
+                compare(written.join(" "), sentences.slice(0, i + 1).join(" "));
+            }
+            compare(log.length, data.separate ? 3 : 1);
+            turn = { kind: "none" };
+            publish(idle);
+            compare(row.bodyText, text);
+            compare(find(window.contentItem, item => item.objectName === "replyWords"), null);
+        }
+
+        function test_a_new_request_never_reopens_the_previous_answer() {
+            QsWindow.window = root.host;
+            let state = Session.initial();
+            let at = 0;
+            let log = [];
+            let caption = null;
+            let bound = null;
+            function step(type, fields) {
+                const result = Session.reduce(state, Object.assign({ type: type, at: ++at }, fields));
+                state = result.state;
+                verify(Session.validate(state));
+                return result.effects.find(effect => effect.kind === "transcript");
+            }
+            function receive(effect) {
+                caption = effect;
+                bound = View.replyCaptionOf(effect, state);
+                log = Conversation.update(log, Object.assign({ session: "1:0", at: at }, effect));
+            }
+            function show() {
+                const values = root.ready(state);
+                values.conversation = log;
+                values.transcript = caption;
+                values.replyCard = View.replyCard(log, state, "1:0", bound, null);
+                if (values.replyCard !== null) values.replyCard.output = root.host.screen.name;
+                widget.shell = root.shellWith(values);
+            }
+            step("snapshot", { configured: true, locked: false, settings: {}, engine: "chained" });
+            step("hidden", {});
+            receive(step("say", { text: "First request" }));
+            const first = { gen: state.gen, op: state.turn.op };
+            receive(step("transcript", Object.assign({ role: "assistant", text: "The task is complete.",
+                stage: "final", rev: 2 }, first)));
+            step("brain-done", first);
+            show();
+            const popup = find(widget, item => item instanceof ReplyCard);
+            const window = Array.from(popup.data).find(child => child instanceof Window);
+            const row = find(window.contentItem, item => item.sender === "Jarvis");
+            compare(row.bodyText, "The task is complete.");
+            const user = step("say", { text: "Second request" });
+            // SessionRunner publishes the new turn before this user effect.
+            show();
+            compare(popup.shown, false);
+            compare(row.bodyText, "The task is complete.", "the closing card holds its completed answer");
+            receive(user);
+            show();
+            compare(popup.shown, false);
+            receive(step("transcript", { gen: state.gen, op: state.turn.op, role: "assistant",
+                text: "The window is closed.", stage: "partial", rev: 3 }));
+            show();
+            const words = find(window.contentItem, item => item.objectName === "replyWords");
+            tryCompare(words, "shown", "The window is closed.");
+            step("stop", {});
+            show();
+            compare(row.bodyText, "The window is closed.");
+        }
+
+        function test_native_captions_belong_to_the_reply_operation() {
+            const state = root.ready({ gen: 1, visibility: { kind: "hidden" }, engine: { kind: "duplex" },
+                speech: { kind: "open", gen: 1, op: 3, reply: { kind: "none" } },
+                turn: { kind: "thinking", gen: 1, op: 5, origin: "3:request", deadline: 70, capture: null } }).detail.state;
+            const segment = { role: "assistant", gen: 1, text: "The answer.", stage: "partial", session: "1:0", at: 10 };
+            for (const origin of ["3:reply-4", "3:reply-5"]) {
+                const message = Object.assign({ origin: origin }, segment);
+                const caption = View.replyCaptionOf(message, state);
+                const card = View.replyCard(Conversation.update([], message), state, "1:0", caption, null);
+                compare(card?.mode, origin === "3:reply-5" ? "follow" : undefined);
+            }
+        }
 
         function test_a_click_calls_console_toggle_once() {
             verify(typeof root.handlers["compose-draft"] === "function", "the real Console registers its draft receiver");
@@ -364,12 +724,12 @@ Item {
             const values = root.ready({ visibility: { kind: "hidden" }, conversation: { kind: "active", purpose: "conversation" },
                 input: { kind: "conversation", heard: false }, capture: { kind: "closed" } });
             widget.shell = root.shellWith(values);
-            compare(icon().name, "vgs-letter-j-hidden");
+            compare(icon().name, "vgs-letter-j");
             compare(button().stateDot, "success", "demand, not admitted capture, draws the badge");
             compare(button().tooltip, "Jarvis: Listening (hidden)");
             compare(widget.presentationItem, button(), "the host observes the actual shared BarItem");
             compare(widget.presentationKey, values.detail.state.gen + ":listening");
-            compare(collect(button(), n => n instanceof Badge).length, 1, "no second listening badge");
+            compare(collect(button(), n => n instanceof Badge && n.visible).length, 1, "no second listening badge");
             const show = widget.frameActions.find(row => row.icon === "eye");
             verify(show !== undefined && show.disabledReason === "");
             show.action();
@@ -413,7 +773,7 @@ Item {
         function test_an_unknown_tone_throws() {
             let message = "";
             try { widget.toneColor("loud"); } catch (e) { message = e.message; }
-            compare(message, 'jarvis widget: tone "loud" is not one of calm, accent, info, danger, neutral');
+            compare(message, 'jarvis widget: tone "loud" is not one of calm, info, success, warning, danger, neutral');
         }
     }
 }

@@ -41,15 +41,16 @@ import "../foundation/KeyNavLogic.js" as KeyNavLogic
 // width is the wider line at its sample, so the room sits before the
 // block and both lines fit inside the item. The item is as wide as its
 // padding and what it draws, and reserves no room after it. The item is
-// never narrower than it is tall, and an item that draws an icon alone is
-// square, its icon centred.
+// never narrower than it is tall. An icon alone centres in a square unless
+// the item reserves room for its state dot.
 //
 // `count`, a whole number as text, is the one way a bar item shows a
 // number count: Badge's unread count at its `corner` size, at the item's
 // top-right corner, over the icon's corner, which reads "9+" above 9 and
 // takes its fill from `countLevel` (Badge.qml). It takes no room in the
-// row, so an item that draws an icon alone stays square and keeps its
-// width as the count comes and goes; "" draws no badge. The tooltip and
+// row by default. With `reserveBadges`, an icon-only item always leaves
+// room beside its ink for the dot and adds the count's width only while
+// the count shows. The icon stays in place. "" draws no badge. The tooltip and
 // the item's accessible name leave the count out: a widget with a count
 // names it in its `label` and `tooltip`.
 //
@@ -125,6 +126,16 @@ T.AbstractButton {
     // A live state's Theme.color role: success, info, danger or warning;
     // empty draws none. Name the state in label and tooltip too.
     property string stateDot: ""
+    // The dot's form and optional motion. Keep the observed Badge fixed
+    // and animate only its ink: BarHost.whole rejects a transformed item.
+    property string stateDotForm: "full" // full, ring, arc, line
+    property string stateDotMotion: "none" // none, turning (arc), beating (full)
+    // Keep the dot's place when it goes. The count takes its own width.
+    property bool reserveBadges: false
+    readonly property real dotDiameter: Theme.badge.unread.corner.height / 2 + 2 * Theme.badge.unread.corner.border
+    readonly property bool separateBadges: reserveBadges && iconOnly
+    readonly property real dotOffset: Math.ceil(glyph.painted[2]) + Theme.border.thin
+    readonly property real dotX: leftPadding + Math.round((content.width - glyph.width) / 2) + dotOffset
     // The host observes the existing drawn dot, not merely its requested role.
     readonly property Item stateDotItem: stateBadge.item
     // The widest form of `text` and of `detail`, held by their Readings.
@@ -174,7 +185,13 @@ T.AbstractButton {
     implicitHeight: Theme.bar.item.height
     readonly property bool iconOnly: text === "" && detail === "" && caption === ""
     leftPadding: iconOnly ? Math.floor((Theme.bar.item.height - Theme.bar.item.icon) / 2) : Theme.bar.item.paddingX
-    rightPadding: leftPadding
+    // Leave exactly the icon's width in the content box, including when
+    // the square already fits the dot. The row and the masked icon both
+    // centre there, so adding a count only moves the item's right edge.
+    rightPadding: separateBadges
+        ? Math.max(implicitHeight - leftPadding, dotOffset + dotDiameter) - glyph.width
+            + (badge.active ? Math.ceil(badge.width) : 0)
+        : leftPadding
     spacing: Theme.bar.item.iconGap
     hoverEnabled: true
     focusPolicy: Qt.TabFocus
@@ -336,7 +353,7 @@ T.AbstractButton {
         objectName: "bar-item-count"
         active: root.count !== ""
         z: 2
-        x: root.width - width
+        x: root.separateBadges ? root.dotX + root.dotDiameter : root.width - width
         y: 0
         sourceComponent: Badge {
             variant: "unread"
@@ -350,14 +367,57 @@ T.AbstractButton {
         objectName: "bar-item-state-dot"
         active: root.stateDot !== ""
         z: badge.z
-        x: root.width - width - (badge.active ? badge.width : 0)
-        y: 0
+        x: root.separateBadges ? root.dotX : root.width - width - (badge.active ? badge.width : 0)
+        y: root.separateBadges ? Math.round((root.height - glyph.height - height) / 2 + glyph.painted[1]) : 0
         sourceComponent: Badge {
+            id: dot
             variant: "unread"
             size: "corner"
             implicitWidth: implicitHeight
-            implicitHeight: Theme.badge.unread.corner.height / 2 + 2 * border.width
-            color: Theme.color[root.stateDot]
+            implicitHeight: root.dotDiameter
+            readonly property color ink: Theme.color[root.stateDot]
+            readonly property bool beating: root.stateDotForm === "full" && root.stateDotMotion === "beating"
+            readonly property real diameterInside: height - 2 * border.width
+            color: root.stateDotForm === "full" && !beating ? ink : Theme.bar.background
+
+            Rectangle {
+                anchors.centerIn: parent
+                visible: root.stateDotForm === "ring" || dot.beating
+                width: dot.diameterInside
+                height: width
+                radius: Theme.radius.full
+                border.width: Theme.badge.unread.corner.border
+                border.color: dot.ink
+                color: dot.beating ? dot.ink : "transparent"
+                scale: pulse.running ? pulse.amount : 1
+                SequentialAnimation {
+                    id: pulse
+                    property real amount: 1
+                    running: dot.beating && dot.visible && Theme.motion.scale > 0
+                    loops: Animation.Infinite
+                    NumberAnimation { target: pulse; property: "amount"; from: 1; to: 0.65; duration: Theme.progress.duration; easing.type: Theme.motion.easing.standard }
+                    NumberAnimation { target: pulse; property: "amount"; from: 0.65; to: 1; duration: Theme.progress.duration; easing.type: Theme.motion.easing.standard }
+                }
+            }
+            Rectangle {
+                anchors.centerIn: parent
+                visible: root.stateDotForm === "line"
+                width: dot.diameterInside
+                height: Theme.icon.stroke
+                radius: Theme.radius.full
+                rotation: -45
+                color: dot.ink
+            }
+            Loader {
+                anchors.centerIn: parent
+                active: root.stateDotForm === "arc"
+                sourceComponent: Spinner {
+                    size: dot.diameterInside
+                    color: dot.ink
+                    trackColor: Theme.color.border
+                    running: visible && root.stateDotMotion === "turning" && Theme.motion.scale > 0
+                }
+            }
         }
     }
 }

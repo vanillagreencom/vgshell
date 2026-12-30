@@ -1974,7 +1974,7 @@ Item {
                             text: message.text, stage: message.stage, rev: message.rev });
                         if (!shell.status.isOk(reply)) throw new Error("jarvis: " + reply);
                         if (reply !== "ok") return;
-                        replyCaption = { gen: message.gen, role: message.role, text: message.text };
+                        replyCaption = View.replyCaptionOf(message, sessionState);
                         const segment = { gen: message.gen, role: message.role, text: message.text, stage: message.stage,
                             source: message.source, origin: message.origin, started: conversationStarted,
                             at: Date.now(), session: childSerial + ":" + sessionState.history.epoch };

@@ -148,6 +148,48 @@ Item {
             compare(item.children.find(child => child.objectName === "bar-item-state-dot").active, false);
         }
 
+        function test_reserved_badges_clear_the_ink_and_keep_their_place() {
+            const item = createTemporaryObject(readingCase, root, { iconName: "vgs-letter-j",
+                label: "Jarvis", reserveBadges: true });
+            verify(item !== null);
+            const glyph = firstIcon(item);
+            const start = glyph.mapToItem(item, 0, 0);
+            const restWidth = item.width;
+            compare(item.stateDotItem, null);
+            compare(badgeOf(item), null);
+            item.stateDot = "success";
+            compare(item.width, restWidth, "the dot uses its reserved room");
+            const dot = item.stateDotItem;
+            const right = start.x + glyph.painted[2];
+            const mark = dot.mapToItem(item, 0, 0);
+            compare(mark.x, Math.ceil(right) + Theme.border.thin, "one clear pixel beside the ink");
+            verify(mark.y <= start.y + glyph.painted[1] && mark.y + dot.height > start.y + glyph.painted[1]);
+            compare(restWidth, Math.max(item.height, mark.x + dot.width), "only the dot's clearance is reserved");
+            for (const [form, motion] of [["full", "none"], ["ring", "none"], ["line", "none"],
+                    ["arc", "turning"], ["full", "beating"]]) {
+                item.stateDotForm = form;
+                item.stateDotMotion = motion;
+                for (const count of ["", "1", "9", "13"]) {
+                    item.count = count;
+                    compare(glyph.mapToItem(item, 0, 0), start, form);
+                    compare(dot.mapToItem(item, 0, 0), mark, form);
+                    compare([dot.opacity, dot.scale, dot.rotation], [1, 1, 0], "the host observes a fixed badge");
+                    const badge = badgeOf(item);
+                    compare(item.width, restWidth + (badge === null ? 0 : Math.ceil(badge.width)), form + " " + count);
+                    if (count !== "") {
+                        verify(badge !== null);
+                        const x = badge.mapToItem(item, 0, 0).x;
+                        verify(x >= mark.x + dot.width && x + badge.width <= item.width, form + " " + count);
+                        compare(badge.displayedText, count === "13" ? "9+" : count);
+                    }
+                }
+            }
+            item.stateDot = "";
+            item.count = "";
+            compare(item.width, restWidth);
+            compare(glyph.mapToItem(item, 0, 0), start);
+        }
+
         // Each count, at each width it takes: the badge's figures, whether
         // it shows, and whether it is a pill wider than tall.
         function test_the_corner_count_data() {

@@ -8,7 +8,7 @@ import "WidgetView.js" as View
 // service's `replyCard` status holds the card's whole decision
 // (WidgetView.replyCard): what it shows, in which mode, on which output, and
 // when it hides. This file draws it: the answer cut at its first 4 lines,
-// the words as Jarvis speaks them (Words.qml) while the voice speaks, or a
+// the words as Jarvis speaks them (Words.qml) until the turn settles, or a
 // fault in its plain words with its Settings link as its only action. It
 // keeps what it drew while it closes. The pointer on the card holds it: the
 // card tells the service through its `reply-hover` handler, and withdraws
@@ -102,7 +102,14 @@ PassivePopup {
                 sender: "Jarvis"
                 avatarIcon: "vgs-letter-j"
                 timeText: mode === "fault" || root.drawn === null ? "" : Timestamp.text(root.drawn.at, Time.now.getTime())
-                stateText: mode === "fault" ? "Problem" : mode === "follow" ? "Speaking" : ""
+                // The caption stays in place through a pause. Only the
+                // live phase says whether Jarvis is speaking now.
+                stateText: {
+                    if (mode === "fault") return "Problem";
+                    if (mode !== "follow") return "";
+                    const detail = root.values.detail;
+                    return detail === undefined || detail?.phase === "speaking" ? "Speaking" : "";
+                }
                 stateTone: mode === "fault" ? "danger" : "neutral"
                 title: mode === "fault" ? root.drawn.title : ""
                 bodyText: mode === "answer" ? root.drawn.text : ""

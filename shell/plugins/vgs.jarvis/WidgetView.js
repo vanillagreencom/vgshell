@@ -30,12 +30,25 @@ var GATE_TEXT = {
     "lock-unknown": { title: "Jarvis is checking the screen lock", action: "Wait for the screen lock check." },
     "locked": { title: "Jarvis is off while the screen is locked", action: "Unlock the screen to use Jarvis." }
 };
-// The Session phases (Session.js phaseOf) in which Jarvis is working with
-// its microphone closed. `acting` is a running tool.
-var WORK_TEXT = {
-    "thinking": "Thinking",
-    "confirming": "Waiting for confirmation",
-    "acting": "Running a task"
+// The orb's phases and names, and the J's ink and badge for each. The
+// console groups several phases under one status (LOOKS). Hearing splits
+// listening by the microphone level, without changing capture admission.
+var STATES = {
+    idle: { name: "Ready", tone: "calm", dot: "", form: "full" },
+    listening: { name: "Listening", tone: "neutral", dot: "success", form: "full" },
+    hearing: { name: "Listening", tone: "neutral", dot: "success", form: "full", drive: "capture" },
+    thinking: { name: "Thinking", tone: "info", dot: "", form: "full", band: "fast" },
+    acting: { name: "Working", title: "Running a task", tone: "info", dot: "info", form: "arc", motion: "turning" },
+    confirming: { name: "Waiting for you", title: "Waiting for confirmation", tone: "calm", dot: "warning", form: "full", motion: "beating" },
+    speaking: { name: "Speaking", tone: "success", dot: "", form: "full", drive: "playback" },
+    muting: { name: "Microphone muted", tone: "neutral", dot: "warning", form: "line" },
+    error: { name: "Problem", tone: "danger", dot: "danger", form: "full" },
+    down: { name: "Stopping", tone: "neutral", dot: "", form: "full" },
+    offline: { name: "Offline", tone: "neutral", dot: "danger", form: "ring" },
+    waiting: { name: FORWARD_WAIT_TEXT, tone: "info", dot: "info", form: "ring", band: "slow" },
+    starting: { name: "Starting", tone: "info", dot: "", form: "full" },
+    locked: { name: "Screen locked", tone: "danger", dim: true, dot: "", form: "full" },
+    unconfigured: { name: "Not set up", tone: "warning", dim: true, dot: "", form: "full" }
 };
 // The required Setup steps the service publishes (SetupGate.readiness), in
 // the engine's order, and what the bar says while one is still to do.
@@ -530,6 +543,11 @@ function openTasks(values) {
 function view(values, voice) {
     var out = stateView(values, voice);
     var detail = values.detail;
+    out.meter = meter(out.state, detail?.state, values.level);
+    if (out.state === "listening" && out.meter.key !== "listening" && out.meter.key !== "hearing")
+        out.tooltip = "Jarvis: " + (out.meter.title || out.meter.name) + ", listening";
+    else if (out.meter.key === "waiting" || out.meter.key === "offline")
+        out.tooltip = "Jarvis: " + out.meter.name;
     // A restart's line follows the state's look, which a problem or a
     // closed gate replaces.
     if (detail !== undefined && detail !== null && out.state !== "problem" && out.state !== "off") {
@@ -575,7 +593,7 @@ function stateView(values, voice) {
         return look("off", state.gate.reason === "locked" ? "Screen locked" : "Checking screen lock");
     }
     switch (detail.phase) {
-    case "thinking": case "confirming": case "acting": return look("working", WORK_TEXT[detail.phase]);
+    case "thinking": case "confirming": case "acting": return look("working", STATES[detail.phase].title || STATES[detail.phase].name);
     case "speaking": return look("speaking");
     case "idle": return look("ready");
     default: refuse("phase", detail.phase);
@@ -595,13 +613,26 @@ function turnSettled(state) {
     return state.turn.kind !== "thinking" && state.turn.kind !== "cancelling" && Session.phaseOf(state) !== "speaking";
 }
 
+// Bind a caption on receipt, before the next Session snapshot can start
+// another turn in the same generation. Chained replies and relays carry
+// no origin. Native replies carry the speech owner and the brain operation
+// (ChainedEngine.voiceTranscript, Session.nativeOrigin).
+function replyCaptionOf(message, state) {
+    var turn = state.turn;
+    var owner = null;
+    if (message.role === "assistant" && turn.kind === "thinking"
+            && (message.origin === null || message.origin === state.speech.op + ":reply-" + turn.op))
+        owner = turn.op;
+    return { gen: message.gen, role: message.role, text: message.text, turn: owner };
+}
+
 // What Jarvis's reply card under the bar J shows (Service.qml), or null:
 // the card's whole decision, which the card only draws. While the orb is
 // hidden, since the orb's own card shows Jarvis's words while it shows and
 // each text shows once: a fault in its plain words (`fault`,
 // {title, action}), or the newest row of conversation SESSION when it is
-// Jarvis's, drawn as the words Jarvis speaks while the voice speaks
-// CAPTION, the transcript status (`follow`), or as the answer otherwise.
+// Jarvis's, following CAPTION, the transcript status, until the turn
+// settles (`follow`), or as the answer otherwise.
 // `key` names one card, so a new answer replaces it; `answer` is the row
 // the console opens at, null for a fault; `settled` is whether the turn has
 // finished, when the card's hold may start. VOICE is the cloud voice the
@@ -621,24 +652,64 @@ function replyCard(log, state, session, caption, voice) {
     if (last === null || last.role !== "assistant") return null;
     if (state.approval.kind === "held" && last.gen === state.approval.gen
             && last.text.trim() === state.approval.text.replace(/\s+/g, " ").trim()) return null;
-    var speaking = !muted && phase === "speaking" && caption !== null && caption.role === "assistant" && caption.gen === last.gen;
+    // Session publishes the next turn before its user transcript. Let the
+    // old answer close with its existing body, without starting Words again.
+    if (state.turn.kind === "thinking" && caption?.role === "assistant" && caption.turn !== state.turn.op)
+        return null;
+    var settled = turnSettled(state);
+    var speaking = !muted && phase === "speaking";
+    // A pause can leave the same caption open while the brain works. Keep
+    // Words alive through that gap so the next sentence extends its reveal.
+    if (phase !== "speaking") speaking = !muted && state.turn.kind === "thinking";
+    speaking = speaking && caption !== null && caption.role === "assistant" && caption.gen === last.gen;
     return { key: last.gen + ":" + last.at, answer: { gen: last.gen, at: last.at }, mode: speaking ? "follow" : "answer",
-        fault: null, settled: turnSettled(state) };
+        fault: null, settled: settled };
 }
 
 // The orb's state in words: the name a pointer resting on the orb and a
 // screen reader read, and the card's line at motion scale 0, when the orb
 // stands still. FAULT is a fault's or a restart's { title, action }, or
 // null; MICMUTED whether the system microphone is muted.
-var STATE_NAMES = { idle: "Ready", listening: "Listening", thinking: "Thinking", acting: "Working",
-    speaking: "Speaking", confirming: "Waiting for you", down: "Stopping" };
+function orbState(state, micMuted) {
+    if (state.forwardWait.kind === "waiting") return "waiting";
+    if (micMuted) return "muting";
+    if (state.turn.kind === "cancelling") return "down";
+    var phase = Session.phaseOf(state);
+    return phase === "error" && faultKind(state.fault) === "voiceNetwork" ? "offline" : phase;
+}
+
 function orbName(state, fault, micMuted) {
     if (state === null) return "";
     if (fault !== null) return fault.title;
-    if (state.forwardWait.kind === "waiting") return FORWARD_WAIT_TEXT;
-    if (micMuted) return "Microphone muted";
-    var phase = Session.phaseOf(state);
-    return hasOwn(STATE_NAMES, phase) ? STATE_NAMES[phase] : "";
+    return STATES[orbState(state, micMuted)].name;
+}
+
+// A capture request needs the same steady green dot before admission and
+// while the microphone is open. The J still shows the work in progress.
+function meter(status, state, levels) {
+    var key;
+    switch (status) {
+    case "loading": key = "starting"; break;
+    case "off":
+        key = state.gate.reason === "locked" ? "locked" : state.gate.reason === "lock-unknown" ? "down" : "unconfigured";
+        break;
+    case "problem": key = state?.fault.kind === "voice-connection" && faultKind(state.fault) === "voiceNetwork" ? "offline" : "error"; break;
+    case "muted": key = "muting"; break;
+    case "listening":
+        key = orbState(state, false);
+        if (key === "idle" || key === "listening") key = levels?.capture > 0 ? "hearing" : "listening";
+        break;
+    default: key = orbState(state, false);
+    }
+    var style = STATES[key];
+    var level = levels?.[style.drive];
+    var result = Object.assign({ key: key, motion: "none", level: Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : 0 }, style);
+    if (status === "listening") {
+        result.dot = "success";
+        result.form = "full";
+        result.motion = "none";
+    }
+    return result;
 }
 
 // A fault's step for the user, one line that names the thing and what to
