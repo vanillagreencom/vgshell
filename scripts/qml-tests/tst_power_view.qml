@@ -49,7 +49,7 @@ Item {
         }
         function test_focused_menu_draws_the_window_border_and_hold_hint() {
             const scope = shell(battery("discharging"));
-            scope.status.values.actions = { state: "ready", offered: ["logout", "suspend"] };
+            scope.status.values.actions = { state: "ready", offered: ["logout", "suspend", "poweroff"] };
             scope.surfaces = { hide: () => "ok" };
             const view = createTemporaryObject(menu, root, { shell: scope });
             verify(view !== null);
@@ -67,11 +67,16 @@ Item {
                 compare(image.pixel(centre, top - offset), Qt.color(Theme.color.accent), "active window border");
             verify(!Qt.colorEqual(image.pixel(centre, top - Theme.hyprland.border.size - 1), Theme.color.accent));
 
-            const hints = descendants(card).find(item => item instanceof KeyHints);
-            verify(hints !== undefined);
-            compare(hints.hints.length, 1);
-            compare(hints.hints[0].keys, ["Space", "Enter"]);
-            compare(hints.hints[0].text, "Hold 2 s");
+            const items = descendants(card);
+            verify(!items.some(item => item instanceof KeyHints));
+            const instruction = items.find(item => item instanceof Label && item.role === "hint" && item.visible);
+            verify(instruction !== undefined);
+            keyClick(Qt.Key_Down);
+            compare(view.selected, "logout");
+            compare(instruction.text, "Hold to log out");
+            keyClick(Qt.Key_End);
+            compare(view.selected, "poweroff");
+            compare(instruction.text, "Hold to shut down");
         }
         function test_wake_status_while_the_pane_survives_data() {
             return [

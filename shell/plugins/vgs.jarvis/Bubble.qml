@@ -570,9 +570,6 @@ Item {
     readonly property real cardHeight: cardShown ? textCard.height : 0
     onCardHeightChanged: if (cardHeight > cardReach) cardReach = cardHeight
 
-    readonly property var shortcutKeys: service === null ? null : service.effectiveKeys
-    // Each Jarvis key as people read it, null for one with no key.
-    readonly property var spelledKeys: View.spelledKeys(shortcutKeys, ShortcutLabels.shortcutText)
     readonly property string orbPhase: micMuted ? "muting" : phase
     readonly property bool active: Session.canClose(state)
     // The capsule stands beside an orb a pointer can use, never over the
@@ -1009,8 +1006,6 @@ Item {
                 hold: root.hold
                 holdLeft: root.holdLeft
                 holdStep: root.holdStep
-                cancelKey: root.spelledKeys.deny || root.spelledKeys.stop || ""
-                confirmKey: root.spelledKeys.confirm || ""
                 unavailableReason: root.approvalUnavailable ? root.unavailableReason : ""
                 // The muted words reach the box only once its settled card
                 // shows them, so none are revealed while the card waits out

@@ -500,7 +500,7 @@ Item {
         // The keyboard path: the Stop key works with no hint on the
         // overlay, so Stop's and More's tooltips name no key; More's menu
         // holds the bar menu's entries, both mutes and Close among them,
-        // and a held request's answers show their keys.
+        // and a held request's answers name no keys.
         function test_the_keyboard_path_stays() {
             service.effectiveKeys = { talk: "SUPER+code:44", "voice-mute": "SUPER+CTRL+M", stop: "SUPER+CTRL+X", close: null,
                 confirm: "SUPER+CTRL+Y", deny: null, console: "SUPER+ALT+C" };
@@ -528,9 +528,10 @@ Item {
             tryCompare(bubble, "menuOpened", false, 1000);
             service.sessionState = held("Delete old-notes.txt?\n/home/sam/Documents/old-notes.txt");
             verify(renderedFrame(bubble));
-            const answers = collect(bubble.plateLayer, item => item.shortcut !== undefined && item.clicked !== undefined && item.visible, []);
+            const answers = collect(bubble.plateLayer, item => item.form !== undefined && item.quiet !== undefined && item.visible, []);
             compare(answers.length, 2, "two answers");
-            verify(answers.every(item => item.shortcut !== "" && item.hint.indexOf(item.shortcut) !== -1), "each answer names its key on hover and focus");
+            for (const answer of answers)
+                compare(answer.children.filter(child => child instanceof Tooltip).length, 0);
             compare(stop.visible, false, "Cancel answers what Stop would, so Stop steps aside");
         }
 

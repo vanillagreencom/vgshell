@@ -850,7 +850,7 @@ Item {
                     }
                     Button { id: menuButton; text: "Open a menu"; variant: "tertiary"; iconName: "menu"; onClicked: menu.toggle(KeyNavLogic.opener(menuButton))
                         Menu { id: menu
-                            MenuItem { text: "Rescan plugins"; iconName: "refresh-cw"; shortcut: "R" }
+                            MenuItem { text: "Rescan plugins"; iconName: "refresh-cw" }
                             MenuItem { text: "Open settings"; iconName: "settings" }
                             MenuItem { text: "More agents"; iconName: "users"; opensSubmenu: true }
                             MenuDivider {}
@@ -1671,7 +1671,7 @@ Item {
                             Label { role: "hint"; text: "The row opens and closes without a chevron."; width: parent.width; wrapMode: Text.Wrap }
                         }
                         Divider { width: parent.width }
-                        MenuItem { text: "Menu entry"; iconName: "check"; shortcut: "Enter" }
+                        MenuItem { text: "Menu entry"; iconName: "check" }
                         MenuItem { text: "Selected menu entry"; iconName: "palette"; checked: true }
                     }
                 }

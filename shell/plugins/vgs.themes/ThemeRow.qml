@@ -33,11 +33,7 @@ Column {
     property string currentKey: ""
     property ListCursor cursor: null
     property bool listActiveFocus: false
-    // The ground of the surface the list lies over, which the panel hands,
-    // since the rows are not inside that surface; null for none.
-    property var hintGround: null
     readonly property bool selected: rowKey !== "" && rowKey === currentKey
-    readonly property bool secondaryShortcutShown: selected && listActiveFocus && actionLabel !== "" && applicable
 
     signal activated()
     signal actionRequested()
@@ -49,7 +45,7 @@ Column {
     }
 
     function requestAction() {
-        if (!root.secondaryShortcutShown) return false;
+        if (!root.selected || !root.listActiveFocus || root.actionLabel === "" || !root.applicable) return false;
         root.actionRequested();
         return true;
     }
@@ -121,14 +117,6 @@ Column {
                             role: "hint"
                             text: root.busyText
                             anchors.verticalCenter: parent.verticalCenter
-                        }
-                    }
-                    Row {
-                        visible: root.secondaryShortcutShown
-                        spacing: Theme.space.xxs
-                        KeyCaps {
-                            shortcut: "ALT+D"
-                            backgroundContext: root.hintGround === null ? null : ({ fill: root.hintGround, plate: Theme.listItem.selected })
                         }
                     }
                     ThemeSwatch { swatch: root.swatch }

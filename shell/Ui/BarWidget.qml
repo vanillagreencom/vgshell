@@ -30,7 +30,7 @@ import qs.Ui
 // pane's gear; a builtin opens its bar's page. The entry is absent when
 // the plugin has no Settings page. A builtin hides at once; its Settings >
 // Bar switch restores it. A plugin widget asks first in a small dialog under the widget,
-// which says how to bring the widget back, shows the shortcuts that keep
+// which says how to bring the widget back, says whether shortcuts keep
 // working, and says when hiding also turns the plugin off. Cancel holds the
 // focus, so Enter and Escape change nothing; a press outside closes it too.
 // A left press is a click while it stays on the widget and moves little:
@@ -408,13 +408,6 @@ Item {
                         Label {
                             text: "Its shortcuts still work."
                             visible: ui.facts.keys.length > 0 && !ui.facts.stops
-                        }
-                        Repeater {
-                            model: ui.facts.stops ? [] : ui.facts.keys
-                            KeyCaps {
-                                shortcut: modelData
-                                onPageActivated: (page, tab) => root.frame.openPage(page, tab)
-                            }
                         }
                     }
                 }

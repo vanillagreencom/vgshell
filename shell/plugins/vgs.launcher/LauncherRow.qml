@@ -45,10 +45,9 @@ Item {
     readonly property bool imageShown: imageIcon && image.source.toString().length > 0 && image.status !== Image.Error && !(image.status === Image.Ready && image.implicitWidth === 0)
     readonly property string fallbackGlyph: kind === "folder" ? "folder" : kind === "file" ? "file" : "app-window"
     readonly property bool isMenu: kind === "menu" || kind === "link"
+    readonly property bool isFile: kind === "file" || kind === "folder"
     readonly property var detailReference: PageReference.parse(detail)
     readonly property bool showsDetail: live && (launcher.filterText.length > 0 || kind === "option" || kind === "notice" || kind === "unavailable") && detail.length > 0
-    // The row's own flyout opens over the hint, so the hint steps aside.
-    readonly property bool openWithHintShown: live && hasCursor && (kind === "file" || kind === "folder") && launcher.flyoutPath !== path
 
     height: live ? launcher.rowHeightFor(detail) : 0
 
@@ -106,7 +105,7 @@ Item {
     Column {
         anchors.left: row.hasIcon ? tile.right : parent.left
         anchors.leftMargin: row.hasIcon ? row.look.row.textGap : row.look.row.textInset
-        anchors.right: rightDetail.text.length > 0 ? rightDetail.left : chevron.left
+        anchors.right: row.isFile ? openWith.left : rightDetail.text.length > 0 ? rightDetail.left : chevron.left
         anchors.rightMargin: row.look.row.textRight
         anchors.verticalCenter: parent.verticalCenter
         spacing: row.look.row.lineGap
@@ -128,11 +127,10 @@ Item {
         Row {
             width: parent.width
             visible: row.showsDetail
-            spacing: row.look.row.lineGap
 
             Text {
                 textFormat: Text.PlainText
-                width: row.openWithHintShown ? Math.max(0, parent.width - hint.implicitWidth - parent.spacing) : parent.width
+                width: parent.width
                 text: row.detail
                 visible: row.detailReference.page === ""
                 color: row.look.text.detail.color
@@ -148,12 +146,6 @@ Item {
                 color: row.look.text.detail.color
                 linkColor: row.look.text.link
                 onPageActivated: (page, tab) => row.launcher.shell.surfaces.openPage(page, tab)
-            }
-            KeyHints {
-                id: hint
-                visible: row.openWithHintShown
-                hints: [{ key: "Shift+Enter", text: "open with" }]
-                backgroundContext: row.live ? row.launcher.hintBackgroundContext : null
             }
         }
     }
@@ -210,6 +202,42 @@ Item {
                 return;
             }
             row.launcher.activateIndex(row.index, true);
+        }
+    }
+
+    // Reserve the same room on every file row. Only the selected one
+    // offers the action, and its right-click flyout takes precedence.
+    Loader {
+        id: openWith
+        active: row.isFile
+        // Keep typing in the field as delegates arrive. A focus move to
+        // the button also focuses its Loader (Qt Quick Item.forceActiveFocus).
+        visible: row.hasCursor && row.isFile && row.launcher.flyoutPath !== row.path
+        anchors.right: parent.right
+        anchors.rightMargin: row.look.row.iconInset
+        anchors.verticalCenter: parent.verticalCenter
+        sourceComponent: Button {
+            property int pressSerial: -1
+            text: "Open with"
+            variant: "secondary"
+            controlHeight: row.look.button.size
+            radius: row.look.tile.radius
+            textColor: row.look.text.foreground
+            restFill: row.look.highlight.sheenEnd
+            hoverFill: row.look.highlight.plate
+            pressedFill: row.look.tile.topActive
+            borderColor: row.look.highlight.border
+            ringColor: row.look.text.foreground
+            onPressed: pressSerial = row.live ? row.launcher.layoutSerial : -1
+            onCanceled: pressSerial = -1
+            onClicked: {
+                // Return activates through KeyNavLogic without a preceding press.
+                const serial = pressSerial;
+                pressSerial = -1;
+                if (!openWith.visible || (serial !== -1 && serial !== row.launcher.layoutSerial)) return;
+                row.launcher.selectFromClick(row.index);
+                row.launcher.showOpenWith(row.path, row.label);
+            }
         }
     }
 }

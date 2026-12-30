@@ -342,14 +342,15 @@ Item {
                 }
             }
 
-            footer: Row {
+            footer: Label {
                 id: hints
+                visible: root.rows.length > 0
                 width: pane.contentWidth
-                spacing: Theme.stack.group
-
-                KeyHints {
-                    anchors.verticalCenter: parent.verticalCenter
-                    hints: [{ keys: ["Space", "Enter"], text: "Hold 2 s" }]
+                role: "hint"
+                wrapMode: Text.Wrap
+                text: {
+                    const action = root.rows.find(row => row.id === root.selected);
+                    return action === undefined ? "Hold an action for 2 seconds" : "Hold to " + action.label.toLowerCase();
                 }
             }
         }

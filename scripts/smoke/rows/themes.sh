@@ -840,7 +840,7 @@ click_button "Install" RowAction || fail "the click on the catalog Install butto
 expect "the catalog Install button reaches the theme capability" installed wait_catalog_installed
 expect_poll "the panel is open after catalog install" open panel_open
 # The action is inside its item: pointing at it puts the list's plate on
-# that theme and moves no selection, so the row shows no Alt+D.
+# that theme without moving the keyboard selection.
 expect_poll "the catalog install changes the row to an installed catalog theme without wallpapers" '[["catalog-smoke", "dark, wallpapers 13 MB", "Installed", "Download wallpapers"]]' theme_row catalog-smoke
 
 
@@ -863,7 +863,7 @@ scroll_themes 10000
 type_keys "catalog-smoke" || fail "typing to the catalog wallpaper row failed"
 expect_poll "type-ahead selects the catalog wallpaper row" '"catalog:catalog-smoke"' ipc smoke readInstance panel vgs.themes currentKey
 type_keys -M alt -k d -m alt || fail "sending Alt+D on the catalog wallpaper row failed"
-expect_poll "the catalog wallpaper download shows the browser progress text" '[["catalog-smoke", "dark, wallpapers 13 MB", "Installed", "Downloading 3 of 13 MB", "Alt", "D", "Download wallpapers"]]' theme_row catalog-smoke
+expect_poll "the catalog wallpaper download shows the browser progress text" '[["catalog-smoke", "dark, wallpapers 13 MB", "Installed", "Downloading 3 of 13 MB", "Download wallpapers"]]' theme_row catalog-smoke
 click_outside || fail "the click closing the themes panel during wallpaper download failed"
 expect_poll "the themes panel closes during wallpaper download" closed panel_open
 expect "the shortcut opens the themes panel" ok hypr dispatch 'hl.dsp.global("vgs.themes:panel")'

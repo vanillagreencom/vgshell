@@ -83,6 +83,22 @@ FocusScope {
 
     function change(verb, index) {
         if (ask(verb, index)) refresh();
+        KeyNavLogic.returnFocus(search);
+    }
+
+    // Let the menu finish handling the event before a refresh replaces
+    // its row and window. Resolve the entry again in case the list moved.
+    function activateMenuEntry(verb, id) {
+        const index = rows.findIndex(row => row.id === id);
+        if (index < 0) return;
+        if (verb === "copy") ask(verb, index);
+        else change(verb, index);
+    }
+
+    function requestClear() {
+        if (total === 0) return;
+        confirming = true;
+        confirm.forceActiveFocus(Qt.OtherFocusReason);
     }
 
     function clearAll() {
@@ -120,10 +136,7 @@ FocusScope {
         }
         if (event.key === Qt.Key_Delete && plain && search.cursorPosition === search.length && search.selectedText === "") {
             if (!shift) change("delete", current);
-            else if (total > 0) {
-                confirming = true;
-                confirm.forceActiveFocus(Qt.OtherFocusReason);
-            }
+            else requestClear();
             return true;
         }
         if (event.key === Qt.Key_P && event.modifiers === Qt.ControlModifier) {
@@ -184,17 +197,17 @@ FocusScope {
             Keys.onPressed: event => { event.accepted = root.handleKey(event); }
         }
 
-        KeyHints {
-            id: hints
-            x: card.pad
+        Button {
+            id: clearHistory
+            visible: root.total > 0
+            anchors.right: parent.right
+            anchors.rightMargin: card.pad
             y: card.height - card.pad - height
-            hints: [
-                { key: "Enter", text: "Paste" },
-                { key: "Shift+Enter", text: "Copy" },
-                { key: "Ctrl+P", text: "Pin" },
-                { key: "Delete", text: "Remove" },
-                { key: "Shift+Delete", text: "Clear all" }
-            ]
+            variant: "secondary"
+            size: "sm"
+            iconName: "trash"
+            text: "Clear all"
+            onClicked: root.requestClear()
         }
 
         Item {
@@ -202,7 +215,9 @@ FocusScope {
             x: card.pad
             y: search.y + search.height + card.gap
             width: card.width - 2 * card.pad
-            height: hints.y - card.gap - y
+            // Hiding the overlay also hides Clear all. Keep its space as
+            // long as the history has entries, including during teardown.
+            height: (root.total > 0 ? clearHistory.y - card.gap : card.height - card.pad) - y
 
             EmptyState {
                 visible: root.rows.length === 0
@@ -246,8 +261,9 @@ FocusScope {
                             required property var modelData
                             required property int index
                             // A thumbnail is decoded once its row has been
-                            // inside the list's view.
-                            readonly property bool inView: y + height > list.contentY && y < list.contentY + list.height
+                            // inside the list's view. During teardown the list
+                            // can be gone while the row still changes size.
+                            readonly property bool inView: list !== null && y + height > list.contentY && y < list.contentY + list.height
                             property bool seen: false
                             width: list.contentWidth
                             clickable: true
@@ -255,6 +271,12 @@ FocusScope {
                             iconName: modelData.type === "image" ? "image" : "type"
                             cursor: cursorPlate
                             highlighted: index === root.current
+                            menuActions: [
+                                { key: "copy", text: "Copy", iconName: "copy" },
+                                { key: "pin", text: modelData.pinned ? "Unpin" : "Pin", iconName: modelData.pinned ? "pin-off" : "pin" },
+                                { key: "delete", text: "Remove", iconName: "trash" }
+                            ]
+                            onMenuActionTriggered: action => Qt.callLater(root.activateMenuEntry, action.key, modelData.id)
                             Component.onCompleted: if (inView) seen = true
                             onInViewChanged: if (inView) seen = true
                             onClicked: {
