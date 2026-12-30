@@ -42,7 +42,9 @@ scene_jarvis-reach() { # MODE
   expect_poll "the Jarvis console maps for the forwarding warning" 1 window_count Jarvis
   jarvis_reach_capture "jarvis-reach-$1-unavailable" no-home Settings/home
   expect "the unreadable main computer publishes" ok ipc smoke heldStatusSet mainReach '{"kind":"satellite","host":"not a host","reachable":null,"cause":"setting-invalid","checkedAt":null}'
-  jarvis_reach_capture "jarvis-reach-$1-setting-invalid" setting-invalid Setup/jarvisMain
+  local main_tab=Settings
+  if "$has_setup_tab"; then main_tab=Setup; fi
+  jarvis_reach_capture "jarvis-reach-$1-setting-invalid" setting-invalid "$main_tab/jarvisMain"
   expect "the Jarvis console hides after the forwarding warning" ok ipc shell hide window vgs.jarvis
   expect "Jarvis disables after the forwarding warning" ok ipc shell setPluginEnabled vgs.jarvis false
   expect_poll "Jarvis is gone after the forwarding warning" absent ipc smoke jarvisProcess

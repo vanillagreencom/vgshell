@@ -208,14 +208,10 @@ PYKEYBOARD
     expect_poll "the Keyboard layout catalog is ready" '"ready"' keyboard_shot_catalog
     park_pointer
     take "system-$1-keyboard"
-    keyboard_shot_reveal "Key repeat"
-    park_pointer
-    take "system-$1-keyboard-repeat"
+    keyboard_shot_reveal "Key repeat" "system-$1-keyboard-repeat"
     keyboard_shot_reveal "Modifier options"
-    # At the scene's default size the pane fits its view, so the Key repeat
-    # reveal already shows Modifier options and this reveal moves nothing;
-    # the shot opens the section's Modifier keys list, a frame the previous
-    # shot never drew.
+    # The open Modifier keys list gives a distinct frame even when the
+    # whole pane fits.
     if keyboard_shot_modifier_list; then
       expect_poll "the Modifier keys list is open for its shot" true keyboard_shot_modifier_open
       take_posed "system-$1-keyboard-modifiers"
@@ -263,10 +259,12 @@ keyboard_shot_panel_sources() { ipc smoke readDescendant panel vgs.keyboard Keyb
 
 keyboard_shot_source_menu() { ipc smoke menus panel vgs.keyboard | py_reply 'import json,sys; menus=json.load(sys.stdin); print(any(m["opened"] and m["entries"] == ["Move down", "Remove"] for m in menus))'; }
 
-keyboard_shot_reveal() {
+keyboard_shot_reveal() { # SECTION [SCROLLED_SHOT]
   local at
   at="$(ipc smoke revealText window vgs.system SectionHeader "$1")" || { fail "the Keyboard section cannot be revealed"; return 1; }
-  [[ $at =~ ^[0-9]+([.][0-9]+)?$ ]] || { fail "the Keyboard section has no scroll position: $at"; return 1; }
+  [[ $at == unscrolled || $at =~ ^[0-9]+([.][0-9]+)?$ ]] || { fail "the Keyboard section has no scroll position: $at"; return 1; }
+  # An unscrolled pane or a zero position repeats the opening frame.
+  if [[ $# -eq 2 && $at =~ [1-9] ]]; then take "$2"; fi
 }
 
 keyboard_shot_layouts() { hypr -j getoption input:kb_layout | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin).get("str")))'; }

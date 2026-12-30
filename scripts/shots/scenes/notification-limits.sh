@@ -52,8 +52,11 @@ nl_notice() { # INDEX DIR
     8) nl_plugin Scratchpads vgs.scratchpads 1 warning app-window '[]' '"x-vgs-page": <"[Plugins](page:vgs.scratchpads/Settings)">' \
          "Pad kitty cannot open" \
          "Another pad uses the window class scratch-notes. Give each pad its own window class in Plugins." ;;
-    9) nl_plugin "Remote desktop" vgs.remote-desktop 1 info screen-share '[]' '"x-vgs-page": <"[Remote desktop Setup](page:vgs.remote-desktop/Setup)">' "Could not connect" \
-         "px13 has no remote desktop server. On that computer, install gliff from Remote desktop Setup." ;;
+    9) local name="Remote desktop" destination=Settings/tool:gliff-server
+       if "$has_setup_tab"; then name="Remote desktop Setup"; destination=Setup; fi
+       nl_plugin "Remote desktop" vgs.remote-desktop 1 info screen-share '[]' \
+         "\"x-vgs-page\": <\"[$name](page:vgs.remote-desktop/$destination)\">" "Could not connect" \
+         "px13 has no remote desktop server. On that computer, install gliff from $name." ;;
     10) nl_plugin Themes vgs.themes 1 warning palette '[]' "" "Rose Pine Dawn is partly applied" \
          "Some applications did not change. The Themes panel lists them." ;;
     11) nl_plugin Notifications vgs.notifications 1 danger square-terminal '[]' "" "The file did not open" \
