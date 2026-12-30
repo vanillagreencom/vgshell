@@ -2532,7 +2532,10 @@ world(async () => {
         const ready = path.join(root, "answer-ready");
         const fixture = path.join(tree, "scripts/fixtures/jarvis-" + provider);
         const state = process.env.XDG_STATE_HOME;
-        const logs = file => fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map(JSON.parse) : [];
+        // Both native fixtures append while the trace reads. Only the newline
+        // commits a record, even if the last fragment already parses.
+        const logs = file => fs.existsSync(file)
+            ? fs.readFileSync(file, "utf8").split("\n").slice(0, -1).map(JSON.parse) : [];
         fs.mkdirSync(account);
         let prompts, cleanup;
         if (provider === "claude") {
@@ -3096,19 +3099,78 @@ setInterval(() => {
         const keyringMode = only === "keyring-unlock" ? path.join(childEnv.XDG_STATE_HOME, "bus-mode") : null;
         if (keyringMode !== null) fs.writeFileSync(keyringMode, "locked", { flag: "wx" });
         const child = cp.spawn("node", [runnerFile, "--tree", tree], { env: childEnv, stdio: ["pipe", "pipe", "pipe"] });
-        const closed = once(child, "close");
-        const deadline = setTimeout(() => child.kill("SIGKILL"), 15000);
+        const closed = once(child, "close").catch(error => [null, "spawn-" + error.code]);
+        let expired = false;
+        const deadline = setTimeout(() => {
+            expired = true;
+            child.kill("SIGKILL");
+        }, 15000);
         const messages = [];
         let tail = "", stderr = "";
+        let startup = null;
         child.stdout.on("data", data => {
             const lines = (tail + data).split("\n"); tail = lines.pop();
-            for (const line of lines) messages.push(Protocol.accept(line, "daemon"));
+            for (const line of lines) {
+                let message;
+                try { message = Protocol.accept(line, "daemon"); }
+                catch (error) {
+                    if (startup === null) throw error;
+                    startup.resolve("invalid-frame");
+                    return;
+                }
+                messages.push(message);
+                startup?.receive(message);
+            }
         });
         child.stderr.on("data", data => { stderr += data; });
-        child.stdin.on("error", error => { if (error.code !== "EPIPE") throw error; });
-        const last = () => messages.filter(value => value.type === "state").at(-1)?.state;
+        child.stdin.on("error", error => {
+            if (error.code === "EPIPE") return;
+            if (startup === null) throw error;
+            startup.resolve("stdin-" + error.code);
+        });
+        const last = () => messages.findLast(value => value.type === "state")?.state;
         const revision = "a".repeat(64);
         const send = value => child.stdin.write(JSON.stringify({ v: 1, gen: last()?.gen ?? 0, revision, ...value }) + "\n");
+        // The first hello runs task recovery before any wire reply. The local
+        // brain then publishes a pending status until its model list arrives.
+        // Use the child's existing lifetime bound for both, even on a busy host.
+        async function startDaemon(hello, refusal = null) {
+            const from = messages.length;
+            const answer = Promise.withResolvers();
+            let status = null;
+            function receive(message) {
+                if (message.type === "status") {
+                    status = message;
+                    if (refusal !== null && message.causes.includes(refusal)) answer.resolve();
+                    else if (message.causes.some(cause => cause !== "brain=models-reading"))
+                        answer.resolve("refused");
+                }
+                if (message.type === "state" && message.state.gate.kind === "up") {
+                    if (refusal !== null) answer.resolve("unexpected-gate");
+                    else if (status?.causes.length === 0) answer.resolve();
+                    else answer.resolve("gate-without-ready-status");
+                }
+            }
+            startup = { receive, resolve: answer.resolve };
+            try {
+                send(hello);
+                const failure = await Promise.race([answer.promise,
+                    closed.then(([code, signal]) => expired ? "deadline" : "exit-" + (signal ?? code))]);
+                if (failure === undefined) return;
+                const step = messages.length === from ? "hello-sent" : messages.at(-1).type;
+                const causes = status === null ? "none" : status.causes.join(",") || "ready";
+                const gate = last()?.gate;
+                const detail = "daemon-start=" + failure + " case=" + only + " adapter=" + P.setting
+                    + " last=" + step + " status=" + causes + " gate=" + (gate?.reason ?? gate?.kind ?? "none")
+                    + " catalogs=" + server.catalogs.length;
+                // A transport failure must not satisfy a mutation expecting
+                // an assertion about the daemon's voice or key selection.
+                if (failure === "refused" || failure === "unexpected-gate") assert.fail(detail);
+                throw new Error(detail);
+            } finally {
+                startup = null;
+            }
+        }
         // Talk is held, not tapped, and holds a committable input: the release
         // waits until the voice has sent TAP + 50 ms of captured input since
         // the press, which the synthetic capture (audio-tool.py) records no faster than real time.
@@ -3145,29 +3207,24 @@ setInterval(() => {
                 keys: { talk: "SUPER+J", stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y", deny: null, "confirm-always": null,
                     console: "SUPER+ALT+C", "voice-mute": "SUPER+CTRL+M" } };
             const looked = keyringMode === null ? null : lookups();
-            if (keyringMode !== null) {
-                send({ ...hello, settings: { ...hello.settings, voiceAccount: "" } });
-                await wait(() => messages.some(value => value.type === "status" && value.causes.includes("speech=live-account-unselected")),
-                    "the current daemon waits for a Voice key when none is selected");
-            }
-            send(hello);
+            if (keyringMode !== null)
+                await startDaemon({ ...hello, settings: { ...hello.settings, voiceAccount: "" } }, "speech=live-account-unselected");
             if (only === "wrong-key") {
                 const looked = lookups(), connected = main.conns.length;
-                await wait(() => messages.some(value => value.type === "status" && value.causes.includes("speech=live-key-required")),
-                    "the other cloud voice's key is refused");
+                await startDaemon(hello, "speech=live-key-required");
                 assert.deepEqual([last()?.gate.kind === "up", lookups() - looked, main.conns.length - connected], [false, 0, 0],
                     "no gate, no keyring lookup and no connection");
                 child.stdin.end();
                 assert.equal((await closed)[0], 0, stderr);
                 return;
             }
-            await wait(() => last()?.gate.kind === "up", "the configured cloud voice raises the daemon gate");
+            await startDaemon(hello);
             assert.ok(native !== null || server.catalogs.some(request => request.method === "GET" && request.url === "/v1/models"),
                 "the daemon reads the offered local model before admission");
             assert.equal(last().engine.kind, "duplex");
             // The Voice setting's offers: the selected cloud voice's voices.
             const Adapter = require(path.join(kit.folder, P.file));
-            await wait(() => messages.some(value => value.type === "voices"), "the daemon offers its voices");
+            assert.ok(messages.some(value => value.type === "voices"), "the daemon offers its voices before admission");
             // The wire's values come from the QML library realm; compare their JSON.
             assert.equal(JSON.stringify(messages.filter(value => value.type === "voices").at(-1).voices), JSON.stringify(Adapter.VOICES),
                 "the Voice setting offers the selected cloud voice's voices");
@@ -3962,7 +4019,8 @@ setInterval(() => {
         } finally {
             clearTimeout(deadline); releaseReply();
             if (["unheard", "aggregate"].includes(only)) fs.rmSync(vocabularyStandin, { force: true });
-            if (child.exitCode === null) { child.kill("SIGKILL"); await closed; }
+            if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+            await closed;
             if (ordinaryRecorder !== null) {
                 fs.writeFileSync(recordTool, ordinaryRecorder);
                 if (voiceStage.quick) fs.unlinkSync(volumeTool);
