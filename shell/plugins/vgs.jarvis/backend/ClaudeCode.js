@@ -284,7 +284,7 @@ function exitError(cause, code, signalName) {
  * opens with {gen, recipients}; parent is the private runtime directory the
  * working directory is made in; environment is the daemon's environment.
  */
-function conversation({ directory, model, effort = "", recipients, bridge, gen, parent, environment, clock, modelFallback = false, modelUsed = () => {} }) {
+function conversation({ directory, model, effort = "", recipients, bridge, gen, parent, environment, clock, modelFallback = false, modelUsed = () => {}, traceTool }) {
     if (typeof directory !== "string" || !path.isAbsolute(directory) || path.normalize(directory) !== directory)
         fail("harness-directory");
     if (!Harness.isModel(model)) fail("model");
@@ -479,6 +479,7 @@ function conversation({ directory, model, effort = "", recipients, bridge, gen, 
             if (opening === null) return;
             if (opening.timer !== null) clock.clear(opening.timer);
             if (speak) {
+                if (opening.parts.length !== 0) streaming.released = true;
                 for (const text of opening.parts) queue.push({ kind: "text", text });
                 notify();
             }
@@ -488,6 +489,7 @@ function conversation({ directory, model, effort = "", recipients, bridge, gen, 
         function emitText(text) {
             if (text === "" || state.kind !== "streaming") return;
             if (opening === null) {
+                if (traceTool && streaming !== null && !streaming.step) streaming.lastText = performance.now();
                 queue.push({ kind: "text", text });
                 notify();
                 return;
@@ -497,6 +499,7 @@ function conversation({ directory, model, effort = "", recipients, bridge, gen, 
             const fragment = opening.prefix + text;
             const step = fragment.indexOf("<step>");
             if (step !== -1) {
+                streaming.step = true;
                 finishOpening(false);
                 queue.push({ kind: "text", text: fragment.slice(step) });
                 notify();
@@ -506,16 +509,10 @@ function conversation({ directory, model, effort = "", recipients, bridge, gen, 
             const suffix = start < 0 ? "" : fragment.slice(start);
             opening.prefix = "<step>".startsWith(suffix) ? suffix : "";
             opening.parts.push(text);
-            if (opening.timer !== null) {
-                if (opening.prefix === "" && /\S/u.test(text)) finishOpening(true);
-                return;
-            }
-            const end = /[.!?](?=\s|$)/u.exec(text);
-            if (end === null) return;
-            if (/\S/u.test(text.slice(end.index + 1, text.length - opening.prefix.length))) {
-                finishOpening(true);
-                return;
-            }
+            if (traceTool) streaming.lastText = performance.now();
+            // A second sentence can still be part of the same tool preface.
+            // Never extend the deadline for a continuing answer.
+            if (opening.timer !== null || !/[.!?](?=\s|$)/u.test(text)) return;
             const pending = opening;
             opening.timer = clock.set(() => {
                 if (opening === pending) finishOpening(true);
@@ -564,13 +561,19 @@ function conversation({ directory, model, effort = "", recipients, bridge, gen, 
                     if (!record.initialized) fail("harness-order");
                     finishOpening(true);
                     if (context.offered.size !== 0 && state.kind === "streaming") opening = { parts: [], prefix: "", timer: null };
-                    streaming = { id: message.id, block: null };
+                    streaming = { id: message.id, block: null, lastText: null, released: false, step: false };
                     return;
                 case "stream-block":
                     if (!record.initialized || streaming === null) fail("harness-order");
                     streaming.block = { text: "" };
                     if (message.tool !== null && !allowed(message.tool)) fail("harness-tool name=" + named(message.tool));
-                    if (message.tool !== null) finishOpening(false);
+                    if (message.tool !== null) {
+                        if (traceTool && state.kind === "streaming") traceTool({
+                            gapMs: streaming.lastText === null ? null : Math.round(performance.now() - streaming.lastText),
+                            late: streaming.released
+                        });
+                        finishOpening(false);
+                    }
                     return;
                 case "stream-block-stop":
                     if (streaming !== null) streaming.block = null;
@@ -789,11 +792,11 @@ function conversation({ directory, model, effort = "", recipients, bridge, gen, 
  * harness turn yields no tool-call event: the program's calls reach the
  * router through the bridge.
  */
-function create({ model = "", effort = "", recipients, account, gen, harness, clock = CLOCK, modelFallback = false, modelUsed = () => {} }) {
+function create({ model = "", effort = "", recipients, account, gen, harness, clock = CLOCK, modelFallback = false, modelUsed = () => {}, traceTool }) {
     // An engine made without the daemon's harness facts cannot run a program.
     if (!plain(harness) || typeof harness.runtime !== "function") fail("harness-unwired");
     const brain = conversation({ directory: account.directory, model, effort, recipients, bridge: harness.bridge, gen,
-        parent: harness.runtime(), environment: harness.env, clock, modelFallback, modelUsed });
+        parent: harness.runtime(), environment: harness.env, clock, modelFallback, modelUsed, traceTool });
     return Object.freeze({ ...brain,
         /** A harness turn is never answered by tool results. */
         record() { fail("record"); } });

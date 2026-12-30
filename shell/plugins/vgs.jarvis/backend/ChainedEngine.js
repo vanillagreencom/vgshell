@@ -250,7 +250,8 @@ function clockLine(date) {
 }
 
 // A test run's record of what a brain wrote: one {gen, op, text} line for
-// each text event, before Speakable reads it. trace is {marker, file}, the
+// each text event, before Speakable reads it. Claude tool blocks add an
+// empty text with timing metadata. trace is {marker, file}, the
 // daemon's VGS_TEST_RUN and VGS_JARVIS_TRACE. Only the test-run marker with a
 // path opens the file, so no session of a user's writes a transcript to disk
 // (docs/architecture/jarvis.md § Capture and records). The file is the
@@ -266,8 +267,8 @@ function tracer(trace) {
     try { fd = fs.openSync(trace.file, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, 0o600); }
     catch (error) { failed("open", error); }
     return {
-        write(turn, text) {
-            try { fs.writeSync(fd, JSON.stringify({ gen: turn.gen, op: turn.op, text }) + "\n"); }
+        write(turn, text, detail) {
+            try { fs.writeSync(fd, JSON.stringify({ gen: turn.gen, op: turn.op, text, ...detail }) + "\n"); }
             catch (error) { failed("write", error); }
         },
         // Teardown can run again after a failure inside it.
@@ -1517,6 +1518,9 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             model: c.plan.brain.model, effort: c.plan.brain.effort, net: c.net, recipients: c.recipients, key: c.plan.brain.key,
             usage,
             account: c.plan.brain.account, gen: c.gen, harness,
+            traceTool: brainText === null ? undefined : timing => {
+                if (c.turn?.phase === "streaming") brainText.write(c.turn, "", { kind: "tool-prefix", ...timing });
+            },
             modelFallback: nextBrain(c) === -1, modelUsed });
         const tools = router.offer();
         c.fleet = fleetRoute(tools);
