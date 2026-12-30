@@ -169,6 +169,45 @@ function luaEvents(lines, steps) {
 
 function suite(lib, check) {
     const nested = lib.parseOutputs(NESTED_REPLY);
+    const name = "VGS-EXTEND-1-2-3";
+    const bare = monitor(1, name, { width: 1920, height: 1080, x: 1756, scale: 1 });
+    const extended = lib.parseOutputs(reply([JSON.parse(NESTED_REPLY)[0], bare])).outputs;
+    check("Extend reserves an absent output without a rule", lib.extendPlan(nested.outputs, name),
+        { kind: "extend", before: nested.outputs, output: name });
+    check("Extend refuses an existing connector", lib.extendPlan(extended, name), null);
+    check("Extend refuses a fallback-only layout", lib.extendPlan([{ ...nested.outputs[0], name: "FALLBACK" }], name), null);
+    check("Extend needs a live screen", lib.extendPlan([{ ...nested.outputs[0], disabled: true }], name), null);
+    // The first output, the new one beside it, and whether it can serve.
+    for (const [label, first, second, expected] of [
+        ["the preferred placement", {}, {}, true],
+        ["a catch-all scale", {}, { scale: 1.5 }, true],
+        ["another mode", {}, { width: 2560, height: 1440, refreshRate: 144 }, true],
+        ["a place to the left", {}, { x: -1920 }, true],
+        // 2560 / 1.6666666 is just above 1536, the edge Hyprland uses.
+        ["the rounded edge of a scaled screen", { width: 2560, height: 1600, scale: 1.6666666 }, { x: 1536 }, true],
+        ["the edge of a turned screen", { transform: 1 }, { x: 800 }, true],
+        ["the place of a screen that is off", { disabled: true }, { x: 0 }, true],
+        ["one shared column", {}, { x: 1279 }, false],
+        ["zero geometry", {}, { width: 0 }, false],
+        ["a turned output", {}, { transform: 1 }, false],
+        ["an output that is off", {}, { disabled: true }, false],
+        ["a mirror", {}, { mirrorOf: "0" }, false]
+    ]) check("Extend judges " + label, lib.extended(lib.parseOutputs(reply([
+        monitor(0, "eDP-1", { width: 1280, height: 800, scale: 1, x: 0, ...first }),
+        monitor(1, name, { width: 1920, height: 1080, scale: 1, x: 1280, ...second })
+    ])).outputs, name), expected);
+    const lease = { kind: "extend", phase: "arming", output: name, added: [] };
+    for (const [event, data, expected] of [
+        ["monitoradded", name, true], ["monitoraddedv2", "1," + name + ",", true],
+        ["monitoradded", "DP-1", false], ["monitorremoved", name, false]
+    ]) check("Extend admits only its own addition " + event + " " + data, lib.expectedAddition(lease, { name: event, data }), expected);
+    check("Extend rejects a repeated addition", lib.expectedAddition({ ...lease, added: ["monitoradded"] },
+        { name: "monitoradded", data: name }), false);
+    for (const [event, data, cause] of [
+        ["monitoradded", "DP-1", "displays"], ["monitoraddedv2", "3,DP-1,Dell", "displays"],
+        ["monitorremovedv2", "0,WAYLAND-1,", "displays"],
+        ["monitorremoved", name, ""], ["monitorremovedv2", "1," + name + ",", ""]
+    ]) check("Extend ends for " + event + " " + data, lib.leaseEndCause(lease, { name: event, data }), cause);
     const panel = monitor(0, "eDP-1", { width: 1920, height: 1200, scale: 1,
         availableModes: ["1920x1200@60.00Hz", "1920x1080@30.00Hz", "1920x1080@60.00Hz"] });
     const fill = (...rows) => lib.fillPlan(lib.parseOutputs(reply(rows)).outputs, "eDP-1");

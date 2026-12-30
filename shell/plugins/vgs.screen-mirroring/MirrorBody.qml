@@ -11,18 +11,22 @@ Column {
     readonly property var values: shell === null ? ({}) : shell.status.values
     readonly property var mirror: values.mirror || ({ phase: "idle", problem: "", noCast: "", searching: true })
     readonly property var devices: values.devices || []
+    readonly property bool extend: shell !== null && shell.settings.mode === "extend"
+    readonly property var castTvs: devices.filter(tv => tv.protocol === "chromecast")
+    readonly property bool castMissing: missing.includes("cast-helper")
+    readonly property var words: Logic.words(mirror.extending)
     readonly property bool idle: mirror.phase === "idle"
     readonly property bool active: mirror.phase === "mirroring"
     readonly property bool pairing: mirror.phase === "code"
     readonly property bool optionsOpen: options.expanded
-    readonly property bool fillVisible: mirror.canFill === true && devices.some(tv => tv.protocol === "chromecast")
+    readonly property bool fillVisible: !extend && mirror.canFill === true && castTvs.length > 0
     readonly property int fillIndex: shell && shell.settings.fill ? 1 : 0
-    readonly property string sharingNotice: Logic.sharingNotice(mirror.survivesLock)
+    readonly property string sharingNotice: Logic.sharingNotice(mirror.extending, mirror.survivesLock)
     readonly property string fillNotice: mirror.fill === "airplay" ? "Fill works with Google Cast TVs only"
         : mirror.fill === "skipped" ? "Fill the TV was unavailable. The picture keeps its original shape." : ""
-    readonly property int bestIndex: shell && shell.settings.bestFor === "desktop" ? 1 : 0
+    readonly property int bestIndex: shell && Logic.bestFor(shell.settings, extend) === "desktop" ? 1 : 0
     readonly property int soundIndex: shell && shell.settings.sound === "local" ? 1 : 0
-    readonly property Item initialFocus: pairing ? pin.first : !idle ? stop : devices.length ? tvs : options.focusItem
+    readonly property Item initialFocus: pairing ? pin.first : !idle ? stop : tvs.count > 0 && tvs.disabledReason === "" ? tvs : options.focusItem
     readonly property var missing: shell === null ? [] : shell.requirements.missing
     readonly property bool discoveryOff: !!values.discovery && values.discovery.action === true
     readonly property var tools: missing.filter(name => name === "python3" || name === "avahi-browse")
@@ -41,7 +45,13 @@ Column {
         release = null;
     }
     Component.onDestruction: if (release !== null) release()
-    function choose(id) { return Logic.choose(id); }
+    function choose(id) { return Logic.choose(id, extend ? "extend" : "mirror"); }
+    function extendBlock(protocol) {
+        return Logic.extendBlock(protocol, castMissing, mirror.pickerOffered === true, mirror.canExtend === true);
+    }
+    function tvRows(tvs) {
+        return tvs.map(tv => ({ key: tv.id, text: tv.name, secondary: tv.model, iconName: "tv", iconState: "off" }));
+    }
     function toggleOptions() { options.expanded = !options.expanded; }
     function save(key, value) {
         const reply = shell.configure.set(key, value);
@@ -54,6 +64,19 @@ Column {
     }
     onIdleChanged: if (!idle && !pairing) stop.forceActiveFocus(Qt.OtherFocusReason)
 
+    SegmentedControl {
+        objectName: "mirror-mode"
+        // The panel's full width. The wider System page keeps the same size.
+        width: Math.min(root.width, Theme.size.panel.md)
+        visible: root.idle
+        Accessible.name: "Mirror or extend"
+        model: ["Mirror", "Extend"]
+        currentIndex: root.extend ? 1 : 0
+        onActivated: index => {
+            root.save("mode", index ? "extend" : "mirror");
+            currentIndex = Qt.binding(() => root.extend ? 1 : 0);
+        }
+    }
     Item {
         width: root.width
         implicitHeight: heading.implicitHeight
@@ -62,7 +85,7 @@ Column {
             role: "eyebrow"
             width: parent.width - (spinner.visible ? spinner.width + Theme.stack.inline : 0)
             elide: Text.ElideRight
-            text: root.idle ? "Mirror this screen to" : root.active ? "Mirroring"
+            text: root.idle ? Logic.words(root.extend).heading : root.active ? root.words.active
                 : root.mirror.phase === "reconnecting" ? "Reconnecting"
                 : root.mirror.phase === "stopping" ? "Stopping" : "Connecting"
         }
@@ -96,7 +119,7 @@ Column {
             width: parent.width
             visible: root.discoveryOff || root.tools.length > 0
             tone: "warning"
-            text: root.tools.length ? "Mirroring to a TV needs one more program." : "The service that finds devices is off."
+            text: root.tools.length ? "Sharing to a TV needs one more program." : "The service that finds devices is off."
             linkText: root.tools.length ? "Install" : "Turn on"
             onActivated: {
                 if (root.tools.length) root.shell.requirements.offer(root.tools);
@@ -109,12 +132,24 @@ Column {
             plain: true
             text: root.mirror.noCast + " is here, but casting is off in its settings."
         }
-        DeviceList {
-            id: tvs
+        // DeviceList locks as a whole, so Extend parts the TVs it cannot use.
+        Column {
             width: parent.width
-            visible: count > 0
-            rows: root.devices.map(tv => ({ key: tv.id, text: tv.name, secondary: tv.model, iconName: "tv", iconState: "off" }))
-            onActed: key => root.choose(key)
+            visible: root.devices.length > 0
+            DeviceList {
+                id: tvs
+                width: parent.width
+                visible: count > 0
+                rows: root.tvRows(root.extend ? root.castTvs : root.devices)
+                disabledReason: root.extend ? root.extendBlock("chromecast") : ""
+                onActed: key => root.choose(key)
+            }
+            DeviceList {
+                width: parent.width
+                visible: count > 0
+                rows: root.extend ? root.tvRows(root.devices.filter(tv => tv.protocol === "airplay")) : []
+                disabledReason: root.extendBlock("airplay")
+            }
         }
         Label {
             width: parent.width
@@ -125,7 +160,7 @@ Column {
                 : "No TV found. In a hotel, pair this computer with the code on the TV first. If a VPN is on, turn it off. An HDMI cable works without the network."
         }
         Button {
-            visible: root.missing.includes("cast-helper") && !root.devices.some(tv => tv.protocol === "chromecast")
+            visible: root.castMissing && (root.extend || root.castTvs.length === 0)
             text: "Install Google Cast support"
             variant: "secondary"
             onClicked: root.shell.requirements.offer(["cast-helper"])
@@ -156,7 +191,7 @@ Column {
                         model: ["Film", "Desktop"]
                         currentIndex: root.bestIndex
                         onActivated: index => {
-                            root.save("bestFor", index ? "desktop" : "film");
+                            root.save(root.extend ? "extendBestFor" : "bestFor", index ? "desktop" : "film");
                             currentIndex = Qt.binding(() => root.bestIndex);
                         }
                     }
@@ -191,9 +226,10 @@ Column {
                         }
                     }
                 }
-                Callout { width: parent.width; visible: text !== ""; text: root.writeProblem; tone: "warning" }
             }
         }
+        // Outside Options, since the choice of Mirror or Extend saves too.
+        Callout { width: parent.width; visible: text !== ""; text: root.writeProblem; tone: "warning" }
     }
     Column {
         width: root.width
@@ -209,7 +245,7 @@ Column {
             secondary: root.pairing ? "Enter the code on the TV"
                 : root.active ? "For " + Math.max(0, Math.floor((Time.now.getTime() - root.mirror.since) / 60000)) + " min"
                 : root.mirror.phase === "authorizing" ? "Allow this computer on the TV"
-                : root.mirror.phase === "connecting" ? "Choose what to share" : ""
+                : root.mirror.phase === "connecting" ? root.words.confirm : ""
         }
         PinEntry { id: pin; visible: root.pairing }
         Label {
@@ -235,7 +271,7 @@ Column {
         }
         Button {
             id: stop
-            text: root.active ? "Stop mirroring" : "Cancel"
+            text: root.active ? root.words.stop : "Cancel"
             variant: root.active ? "danger" : "secondary"
             enabled: root.mirror.phase !== "stopping"
             onClicked: root.shell.ipc.call("stop", "")

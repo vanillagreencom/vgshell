@@ -4,8 +4,11 @@
 # Pending and ready Cast sessions meet the same stop paths. The controls
 # let a late casting reply through and skip the lock stop. A synthetic PIN
 # goes through the nested seat and stdin only. State polls use 200 ms steps.
+# The menu block holds a 16:10 mode, where Mirror offers Fill, so that its
+# absence under Extend is a reading. It turns Capture on and off under the
+# open menu, since Extend needs the picker that Capture offers.
 # loads: scripts/smoke/fixtures/mirroring.py -- a fixture a harness function the row calls starts or reads
-# loads: shell/plugins/vgs.screen-mirroring/Service.qml -- a load past a process the row runs, or a copy
+# loads: shell/plugins/vgs.screen-mirroring/Service.qml bin/vgshell-share-picker -- a load past a process the row runs, or a copy
 # loads: shell/Hosts/SummonPopup.qml shell/Hosts/SummonHost.qml shell/Hosts/PaneHost.qml -- a startup file the row observes
 set -euo pipefail
 devices_ready screen-mirroring || return 0
@@ -20,7 +23,16 @@ if [[ -e $sm_credentials || -L $sm_credentials ]]; then
 fi
 cp -- "$sm_config" "$sm_saved"
 if [[ -f $sm_before ]]; then cp -- "$sm_before" "$sandbox/mirror-systemctl.json"; fi
+local sm_output sm_base sm_held=false
+sm_output="$(first_name)"
+sm_base="$(mode_scale_of "$sm_output")"
+sm_release() {
+  [[ $sm_held == true ]] || return 0
+  release_mode "The output returns to its own mode" "$sm_output" "${sm_base% scale=*}" "${sm_base##*scale=}"
+  sm_held=false
+}
 sm_restore() {
+  sm_release
   if [[ $sm_stream == true ]]; then
     "${shell_env[@]}" pw-cli destroy vgs-smoke-mirror || return
     sm_stream=false
@@ -35,6 +47,7 @@ sm_restore() {
   ipc shell hide panel "$sm_id" >/dev/null || :
   ipc shell hide window vgs.system >/dev/null || :
   ipc shell setPluginEnabled vgs.notifications false >/dev/null || :
+  ipc shell setPluginEnabled vgs.capture false >/dev/null || :
   ipc shell setPluginEnabled "$sm_id" false >/dev/null || :
   sm_cleanup || return
   if [[ -f $sm_credentials ]]; then rm -- "$sm_credentials" || return; fi
@@ -90,6 +103,38 @@ sm_start() {
   rm -f -- "$sm_dir/picker"
 }
 
+sm_set() { # KEY JSON
+  user_config_write python3 - "$sm_config" "$1" "$2" <<'PY'
+import json,sys
+config = json.load(open(sys.argv[1]))
+row = next(r for r in config["plugins"] if r["id"] == "vgs.screen-mirroring")
+row[sys.argv[2]] = json.loads(sys.argv[3])
+print(json.dumps(config))
+PY
+  expect "The saved $1 setting is reloaded" ok ipc shell reloadConfig
+  expect_poll "The settings reload settles" true ipc smoke configSettled
+}
+sm_control() { # OBJECT_NAME
+  ipc smoke readMatchingDescendant panel "$sm_id" SegmentedControl objectName "$1" currentIndex
+}
+# The two choices the menu draws, not the saved values.
+sm_menu() {
+  local mode best
+  mode="$(sm_control mirror-mode)" || return
+  best="$(sm_control mirror-bestFor)" || return
+  case "$mode $best" in
+    "0 0") echo "Mirror Film" ;;
+    "0 1") echo "Mirror Desktop" ;;
+    "1 0") echo "Extend Film" ;;
+    "1 1") echo "Extend Desktop" ;;
+    *) echo "mode=$mode best=$best" ;;
+  esac
+}
+
+leak_plugin_setup vgs.capture false || return 1
+hold_mode "The menu opens on a 16:10 output" "$sm_output" 1600x1000 1
+[[ ${mode_hold[1]:-} == "1600x1000 scale=1" ]] || return 1
+sm_held=true
 # The unanchored IPC path also proves the layer, independent of the popup
 # anchored to the bar. The service's search must end with the last view.
 expect "The panel opens over IPC" ok ipc shell summon panel "$sm_id" '{"zone":"right"}'
@@ -102,14 +147,33 @@ expect_poll "Options opens" true sm_read panel optionsOpen
 sm_choices() {
   py_reply 'import json,sys
 row=next((p for p in json.load(sys.stdin)["plugins"] if p["id"]=="vgs.screen-mirroring"),{})
-print(row.get("bestFor"),row.get("sound"))' <"$sm_config"
+print(row.get("mode"),row.get("bestFor"),row.get("extendBestFor"),row.get("sound"))' <"$sm_config"
 }
+expect_poll "Mirror starts with Film" "Mirror Film" sm_menu
+expect_poll "Mirror offers Fill on this output" true sm_read panel fillVisible
+expect_poll "Mirror can use both TVs" '[["Living Room TV", true], ["Hotel Roku", true]]' sm_tvs
+sm_segment_click Extend
+expect_poll "Extend starts with its own Desktop" "Extend Desktop" sm_menu
+expect "Extend offers no Fill" false sm_read panel fillVisible
+expect_poll "Extend locks both TVs while Capture is off" '[["Living Room TV", false], ["Hotel Roku", false]]' sm_tvs
+sm_capture_on
+expect_poll "Capture opens the Google Cast TV in the open menu" '[["Living Room TV", true], ["Hotel Roku", false]]' sm_tvs
+# The menu stays open under Capture's tools notice.
+sm_tools_notices || { fail "Capture's notice was not answered"; return 1; }
+expect "Capture turns off again" ok ipc shell setPluginEnabled vgs.capture false
+expect_poll "Capture gives the picker back" released sm_capture_picker
+expect_poll "The Google Cast TV locks again" '[["Living Room TV", false], ["Hotel Roku", false]]' sm_tvs
+sm_segment_click Film
+expect_poll "Extend takes Film" "Extend Film" sm_menu
+sm_segment_click Mirror
+expect_poll "Mirror still has its own Film" "Mirror Film" sm_menu
 sm_segment_click Desktop
 sm_segment_click Here
-expect_poll "Options saves both choices" "desktop local" sm_choices
+expect_poll "The menu saves each choice, and Extend keeps Film" "mirror desktop film local" sm_choices
 sm_close
 expect_poll "The panel surface is gone" 0 layer_count vgs:panel
 sm_idle cast-helper
+sm_release
 leak_plugin_setup vgs.system true
 expect "System Settings opens the pane" ok ipc shell summon window vgs.system '{"pane":"vgs.screen-mirroring"}'
 sm_pane_devices() {
@@ -206,30 +270,28 @@ for sm_phase in connecting mirroring; do
   expect "The plugin enables again" ok ipc shell setPluginEnabled "$sm_id" true
   expect_poll "The enabled plugin shows its widget" true sm_read service barPresented
   sm_start "$sm_phase"
+  sm_set mode '"extend"'
   stop_shell
   expect_poll "Shell exit releases the helper" ended sm_helper cast-helper
   start_shell "$repo" "$sandbox/mirror-$sm_phase.log"
   expect_poll "The restarted shell presents the widget" true sm_read service barPresented
   expect "Restart leaves no mirror" false sm_read service helperRunning
-  expect "The saved choices survive restart" "desktop local" sm_choices
+  expect "The saved choices survive restart" "extend desktop film local" sm_choices
+  expect "The menu opens after the restart" ok ipc shell summon panel "$sm_id" '{"zone":"right"}'
+  expect_poll "The restarted menu has drawn" drawn ipc smoke windowDrawn panel "$sm_id"
+  expect_poll "The restarted menu shows Extend and its own Best for" "Extend Film" sm_menu
+  sm_segment_click Mirror
+  expect_poll "The restarted menu keeps the Best for of Mirror" "Mirror Desktop" sm_menu
+  expect_poll "The menu saves Mirror for the next start" "mirror desktop film local" sm_choices
+  sm_close
+  sm_idle cast-helper
 done
 sm_start connecting
 sm_late
 
 # Supply a synthetic PIN through wtype's stdin. The test checks only the
 # stand-in's receipt, and passes the marker to the privacy reader via stdin.
-sm_set_fill() {
-  user_config_write python3 - "$sm_config" "$1" <<'PY'
-import json,sys
-config = json.load(open(sys.argv[1]))
-row = next(r for r in config["plugins"] if r["id"] == "vgs.screen-mirroring")
-row["fill"] = json.loads(sys.argv[2])
-print(json.dumps(config))
-PY
-  expect "The saved Fill setting is reloaded" ok ipc shell reloadConfig
-  expect_poll "The settings reload settles" true ipc smoke configSettled
-}
-sm_set_fill true
+sm_set fill true
 sm_open
 expect "The AirPlay TV accepts a start" true sm_action choose airplay:aa:bb:cc:dd:ee:ff
 expect_poll "A fresh receiver asks for the code" '"code"' sm_status phase
@@ -285,7 +347,7 @@ expect "Stop cancels the retry" ok ipc "$sm_id" invoke stop ''
 sm_close
 sm_idle doubletake
 rm -- "$sm_dir/lose" "$sm_dir/retry-fails"
-sm_set_fill false
+sm_set fill false
 
 # Test both real assertions on one disposable copy. The first fault lets
 # the late state replace stopping. The second exempts an unknown source.

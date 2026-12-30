@@ -29,6 +29,17 @@ Item {
     property bool setUpAfterProbe: false
     property bool probeAgain: false
     property bool setUpAgain: false
+    // The one Cast attempt observed. Its phase: preparing until the portal,
+    // and for Extend the display, are ready; watching for the picker's
+    // choice and its stream; verifying the portal behind the open stream;
+    // verified; withdrawn once nothing can prove the source again.
+    // An Extend attempt owns the display lease until it ends. Before its
+    // stream opens, a doubt ends it. After that, a doubt only takes the
+    // proof: the consumer hears a null source, which stops at lock, and the
+    // attempt keeps the lease. It then ends when the stream or PipeWire is
+    // gone, when Core ends the lease, or when the observation is released.
+    // The consumer releases it at each stop, and Core when either plugin
+    // leaves. A Mirror or Fill attempt ends with its proof.
     property var sourceAttempt: null
     property var queuedSourceProbe: null
     property var sourceCandidates: []
@@ -80,9 +91,9 @@ Item {
         shell.ipc.handle("share-begin", arg => root.begin(arg));
         shell.ipc.handle("share-result", arg => root.result(JSON.parse(arg).id));
         shell.ipc.handle("share-cancel", arg => root.cancel(JSON.parse(arg).id));
-        shell.ipc.handle("share-close", arg => root.pending ? root.cancel(JSON.parse(arg).id, false) : "ok");
+        shell.ipc.handle("share-close", arg => root.pending ? root.cancel(JSON.parse(arg).id, false, "cancelled") : "ok");
         shell.ipc.handle("share-choice", arg => root.choose(arg));
-        shell.shareSource.register((ready, report, fill) => root.observeSource(ready, report, fill));
+        shell.shareSource.register((ready, report, fill, extend, ended) => root.observeSource(ready, report, fill, extend, ended));
         check(true);
     }
     onMissingChanged: if (registered) check(true)
@@ -107,21 +118,38 @@ Item {
 
     function publish(value) { root.shell.status.set("sharing", value); }
 
-    function observeSource(ready, report, fill) {
+    // Extend alone passes ENDED. It hears its end there, once, with a cause
+    // or "", and in READY and REPORT only a start and a source.
+    function observeSource(ready, report, fill, extend, ended) {
         // Pipewire.ready means the initial registry sync completed.
         // https://quickshell.org/docs/v0.3.1/types/Quickshell.Services.Pipewire/Pipewire/
         if (sourceAttempt !== null || session !== null || configurer.running
                 || toolsMissing.length > 0 || !Pipewire.ready) return null;
-        const attempt = { phase: "preparing", ready: ready, report: report, baseline: [],
+        const attempt = { phase: "preparing", ready: ready, report: report, ended: ended, baseline: [],
             epoch: "", request: null, choice: null, stream: null, published: null,
-            fill: fill, releaseMode: null, filled: false };
+            fill: fill, releaseMode: null, filled: false, extendOutput: "" };
         sourceCandidates = [];
         sourceAttempt = attempt;
         // Two picker probe commands, each with the picker executable's
         // three-second deadline. A failed spawn also releases the start.
-        sourceDeadline.interval = 6000;
+        sourceDeadline.interval = extend ? 120000 : 6000;
         sourceDeadline.restart();
-        probeSource(attempt);
+        if (extend) {
+            // Create the display before Cast asks for the picker. A failed
+            // reservation cannot fall through to a physical screen.
+            attempt.releaseMode = extend((state, value) => {
+                if (sourceAttempt !== attempt) return;
+                if (state !== "active") return endSourceAttempt(attempt, true, state === "revoked" ? value : "");
+                attempt.extendOutput = value;
+                sourceDeadline.interval = 6000;
+                sourceDeadline.restart();
+                probeSource(attempt);
+            });
+            if (attempt.releaseMode === null) {
+                endSourceAttempt(attempt, false);
+                return null;
+            }
+        } else probeSource(attempt);
         return () => {
             root.endSourceAttempt(attempt, false);
             // A competing picker can revoke proof before Stop. The first
@@ -132,7 +160,7 @@ Item {
         };
     }
 
-    function endSourceAttempt(attempt, notify) {
+    function endSourceAttempt(attempt, notify, cause) {
         if (attempt === null || sourceAttempt !== attempt) return;
         sourceAttempt = null;
         sourceDeadline.stop();
@@ -146,10 +174,34 @@ Item {
                 session = { phase: "filling", request: session.request, choice: session.choice };
             attempt.releaseMode();
         }
-        if (notify) {
-            if (attempt.phase === "preparing") attempt.ready();
-            attempt.report(null, false);
+        if (!notify) return;
+        if (attempt.ended !== null) return attempt.ended(cause || "");
+        if (attempt.phase === "preparing") attempt.ready("");
+        attempt.report(null, false);
+    }
+
+    // The proof is gone: `verifying` while a later probe can restore it,
+    // else `withdrawn`. The rule at sourceAttempt says who ends with it.
+    function loseProof(attempt, phase, cause) {
+        const opened = attempt.phase !== "preparing" && attempt.phase !== "watching";
+        if (attempt.ended === null || !opened) return endSourceAttempt(attempt, true, cause);
+        if (attempt.phase === "withdrawn") return;
+        attempt.phase = phase;
+        sourceDeadline.stop();
+        if (phase === "verifying") epochCheck.restart();
+        else {
+            epochCheck.stop();
+            if (queuedSourceProbe === attempt) queuedSourceProbe = null;
+            Qt.callLater(root.bindSourceNodes);
         }
+        publishSource(attempt, null);
+    }
+
+    // The consumer can end the attempt inside its report, so this comes last.
+    function publishSource(attempt, choice) {
+        if (attempt.published === choice) return;
+        attempt.published = choice;
+        attempt.report(choice, attempt.filled);
     }
 
     function probeSource(attempt) {
@@ -159,7 +211,7 @@ Item {
 
     function recheckSource() {
         const attempt = sourceAttempt;
-        if (attempt?.phase !== "verified" || setup.sourceProbe === attempt || queuedSourceProbe === attempt) return;
+        if ((attempt?.phase !== "verified" && attempt?.phase !== "verifying") || setup.sourceProbe === attempt || queuedSourceProbe === attempt) return;
         epochCheck.stop();
         sourceDeadline.interval = 6000;
         sourceDeadline.restart();
@@ -169,7 +221,7 @@ Item {
     function receiveSourceProbe(attempt, report) {
         if (attempt === null || sourceAttempt !== attempt) return;
         const epoch = report?.state === "ready" && typeof report.epoch === "string" ? report.epoch : "";
-        if (epoch === "" || !Pipewire.ready) return endSourceAttempt(attempt, true);
+        if (epoch === "" || !Pipewire.ready) return loseProof(attempt, "verifying");
         if (attempt.phase === "preparing") {
             if (session !== null) return endSourceAttempt(attempt, true);
             attempt.epoch = epoch;
@@ -178,9 +230,9 @@ Item {
             // bin/vgshell-share-picker PICKER_TIMEOUT bounds a fresh choice.
             sourceDeadline.interval = 120000;
             sourceDeadline.restart();
-            attempt.ready();
+            attempt.ready(attempt.extendOutput);
         } else if (attempt.phase === "verifying" || attempt.phase === "verified") {
-            if (epoch !== attempt.epoch) return endSourceAttempt(attempt, true);
+            if (epoch !== attempt.epoch) return loseProof(attempt, "withdrawn");
             attempt.phase = "verified";
             sourceDeadline.stop();
             epochCheck.restart();
@@ -192,9 +244,12 @@ Item {
         const attempt = sourceAttempt;
         if (attempt === null || attempt.phase === "preparing") return;
         const nodes = Pipewire.nodes.values;
+        if (attempt.stream !== null && !nodes.includes(attempt.stream)) return endSourceAttempt(attempt, true);
+        if (attempt.phase === "withdrawn") return;
+        // A node that left unread could have been a second stream.
         const gone = sourceReadings.some(row => !nodes.includes(row.candidate.node)
             && (!row.ready || row.share));
-        if (gone) return endSourceAttempt(attempt, true);
+        if (gone) return loseProof(attempt, "withdrawn");
         const remaining = sourceCandidates.filter(candidate => nodes.includes(candidate.node));
         for (const node of nodes) {
             if (node !== null && node.audio === null && !attempt.baseline.includes(node)
@@ -209,18 +264,18 @@ Item {
     }
 
     function bindSourceNodes() {
-        if (sourceAttempt === null) sourceCandidates = [];
+        if (sourceAttempt === null || sourceAttempt.phase === "withdrawn") sourceCandidates = [];
         boundSourceNodes = sourceCandidates.map(candidate => candidate.node);
     }
 
     function inspectSourceReadings() {
         const attempt = sourceAttempt;
-        if (attempt === null || attempt.phase === "preparing") return;
+        if (attempt === null || attempt.phase === "preparing" || attempt.phase === "withdrawn") return;
         const streams = sourceReadings.filter(row => row.share);
-        if (streams.length > 1) return endSourceAttempt(attempt, true);
+        if (streams.length > 1) return loseProof(attempt, "withdrawn");
         const stream = streams.length === 1 ? streams[0].candidate : null;
         if (attempt.stream !== null && (stream === null || stream.node !== attempt.stream))
-            return endSourceAttempt(attempt, true);
+            return loseProof(attempt, "withdrawn");
         if (stream === null) return;
         if (stream.choice === null) return endSourceAttempt(attempt, true);
         if (attempt.phase === "watching") {
@@ -228,14 +283,11 @@ Item {
             attempt.phase = "verifying";
             probeSource(attempt);
         }
-        const choice = attempt.phase === "verified" && sourceReadings.every(row => row.ready)
-            ? stream.choice : null;
-        if (attempt.published === choice) return;
-        attempt.published = choice;
-        attempt.report(choice, attempt.filled);
+        publishSource(attempt, attempt.phase === "verified" && sourceReadings.every(row => row.ready)
+            ? stream.choice : null);
     }
 
-    Timer { id: sourceDeadline; onTriggered: root.endSourceAttempt(root.sourceAttempt, true) }
+    Timer { id: sourceDeadline; onTriggered: root.loseProof(root.sourceAttempt, "verifying", "timeout") }
     // A restarted portal can leave the original node visible. Check the
     // owner again at lock and at most once per ten seconds while sharing.
     Timer { id: epochCheck; interval: 10000; onTriggered: root.recheckSource() }
@@ -256,12 +308,13 @@ Item {
         const request = JSON.parse(arg);
         if (typeof request.id !== "string" || request.id === "" || !Array.isArray(request.windows) || typeof request.remember !== "boolean") return "refused: share=request";
         const attempt = sourceAttempt;
+        const busy = session !== null;
         if (attempt !== null) {
             if (attempt.phase === "preparing" || attempt.request !== null || session !== null)
-                endSourceAttempt(attempt, true);
+                loseProof(attempt, "withdrawn");
             else attempt.request = request;
         }
-        if (session !== null) return "refused: share=busy";
+        if (busy) return "refused: share=busy";
         // A later portal start can activate a previously needed setup. This
         // probe only reads: a restart now would end the request.
         check(false);
@@ -271,7 +324,8 @@ Item {
         // picker never takes over the open Capture options' window: it
         // goes, and the picker maps a window of its own size.
         shell.surfaces.hide("window");
-        const reply = shell.surfaces.summon("window", JSON.stringify(request));
+        const preferred = sourceAttempt?.request === request ? sourceAttempt.extendOutput : "";
+        const reply = shell.surfaces.summon("window", JSON.stringify(Object.assign({}, request, { preferred: preferred })));
         if (reply !== "ok") { deadline.stop(); session = null; return reply; }
         begun(request.id);
         return "ok";
@@ -296,14 +350,15 @@ Item {
         return answer;
     }
 
-    function cancel(id, hideSurface) {
+    // CAUSE is "cancelled" when the user closed the picker.
+    function cancel(id, hideSurface, cause) {
         if (session === null || session.request.id !== id) return "ok";
-        if (sourceAttempt?.request === session.request) endSourceAttempt(sourceAttempt, true);
-        session = { phase: "cancelled", request: session.request };
-        // A close or replacement already owns the window's visibility.
-        if (hideSurface !== false) shell.surfaces.hide("window");
+        const request = session.request;
         session = null;
         deadline.stop();
+        if (sourceAttempt?.request === request) endSourceAttempt(sourceAttempt, true, cause);
+        // A close or replacement already owns the window's visibility.
+        if (hideSurface !== false) shell.surfaces.hide("window");
         return "ok";
     }
 
@@ -331,9 +386,16 @@ Item {
     function choose(arg) {
         const answer = JSON.parse(arg);
         if (session === null || session.phase !== "pending" || session.request.id !== answer.id) return "refused: share=request-ended";
-        // The executable owns the xdph grammar and validates this typed choice.
-        const handed = answer.choice !== null && typeof answer.choice === "object" && answer.choice.type === "screen" && handOff(answer.id, answer.choice.output);
         const attempt = sourceAttempt;
+        const extending = attempt?.request === session.request && attempt.extendOutput !== "";
+        if (extending
+                && (answer.choice?.type !== "screen" || answer.choice.output !== attempt.extendOutput)) {
+            cancel(answer.id);
+            return "refused: share=wrong-output";
+        }
+        // The executable owns the xdph grammar and validates this typed choice.
+        const handed = !extending && answer.choice !== null && typeof answer.choice === "object"
+            && answer.choice.type === "screen" && handOff(answer.id, answer.choice.output);
         if (handed) session = { phase: "handed", request: session.request };
         else if (attempt?.request === session.request && attempt.fill && answer.choice?.type === "screen")
             fillScreen(attempt, answer);
