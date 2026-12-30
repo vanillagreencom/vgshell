@@ -1447,19 +1447,46 @@ Scope {
         return items;
     }
 
-    // The shown Status and Setup sections of a plugin page, in drawn
-    // order: the Setup group's headline and its steps, keys and screens.
-    function setupSections(item) {
-        return descendants(item).filter(child => typeName(child) === "Section" && child.visible && (child.title === "Status" || child.title === "Setup"));
-    }
-
     function choiceFieldKey(item, boundary) {
         for (let parent = item.parent; parent !== null && parent !== boundary; parent = parent.parent)
             if (typeName(parent) === "ChoiceField") return parent.key;
         return "";
     }
 
-    // Read only the real EntryRow fields of the currently shown tab.
+    // The setup work the shown tab of a plugin's page draws: the rows of
+    // Needs attention in drawn order, then each step and optional tool that
+    // stands beside a setting. `kind` is the row's kind in Needs attention
+    // (SetupState.setupProblems), "" beside a setting; `text` is the value a
+    // step beside a setting states with no chip, and `tui` the screen a
+    // button opens, "" for another route.
+    function setupWork(item) {
+        const shown = descendants(item).filter(child => child.visible && child.modelData !== undefined && child.modelData !== null && child.modelData.slot !== undefined);
+        const held = shown.filter(child => child.modelData.buttons !== undefined).concat(shown.filter(child => child.modelData.buttons === undefined));
+        return held.map(host => {
+            const field = host.modelData.buttons === undefined ? host.item : host;
+            const parts = descendants(field).filter(child => child.visible);
+            const badges = parts.filter(child => typeName(child) === "Badge");
+            const buttons = parts.filter(child => child instanceof Ui.Button || typeName(child) === "RowAction");
+            const inside = child => badges.concat(buttons).some(owner => descendants(owner).indexOf(child) !== -1);
+            return {
+                key: host.modelData.key,
+                kind: host.modelData.kind !== undefined && field === host ? host.modelData.kind : "",
+                label: host.modelData.label ?? field.label ?? "",
+                text: field.text ?? "",
+                chips: badges.map(badge => [badge.text, badge.tone]),
+                buttons: buttons.map(button => {
+                    const line = button.modelData ?? button.button ?? null;
+                    return { text: button.text, tui: line === null ? "" : line.name, tone: line === null ? "" : line.tone, enabled: button.enabled, filled: button.variant === "primary" };
+                }),
+                lines: root.displayedTextItems(field).filter(child => !inside(child)).map(child => root.displayedText(child))
+                    .filter(text => text !== "" && text !== field.label && text !== field.text)
+            };
+        });
+    }
+
+    // The rows of a plugin page with a Setup tab, which a before picture
+    // draws (scripts/sandbox-shots.sh --rev): its steps, or with SETUP false
+    // the readings of its other tabs.
     function pageEntryRows(item, setup) {
         const fields = descendants(item).filter(child => child.visible && child.setup === setup && child.entry !== undefined && child.entry !== null && child.action !== undefined);
         return fields.map(field => {
@@ -1490,9 +1517,9 @@ Scope {
     property string credentialSecretDraft: "synthetic-client-secret-draft"
 
     function credentialLines(item) {
-        if (item === null || item.shownPage !== "acme.status/Setup") return null;
+        if (item === null || item.shownPage !== "acme.status/Settings") return null;
         const list = descendants(item).find(child => typeName(child) === "StatusRow" && visibleInTree(child)
-            && child.setup === true && child.entry !== null && child.entry.key === "credentials");
+            && child.settingsContext === true && child.entry !== null && child.entry.key === "credentials");
         if (list === undefined) return null;
         const lines = descendants(list).filter(child => typeName(child) === "StatusLine" && visibleInTree(child) && child.access !== "");
         const id = lines.find(child => child.label === "Client ID");
@@ -3368,16 +3395,15 @@ Scope {
             const item = root.instance(hostKey, id), lines = root.credentialLines(item);
             if (lines === null) return "absent";
             const client = root.credentialEditor(lines.id), secret = root.credentialEditor(lines.secret);
-            const chip = line => root.descendants(line).find(child => child instanceof Ui.Badge && (line.entering || root.visibleInTree(child)));
             const field = label => root.descendants(item).find(child => child instanceof Ui.Field && child.label === label && root.visibleInTree(child));
             const labels = ["Connection", "Client ID", "Other step"];
-            if (labels.some(label => field(label) === undefined) || chip(lines.id) === undefined || chip(lines.secret) === undefined) return "incomplete";
+            if (labels.some(label => field(label) === undefined)) return "incomplete";
             const positions = labels.map(label => field(label).mapToItem(item, 0, 0).y);
             if (positions.some((top, index) => positions.indexOf(top) !== index)) return "unsettled";
             const order = labels.slice().sort((a, b) => field(a).mapToItem(item, 0, 0).y - field(b).mapToItem(item, 0, 0).y);
             return root.json({
                 order: order,
-                chips: [chip(lines.id).text, chip(lines.secret).text],
+                chips: [lines.id.text, lines.secret.text],
                 secretActions: root.descendants(lines.secret).filter(child => child instanceof Ui.RowAction && root.visibleInTree(child)).map(child => child.text),
                 idEditorOpen: client !== undefined && client.width > 0 && client.height > 0,
                 secretEditorClosed: secret === undefined,
@@ -4042,7 +4068,7 @@ Scope {
         }
         function setupNavigation(page: string, key: string): string {
             root.setupNavigationResult = "";
-            return Plugins.openReference(page, "Setup/" + key, result => { root.setupNavigationResult = result; });
+            return Plugins.openReference(page, "Settings/" + key, result => { root.setupNavigationResult = result; });
         }
         function setupNavigationReply(): string { return root.setupNavigationResult; }
         // The `sudo` capability of an instance: a grant of DURATION with no
@@ -4154,12 +4180,9 @@ Scope {
         function setupWarningDestination(id: string, key: string): string {
             const item = root.instance("window", id);
             if (item === null) return "absent";
-            const rows = root.descendants(item).filter(child => child instanceof Loader && child.statusKey === key
-                && child.item !== null && child.item.setup === true && root.visibleInTree(child));
-            if (rows.length !== 1) return root.json({ rows: rows.length });
-            const labels = root.descendants(rows[0].item).filter(child => child instanceof Ui.InfoButton
-                && child.title === rows[0].item.label && root.visibleInTree(child));
-            return root.json({ key: rows[0].statusKey, referenced: labels.length === 1 && labels[0].referenced });
+            const fields = root.descendants(item).filter(child => child instanceof Ui.Field && child.referenced && root.visibleInTree(child));
+            const row = root.setupWork(item).find(work => work.key === key);
+            return root.json({ key: row === undefined ? "" : row.key, referenced: row !== undefined && fields.length === 1 && fields[0].label === row.label });
         }
         // The focused item inside an instance's open overlay as [type,
         // text, visualFocus], "no-focus" when an overlay is open and none
@@ -4362,43 +4385,13 @@ Scope {
         // Every item named `type` under an instance, in tree order, as the
         // values of its comma-separated `properties`, a colour as its
         // #aarrggbb name, as layerItems reads a layer's.
-        // A plugin page's shown Status and Setup sections, as { chips,
-        // lines, buttons }: each visible Badge as [text, tone], every other
-        // visible line of text outside a Badge or an action, and each
-        // visible RowAction as [text, tone, enabled, its Tooltip's text or
-        // ""], and the page's primary Button as [text, "primary", enabled,
-        // ""], each in tree order, which is the drawn order; "absent" while
-        // neither section shows.
-        function setupSection(hostKey: string, id: string): string {
-            const item = root.instance(hostKey, id);
-            if (item === null) return "absent";
-            const sections = root.setupSections(item);
-            if (sections.length === 0) return "absent";
-            const shown = [].concat(...sections.map(section => root.descendants(section))).filter(child => child.visible);
-            const badges = shown.filter(child => root.typeName(child) === "Badge");
-            const buttons = shown.filter(child => root.typeName(child) === "RowAction" || root.typeName(child) === "Button");
-            const inside = (child, owners) => owners.some(owner => owner !== child && root.descendants(owner).indexOf(child) !== -1);
-            const titled = text => sections.some(section => text === section.title || text === PageReference.plain(section.description));
-            const lines = [].concat(...sections.map(section => root.displayedTextItems(section))).filter(child =>
-                root.displayedText(child) !== "" && !inside(child, badges) && !inside(child, buttons) && !titled(root.displayedText(child)));
-            return root.json({
-                chips: badges.map(badge => [badge.text, badge.tone]),
-                lines: lines.map(line => root.displayedText(line)),
-                buttons: buttons.map(button => {
-                    const tip = root.descendants(button).find(child => root.typeName(child) === "Tooltip");
-                    return [button.text, root.typeName(button) === "Button" ? "primary" : button.tone, button.enabled, tip === undefined ? "" : tip.text];
-                })
-            });
-        }
-        // Required rows drawn in Setup: their production entry ids, chips,
-        // offered screen links and explanation lines. This reads the page's
-        // EntryRow fields, without a test property on the shipped page.
+        // The setup work the shown tab draws (setupWork), or the steps of a
+        // page with a Setup tab.
         function setupRows(hostKey: string, id: string): string {
             const item = root.instance(hostKey, id);
             if (item === null) return "absent";
-            const sections = root.setupSections(item);
-            if (sections.length === 0) return "absent";
-            return root.json(root.pageEntryRows(item, true));
+            const old = root.pageEntryRows(item, true);
+            return root.json(old.length > 0 ? old : root.setupWork(item));
         }
         function settingRows(hostKey: string, id: string): string {
             const item = root.instance(hostKey, id);

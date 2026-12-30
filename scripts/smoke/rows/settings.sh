@@ -6,15 +6,15 @@
 # focus, its text and its cursor. The plug leaves the bar again at the
 # end, as the harness started it. A plugin's page opens on Settings, and its tab strip shows
 # Details and returns by the pointer and by the keyboard; a copy that opens
-# on Details is the control. A plugin with something to set up has a Setup
-# tab between them, which holds required steps and one Tools step.
-# Optional actions stay beside Settings choices; facts stay in Details.
-# The list marks required work with Setup needed; a row with the chip opens on Setup,
-# and a page the manager opens by its id opens on Settings. A summonable plugin's page draws Open, which
+# on Details is the control. Settings opens with Needs attention, which
+# holds the required steps and tools that need the user and draws nothing
+# without one; an extra stands beside its setting or in Extras, and facts
+# stay in Details. The list counts that work, and every page
+# opens on Settings. A summonable plugin's page draws Open, which
 # opens the plugin's window or panel through the manager. A mouse drag leaves a page where it was, while a wheel notch and
 # Tab scroll it, and a two-finger swipe moves it as far as GTK moves a list. The
-# Setup tab's Setup section draws the screen an offered step opens as that step, first
-# and secondary, and a step whose screen lacks a command it needs still
+# first action of Needs attention is the page's one filled button, and a
+# step whose screen lacks a command it needs still
 # offers it, whose press asks for the command. Dispatches asked for back to back run in order behind one
 # process, the queue has a bound, and a process that cannot start does not
 # stop the queue.
@@ -26,7 +26,7 @@
 # dialog and opens Sounds in the System window. A summon that names a tab
 # opens the plugin page on that tab. A Settings copy that drops both is
 # the control.
-# A Setup reference on the plugin being edited waits for the unsaved edit
+# A step's reference on the plugin being edited waits for the unsaved edit
 # prompt. Cancel keeps the draft and the warning's exact retry destination.
 # The Bar's Open with select reads the browser profiles when it opens, and
 # a calendar day opens in the profile chosen.
@@ -257,7 +257,7 @@ expect_poll "Return on a description link opens its address" '["open https://exa
 page_link_fixture="$home/.config/vgshell/plugins/acme.page-link"
 page_link_text='[Bare page](page:acme.bare/Details) holds the rest'
 page_info_text='The cue is set on the [Sounds page](page:vgs.sounds).'
-page_step_text='[Check step](page:acme.status/Setup/check) is a Setup step'
+page_step_text='[Check step](page:acme.status/Settings/check) needs the user'
 page_fact_text='[Note row](page:acme.status/Details/note) is a Details row'
 page_keys_text='[Jarvis keys](page:vgs.jarvis/Settings/Keys) are its shortcuts'
 page_link_add() {
@@ -284,26 +284,36 @@ link_click "$page_link_text" || fail "the click on the page reference failed"
 expect_poll "a click on a page reference opens the page it names" '"acme.bare"' settings_page
 expect_poll "a page reference opens the tab it names" Details settings_tab_text
 # A row reference marks the destination label. Opening the same page
-# without a row clears the mark.
+# without a row clears the mark. The status fixture, which rows/status.sh
+# left disabled, publishes both rows for it and is disabled again after.
 reveal_key() { ipc smoke readDescendant window vgs.settings PluginPage revealing; }
 reveal_mark() {
   ipc smoke itemValues window vgs.settings InfoButton text,visible,referenced |
     jq -c --arg text "$1" '[.[] | select(.visible and .text == $text) | .referenced]'
 }
-expect "the window opens the page link fixture for its Setup row reference" ok ipc smoke invokeInstance window vgs.settings openPlugin acme.page-link
+expect "enabling the status fixture for its row references is allowed" ok ipc shell setPluginEnabled acme.status true
+expect_poll "the status fixture's service answers for its row references" '"ok"' ipc smoke readInstance service acme.status startReply
+expect "the fixture publishes a step that needs the user" ok ipc acme.status invoke set 'check={"tone":"warning","text":"Needs setup","action":true}'
+expect "the fixture publishes its note" ok ipc acme.status invoke set 'note="A note"'
+# reveal_step KEY: the row of setup work KEY and whether its label alone is
+# marked. reveal_field: the labels of the page's marked rows.
+reveal_step() { ipc smoke setupWarningDestination vgs.settings "$1" | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)))'; }
+reveal_field() { ipc smoke itemValues window vgs.settings Field label,visible,referenced | py_reply 'import json,sys; print(json.dumps([r["label"] for r in json.load(sys.stdin) if r["visible"] and r["referenced"]]))'; }
+expect "the window opens the page link fixture for its step reference" ok ipc smoke invokeInstance window vgs.settings openPlugin acme.page-link
 expect_poll "the page link fixture's page shows again" '"acme.page-link"' settings_page
-link_click "$page_step_text" || fail "the click on the Setup row reference failed"
-expect_poll "a Setup row reference opens its plugin's page" '"acme.status"' settings_page
-expect_poll "a Setup row reference opens Setup" Setup settings_tab_text
-expect_poll "the page shows the Setup step the reference names" '"check"' reveal_key
-expect_poll "the Setup step's label is marked" '[true]' reveal_mark Check
+link_click "$page_step_text" || fail "the click on the step reference failed"
+expect_poll "a step reference opens its plugin's page" '"acme.status"' settings_page
+expect_poll "a step reference opens Settings" Settings settings_tab_text
+expect_poll "the page shows the step the reference names" '"check"' reveal_key
+expect_poll "the step's label in Needs attention is marked" '{"key": "check", "referenced": true}' reveal_step check
 expect "the window opens the page link fixture for its Details row reference" ok ipc smoke invokeInstance window vgs.settings openPlugin acme.page-link
 expect_poll "the page link fixture's page shows once more" '"acme.page-link"' settings_page
 link_click "$page_fact_text" || fail "the click on the Details row reference failed"
 expect_poll "a Details row reference opens its plugin's page" '"acme.status"' settings_page
 expect_poll "a Details row reference opens Details" Details settings_tab_text
 expect_poll "the page shows the Details row the reference names" '"note"' reveal_key
-expect_poll "the Details row's label is marked" '[true]' reveal_mark Note
+expect_poll "the Details row's label is marked" '["Note"]' reveal_field
+expect "disabling the status fixture after its row references is allowed" ok ipc shell setPluginEnabled acme.status false
 # Settings/Keys opens the Settings tab at the Keys section, as the Jarvis
 # menu's Key hints entry does.
 expect "the window opens the page link fixture for its Keys reference" ok ipc smoke invokeInstance window vgs.settings openPlugin acme.page-link
@@ -453,32 +463,27 @@ expect_poll "the fixture's page shows after the page reference" '"acme.probe"' s
 # from it enters the shown page, and Ctrl+Tab from a control there steps the
 # page and hands the strip the keyboard with its ring, so no hidden control
 # keeps the keys. A change of the manager's rows keeps the page, another
-# plugin's page opens on Settings, where a plugin with nothing below its
-# switches says so in one line and, disabled, draws no hint to turn it on,
+# plugin's page opens on Settings, where a plugin with one optional tool to
+# add draws that tool's row and no line that it has no settings, on or off,
 # and a page change returns the body to
 # its top. A disposable fixture supplies both pages' content, independent
-# of requirements or accounts on the host. The disabled Jarvis page is
-# only the Enabled hint reader's control.
+# of requirements or accounts on the host.
 # The control, at the row's end, is a copy of the page that opens on
 # Details, keeps its place and forwards no key to its pages, read by the
 # same readers.
-# page_shown: the page's index, then whether it draws the Enabled switch of
-# Settings and the Source line of Details, the installed fixture's.
+# page_shown: the page's index, then whether it draws the first field of
+# Settings and the Author line of Details, the installed fixture's.
 page_shown() {
-  local index enabled listing
+  local index field listing
   index="$(settings_tab)" || return
-  enabled="$(ipc smoke scopedWindowGeometry window vgs.settings Field Enabled Switch "")" || return
-  [[ $enabled == \[* ]] && enabled=drawn
-  listing="$(settings_label Installed)" || return
-  printf '%s %s %s\n' "$index" "$enabled" "$listing"
+  field="$(settings_label Label)" || return
+  listing="$(settings_label Author)" || return
+  printf '%s %s %s\n' "$index" "$field" "$listing"
 }
 page_focus() { ipc smoke focused window vgs.settings; }
 focus_type() { page_focus | py_reply 'import json,sys; print(json.load(sys.stdin)[0])'; }
 strip_focused='["Tabs","",true,true,true]'
 page_top() { scroll_value contentY; }
-# enabled_hint NAME: whether the page draws the Enabled switch's hint to
-# turn plugin NAME on.
-enabled_hint() { settings_label "Turn on $1 to change its settings and shortcuts"; }
 # page_scrolled Y: reject insufficient fixture content as a setup error
 # before judging scroll return. Probe.scrollTo reports the clamped position
 # and both heights from the same scroll operation.
@@ -510,7 +515,7 @@ page_scroll_short_control() {
   printf '%s\n' "$got" | py_reply 'import json,sys; print(json.load(sys.stdin).get("setupError", "missing-category"))'
 }
 expect_poll "an opened page shows Settings and nothing of Details" "0 drawn absent" page_shown
-expect "a plugin with settings draws no line that it has none" absent settings_label "This plugin has no other settings."
+expect "a plugin with settings draws no line that it has none" absent settings_label "This plugin has no settings."
 settings_details
 expect_poll "a click on the Details tab shows Details and nothing of Settings" "1 absent drawn" page_shown
 settings_tab_click Settings || fail "the click on the Settings tab failed"
@@ -529,7 +534,7 @@ expect_poll "Right on the strip shows Details" "1 absent drawn" page_shown
 type_keys -k Left || fail "sending Left to the strip failed"
 expect_poll "Left on the strip returns to Settings" "0 drawn absent" page_shown
 type_keys -k Tab || fail "tabbing from the strip into the page failed"
-expect_poll "Tab from the strip enters the shown page at its Enabled switch" Switch focus_type
+expect_poll "Tab from the strip enters the shown page at its first field" Select focus_type
 type_keys -M ctrl -k Tab -m ctrl || fail "sending Ctrl+Tab to the page failed"
 expect_poll "Ctrl+Tab from a control of the page shows Details" "1 absent drawn" page_shown
 expect_poll "the strip takes the keyboard from the page that hid, with its ring" "$strip_focused" page_focus
@@ -540,11 +545,11 @@ expect "the window toggles the bare fixture back on under Details" ok ipc smoke 
 expect_poll "the window's rows show the bare fixture enabled again" '{"acme.bare": true, "acme.probe": true, "vgs.bar": true}' manager_rows
 expect "the window opens the bare fixture's page from Details" ok ipc smoke invokeInstance window vgs.settings openPlugin acme.bare
 expect_poll "another plugin's page opens on Settings" 0 settings_tab
-expect_poll "a plugin with nothing below its switches says so on Settings" drawn settings_label "This plugin has no other settings."
+expect_poll "a plugin with one optional tool to add draws its row" drawn settings_label vgs-smoke-absent
+expect "and no line that it has no settings" absent settings_label "This plugin has no settings."
 expect "the window toggles the bare fixture off on its own page" ok ipc smoke invokeInstanceArgs window vgs.settings setEnabled '{"args":["acme.bare", false]}'
 expect_poll "the window's rows show the bare fixture disabled on its page" '{"acme.bare": false, "acme.probe": true, "vgs.bar": true}' manager_rows
-expect "the disabled bare fixture's page still says it has no other settings" drawn settings_label "This plugin has no other settings."
-expect "a disabled plugin with nothing to change draws no hint to turn it on" absent enabled_hint Bare
+expect "the disabled bare fixture's page keeps the row" drawn settings_label vgs-smoke-absent
 expect "the window toggles the bare fixture back on from its page" ok ipc smoke invokeInstanceArgs window vgs.settings setEnabled '{"args":["acme.bare", true]}'
 expect_poll "the window's rows show the bare fixture enabled after its page's readings" '{"acme.bare": true, "acme.probe": true, "vgs.bar": true}' manager_rows
 expect "the window opens the Jarvis page" ok ipc smoke invokeInstance window vgs.settings openPlugin vgs.jarvis
@@ -578,7 +583,6 @@ expect_poll "the Jarvis page's Voice provider field offers ElevenLabs in words, 
 user_config_restore "$sandbox/settings-voice-config.json" || fail "the Voice provider setting could not be put back"
 expect "the put-back setting reaches the shell" ok ipc shell reloadConfig
 expect_poll "the provider Select keeps ElevenLabs after the saved value returns" '["ElevenLabs"]' voice_provider elevenlabs
-expect_poll "control: the disabled Jarvis page, with settings to change, draws the hint to turn it on" drawn enabled_hint Jarvis
 # The short fixture reaches the same scroll reader, which must refuse it
 # as setup rather than report a product failure or accept a clamped zero.
 expect "the window opens the short page control" ok ipc smoke invokeInstance window vgs.settings openPlugin acme.bare
@@ -804,22 +808,17 @@ fi
 # Status rows, D037: a page draws each status entry its manifest does not
 # keep from Settings, read-only, with its label, its value in the tone of
 # its type and its hint, the entries without a group first; `data` and
-# hidden entries are not drawn, an entry nothing published says so, and a
-# disabled plugin's rows all say so. An entry that declares an action draws
-# as a step on Setup, the Check in the Setup section and the Token under
-# its group, Sync, and Details draws neither. A step draws its action only
-# while it applies: the present token draws none, the absent one draws
-# Set up token, and a disabled plugin's row none. The status fixture,
+# hidden entries and those nothing published are not drawn. A required step
+# draws in Needs attention while it needs the user and Details draws none:
+# the present token has no row, the absent one draws Set up token, and a
+# disabled plugin draws no such group. The status fixture,
 # which rows/status.sh left disabled, publishes; the notifications, which
 # the harness starts disabled, have published nothing.
-# step_drawn LABEL: the drawn texts of the shown tab's one row labelled
-# LABEL, a step of the Setup tab or a line of a Status row, each a Field:
-# its label, its value, its action and its hint or last refusal.
-# token_drawn: the Token step's, the Sync group's first entry.
-# Probe supplies each displayed owner's words once, without styled children.
-step_drawn() { ipc smoke itemTexts window vgs.settings Field | py_reply 'import json,sys; r=[r for r in json.load(sys.stdin) if r and r[0] == sys.argv[1]]; print(json.dumps(r[0] if len(r) == 1 else "rows=%d" % len(r)))' "$1"; }
+# step_drawn LABEL: the shown tab's one row of setup work labelled LABEL
+# (the probe's setupRows): its label, its kind in Needs attention, its tags,
+# its actions and its hint or last refusal. token_drawn: the Token step's.
+step_drawn() { ipc smoke setupRows window vgs.settings | py_reply 'import json,sys; r=[r for r in json.load(sys.stdin) if r["label"] == sys.argv[1]]; print(json.dumps([r[0]["label"], r[0]["kind"]] + [c[0] for c in r[0]["chips"]] + [b["text"] for b in r[0]["buttons"]] + r[0]["lines"] if len(r) == 1 else "rows=%d" % len(r)))' "$1"; }
 token_drawn() { step_drawn Token; }
-setup_notices() { ipc smoke itemTexts window vgs.settings Callout | py_reply 'import json,sys; print(json.dumps([t for t in json.load(sys.stdin) if t]))'; }
 status_of() { settings_rows | py_reply 'import json,sys; r=[p for p in json.load(sys.stdin) if p["id"] == sys.argv[1]][0]["status"]; print(json.dumps([[s["label"], s["report"], s["value"], s["tone"]] for s in r]))' "$1"; }
 drawn_status() { ipc smoke itemTexts window vgs.settings StatusRow | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)))'; }
 page_fields_of() { ipc smoke drawnFields window vgs.settings | py_reply 'import json,sys; d=json.load(sys.stdin); print(json.dumps([d[sys.argv[1]], sum(v for k, v in d.items() if k != sys.argv[1])]))' "$1"; }
@@ -842,30 +841,27 @@ expect "the fixture publishes a count" ok ipc acme.status invoke set 'pending=3'
 expect "the fixture publishes a time" ok ipc acme.status invoke set "lastCheck=$fixture_time"
 expect "the fixture publishes data" ok ipc acme.status invoke detail ''
 expect "the window opens the status fixture's page" ok ipc smoke invokeInstance window vgs.settings openPlugin acme.status
-expect_poll "the status fixture's ungrouped setting has no section heading" '[]' section_names
+expect_poll "Settings heads the work that needs the user and the extras, and leaves the ungrouped setting unheaded" '["Needs attention", "Extras"]' section_names
 settings_details
 expect_poll "the manager row lists each drawn entry in manifest order, with its value and tone" "$(python3 -c 'import json,sys; print(json.dumps([["Token", "reported", "present", "success"], ["Check", "reported", {"tone": "warning", "text": "Two sources failed"}, "warning"], ["Pending", "reported", 3, ""], ["Last check", "reported", int(sys.argv[1]), ""], ["Note", "unreported", None, ""]]))' "$fixture_time")" status_of acme.status
-expect_poll "Details draws the ungrouped entries that declare no action, then each group's, read-only" '[["Last check", "time"], ["Note", "Not reported"], ["Pending", "3"]]' drawn_status_timeless
-expect_poll "Details holds the facts and optional tool" '["Status", "Sync", "Tools"]' section_names
-# Explicit required status entries give this fixture Setup. Its optional
-# tool remains a Details fact.
+expect_poll "Details draws the ungrouped entries that declare no action, then each group's, read-only" '[["Last check", "time"], ["Pending", "3"]]' drawn_status_timeless
+expect_poll "Details holds the facts and the plugin's own lines" '["Status", "Sync", "About"]' section_names
 # page_tabs: the texts of the shown page's tab strip, in order.
 page_tabs() { ipc smoke readDescendant window vgs.settings TabPages model | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)))'; }
-expect "a plugin that misses a tool has a Setup tab between Settings and Details" '["Settings", "Setup", "Details"]' page_tabs
-settings_setup
-expect_poll "Setup holds the required steps in one section" '["Setup"]' section_names
-expect_poll "Setup draws the Check as a step with no action" '["Check", "To do", "Two sources failed"]' step_drawn Check
-expect "Setup shows no Status row: the rows of Details draw nothing while Setup shows" '[[], [], []]' drawn_status
+expect "a plugin with steps and a missing tool has Settings and Details alone" '["Settings", "Details"]' page_tabs
+settings_settings
+expect_poll "Needs attention draws the Check with no action" '["Check", "todo", "Two sources failed"]' step_drawn Check
+expect "Settings shows no Status row: the rows of Details draw nothing while Settings shows" '[[], []]' drawn_status
 settings_details
 expect "Details draws no step: a click on its tab leaves no Check row" '"rows=0"' step_drawn Check
-expect "no Status row takes an edit" '[[],[],[]]' ipc smoke statusRowInputs window vgs.settings
+expect "no Status row takes an edit" '[[],[]]' ipc smoke statusRowInputs window vgs.settings
 expect "Details draws no Settings editor" '[0, 0]' page_fields_of acme.status
 settings_tab_click Settings || fail "the click on the status fixture's Settings tab failed"
 expect_poll "the status fixture shows Settings for its field count" Settings settings_tab_text
 expect_poll "Settings draws the choices setting only" '[1, 0]' page_fields_of acme.status
 
-# The pinned top (VGS-1891). The status fixture's page has three tabs of
-# three heights. Each change between them keeps the window's top at the
+# The pinned top (VGS-1891). The status fixture's page has two tabs of
+# two heights. Each change between them keeps the window's top at the
 # pinned top, `size.window.topShare` of the monitor's height, and moves
 # only its bottom edge: Hyprland reads that top at each tab and in reads
 # polled through each change, and so does every frame the nested output
@@ -1068,8 +1064,7 @@ read -r pin_x pin_y pin_h < <(python3 -c 'import json,sys; c=json.loads(sys.argv
 expect "window animations are on for the pinned-top frames" ok hypr eval 'hl.config({ animations = { enabled = true } })'
 expect "window animations take two seconds for the pinned-top frames" ok hypr eval 'hl.animation({ leaf = "windows", enabled = true, speed = 20, bezier = "default" })'
 expect "Hyprland's window animations are on" 1 hypr_animations
-pin_change "Settings to Setup" Setup
-pin_change "Setup to Details" Details
+pin_change "Settings to Details" Details
 read_count pin_details "Details' height" pin_height
 pin_change "Details to Settings" Settings
 read_count pin_settings "Settings' height" pin_height
@@ -1138,33 +1133,32 @@ settings_page_open acme.status
 expect_poll "the fresh Settings window maps" 1 window_count Plugins
 expect_poll "the fresh Settings window has the keyboard" true window_keyboard vgs.settings
 
-# Required status actions are links beside their step. The control values
+# Required status actions are buttons on their row. The control values
 # withhold the action. The manager refuses them and starts no terminal.
 # Offered values then launch the fixture TUI and clear the refusal.
 expected_errors+=('settings: acme\.status/(token|check) refused: action=(token|check) reason=not-offered')
 terminal_stand_in
 terminal_ready "the status actions"
-settings_setup
+settings_settings
 expect_poll "values that do not call for them offer no action" '[["token", "Set up token", false], ["check", "Check again", false]]' offered_actions acme.status
-expect_poll "the Token row draws no button and no command" '["Token", "Done", "Needed for the fixture'"'"'s sync, which its manifest declares"]' token_drawn
+expect_poll "a present token leaves Needs attention" '"rows=0"' token_drawn
 forget_record
 expect "the manager refuses an act the token does not call for" "refused: action=token reason=not-offered" settings_act acme.status token
 expect "the manager refuses an act the check does not call for" "refused: action=check reason=not-offered" settings_act acme.status check
 expect "the refused acts started no terminal" absent recorded
 expect "the refused acts raised no notice" null notice_shown
-expect_poll "the refusal reads under the Token line" '["Token", "Done", "This setup step is not needed now."]' token_drawn
 expect "the fixture publishes its token absent" ok ipc acme.status invoke set 'token="absent"'
 expect_poll "an absent token offers Set up token and the check offers nothing" '[["token", "Set up token", true], ["check", "Check again", false]]' offered_actions acme.status
-expect_poll "the Token row draws its Set up token action" '["Token", "To do", "Set up token", "This setup step is not needed now."]' token_drawn
-settings_press --type RowAction "Set up token" || fail "the click on Set up token failed"
+expect_poll "the Token row draws its action, with the last refusal in its hint's place" '["Token", "todo", "Set up token", "This setup step is not needed now."]' token_drawn
+settings_press --type Button "Set up token" || fail "the click on Set up token failed"
 expect_poll "Set up token hands the terminal the fixture's setup TUI" "$(words acme.status/setup tui/setup.sh)" recorded_tail
-expect_poll "the step that ran clears the Token line's refusal" '["Token", "To do", "Set up token", "Needed for the fixture'"'"'s sync, which its manifest declares"]' token_drawn
+expect_poll "the step that ran clears the Token line's refusal" '["Token", "todo", "Set up token", "Needed for the fixture'"'"'s sync, which its manifest declares"]' token_drawn
 expect_run_end "the setup TUI's run ends" acme.status/setup
 expect_poll "the setup TUI's terminal closes" 0 tui_windows
 expect "the check publishes that it can run again" ok ipc acme.status invoke set 'check={"tone":"warning","text":"Check failed","action":true}'
 expect_poll "the check offers Check again" '[["token", "Set up token", true], ["check", "Check again", true]]' offered_actions acme.status
 forget_record
-settings_press --type RowAction "Check again" || fail "the click on Check again failed"
+settings_press --type Button "Check again" || fail "the click on Check again failed"
 expect_poll "Check again hands the terminal the fixture's setup TUI" "$(words acme.status/setup tui/setup.sh)" recorded_tail
 expect_run_end "the check's TUI run ends" acme.status/setup
 expect_poll "the check's TUI terminal closes" 0 tui_windows
@@ -1172,8 +1166,8 @@ expect_poll "the check's TUI terminal closes" 0 tui_windows
 
 # A status step whose screen lacks a required command still offers its
 # button, whose press raises the requirement notice for that screen's
-# command and starts no terminal; Install all missing on the Setup tab, the
-# page's one Tools link, raises it for every missing command. The copy also
+# command and starts no terminal; Install on a required tool's row of Needs
+# attention raises it for every missing one. The copy also
 # lists the setup script as a Settings screen for the later control.
 status_manifest="$status_dir/manifest.json"
 cp -- "$status_manifest" "$sandbox/status-action-manifest"
@@ -1195,10 +1189,10 @@ rescan "the fixture now declares its missing command required"
 expect "the fixture republishes an absent token" ok ipc acme.status invoke set 'token="absent"'
 expect "the restarted fixture republishes its offered check" ok ipc acme.status invoke set 'check={"tone":"warning","text":"Check failed","action":true}'
 expect_poll "Settings offers the steps whose screen lacks the required command" '[["token", "Set up token", true], ["check", "Check again", true]]' offered_actions acme.status
-settings_setup
-expect_poll "the Token line draws its step beside its own hint" '["Token", "To do", "Set up token", "Needed for the fixture'"'"'s sync, which its manifest declares"]' token_drawn
+settings_settings
+expect_poll "the Token line draws its step beside its own hint" '["Token", "todo", "Set up token", "Needed for the fixture'"'"'s sync, which its manifest declares"]' token_drawn
 forget_record
-settings_press --type RowAction "Set up token" || fail "the click on Set up token failed"
+settings_press --type Button "Set up token" || fail "the click on Set up token failed"
 expect_poll "Set up token asks for the command its screen lacks" '["acme.status", ["vgs-smoke-absent"], ["vgs-smoke-absent"], false]' notice_shown
 expect "the held step starts no setup terminal" absent recorded
 expect_poll "the held step's notice holds the keyboard" true ipc smoke noticeFocused
@@ -1222,8 +1216,7 @@ window_close_notice_if_shown "the held step"
 # without its pointer press must fail the same no-notice assertion.
 # A key the notice did not receive can pop the Settings page instead.
 settings_page_open acme.status
-settings_setup
-settings_press --type RowAction "Set up token" || fail "the cleanup control's Set up token press failed"
+settings_press --type Button "Set up token" || fail "the cleanup control's Set up token press failed"
 expect_poll "control: the notice is deliberately left open" '["acme.status", ["vgs-smoke-absent"], ["vgs-smoke-absent"], false]' notice_shown
 mkdir -p "$sandbox/rows/settings.notice-cleanup-control"
 declare -f window_close_notice_if_shown >"$sandbox/notice-cleanup-control.sh"
@@ -1246,22 +1239,20 @@ expect "control: missing pointer cleanup fails the no-notice assertion" 1 settin
 window_close_notice_if_shown "the deliberately open notice"
 expect "control: pointer cleanup closed the deliberately open notice" null notice_shown
 rm -- "$sandbox/notice-cleanup-control.sh"
-# settings_install_drawn: how many buttons of the page read Install all
-# missing.
-settings_install_drawn() { ipc smoke itemTexts window vgs.settings RowAction | py_reply 'import json,sys; print(sum(1 for b in json.load(sys.stdin) if b == ["Review all missing or outdated tools"]))'; }
-settings_setup
-expect_poll "the page draws Install all missing once, its one install" 1 settings_install_drawn
+# settings_install_drawn: how many buttons of the page read Install.
+settings_install_drawn() { ipc smoke itemTexts window vgs.settings Button | py_reply 'import json,sys; print(sum(1 for b in json.load(sys.stdin) if b == ["Install"]))'; }
+settings_settings
+expect_poll "the page draws Install once, on the missing tool's row" 1 settings_install_drawn
 forget_record
-settings_press --type RowAction "Review all missing or outdated tools" || fail "the click on Install all missing failed"
-expect_poll "Install all missing opens the requirement notice" '["acme.status", ["vgs-smoke-absent"], ["vgs-smoke-absent"], false]' notice_shown
+settings_press --type Button Install || fail "the click on Install failed"
+expect_poll "Install opens the requirement notice" '["acme.status", ["vgs-smoke-absent"], ["vgs-smoke-absent"], false]' notice_shown
 expect "a missing requirement starts no setup terminal" absent recorded
 # No install button is pressed. Escape dismisses the requirement notice.
-expect_poll "the Install all missing notice holds the keyboard" true ipc smoke noticeFocused
-type_keys -k Escape || fail "sending Escape to the Install all missing notice failed"
-expect_poll "Escape closes the Install all missing notice" null notice_shown
-window_close_notice_if_shown "Install all missing"
+expect_poll "the Install notice holds the keyboard" true ipc smoke noticeFocused
+type_keys -k Escape || fail "sending Escape to the Install notice failed"
+expect_poll "Escape closes the Install notice" null notice_shown
+window_close_notice_if_shown "Install"
 settings_page_open acme.status
-settings_setup
 
 # Jarvis's full required list exceeds the explicit-choice notice bound.
 # Prefix the fixture's commands so host programs cannot satisfy them.
@@ -1290,8 +1281,8 @@ expect "the large-list fixture republishes an absent token" ok ipc acme.status i
 expect "the restarted fixture republishes its offered check" ok ipc acme.status invoke set 'check={"tone":"warning","text":"Check failed","action":true}'
 expect_poll "the large-list fixture offers the setup steps" '[["token", "Set up token", true], ["check", "Check again", true]]' offered_actions acme.status
 forget_record
-settings_press --type RowAction "Review all missing or outdated tools" || fail "the large-list Install all missing could not be pressed"
-expect_poll "Install all missing opens the notice for the full missing list" "$large_notice" notice_shown
+settings_press --type Button Install || fail "the large-list Install could not be pressed"
+expect_poll "Install opens the notice for the full missing list" "$large_notice" notice_shown
 expect "the full missing list starts no setup terminal" absent recorded
 expect_poll "the full-list notice holds the keyboard" true ipc smoke noticeFocused
 type_keys -k Escape || fail "closing the large-list notice failed"
@@ -1356,19 +1347,19 @@ expect "control: the rejected route starts no terminal" absent recorded
 settings_remove_source_controls || { fail "removing the TUI install controls failed"; return 1; }
 smoke_row_abandon=()
 # A screen a status entry declares draws only on that entry's row: the
-# token's row offers Token setup while its value calls for it, whatever
-# command its screen lacks, and the Setup section, which holds the Check
-# step, draws no action of the screen beside it. With the token's and the
+# token's row offers Set up token while its value calls for it, whatever
+# command its screen lacks, and no other row draws the
+# screen beside it. With the token's and the
 # check's actions taken out of the manifest, the screen belongs to no
 # entry and draws as a More settings link of the Settings tab, which takes
 # its press; the two readings are each other's control.
-# setup_buttons NAME: the Setup section's actions as [text, tone,
-# enabled, whether its tooltip names NAME].
-setup_buttons() { ipc smoke setupSection window vgs.settings | py_reply 'import json,sys; print(json.dumps([[b[0], b[1], b[2], sys.argv[1] in b[3]] for b in json.load(sys.stdin)["buttons"]]))' "$1"; }
-settings_setup
-expect_poll "the steps and the Tools link draw while their screen lacks its command" '[["Set up token", "accent", true, false], ["Check again", "accent", true, false], ["Review all missing or outdated tools", "accent", true, false]]' setup_buttons vgs-smoke-absent
+# setup_buttons NAME: the setup work's actions as [text, whether it is the
+# filled button, enabled, whether its row's own lines name NAME].
+setup_buttons() { ipc smoke setupRows window vgs.settings | py_reply 'import json,sys; print(json.dumps([[b["text"], b["filled"], b["enabled"], any(sys.argv[1] in line for line in row["lines"])] for row in json.load(sys.stdin) for b in row["buttons"]]))' "$1"; }
+settings_settings
+expect_poll "the missing tool and then the steps draw while their screen lacks its command, the first one filled" '[["Install", true, true, false], ["Set up token", false, true, false], ["Check again", false, true, false]]' setup_buttons vgs-smoke-absent
 expect "the fixture republishes a present token, which offers no step" ok ipc acme.status invoke set 'token="present"'
-expect_poll "the check's step and the Tools link remain while the token action is not offered" '[["Check again", "accent", true, false], ["Review all missing or outdated tools", "accent", true, false]]' setup_buttons vgs-smoke-absent
+expect_poll "the tool and the check remain once the token leaves" '[["Install", true, true, false], ["Check again", false, true, false]]' setup_buttons vgs-smoke-absent
 python3 - "$status_manifest" <<'PYTHON'
 from pathlib import Path
 import json, sys
@@ -1383,9 +1374,8 @@ rescan "the fixture's token and check declare no screen"
 settings_tab_click Settings || fail "the click on Settings for the unclaimed screen failed"
 settings_unclaimed_screen() { ipc smoke itemTexts window vgs.settings Field | py_reply 'import json,sys; rows=[r for r in json.load(sys.stdin) if r and r[0] == "More settings"]; print(json.dumps([len(rows) == 1, len(rows) == 1 and "Token setup" in rows[0], len(rows) == 1 and any("vgs-smoke-absent" in text for text in rows[0])]))'; }
 expect_poll "an unclaimed settings screen keeps its Settings path and names no missing tool, since its press asks for it" '[true, true, false]' settings_unclaimed_screen
-settings_setup
 expect "the fixture republishes the absent token" ok ipc acme.status invoke set 'token="absent"'
-expect_poll "an undeclared screen leaves Install all missing the page's one install" 1 settings_install_drawn
+expect_poll "an undeclared screen leaves Install the page's one install" 1 settings_install_drawn
 cp -- "$sandbox/status-action-manifest" "$status_manifest"
 rescan "the fixture restores its optional requirement"
 
@@ -1401,7 +1391,7 @@ settings_tab_click Settings || fail "the click back to the status fixture's Sett
 expect_poll "the status fixture's page shows Settings for its editor" 0 settings_tab
 
 # The fixture publishes status only. The warning opens a real modal and
-# follows a page reference without ever activating the Setup action.
+# follows a page reference without ever activating the step's action.
 setup_warning_modal() { ipc smoke setupWarningModal window vgs.settings Device; }
 setup_warning_read() {
   setup_warning_modal | py_reply 'import json,sys; v=sys.stdin.read().strip(); print(v if v=="absent" else ("refused" if json.loads(v)["refused"] else "linked" if any(r[2]>0 and r[3]>0 for r in json.loads(v)["links"]) else "open"))'
@@ -1462,9 +1452,8 @@ type_keys -k space || fail "Space did not reach the warning icon"
 expect_poll "Space opens the same warning" linked setup_warning_read
 setup_warning_follow || fail "the current warning link could not be clicked"
 expect_poll "following the link unmaps the modal" absent setup_warning_read
-expect_poll "the link opens the fixture's Setup tab" '"acme.status/Setup"' settings_shown
+expect "the link stays on the fixture's Settings" '"acme.status/Settings"' settings_shown
 expect_poll "the visible Check row is marked by the reveal" True setup_warning_destination
-settings_tab_click Settings || fail "the click back to the Device editor failed"
 
 device_field() { ipc smoke invokeInstance window vgs.settings fieldChoice '{"id":"acme.status","key":"device"}'; }
 device_state() { device_field | py_reply 'import json,sys; d=json.load(sys.stdin); print(json.dumps([d["index"],d["text"],d["value"],d["enabled"]]))'; }
@@ -1523,7 +1512,7 @@ expect_poll "the Device's custom editor opens on the unset value" '[true, ""]' d
 expect "a custom device is typed into the editor" edited edit_device_custom "hw:2"
 expect "a typed custom device is not written before Enter" "$device_changes" config_changes
 expect "the real summon host accepts an unsaved Setup navigation with bare ok" ok \
-  ipc smoke setupNavigation acme.bare required-tools
+  ipc smoke setupNavigation acme.bare Attention
 expect "a pending summon has not completed" '' ipc smoke setupNavigationReply
 expect "cancelling the prompt takes no immediate reply" '' \
   ipc smoke invokeInstance window vgs.settings answer cancel
@@ -1539,7 +1528,7 @@ setup_edit_prompt() { ipc smoke dialogCard window vgs.settings | jq -c .shown; }
 setup_retry_links() {
   ipc smoke itemValues window vgs.settings LinkText visible,text,links | jq -c '[
     .[] | select(.visible) | .text as $text | .links[]
-    | select(.page == "acme.status" and .tab == "Setup/check") | [$text, .words]
+    | select(.page == "acme.status" and .tab == "Settings/check") | [$text, .words]
   ]'
 }
 setup_retry_count() { setup_retry_links | jq length; }
@@ -1572,8 +1561,6 @@ expect "the summon prompt takes the Discard answer" '' ipc smoke invokeInstance 
 expect_poll "the retried Setup caller receives success after Discard" ok ipc smoke setupNavigationReply
 expect_poll "the retried summon reveals the exact Check row" True setup_warning_destination
 expect "Discard in the summon prompt writes no configuration" "$device_changes" config_changes
-settings_tab_click Settings || fail "the click back to Settings after the Setup summon failed"
-expect_poll "Settings is shown again before opening the warning" '"acme.status/Settings"' settings_shown
 
 # The warning uses the page's own link route. Its refusal keeps a real link
 # that can retry the original target after the user cancels the prompt.
@@ -1585,11 +1572,11 @@ setup_warning_follow || fail "the warning's Setup link could not be clicked with
 expect_poll "handing off to the edit prompt unmaps the warning" absent setup_warning_read
 expect_poll "the warning's Setup link opens the edit prompt" true setup_edit_prompt
 expect "the warning's link waits on Settings" '"acme.status/Settings"' settings_shown
-expected_errors+=('settings: acme\.status/action:setup-link refused: page-open=cancelled')
+expected_errors+=('settings: acme\.status/action:row-link refused: page-open=cancelled')
 expect_poll "the edit prompt receives the keyboard from the warning" true ipc smoke activeFocusWithin window vgs.settings Dialog
 type_keys -k Escape || fail "sending Escape to the warning link's edit prompt failed"
 expect_poll "Escape closes the warning link's edit prompt" false setup_edit_prompt
-expect_poll "the page shows a retry link to Setup/Check" 1 setup_retry_count
+expect_poll "the page shows a retry link to the Check row" 1 setup_retry_count
 expect "the warning's link leaves the Device draft in place on Cancel" '[true, "hw:4"]' device_custom
 expect "the Device draft takes focus for saving" edited edit_device_custom "hw:4"
 type_keys -k Return || fail "sending Return to save the Device draft failed"
@@ -1601,9 +1588,8 @@ setup_retry_press || { fail "the exact Setup retry link could not be clicked"; r
 expect_poll "the retry link opens the edit prompt again" true setup_edit_prompt
 click_scoped_in window:Plugins window vgs.settings Dialog "Save your changes?" Button Discard || fail "the click on Discard for the retry link failed"
 expect_poll "the retry link reveals the exact Check row after Discard" True setup_warning_destination
-expect_poll "the retry link disappears after reaching Setup" 0 setup_retry_count
+expect_poll "the retry link disappears after reaching the row" 0 setup_retry_count
 expect "Discard from the warning link writes no configuration" "$device_changes" config_changes
-settings_tab_click Settings || { fail "the click back to Device Settings after the retry failed"; return 1; }
 expect "the user restores the automatic Device selection after the Setup checks" chosen choose_device 0
 expect_poll "the restored Device setting stores the empty string" '""' user_device
 
@@ -1676,14 +1662,13 @@ fi
 settings_remove_source_controls || { fail "removing the choice controls failed"; return 1; }
 smoke_row_abandon=()
 expect "dropping the controls restores the Settings source revision" "$choice_revision_before" choice_source_revision
-# Required work alone marks the list. Required tools retain their Setup
-# step after installation. Optional tools give the list no warning icon.
+# Work that needs the user alone marks the list, with its count. A required
+# tool leaves the page once it is installed. An optional tool marks nothing.
 for setup_id in vgs.jarvis vgs.google-drive vgs.voice; do
   expect "the window opens $setup_id's page for its tabs" ok ipc smoke invokeInstance window vgs.settings openPlugin "$setup_id"
-  expect_poll "$setup_id has its required Setup tab" '["Settings", "Setup", "Details"]' page_tabs
+  expect_poll "$setup_id, whose required steps are open, has Settings and Details alone" '["Settings", "Details"]' page_tabs
 done
 bare_mark() { ipc smoke scopedWindowGeometry window vgs.settings NavigationRow Bare "$1" "$2" | py_reply 'import sys; print("absent" if sys.stdin.read().strip() == "absent" else "drawn")'; }
-bare_marks() { printf '%s %s\n' "$(bare_mark Badge "Setup needed")" "$(bare_mark IconButton "Open setup")"; }
 bare_requirement() { settings_rows | py_reply 'import json,sys; r=[q["state"] for p in json.load(sys.stdin) if p["id"] == "acme.bare" for q in p["requirements"] if q["name"] == "vgs-smoke-absent"]; print(r[0] if r else "unlisted")'; }
 bare_list() {
   expect "the window shows its list for the fixture" '' ipc smoke invokeInstance window vgs.settings showList ''
@@ -1693,14 +1678,12 @@ bare_manifest="$home/.config/vgshell/plugins/acme.bare/manifest.json"
 [[ -f $bare_manifest && ! -L $bare_manifest ]] || { fail "the bare fixture's manifest is absent or a symlink"; return 1; }
 bare_list
 expect_poll "the fixture's list row resolves by its chevron" drawn bare_mark Icon chevron-right
-expect_poll "a missing optional tool draws no list mark" "absent absent" bare_marks
+expect_poll "a missing optional tool draws no list mark" absent bare_mark Badge 1
 settings_click NavigationRow Bare || fail "the click on the fixture failed"
 expect_poll "the row opens the fixture" '"acme.bare"' settings_page
 expect_poll "no required work opens Settings" Settings settings_tab_text
-expect "the present required shell tool keeps Setup" '["Settings", "Setup", "Details"]' page_tabs
-settings_setup
-expect_poll "required tools have one Setup section" '["Setup"]' section_names
-expect_poll "present required tools read Done" '["Tools", "Done", "Every required tool is installed"]' step_drawn Tools
+expect_poll "a present required tool draws nothing, and the optional one stands in Extras" '["Extras"]' section_names
+expect "the optional tool offers its install" '["vgs-smoke-absent", "", "Install", "A command no sandbox has"]' step_drawn vgs-smoke-absent
 cp -- "$bare_manifest" "$sandbox/bare-setup-manifest"
 settings_optional_owned=false
 settings_restore_optional_tool() {
@@ -1726,10 +1709,10 @@ PYTHON
 rescan "the fixture now requires its missing tool"
 expect_poll "the required tool is missing" missing bare_requirement
 bare_list
-expect_poll "required work draws Setup needed with no optional icon" "drawn absent" bare_marks
+expect_poll "required work draws its count" drawn bare_mark Badge 1
 settings_click NavigationRow Bare || fail "the click on required work failed"
-expect_poll "required work opens Setup" Setup settings_tab_text
-expect_poll "the Setup tab has its required warning" '["Setup"]' ipc smoke readDescendant window vgs.settings TabPages warningTabs
+expect_poll "required work opens Settings" Settings settings_tab_text
+expect_poll "the missing tool stands in Needs attention with its install" '["vgs-smoke-absent", "todo", "Install", "A command no sandbox has"]' step_drawn vgs-smoke-absent
 if [[ -e $shim/vgs-smoke-absent || -L $shim/vgs-smoke-absent ]]; then
   fail "settings: the optional tool's stand-in is already present"
   return 1
@@ -1739,8 +1722,7 @@ printf '#!/bin/sh\nexit 0\n' >"$shim/vgs-smoke-absent"
 chmod 755 "$shim/vgs-smoke-absent"
 rescan "the required tool is supplied"
 expect_poll "the scan finds the required tool present" present bare_requirement
-expect "completed tools keep their Setup tab" '["Settings", "Setup", "Details"]' page_tabs
-expect_poll "complete Setup removes its warning" '[]' ipc smoke readDescendant window vgs.settings TabPages warningTabs
+expect_poll "an installed tool leaves Needs attention, which goes with it" '[]' section_names
 expect "a deep link opens Settings" ok ipc shell summon window vgs.settings '{"plugin":"acme.bare"}'
 expect_poll "the deep link shows Settings" Settings settings_tab_text
 settings_restore_optional_tool
@@ -1749,15 +1731,15 @@ rescan "the fixture restores its optional tool"
 expect_poll "the restored optional tool is missing" missing bare_requirement
 bare_list
 expect_poll "the restored fixture's list row resolves by its chevron" drawn bare_mark Icon chevron-right
-expect_poll "the restored optional tool marks nothing" "absent absent" bare_marks
+expect_poll "the restored optional tool marks nothing" absent bare_mark Badge 1
 expect "the window opens the status fixture's page again" ok ipc smoke invokeInstance window vgs.settings openPlugin acme.status
 expect "disabling the status fixture from its page is allowed" ok ipc smoke invokeInstanceArgs window vgs.settings setEnabled '{"args":["acme.status", false]}'
 expect_poll "a disabled plugin's dynamic Select is read-only and has no offered choices" '[-1, "", "", false]' device_state
 settings_details
-expect_poll "a disabled plugin's rows all read not reported" '[["Last check", "Not reported"], ["Note", "Not reported"], ["Pending", "Not reported"]]' drawn_status
-settings_setup
-expect_poll "a disabled plugin's step keeps its chip and draws no Turn on" '["Token", "To do", "Needed for the fixture'"'"'s sync, which its manifest declares"]' token_drawn
-expect_poll "a disabled plugin's Setup opens with one Turn on notice" '[["Turn on Status to continue setup", "Turn on"]]' setup_notices
+expect_poll "a disabled plugin's Details draws no reading" '[]' drawn_status
+settings_settings
+expect_poll "a disabled plugin draws no Needs attention, and keeps its extras" '["Extras"]' section_names
+expect "a disabled plugin draws no step" '"rows=0"' token_drawn
 expect "the window opens the notifications' page" ok ipc smoke invokeInstance window vgs.settings openPlugin vgs.notifications
 expect_poll "the notifications' page opens on its Settings tab" 0 settings_tab
 # The workspace key list stands beside its Settings choice when photos are
@@ -2071,7 +2053,8 @@ rm -rf -- "${scroll_fixture:?}"
 rescan "a rescan drops the page control and scroll fixture"
 
 # Real Quickshell ScriptModel keeps an unchanged credential editor while
-# its required connection and key list change and move together. The unit
+# its required connection enters Needs attention above it and its key list
+# changes and moves down together. The unit
 # model rebuilds delegates, so this proof uses the running sandbox shell.
 # The fixture publishes fake presence only. Replace opens the masked
 # editor; this proof never saves a key or calls a secret service.
@@ -2097,8 +2080,8 @@ manifest["secrets"]={"service":"acme-status-keys","label":"Fixture key"}
 for key in ("connection","credentials","other"):
     assert key not in manifest["status"]
 manifest["status"].update({
-    "connection":{"type":"state","label":"Connection","setup":True},
-    "credentials":{"type":"presenceList","label":"Credentials","step":"connection"},
+    "connection":{"type":"state","label":"Connection","setup":True,"settings":True,"group":"Account","action":{"label":"Change","tui":"setup"}},
+    "credentials":{"type":"presenceList","label":"Credentials","settings":True,"group":"Account"},
     "other":{"type":"state","label":"Other step","setup":True}})
 path.write_text(json.dumps(manifest))
 PYCREDENTIAL
@@ -2114,7 +2097,7 @@ credential_initial_state() { credential_state | py_reply 'import json,sys; t=sys
 credential_id_editor() { credential_state | py_reply 'import json,sys; t=sys.stdin.read(); d=json.loads(t) if t.startswith("{") else None; print(t.strip() if d is None else json.dumps(d["idEditorOpen"]))'; }
 credential_edit_state() { credential_state | py_reply 'import json,sys; t=sys.stdin.read(); d=json.loads(t) if t.startswith("{") else None; print(t.strip() if d is None else json.dumps([d["order"],d["chips"],d["idEditorOpen"],d["secretEditorClosed"],d["sameEditor"],d["sameDraft"]]))'; }
 credential_result() { credential_state | py_reply 'import json,sys; t=sys.stdin.read(); d=json.loads(t) if t.startswith("{") else None; print(t.strip() if d is None else json.dumps([d["order"],d["chips"],d["secretActions"],d["secretEditorClosed"],d["sameEditor"],d["sameDraft"]]))'; }
-credential_stale() { credential_state | py_reply 'import json,sys; t=sys.stdin.read(); d=json.loads(t) if t.startswith("{") else None; print(t.strip() if d is None else "stale" if d["order"] == ["Connection","Client ID","Other step"] and d["chips"] == ["Done","Done"] and d["secretActions"] == ["Save","Cancel"] and not d["secretEditorClosed"] and d["sameEditor"] and d["sameDraft"] else "different-state")'; }
+credential_stale() { credential_state | py_reply 'import json,sys; t=sys.stdin.read(); d=json.loads(t) if t.startswith("{") else None; print(t.strip() if d is None else "stale" if d["order"] == ["Connection","Other step","Client ID"] and d["chips"] == ["Saved","Saved"] and d["secretActions"] == ["Save","Cancel"] and not d["secretEditorClosed"] and d["sameEditor"] and d["sameDraft"] else "different-state")'; }
 credential_press() {
   local shown box area reading previous=""
   # An editor grows its row within the current window. Reveal again after
@@ -2142,15 +2125,14 @@ credential_case() {
   local label="$1" failed_before="$failures"
   expect "$label: initial fixture values publish in one record" ok ipc smoke settingsCredentialPublish "$credential_initial"
   settings_page_open acme.status
-  settings_setup
-  expect_poll "$label: the pending step precedes the complete connection and its keys with both editors closed" '[["Other step", "Connection", "Client ID"], ["Done", "Done"], false, true]' credential_initial_state
+  expect_poll "$label: the pending step precedes the complete connection and its keys with both editors closed" '[["Other step", "Connection", "Client ID"], ["Saved", "Saved"], false, true]' credential_initial_state
   [[ $failures -eq $failed_before ]] || return 1
   credential_press "Client ID" || { fail "$label: Client ID Replace did not open"; return 1; }
   expect_poll "$label: the real Client ID masked editor is laid out" true credential_id_editor
   [[ $failures -eq $failed_before ]] || return 1
   credential_press "Client secret" || { fail "$label: Client secret Replace did not open"; return 1; }
   expect_poll "$label: both real masked editors hold synthetic drafts" held ipc smoke settingsCredentialHold window vgs.settings
-  expect_poll "$label: the complete connection and both drafts pass before the changed publication" '[["Other step", "Connection", "Client ID"], ["Done", "Done"], true, false, true, true]' credential_edit_state
+  expect_poll "$label: the complete connection and both drafts pass before the changed publication" '[["Other step", "Connection", "Client ID"], ["Saved", "Saved"], true, false, true, true]' credential_edit_state
   # A failed baseline cannot publish the fault's input or count as a
   # successful must-fail control. The existing failure remains recorded.
   [[ $failures -eq $failed_before ]] || return 1
@@ -2158,7 +2140,7 @@ credential_case() {
   [[ $failures -eq $failed_before ]]
 }
 if credential_case "required credentials"; then
-  expect_poll "the changed key updates, its editor closes, and the unchanged key keeps its actual editor and draft after the move" '[["Connection", "Client ID", "Other step"], ["Done", "To do"], ["Add key"], true, true, true]' credential_result
+  expect_poll "the changed key updates, its editor closes, and the unchanged key keeps its actual editor and draft after the move" '[["Connection", "Other step", "Client ID"], ["Saved", ""], ["Add key"], true, true, true]' credential_result
 fi
 settings_page_close acme.status
 expect "the fixture resets before the old-binding control loads" ok ipc smoke settingsCredentialPublish "$credential_initial"
@@ -2171,7 +2153,7 @@ publish_plugin_control settings-stale-required-entry vgs.settings settings_contr
   { fail "could not publish the settings-stale-required-entry control"; return 1; }
 rescan "a rescan loads the existing source-copy control with the old key binding"
 if credential_case "control: retained key entry"; then
-  expect_poll "control: the old binding keeps the removed credential Done with its old editor on the moved row" stale credential_stale
+  expect_poll "control: the old binding keeps the removed credential Saved with its old editor on the moved row" stale credential_stale
 fi
 settings_page_close acme.status
 settings_release_control

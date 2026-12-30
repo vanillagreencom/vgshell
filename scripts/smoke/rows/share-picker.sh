@@ -248,10 +248,10 @@ expect "Settings opens Capture's page" ok ipc shell summon window vgs.settings '
 expect_poll "Settings shows Capture's page" '"vgs.capture"' ipc smoke readInstance window vgs.settings page
 settings_details
 expect_poll "Details reads the sharing picker Ready" '"Ready"' ipc smoke readMatchingDescendant window vgs.settings StatusLine label "Sharing picker" text
-expect "Settings offers no setup action for a step VGS takes itself" absent ipc smoke readMatchingDescendant window vgs.settings RowAction text "Set up screen sharing" enabled
+expect "Settings offers no setup action for a step VGS takes itself" absent ipc smoke readMatchingDescendant window vgs.settings Button text "Set up screen sharing" enabled
 share_setup_keys() { ipc smoke setupRows window vgs.settings | py_reply 'import json,sys; print(json.dumps([r["key"] for r in json.load(sys.stdin) if r["key"]=="sharing"]))'; }
-settings_setup
-expect "Setup lists no sharing step" '[]' share_setup_keys
+settings_settings
+expect "Settings lists no sharing step" '[]' share_setup_keys
 expect "Settings hides after its sharing status assertions" ok ipc shell hide window vgs.settings
 # Turning Capture off gives xdph its own picker back, since no capture
 # service would answer the VGS one, and turning it on claims it again. The

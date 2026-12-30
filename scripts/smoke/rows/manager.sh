@@ -12,7 +12,7 @@
 # drags. An installed plugin's Update and Remove buttons, on its Details
 # page, where the keyboard's Right on the tab strip and a click on its tab
 # lead, the list's Add
-# plugin button and a missing requirement's Install all missing button each open the
+# plugin button and a missing requirement's Install button each open the
 # manager's core floating TUI for that plugin, read back from the stand-in
 # terminal's recorded argv, which runs none of them, and the window stays
 # open behind the terminal, which Hyprland focuses; a bundled plugin's
@@ -379,8 +379,8 @@ def shown(i):
 print(sum(1 for i,r in enumerate(rows) if r["type"] == "Slider" and shown(i)))'; }
 expect "the two bounded numbers draw sliders" 2 sliders
 # page_alignment SETTINGS KEYS: [] when the shown page draws SETTINGS
-# setting fields and KEYS key rows and every inline field it shows, the
-# switches included, leaves equal insets around the content box, pads each
+# setting fields and KEYS key rows and every inline field it shows
+# leaves equal insets around the content box, pads each
 # field alike inside its group's box, `card.borderWidth` and
 # `groupList.paddingX` in, starts a field label on the left of it, ends its
 # control on the right, gives each list and text field the one column
@@ -901,21 +901,18 @@ release_runs
 expect_run_end "the add's run ends" core/plugin-add
 expect_poll "the add's terminal closes" 0 tui_windows
 
-# Required tools share one Setup step, and optional tools the Optional
-# tools step, whose Review installs the missing optional one. A
+# A missing optional tool has a row of its own on Settings with Install,
+# and a present required one none. A
 # temporary manifest makes that tool required and adds two required
-# actionless steps. The real rows supply the spacing proof and controls.
-# The Tools link opens the existing requirement notice over Settings.
+# actionless steps, so Needs attention holds three rows. The real rows
+# supply the spacing proof and controls.
+# Install opens the existing requirement notice over Settings.
 settings_show acme.bare
-settings_setup
-# The required shell command is complete. The missing optional command
-# gives the Optional tools step its one install action.
-manager_tools() { ipc smoke itemTexts window vgs.settings Field | py_reply 'import json,sys; print(json.dumps([row for row in json.load(sys.stdin) if row and row[0] == "Tools"]))'; }
-manager_tool_links() { ipc smoke itemTexts window vgs.settings RowAction | py_reply 'import json,sys; print(json.dumps([row for row in json.load(sys.stdin) if row and "tools" in row[0].lower()]))'; }
-expect_poll "Setup combines the present required tool into one Done step" '[["Tools", "Done", "Every required tool is installed"]]' manager_tools
-expect "the missing optional tool gives the Optional tools step its Review" '[["Review all missing or outdated tools"]]' manager_tool_links
-settings_details
-expect_poll "Details draws the optional tool's purpose" drawn settings_label "A command no sandbox has"
+settings_settings
+# manager_work: the page's setup work, each row as its label, its kind in
+# Needs attention, its actions and its lines.
+manager_work() { ipc smoke setupRows window vgs.settings | py_reply 'import json,sys; print(json.dumps([[row["label"], row["kind"], [b["text"] for b in row["buttons"]], row["lines"]] for row in json.load(sys.stdin)]))'; }
+expect_poll "the missing optional tool alone has a row, with its purpose and its install" '[["vgs-smoke-absent", "", ["Install"], ["A command no sandbox has"]]]' manager_work
 manager_required_manifest="$bare/manifest.json"
 manager_required_saved="$sandbox/manager-required-manifest.json"
 cp -- "$manager_required_manifest" "$manager_required_saved"
@@ -941,21 +938,20 @@ expect_poll "the temporary fixture declares the capability its status entries ne
 manager_required_status() { settings_rows | py_reply 'import json,sys; rows=[row for row in json.load(sys.stdin) if row["id"] == "acme.bare"]; print(json.dumps([[entry["key"], entry["setup"], entry["report"]] for entry in rows[0]["status"]]) if len(rows) == 1 else "fixture-absent")'; }
 expect_poll "the current manager row holds both required unreported steps" '[["first", "required", "unreported"], ["second", "required", "unreported"]]' manager_required_status
 settings_show acme.bare
-settings_setup
-expect_poll "the missing required tool is one To do step" '[["Tools", "To do", "Review all missing or outdated tools", "vgs-smoke-absent (missing)"]]' manager_tools
-expect "the aggregate Tools step has one text link" '[["Review all missing or outdated tools"]]' manager_tool_links
-# The Setup section's required rows are groups (GroupList): two shown groups
-# of a list sit `groupList.gap` apart, within a pixel, with one Divider in
-# the gap. Where in the gap it sits follows the groups' drawn pixels, which
-# tst_grouplist.qml reads from an image. One control plants a copy of the
+settings_settings
+expect_poll "Needs attention holds the required tool and both steps VGS still checks" '[["vgs-smoke-absent", "todo", ["Install"], ["A command no sandbox has"]], ["First step", "waiting", [], ["Checking\u2026"]], ["Second step", "waiting", [], ["Checking\u2026"]]]' manager_work
+# Its rows are the groups of one box (GroupList): two shown groups
+# sit `groupList.paddingY` on each side of one Divider apart, within a
+# pixel. tst_grouplist.qml reads the drawn box from an image. One control plants a copy of the
 # same reading with the second group 8 px lower, one with the first
 # hairline gone and one with it 20 px low, inside the next group, which
 # the check refuses on each rule. `[]` is the pass.
 group_geometry() { # [gap|line|low]
-  local rows gap
+  local rows padding line
   rows="$(settings_geometry)" || return
-  gap="$(ipc smoke themeValue groupList.gap)" || return
-  python3 - "$rows" "$gap" "${1:-}" <<'PY'
+  padding="$(ipc smoke themeValue groupList.paddingY)" || return
+  line="$(ipc smoke themeValue divider.thickness)" || return
+  python3 - "$rows" "$((2 * padding + line))" "${1:-}" <<'PY'
 import json, re, sys
 sys.argv[1] = open(sys.argv[1]).read()
 words = [a for a in sys.argv[1:3] if not re.match(r"^(\[|-?[0-9])", a)]
@@ -998,14 +994,14 @@ if checked == 0 and not out: out.append("gaps=0")
 print(json.dumps(out))
 PY
 }
-geometry expect_poll "required Setup rows are groups a gap apart with a hairline in it" '[]' group_geometry
+geometry expect_poll "the rows of Needs attention are groups a gap apart with a hairline in it" '[]' group_geometry
 group_planted() { group_geometry "$1" | py_reply 'import json,sys; o=json.load(sys.stdin); print(any(sys.argv[1] in e for e in o))' "$2"; }
 expect "control: a second group 8 px lower is refused" True group_planted gap .gap1=
 expect "control: a missing hairline is refused" True group_planted line .hairlines=
 expect "control: a hairline inside the next group is refused" True group_planted low .hairline1=
-settings_press --type RowAction "Review all missing or outdated tools" || fail "the click on the Tools text link failed"
-expect_poll "the Tools link shows the requirement notice with the required command" '["acme.bare", ["vgs-smoke-absent"], ["vgs-smoke-absent"], false]' notice_shown
-expect "the Tools link leaves the Settings window open under the notice" 1 window_count Plugins
+settings_press --type Button Install || fail "the click on Install failed"
+expect_poll "Install shows the requirement notice with the required command" '["acme.bare", ["vgs-smoke-absent"], ["vgs-smoke-absent"], false]' notice_shown
+expect "Install leaves the Settings window open under the notice" 1 window_count Plugins
 expect_poll "the Settings request's notice holds the keyboard" true ipc smoke noticeFocused
 type_keys -k Escape || fail "sending Escape to the notice failed"
 expect_poll "Escape closes the Settings request's notice" null notice_shown
@@ -1024,9 +1020,8 @@ geometry expect_poll "the Details page's rows share the Settings fields' label e
 # The plugin page's header and metadata, on its Details page. The header row is at least
 # `size.control.md` tall; the back button's glyph, not its box, sits on the
 # content edge the page's first hint line starts at; the title's capital centre sits
-# on the row's centre; each read-only metadata row (Author, Version,
-# Source) use the same `row.height` as the Enabled row and setting rows,
-# and consecutive metadata rows sit `stack.row` apart. Each check holds
+# on the row's centre; each read-only metadata row (Author, Version)
+# uses the same `row.height` as the setting rows. Each check holds
 # within one pixel and reads containment, so a larger theme font passes.
 # The control plants a copy of the same reading with the back button 8 px
 # right, the title 8 px down and the first key/value row 8 px taller,
@@ -1061,7 +1056,8 @@ pages = [i for i, r in enumerate(rows) if r["type"] == "PluginPage" and shown(r)
 if len(pages) != 1: print(json.dumps(["pages=%d" % len(pages)])); sys.exit()
 under = lambda kind: [i for i, r in enumerate(rows) if r["type"] == kind and inside(i, pages[0]) and shown(r)]
 headers, backs, titles = under("PageHeader"), under("IconButton"), under("TitleButton")
-hints = [i for i, r in enumerate(rows) if r["displayedOwner"] and r.get("role") == "hint" and inside(i, pages[0]) and shown(r)]
+hints = [i for i, r in enumerate(rows) if r["displayedOwner"] and r.get("role") == "hint" and inside(i, pages[0]) and shown(r)
+    and headers and r["box"][1] >= rows[headers[0]]["box"][1] + rows[headers[0]]["box"][3]]
 if len(headers) != 1 or not backs or len(titles) != 1 or not hints:
     print(json.dumps(["headers=%d backs=%d titles=%d hints=%d" % (len(headers), len(backs), len(titles), len(hints))])); sys.exit()
 header, back, title = rows[headers[0]], rows[backs[0]], rows[titles[0]]
@@ -1192,7 +1188,7 @@ expect "a later write clears the refusal" ok ipc smoke invokeInstance window vgs
 # row disable it.
 expect "the window opens its own page" ok ipc smoke invokeInstance window vgs.settings openPlugin vgs.settings
 expect_poll "its own page is open" '"vgs.settings"' settings_page
-enabled_switch() { ipc smoke scopedWindowGeometry window vgs.settings Field Enabled Switch "" | py_reply 'import sys; print("drawn" if sys.stdin.read().startswith("[") else "absent")'; }
+enabled_switch() { ipc smoke namedWindowGeometry window vgs.settings Switch settings-enabled | py_reply 'import sys; print("drawn" if sys.stdin.read().startswith("[") else "absent")'; }
 expect_poll "its own page draws no Enabled switch" absent enabled_switch
 expected_errors+=('settings: vgs\.settings/action:enable refused: enabled=vgs\.settings reason=always-on')
 expect "the window's toggle is refused for its own plugin" "refused: enabled=vgs.settings reason=always-on" ipc smoke invokeInstanceArgs window vgs.settings setEnabled '{"args":["vgs.settings", false]}'

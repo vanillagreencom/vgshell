@@ -36,25 +36,23 @@
 # requires, in place of Configure and opens no script;
 # its control is a disposable manifest copy whose Configure requires
 # nothing, which launches the script with no notice. The Plugins list
-# marks Voice Setup needed, for voxtype and its bridge, with no warning
-# icon, since no optional tool is missing. The Voice page states voxtype missing once, in the
-# Requirements row on Setup: the tab draws no Setup section, no headline
-# and no step, since Install all missing installs it, and Settings draws
-# Configure and Choose model, which are no setup screens and whose
+# counts voxtype and its bridge on Voice's row. The Voice page states each
+# missing in its own row of Needs attention with Install, and dictation
+# waits under them; Settings draws
+# Configure and Details Choose model, which are no setup screens and whose
 # `requires` name voxtype, taking a press, which asks for voxtype first;
-# Details states no status of voxtype, missing or found. Once set up, the
-# section reads Ready with voxtype's version and the model. Install all
-# missing raises the
+# Details states no status of voxtype, missing or found. Once set up,
+# dictation leaves the group. Install raises the
 # notice for voxtype and its bridge, and its Install hands the terminal
 # voxtype-bin through the AUR helper, the row puts the stubs back as the
 # package step would, and the scan after the run closes the notice; Voice
-# then has the core start its daemon, and the section offers Set up, which
+# then has the core start its daemon, and dictation offers Set up, which
 # opens `core/dictation-setup`; its end with code 0 starts the daemon
-# again, Voice reads the model the stub then reports, and the section
-# reads Ready. Its control: the core's daemon ended by the row reads Set up
-# needed with Set up first, and Set up's run brings Ready back. With a
+# again, Voice reads the model the stub then reports, and the step
+# leaves the group. Its control: the core's daemon ended by the row brings
+# the step back with Set up, and Set up's run takes it away again. With a
 # stand-in daemon the row starts, as a voxtype user unit runs one, Voice
-# reads the daemon elsewhere and the section offers Stop the other voxtype,
+# reads the daemon elsewhere and the group offers Stop the other voxtype,
 # `vgs.voice/stop-other`; the row ends that daemon while the run is held,
 # and the run's end with code 0 has the core start its own daemon in the
 # same shell. Its control: a disposable VoiceLogic.js whose RESTART_TUIS
@@ -118,7 +116,7 @@
 # stops the dictation. A right click opens the widget menu, which reads
 # Hide, Voxtype Settings, Readme, Settings, and Voxtype Settings hands the terminal
 # Configure.
-# A refused start opens the existing correction on Setup: dictation's own
+# A refused start opens the existing correction on Settings: dictation's own
 # step for an absent or failed daemon, Other dictation service for a
 # foreign one.
 # A failed-state start reports pending while it retries. The open page
@@ -667,7 +665,7 @@ expect_poll "a missing model starts neither daemon nor follower" "daemon=0 follo
 expected_errors+=('WARN qml: voice: start refused: dictation=daemon-absent')
 expect "a start with a missing model is refused" "refused: dictation=daemon-absent" voice_toggle
 expect_poll "the absent daemon refusal opens the existing correction window" 1 window_count Plugins
-expect_poll "the absent daemon refusal shows Voice Setup" '"vgs.voice/Setup"' ipc smoke readInstance window vgs.settings shownPage
+expect_poll "the absent daemon refusal shows Voice's page" '"vgs.voice/Settings"' ipc smoke readInstance window vgs.settings shownPage
 expect "the absent daemon refusal keeps the setup action available" setup voice_setup_offered
 settings_page_close vgs.voice
 touch -- "$voice_installed"
@@ -1118,37 +1116,40 @@ pkg_stub '{"primary":{"id":"pacman","binary":"pacman"},"overlays":[{"id":"aur","
 voice_resumes() { ipc shell lent | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["notices"]["resumes"]))'; }
 # The notice's entries as [chip, the number of lines under it].
 voice_notice_groups() { ipc smoke noticeDrawn | py_reply 'import json,sys; print(json.dumps([[g[0], len(g[1])] for g in json.load(sys.stdin)["groups"]]))'; }
-# The required dictation step's chip and text actions, separate from Tools.
-voice_setup_section() { ipc smoke setupRows window vgs.settings | py_reply 'import json,sys; rows=[r for r in json.load(sys.stdin) if r["key"]=="setup"]; print(json.dumps({"chips":rows[0]["chips"],"buttons":[[b["text"],b["tone"],b["enabled"]] for b in rows[0]["buttons"]]}) if len(rows)==1 else "rows=%d" % len(rows))'; }
-voice_tools_step() { ipc smoke setupRows window vgs.settings | py_reply 'import json,sys; rows=[r for r in json.load(sys.stdin) if r["key"]=="required-tools"]; print(json.dumps([rows[0]["chips"], [b["text"] for b in rows[0]["buttons"]]]) if len(rows)==1 else "rows=%d" % len(rows))'; }
-# The Setup section's lines against Voice's own Setup value: the value's
+# The dictation step's row in Needs attention: its kind, its tags and its
+# actions, "rows=0" once it needs nothing. voice_tools_rows: the rows of
+# the tools that are missing.
+voice_setup_section() { ipc smoke setupRows window vgs.settings | py_reply 'import json,sys; rows=[r for r in json.load(sys.stdin) if r["key"]=="setup"]; print(json.dumps({"kind":rows[0]["kind"],"chips":rows[0]["chips"],"buttons":[[b["text"],b["enabled"]] for b in rows[0]["buttons"]]}) if len(rows)==1 else "rows=%d" % len(rows))'; }
+voice_tools_rows() { ipc smoke setupRows window vgs.settings | py_reply 'import json,sys; print(json.dumps([[r["label"], r["kind"], [b["text"] for b in r["buttons"]]] for r in json.load(sys.stdin) if r["key"].startswith("tool:") and r["kind"] != ""]))'; }
+# The dictation row's lines against Voice's own Setup value: the value's
 # action ("none" once set up), how many lines it holds, and whether the
-# section draws exactly those lines, in order, one under the other. VALUE,
+# row draws exactly those lines, in order, one under the other. VALUE,
 # when given, stands in for the service's value.
 voice_setup_lines() { # [VALUE]
   local value="${1-}"
   if [[ -z $value ]]; then value="$(ipc smoke readInstance service vgs.voice setupValue)" || return 1; fi
-  ipc smoke setupSection window vgs.settings | py_reply 'import json,sys
-v = json.loads(sys.argv[1]); want = v["lines"]; drawn = json.load(sys.stdin)["lines"]
+  ipc smoke setupRows window vgs.settings | py_reply 'import json,sys
+v = json.loads(sys.argv[1]); want = v["lines"]; drawn = [line for row in json.load(sys.stdin) if row["key"] == "setup" for line in row["lines"]]
 shown = any(drawn[i:i + len(want)] == want for i in range(len(drawn) - len(want) + 1))
 print(json.dumps({"action": v["action"] or "none", "lines": len(want), "drawn": shown}))' "$value"
 }
 # Control: Voice's own Setup value with its last line changed.
 voice_setup_value_changed() { ipc smoke readInstance service vgs.voice setupValue | py_reply 'import json,sys; v=json.load(sys.stdin); v["lines"][-1] += " (changed)"; print(json.dumps(v))'; }
-voice_setup_needed='{"chips": [["To do", "warning"]], "buttons": [["Set up", "accent", true]]}'
-voice_setup_ready='{"chips": [["Done", "success"]], "buttons": []}'
+voice_setup_needed='{"kind": "todo", "chips": [], "buttons": [["Set up", true]]}'
+voice_setup_waiting='{"kind": "waiting", "chips": [], "buttons": [["Set up", false]]}'
+voice_setup_ready=rows=0
 # The shown tab's Configure and Choose model, each as whether it is
 # drawn, then whether it takes a press. Configure is a More settings
-# screen on Settings; Choose model is a Details action.
-voice_screen() { # TEXT
+# button on Settings; Choose model is a Details action.
+voice_screen() { # TYPE TEXT
   local any on
-  any="$(ipc smoke shownWindowGeometry window vgs.settings RowAction "$1")" || return
-  on="$(ipc smoke windowGeometry window vgs.settings RowAction "$1")" || return
+  any="$(ipc smoke shownWindowGeometry window vgs.settings "$1" "$2")" || return
+  on="$(ipc smoke windowGeometry window vgs.settings "$1" "$2")" || return
   [[ $any == \[* ]] && any=drawn
   [[ $on == \[* ]] && on=enabled
   printf '%s %s\n' "$any" "$on"
 }
-voice_screens() { printf '%s, %s\n' "$(voice_screen Configure)" "$(voice_screen "Choose model")"; }
+voice_screens() { printf '%s, %s\n' "$(voice_screen Button Configure)" "$(voice_screen RowAction "Choose model")"; }
 voice_engine_installed() {
   cp -- "$sandbox/voice-voxtype.stub" "$voice_stub" && cp -- "$repo/scripts/smoke/fixtures/voxtype/wtype" "$voice_wtype" && cp -- "$sandbox/voice-bridge.stub" "$voice_bridge_stub" && chmod 755 "$voice_stub" "$voice_wtype" "$voice_bridge_stub"
 }
@@ -1166,14 +1167,11 @@ voice_enabled_notice() { # LABEL
   expect_poll "$1: enabling Voice without voxtype raises the notice for voxtype and its bridge" "$voice_asked" notice_shown
   voice_notice_escape "$1"
 }
-# Setup holds the step for another dictation service: its chip and the
-# action it offers.
-voice_other_service() { ipc smoke setupRows window vgs.settings | py_reply 'import json,sys; rows=[r for r in json.load(sys.stdin) if r["key"]=="otherService"]; print(json.dumps([rows[0]["chips"], [[b["text"],b["enabled"]] for b in rows[0]["buttons"]]]) if len(rows)==1 else "rows=%d" % len(rows))'; }
+# The row for another dictation service: its kind and the action it offers.
+voice_other_service() { ipc smoke setupRows window vgs.settings | py_reply 'import json,sys; rows=[r for r in json.load(sys.stdin) if r["key"]=="otherService"]; print(json.dumps([rows[0]["kind"], [[b["text"],b["enabled"]] for b in rows[0]["buttons"]]]) if len(rows)==1 else "rows=%d" % len(rows))'; }
 voice_offered_actions() { offered_actions vgs.voice | py_reply 'import json,sys; print(json.dumps([row for row in json.load(sys.stdin) if row[2]]))'; }
-# The Voice row of the Plugins list: its required Setup mark and the
-# absence of the removed optional-tool icon.
+# Whether the Voice row of the Plugins list draws an item.
 voice_list_mark() { ipc smoke scopedWindowGeometry window vgs.settings NavigationRow Voice "$1" "$2" | py_reply 'import sys; print("absent" if sys.stdin.read().strip() == "absent" else "drawn")'; }
-voice_list_marks() { printf '%s %s\n' "$(voice_list_mark Badge "Setup needed")" "$(voice_list_mark IconButton "Open setup")"; }
 # Voice holds `dictation`, and the shell finds no voxtype: the core's probe
 # does not start, at each start and each restart Voice asks for.
 expected_errors+=("${dictation_absent_errors[@]}")
@@ -1250,24 +1248,23 @@ expect "enabling Voice after the requires control is allowed" ok ipc shell setPl
 expect_poll "Voice builds after the requires control" True record_exists vgs.voice
 voice_enabled_notice "after the requires control"
 
-# The Plugins list marks Voice Setup needed, for its missing required
-# voxtype and bridge, with no separate optional-tool icon.
+# The Plugins list counts what Voice needs: voxtype and its bridge. The
+# dictation step waits for them and is not counted.
 settings_page_open vgs.voice
 expect "the window shows its list for Voice's row" '' ipc smoke invokeInstance window vgs.settings showList ''
 expect_poll "the list is shown for Voice's row" '""' ipc smoke readInstance window vgs.settings page
-expect_poll "without voxtype Voice's row draws Setup needed and no optional icon" "drawn absent" voice_list_marks
+expect_poll "without voxtype Voice's row counts its two missing tools" drawn voice_list_mark Badge 2
 settings_page_close vgs.voice
 settings_page_open vgs.voice
-settings_setup
-expect_poll "Setup keeps dictation pending without its required tools and offers Review on its row" '{"chips": [["To do", "warning"]], "buttons": [["Review all missing or outdated tools", "accent", true]]}' voice_setup_section
-expect_poll "Setup groups missing required tools in one pending step" '[[["To do", "warning"]], ["Review all missing or outdated tools"]]' voice_tools_step
-settings_tab_click Settings || fail "the click on Voice Settings failed"
+voice_tools_missing='[["voxtype", "todo", ["Install"]], ["voxtype-audio-bridge", "todo", ["Install"]]]'
+expect_poll "each missing required tool has a row with its install" "$voice_tools_missing" voice_tools_rows
+expect_poll "dictation waits for its tools, its action greyed" "$voice_setup_waiting" voice_setup_section
 expect_poll "Settings draws Configure alone, taking a press without voxtype" "drawn enabled, absent absent" voice_screens
 settings_tab_click Details || fail "the click on Voice Details failed"
 expect_poll "Details draws Choose model alone, taking a press without voxtype" "absent absent, drawn enabled" voice_screens
-settings_setup
+settings_settings
 expect_poll "the Voice page offers no dictation action without voxtype" '[]' voice_offered_actions
-expect_poll "the Tools step still offers its install text link" '[[["To do", "warning"]], ["Review all missing or outdated tools"]]' voice_tools_step
+expect_poll "the tools still offer their install" "$voice_tools_missing" voice_tools_rows
 
 # voice_launched_run KEY: the run id the core chose for the launch the
 # terminal was handed last, when that launch is KEY's, else nothing.
@@ -1313,15 +1310,15 @@ voice_run_end_refused() {
   if out="$(voice_run_end_stages "$1" "$2" "$3" 0 0 unmeasured "0 0 0" 2>&1)"; then echo read; else echo "${out#run-end-stages: unreadable=}"; fi
 }
 
-# Install all missing without voxtype: the notice installs voxtype and its
+# Install without voxtype: the notice installs voxtype and its
 # bridge, and the install opens no screen after it.
 forget_record
-expect "Install all missing without voxtype is answered" ok ipc smoke invokeInstance window vgs.settings installRequirements vgs.voice
-expect_poll "Install all missing without voxtype raises the notice" "$voice_asked" notice_shown
+settings_press --type Button Install Field voxtype || fail "the click on voxtype's Install failed"
+expect_poll "Install without voxtype raises the notice for both tools" "$voice_asked" notice_shown
 expect "the notice holds no screen to open after the install" '{}' voice_resumes
-expect_poll "the Install all missing notice holds the keyboard for Install" true ipc smoke noticeFocused
+expect_poll "the Install notice holds the keyboard for Install" true ipc smoke noticeFocused
 hold_runs
-type_keys -k Return || fail "sending Return to the Install all missing notice failed"
+type_keys -k Return || fail "sending Return to the Install notice failed"
 expect_poll "Install hands the terminal voxtype-bin through the AUR helper" "$(core_words core/requirements-install "Install requirements" org.vgs.tui pkg run install --manager aur voxtype-bin)" recorded
 voice_install_run="$(voice_launched_run core/requirements-install)" || fail "the install's launch record is unreadable"
 expect_poll "the notice records its install running" '["vgs.voice", ["voxtype", "voxtype-audio-bridge"], ["voxtype", "voxtype-audio-bridge"], true]' notice_shown
@@ -1357,18 +1354,16 @@ expect "the terminal is handed nothing once the install ended" absent recorded
 expect_poll "a found voxtype with no model starts no daemon" none voice_noted
 expect_poll "Voice reads the daemon absent until setup" "absent idle -" voice_state
 expect_poll "Set up is offered once voxtype is found and the model is missing" setup voice_setup_offered
-# Set up: the page's Setup section offers it first, and its press opens
+# Set up: the first row of Needs attention offers it, and its press opens
 # the core's dictation setup. The stand-in terminal runs `true` for it, so
 # the stub takes the state the setup leaves, which
 # scripts/test-vgshell-dictation.sh reads, before the run ends; its end
-# with code 0 starts the daemon again, and Voice then reads the model. The
-# page opens again on its Settings tab, and the row chooses Setup.
+# with code 0 starts the daemon again, and Voice then reads the model.
 settings_page_close vgs.voice
 settings_page_open vgs.voice
-settings_setup
-expect_poll "Tools reads Done after every required tool is present" '[[["Done", "success"]], []]' voice_tools_step
-expect_poll "the Setup section offers Set up alone" "$voice_setup_needed" voice_setup_section
-expect "the Setup section draws the service's one setup line for the missing model" '{"action": "setup", "lines": 1, "drawn": true}' voice_setup_lines
+expect_poll "an installed tool leaves Needs attention" '[]' voice_tools_rows
+expect_poll "dictation offers Set up alone" "$voice_setup_needed" voice_setup_section
+expect "its row draws the service's one setup line for the missing model" '{"action": "setup", "lines": 1, "drawn": true}' voice_setup_lines
 voice_setup_changed="$(voice_setup_value_changed)" || fail "control: the service's Setup value is unreadable"
 expect "control: a drawn line that differs from the service value reads undrawn" '{"action": "setup", "lines": 1, "drawn": false}' voice_setup_lines "$voice_setup_changed"
 voice_forget
@@ -1381,17 +1376,14 @@ release_runs
 expect_run_end "the dictation setup run ends" core/dictation-setup
 expect_poll "the setup run's end with code 0 starts the core's daemon again" "started" voice_noted
 expect_poll "Set up is withheld once the model is in place and the daemon runs" none voice_setup_offered
-# Done: the required step keeps the service's state line.
-expect_poll "the Setup section reads Ready and draws no step and no screen" "$voice_setup_ready" voice_setup_section
-expect "the Setup section draws the service's one Ready line" '{"action": "none", "lines": 1, "drawn": true}' voice_setup_lines
-settings_tab_click Settings || fail "the click on Voice Settings after installation failed"
+expect_poll "dictation leaves Needs attention once it is ready" "$voice_setup_ready" voice_setup_section
 expect_poll "Settings draws Configure alone, active with voxtype" "drawn enabled, absent absent" voice_screens
 settings_tab_click Details || fail "the click on Voice Details after installation failed"
 expect_poll "Details draws Choose model alone, active with voxtype" "absent absent, drawn enabled" voice_screens
-settings_setup
+settings_settings
 # Control: the core's daemon ended by the row, the stand-in whose pid its
-# own lock names, turns the same reading red: Setup needed, and Set up
-# first. Set up's run starts a daemon, and the step reads Done.
+# own lock names, turns the same reading red: the step is back with Set
+# up. Set up's run starts a daemon, and the step leaves again.
 expected_errors+=('WARN qml: dictation: daemon=failed reason=ended code=0$')
 voice_daemon_pid="$(cat -- "$rt_dir/voxtype/voxtype.lock")" || voice_daemon_pid=unread
 if [[ $voice_daemon_pid =~ ^[0-9]+$ && " $(dictation_processes pids) " == *" $voice_daemon_pid "* ]]; then
@@ -1400,8 +1392,8 @@ else
   fail "control: the stand-in daemon's pid is unreadable: $voice_daemon_pid"
 fi
 expect_poll "control: Voice reads the ended daemon failed" "failed idle -" voice_state
-expect_poll "control: an ended daemon draws Setup needed with Set up first" "$voice_setup_needed" voice_setup_section
-expect "control: the Setup section draws the service's one setup line for the ended daemon" '{"action": "setup", "lines": 1, "drawn": true}' voice_setup_lines
+expect_poll "control: an ended daemon brings the step back with Set up" "$voice_setup_needed" voice_setup_section
+expect "control: its row draws the service's one setup line for the ended daemon" '{"action": "setup", "lines": 1, "drawn": true}' voice_setup_lines
 # Keep the child failure true while these starts retry. A repaired child
 # correctly reaches ready and cannot be a continuing-failure control.
 voice_engine_failure='WARN qml: dictation: daemon=failed reason=ended code=1 stderr="Error: voxtype fixture cannot load its engine"$'
@@ -1410,7 +1402,7 @@ expected_errors+=('WARN qml: voice: start refused: dictation=daemon-starting' "$
 settings_page_close vgs.voice
 expect "the toggle shortcut delivers the failed-state retry" ok hypr dispatch 'hl.dsp.global("vgs.voice:toggle")'
 expect_poll "the failed toggle opens the existing correction window" 1 window_count Plugins
-expect_poll "the failed toggle shows Voice Setup" '"vgs.voice/Setup"' ipc smoke readInstance window vgs.settings shownPage
+expect_poll "the failed toggle shows Voice's page" '"vgs.voice/Settings"' ipc smoke readInstance window vgs.settings shownPage
 expect_poll "the failed toggle draws the existing setup action" "$voice_setup_needed" voice_setup_section
 expect_poll "the pending toggle retry publishes the actual continuing failure" "failed idle -" voice_state
 expect_log "the intentional engine failure logs its bounded diagnostic" 1 "$voice_engine_failure"
@@ -1419,7 +1411,7 @@ settings_page_close vgs.voice
 voice_widget_point
 hover "$((voice_widget_x - 1))" "$voice_widget_y" && click "$voice_widget_x" "$voice_widget_y" || fail "the failed daemon microphone click failed"
 expect_poll "the failed microphone click opens the existing correction window" 1 window_count Plugins
-expect_poll "the failed microphone click shows Voice Setup" '"vgs.voice/Setup"' ipc smoke readInstance window vgs.settings shownPage
+expect_poll "the failed microphone click shows Voice's page" '"vgs.voice/Settings"' ipc smoke readInstance window vgs.settings shownPage
 expect_poll "the failed microphone click draws the existing setup action" "$voice_setup_needed" voice_setup_section
 expect_poll "the pending microphone retry publishes the actual continuing failure" "failed idle -" voice_state
 expect_poll "continuing failure leaves no child or follower" 'daemon=0 follower=0 other=0' dictation_processes all
@@ -1442,7 +1434,6 @@ expect_poll "the restored service reads the continuing child failure" "failed id
 : >"$sandbox/voxtype-loading"
 rm -f -- "${sandbox:?}/voxtype-daemon-fail"
 settings_page_open vgs.voice
-settings_setup
 voice_forget
 forget_record
 expect "Set up after the ended daemon is answered" ok settings_act vgs.voice setup
@@ -1455,7 +1446,7 @@ expect "the pending child already has completed engine and model readings" 'star
 voice_setup_phase() { ipc smoke readInstance service vgs.voice setupValue | py_reply 'import json,sys; s=json.load(sys.stdin); print(json.dumps([s["tone"], s["action"], s["lines"]]))'; }
 expect "pending setup publishes information without a failure or action" '["info", "", []]' voice_setup_phase
 rm -f -- "${sandbox:?}/voxtype-loading"
-expect_poll "the Setup section reads Ready again" "$voice_setup_ready" voice_setup_section
+expect_poll "dictation leaves Needs attention again" "$voice_setup_ready" voice_setup_section
 expect_poll "the three dictation shortcuts and the release companion are registered after setup" 4 voice_shortcuts
 expect_poll "the daemon reads idle before the test dictation" "ready idle -" voice_state
 voice_forget
@@ -1533,13 +1524,12 @@ voice_stop_other() { # LABEL
   expect "$1: the core tried no second daemon" none voice_noted
   expect_poll "$1: Voice reports another voxtype to stop" stop voice_setup_offered
   settings_page_open vgs.voice
-  settings_setup
-  expect_poll "$1: Setup reads Not available and offers no stop action" '{"chips": [["Not available", "neutral"]], "buttons": []}' voice_setup_section
+  expect_poll "$1: dictation waits and offers no stop action" "$voice_setup_waiting" voice_setup_section
   settings_page_close vgs.voice
   expect "$1: a start beside the other daemon is refused" "refused: dictation=daemon-elsewhere" voice_toggle
   expect_poll "$1: the foreign daemon refusal opens the correction window" 1 window_count Plugins
-  expect_poll "$1: the foreign daemon refusal opens Voice Setup" '"vgs.voice/Setup"' ipc smoke readInstance window vgs.settings shownPage
-  expect_poll "$1: Setup offers Stop on the Other dictation service step" '[[["To do", "warning"]], [["Stop the other voxtype", true]]]' voice_other_service
+  expect_poll "$1: the foreign daemon refusal opens Voice's page" '"vgs.voice/Settings"' ipc smoke readInstance window vgs.settings shownPage
+  expect_poll "$1: the Other dictation service row offers Stop" '["todo", [["Stop the other voxtype", true]]]' voice_other_service
   voice_stop_other_before="$(voice_stop_other_end)" || voice_stop_other_before=unread
   forget_record
   hold_runs

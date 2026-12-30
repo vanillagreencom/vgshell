@@ -3783,17 +3783,16 @@ settings_page_close() {
   expect_poll "the Settings window is gone after $1's steps" 0 window_count Plugins
 }
 # A plugin page's pages (TabPages): a page opened by its id shows
-# Settings; its setup steps, stored keys and setup screens are on Setup,
-# a tab only a plugin with something to set up has; its description,
-# listing, Manage and Status are on Details, and its Requirements on Setup
-# when the page has that tab, else on Details. settings_tab: the index of
+# Settings, with what needs the user first and its choices, extras and
+# stored keys; its description, its readings, its tools and its listing
+# are on Details. settings_tab: the index of
 # the page shown, 0 for Settings. settings_tab_text: the shown tab's text.
 # settings_tab_click TEXT: a real click on the strip's tab TEXT, brought
 # into view first, once the tab reports the pointer, through point_item; it
 # fails at the press with the cause when the tab never does.
 # settings_details: the mapped window's page moved to Details by that
 # click, for every row that reads or presses something drawn there.
-# settings_setup: the same for Setup.
+# settings_settings: the same for Settings.
 settings_tab() { ipc smoke readDescendant window vgs.settings TabPages currentIndex; }
 settings_tab_click() {
   local shown
@@ -3809,10 +3808,10 @@ settings_details() {
   settings_tab_click Details || fail "the click on the Details tab failed"
   expect_poll "the plugin page shows Details" Details settings_tab_text
 }
-settings_setup() {
-  expect_poll "the Settings window is mapped for its Setup page" 1 window_count Plugins
-  settings_tab_click Setup || fail "the click on the Setup tab failed"
-  expect_poll "the plugin page shows Setup" Setup settings_tab_text
+settings_settings() {
+  expect_poll "the Settings window is mapped for its Settings page" 1 window_count Plugins
+  settings_tab_click Settings || fail "the click on the Settings tab failed"
+  expect_poll "the plugin page shows Settings" Settings settings_tab_text
 }
 # hypr_lua_save NAME: the nested hyprland.lua copied to
 # $sandbox/hyprland-NAME.lua before a row appends its own lines;
