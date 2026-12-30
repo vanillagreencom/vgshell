@@ -23,14 +23,11 @@ import qs.Ui
 // divided alike whatever holds it. `inkAbove` and `inkBelow` are where
 // the first shown group's drawn content starts and the last one's ends, so
 // an outer list and a section after the list measure from that ink.
-// `boxed` draws the groups as the rows of one outlined box: the hairline
+// `boxed` puts the groups in one full-width row list: the hairline
 // between two runs from side to side on the upper row's own bottom edge,
-// after its padding, and the box is what a neighbour measures from; a
-// list with no row draws none. Each
-// row is padded by itself, as an entry with a plate of its own is, or, while
-// `padsRows` holds, by the box, `groupList.paddingX` at its sides and
-// `groupList.paddingY` above and below it, as a section's key/value rows
-// are. The box has no fill, so a fill inside a row stands out in it.
+// after its padding. Each row pads itself, as an entry with a plate of
+// its own does, or takes `groupList.paddingY` above and below it while
+// `padsRows` holds. The sides align with the section title.
 Item {
     id: root
 
@@ -38,8 +35,6 @@ Item {
 
     property bool boxed: false
     property bool padsRows: false
-    readonly property real frame: boxed ? Theme.card.borderWidth : 0
-    readonly property real sidePadding: boxed && padsRows ? Theme.groupList.paddingX : 0
     readonly property real rowPadding: boxed && padsRows ? Theme.groupList.paddingY : 0
 
     readonly property real inkAbove: boxed ? 0 : column.shown.length === 0 ? 0 : Theme.inkAbove(column.shown[0])
@@ -65,17 +60,8 @@ Item {
     // the other while those bindings still run.
     // https://doc.qt.io/qt-6/qml-qtquick-controls-control.html#availableWidth-prop
     width: parent instanceof T.Control ? parent.availableWidth : parent ? parent.width : implicitWidth
-    implicitWidth: column.implicitWidth + 2 * (frame + sidePadding)
-    implicitHeight: column.shown.length === 0 ? 0 : column.implicitHeight + 2 * frame
-
-    Rectangle {
-        visible: root.boxed && column.shown.length > 0
-        anchors.fill: parent
-        color: "transparent"
-        radius: Theme.card.radius
-        border.color: Theme.card.border
-        border.width: root.frame
-    }
+    implicitWidth: column.implicitWidth
+    implicitHeight: column.implicitHeight
 
     // The groups in order, as a Column lays out its children: only those
     // shown and sized, each gap set by the group under it.
@@ -96,9 +82,7 @@ Item {
 
         function place() { shown.forEach((child, i) => { child.y = tops[i]; }); }
 
-        x: root.frame + root.sidePadding
-        y: root.frame
-        width: root.width - 2 * x
+        width: root.width
         implicitWidth: Math.max(0, ...shown.map(child => child.width))
         implicitHeight: shown.length === 0 ? 0 : tops[tops.length - 1] + shown[shown.length - 1].height + root.rowPadding
         onTopsChanged: place()
@@ -112,9 +96,8 @@ Item {
         model: ScriptModel { values: root.hairlines.map((y, place) => place) }
         Divider {
             required property int index
-            x: root.frame
             y: root.hairlines[index] ?? 0
-            width: root.width - 2 * root.frame
+            width: root.width
             color: Theme.groupList.divider
         }
     }

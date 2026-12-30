@@ -3,11 +3,11 @@ import Quickshell
 import qs.Commons
 import qs.Ui
 
-// The setup work that needs the user, as one titled box of rows: the rows
+// The setup work that needs the user, as one titled list of rows: the rows
 // of SetupState.setupProblems in the order it gives them, on a plugin's
 // Settings page and in a plugin's own window or panel. It draws nothing
-// while there is none. A row has its label and why at the left, and at the
-// right the Failed tag of a failed row alone and its action. The first
+// while there is none. A failed row has its Failed tag beside its label.
+// The action stands at the right. The first
 // action of the group is the one filled button of the page while `filled`
 // holds. A waiting row offers its action greyed, and a row VGS still
 // checks a spinner in its place, so no row jumps when the check ends. No
@@ -61,10 +61,11 @@ Section {
                 required property var modelData
                 width: parent === null ? 0 : parent.width
                 label: modelData.label
+                tag: modelData.kind === "failed" ? "Failed" : ""
+                tagTone: "danger"
                 referenced: root.referencedKey === modelData.key
-                // Actions too wide for the room beside the label, as in a
-                // flyout, stand under it.
-                inline: actions.lineWidth <= width - Theme.field.labelWidth - Theme.field.labelGap
+                inline: true
+                controlMinimumWidth: actions.widest
                 marksHelp: false
                 hint: modelData.text
                 hintLink: modelData.link === null ? "" : modelData.link.text
@@ -74,18 +75,13 @@ Section {
                 lines: modelData.lines
                 output: modelData.output
 
-                // The tag and the actions wrap once they pass half the row.
+                // The actions wrap once they pass half the row.
                 RowActions {
                     id: actions
                     gap: Theme.stack.inline
                     readonly property real widest: Math.max(0, ...shown.map(child => child.width))
                     width: Math.min(implicitWidth, Math.max(row.valueWidth, Math.floor(row.width / 2), widest))
 
-                    Badge {
-                        visible: row.modelData.kind === "failed"
-                        text: "Failed"
-                        tone: "danger"
-                    }
                     Spinner {
                         visible: row.modelData.checking
                         Accessible.role: Accessible.Animation

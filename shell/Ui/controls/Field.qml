@@ -51,6 +51,9 @@ Column {
     id: root
 
     property string label: ""
+    property string tag: ""
+    property string tagTone: "neutral"
+    property real controlMinimumWidth: Theme.field.minWidth
     property var setupBlock: null
     property Item setupEditor: null
     property Item stackedSetup: null
@@ -119,7 +122,7 @@ Column {
             setupBlock: Qt.binding(() => root.inline ? null : root.setupBlock),
             editor: Qt.binding(() => root.setupEditor),
             screenOwner: root,
-            x: Qt.binding(() => Math.min(fieldLabel.implicitWidth, fieldLabel.width))
+            x: Qt.binding(() => Math.min(fieldLabel.implicitWidth, fieldLabel.width) + Theme.stack.inline)
         });
         if (mark === null) throw new Error(component.errorString());
         mark.y = Qt.binding(() => -fieldLabel.topForCapCenter(mark.height));
@@ -164,7 +167,7 @@ Column {
             referenced: root.referenced && labelLine.visible
             title: root.label
             info: root.labelTooltip === "" ? root.info : root.info === "" ? root.labelTooltip : root.labelTooltip + "\n" + root.info
-            width: Math.max(0, parent.width - (root.stackedSetup === null ? 0 : root.stackedSetup.width))
+            width: Math.max(0, parent.width - (root.stackedSetup === null || root.stackedSetup.width === 0 ? 0 : root.stackedSetup.width + Theme.stack.inline))
             wrapMode: Text.Wrap
             onInfoPageActivated: (page, tab) => root.infoPageActivated(page, tab)
         }
@@ -175,6 +178,9 @@ Column {
         id: controlRow
         width: root.bodyWidth
         label: root.label
+        tag: root.tag
+        tagTone: root.tagTone
+        controlMinimumWidth: root.controlMinimumWidth
         setupBlock: root.setupBlock
         setupEditor: root.setupEditor
         referenced: root.referenced
