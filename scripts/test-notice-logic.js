@@ -62,9 +62,9 @@ function suite(ctx, check) {
     // noticeRequest: [name, missing, trigger, commands, want as
     // [answer, commands, required]].
     const requestRows = [
-        ["installed lists every missing command and requires the needed ones", allMissing, "installed", undefined, ["ok", ["vgs-one", "vgs-two", "vgs-bare", "vgs-nix"], ["vgs-one", "vgs-nix"]]],
-        ["enabled asks as installed does", allMissing, "enabled", undefined, ["ok", ["vgs-one", "vgs-two", "vgs-bare", "vgs-nix"], ["vgs-one", "vgs-nix"]]],
-        ["only optional commands missing raise no notice", ["vgs-two", "vgs-bare"], "enabled", undefined, ["satisfied", ["vgs-two", "vgs-bare"], []]],
+        ["installed lists and requires the missing commands the plugin needs, no optional one", allMissing, "installed", undefined, ["ok", ["vgs-one", "vgs-nix"], ["vgs-one", "vgs-nix"]]],
+        ["enabled asks as installed does", allMissing, "enabled", undefined, ["ok", ["vgs-one", "vgs-nix"], ["vgs-one", "vgs-nix"]]],
+        ["only optional commands missing raise no notice", ["vgs-two", "vgs-bare"], "enabled", undefined, ["satisfied", [], []]],
         ["nothing missing raises no notice", [], "installed", undefined, ["satisfied", [], []]],
         ["a request lists and requires the commands it names alone, an optional one too", allMissing, "requested", ["vgs-two"], ["ok", ["vgs-two"], ["vgs-two"]]],
         ["a request of seventeen commands", allMissing, "requested", Array(17).fill("vgs-one"), ["ok", ["vgs-one"], ["vgs-one"]]],
@@ -677,10 +677,9 @@ suite(load(LOGIC), report);
 // around it; the suite must fail on every copy. The copy sits at the
 // judge's own place in a temporary tree, beside the files it imports.
 const CONTROLS = [
-    ["installed requires only the needed commands", "required = listed.filter(function (row) { return !row.optional; });", "required = listed;"],
+    ["installed asks for the commands the plugin needs alone", "return row.state === \"missing\" && !row.optional;", "return row.state === \"missing\";"],
     ["a request takes no more commands than an offer", "(trigger !== \"requested\" && commands.length > NOTICE_OFFER_MAX)", "commands.length > NOTICE_OFFER_MAX"],
-    ["installed lists only missing commands", "listed = rows.filter(function (row) { return row.state === \"missing\"; });", "listed = rows;"],
-    ["an install or enable trigger lists no outdated command", "listed = rows.filter(function (row) { return row.state === \"missing\"; });", "listed = rows.filter(function (row) { return row.state !== \"present\"; });"],
+    ["an install or enable trigger lists no outdated command", "return row.state === \"missing\" && !row.optional;", "return !row.optional;"],
     ["an unchanged run names a requirement of the manager that ran", "r.package !== null && r.package.manager === ran.manager && (", "r.package !== null && ("],
     ["a package the press updated is judged outdated", "var stillOutdated = judged(ran.updates, \"outdated\");", "var stillOutdated = function () { return false; };"],
     ["a package the press installed is judged missing", "var stillMissing = judged(ran.installs, \"missing\");", "var stillMissing = function () { return false; };"],
@@ -718,7 +717,7 @@ const CONTROLS = [
     ["an offer names declared commands", "        if (undeclared.length > 0)\n", "        if (false)\n"],
     ["an offer lists only missing commands", "return row.state !== \"present\" && commands.indexOf(row.name) !== -1;", "return commands.indexOf(row.name) !== -1;"],
     ["an offer of nothing lacking is satisfied", "answer: listed.length === 0 ? \"satisfied\" : \"ok\"", "answer: \"ok\""],
-    ["nothing required is satisfied", "answer: required.length === 0 ? \"satisfied\" : \"ok\"", "answer: \"ok\""],
+    ["nothing required is satisfied", "answer: listed.length === 0 ? \"satisfied\" : \"ok\"", "answer: \"ok\""],
     ["a held plugin's notice is merged", "    if (at !== -1) {\n", "    if (false) {\n"],
     ["a merge keeps the held commands", "var union = function (held, added) { return held.concat(", "var union = function (held, added) { return [].concat(added, "],
     ["a suggestion rests", "if (trigger === \"suggested\" && hasOwn(rest, id) && rest[id] > now)", "if (false)"],

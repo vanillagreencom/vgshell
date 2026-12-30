@@ -3162,9 +3162,9 @@ function noticeOwnerError(owner, owners, enabled) {
 // requirement names the notice lists and `required` those that keep it open
 // while missing or outdated. `answer` is "ok",
 // "satisfied" when `required` is empty and no notice is due, or a refusal.
-// The install and enable triggers list every missing requirement and require
-// those the plugin does not mark optional, so a plugin lacking only optional
-// requirements raises none. Neither lists an outdated one: both judge
+// The install and enable triggers list and require each missing requirement
+// the plugin does not mark optional: an optional one waits for the press on
+// its own row of Settings. Neither lists an outdated one: both judge
 // before the version read they start has returned, so a plugin whose only
 // lack is an outdated command raises no notice by them, and its page offers
 // the update. A request, an offer, a suggestion and a choice list and
@@ -3184,14 +3184,10 @@ function noticeRequest(manifest, missing, versions, trigger, commands) {
             return { answer: "refused: requirement=" + tuiLabel(undeclared[0]) + " reason=undeclared", commands: [], required: [] };
     }
     var rows = requirementRows(manifest, missing, versions);
-    var listed;
-    var required;
     switch (trigger) {
     case "installed":
     case "enabled":
-        listed = rows.filter(function (row) { return row.state === "missing"; });
-        required = listed.filter(function (row) { return !row.optional; });
-        break;
+        return noticeListing(rows, rows.filter(function (row) { return row.state === "missing" && !row.optional; }).map(function (row) { return row.name; }));
     case "offered":
     case "suggested":
     case "requested":
@@ -3200,8 +3196,6 @@ function noticeRequest(manifest, missing, versions, trigger, commands) {
     default:
         throw new Error("notices: trigger " + JSON.stringify(trigger) + " is not one of " + NOTICE_TRIGGERS.join(", "));
     }
-    var nameOf = function (row) { return row.name; };
-    return { answer: required.length === 0 ? "satisfied" : "ok", commands: listed.map(nameOf), required: required.map(nameOf) };
 }
 
 // The notice that lists and requires each of COMMANDS that ROWS,
