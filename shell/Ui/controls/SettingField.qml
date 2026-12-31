@@ -447,7 +447,7 @@ Column {
                     const preset = root.spec.presets[root.offerIndex(token)];
                     return preset.label === undefined ? token : preset.label;
                 }).join(", ")
-            disabledReason: root.editable ? "" : "Turn on this plugin to change its settings."
+            enabled: root.editable
 
             Menu {
                 id: choicesMenu

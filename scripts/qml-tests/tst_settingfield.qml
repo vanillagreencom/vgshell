@@ -1803,6 +1803,8 @@ compare(following.y - customDescribed.y - customDescribed.height, settingRows.sp
             keyClick(Qt.Key_Return);
             try { compare(menu.opened && select.listOpen, true); }
             finally { menu.close(); }
+            languages.editable = false;
+            compare([select.enabled, select.lock.locked], [false, false], "off, it fades as a single choice does");
         }
     }
 }
