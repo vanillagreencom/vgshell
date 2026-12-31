@@ -36,6 +36,7 @@ Item {
     })
     Component { id: serviceComponent; Updates.Service {} }
     Component { id: windowComponent; Updates.Window {} }
+    Component { id: questionComponent; Updates.Question {} }
     Component { id: settingComponent; SettingField { width: 480 } }
     UnitCase {
         id: tests
@@ -774,7 +775,8 @@ Item {
             verify(!reboot.visible);
             process("engine-qt").finish(0, 0, "state match\n", "");
             compareRestart(true, false);
-            compare(root.values.lastAuto, daily);
+            const kept = root.values.lastAuto;
+            compare([kept.status, kept.cause, kept.logRun, kept.restartHeld], [daily.status, daily.cause, daily.logRun, true]);
             verify(notice.visible && !notice.text.includes(warning));
             compare(notice.linkText, "See log");
         }
@@ -807,6 +809,10 @@ Item {
                 delete raw.settings.autoUpdate;
                 delete raw.settings.autoTime;
                 delete raw.status.accessState.setting;
+                for (const key of ["autoSystem", "autoMise", "autoAur", "autoVgs"]) {
+                    delete raw.schema[key];
+                    delete raw.settings[key];
+                }
                 for (const requirement of raw.requirements)
                     if (requirement.setting === "autoUpdate") delete requirement.setting;
             }
@@ -821,7 +827,7 @@ Item {
             const grants = [];
             const facade = Object.assign({}, root.facade, {
                 autoUpdate: { run: () => { runs += 1; return "ok"; },
-                    autoGrantReport: PluginLogic.autoGrantReport,
+                    autoGrantReport: PluginLogic.autoGrantReport, autoRight: PluginLogic.autoRight,
                     access: { pending: false, result: "idle" },
                     retryAccess: () => { grants.push("retry"); return "ok"; } }
             });
@@ -862,18 +868,25 @@ Item {
             function underSwitch() {
                 return PluginLogic.statusRows(manifest, root.values).filter(row => row.setup === "optional" && row.setting === "autoUpdate").map(row => row.key);
             }
+            // The source switches the page draws now, with their values.
+            function sources() {
+                const settings = PluginLogic.deliveredSettings(user, manifest).settings;
+                const withheld = PluginLogic.withheldFields(manifest, root.values, settings);
+                return ["autoSystem", "autoMise", "autoAur", "autoVgs"].filter(key => !withheld.includes(key)).map(key => settings[key]);
+            }
             toggle.apply.connect(pressSwitch);
             time.apply.connect(value => save(time.key, value));
             deliver();
             const control = descendants(toggle).find(item => item instanceof Switch);
             const selector = descendants(time).find(item => item instanceof Select);
             compare([control.checked, time.visible, service.autoDue], [false, false, 0]);
-            compare([attention(), underSwitch()], [[], []]);
+            compare([attention(), underSwitch(), sources()], [[], [], []]);
             control.click();
             compare([control.checked, time.visible, root.values.accessState.pending], [false, false, true]);
             compare(attention(), []);
             confirmSwitch();
             compare([control.checked, time.visible, time.value, runs], [true, true, "03:00", 0]);
+            compare(sources(), [true, true, true, true]);
             compare(selector.model[selector.currentIndex].value, "03:00");
             verify(service.autoDue > Date.now());
             compare(grants, []);
@@ -924,7 +937,7 @@ Item {
         function test_auto_access_reads_only_when_needed_and_discards_old_answers() {
             const access = { pending: false, result: "idle" };
             const facade = Object.assign({}, root.facade, { settings: { autoUpdate: false },
-                autoUpdate: { access: access, autoGrantReport: PluginLogic.autoGrantReport, retryAccess: () => "ok" } });
+                autoUpdate: { access: access, autoGrantReport: PluginLogic.autoGrantReport, autoRight: PluginLogic.autoRight, retryAccess: () => "ok" } });
             service.shell = facade;
             compare(service.grantState, "unread");
             compare(ProcessRegistry.processes.filter(row => row.running && row.command.includes("auto-status")).length, 0);
@@ -935,11 +948,11 @@ Item {
             reader.finish(1, 0, "", "sudo: a password is required");
             compare([service.grantState, root.values.accessState.tone, root.values.autoAccess.action], ["unknown", "info", undefined]);
             service.readAutoAccess();
-            service.shell = Object.assign({}, facade, { autoUpdate: { access: { pending: true, result: "pending" } } });
+            service.shell = Object.assign({}, facade, { autoUpdate: { autoRight: PluginLogic.autoRight, access: { pending: true, result: "pending" } } });
             reader.finish(0, 0, "auto-access=inactive\n", "");
             compare([reader.running, root.values.accessState.pending], [false, true]);
             service.shell = Object.assign({}, facade, { autoUpdate: { access: { pending: false, result: "unconfirmed" },
-                autoGrantReport: PluginLogic.autoGrantReport, retryAccess: () => "ok" } });
+                autoGrantReport: PluginLogic.autoGrantReport, autoRight: PluginLogic.autoRight, retryAccess: () => "ok" } });
             compare(reader.running, true);
             reader.failStart();
             compare([service.grantState, root.values.autoAccess.action], ["unknown", "remove"]);
@@ -952,18 +965,256 @@ Item {
             reader.finish(0, 0, "auto-access=inactive\n", "");
             compare(root.values.autoAccess.action, undefined);
         }
+        // The right belongs to System packages. The daily run itself keeps
+        // its slot for the other sources.
+        function test_access_follows_the_system_switch_data() {
+            return [
+                { tag: "both on", settings: { autoUpdate: true, autoSystem: true }, grant: "inactive", action: "retry" },
+                { tag: "System packages off", settings: { autoUpdate: true, autoSystem: false }, grant: "inactive", action: undefined },
+                { tag: "System packages off, right left over", settings: { autoUpdate: true, autoSystem: false }, grant: "active", action: "remove" }
+            ];
+        }
+        function test_access_follows_the_system_switch(data) {
+            service.shell = Object.assign({}, root.facade, { settings: Object.assign({ autoTime: "03:00" }, data.settings),
+                status: Object.assign({}, root.facade.status, { viewed: true }),
+                autoUpdate: { autoRight: PluginLogic.autoRight, autoGrantReport: PluginLogic.autoGrantReport,
+                    access: { pending: false, result: "idle" }, retryAccess: () => "ok" } });
+            // A later read replaces one that is still in flight.
+            while (service.grantState === "checking") process("auto-status").finish(0, 0, "auto-access=" + data.grant + "\n", "");
+            compare(root.values.autoAccess.action, data.action);
+            compare(root.values.accessState.hidden, true);
+            verify(service.autoDue > Date.now());
+            if (data.action !== undefined) compare(root.handlers.setup({ key: "autoAccess", action: data.action }), "ok");
+        }
+
+        // A host for the plugin's one panel, with SummonHost's order: a
+        // summon of an open panel hands it the new payload, and every way
+        // out calls close() once.
+        property var panel: null
+        property var opened: []
+        function dropPanel() {
+            const gone = panel;
+            panel = null;
+            gone.close();
+            gone.destroy();
+        }
+        function promptShell(extra) {
+            return Object.assign({}, root.facade, {
+                surfaces: {
+                    summon: (kind, payload) => {
+                        if (panel === null) {
+                            panel = questionComponent.createObject(root, { width: 480, height: 600 });
+                            panel.shell = service.shell;
+                        }
+                        panel.open(payload);
+                        return "ok";
+                    },
+                    hide: kind => {
+                        if (kind !== "panel" || panel === null) return "ok";
+                        if (panel.holdsHide()) return "refused: held=vgs.updates";
+                        dropPanel();
+                        return "ok";
+                    }
+                },
+                tui: { state: {}, run: (name, args) => { opened.push([name, args]); return "ok"; } },
+                autoUpdate: { autoRight: PluginLogic.autoRight, state: { running: false, endedRun: "7-1", endedAt: "2026-11-21T12:00:00.000Z" } }
+            }, extra);
+        }
+        function record(lists) {
+            return Object.assign({ run: "7-1", open: true, reviewed: true, ready: [], flagged: [], waiting: [] }, lists);
+        }
+        readonly property var clean: ({ base: "one", tree: "aa", names: ["one"], version: "2" })
+        readonly property var flagged: ({ base: "two", tree: "bb", names: ["two", "two-docs"], version: "3", concerns: ["It downloads a program."], brings: ["helper"] })
+        // A later read replaces one that is still in flight.
+        function answerRecord(reading) {
+            verify(writer("prepared") !== undefined, "the service reads the record");
+            while (writer("prepared") !== undefined) writer("prepared").finish(0, 0, JSON.stringify(reading), "");
+        }
+        function button(text) { return descendants(panel).find(item => item.text === text && typeof item.clicked === "function" && item.visible); }
+        function writer(word) { return ProcessRegistry.processes.find(row => row.running && row.command[2] === word); }
+        function pending(word) { return ProcessRegistry.processes.filter(row => row.running && row.command[1] === "pkg" && row.command[2] === word).map(row => row.command.slice(3)); }
+        // A shell start: the service reads the record and asks what is owed.
+        function startPrompt(reading, extra) {
+            opened = [];
+            panel = null;
+            service.destroy();
+            wait(0);
+            ProcessRegistry.clear();
+            service = createTemporaryObject(serviceComponent, root);
+            service.shell = promptShell(extra);
+            answerRecord(reading);
+        }
+        function endPrompt() { if (panel !== null) dropPanel(); wait(0); }
+
+        function test_prompt_opens_only_while_it_is_owed_data() {
+            return [{ tag: "owed", open: true }, { tag: "closed before", open: false }];
+        }
+        function test_prompt_opens_only_while_it_is_owed(data) {
+            startPrompt(record({ open: data.open, ready: [clean] }));
+            compare(panel !== null, data.open);
+            endPrompt();
+        }
+        function test_prompt_opens_at_the_end_of_the_run() {
+            startPrompt(record({ run: null, open: false }), { autoUpdate: { autoRight: PluginLogic.autoRight, state: { running: true, startedAt: "2026-11-21T12:00:00.000Z", endedRun: null } } });
+            compare([panel, pending("prepared").length], [null, 0]);
+            service.shell = promptShell();
+            answerRecord(record({ ready: [clean] }));
+            compare(panel.question, "prepared");
+            endPrompt();
+        }
+        function test_prompt_shows_every_state_and_starts_away_from_the_buttons() {
+            startPrompt(record({ ready: [clean], flagged: [flagged], waiting: [{ names: ["three"], reason: "It needs four first." }] }));
+            verify(waitForPolish(panel.Window.window));
+            const lines = displayedTextItems(panel).map(item => displayedText(item));
+            for (const line of ["one", "2", "two, two-docs", "3", "It downloads a program.\nAlso installs helper.", "three", "It needs four first."])
+                verify(lines.includes(line), "the prompt shows " + line);
+            compare([button("Install") !== undefined, button("Update anyway") !== undefined, button("Leave it out") !== undefined], [true, true, true]);
+            panel.initialFocus.forceActiveFocus(Qt.OtherFocusReason);
+            for (const key of [Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space]) keyClick(key);
+            compare(opened, []);
+            keyClick(Qt.Key_Tab);
+            verify(!panel.initialFocus.activeFocus, "Tab leaves the body");
+            endPrompt();
+        }
+        function test_prompt_says_when_nothing_was_reviewed_data() {
+            return [{ tag: "reviewed", reviewed: true }, { tag: "not reviewed", reviewed: false }];
+        }
+        function test_prompt_says_when_nothing_was_reviewed(data) {
+            startPrompt(record({ ready: [clean], reviewed: data.reviewed }));
+            compare(descendants(panel).filter(item => item.tone === "warning" && item.visible && item.linkText !== undefined).length, data.reviewed ? 0 : 1);
+            endPrompt();
+        }
+        function test_prompt_closing_installs_nothing() {
+            startPrompt(record({ ready: [clean] }));
+            button("Close").clicked();
+            tryVerify(() => pending("prepared-close").length === 1);
+            compare([panel, pending("prepared-close"), opened], [null, [["7-1"]], []]);
+            writer("prepared-close").finish(0, 0, "ok\n", "");
+            answerRecord(record({ open: false, ready: [clean] }));
+            compare(panel, null);
+            // Updates keeps the names and the way back.
+            compare(root.handlers["prepared-show"](""), "ok");
+            compare(panel.question, "prepared");
+            endPrompt();
+        }
+        // expected-log: updates: prepared-close refused: prepared=run -- the runner refuses the close
+        function test_prompt_stays_closed_when_the_close_is_not_saved() {
+            startPrompt(record({ ready: [clean] }));
+            button("Close").clicked();
+            tryVerify(() => pending("prepared-close").length === 1);
+            writer("prepared-close").finish(1, 0, "", "refused: prepared=run");
+            answerRecord(record({ ready: [clean] }));
+            compare(panel, null);
+        }
+        function test_prompt_install_and_update_anyway_open_the_terminal_data() {
+            return [
+                { tag: "Install", args: [] },
+                { tag: "Update anyway", args: ["--anyway", "two", "bb"] }
+            ];
+        }
+        function test_prompt_install_and_update_anyway_open_the_terminal(data) {
+            startPrompt(record({ ready: [clean], flagged: [flagged] }));
+            button(data.tag).clicked();
+            wait(0);
+            compare([panel, opened, pending("prepared-close")], [null, [["prepared", data.args]], []]);
+            service.shell = promptShell({ tui: { state: { prepared: { running: true, endedAt: null } } } });
+            service.shell = promptShell({ tui: { state: { prepared: { running: false, code: 0, endedAt: "2026-11-21T13:00:00.000Z" } } } });
+            // The terminal's end asks about what is still open.
+            answerRecord(record({ flagged: [flagged] }));
+            compare([panel.question, button("Install")], ["prepared", undefined]);
+            endPrompt();
+        }
+        function test_prompt_leaves_a_package_out() {
+            startPrompt(record({ ready: [clean], flagged: [flagged] }));
+            button("Leave it out").clicked();
+            compare(pending("prepared-leave"), [["two", "bb"]]);
+            compare(button("Leave it out").lock.locked, true);
+            writer("prepared-leave").finish(0, 0, "ok\n", "");
+            answerRecord(record({ ready: [clean] }));
+            compare([button("Leave it out"), button("Install") !== undefined], [undefined, true]);
+            endPrompt();
+            // Leaving out the last one ends the question without a close.
+            startPromptAgain(record({ flagged: [flagged] }));
+            button("Leave it out").clicked();
+            writer("prepared-leave").finish(0, 0, "ok\n", "");
+            answerRecord(record({ open: false }));
+            wait(0);
+            compare([panel, pending("prepared-close")], [null, []]);
+        }
+        function startPromptAgain(reading) {
+            writer("prepared-close").finish(0, 0, "ok\n", "");
+            answerRecord(reading);
+        }
+        // expected-log: updates: prepared-leave refused: prepared=recipe -- the runner refuses the answer
+        function test_prompt_says_when_an_answer_is_not_saved() {
+            startPrompt(record({ flagged: [flagged] }));
+            button("Leave it out").clicked();
+            writer("prepared-leave").finish(1, 0, "", "refused: prepared=recipe");
+            answerRecord(record({ flagged: [flagged] }));
+            verify(panel.problem !== "");
+            compare(button("Leave it out").lock.locked, false);
+            endPrompt();
+        }
+        // expected-log: updates: prepared refused: prepared=unreadable -- the runner cannot read its record
+        function test_unread_record_is_not_an_empty_one() {
+            service.lastAuto = { status: "finished", unchanged: 0, updated: 0, endedAt: 1, logRun: null };
+            opened = [];
+            panel = null;
+            service.shell = promptShell();
+            process("auto-outcome").finish(0, 0, JSON.stringify(service.lastAuto), "");
+            process("prepared").finish(1, 0, "", "refused: prepared=unreadable");
+            compare([panel, root.values.lastAuto.unread], [null, true]);
+        }
+        // One panel, two questions: the later one waits, and leaving the
+        // Settings page hides only the restart question.
+        function test_one_question_waits_for_the_other_data() {
+            return [{ tag: "prepared first", first: "prepared", second: "restart" }, { tag: "restart first", first: "restart", second: "prepared" }];
+        }
+        function test_one_question_waits_for_the_other(data) {
+            const viewed = Object.assign({}, root.facade.status, { viewed: true });
+            const needed = { system: { state: { "reboot-notice": { state: "needed" } } }, status: viewed,
+                settings: { rebootNoticeAnswered: false, rebootNotice: "" } };
+            startPrompt(record({ open: data.first === "prepared", ready: [clean] }), data.first === "restart" ? needed : {});
+            compare(panel.question, data.first);
+            if (data.first === "prepared") {
+                service.shell = promptShell(needed);
+                compare(panel.question, "prepared");
+                service.shell = promptShell({ system: needed.system });
+                compare(panel.question, "prepared", "leaving the page hides only the restart question");
+                service.shell = promptShell(needed);
+            } else {
+                service.shell = promptShell(Object.assign({ tui: { state: { log: { running: false, endedAt: "2026-11-21T14:00:00.000Z" } } } }, needed));
+                answerRecord(record({ ready: [clean] }));
+                compare(panel.question, "restart");
+            }
+            dropPanel();
+            tryVerify(() => panel !== null && panel.question === data.second);
+            endPrompt();
+        }
+        function test_long_prompt_scrolls_inside_its_height() {
+            startPrompt(record({ ready: Array.from({ length: 60 }, (unused, index) => Object.assign({}, clean, { names: ["package-" + index] })) }));
+            verify(waitForPolish(panel.Window.window));
+            verify(panel.implicitHeight <= Theme.size.panel.maxHeight);
+            panel.height = panel.implicitHeight;
+            verify(waitForPolish(panel.Window.window));
+            const install = button("Install");
+            verify(install.mapToItem(panel, 0, install.height).y <= panel.height, "the actions stay inside");
+            const area = descendants(panel).find(item => item.contentHeight > item.height && item.contentY !== undefined);
+            verify(area !== undefined, "the packages scroll");
+            endPrompt();
+        }
         function test_auto_notice_keeps_its_own_log() {
             const opened = [];
             const facade = Object.assign({}, root.facade, {
                 tui: { state: {}, run: (name, args) => { opened.push([name, args]); return "ok"; } },
-                autoUpdate: { state: { running: false, endedRun: "7-1", endedAt: "2026-11-21T12:00:00.000Z" } }
+                autoUpdate: { autoRight: PluginLogic.autoRight, state: { running: false, endedRun: "7-1", endedAt: "2026-11-21T12:00:00.000Z" } }
             });
             service.shell = facade;
             view.shell = facade;
             const reader = process("auto-outcome");
             compare(reader.command.slice(-2), ["7-1", "2026-11-21T12:00:00.000Z"]);
             const summary = { status: "finished", unchanged: 3, endedAt: Time.now.getTime(), logRun: "7-1",
-                packages: { rows: ["one: AUR", "two: VGS", "three: AUR"], more: 0 } };
+                packages: ["one", "two", "three"].map(name => ({ name: name, cause: "Waits." })) };
             reader.finish(0, 0, JSON.stringify(summary), "");
             const banner = findChild(view, "updates-auto");
             compare([banner.visible, banner.tone, banner.linkText], [true, "warning", "See log"]);
@@ -984,10 +1235,10 @@ Item {
             readPackageLog(log);
             const started = new Date(2026, 10, 21, 3, 0).toISOString();
             const auto = { running: true, startedAt: started, endedAt: null, code: null };
-            service.shell = Object.assign({}, root.facade, { autoUpdate: { state: auto } });
+            service.shell = Object.assign({}, root.facade, { autoUpdate: { autoRight: PluginLogic.autoRight, state: auto } });
             compare(service.installing, true);
             const prior = Object.assign({}, auto, { endedAt: "2026-11-20T12:00:00.000Z", code: 0 });
-            service.shell = Object.assign({}, service.shell, { autoUpdate: { state: prior } });
+            service.shell = Object.assign({}, service.shell, { autoUpdate: { autoRight: PluginLogic.autoRight, state: prior } });
             compare(requests(), 0, "a previous day's ended record cannot release the live run");
             const refusal = service.updateAll();
             compare(refusal, "refused: auto-update=running since=" + Timestamp.clock(Date.parse(started)));
@@ -1000,7 +1251,7 @@ Item {
                 compare(requests(), 0);
             }
             const ended = { running: false, startedAt: null, endedAt: "2026-11-21T12:00:00.000Z", code: 0 };
-            service.shell = Object.assign({}, root.facade, { autoUpdate: { state: ended } });
+            service.shell = Object.assign({}, root.facade, { autoUpdate: { autoRight: PluginLogic.autoRight, state: ended } });
             compare(service.installing, false);
             readPackageLog(log);
             compare(requests(), 1);

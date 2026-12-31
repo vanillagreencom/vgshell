@@ -112,6 +112,7 @@ Scope {
             get state() { return root.frozen(Logic.autoUpdateState(root.runs, root.pending.map(p => p.key))); },
             get access() { return root.autoAccess; },
             autoGrantReport: Logic.autoGrantReport,
+            autoRight: Logic.autoRight,
             retryAccess: () => retry(ctx),
             run: () => root.start(Logic.tuiAutoUpdate(ctx, Registry.isEnabled(ctx.id),
                 Registry.sourceOf(ctx.manifest), root.runner()), ctx, undefined)

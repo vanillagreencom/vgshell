@@ -170,9 +170,9 @@ FocusScope {
                     text: visible ? notice.text : ""
                     plain: true
                     linkText: visible && notice.logRun ? "See log" : ""
-                    links: visible && notice.access ? ["Set up access in Updates"] : []
+                    links: visible ? notice.links : []
                     onActivated: root.run("auto-log", notice.logRun)
-                    onActionActivated: root.shell.surfaces.openPage("vgs.updates",
+                    onActionActivated: index => notice.links[index] === Logic.PREPARED_LINK ? root.answered(root.shell.ipc.call("prepared-show", "")) : root.shell.surfaces.openPage("vgs.updates",
                         root.values.autoAccess?.action !== undefined ? "Settings/autoAccess" : "Settings/autoUpdate")
                 }
                 // Why the check did not finish; Refresh is its action.

@@ -665,7 +665,7 @@ function autoAccess(enabled, grant, operation) {
     };
     if (failed) row.hint = "The change did not finish. Try again.";
     else if (!known) row.hint = "VGS could not verify system update access";
-    else if (!matches && !enabled) row.hint = "Auto update is off, but the right to start a system upgrade remains";
+    else if (!matches && !enabled) row.hint = "System packages no longer update daily, but the right to start a system upgrade remains";
     else if (!matches) row.hint = "System packages wait for access. Developer tools can still update.";
     // A normal account may need a password even to list its rules. Only
     // a confirmed grant or an unfinished change warrants a removal offer.
@@ -1077,6 +1077,35 @@ function windowNotice(values) {
     return { tone: tone, title: title, text: check.hint === undefined ? "" : RETRY_ENDINGS[checkHintRow(check.hint)[1]].window };
 }
 
+// The last run's outcome with the state that PREPARED, the reading of
+// `vgshell pkg prepared`, gives each package it holds; any other keeps the
+// outcome's cause. PREPARED is null before a reading, and UNREAD holds
+// after one that failed.
+function autoNamed(outcome, prepared, unread) {
+    if (!isPlainObject(outcome)) return outcome;
+    var rows = [];
+    var held = Object.create(null);
+    function add(entries, cause) {
+        entries.forEach(function (entry) {
+            entry.names.forEach(function (name) {
+                held[name] = true;
+                rows.push({ name: name, cause: cause || entry.reason });
+            });
+        });
+    }
+    if (prepared !== null) {
+        add(prepared.ready, prepared.reviewed ? "Ready to install." : "Ready to install, but not reviewed.");
+        add(prepared.flagged, "The AI review found a concern.");
+        add(prepared.waiting);
+    }
+    rows = rows.concat((outcome.packages || []).filter(function (pkg) { return !held[pkg.name]; }));
+    return Object.assign({}, outcome, { packages: autoPackageLines(rows), unread: unread, decide: preparedOwed(prepared) });
+}
+
+function preparedOwed(prepared) {
+    return prepared !== null && prepared.ready.length + prepared.flagged.length > 0;
+}
+
 // Keep the notice short enough to leave room for the sources. The log
 // holds every package and its full cause.
 function autoPackageLines(packages) {
@@ -1143,7 +1172,7 @@ function autoOutcome(value, endedRun, endedAt, logRun) {
     }
     // An incomplete inventory can still establish individual results.
     // Show those without claiming a total for the whole run.
-    result.packages = autoPackageLines(unchanged);
+    result.packages = unchanged;
     // The daily run never rebuilds Quickshell. A mismatch or an unreadable
     // compatibility check holds restart until Update all can check it.
     if (value.engine && ["mismatch", "unread"].indexOf(value.engine.state) >= 0) {
@@ -1168,11 +1197,15 @@ function compatibleEngine(done, output, errors) {
         && (output === "state match\n" || output === "state absent\n");
 }
 
+// The notice's own links beside See log.
+var ACCESS_LINK = "Set up access in Updates";
+var PREPARED_LINK = "Show prepared packages";
+
 function autoNotice(outcome, now, timeText, restartReading) {
     if (!isPlainObject(outcome)) return null;
     var time = Number.isSafeInteger(outcome.endedAt) ? timeText(outcome.endedAt, now) : "";
     var notice = { tone: "info", title: "Last Auto update", text: "", logRun: outcome.logRun,
-        access: autoAccessNeeded(outcome) };
+        links: autoAccessNeeded(outcome) ? [ACCESS_LINK] : [] };
     var lines = [];
     if (outcome.status === "skipped") {
         notice.title = "Auto update skipped";
@@ -1180,7 +1213,7 @@ function autoNotice(outcome, now, timeText, restartReading) {
     } else if (outcome.status === "failed") {
         notice.tone = "danger";
         notice.title = "Auto update failed";
-        lines.push(notice.access ? "System updates need permission." : outcome.cause || "Refresh to check which updates are available.");
+        lines.push(autoAccessNeeded(outcome) ? "System updates need permission." : outcome.cause || "Refresh to check which updates are available.");
         if (outcome.restartHeld && (!restartReading || restartReading.held !== false))
             lines.push("Run Update all before restarting VGS.");
     } else if (outcome.status === "incomplete") {
@@ -1198,6 +1231,11 @@ function autoNotice(outcome, now, timeText, restartReading) {
         lines = lines.concat(outcome.packages.rows);
         if (outcome.packages.more > 0)
             lines.push(countText(outcome.packages.more, "more package") + (notice.logRun ? " in the log." : " unchanged."));
+    }
+    if (outcome.decide) notice.links.push(PREPARED_LINK);
+    if (outcome.unread) {
+        lines.push("VGS could not read the packages it prepared. Use Update all to install them.");
+        if (notice.tone === "info") notice.tone = "warning";
     }
     if (outcome.mise) {
         lines.push("mise tools: " + outcome.mise.text);
@@ -1475,7 +1513,8 @@ function updateDisabledReason(values) {
 
 // The argv `shell.tui.run` takes for a window action: `update` for every
 // source, `update-source` with the row's source for one, `log` for the
-// last run's log.
+// last run's log, `prepared` for what the last Auto update left ready, or
+// for the one flagged recipe SOURCE names as [base, tree].
 function tuiRequest(action, source) {
     switch (action) {
     case "all": return { name: "update", args: [] };
@@ -1483,10 +1522,12 @@ function tuiRequest(action, source) {
         if (typeof source !== "string" || source === "") throw new Error("updates: action source needs a source");
         return { name: "update-source", args: [source] };
     case "log": return { name: "log", args: [] };
+    case "install": return { name: "prepared", args: [] };
+    case "anyway": return { name: "prepared", args: ["--anyway"].concat(source) };
     case "auto-log":
         if (typeof source !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(source)) throw new Error("updates: invalid Auto update run");
         return { name: "log", args: ["auto", source] };
-    default: throw new Error("updates: action " + JSON.stringify(action) + " is not one of all, source, log, auto-log");
+    default: throw new Error("updates: action " + JSON.stringify(action) + " is not one of all, source, log, install, anyway, auto-log");
     }
 }
 

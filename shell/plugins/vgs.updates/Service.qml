@@ -45,11 +45,20 @@ Item {
     // outcome.json, null before one is read.
     property var lastRun: null
     property var lastAuto: null
+    // The last reading of `vgshell pkg prepared`, null before one, and
+    // whether a later read failed. The record is the only owner of what is
+    // ready, flagged or waiting.
+    property var prepared: null
+    property bool preparedUnread: false
+    // The panel holds one question, "restart" or "prepared", "" for none.
+    // Only its owner hides it. A second question waits for it to close.
+    property string question: ""
+    property string waitingQuestion: ""
     // Keep the daily history and the boot's restart debt. Only a fresh
     // compatibility reading can release the current restart advice.
     property bool autoRepairHeld: false
     readonly property bool repairBusy: autoState?.running === true
-        || ["update", "update-source"].some(name => currentTuiState[name]?.running === true)
+        || ["update", "update-source", "prepared"].some(name => currentTuiState[name]?.running === true)
     readonly property var shellStartedAt: /^\d+$/.test(Quickshell.env("VGSHELL_STARTED_AT")) ? Number(Quickshell.env("VGSHELL_STARTED_AT")) : null
     // The TUI state this instance last read, null before the first read.
     property var lastTuiState: null
@@ -91,6 +100,7 @@ Item {
     readonly property var autoState: shell?.autoUpdate?.state
     readonly property string autoEnd: autoState?.endedRun ?? ""
     readonly property bool autoEnabled: !!shell?.autoUpdate && shell.settings.autoUpdate === true
+    readonly property bool rightDue: !!shell?.autoUpdate && shell.autoUpdate.autoRight(shell.settings)
     readonly property string autoTime: autoEnabled ? shell.settings.autoTime : ""
     readonly property var accessOperation: shell?.autoUpdate?.access ?? null
     property string grantState: "unread"
@@ -102,7 +112,7 @@ Item {
     // nothing.
     // Auto update has its own record and never asks for a check mid-run.
     readonly property bool installing: autoState?.running === true
-        || (!runChecked && ["update", "update-source"].some(name => (currentTuiState[name] || {}).running === true))
+        || (!runChecked && ["update", "update-source", "prepared"].some(name => (currentTuiState[name] || {}).running === true))
     // The reboot-notice system step, which the core probes again after its
     // run in core/system and after each plugin scan.
     readonly property var rebootStep: shell === null ? null : shell.system.state["reboot-notice"]
@@ -125,12 +135,20 @@ Item {
         autoDue = Logic.nextAutoSlot(autoTime, Date.now());
         publishNow();
     }
-    onAutoEnabledChanged: if (registered && autoEnabled && grantState !== "checking") readAutoAccess()
+    onRightDueChanged: {
+        if (!registered) return;
+        if (rightDue && grantState !== "checking") readAutoAccess();
+        else publishNow();
+    }
     onAccessOperationChanged: {
-        if (registered && accessOperation !== null && (autoEnabled || pageViewed ||
+        if (registered && accessOperation !== null && (rightDue || pageViewed ||
                 accessOperation.result !== "idle" || grantState === "checking")) readAutoAccess();
     }
-    onAutoEndChanged: if (registered && autoEnd !== "") readAutoOutcome()
+    onAutoEndChanged: {
+        if (!registered || autoEnd === "") return;
+        readAutoOutcome();
+        preparedProc.send(["prepared"]);
+    }
     onRebootStepChanged: {
         publishNow();
         offerRebootNotice();
@@ -160,6 +178,7 @@ Item {
         const state = shell.tui.state;
         if (Logic.tuiRunEnded(lastTuiState, state)) {
             readOutcome();
+            if (shell.autoUpdate) preparedProc.send(["prepared"]);
             if (runChecked) runChecked = false;
             else {
                 rebasePackageLog();
@@ -197,7 +216,7 @@ Item {
         if (now - due >= 60000) return;
         // The runner independently checks the grant before pacman. An
         // unreadable listing here must never block the user's mise step.
-        readAutoAccess();
+        if (rightDue) readAutoAccess();
         const reply = shell.autoUpdate.run();
         if (reply !== "ok") console.warn("updates: " + reply);
     }
@@ -219,20 +238,26 @@ Item {
             if (reply !== "ok") root.showUpdateRefusal(reply);
             return reply;
         });
+        shell.ipc.handle("question-closed", () => root.questionClosed());
+        shell.ipc.handle("prepared-show", () => root.ask("prepared"));
+        shell.ipc.handle("prepared-answer", answer => root.answerPrepared(JSON.parse(answer)));
         shell.ipc.handle("status", () => JSON.stringify(shell.status.values));
         // handleChoice reports only the user's Settings press, never a
         // config edit or reload (plugin API, status.handleChoice).
         shell.status.handleChoice("rebootNotice", value => root.takeRebootRequest(value));
         shell.status.handleActions(press => {
             if (press.key !== "autoAccess" || !root.accessOperation || !press.action ||
-                    Logic.autoAccess(root.autoEnabled, root.grantState, root.accessOperation).step.action !== press.action)
+                    Logic.autoAccess(root.rightDue, root.grantState, root.accessOperation).step.action !== press.action)
                 return "refused: action=autoAccess reason=unavailable";
             return root.shell.autoUpdate.retryAccess();
         });
         cacheReader.path = statusPath;
         readOutcome();
-        if (shell.autoUpdate) readAutoOutcome();
-        if (shell.settings.autoUpdate === true || shell.status.viewed) readAutoAccess();
+        if (shell.autoUpdate) {
+            readAutoOutcome();
+            preparedProc.send(["prepared"]);
+            if (shell.autoUpdate.autoRight(shell.settings) || shell.status.viewed) readAutoAccess();
+        }
         bootReader.path = bootPath;
         bootIdReader.path = bootIdPath;
         packageLogWatch.path = packageLogPath;
@@ -249,13 +274,84 @@ Item {
     function offerRebootNotice() {
         if (shell === null || updateAfterRebootNotice) return;
         if (!pageViewed || !rebootStep || rebootStep.state !== "needed") {
-            shell.surfaces.hide("panel");
+            if (waitingQuestion === "restart") waitingQuestion = "";
+            if (question === "restart") shell.surfaces.hide("panel");
             return;
         }
         if (rebootOfferVisited || !Logic.offerRebootNotice(rebootStep, shell.settings.rebootNoticeAnswered)) return;
-        const reply = shell.surfaces.summon("panel", "{}");
+        const reply = ask("restart");
         if (reply === "ok") rebootOfferVisited = true;
-        else console.warn("updates: reboot offer " + reply);
+        else if (reply !== "queued") console.warn("updates: reboot offer " + reply);
+    }
+
+    // Asking the open question again hands the panel its new content.
+    function ask(kind, problem) {
+        if (question !== "" && question !== kind) {
+            waitingQuestion = kind;
+            return "queued";
+        }
+        const payload = kind === "prepared" ? { question: kind, prepared: prepared, problem: problem ?? "" } : { question: kind };
+        const reply = shell.surfaces.summon("panel", JSON.stringify(payload));
+        if (reply === "ok") question = kind;
+        return reply;
+    }
+
+    // The panel is gone. The prompt's owner clears `question` before it
+    // hides it, so a prompt still open here was closed by the user. A shell
+    // that stops closes the panel too, and runs no deferred call: the
+    // prompt then stays owed for the next start.
+    function questionClosed() {
+        if (question === "prepared") Qt.callLater(closePrepared);
+        question = "";
+        Qt.callLater(askWaiting);
+        return "ok";
+    }
+
+    function askWaiting() {
+        const kind = waitingQuestion;
+        waitingQuestion = "";
+        if (kind === "prepared") offerPrepared();
+        else if (kind === "restart" && updateAfterRebootNotice) ask(kind);
+        else if (kind === "restart") offerRebootNotice();
+    }
+
+    function closePrepared() {
+        preparedProc.send(["prepared-close", prepared.run]);
+    }
+
+    function offerPrepared() {
+        if (prepared === null || !prepared.open || repairBusy) return;
+        const reply = ask("prepared");
+        if (reply !== "ok" && reply !== "queued") console.warn("updates: prepared packages " + reply);
+    }
+
+    function answerPrepared(answer) {
+        if (answer.action === "leave") {
+            preparedProc.send(["prepared-leave", answer.base, answer.tree]);
+            return "ok";
+        }
+        const request = Logic.tuiRequest(answer.action, [answer.base, answer.tree]);
+        const reply = shell.tui.run(request.name, request.args);
+        // The terminal takes the prompt's place. Its end reads the record
+        // again and asks about what is still open.
+        if (reply === "ok") question = "";
+        return reply;
+    }
+
+    // A failed answer is not asked again over a prompt the user closed.
+    function takePrepared(reading) {
+        preparedUnread = reading === null;
+        if (reading !== null) prepared = reading;
+        publishNow();
+        const problem = preparedUnread ? "VGS could not read the prepared packages. Use Update all to install them." : preparedProc.problem;
+        preparedProc.problem = "";
+        if (question !== "prepared") {
+            if (problem === "") offerPrepared();
+        } else if (problem !== "" || Logic.preparedOwed(prepared)) ask("prepared", problem);
+        else {
+            question = "";
+            shell.surfaces.hide("panel");
+        }
     }
 
     function runAll() {
@@ -271,7 +367,7 @@ Item {
         if (rebootSetupRunning) return "busy";
         updateAfterRebootNotice = true;
         if (!Logic.offerRebootNotice(rebootStep, shell.settings.rebootNoticeAnswered)) return finishUpdateOffer();
-        return shell.surfaces.summon("panel", "{}");
+        return ask("restart");
     }
 
     function finishUpdateOffer() {
@@ -594,10 +690,10 @@ Item {
         // result has a successful process exit and a committed snapshot.
         const reading = checkSource === "" && checkStream?.rows !== undefined ? checkStream : partialReadings;
         const retry = { source: checkSource, failures: retryFailures };
-        const access = Logic.autoAccess(autoEnabled, grantState, accessOperation);
+        const access = Logic.autoAccess(rightDue, grantState, accessOperation);
         const values = Object.assign(Logic.publishValues(snapshot, completed !== true && checking, Date.now(), currentIntervalMs, checkFailure, aurCommand, admission, reading, retry),
             { lastRun: Logic.pendingOutcome(lastRun, shellStartedAt, bootedAt),
-                lastAuto: lastAuto,
+                lastAuto: Logic.autoNamed(lastAuto, prepared, preparedUnread),
                 autoAccess: access.step,
                 accessState: access.reading,
                 restartReading: { owed: restartOwed, unread: restartUnread || restartMarkerUnread, held: autoRepairHeld } },
@@ -656,6 +752,39 @@ Item {
             } else console.warn("updates: outcome unreadable: " + (done === null ? "start=failed" : "exit=" + done.code) + " " + outcomeErr.text.trim());
             if (queued) { queued = false; root.readOutcome(); }
             else root.checkAutoRepair();
+        }
+    }
+
+    // Reads and writes of the prepared record, one at a time. Each write
+    // ends with a new reading, and only the last reading asked for counts.
+    Process {
+        id: preparedProc
+        property var queued: []
+        property string problem: ""
+        property int code: -1
+        stdout: StdioCollector { id: preparedOut }
+        stderr: StdioCollector { id: preparedErr }
+        onExited: exitCode => { code = exitCode; }
+        onRunningChanged: {
+            if (running) return;
+            const failed = code !== 0;
+            const read = command[2] === "prepared";
+            code = -1;
+            if (failed) console.warn("updates: " + command[2] + " " + preparedErr.text.trim());
+            if (!read && failed) problem = "VGS could not save your answer. Try again.";
+            if (!read) queued = queued.concat([["prepared"]]);
+            else if (queued.length === 0) root.takePrepared(failed ? null : JSON.parse(preparedOut.text));
+            next();
+        }
+        function send(request) {
+            queued = queued.concat([request]);
+            next();
+        }
+        function next() {
+            if (running || queued.length === 0) return;
+            command = [root.vgshellPath, "pkg"].concat(queued[0]);
+            queued = queued.slice(1);
+            running = true;
         }
     }
 

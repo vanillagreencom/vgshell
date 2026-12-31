@@ -598,14 +598,16 @@ function unattendedRestartActions(ctx, check) {
 }
 
 // Exercise the manager's actual choice route with a recorded terminal and
-// writer. An ordinary preference and a similarly named setting on another
-// plugin still write immediately.
+// writer. The right is due while Auto update and System packages are both
+// on, and only a press that changes it reaches the terminal. An ordinary
+// preference and a similarly named setting on another plugin still write
+// immediately. SAVED is [autoUpdate, autoSystem].
 function autoChoices(ctx, check) {
     const manifest = ctx.validateManifest({
         schemaVersion: 1, id: "acme.updates", name: "Updates", version: "1", author: "A", description: "Updates",
         kinds: ["service"], entryPoints: { service: "Service.qml" }, capabilities: ["autoUpdate"],
-        settings: { autoUpdate: false, other: false },
-        schema: { autoUpdate: { type: "boolean", label: "Daily" }, other: { type: "boolean", label: "Other" } }
+        settings: { autoUpdate: false, autoSystem: true, other: false },
+        schema: { autoUpdate: { type: "boolean", label: "Daily" }, autoSystem: { type: "boolean", label: "System" }, other: { type: "boolean", label: "Other" } }
     }, "/p").manifest;
     const page = { id: "acme.settings", kind: "window", active: true, manifest: { __revision: "current" } };
     const shipped = { manager: { id: page.id } };
@@ -613,14 +615,14 @@ function autoChoices(ctx, check) {
     const choice = CAPABILITIES_SOURCE.match(/\n    function autoChoice\(ctx, manifest, key, value, repair\) \{([\s\S]*?)\n    \}\n/);
     const select = (caller, target, owner, key, value, saved, source) => {
         const calls = [];
-        const config = { plugins: [{ id: target.id, autoUpdate: saved }] };
+        const config = { plugins: [{ id: target.id, autoUpdate: saved[0], autoSystem: saved[1] }] };
         const sandbox = vm.createContext({
             Logic: ctx, Config: { shipped, effective: config },
             Registry: {
                 has: id => id === target.id, manifests: { [target.id]: target, [page.id]: page.manifest },
                 sourceOf: () => source, isEnabled: () => true, autoChoiceOwner: () => owner
             },
-            tuis: { chooseAutoAccess: choice => { calls.push(["terminal", choice.before, choice.wanted]); return "ok"; } },
+            tuis: { chooseAutoAccess: choice => { calls.push(["terminal", choice.key, choice.before, choice.value, choice.wanted]); return "ok"; } },
             Plugins: { setSetting: (id, field, wanted) => { calls.push(["write", field, wanted]); return "ok"; } }
         });
         sandbox.root = sandbox;
@@ -630,23 +632,39 @@ function autoChoices(ctx, check) {
         return [reply === "ok", calls];
     };
     const denied = [false, []];
+    const off = [false, true];
+    const presses = [
+        ["Auto update on with System packages", "autoUpdate", true, [false, true], ["terminal", "autoUpdate", false, true, true]],
+        ["Auto update off with System packages", "autoUpdate", false, [true, true], ["terminal", "autoUpdate", true, false, false]],
+        ["Auto update on without System packages", "autoUpdate", true, [false, false], ["write", "autoUpdate", true]],
+        ["Auto update off without System packages", "autoUpdate", false, [true, false], ["write", "autoUpdate", false]],
+        ["System packages on", "autoSystem", true, [true, false], ["terminal", "autoSystem", false, true, true]],
+        ["System packages off", "autoSystem", false, [true, true], ["terminal", "autoSystem", true, false, false]],
+        ["System packages while Auto update is off", "autoSystem", false, [false, true], ["write", "autoSystem", false]],
+        ["the saved value again", "autoUpdate", true, [true, true], ["write", "autoUpdate", true]]
+    ];
+    for (const [name, key, value, saved, call] of presses)
+        check("Auto update choice: " + name, select(page, manifest, manifest, key, value, saved, "bundled"), [true, [call]]);
+    // The way out of a right that outlived its setting, or of a missing one.
+    for (const [name, saved, wanted] of [["both on", [true, true], true], ["Auto update off", [false, true], false], ["System packages off", [true, false], false]]) {
+        const caller = { ...page, bundled: true, enabled: true };
+        const choice = ctx.autoChoice(manifest, "autoUpdate", undefined, caller, manifest, shipped, { plugins: [{ id: manifest.id, autoUpdate: saved[0], autoSystem: saved[1] }] }, true);
+        check("Auto update repair: " + name, [choice.terminal, choice.value, choice.wanted], [true, saved[0], wanted]);
+    }
     for (const [name, caller, owner, value, saved, source, want] of [
-        ["on", page, manifest, true, false, "bundled", [true, [["terminal", false, true]]]],
-        ["off", page, manifest, false, true, "bundled", [true, [["terminal", true, false]]]],
-        ["revoke after failed save", page, manifest, false, false, "bundled", [true, [["terminal", false, false]]]],
-        ["pane", { ...page, kind: "pane" }, manifest, true, false, "bundled", [true, [["terminal", false, true]]]],
-        ["no manager press", undefined, manifest, true, false, "bundled", denied],
-        ["installed manager", page, manifest, true, false, "installed", denied],
-        ["released manager", { ...page, active: false }, manifest, true, false, "bundled", denied],
-        ["replaced manager", { ...page, manifest: { __revision: "old" } }, manifest, true, false, "bundled", denied],
-        ["disabled or installed service", page, null, true, false, "bundled", denied],
-        ["string", page, manifest, "true", false, "bundled", denied],
-        ["number", page, manifest, 1, false, "bundled", denied]
+        ["pane", { ...page, kind: "pane" }, manifest, true, off, "bundled", [true, [["terminal", "autoUpdate", false, true, true]]]],
+        ["no manager press", undefined, manifest, true, off, "bundled", denied],
+        ["installed manager", page, manifest, true, off, "installed", denied],
+        ["released manager", { ...page, active: false }, manifest, true, off, "bundled", denied],
+        ["replaced manager", { ...page, manifest: { __revision: "old" } }, manifest, true, off, "bundled", denied],
+        ["disabled or installed service", page, null, true, off, "bundled", denied],
+        ["string", page, manifest, "true", off, "bundled", denied],
+        ["number", page, manifest, 1, off, "bundled", denied]
     ]) check("Auto update choice: " + name, select(caller, manifest, owner, "autoUpdate", value, saved, source), want);
-    check("another setting writes directly", select(page, manifest, manifest, "other", true, false, "bundled"),
+    check("another setting writes directly", select(page, manifest, manifest, "other", true, off, "bundled"),
         [true, [["write", "other", true]]]);
     check("an unrelated setting with the same name writes directly",
-        select(page, { ...manifest, capabilities: [] }, null, "autoUpdate", true, false, "bundled"),
+        select(page, { ...manifest, capabilities: [] }, null, "autoUpdate", true, off, "bundled"),
         [true, [["write", "autoUpdate", true]]]);
 }
 
@@ -4224,6 +4242,8 @@ openRoutes(load(LOGIC), report, bundled);
 // judge's own place in a temporary tree, beside the other judge, the icon
 // set, the package-manager table and the Hyprland layer's table they import.
 const CONTROLS = [
+    ["the right needs both settings", "return AUTO_RIGHT_KEYS.every(", "return AUTO_RIGHT_KEYS.some("],
+    ["an unchanged right opens no terminal", "terminal: repair || wanted !== due", "terminal: true"],
     ["a failed access read cannot prove access", 'done.code !== 0 || done.status !== 0 || errors !== ""', 'done.status !== 0 || errors !== ""'],
     ["an unreadable grant cannot become an inactive grant", 'if (output === "auto-access=inactive\\n") return "inactive";', 'return "inactive";'],
     ["a failed access check cannot prove a grant", 'if (!done || done.code !== 0 || done.status !== 0 || errors !== "") return "unknown";', 'if (!done) return "unknown";'],
