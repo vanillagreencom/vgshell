@@ -152,8 +152,9 @@ const TABLE = {
     "vision.area": { sentence: "Read a screen area the user selects now", effect: "read", executor: "vision", command: "slurp", schema: {}, source: "screen" },
     // OpenAI's Skydive model does the task on the focused display through
     // the freefall client (ScreenTask.js). Its answer is labelled screen only
-    // where it carries Skydive's own words.
-    "screen.task": { sentence: "{name}?\nOpenAI sees this screen while Skydive works.", effect: "external", executor: "screen-task", command: null, schema: { task: screenTask, name: screenTaskName }, source: "desktop", labelled: true },
+    // where it carries Skydive's own words. The applications in daily use
+    // publish no password field as they start (VGS-3001), so the card says so.
+    "screen.task": { sentence: "{name}?\nOpenAI sees this screen while Skydive works.\nJarvis can’t tell if Skydive types in a password field.", effect: "external", executor: "screen-task", command: null, schema: { task: screenTask, name: screenTaskName }, source: "desktop", labelled: true },
     "screen.show": { sentence: "Show {name}?\nOpenAI sees this screen. Nothing is clicked or typed.\n{task}", effect: "external", executor: "screen-task", command: null, source: "desktop", labelled: true, once: "admission",
         schema: {
             task: { ...screenTask, description: "Use this alone when the user asks where something is on the screen or asks you to point it out. Give their question in their words on one line. Say nothing before the card. Jarvis speaks the answer." },

@@ -66,6 +66,7 @@ These limits are known:
 - With `screen.task`, Skydive can click on a hidden window, which it sees as black. It cannot type there.
 - A reading runs every 250 ms. A private window that opens between readings can appear in a capture. With `screen.task`, a guarded keyboard focus that appears between readings can receive input until the next reading.
 - A click that takes no keyboard focus, such as one on the VGS bar, is not observed.
+- A password field of an ordinary window does not end a `screen.task`. The shell learns the kind of the window and nothing about the field. Chromium, its app windows, Slack and Spotify publish nothing on the accessibility bus when they start while `org.a11y.Status` `IsEnabled` is false, and turning it on later does not reach them (read on VGS-3001 with Chromium 159). The card says that Jarvis cannot tell. `scripts/test-jarvis-screen-task.js` pins the line.
 - An input helper that hangs is killed with what it holds. A fresh one then clears the modifiers, but a character key can stay held until it is pressed again.
 - Skydive gets none of the user's Hyprland shortcuts, so it opens applications by what it sees.
 

@@ -257,7 +257,7 @@ Item {
         // so the card shows them once and offers no More.
         function test_a_tainted_screen_task_shows_its_details_once() {
             const details = "Skydive clicks and types until it is done or you stop it.\nFill in the expense form from the receipts folder.";
-            const text = "Fill in the expense form?\nOpenAI sees this screen while Skydive works.\n" + details;
+            const text = "Fill in the expense form?\nOpenAI sees this screen while Skydive works.\nJarvis can’t tell if Skydive types in a password field.\n" + details;
             put(root.session({ approval: { kind: "held", id: "t", gen: 1, digest: "d", purpose: "action", tool: "screen.task",
                 physical: false, verb: "Start", destructive: false, grantable: false, label: "", details: details, text: text } }));
             compare(findChild(bubble, "requestMore").visible, false, "no More opens the same words again");
@@ -289,7 +289,7 @@ Item {
             const details = "Skydive clicks and types until it is done or you stop it.";
             put(root.session({ approval: { kind: "held", id: "m", gen: 1, digest: "d", purpose: "action", tool: "screen.task",
                 physical: false, verb: "Start", destructive: false, grantable: false, label: "", details: details,
-                text: "Fill in the expense form?\nOpenAI sees this screen while Skydive works." } }));
+                text: "Fill in the expense form?\nOpenAI sees this screen while Skydive works.\nJarvis can’t tell if Skydive types in a password field." } }));
             const more = findChild(bubble, "requestMore");
             verify(shown(more) && more.linked, "More draws as a link");
             compare(String(more.linkColor), String(step.linkColor), "More draws in the link ink");

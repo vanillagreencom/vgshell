@@ -945,7 +945,8 @@ printf 'frame %s\n' "$$"
                     assert.deepEqual([card.grantable, card.label], [false, ""], profile + ": no Always allow");
                     assert.deepEqual([card.text.split("\n")[0], card.text.includes(TASK), card.details.split("\n").slice(1).join("\n"), card.verb], [CALL.name + "?", false, TASK, "Start"],
                         "the card asks the task's name and leaves its words to details");
-                    assert.equal(card.text.split("\n").length, 2, "the card's sentence is one line");
+                    assert.deepEqual(card.text.split("\n").slice(1), ["OpenAI sees this screen while Skydive works.", "Jarvis can’t tell if Skydive types in a password field."],
+                        "the card says what OpenAI sees and what Jarvis cannot tell");
                     assert.equal(card.details.split("\n").length, TASK.split("\n").length + 1, "how Skydive works leads the details");
                     assert.equal(Session.validate(w.runner.state), true, "details cross the state wire");
                     assert.deepEqual([w.published, told("client")], [[], []], "nothing starts before the Yes");

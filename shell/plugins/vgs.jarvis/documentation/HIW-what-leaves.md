@@ -25,7 +25,7 @@ Screen to cloud on Settings chooses Ask me first, Send without asking or Never s
 
 ## Skydive
 
-When you allow a task for Skydive, OpenAI receives the task's words and sees the display you are on until the task ends. Skydive then clicks and types there with your own mouse and keyboard. Jarvis Voice asks before each task. With Screen to cloud at Never send, Skydive does not start. OpenAI sees your private windows as black areas. The connection uses the Codex sign-in on this computer. Skydive on Settings turns it off.
+When you allow a task for Skydive, OpenAI receives the task's words and sees the display you are on until the task ends. Skydive then clicks and types there with your own mouse and keyboard. Jarvis Voice asks before each task. It can’t tell if Skydive types in a password field of an app or web page, so watch the task and press Stop if it should not go on. With Screen to cloud at Never send, Skydive does not start. OpenAI sees your private windows as black areas. The connection uses the Codex sign-in on this computer. Skydive on Settings turns it off.
 
 ## Web search
 
