@@ -39,8 +39,11 @@ Item {
     // parent pads those edges, so a setting and its extras have one pitch.
     readonly property real edgePadding: parent !== null && parent.parent instanceof GroupList && parent.parent.rowPadding > 0 ? 0 : rowPadding
 
-    readonly property real inkAbove: dividedRows || column.shown.length === 0 ? 0 : Theme.inkAbove(column.shown[0])
-    readonly property real inkBelow: dividedRows ? 0 : height - column.height + (column.shown.length === 0 ? 0 : Theme.inkBelow(column.shown[column.shown.length - 1]))
+    // A settings list has no plate. The surrounding heading measures
+    // from the last control's ink, including the list's unused padding.
+    readonly property real inkAbove: rowStyle === "entries" || column.shown.length === 0 ? 0 : edgePadding + Theme.inkAbove(column.shown[0])
+    readonly property real inkBelow: rowStyle === "entries" ? 0 : height - column.height
+        + (column.shown.length === 0 ? 0 : edgePadding + Theme.inkBelow(column.shown[column.shown.length - 1]))
     // How far a heading over a group list of its own starts its ink below
     // where its rows start theirs, in whole pixels; 0 for any other group.
     function headingLift(group) {
