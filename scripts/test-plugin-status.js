@@ -817,16 +817,16 @@ function suite(ctx, check) {
 
     // Each model entry as the rule decides it: { label, value } for an offer
     // or the unset value; { unavailable: id, named } for a configured id no
-    // offer holds, `named` whether its label carries the id.
+    // offer holds, `named` whether its label carries the id and `missing` its mark.
     const shape = (model, published) => model.map(entry =>
         entry.value === "" || published.some(choice => choice.value === entry.value)
             ? { label: entry.label, value: entry.value }
-            : { unavailable: entry.value, named: entry.label.indexOf(entry.value) !== -1 });
+            : { unavailable: entry.value, named: entry.label.indexOf(entry.value) !== -1, missing: entry.missing });
     const offered = [{ label: "Alpha", value: "a" }, { label: "Beta", value: "b" }];
     const [alpha, beta] = offered;
     const alphaUnset = { label: alpha.label, value: "" };
     const betaUnset = { label: beta.label, value: "" };
-    const unavailable = { unavailable: "gone", named: false };
+    const unavailable = { unavailable: "gone", named: false, missing: true };
     for (const [name, publishedChoices, configured, want] of [
         ["unreported", {}, "", []],
         ["reported empty", { devices: [] }, "", []],
@@ -1265,8 +1265,8 @@ const CONTROLS = [
     ["launcher row has only its keys", "if (LAUNCHER_ROW_KEYS.indexOf(keys[i]) === -1) return false;", "if (false) return false;"],
     ["launcher row icon is shipped", "&& typeof item.icon === \"string\" && hasOwn(Lucide.ICONS, item.icon)", "&& typeof item.icon === \"string\""],
     ["a custom choice lists no unavailable id", "if (entry.allowCustom !== true && configured !== \"\" && ", "if (configured !== \"\" && "],
-    ["choices preserves an unavailable id", "model.push({ label: entry.label + \" (unavailable)\", value: configured });", "model.push({ label: entry.label + \" (unavailable)\", value: \"\" });"],
-    ["an unavailable id is not its own label", "model.push({ label: entry.label + \" (unavailable)\", value: configured });", "model.push({ label: configured + \" (unavailable)\", value: configured });"],
+    ["choices preserves an unavailable id", "model.push({ label: SAVED_CHOICE, value: configured, missing: true });", "model.push({ label: SAVED_CHOICE, value: \"\", missing: true });"],
+    ["an unavailable id is not its own label", "model.push({ label: SAVED_CHOICE, value: configured, missing: true });", "model.push({ label: configured, value: configured, missing: true });"],
     ["the first offer stands for the unset value", "var unset = entry.placeholder === undefined && index === 0 && configured !== choice.value;", "var unset = false;"],
     ["a pinned first offer keeps its id", "index === 0 && configured !== choice.value;", "index === 0;"],
     ["each offer is listed once", "            return row;\n        });\n", "            return row;\n        });\n        if (offered.length > 0) model.unshift({ label: offered[0].label, value: \"\" });\n"],

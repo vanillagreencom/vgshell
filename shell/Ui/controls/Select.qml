@@ -4,6 +4,7 @@ import QtQuick.Templates as T
 import Quickshell
 import qs.Commons
 import qs.Ui
+import "../foundation/KeyNavLogic.js" as KeyNavLogic
 
 // A dropdown choice. `model` is a list of strings, or of objects with
 // `textRole` naming the text; `currentIndex` is the choice. A click, Space
@@ -43,6 +44,9 @@ import qs.Ui
 // nothing to choose, a key moves no choice, it draws faded with no hover
 // outline, and it shows the reason on hover and keyboard focus
 // (DisabledReason).
+// With `menu` set, a Menu declared inside it whose entries the owner checks,
+// the control stands for several choices: it reads `summary` and opens that
+// menu in place of its own list.
 // `iconRole` names the field of a model entry that holds the name of an
 // icon the entry leads with, such as an Add entry's plus mark. With
 // `entryAction` set, { iconName, label }, each entry whose `actionRole`
@@ -73,13 +77,15 @@ T.AbstractButton {
     // A caller that binds currentIndex updates its state in activated.
     property int currentIndex: selection.index
     property string textRole: ""
+    property Item menu: null
+    property string summary: ""
     property bool searchable: false
     property string disabledReason: ""
     readonly property DisabledReason lock: lockState
     readonly property int count: Array.isArray(model) ? model.length : 0
-    readonly property bool opens: count > 0 && !lockState.locked
-    readonly property string currentText: textAt(currentIndex)
-    readonly property bool listOpen: list.visible
+    readonly property bool opens: (menu !== null || count > 0) && !lockState.locked
+    readonly property string currentText: menu !== null ? summary : textAt(currentIndex)
+    readonly property bool listOpen: menu !== null ? menu.opened : list.visible
     property bool counted: false
     readonly property string typed: closedNav.typed
     property string emptyText: ""
@@ -111,7 +117,7 @@ T.AbstractButton {
         if (open) OverlayState.opened(); else OverlayState.closed();
     }
     Component.onDestruction: share(false)
-    readonly property color outline: focusRing.visible || list.visible ? Theme.textField.focus : hovered ? Theme.textField.hover
+    readonly property color outline: focusRing.visible || listOpen ? Theme.textField.focus : hovered ? Theme.textField.hover
         : quiet ? "transparent" : Theme.textField.borderColor
     readonly property real sidePadding: Theme.controlPadding(Theme.textField.paddingX, Theme.textField.radius, Math.max(Theme.textField.height, height), shown.lineBox)
     // The open list's frame (MenuList).
@@ -201,8 +207,17 @@ T.AbstractButton {
     focusPolicy: Qt.StrongFocus
     opacity: enabled ? 1 : Theme.opacity.disabled
     Accessible.name: shown.text
-    onClicked: if (list.visible) list.visible = false; else openList()
-    Keys.onPressed: event => { event.accepted = lockState.locked ? lockState.takeKey(event) : closedNav.handle(event); }
+    onClicked: {
+        if (menu !== null) menu.toggle(KeyNavLogic.opener(root));
+        else if (list.visible) list.visible = false;
+        else openList();
+    }
+    Keys.onPressed: event => {
+        if (lockState.locked) event.accepted = lockState.takeKey(event);
+        // The button's own Space opens the menu; Enter does as well.
+        else if (menu !== null) event.accepted = (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && KeyNavLogic.activate(root);
+        else event.accepted = closedNav.handle(event);
+    }
 
     property KeyNav closedNav: KeyNav {
         focusTarget: root

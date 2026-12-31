@@ -389,6 +389,7 @@ jarvis_console_sized_sheets() { # MODE
   [[ $failures == "$before" ]] || return 0
   local left=$(((mon_w - width) / 2))
   address="$(window_address Jarvis)" || return 1
+  expect "the console floats for the owner's size" ok hypr dispatch "hl.dsp.window.float({ action = \"enable\", window = \"address:$address\" })"
   expect "the console takes the owner's size" ok hypr dispatch "hl.dsp.window.resize({ x = $width, y = $height, relative = false, window = \"address:$address\" })"
   expect "and stands clear of the bar" ok hypr dispatch "hl.dsp.window.move({ x = $left, y = $top, relative = false, window = \"address:$address\" })"
   expect_poll "the console has the owner's size" "[$left, $top, $width, $height]" surface_box window:Jarvis
@@ -403,6 +404,7 @@ jarvis_console_sized_sheets() { # MODE
   park_pointer
   take_posed "jarvis-console-$1-owner-size-reply"
   jarvis_console_view chat || fail "returning to Chat after the owner's size failed"
+  expect "the console tiles again after the owner's size" ok hypr dispatch "hl.dsp.window.float({ action = \"disable\", window = \"address:$address\" })"
 }
 
 # A long task, open in place, whose text is formatted with each element the

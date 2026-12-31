@@ -34,7 +34,7 @@ jarvis_brain_choice_ids() {
 rows=json.load(sys.stdin)
 row=next((p for p in rows if p["id"]=="vgs.jarvis"), None)
 choices=[] if row is None else row.get("settingChoices", {}).get("brain", [])
-values=[c["value"] for c in choices if c.get("value") and "(unavailable)" not in c.get("label", "")]
+values=[c["value"] for c in choices if c.get("value") and c.get("missing") is not True]
 print("\n".join(values[:2]) if len(values) >= 2 else "waiting")'
 }
 
