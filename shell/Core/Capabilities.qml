@@ -334,6 +334,7 @@ Singleton {
         }),
         layers: ctx => ({
             show: component => Layers.show(ctx, component),
+            showEdge: component => Layers.showEdge(ctx, component),
             get barIndicators() { return Layers.barIndicators(ctx); },
             get barCovers() { return Layers.barCovers(ctx); }
         }),

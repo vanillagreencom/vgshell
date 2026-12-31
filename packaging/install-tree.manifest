@@ -162,6 +162,7 @@ f share/vgshell/shell/Hosts/BackgroundHost.qml
 f share/vgshell/shell/Hosts/BarHost.qml
 f share/vgshell/shell/Hosts/CoverBarrier.qml
 f share/vgshell/shell/Hosts/CoverHost.qml
+f share/vgshell/shell/Hosts/EdgeHost.qml
 f share/vgshell/shell/Hosts/FreezeHost.qml
 f share/vgshell/shell/Hosts/LayerHost.qml
 f share/vgshell/shell/Hosts/LockHost.qml

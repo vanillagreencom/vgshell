@@ -299,22 +299,13 @@ Scope {
                             return;
                         }
                         const name = screen ? screen.name : "";
-                        const item = entry.component.createObject(win.contentItem);
-                        if (item === null) {
-                            console.error("layers: " + entry.pluginId + " content not built on " + name + ": createObject answered null");
-                            return;
-                        }
-                        try {
-                            item.screen = Qt.binding(() => win.targetScreen);
-                            item.anchors.fill = win.contentItem;
-                        } catch (e) {
-                            console.error("layers: " + entry.pluginId + " content not built on " + name + ": " + e.message);
-                            item.destroy();
-                            return;
-                        }
+                        const item = Layers.build(entry, name, win.contentItem, made => {
+                            made.screen = Qt.binding(() => win.targetScreen);
+                            made.anchors.fill = win.contentItem;
+                        });
+                        if (item === null) return;
                         content = item;
                         builtOn = name;
-                        entry.screens[name] = item;
                     }
 
                     function drop() {
@@ -323,10 +314,10 @@ Scope {
                         // The plates go back to their content, which
                         // destroys them with it.
                         if (plates.item !== null) plates.item.parent = item;
+                        const name = builtOn;
                         content = null;
-                        if (entry.screens[builtOn] === item) delete entry.screens[builtOn];
                         builtOn = "";
-                        item.destroy();
+                        Layers.unbuild(entry, name, item);
                     }
                 }
             }
