@@ -115,12 +115,12 @@ QA_UI_DESIGN_DOC = "docs/architecture/design-system.md"
 QA_UI_PATHS = "shell/*.qml shell/**/*.qml shell/plugins/*/manifest.json"
 
 # The kendex command-safety hook refuses a systemd-run command whose MemoryMax
-# or MemoryHigh value is a number followed by K or M; a value in G, a bare
+# or MemoryHigh value is a number followed by K or M, quoted or not; a value in G, a bare
 # byte count or a percentage passes.
-COMMAND_SAFETY_DENY_PATTERN = "(^|[^[:alnum:]_-])systemd-run[[:space:]][^;|&]*Memory(Max|High)=[0-9]+[KkMm]([^[:alnum:]]|$)"
+COMMAND_SAFETY_DENY_PATTERN = "(^|[^[:alnum:]_-])systemd-run[[:space:]][^;|&]*Memory(Max|High)=[[:punct:]]?[0-9]+[KkMm]([^[:alnum:]]|$)"
 
 # The Slack Jarvis session hold: while the Jarvis session keeps this file
 # younger than the age in seconds, the Slack relay holds its mailbox posts.
 # A machine with no Jarvis session never has the file, so nothing is held there.
-SLACK_JARVIS_SESSION_FILE = "~/.fleet/master-live"
+SLACK_JARVIS_SESSION_FILE = "~/.fleet/delegate-live"
 SLACK_JARVIS_SESSION_MAX_AGE = "1800"
