@@ -57,9 +57,10 @@ Column {
         text: "Pointer"
     }
 
-    Column {
+    GroupList {
         width: parent.width
-        spacing: Theme.stack.row
+        boxed: true
+        padsRows: true
 
         MouseRow {
             id: sensitivitySource
@@ -142,10 +143,11 @@ Column {
         text: "Touchpad"
     }
 
-    Column {
+    GroupList {
         visible: root.hasTouchpad
         width: parent.width
-        spacing: Theme.stack.row
+        boxed: true
+        padsRows: true
 
         MouseRow {
             visible: root.compact

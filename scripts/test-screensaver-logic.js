@@ -94,15 +94,15 @@ runCase("screensaver logic", LOGIC);
 
 const producer = load(path.join(__dirname, "..", "shell", "Core", "PluginLogic.js"));
 const setup = load(path.join(__dirname, "..", "shell", "Commons", "SetupState.js"));
-const steps = load(path.join(__dirname, "..", "shell", "plugins", "vgs.settings", "Steps.js"), { "qs.Commons 1.0": { SetupState: setup } });
 const pluginDir = path.dirname(LOGIC);
 const manifest = producer.validateManifest(JSON.parse(fs.readFileSync(path.join(pluginDir, "manifest.json"), "utf8")), pluginDir).manifest;
 const requirements = producer.requirementRows(manifest, ["ttfx"], {});
 report("ttfx stays required by Screensaver and installs on request", requirements.filter(r => r.name === "ttfx").map(r => [r.optional, r.onRequest, r.packages]), [[false, true, { aur: "ttfx" }]]);
-report("missing ttfx keeps an unfinished Tools step on Setup", [steps.setupTab([], requirements), steps.toolsStep(requirements, false).done], [true, false]);
-report("Setup requests the missing ttfx install", producer.noticeRequest(manifest, ["ttfx"], {}, "requested", []).commands, ["ttfx"]);
+const running = { enabled: true, startState: "running" };
+report("missing ttfx needs attention, with its install", setup.setupProblems([], requirements, running).map(row => [row.key, row.kind, row.buttons[0].commands]), [["tool:ttfx", "todo", ["ttfx"]]]);
+report("Settings requests the missing ttfx install", producer.noticeRequest(manifest, ["ttfx"], {}, "requested", ["ttfx"]).commands, ["ttfx"]);
 const installedRequirements = producer.requirementRows(manifest, [], {});
-report("installed ttfx keeps a completed Tools step on Setup", [steps.setupTab([], installedRequirements), steps.toolsStep(installedRequirements, false).done], [true, true]);
+report("installed ttfx needs nothing", setup.setupProblems([], installedRequirements, running), []);
 
 const controls = [
   ["colorshift theme colors reach both phases", 'args.push("--gradient-stops", stops[0], stops[1], "--final-gradient-stops", stops[0], stops[1]);', 'args.push("--gradient-stops", stops[0], stops[1]);'],

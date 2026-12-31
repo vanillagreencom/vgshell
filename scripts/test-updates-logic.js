@@ -98,13 +98,13 @@ function verify(logic) {
     const missingHint = logic.errorText(missingTool);
     const missingState = logic.checkState(null, false, 0, 0, missingTool);
     const { links } = PageReference.references(missingHint);
-    same(links.map(link => [link.page, link.tab]), [["vgs.updates", "Setup"]], "the missing tool links to Updates Setup");
+    same(links.map(link => [link.page, link.tab]), [["vgs.updates", "Settings/Attention"]], "the missing tool links to the group that installs it");
     assert.equal(missingState.hint, missingHint);
     const missingNotice = logic.windowNotice({ checkState: missingState });
     same([missingNotice.tone, missingNotice.title], ["danger", logic.summaryText({ checkState: missingState })],
       "the missing-tool banner leads with the tooltip's short cause");
-    same(PageReference.references(missingNotice.text).links.map(link => [link.page, link.tab]), [["vgs.updates", "Setup"]],
-      "the missing-tool banner keeps its link to Updates Setup");
+    same(PageReference.references(missingNotice.text).links.map(link => [link.page, link.tab]), [["vgs.updates", "Settings/Attention"]],
+      "the missing-tool banner keeps its link to that group");
     // Producer diagnostics never cross the display boundary.
     for (const diagnostic of ["spawn=failed", "unparseable pkg", "timeout=120", "fetch=failed", "helper-missing=checkupdates", "unexpected: key=value"]) {
         const text = logic.errorText(diagnostic);

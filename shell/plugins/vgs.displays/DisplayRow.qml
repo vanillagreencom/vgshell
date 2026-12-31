@@ -57,7 +57,6 @@ FormRow {
             to: Logic.MAX_PERCENT
             stepSize: 1
             shown: root.ready ? root.display.percent : Logic.MIN_PERCENT
-            readingRole: "value"
             readingWidth: widest.implicitWidth
             formatValue: value => Math.round(value) + "%"
             accessibleName: root.label

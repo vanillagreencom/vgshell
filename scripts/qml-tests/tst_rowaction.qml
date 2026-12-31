@@ -20,7 +20,7 @@ import qs.Unit
 // under a ring as clear of the mark on its right as on its left, its text
 // its accessible name and its tooltip, a set reason shown in the
 // tooltip's place; RowActions sets side-by-side actions `rowAction.gap`
-// apart, top-aligned on one line as tall as the tallest, and gives no room
+// apart, centred on one line as tall as the tallest, and gives no room
 // to a hidden action or to the Repeater that makes its actions; given less
 // width than its actions, it continues them on a new line once the next
 // would pass that width, each line `row.height` tall with its actions
@@ -47,6 +47,14 @@ Item {
         y: 220
         RowAction { id: update; text: "Update" }
         RowAction { id: remove; text: "Remove"; tone: "danger" }
+    }
+    // A tag beside a button, as a row that needs attention draws them.
+    RowActions {
+        id: mixed
+        x: 200
+        y: 260
+        Badge { id: tag; text: "Failed"; tone: "danger" }
+        Button { id: tall; text: "Install" }
     }
     // Room for two of its three actions and not a pixel more.
     RowActions {
@@ -499,6 +507,11 @@ Item {
             compare(pair.height, Math.max(update.height, remove.height));
             compare(pair.width, update.width + Theme.rowAction.gap + remove.width);
             verify(pair.height < Theme.row.height, "an action is as tall as a row, so the two cases read alike");
+        }
+
+        function test_a_low_child_is_centred_beside_a_tall_one() {
+            verify(tag.height < tall.height);
+            compare([mixed.height, tall.y, tag.y], [tall.height, 0, Math.round((tall.height - tag.height) / 2)]);
         }
 
         function test_actions_past_the_width_continue_a_row_height_down() {

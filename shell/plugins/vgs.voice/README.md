@@ -18,8 +18,8 @@ Voice types what you say into the focused field. It uses voxtype to record and r
 
 ## Setup
 
-Open Plugin settings from the launcher and choose Voice. Setup shows each required step. The Tools step names missing tools. Select Review all missing or outdated tools to open the install notice.
+Open Plugin settings from the launcher and choose Voice. Needs attention, at the top of the page, lists what Voice still needs. Install beside a missing tool opens the install notice.
 
-Set up prepares voxtype and downloads the speech model. A step that needs your password says so before it asks. VGS then runs voxtype itself; Voice needs no voxtype service of your own. If another voxtype is already running, the Setup tab offers Stop the other voxtype under Other dictation service, and asks before it turns that service off.
+Set up beside Dictation prepares voxtype and downloads the speech model. A step that needs your password says so before it asks. VGS then runs voxtype itself; Voice needs no voxtype service of your own. If another voxtype is already running, Other dictation service in the same group offers Stop the other voxtype, and asks before it turns that service off.
 
 On Settings, On-screen display chooses the Plasma orb, the Ring or Off. Use Configure to change voxtype's settings and Choose model to select its speech model.

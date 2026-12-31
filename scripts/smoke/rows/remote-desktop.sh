@@ -241,7 +241,7 @@ leak_plugin_setup vgs.launcher true vgs.system true "$rd_id" true || { fail "rem
 expect_poll "the service is built" True record_exists "$rd_id"
 expect_poll "the seed writes one profile per computer known_hosts holds" "[\"smoke-beta\", \"$rd_long\", \"smoke-alpha\", \"smoke-sshd\"]" rd_settings
 expect_poll "the launcher lists one row per profile, the long host's too" 4 rd_values 'len(v.get("connectRows", []))'
-expect_poll "with SSH off, Hosting has its text and the SSH step its action" '["warning", true, true]' rd_values '[v["ssh"]["tone"], v["ssh"]["action"], v.get("hostingProblem") is not None] if "ssh" in v else "unpublished"'
+expect_poll "with SSH off, Hosting has its text and the SSH step its action" '["info", true, true]' rd_values '[v["ssh"]["tone"], v["ssh"]["action"], v.get("hostingProblem") is not None] if "ssh" in v else "unpublished"'
 
 # Idle: hidden, and no poll runs.
 expect_poll "idle, the service reads no session" false rd_service active

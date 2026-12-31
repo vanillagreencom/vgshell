@@ -16,7 +16,7 @@ See download and upload speeds in the bar. Click the widget to see traffic per a
 
 Open Plugins > Network Traffic to change the layout, labels, refresh interval and speeds shown.
 
-See all needs bandwhich, an optional tool. While it is missing, the Traffic capture step on the Setup tab offers Review all missing or outdated tools. Once it is installed, the step offers Allow traffic capture when capture access is needed. Allowing it lets every account on this computer see network traffic through bandwhich. Capture works only with a bandwhich from your system's packages. A package update can remove capture access; reopen this page to check it again.
+See all needs bandwhich, an optional tool. While it is missing, select Install beside `bandwhich` under Extras on the plugin's Settings tab. Once it is installed, Traffic capture in the same group offers Allow traffic capture when capture access is needed. Allowing it lets every account on this computer see network traffic through bandwhich. Capture works only with a bandwhich from your system's packages. A package update can remove capture access; reopen this page to check it again.
 
 <details>
 <summary>Show command</summary>

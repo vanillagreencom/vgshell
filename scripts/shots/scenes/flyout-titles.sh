@@ -9,8 +9,9 @@ scene_flyout-titles_plan() {
 
 scene_flyout-titles_launch() { scene_sysmon_launch; }
 
-# Title-block spacing uses the actual Pane geometry, including the next
-# rendered item, so the capture log states pixels rather than a font guess.
+# Pane.firstLabelInset follows the first item through Columns. For a
+# keyed row the title space ends at its label, which can start above
+# the row box when the key wraps.
 flyout_title_measure() { # MODE HOST ID
   local measured token title
   token="$(ipc smoke themeValue stack.titleSpace)" || { fail "the title token is unreadable"; return; }
@@ -37,10 +38,20 @@ def within(index,parent):
         at=rows[at].get("parent",-1)
     return False
 column=next((i for i,row in enumerate(rows) if row.get("type")=="QQuickColumn" and within(i,scroll)),None)
-body=None if column is None else next((i for i,row in enumerate(rows) if row.get("parent")==column and row.get("visible") and row["box"][3]>0),None)
+def first_child(parent):
+    return next((i for i,row in enumerate(rows) if row.get("parent")==parent and row.get("visible") and row["box"][3]>0),None)
+body=first_child(column) if column is not None else None
 following=header if rows[header]["box"][3]>0 else footer if body is None else body
+if following==body:
+    while rows[following]["type"]=="QQuickColumn":
+        child=first_child(following)
+        if child is None: break
+        following=child
+    if rows[following].get("name")=="fieldRow":
+        label=next((i for i,row in enumerate(rows) if row.get("parent")==following and row.get("name")=="fieldLabel" and row.get("visible") and row["box"][3]>0),None)
+        if label is not None: following=label
 box=rows[block]["box"]
-print(json.dumps({"paneBox":rows[pane]["box"],"titleBlockBox":box,"titleGap":rows[following]["box"][1]-box[1]-box[3]}))
+print(json.dumps({"paneBox":rows[pane]["box"],"titleBlockBox":box,"nextBox":rows[following]["box"],"titleGap":rows[following]["box"][1]-box[1]-box[3]}))
 ')" || { fail "the $3 title geometry is unreadable"; return; }
   printf 'sandbox-shots: title-geometry source=%s theme=%s id=%s title=%s token=%s value=%s\n' "$capture_source" "$1" "$3" "$title" "$token" "$measured"
   expect "the $3 rendered title gap equals its token" True py_reply 'import json,sys; d=json.load(sys.stdin); print(isinstance(d,dict) and d.get("titleGap") == float(sys.argv[1]) and d.get("titleGap",0)>0)' "$token" <<<"$measured"

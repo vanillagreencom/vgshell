@@ -223,7 +223,7 @@ Scope {
                     spacing: Theme.stack.row
                     visible: win.consentMode && win.consent.keys !== undefined && win.consent.keys.length > 0
                     Label {
-                        role: "eyebrow"
+                        role: "subheader"
                         text: consentKeys.visible ? win.consent.keysTitle : ""
                     }
                     Repeater {

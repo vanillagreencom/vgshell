@@ -5,7 +5,7 @@ import "AccountProviders.js" as Providers
 import "AccountStatus.js" as Words
 
 // The one owner of Jarvis's key writes, Checks and removals, and of the
-// Providers and keys list on Setup (the manifest's `providerKeys`): it
+// Providers and keys list on Settings (the manifest's `providerKeys`): it
 // publishes the list from `accounts`' stored keys and the settings, and
 // the editor's Provider choices, and it handles every press of the
 // plugin's actions of route `handler` (PluginStatus.handleActions): Add

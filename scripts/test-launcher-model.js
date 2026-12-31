@@ -111,9 +111,9 @@ function verify(model, menu = shippedMenu) {
         assert.doesNotMatch(text, /[a-z][a-z-]*=|start-failed|output-unreadable/, "diagnostic fields stay in logs");
     }
     // Launcher.activate and LauncherRow open the page and tab the notice
-    // names, so missing search tools lead to Launcher's Setup tab.
+    // names, so missing search tools lead to the problems on Launcher's page.
     const missingTools = PageReference.parse(model.fileErrorText("file-search: missing=fd,fzf"));
-    same([missingTools.page, missingTools.tab], ["vgs.launcher", "Setup"], "missing search tools open Launcher Setup");
+    same([missingTools.page, missingTools.tab], ["vgs.launcher", "Settings/Attention"], "missing search tools open the group that installs them");
     // A missing terminal launcher needs a reinstall, not another try.
     assert.notEqual(model.actionErrorText("refused: tui=core/pkg-install reason=launcher-missing"), model.actionErrorText("refused: tui=core/pkg-install reason=launcher-failed"), "a missing launcher is not a failed launch");
 
@@ -455,7 +455,7 @@ const CONTROLS = [
     ["a found row at the top names no description", 'path !== "" ? path : entry.description', "path"],
     ["application source order cannot rank a tie", '(entry.kind === "app" ? 0 : entry.order)', 'entry.order'],
     ["equal application names use id", 'a.path.localeCompare(b.path) || (a.itemId < b.itemId ? -1 : a.itemId > b.itemId ? 1 : 0)', 'a.path.localeCompare(b.path)'],
-    ["missing search tools open Launcher Setup", "(page:vgs.launcher/Setup)", "(page:vgs.launcher/Settings)"],
+    ["missing search tools open the group that installs them", "(page:vgs.launcher/Settings/Attention)", "(page:vgs.launcher/Details)"],
     ["a missing launcher needs installation repair", 'if (/reason=launcher-missing/.test(String(reason)))', 'if (false)'],
     ["diagnostics stay out of display text", 'function fileErrorText(reason) {', 'function fileErrorText(reason) { return String(reason);'],
     ["unknown item key", "if (ITEM_KEYS.indexOf(keys[i]) === -1) return at", "if (false) return at"],

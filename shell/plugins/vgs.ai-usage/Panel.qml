@@ -165,7 +165,7 @@ Item {
             visible: root.calendarOpen
             active: visible
             sourceComponent: Card {
-                Label { role: "label"; text: "Reset calendar" }
+                Label { role: "subheader"; text: "Reset calendar" }
                 Label {
                     width: parent.width
                     visible: root.calendar.length === 0
@@ -285,7 +285,7 @@ Item {
                     Row {
                         id: identity
                         spacing: Theme.stack.inline
-                        Label { anchors.verticalCenter: parent.verticalCenter; role: "eyebrow"; text: entry.title }
+                        Label { anchors.verticalCenter: parent.verticalCenter; role: "subheader"; text: entry.title }
                         Badge { anchors.verticalCenter: parent.verticalCenter; visible: entry.api; text: "[API]"; tone: "info" }
                     }
                     // The button's box overruns the line into the card's
@@ -386,14 +386,13 @@ Item {
                             bottomPadding: metered && index < usageRows.limits.length - 1 ? Theme.stack.inline : 0
                         }
                     }
-                    // A muted capital label, apart from the card's accent
-                    // eyebrow title and the body rows; one space step
-                    // closer to the limit rows than a page heading.
+                    // A part of the card, not a section of the page, so it
+                    // stands closer to the limit rows than a page heading.
                     SectionHeader {
                         visible: usageRows.details.length > 0
                         text: "Details"
-                        titleRole: "label"
-                        spaceAbove: Theme.stack.heading - Theme.space.xs
+                        titleRole: "subheader"
+                        spaceAbove: Theme.stack.section + Theme.stack.group
                     }
                     Repeater {
                         model: usageRows.details

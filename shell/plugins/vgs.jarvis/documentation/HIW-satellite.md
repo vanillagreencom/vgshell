@@ -17,11 +17,11 @@ flowchart LR
 
 ## Choosing Jarvis main
 
-The computer where you set up a new Jarvis home is Jarvis main. On every other computer, use Set up on the Home folder step on Setup and answer that Jarvis already runs on another computer. Then enter Jarvis main's name as your network knows it, a colon, and the path of its Jarvis home, such as `cachy:/home/you/Jarvis`. Change on the Jarvis main row of Setup changes this later: it shows the current choice and asks before it makes this computer Jarvis main.
+The computer where you set up a new Jarvis home is Jarvis main. On every other computer, use Set up beside Home folder, under Needs attention on Settings, and answer that Jarvis already runs on another computer. Then enter Jarvis main's name as your network knows it, a colon, and the path of its Jarvis home, such as `cachy:/home/you/Jarvis`. Change beside Main computer on Settings changes this later: it shows the current choice and asks before it makes this computer Jarvis main.
 
 Set up copies the home on Jarvis main into this computer's Home folder, as a private copy. The Jarvis package in that copy then keeps Jarvis main's name. VGS keeps no copy of it. Both computers read one memory, which only Jarvis main writes, and your keys and passwords stay on Jarvis main.
 
-The Jarvis main row on Setup reads This computer on Jarvis main. On a satellite it shows Jarvis main's name, whether it answered and when the Jarvis package last checked. The satellite hides Start at sign-in and Session at sign-in, and keeps their values for when the computer becomes Jarvis main again. The Console also shows whether Jarvis main is reachable, or what keeps a forward from working and where to fix it.
+On Jarvis main, Main computer on Settings reads This computer. On a satellite it shows Jarvis main's name, whether it answered and when the Jarvis package last checked. The satellite hides Start at sign-in and Session at sign-in, and keeps their values for when the computer becomes Jarvis main again. The Console also shows whether Jarvis main is reachable, or what keeps a forward from working and where to fix it.
 
 ## The forward
 

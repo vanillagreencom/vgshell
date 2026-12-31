@@ -152,12 +152,14 @@ Item {
         function gapOf(row) { return row.children[1].x - (row.children[0].x + row.children[0].width); }
         function badgeGap(item) {
             const icon = item.children.find(child => child.item !== undefined && child.item !== null && child.item.name === item.iconName).item;
-            const label = item.children.find(child => child.role === "label");
+            const label = item.children.find(child => child.role === "tag");
             return label.x - (icon.mapToItem(item, 0, 0).x + icon.width);
         }
-        function hintGap(field, control) {
-            const hint = displayedTextItems(field).find(item => item.role === "hint");
-            return hint.mapToItem(field, 0, 0).y - control.mapToItem(field, 0, control.height).y;
+        function rowOf(field) { return field.children.find(child => child.objectName === "fieldRow"); }
+        // How far the hint starts under the label's lines.
+        function hintGap(field) {
+            const label = labelOf(field);
+            return rowOf(field).messageItem.mapToItem(field, 0, 0).y - label.mapToItem(field, 0, label.height).y;
         }
 
         function segment(index) { return segmented.children[0].children[index]; }
@@ -193,7 +195,7 @@ Item {
             same(() => gapOf(item.contentItem), Theme.listItem.iconGap, "list item icon gap");
             same(() => gapOf(entry.contentItem), gap, "menu item icon gap");
             same(() => badgeGap(badge), Theme.badge.gap, "badge icon gap");
-            same(() => badge.implicitWidth, 2 * badge.sidePadding + badge.children.find(child => child.role === "label").opticalWidth + Theme.icon.size.xs + Theme.badge.gap, "badge optical width");
+            same(() => badge.implicitWidth, 2 * badge.sidePadding + badge.children.find(child => child.role === "tag").opticalWidth + Theme.icon.size.xs + Theme.badge.gap, "badge optical width");
             same(() => check.contentItem.leftPadding - check.indicator.width, gap, "checkbox gap");
         }
 
@@ -222,7 +224,7 @@ Item {
         function test_rounded_components_clear_their_corners() {
             compare(UnitTheme.override({ radius: { control: 4096 }, badge: { size: { sm: { paddingX: 2 } } }, kbd: { paddingX: 2 }, listItem: { paddingX: 4 }, menu: { item: { paddingX: 4, radius: 4096 } }, textField: { paddingX: 4 }, segmented: { paddingX: 4, radius: 4096 }, codeLine: { padding: 2 } }), "ok");
             const cases = [
-                ["badge", () => badge.children.find(child => child.role === "label").x - (badge.iconName !== "" ? Theme.icon.size.xs + Theme.badge.gap : 0), 2, () => badge.height],
+                ["badge", () => badge.children.find(child => child.role === "tag").x - (badge.iconName !== "" ? Theme.icon.size.xs + Theme.badge.gap : 0), 2, () => badge.height],
                 ["kbd", () => key.sidePadding, 2, () => key.height],
                 ["two-line list item", () => twoLine.leftPadding, 4, () => twoLine.height],
                 ["menu item", () => entry.leftPadding, 4, () => entry.height],
@@ -291,19 +293,17 @@ Item {
             compare(inlineField.height, Theme.row.height);
         }
 
-        function test_inline_field_hints_start_under_the_control() {
-            const rows = [[inlineSwitchSm, switchSm], [inlineSwitchMd, switchMd], [inlineSegmented, inlineSeg], [inlineTextField, inlineTextInput]];
-            for (const row of rows) {
-                compare(row[0].children[1].height, Theme.row.height);
-                compare(hintGap(row[0], row[1]), Theme.field.gap);
+        function test_inline_field_hints_start_under_the_label() {
+            for (const [field, control] of [[inlineSwitchSm, switchSm], [inlineSwitchMd, switchMd], [inlineSegmented, inlineSeg], [inlineTextField, inlineTextInput]]) {
+                compare(hintGap(field), 0);
+                compare(control.mapToItem(field, control.width, 0).x, field.width, "the control ends on the right edge");
+                fuzzyCompare(control.mapToItem(field, 0, control.height / 2).y, rowOf(field).boxHeight / 2, 1, "beside both");
             }
         }
 
-        // The bottom of a field's hint or error line in `item`'s frame.
-        function lineBottom(field, item) {
-            const line = displayedTextItems(field).find(child => child.role === "hint");
-            return line.mapToItem(item, 0, line.height).y;
-        }
+        // The bottom of the row box that holds a field's hint or error line
+        // in `item`'s frame.
+        function boxBottom(field, item) { return rowOf(field).mapToItem(item, 0, rowOf(field).boxHeight).y; }
         function topIn(row, item) { return row.mapToItem(item, 0, 0).y; }
 
         // A row with a hint or error line under it is followed by a group
@@ -313,65 +313,55 @@ Item {
         // space after a section or a page stays its own; a group list's
         // gap already is a group space.
         function test_a_group_space_follows_a_row_with_sub_text() {
-            same(() => topIn(afterHint, fieldRows) - lineBottom(hintedRow, fieldRows), Theme.stack.group, "the row after a hint");
+            same(() => topIn(afterHint, fieldRows) - boxBottom(hintedRow, fieldRows), Theme.stack.group, "the row after a hint");
             const rowBox = afterHint.children[1];
             same(() => topIn(plainRow, fieldRows) - rowBox.mapToItem(fieldRows, 0, rowBox.height).y, Theme.stack.row, "the item after a row without sub-text");
             afterHint.error = "Refused";
-            same(() => topIn(plainRow, fieldRows) - lineBottom(afterHint, fieldRows), Theme.stack.group, "the row after an error");
+            same(() => topIn(plainRow, fieldRows) - boxBottom(afterHint, fieldRows), Theme.stack.group, "the row after an error");
             afterHint.error = "";
-            same(() => fieldRows.height, lineBottom(lastHinted, fieldRows), "the column's end after its last hinted row");
-            same(() => inlineSwitchSm.height, lineBottom(inlineSwitchSm, inlineSwitchSm), "a hinted field outside a positioner ends at its hint");
-            same(() => topIn(groupedNext, hintedGroups) - lineBottom(groupedHinted, hintedGroups), Theme.groupList.gap, "a group list's gap after a hint");
+            same(() => fieldRows.height, boxBottom(lastHinted, fieldRows), "the column's end after its last hinted row");
+            same(() => inlineSwitchSm.height, boxBottom(inlineSwitchSm, inlineSwitchSm), "a hinted field outside a positioner ends at its hint");
+            same(() => topIn(groupedNext, hintedGroups) - boxBottom(groupedHinted, hintedGroups), Theme.groupList.gap, "a group list's gap after a hint");
         }
 
-        // A row's lines sit under its value from the value column, its hint
-        // `field.gap` under them, and the next row starts a group space
-        // under the last of them.
+        // A row's lines stand under it in the hint role, across the row,
+        // and the next row starts a group space under the last of them.
         function test_a_group_space_follows_a_row_with_lines() {
-            const lines = field => displayedTextItems(field).filter(child => child.role === "value");
+            const lines = field => displayedTextItems(field).filter(child => field.lines.indexOf(displayedText(child)) !== -1);
             const bottom = (item, within) => item.mapToItem(within, 0, item.height).y;
             same(() => lines(linedRow).length, 2, "a line for each of lines");
-            same(() => lines(linedRow).every(line => line.visible), true, "the lines show");
-            same(() => lines(linedRow)[0].mapToItem(linedRow, 0, 0).x, linedRow.valueX, "the lines start on the value column");
+            same(() => lines(linedRow).every(line => line.visible && line.role === "hint"), true, "the lines show");
+            same(() => lines(linedRow)[0].mapToItem(linedRow, 0, 0).x, 0, "the lines start on the left edge");
             same(() => topIn(afterLines, linedRows) - bottom(lines(linedRow)[1], linedRows), Theme.stack.group, "the row after a row's lines");
             same(() => lines(linedHinted).length, 1, "one line");
-            const hint = displayedTextItems(linedHinted).find(item => item.role === "hint");
-            same(() => hint.mapToItem(linedRows, 0, 0).y - bottom(lines(linedHinted)[0], linedRows), Theme.field.gap, "the hint under the lines");
-            same(() => topIn(afterBoth, linedRows) - lineBottom(linedHinted, linedRows), Theme.stack.group, "the row after lines and a hint");
+            same(() => lines(linedHinted)[0].mapToItem(linedRows, 0, 0).y - boxBottom(linedHinted, linedRows), Theme.field.gap, "the line under the row and its hint");
+            same(() => topIn(afterBoth, linedRows) - bottom(lines(linedHinted)[0], linedRows), Theme.stack.group, "the row after a hint and lines");
         }
 
         // The label of a row as drawn.
         function labelOf(field) { return semanticLabelItems(field).find(item => item.objectName === "fieldLabel"); }
 
-        // A label of two lines or an info mark beside the value moves no
-        // hint: each starts `field.gap` under the chip, as the one-line
-        // row's does.
-        function test_a_hint_keeps_its_distance_from_the_value_data() {
+        // A label of one line, two lines or with help keeps its hint right
+        // under it and its value on the row's centre.
+        function test_a_hint_follows_its_label_data() {
             return [
                 { tag: "a one-line label", field: oneLineLabel, chip: oneLineChip, lines: 1 },
                 { tag: "a two-line label", field: twoLineLabel, chip: twoLineChip, lines: 2 },
-                { tag: "a label with an info mark", field: infoLabel, chip: infoChip, lines: 1 }
+                { tag: "a label with help", field: infoLabel, chip: infoChip, lines: 1 }
             ];
         }
-        function test_a_hint_keeps_its_distance_from_the_value(data) {
-            const label = labelOf(data.field);
-            compare(label.lineCount, data.lines);
-            fuzzyCompare(label.labelItem.mapToItem(data.chip, 0, label.labelItem.capCentre).y, data.chip.height / 2, 1, "the first label line aligns with the value");
-            same(() => hintGap(data.field, data.chip), Theme.field.gap, "the hint under the chip");
-            same(() => hintGap(data.field, data.chip), hintGap(oneLineLabel, oneLineChip), "the one-line row's hint distance");
+        function test_a_hint_follows_its_label(data) {
+            compare(labelOf(data.field).lineCount, data.lines);
+            same(() => hintGap(data.field), 0, "the hint under the label");
+            fuzzyCompare(data.chip.mapToItem(rowOf(data.field), 0, data.chip.height / 2).y, rowOf(data.field).boxHeight / 2, 1, "the value on the row's centre");
         }
 
-        // A label that reaches below the value and the hint ends the row:
-        // the hint keeps its place under the chip, the next row starts a
-        // group space under the label, and the row's ink is the label's.
-        function test_a_tall_label_ends_its_row() {
-            const label = labelOf(tallLabel);
-            const hint = displayedTextItems(tallLabel).find(item => item.role === "hint");
-            const labelBottom = label.mapToItem(labelRows, 0, label.height).y;
-            verify(hint.mapToItem(labelRows, 0, hint.height).y < labelBottom, "the hint ends above the label's last line");
-            same(() => hintGap(tallLabel, tallChip), Theme.field.gap, "the hint under the chip");
-            same(() => topIn(afterTall, labelRows) - labelBottom, Theme.stack.group, "the row after the label");
-            same(() => Theme.inkBelow(tallLabel), tallLabel.height - (labelBottom - topIn(tallLabel, labelRows)) + label.inkBelow, "the row's ink ends at the label's");
+        // A long label grows its row, and its hint still ends it.
+        function test_a_tall_label_grows_its_row() {
+            verify(labelOf(tallLabel).lineCount > 2);
+            same(() => hintGap(tallLabel), 0, "the hint under the label");
+            verify(rowOf(tallLabel).messageItem.mapToItem(tallLabel, 0, rowOf(tallLabel).messageItem.height).y <= rowOf(tallLabel).boxHeight, "the row holds both");
+            same(() => topIn(afterTall, labelRows) - boxBottom(tallLabel, labelRows), Theme.stack.group, "the row after it");
         }
 
         // A section of blocks, such as a state over a button row, sets its

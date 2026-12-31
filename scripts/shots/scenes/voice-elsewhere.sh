@@ -11,9 +11,8 @@ scene_voice-elsewhere_init() {
   # the other voxtype runs that step over the stand-in terminal (harness.sh's
   # terminal_stand_in), which runs `true` for the script, and is shot once
   # the core's daemon, started again on the run's code 0, reads ready; an
-  # older tree is shot after a bounded wait, still reading elsewhere. The
-  # model reads installed throughout, so the daemon's is the only Setup
-  # line; voxtype-audio-bridge stands in beside voxtype, so the enable raises
+  # older tree still reads elsewhere. The model reads installed throughout,
+  # and voxtype-audio-bridge stands in beside voxtype, so the enable raises
   # no requirement notice. Enablement and stand-ins are put back, the notice
   # an enable without them raises closed, and no daemon is left.
   voice_elsewhere_pid=""
@@ -63,7 +62,7 @@ scene_voice-elsewhere() { # MODE
   expect "enabling vgs.voice beside the other voxtype is allowed" ok ipc shell setPluginEnabled vgs.voice true
   expect_poll "vgs.voice is built beside the other voxtype" True record_exists vgs.voice
   expect_poll "the core reads the other voxtype's daemon elsewhere" "elsewhere idle" voice_daemon
-  voice_setup_page "Voice's page beside another voxtype" "voice-elsewhere-$1-page" "Setup needed"
+  voice_setup_page "Voice's page beside another voxtype" "voice-elsewhere-$1-page" elsewhere
   [[ $stops == false ]] || expect_poll "Voice offers Stop the other voxtype" stop voice_setup_wanted
 
   voice_elsewhere_end
@@ -73,15 +72,15 @@ scene_voice-elsewhere() { # MODE
     terminal_stand_in
     capture_terminal_ready
     before="$(voice_setup_run)" || before=unread
-    voice_setup_press "the Stop the other voxtype run"
+    voice_setup_press "the Stop the other voxtype run" "Stop the other voxtype"
     expect_poll "the Stop the other voxtype run ends with code 0" 0 voice_setup_code "$before"
     expect_poll "the core's daemon is ready after the Stop the other voxtype run" "ready idle" voice_daemon
-    voice_setup_page "Voice's page after the other voxtype stopped" "voice-elsewhere-$1-page-after" "Ready"
+    voice_setup_page "Voice's page after the other voxtype stopped" "voice-elsewhere-$1-page-after" ready
   else
     # A tree from before the step: a short bounded wait, 2 s, for a probe
     # it never makes.
     for _ in $(seq 1 10); do [[ $(voice_daemon) == "elsewhere idle" ]] || break; sleep 0.2; done
-    voice_setup_page "Voice's page after the other voxtype stopped" "voice-elsewhere-$1-page-after" "Setup needed"
+    expect "the older Voice page still reads elsewhere" "elsewhere idle" voice_daemon
   fi
 
   # Disabling Voice ends the core's daemon; Voice is enabled again without

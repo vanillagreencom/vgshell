@@ -20,18 +20,18 @@ const CASES = [
         { text: "Turn it on in Plugins.", words: "", page: "", tab: "", reference: "" }, "Turn it on in Plugins."],
     ["a page", "[Models](page:acme.models) holds the keys.",
         { text: "Models holds the keys.", words: "Models", page: "acme.models", tab: "", reference: "[Models](page:acme.models)" }, "Models holds the keys."],
-    ["a page and a tab", "Add a key on [Models](page:acme.models/Setup) first.",
-        { text: "Add a key on Models first.", words: "Models", page: "acme.models", tab: "Setup", reference: "[Models](page:acme.models/Setup)" }, "Add a key on Models first."],
+    ["a page and a tab", "Add a key on [Models](page:acme.models/Details) first.",
+        { text: "Add a key on Models first.", words: "Models", page: "acme.models", tab: "Details", reference: "[Models](page:acme.models/Details)" }, "Add a key on Models first."],
     ["an empty page", "Turn it on in [Plugins](page:).",
         { text: "Turn it on in Plugins.", words: "Plugins", page: "", tab: "", reference: "[Plugins](page:)" }, "Turn it on in Plugins."],
-    ["two references, the first wins", "[Models](page:acme.models/Setup) or [Voice](page:vgs.voice).",
-        { text: "Models or [Voice](page:vgs.voice).", words: "Models", page: "acme.models", tab: "Setup", reference: "[Models](page:acme.models/Setup)" }, "Models or Voice."],
-    ["spaces inside the words", "Add a key on the [Models page](page:acme.models/Setup).",
-        { text: "Add a key on the Models page.", words: "Models page", page: "acme.models", tab: "Setup", reference: "[Models page](page:acme.models/Setup)" }, "Add a key on the Models page."],
+    ["two references, the first wins", "[Models](page:acme.models/Details) or [Voice](page:vgs.voice).",
+        { text: "Models or [Voice](page:vgs.voice).", words: "Models", page: "acme.models", tab: "Details", reference: "[Models](page:acme.models/Details)" }, "Models or Voice."],
+    ["spaces inside the words", "Add a key on the [Models page](page:acme.models/Details).",
+        { text: "Add a key on the Models page.", words: "Models page", page: "acme.models", tab: "Details", reference: "[Models page](page:acme.models/Details)" }, "Add a key on the Models page."],
     ["a Settings field", "Choose it in [Home folder](page:acme.models/Settings/home).",
         { text: "Choose it in Home folder.", words: "Home folder", page: "acme.models", tab: "Settings/home", reference: "[Home folder](page:acme.models/Settings/home)" }, "Choose it in Home folder."],
-    ["a Setup status row", "Open [Home](page:acme.models/Setup/home).",
-        { text: "Open Home.", words: "Home", page: "acme.models", tab: "Setup/home", reference: "[Home](page:acme.models/Setup/home)" }, "Open Home."],
+    ["a status row", "Open [Home](page:acme.models/Details/home).",
+        { text: "Open Home.", words: "Home", page: "acme.models", tab: "Details/home", reference: "[Home](page:acme.models/Details/home)" }, "Open Home."],
     ["a row on an unknown tab is no reference", "Open [Home](page:acme.models/Keys/home).",
         { text: "Open [Home](page:acme.models/Keys/home).", words: "", page: "", tab: "", reference: "" }, "Open [Home](page:acme.models/Keys/home)."],
     ["a file in the configuration directory", "Edit [hyprland.lua](file:hypr%2Fhyprland.lua) by hand.",
@@ -63,7 +63,7 @@ const FILES = [
 
 // Each row: [name, tab, place].
 const PLACES = [
-    ["a tab alone", "Setup", { tab: "Setup", key: "" }],
+    ["a tab alone", "Details", { tab: "Details", key: "" }],
     ["no tab", "", { tab: "", key: "" }],
     ["Settings at a field", "Settings/home", { tab: "Settings", key: "home" }],
     ["Details at a status row", "Details/sessionStart", { tab: "Details", key: "sessionStart" }]
@@ -99,10 +99,10 @@ function failures(library) {
     }
     try {
         assert.equal(library.fileReference("notes", "/home/My Home/notes (draft).md"), "[notes](file:%2Fhome%2FMy%20Home%2Fnotes%20%28draft%29.md)");
-        same(library.references("notes [notes](file:a.md) or [notes](page:vgs.voice/Setup)."), {
+        same(library.references("notes [notes](file:a.md) or [notes](page:vgs.voice/Details)."), {
             text: "notes notes or notes.", links: [
                 { start: 6, end: 11, words: "notes", page: "file:a.md", tab: "", reference: "[notes](file:a.md)" },
-                { start: 15, end: 20, words: "notes", page: "vgs.voice", tab: "Setup", reference: "[notes](page:vgs.voice/Setup)" }
+                { start: 15, end: 20, words: "notes", page: "vgs.voice", tab: "Details", reference: "[notes](page:vgs.voice/Details)" }
             ]
         }, "positioned references");
     } catch (e) {
@@ -116,8 +116,8 @@ same(failures(load(file)), [], "every row holds");
 // Each control: [name, text to replace, replacement, rows that must fail].
 const CONTROLS = [
     ["a file path without decoding", "decodeURIComponent(page.slice(FILE_SCHEME.length))", "page.slice(FILE_SCHEME.length)", ["a file path with spaces and parentheses", "a literal percent decodes once"]],
-    ["a parser without the tab group", "(?:\\/((?:Settings|Setup|Details)\\/[^\\s()\\/]+|[^\\s()\\/]+))?", "", ["a page and a tab", "spaces inside the words", "a Settings field"]],
-    ["a parser without the row form", "(?:Settings|Setup|Details)\\/[^\\s()\\/]+|", "", ["a Settings field", "a Setup status row"]],
+    ["a parser without the tab group", "(?:\\/((?:Settings|Details)\\/[^\\s()\\/]+|[^\\s()\\/]+))?", "", ["a page and a tab", "spaces inside the words", "a Settings field"]],
+    ["a parser without the row form", "(?:Settings|Details)\\/[^\\s()\\/]+|", "", ["a Settings field", "a status row"]],
     ["a place that keeps the field in the tab", "return at === -1 ?", "return true ?", ["Settings at a field"]],
     ["a page-only parser", "|file:((?:[A-Za-z0-9_.!~*'\\-]|%[0-9A-Fa-f]{2})+)", "", ["a file in the configuration directory", "an absolute file", "a file in the home folder", "a folder", "a file before a page, the first wins"]],
     ["a file read as a plugin page", "page: file ? FILE_SCHEME + found[4] : found[2]", "page: file ? found[4] : found[2]", ["a file in the configuration directory", "a folder"]]

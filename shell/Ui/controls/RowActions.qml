@@ -2,8 +2,8 @@ import QtQuick
 import qs.Commons
 
 // The actions of one row side by side, such as a plugin's Update and
-// Remove: links or small buttons `gap` apart, by default `rowAction.gap`, top-aligned on one
-// line as tall as the tallest. A hidden action takes no room, and nor does
+// Remove: links or small buttons `gap` apart, by default `rowAction.gap`, centred on one
+// line as tall as the tallest, so a tag stands level with the button beside it. A hidden action takes no room, and nor does
 // a child without a size, such as the Repeater that makes the actions.
 // Every row that sets two or more actions beside each other composes it,
 // so the gap is one rule. With no width set it is as wide as its actions
@@ -46,7 +46,7 @@ Item {
             spots.push({ item: child, x: x, line: line });
             x += child.width + root.gap;
         }
-        return { spots: spots, lines: line + 1 };
+        return { spots: spots, lines: line + 1, tallest: shown.reduce((tallest, child) => Math.max(tallest, child.height), 0) };
     }
     readonly property real firstLineHeight: placed.lines > 1 ? Theme.row.height : 0
 
@@ -59,12 +59,12 @@ Item {
     }
 
     implicitWidth: lineWidth
-    implicitHeight: placed.lines > 1 ? placed.lines * Theme.row.height + (placed.lines - 1) * Theme.stack.row : shown.reduce((tallest, child) => Math.max(tallest, child.height), 0)
+    implicitHeight: placed.lines > 1 ? placed.lines * Theme.row.height + (placed.lines - 1) * Theme.stack.row : placed.tallest
     onPlacedChanged: {
-        const wrapped = placed.lines > 1;
+        const lineHeight = placed.lines > 1 ? Theme.row.height : placed.tallest;
         for (const spot of placed.spots) {
             spot.item.x = spot.x;
-            spot.item.y = wrapped ? spot.line * (Theme.row.height + Theme.stack.row) + Math.round((Theme.row.height - spot.item.height) / 2) : 0;
+            spot.item.y = spot.line * (Theme.row.height + Theme.stack.row) + Math.round((lineHeight - spot.item.height) / 2);
         }
     }
 }

@@ -14,6 +14,6 @@ Polkit asks for your password when an application needs administrator access. Th
 
 ## Setup
 
-Open Settings → Plugins → Polkit → Setup and check Password prompts. Only one app can show these prompts at a time. If another app handles them, VGS names it and offers Uninstall, or Stop when another installed app needs it.
+Open Settings → Plugins → Polkit. While VGS cannot show password prompts, Password prompts stands under Needs attention at the top of the page. Only one app can show these prompts at a time. If another app handles them, VGS names it and offers Uninstall, or Stop when another installed app needs it.
 
-If Polkit is missing, select Review all missing or outdated tools on Password prompts or Tools. Not available explains what to try when VGS cannot check or show prompts. After a successful setup action, VGS can show prompts without a new login.
+If Polkit is missing, select Install beside `pkexec` under Needs attention. When VGS cannot check or show prompts, Password prompts says what to try. After a successful setup action, VGS can show prompts without a new login.

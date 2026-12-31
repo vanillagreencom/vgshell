@@ -172,7 +172,7 @@ FocusScope {
                     linkText: visible && notice.logRun ? "See log" : ""
                     links: visible && notice.access ? ["Set up access in Updates"] : []
                     onActivated: root.run("auto-log", notice.logRun)
-                    onActionActivated: root.shell.surfaces.openPage("vgs.updates", "Setup/autoAccess")
+                    onActionActivated: root.shell.surfaces.openPage("vgs.updates", "Settings/autoAccess")
                 }
                 // Why the check did not finish; Refresh is its action.
                 Callout {

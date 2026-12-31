@@ -15,8 +15,7 @@ Flow {
     readonly property real naturalWidth: children.reduce((sum, child) => sum + (child.visible ? child.implicitWidth : 0), 0)
         + (linked ? 0 : Math.max(0, caps.length - 1) * spacing)
     width: naturalWidth
-    // What lies under the caps that their surface does not draw, as
-    // KeyHints.backgroundContext.
+    // A plate, private fill or outside surface the ancestor cannot publish.
     property var backgroundContext: null
     // Resolved once for every cap of the chord.
     readonly property var ground: Theme.hintContext(backgroundContext, () => HintGround.groundUnder(root, Window.window))
@@ -34,6 +33,9 @@ Flow {
     }
     Loader {
         active: root.linked
+        // An inactive Loader retains its last implicit size. Keep it out
+        // of the Flow and naturalWidth once the key has a name.
+        visible: active
         width: Math.min(implicitWidth, root.width)
         sourceComponent: LinkText {
             width: parent.width

@@ -302,6 +302,7 @@ const ROWS = [
         editRequirementRows(t, "vgs.jarvis", ["voxtype"], row => {
             if (row.optional !== true || row.install !== undefined) throw new Error("fixture: optional voxtype row missing");
             row.optional = false;
+            delete row.setting;
         });
     }, 1, () => refused("on-request=voxtype-bin wanted-hard-by=vgs.jarvis channel=pacman recipe=vgshell scope=vgs.voice")],
     ["a floor on an on-request command is refused", t => edit(t, "bin/vgshell", "^(preflight_floor='\\n)", "$1voxtype    1.0     ^([0-9.]+)   voxtype --version\n"),

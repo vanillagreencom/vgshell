@@ -1,6 +1,7 @@
 import QtQuick
 import qs.Commons
 import qs.Ui
+import "Steps.js" as Steps
 
 // The Plugins window: every plugin the manager lists, and one page per
 // plugin, drawn from its manager row alone. The window host builds it as a
@@ -35,9 +36,8 @@ import qs.Ui
 // that plugin's page on its Settings tab, `{"plugin":"<id>","tab":"<tab>"}`
 // on that tab, or on Settings when the page has no such tab, and an id no
 // plugin has opens the list with a notice naming it. A row of the list
-// opens its plugin's page on Setup while the plugin asks for a setup step
-// (SetupState.setupNeeds), else on Settings, and the row's warning icon opens it
-// on Setup. Any other key,
+// opens its plugin's page on Settings, whose first group holds what needs
+// the user. Any other key,
 // a tab without a plugin, or a payload that is no object, throws out of
 // open(), which refuses the summon. A plugin that leaves the manager's rows
 // while its page is shown, as a removal's rescan does, returns the window
@@ -63,7 +63,7 @@ FocusScope {
 
     property var shell: null
     readonly property var plugins: shell === null ? [] : shell.manager.plugins
-    // Plugin id -> its failed requirement install, which its Setup steps
+    // Plugin id -> its failed requirement install, which its tools' rows
     // show with Try again (retryInstall).
     readonly property var installFailures: shell === null ? ({}) : shell.manager.installFailures
     readonly property string title: shell === null ? "" : shell.manifest.name
@@ -120,9 +120,8 @@ FocusScope {
     onShownPageChanged: Qt.callLater(reportPage)
     // The core tells each plugin while its page is the one shown, and the
     // tab it shows (shell.status.viewed and viewedTab), once both settle:
-    // show() sets the page before the tab, and a new row keeps the last
-    // tab by name (PluginPage onHasSetupChanged), so the page passes
-    // through the tab the last page showed. After close() the core hears
+    // show() sets the page before the tab, so the page passes through the
+    // tab the last page showed. After close() the core hears
     // no page again: the window host destroys the instance next
     // (PluginSlot.unload), and a report still queued would outlive it.
     property bool closed: false
@@ -343,13 +342,10 @@ FocusScope {
         return accepted || done !== undefined ? "ok" : "refused: unsaved=" + from;
     }
 
-    // Open the page of plugin `id` as its row of the list does: on Setup
-    // while the plugin asks for a setup step, else on Settings; answers as
+    // Open the page of plugin `id` as its row of the list does; answers as
     // openPlugin does.
     function openRow(id, reason) {
-        const row = rowOf(id);
-        if (row === null) return "unknown: " + id;
-        return openPlugin(id, reason, SetupState.setupNeeds(row.status, row.requirements, row.setupLifecycle) ? "Setup" : "Settings");
+        return openPlugin(id, reason, "Settings");
     }
 
     // Pop the plugin page to the list; answers `ok`, or `refused:
@@ -359,10 +355,9 @@ FocusScope {
         return leave(() => showList(Qt.TabFocusReason)) ? "ok" : "refused: unsaved=" + from;
     }
 
-    // Turn plugin `id` on or off, ENABLED, as its Enabled switch and a
-    // line's Turn on ask; answers the manager's reply, kept under its own
-    // step key so a line beside another action never reads it. Turn on
-    // asks for true, so a second press before the page updates keeps it on.
+    // Turn plugin `id` on or off, ENABLED, as its Enabled switch asks;
+    // answers the manager's reply, kept under its own step key, which the
+    // page head reads.
     function setEnabled(id, enabled) {
         if (rowOf(id) === null) return "unknown: " + id;
         return keep(stepKey(id, actionKey("enable")), shell.manager.setEnabled(id, enabled));
@@ -413,16 +408,16 @@ FocusScope {
     }
 
     // Open the update of installed plugin `id` or its removal in a floating
-    // terminal, or the requirement notice for its missing commands, through
-    // the manager; each answers the manager's reply, the notice's kept under
-    // its own step key, which Review reads. The terminal is a newer
+    // terminal, or the install question for its lacking COMMANDS, through
+    // the manager; each answers the manager's reply, the question's kept
+    // under its own step key, which the page head reads. The terminal is a newer
     // window, which Hyprland focuses and stacks over this one, and the
     // notice sits on a layer over every window, so this window stays open
     // behind them and its rows show the command's result once it ends.
     function updatePlugin(id) { return keep(id, shell.manager.update(id)); }
     function removePlugin(id) { return keep(id, shell.manager.remove(id)); }
-    function installRequirements(id) { return keep(stepKey(id, actionKey("tools")), shell.manager.installRequirements(id)); }
-    // Run plugin `id`'s failed requirement install again, the Setup step's
+    function installRequirements(id, commands) { return keep(stepKey(id, actionKey("tools")), shell.manager.installRequirements(id, commands)); }
+    // Run plugin `id`'s failed requirement install again, its tool row's
     // Try again; its reply is kept under its own step key.
     function retryInstall(id) { return keep(stepKey(id, actionKey("retry")), shell.manager.retryInstall(id)); }
 
@@ -457,9 +452,9 @@ FocusScope {
     }
 
     // The step key of a page action that is neither a screen nor a status
-    // entry's: "enable", Turn on and the Enabled switch, "tools", the
-    // requirement notice, "retry", a failed install's Try again, or
-    // "setup-link", the page's Setup navigation. The
+    // entry's: "enable", the Enabled switch, "tools", the install question,
+    // "retry", a failed install's Try again, or "row-link", a link to a row
+    // of a plugin's own page. The
     // colon keeps it apart from a status key.
     function actionKey(kind) {
         return "action:" + kind;
@@ -469,7 +464,7 @@ FocusScope {
     // its id, then its separate action replies.
     function headReplies(id) {
         return [replyOf(id), replyOf(id, actionKey("enable")), replyOf(id, actionKey("tools")),
-            replyOf(id, actionKey("retry")), replyOf(id, actionKey("setup-link"))].filter(reply => reply !== "");
+            replyOf(id, actionKey("retry")), replyOf(id, actionKey("row-link"))].filter(reply => reply !== "");
     }
 
     // Open plugin `id`'s setup screen `name`, a TUI its manifest lists,
@@ -497,7 +492,8 @@ FocusScope {
     // reference's path (PageReference.file) through the core edit route,
     // `shell.tui.edit`, else plugin `id`'s page on `tab`, Settings for "",
     // after the edit prompt resolves. A pane plugin opens in the
-    // panes holder unless the reference explicitly names Setup or Settings/Keys.
+    // panes holder unless the reference names a row only its own page draws
+    // (Steps.ownPageRow).
     // A reference to a plugin that is not
     // listed opens nothing.
     function openPage(id, tab, reason = Qt.OtherFocusReason) {
@@ -508,10 +504,12 @@ FocusScope {
             return answer;
         }
         const row = rowOf(id);
-        if (row !== null && row.kinds.indexOf("pane") !== -1 && PageReference.place(tab).tab !== "Setup" && tab !== "Settings/Keys") return openPane(id);
-        const destination = PageReference.place(tab).tab === "Setup" ? { page: id, tab: tab } : undefined;
+        const place = PageReference.place(tab);
+        const ownRow = row !== null && place.tab === "Settings" && Steps.ownPageRow(row, place.key);
+        if (row !== null && row.kinds.indexOf("pane") !== -1 && !ownRow) return openPane(id);
+        const destination = ownRow ? { page: id, tab: tab } : undefined;
         const reply = openPlugin(id, reason, tab === "" ? undefined : tab, (source, outcome) => {
-            if (destination !== undefined) keep(stepKey(source, actionKey("setup-link")), outcome, destination);
+            if (destination !== undefined) keep(stepKey(source, actionKey("row-link")), outcome, destination);
         });
         if (reply.startsWith("unknown: ")) console.warn("settings: page link " + reply);
         return reply;

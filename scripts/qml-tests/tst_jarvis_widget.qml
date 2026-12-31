@@ -280,7 +280,7 @@ Item {
                 tryCompare(ink, "base", button().tone);
                 tryCompare(fill, "height", level * (bounds[3] - bounds[1]));
                 fuzzyCompare(fill.y + fill.height, bounds[3], 0.001);
-                compare(fill.visible, level > 0);
+                tryCompare(fill, "visible", level > 0);
             }
             compare(String(fill.gradient.stops[1].color), String(Qt.color(Theme.color.warning)));
         }

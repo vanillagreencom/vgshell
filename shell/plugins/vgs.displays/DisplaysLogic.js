@@ -1067,11 +1067,10 @@ function displaysValue(resolved, runs) {
 }
 
 // A system step's reading as the `state` value of its access entry, an
-// optional Setup step: TEXTS names the sentence for `denied`, which differs
+// optional step: TEXTS names the sentence for `denied`, which differs
 // per step. With no such display connected (`absent`) the step does not
-// apply, so it is hidden and leaves Setup. A state the user cannot act on
-// here reads Not available on Setup, its hint saying why and what changes
-// that (PluginLogic.statusDeclarationFits); the core probes the steps
+// apply, so it is hidden. A state the user cannot act on here offers
+// nothing, its hint saying why and what changes that (PluginLogic.statusDeclarationFits); the core probes the steps
 // again after each plugin scan, which each Settings open asks for.
 // null, which clears the entry, while the step has no reading: Settings
 // reads an entry with no value as not checked yet.
@@ -1083,7 +1082,7 @@ function stepState(step, texts) {
     case "needed": return { tone: "warning", text: "Needs your permission", action: true };
     case "nixos": return { tone: "warning", text: "Needs your NixOS configuration", action: true };
     case "absent": return { hidden: true };
-    case "denied": return { tone: "danger", text: texts.denied, action: false, available: false, hint: "The system holds this access, and VGS leaves it as it is" };
+    case "denied": return { tone: "warning", text: texts.denied, action: false, available: false, hint: "The system holds this access, and VGS leaves it as it is" };
     case "unknown": return { tone: "warning", text: "Access could not be checked", action: false, available: false, hint: "VGS checks again each time you open Settings" };
     }
     throw new Error("displays: step state " + JSON.stringify(state) + " is not one of " + STEP_STATES.join(", "));
@@ -1100,13 +1099,17 @@ function toolCommand(key) {
 
 // An optional command's entry: a step to take while MISSING, the
 // requirement capability's list, names COMMAND and NEEDED holds, that is
-// while a display could use it. The entry declares no action: the page's
-// Requirements section installs it.
+// while a display could use it. The entry declares no action: the
+// tool's own row on Settings installs it.
 function toolState(missing, command, needed) {
     if (missing.indexOf(command) === -1) return { tone: "ok", text: "Installed" };
     if (!needed) return { tone: "info", text: "Not needed" };
     return { tone: "warning", text: "Not installed" };
 }
+
+// The status keys of the pane's Access rows: its two access steps and its
+// two optional tools.
+var ACCESS_KEYS = ["appleAccess", "ddcAccess", "ddcTool", "backlightTool"];
 
 // Whether an access entry's published VALUE is a step the pane shows: one
 // the user has yet to take or cannot take, `warning` or `danger`. A step

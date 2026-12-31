@@ -117,31 +117,35 @@ Column {
         description: "For everyone on this computer. An app's own print choices come first."
         visible: root.settingsState === "read" && root.settings.list.length > 0
 
-        Repeater {
-            // Keyed by name alone, so a read that brings a new value keeps
-            // the control and its keyboard focus.
-            model: ScriptModel { values: root.settingsState === "read" ? root.settings.list.map(setting => setting.option) : [] }
-            Field {
-                id: field
-                required property var modelData
-                readonly property var setting: root.settings.list.find(entry => entry.option === modelData) || ({ label: "", value: "", choices: [] })
-                readonly property int saved: setting.choices.findIndex(choice => choice.value === setting.value)
-                width: parent.width
-                inline: true
-                label: setting.label
+        GroupList {
+            boxed: true
+            padsRows: true
+            Repeater {
+                // Keyed by name alone, so a read that brings a new value keeps
+                // the control and its keyboard focus.
+                model: ScriptModel { values: root.settingsState === "read" ? root.settings.list.map(setting => setting.option) : [] }
+                Field {
+                    id: field
+                    required property var modelData
+                    readonly property var setting: root.settings.list.find(entry => entry.option === modelData) || ({ label: "", value: "", choices: [] })
+                    readonly property int saved: setting.choices.findIndex(choice => choice.value === setting.value)
+                    width: parent.width
+                    inline: true
+                    label: setting.label
 
-                Select {
-                    objectName: "printers-" + field.modelData
-                    model: field.setting.choices
-                    textRole: "text"
-                    currentIndex: field.saved
-                    placeholderText: "Other"
-                    disabledReason: root.busyReason
-                    // The control keeps the value CUPS holds until a read
-                    // brings the new one, so a refused prompt changes
-                    // nothing here.
-                    onActivated: index => {
-                        if (index !== field.saved) root.optionRequested(field.modelData, field.setting.choices[index].value);
+                    Select {
+                        objectName: "printers-" + field.modelData
+                        model: field.setting.choices
+                        textRole: "text"
+                        currentIndex: field.saved
+                        placeholderText: "Other"
+                        disabledReason: root.busyReason
+                        // The control keeps the value CUPS holds until a read
+                        // brings the new one, so a refused prompt changes
+                        // nothing here.
+                        onActivated: index => {
+                            if (index !== field.saved) root.optionRequested(field.modelData, field.setting.choices[index].value);
+                        }
                     }
                 }
             }

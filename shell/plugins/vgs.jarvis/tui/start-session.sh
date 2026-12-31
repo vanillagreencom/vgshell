@@ -15,7 +15,7 @@ if [[ $record == none ]]; then
   apps="$(vgshell ipc call vgs.jarvis invoke session-apps '')" || off
   # null: the account check has not answered or failed.
   [[ $apps != null ]] || {
-    vgs_tui_error "Jarvis could not read your apps. Check Apps and local models on Setup, then try again."
+    vgs_tui_error "Jarvis could not read your apps. Check Apps and local models on the Jarvis page, then try again."
     exit 1
   }
   # Each app as "LABEL<TAB>VALUE"; the list shows the labels.
@@ -23,7 +23,7 @@ if [[ $record == none ]]; then
 for (const app of JSON.parse(process.argv[1])) process.stdout.write(app.label.replace(/[\t\n]/g, " ") + "\t" + app.value + "\n");
 ' "$apps")
   (( ${#rows[@]} > 0 )) || {
-    vgs_tui_error "No signed-in app can run Jarvis. Sign in to an app under Apps and local models on Setup, then try again."
+    vgs_tui_error "No signed-in app can run Jarvis. Sign in to an app under Apps and local models on the Jarvis page, then try again."
     exit 1
   }
   labels=()
@@ -37,6 +37,6 @@ answer="$(vgshell ipc call vgs.jarvis invoke start-session "$account")" || off
 case "$answer" in
   ok) ;;
   "refused: role=satellite") vgs_tui_error "This computer sends work to Jarvis main and starts no Jarvis session."; exit 1 ;;
-  "refused: role=unknown") vgs_tui_error "Jarvis has not read which computer runs Jarvis yet. Check the Jarvis main step on Setup, then try again."; exit 1 ;;
+  "refused: role=unknown") vgs_tui_error "Jarvis has not read which computer runs Jarvis yet. Check Main computer on the Jarvis page, then try again."; exit 1 ;;
   *) off ;;
 esac

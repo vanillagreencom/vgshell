@@ -4,10 +4,10 @@ import qs.Commons
 import qs.Ui
 import "Steps.js" as Steps
 
-// Settings holds only values the user changes, Setup the required steps,
-// kept visible through completion, and Details facts, each optional
-// feature's action beside its fact, optional tools and task screens
-// (docs/architecture/design-system.md § Settings pages).
+// Settings holds what needs the user, then every value the user changes,
+// each optional extra beside the setting it serves, and Details facts, the
+// plugin's tools and task screens (docs/architecture/design-system.md
+// § Settings pages).
 FocusScope {
     id: page
 
@@ -35,13 +35,15 @@ FocusScope {
     // The manager row of the panes holder that shows this plugin's page,
     // or null.
     readonly property var paneHolder: row === null || row.paneHolder === "" ? null : panel.plugins.find(p => p.id === row.paneHolder) || null
-    // Whether the plugin declares nothing for the Settings page below its
-    // switches. It reads the schema's rows before placed(), so a plugin
-    // whose fields only wait, on a `shownWhen` entry or a `hideEmpty`
-    // offer, keeps the Turn on hint while it is off and never reads as
-    // having no settings.
-    readonly property bool bare: row !== null && row.builtins.length === 0 && row.fieldRows.length === 0 && !keysDrawn && paneHolder === null && settingsRows.length === 0
-    readonly property bool keysDrawn: row !== null && (row.binds.length > 0 || keyFields.length > 0)
+    // Whether the plugin has nothing for the Settings page. It reads the
+    // schema's rows before placed(), so a plugin whose fields only wait, on
+    // a `shownWhen` entry or a `hideEmpty` offer, never reads as having no
+    // settings.
+    readonly property bool bare: row !== null && row.builtins.length === 0 && row.fieldRows.length === 0 && row.binds.length === 0 && paneHolder === null
+        && settingsContent.empty && moreSettings.length === 0 && problems.length === 0
+    // Shortcut descriptions come from live registrations. While the plugin
+    // is off, the section would show internal names for keys it cannot edit.
+    readonly property bool keysDrawn: editable && (row.binds.length > 0 || keyFields.length > 0)
     readonly property var keyFields: row === null ? []
         : row.fieldRows.filter(field => field.section === "Keys" && !field.list && placed(field)).map(field => field.key)
     // Whether a field of the page holds an unsaved edit.
@@ -49,7 +51,7 @@ FocusScope {
 
     function pluginOf(row) {
         if (row === null) return { id: "", enabled: false, name: "", startState: "starting", failureExplanation: "", keyTool: "" };
-        return Object.assign({ id: row.id, name: row.name, keyTool: Steps.keyToolStep(row.requirements) }, row.setupLifecycle);
+        return Object.assign({ id: row.id, name: row.name, keyTool: Steps.keyToolRow(row.requirements) }, row.setupLifecycle);
     }
     readonly property var plugin: pluginOf(row)
     readonly property var setupBlocks: {
@@ -98,18 +100,32 @@ FocusScope {
     // then each group in the order its first field appears. A `list` field
     // whose group exists on the page follows that group; one whose group is
     // absent stays with ungrouped lists at the end. A `hideEmpty` field has
-    // no place while its select model is empty and it draws no key list
-    // beside it (Steps.featureRow): nothing is offered for it. A
+    // no place while its select model is empty and no row stands under
+    // it (Steps.besideRows): nothing is offered for it. A
     // `shownWhen` field has no place while the manager row withholds it,
     // its presence entry not reading present or the setting it follows
     // holding another value (PluginLogic.withheldFields).
-    function drawsLines(field) {
-        return Steps.featureRow(field, row).length > 0;
+    // While the plugin is off, the switch replaces its live lists and steps.
+    // Keep the stored key note and the tools the user can still install.
+    // Count the declared rows for bare even when the switch hides them.
+    readonly property var settingsContent: {
+        if (row === null) return { beside: [], lists: [], empty: true };
+        const beside = Steps.besideRows(row.status, row.requirements);
+        const lists = Steps.rowsEntries(row.status, "Settings").map(entry => entry.key);
+        return {
+            beside: editable ? beside : beside.filter(item => item.kind !== "step"),
+            lists: editable ? lists : [],
+            empty: beside.length === 0 && lists.length === 0
+        };
+    }
+    readonly property var besideRows: settingsContent.beside
+    function rowsUnder(key) {
+        return besideRows.filter(beside => beside.setting === key);
     }
     function placed(field) {
         if (field.reference) return true;
         return !field.list && !(row.schema[field.key].shownWhen !== undefined && row.withheldFields.indexOf(field.key) !== -1)
-            && !(row.schema[field.key].hideEmpty === true && (row.settingChoices[field.key] || []).length === 0 && !drawsLines(field));
+            && !(row.schema[field.key].hideEmpty === true && (row.settingChoices[field.key] || []).length === 0 && rowsUnder(field.key).length === 0);
     }
     function fieldRow(key) {
         return row === null ? null : row.fieldRows.find(field => field.key === key) || null;
@@ -124,14 +140,22 @@ FocusScope {
     readonly property var fields: row === null ? [] : row.fieldRows.filter(field => field.section === "" && placed(field)).map(field => field.key)
     readonly property var sections: {
         if (row === null) return [];
-        const out = row.builtins.map(builtin => ({ group: builtin.name, keys: [], builtin: builtin }));
+        const out = row.builtins.map(builtin => ({ group: builtin.name, keys: [], builtin: builtin, rows: [] }));
         for (const field of row.fieldRows.filter(field => field.section !== "" && field.section !== "Keys" && placed(field))) {
             let section = out.find(s => s.group === field.section);
             if (section === undefined) {
-                section = { group: field.section, keys: [], builtin: null };
+                section = { group: field.section, keys: [], builtin: null, rows: [] };
                 out.push(section);
             }
             section.keys.push(field.key);
+        }
+        for (const beside of besideRows.filter(beside => beside.group !== "" && beside.group !== Steps.EXTRAS_TITLE)) {
+            let section = out.find(s => s.group === beside.group);
+            if (section === undefined) {
+                section = { group: beside.group, keys: [], builtin: null, rows: [] };
+                out.push(section);
+            }
+            section.rows.push(beside);
         }
         for (const field of row.fieldRows.filter(field => field.list && field.section !== "")) {
             const section = out.find(s => s.group === field.section);
@@ -148,23 +172,22 @@ FocusScope {
         const groups = page.sections.map(section => section.group);
         return row.fieldRows.filter(field => field.list && (field.section === "" || groups.indexOf(field.section) === -1)).map(field => field.key);
     }
-    // The plugin's failed requirement install, which its Setup steps that
-    // offer Review show with Try again, or null (Steps.setupSections).
+    // The extras that name no group, the page's last one.
+    readonly property var extras: besideRows.filter(beside => beside.group === Steps.EXTRAS_TITLE)
+    // The plugin's failed requirement install, which the row of each tool it
+    // held shows with Try again, or null.
     readonly property var installFailure: row === null || panel === null || !Object.prototype.hasOwnProperty.call(panel.installFailures, row.id) ? null : panel.installFailures[row.id]
-    // The Setup tab's status sections in drawn order, with their rows,
-    // keys and setup actions.
-    readonly property var setupSections: row === null ? [] : Steps.setupSections(row.tuis, row.status, row.requirements, pluginOf(row), installFailure)
-    // Required declarations keep their tab after completion.
-    readonly property bool hasSetup: row !== null && (Steps.setupTab(setupSections, row.requirements) || setupRows.length > 0)
-    readonly property bool setupNeeded: row !== null && SetupState.setupNeeds(row.status, row.requirements, row.setupLifecycle)
+    // What needs the user, in drawn order (SetupState.setupProblems).
+    readonly property var problems: row === null ? [] : SetupState.setupProblems(row.status, row.requirements, row.setupLifecycle, installFailure)
+    readonly property var guide: row === null ? null : row.guide
+    readonly property bool guideOpen: guide !== null && problems.some(problem => problem.key === guide.step)
     readonly property var moreSettings: row === null ? [] : Steps.freeScreens(row.tuis, row.status, "Settings", plugin)
     // The listed screens Details draws in its Actions row: those that are
-    // no setup screens and that no status entry declares.
+    // no settings screens and that no status entry declares.
     readonly property var detailScreens: row === null ? [] : Steps.freeScreens(row.tuis, row.status, "Details", plugin)
     // The keys of the `rows` entries each tab draws as a section of its
     // own: those the manifest places on Settings, and the Details ones.
-    readonly property var settingsRows: row === null ? [] : Steps.rowsEntries(row.status, "Settings").map(entry => entry.key)
-    readonly property var setupRows: row === null ? [] : Steps.rowsEntries(row.status, "Setup").map(entry => entry.key)
+    readonly property var settingsRows: settingsContent.lists
     readonly property var detailRows: row === null ? [] : Steps.rowsEntries(row.status, "Details").map(entry => entry.key)
 
     // The rows editor open the plugin asked for (PluginStatus.openEditor),
@@ -192,7 +215,7 @@ FocusScope {
     // Window.show(), the one writer of the plugin drawn, runs in the same
     // turn (FirstView `drop`).
     onRowChanged: {
-        if (editing !== null && (row === null || row.id !== editing.id)) closeEditor();
+        if (editing !== null && (row === null || !row.enabled || row.id !== editing.id)) closeEditor();
         if (row === null || row.id !== viewId) revealing = "";
         if (row === null) return;
         if (viewId !== "" && row.id !== viewId) settingsPage.drop();
@@ -203,17 +226,17 @@ FocusScope {
         editorError = "";
         editorSaving = false;
     }
-    // Show FORM's editor on the Setup tab and bring its list into view.
+    // Show FORM's editor on the Settings tab and bring its list into view.
     function openEditor(form) {
         revealedRow = null;
         editorError = "";
         editorSaving = false;
         editing = { id: row.id, key: form.key, form: form };
-        tabs.currentIndex = Math.max(0, tabs.model.indexOf("Setup"));
+        tabs.currentIndex = 0;
         revealMoving = true;
         layout.scrollArea.contentY = 0;
         revealMoving = false;
-        revealTab = "Setup";
+        revealTab = "Settings";
         revealing = form.key;
         Qt.callLater(page.revealField);
     }
@@ -248,17 +271,6 @@ FocusScope {
         panel.cancelEditor(row.id, key, form);
         if (form.target !== "") open(Qt.OtherFocusReason, "Settings/" + form.target);
     }
-    // Keep the selected tab by name when a new plugin changes the strip.
-    // If that plugin has no Setup tab, an open Setup moves to Details.
-    onHasSetupChanged: {
-        const names = hasSetup ? ["Settings", "Setup", "Details"] : ["Settings", "Details"];
-        const shown = names.indexOf(tab) !== -1 ? tab : "Details";
-        tabs.returning = true;
-        tabs.model = names;
-        tabs.currentIndex = names.indexOf(shown);
-        tabs.returning = false;
-    }
-
     // The keys of the status entries Details draws, by section, as
     // `sections` holds the schema's: [{ group, keys }], ungrouped first,
     // then each group in the order its first entry appears. The row's
@@ -267,7 +279,7 @@ FocusScope {
     readonly property var statusSections: {
         if (row === null) return [];
         const out = [{ group: "", keys: [] }];
-        for (const entry of Steps.detailEntries(row.status)) {
+        for (const entry of Steps.detailEntries(row.status, plugin)) {
             let section = out.find(s => s.group === entry.group);
             if (section === undefined) {
                 section = { group: entry.group, keys: [] };
@@ -283,14 +295,15 @@ FocusScope {
     }
 
     // Run BUTTON, one action a line draws (Steps.js), for ENTRY, the status
-    // entry of its line, or null: Turn on through the Enabled switch's
-    // route, the requirement notice, a listed screen, the entry's own
-    // action or one row action of a `rows` entry; answers the manager's reply.
+    // entry of its line, or null (SetupState.lineButton): the install
+    // question for its tools, a failed install again, a listed screen, the
+    // entry's own action, one row action of a `rows` entry, or the row of
+    // this page that holds the fix; answers the manager's reply.
     function press(button, entry) {
         switch (button.kind) {
-        case "enable": return panel.setEnabled(row.id, true);
-        case "tools": return panel.installRequirements(row.id);
+        case "install": return panel.installRequirements(row.id, button.commands);
         case "retry": return panel.retryInstall(row.id);
+        case "show": return panel.openPlugin(row.id, Qt.OtherFocusReason, button.tab);
         case "tui": return panel.openTui(row.id, button.name);
         case "status": return panel.act(row.id, entry.key);
         case "row": return panel.act(row.id, entry.key, button.row, button.name);
@@ -298,63 +311,94 @@ FocusScope {
         throw new Error("settings: action kind " + JSON.stringify(button.kind) + " has no route");
     }
     // The last refusal of BUTTON's press for ENTRY's line, "" for none,
-    // each read under its action's own step key: a screen's, an entry's,
-    // a row action's, under its row's id, Turn on's and the notice's. Every Turn on asks the one thing, to turn
-    // the plugin on, so each line offering it reads its refusal, as each
-    // Review reads the notice's; the page head reads those two as well.
+    // each read under its action's own step key: a screen's, an entry's or
+    // a row action's, under its row's id. An install's reads at the page
+    // head alone, since every tool row asks one question.
     function replyFor(button, entry) {
         if (row === null || panel === null) return "";
         if (button === null) return entry === null ? "" : panel.replyOf(row.id, entry.key);
         if (button.kind === "tui") return panel.replyOf(row.id, panel.tuiKey(button.name));
-        if (button.kind === "enable" || button.kind === "tools" || button.kind === "retry") return panel.replyOf(row.id, panel.actionKey(button.kind));
         if (button.kind === "row") return entry === null ? "" : panel.replyOf(row.id, entry.key, button.row);
         return button.kind === "status" && entry !== null ? panel.replyOf(row.id, entry.key) : "";
     }
 
-    // One Setup step drawn from a status entry, or from none, the Tools
-    // step. ACTION and ASIDE_ACTION are the line's actions, which its owner
-    // reads from Steps.js.
-    component EntryRow: StatusLine {
-        id: stateRow
-        required property var entry
-        property bool setup: false
-        property var action: null
-        property var asideAction: null
-        // The step's `failure` while its plugin's install failed
-        // (Steps.setupSections), drawn in place of its To do state.
-        property var failure: null
-        // A step whose entry left the row draws as no entry (statusView),
-        // and its delegate is hidden.
-        readonly property var view: {
-            const time = ms => Timestamp.text(ms, Time.now.getTime());
-            const shown = setup && entry !== null && page.row !== null ? Steps.stepView(entry, time, page.plugin, page.row.requirements) : Steps.statusView(entry, time);
-            return failure === null || page.installFailure === null ? shown : Steps.failedView(shown, page.installFailure, failure.lines);
+    // One row Settings draws beside its fields (Steps.besideRows): a step,
+    // an optional tool that is missing or a stored key list. It reads its
+    // entry again by key, so a status write, which hands the page new
+    // objects, keeps a key list's open masked field.
+    component BesideRow: Loader {
+        id: beside
+        required property var modelData
+        // The key a page reference names the row by (revealField).
+        readonly property string statusKey: modelData.key
+        readonly property var entry: page.statusEntry(modelData.key)
+        readonly property var tool: page.row === null ? null : page.row.requirements.find(tool => SetupState.toolKey(tool.name) === modelData.key) || null
+        readonly property bool subText: item !== null && item.subText
+        readonly property bool keyValueRow: modelData.kind !== "keys"
+        width: parent === null ? 0 : parent.width
+        // A row whose entry left the plugin draws nothing.
+        visible: modelData.kind === "tool" ? tool !== null : entry !== null
+        sourceComponent: modelData.kind === "keys" ? besideKeys : modelData.kind === "tool" ? besideTool : besideStep
+
+        Component {
+            id: besideKeys
+            StatusRow {
+                entry: beside.entry
+                settingsContext: true
+                plugin: page.plugin
+                panel: page.panel
+                pluginId: page.row === null ? "" : page.row.id
+                secretLabel: page.row === null ? "" : page.row.secretLabel
+                onOpenLink: link => page.panel.openLink(page.row.id, link)
+                onOpenPage: (id, tab) => page.panel.openPage(id, tab)
+            }
         }
-        width: parent.width
-        label: view.label
-        info: view.info
-        tone: view.tone
-        text: view.text
-        muted: view.muted
-        lines: view.lines
-        output: view.output === undefined ? [] : view.output
-        plainLines: setup
-        hint: view.hint
-        hintLink: view.link === null ? "" : view.link.text
-        onHintLinkActivated: page.panel.openLink(page.row.id, view.link)
-        onHintPageActivated: (id, tab) => page.panel.openPage(id, tab)
-        onInfoPageActivated: (id, tab) => page.panel.openPage(id, tab)
-        error: [action, asideAction].map(button => page.replyFor(button, entry)).find(reply => reply !== "") || ""
-        actionOffered: action !== null
-        actionLabel: action === null ? "" : action.label
-        actionTone: action === null ? "" : action.tone
-        actionIcon: action === null ? "" : action.icon
-        onAct: page.press(action, entry)
-        asideOffered: asideAction !== null
-        asideLabel: asideAction === null ? "" : asideAction.label
-        asideTone: asideAction === null ? "" : asideAction.tone
-        asideIcon: asideAction === null ? "" : asideAction.icon
-        onAside: page.press(asideAction, entry)
+        Component {
+            id: besideStep
+            StatusLine {
+                readonly property var view: Steps.stepView(beside.entry, ms => Timestamp.text(ms, Time.now.getTime()), page.plugin, page.row === null ? [] : page.row.requirements)
+                readonly property var buttons: Steps.lineButtons(beside.entry, page.plugin, page.row === null ? [] : page.row.requirements)
+                referenced: page.revealedRow === beside
+                marksHelp: true
+                label: view.label
+                info: view.info
+                tone: view.tone
+                text: view.text
+                muted: view.muted
+                lines: view.lines
+                plainLines: true
+                hint: view.hint
+                hintLink: view.link === null ? "" : view.link.text
+                onHintLinkActivated: page.panel.openLink(page.row.id, view.link)
+                onHintPageActivated: (id, tab) => page.panel.openPage(id, tab)
+                onInfoPageActivated: (id, tab) => page.panel.openPage(id, tab)
+                error: [buttons.action, buttons.aside].map(button => page.replyFor(button, beside.entry)).find(reply => reply !== "") || ""
+                action: buttons.action
+                onAct: page.press(buttons.action, beside.entry)
+                asideAction: buttons.aside
+                onAside: page.press(buttons.aside, beside.entry)
+            }
+        }
+        Component {
+            id: besideTool
+            Field {
+                id: toolField
+                readonly property var view: beside.tool === null ? null : Steps.toolView(beside.tool, page.installFailure)
+                referenced: page.revealedRow === beside
+                label: beside.tool === null ? "" : beside.tool.title
+                inline: true
+                marksHelp: false
+                hint: view === null ? "" : view.hint
+                error: view === null ? "" : view.error
+                output: view === null ? [] : view.output
+                Button {
+                    visible: toolField.view !== null && toolField.view.button !== null
+                    variant: "secondary"
+                    text: visible ? toolField.view.button.label : ""
+                    onClicked: page.press(toolField.view.button, null)
+                }
+            }
+        }
     }
 
     // One field row: SettingField, or IdleTimeField for a row whose field
@@ -376,14 +420,6 @@ FocusScope {
         property string problem: reference ? page.panel.replyOf(page.row.id, modelData) : spec.problem === undefined ? "" : page.row.fieldProblems[modelData]
         property bool editable: page.editable || reference
         property var edits: unsaved
-        // A key/value row: the row under it stands by ink (Field).
-        readonly property bool keyValueRow: true
-        // Whether the row's last shown line ends in sub-text, which takes
-        // the room under the row a Field takes (Theme.subTextRoom).
-        readonly property bool subText: {
-            const shown = children.filter(child => child.visible && child.height > 0);
-            return shown.length > 0 && shown[shown.length - 1].subText === true;
-        }
         signal apply(var value)
         signal openLink(var link)
         signal openPage(string id, string tab)
@@ -396,13 +432,12 @@ FocusScope {
         onChoicesWanted: if (page !== null && page.row !== null) page.panel.refreshChoices(pluginId, spec.optionsFrom)
         onAddWanted: if (page !== null && page.row !== null) page.panel.addChoice(pluginId, key)
         onPreviewWanted: value => { if (page !== null && page.row !== null) page.panel.previewChoice(pluginId, key, value); }
+        width: parent === null ? 0 : parent.width
         spacing: Theme.stack.row
-        bottomPadding: Theme.subTextRoom(choiceField.subText, Positioner.index, Positioner.isLastItem, parent)
-        // The editor stands as its field does: a key/value row whose
-        // last line may be sub-text (FormRow `rowAbove`, Theme.subTextRoom).
+        // The editor stands as its field does, a key/value row the stored
+        // keys under it stand by (FormRow `rowAbove`).
         Loader {
             id: editor
-            readonly property bool subText: item !== null && item.subText === true
             readonly property bool keyValueRow: item !== null && item.keyValueRow === true
             width: parent.width
             sourceComponent: choiceField.idleField === null ? settingEditor : idleEditor
@@ -450,56 +485,22 @@ FocusScope {
         }
     }
 
-    // The lines a field draws under its control, one feature row
-    // (Steps.featureRow): its stored key lists, each drawn as the field's
-    // own keys (StatusRow `settingsContext`). Each delegate reads its
-    // entry again by key, so a status write, which hands the page new
-    // objects, keeps a key list's open masked field.
+    // The rows that stand under a field (Steps.besideRows).
     component ChoiceExtras: Column {
         id: choiceExtras
         required property string key
-        // One evaluation reads the field and the row it belongs to, so a
-        // row replaced or cleared under the field never meets the field of
-        // the row before.
-        readonly property var lines: {
-            const field = page.fieldRow(key);
-            return field === null ? [] : Steps.featureRow(field, page.row);
-        }
-        readonly property bool subText: {
-            const shown = children.filter(child => child.visible && child.height > 0);
-            return shown.length > 0 && shown[shown.length - 1].subText === true;
-        }
         spacing: Theme.stack.row
-        bottomPadding: Theme.subTextRoom(choiceExtras.subText, Positioner.index, Positioner.isLastItem, parent)
         Repeater {
-            model: ScriptModel { values: choiceExtras.lines; objectProp: "slot" }
-            Column {
-                id: keyLine
-                required property var modelData
-                readonly property bool subText: keys.subText
-                width: choiceExtras.width
-                bottomPadding: Theme.subTextRoom(keyLine.subText, Positioner.index, Positioner.isLastItem, parent)
-                StatusRow {
-                    id: keys
-                    width: keyLine.width
-                    entry: page.statusEntry(keyLine.modelData.key)
-                    settingsContext: true
-                    plugin: page.plugin
-                    panel: page.panel
-                    pluginId: page.row === null ? "" : page.row.id
-                    secretLabel: page.row === null ? "" : page.row.secretLabel
-                    onOpenLink: link => page.panel.openLink(page.row.id, link)
-                    onOpenPage: (id, tab) => page.panel.openPage(id, tab)
-                }
-            }
+            model: ScriptModel { values: page.rowsUnder(choiceExtras.key); objectProp: "slot" }
+            BesideRow {}
         }
     }
 
     // Show the page as it opens: on TAB, a tab's text, or on Settings when
     // the page has no such tab, the back button focused. A `<tab>/<key>` tab
-    // (PageReference.place) also brings that row into view, a Settings
-    // field's or a Setup or Details status row's, and marks it;
-    // `Settings/Keys` brings the Keys section into view.
+    // (PageReference.place) also brings that row into view and marks it;
+    // `Settings/Keys` brings the Keys section and `Settings/Attention` the
+    // Needs attention group into view.
     function open(reason, tab) {
         revealedRow = null;
         const place = PageReference.place(tab);
@@ -508,14 +509,14 @@ FocusScope {
         // reveal reads it.
         settingsPage.refill();
         back.forceActiveFocus(reason);
-        if (place.key === "") {
+        if (place.key === "" || tabs.model.indexOf(place.tab) === -1) {
             revealing = "";
             return;
         }
         revealMoving = true;
         layout.scrollArea.contentY = 0;
         revealMoving = false;
-        revealTab = place.tab === "Setup" || tabs.model.indexOf(place.tab) !== -1 ? place.tab : "Settings";
+        revealTab = place.tab;
         revealing = place.key;
         revealField();
     }
@@ -523,20 +524,26 @@ FocusScope {
     // Where the Settings row `revealing` names stands among the Settings
     // FirstView's parts: `group`, its group's index in `sections`, with
     // `key`, a field's index among that group's keys, or `list`, a list's
-    // index among its lists; `list` alone, an index in `lists`; or `keys`,
-    // the Keys section. Each is -1, or false, for none.
+    // index among its lists, or `beside`, a row's index among its rows;
+    // `list` alone, an index in `lists`; `rows`, an index in
+    // `settingsRows`; `extra`, one in `extras`; or `keys`, the Keys section.
+    // Each is -1, or false, for none. A row under a field stands with that
+    // field, so its place is the field's.
     readonly property var revealPlace: {
-        const none = { group: -1, key: -1, list: -1, keys: false };
+        const none = { group: -1, key: -1, list: -1, beside: -1, rows: -1, extra: -1, keys: false };
         if (revealing === "" || revealTab !== "Settings") return none;
-        const keyField = keyFields.indexOf(revealing);
-        if (revealing === "Keys" || keyField !== -1)
+        const under = besideRows.find(beside => beside.key === revealing && beside.setting !== "");
+        const wanted = under === undefined ? revealing : under.setting;
+        const keyField = keyFields.indexOf(wanted);
+        if (keysDrawn && (wanted === "Keys" || keyField !== -1))
             return Object.assign(none, { keys: true, key: keyField });
         for (let i = 0; i < sections.length; i++) {
-            const key = sections[i].keys.indexOf(revealing);
-            const list = (sections[i].lists || []).indexOf(revealing);
-            if (key !== -1 || list !== -1) return { group: i, key: key, list: list, keys: false };
+            const key = sections[i].keys.indexOf(wanted);
+            const list = (sections[i].lists || []).indexOf(wanted);
+            const beside = sections[i].rows.findIndex(row => row.key === wanted);
+            if (key !== -1 || list !== -1 || beside !== -1) return Object.assign(none, { group: i, key: key, list: list, beside: beside });
         }
-        return Object.assign(none, { list: lists.indexOf(revealing) });
+        return Object.assign(none, { list: lists.indexOf(wanted), rows: settingsRows.indexOf(wanted), extra: extras.findIndex(row => row.key === wanted) });
     }
 
     // Build the Settings row `revealPlace` names now, with every row above
@@ -553,9 +560,15 @@ FocusScope {
         if (place.group !== -1) {
             const group = groupRows.itemAt(place.group) || settingsPage.ensure(groupRows, place.group);
             if (place.key !== -1) settingsPage.ensure(group.fieldRows, place.key);
+            else if (place.beside !== -1) settingsPage.ensure(group.besideRows, place.beside);
             else settingsPage.ensure(group.listRows, place.list);
         } else if (place.list !== -1) {
             settingsPage.ensure(listRows, place.list);
+        } else if (place.rows !== -1) {
+            settingsPage.ensure(rowLists, place.rows);
+        } else if (place.extra !== -1) {
+            const block = settingsPage.ensure(extrasBlock);
+            settingsPage.ensure(block.besideRows, place.extra);
         } else if (place.keys) {
             const section = settingsPage.ensure(keysBlock);
             if (place.key !== -1) settingsPage.ensure(section.fieldRows, place.key);
@@ -583,6 +596,12 @@ FocusScope {
     property real lastContentY: 0
     Connections {
         target: layout.scrollArea
+        // The editor's Loader can finish its layout after the list's first
+        // reveal. Only follow it while the user has kept the reveal.
+        function onContentHeightChanged() {
+            if (page.revealedRow instanceof RowsList && page.revealedRow.editorItem !== null)
+                page.showRevealed(page.revealedRow);
+        }
         function onContentYChanged() {
             const area = layout.scrollArea;
             const settling = page.lastContentY > Math.max(0, area.contentHeight - area.height);
@@ -606,49 +625,38 @@ FocusScope {
             page.revealField();
         }
     }
-    // Whether the tab TAB draws a row for KEY: a Settings field or list
-    // the page places, the Keys section, a Setup step, or a Details status
-    // row. No schema key starts with a capital, so `Keys` names no field.
-    function revealDrawn(tab, key) {
-        if (tab === "Settings" && key === "Keys") return keysDrawn ? "" : "undrawn";
-        if (tab === "Settings") {
-            const field = fieldRow(key);
-            return field === null ? "unknown" : field.list || placed(field) ? "" : "undrawn";
-        }
-        if (tab === "Setup") {
-            if (setupRows.indexOf(key) !== -1 || setupSections.some(section => section.items.some(item => !item.keys && item.key === key))) return "";
-            return SetupState.isToolKey(key) || statusEntry(key) !== null ? "undrawn" : "unknown";
-        }
-        const entry = statusEntry(key);
-        if (entry === null) return "unknown";
-        return Steps.detailEntries(row.status).some(shown => shown.key === key) ? "" : "undrawn";
-    }
     // Scroll the tab `revealTab` names to the row `revealing` names, which
-    // carries it as `fieldKey`, a field's or a list's, or `statusKey`, a
-    // status row's. A key the tab draws no row for is refused once, at the
-    // page head and in the log.
+    // carries it as `fieldKey`, a field's or a list's, or `statusKey`, any
+    // other row's. A step or a tool with a row of its own on Settings shows
+    // there, else its row in Needs attention shows. A key the tab draws no
+    // row for, as of a problem that is solved, leaves the tab at its top.
     function revealField() {
         if (revealing === "" || row === null) return;
-        const refusal = revealDrawn(revealTab, revealing);
-        if (refusal !== "") {
-            panel.keep(row.id, "refused: page-target=" + revealTab + "/" + revealing + " reason=" + refusal);
+        const field = revealTab === "Settings" ? fieldRow(revealing) : null;
+        if (field !== null && !field.list && !placed(field)) {
             revealing = "";
             return;
         }
         buildRevealed();
-        const found = [revealTab === "Settings" ? settingsPage : revealTab === "Setup" ? setupPage : detailsPage];
+        const found = [revealTab === "Settings" ? settingsPage : detailsPage];
         for (let i = 0; i < found.length; i++) {
             const item = found[i];
-            if ((item.fieldKey === revealing || item.statusKey === revealing) && item.visible) {
-                revealMoving = true;
-                layout.scrollArea.reveal(item);
-                revealMoving = false;
-                revealedRow = item;
-                return;
-            }
+            if (item === attention) continue;
+            if ((item.fieldKey === revealing || item.statusKey === revealing) && item.visible) return showRevealed(item);
             for (const child of item.children) found.push(child);
         }
+        const needed = revealTab !== "Settings" || !attention.visible ? null
+            : revealing === SetupState.ATTENTION_KEY ? attention : attention.rowOf(revealing);
+        if (needed !== null) return showRevealed(needed);
         revealedRow = null;
+    }
+    function showRevealed(item) {
+        revealMoving = true;
+        // A link names the heading. An editor opens at the list's end.
+        const target = item instanceof RowsList && item.editorItem !== null ? item.editorItem : item;
+        layout.scrollArea.reveal(target, true);
+        revealMoving = false;
+        revealedRow = item;
     }
 
     // Write VALUE to the page's field KEY: its own setting through the
@@ -693,6 +701,25 @@ FocusScope {
         // This page's pinned tab track is its scrolling header's line.
         dividerWidth: 0
 
+        switches: [
+            PaneSwitch {
+                objectName: "settings-enabled"
+                name: SettingValues.PAGE_LABELS.enabled
+                shown: page.row !== null && !page.row.alwaysOn
+                checked: page.row !== null && page.row.enabled
+                onToggled: page.panel.setEnabled(page.row.id, !page.row.enabled)
+            },
+            // A plugin whose one kind is its widget is on while the widget
+            // is in the bar.
+            PaneSwitch {
+                objectName: "settings-show-in-bar"
+                name: SettingValues.PAGE_LABELS.showInBar
+                shown: page.row !== null && page.row.kinds.indexOf("bar-widget") !== -1 && page.row.kinds.some(kind => kind !== "bar" && kind !== "bar-widget")
+                checked: page.row !== null && page.row.placed
+                enabled: page.editable
+                onToggled: page.panel.togglePlaced(page.row.id)
+            }
+        ]
         titleContent: [
             PageHeader {
                 id: titleHeader
@@ -712,9 +739,7 @@ FocusScope {
 
                 trailing: [
                     Button {
-                        id: openButton
                         text: "Open"
-                        iconName: "app-window"
                         variant: "secondary"
                         anchors.verticalCenter: parent.verticalCenter
                         visible: page.row !== null && page.row.opens !== "" && !page.isSelf
@@ -782,7 +807,6 @@ FocusScope {
                         }
                     }
                 ]
-                warningTabs: page.setupNeeded ? ["Setup"] : []
                 tabs.z: 2
                 tabs.objectName: "stickyTabs"
                 // The fade starts after the pinned tab band, which stays
@@ -794,8 +818,7 @@ FocusScope {
                     page.stickyTabsSurface = background.children.find(item => item.objectName === "stickyTabsSurface") || null;
                     if (page.stickyTabsSurface === null) throw new Error("settings: the pinned tab surface did not build");
                 }
-                // True while the handler puts Settings back, and while
-                // the page sets the strip's tabs.
+                // True while the handler puts Settings back.
                 property bool returning: false
                 onCurrentIndexChanged: {
                     if (returning) return;
@@ -826,59 +849,48 @@ FocusScope {
                     cap: page.maximumHeight > 0 ? page.maximumHeight : Number.MAX_VALUE
                     onPositioningComplete: if (page.revealing !== "" && page.revealTab === "Settings") Qt.callLater(page.revealField)
 
-                    // The switches, then the fields of no group, rows of
-                    // one list, each `stack.page` under the drawn ink of
-                    // the row above (Field).
-                    Column {
-                        id: switches
+                    // Only the guide's own step brings the callout back.
+                    Callout {
+                        width: body.width
+                        visible: page.guideOpen
+                        iconName: "book-open"
+                        title: page.guide === null ? "" : page.guide.title
+                        text: page.guide === null ? "" : page.guide.text
+                        linkText: page.guide === null || page.guide.url === "" ? "" : page.guide.link
+                        onActivated: page.panel.openLink(page.row.id, page.guide)
+                    }
+
+                    NeedsAttention {
+                        id: attention
+                        width: body.width
+                        problems: page.problems
+                        referencedKey: page.revealedRow === attention ? SetupState.ATTENTION_KEY
+                            : page.revealedRow !== null && attention.rowOf(page.revealing) === page.revealedRow ? page.revealing : ""
+                        replyOf: (problem, button) => page.replyFor(button, page.statusEntry(problem.key))
+                        onPressed: (problem, button) => page.press(button, page.statusEntry(problem.key))
+                        onOpenLink: link => page.panel.openLink(page.row.id, link)
+                        onPageActivated: (id, tab) => page.panel.openPage(id, tab)
+                    }
+
+                    // The fields of no group, in one box.
+                    GroupList {
+                        boxed: true
+                        padsRows: true
                         width: parent.width
-                        spacing: Theme.stack.row
-
-                        Field {
-                            width: parent.width
-                            label: SettingValues.PAGE_LABELS.enabled
-                            inline: true
-                            visible: page.row !== null && !page.row.alwaysOn
-                            hint: page.row !== null && !page.row.enabled && !page.bare ? "Turn on " + page.row.name + " to change its settings and shortcuts" : ""
-                            Switch {
-                                size: "sm"
-                                checked: page.row !== null && page.row.enabled
-                                onToggled: {
-                                    checked = Qt.binding(() => page.row !== null && page.row.enabled);
-                                    if (page.row !== null) page.panel.setEnabled(page.row.id, !page.row.enabled);
-                                }
-                            }
-                        }
-
-                        Field {
-                            width: parent.width
-                            label: SettingValues.PAGE_LABELS.showInBar
-                            inline: true
-                            visible: page.row !== null && page.row.kinds.indexOf("bar-widget") !== -1 && page.row.kinds.some(kind => kind !== "bar" && kind !== "bar-widget")
-                            hint: page.row !== null && !page.row.enabled ? "Turn on " + page.row.name + " to show it in the bar" : ""
-                            Switch {
-                                size: "sm"
-                                checked: page.row !== null && page.row.placed
-                                enabled: page.editable
-                                onToggled: {
-                                    checked = Qt.binding(() => page.row !== null && page.row.placed);
-                                    if (page.row !== null) page.panel.togglePlaced(page.row.id);
-                                }
-                            }
-                        }
+                        visible: page.fields.length > 0
 
                         Repeater {
                             model: ScriptModel {
                                 values: page.fields
                             }
-                            ChoiceField { width: switches.width }
+                            ChoiceField {}
                         }
                     }
 
                     Label {
                         role: "hint"
                         color: Theme.color.textMuted
-                        text: "This plugin has no other settings."
+                        text: "This plugin has no settings."
                         visible: page.bare
                         width: parent.width
                         wrapMode: Text.Wrap
@@ -900,31 +912,46 @@ FocusScope {
                             required property var modelData
                             readonly property Item fieldRows: fieldPart
                             readonly property Item listRows: listPart
+                            readonly property Item besideRows: besidePart
                             required property int index
                             readonly property bool revealed: page.revealPlace.group === index
                             width: body.width
                             title: section.modelData.group
 
-                            Repeater {
-                                model: ScriptModel {
-                                    values: section.modelData.builtin === null ? [] : [section.modelData.builtin]
-                                    objectProp: "id"
-                                }
-                                SettingField {
-                                    required property var modelData
-                                    pluginId: modelData.id
-                                    spec: ({ type: "boolean", label: SettingValues.PAGE_LABELS.showOnBar })
-                                    value: modelData.placed
-                                    editable: page.editable
-                                    onApply: v => { if (page !== null && page.row !== null) page.panel.writePlacement(pluginId, v, page.row.id); }
-                                }
-                            }
+                            GroupList {
+                                boxed: true
+                                padsRows: true
+                                width: section.width
 
-                            FirstView.Rows {
-                                id: fieldPart
-                                values: section.modelData.keys
-                                target: section.revealed ? page.revealPlace.key : -1
-                                ChoiceField { width: section.width }
+                                Repeater {
+                                    model: ScriptModel {
+                                        values: section.modelData.builtin === null ? [] : [section.modelData.builtin]
+                                        objectProp: "id"
+                                    }
+                                    SettingField {
+                                        required property var modelData
+                                        pluginId: modelData.id
+                                        spec: ({ type: "boolean", label: SettingValues.PAGE_LABELS.showOnBar })
+                                        value: modelData.placed
+                                        editable: page.editable
+                                        onApply: v => { if (page !== null && page.row !== null) page.panel.writePlacement(pluginId, v, page.row.id); }
+                                    }
+                                }
+
+                                FirstView.Rows {
+                                    id: fieldPart
+                                    values: section.modelData.keys
+                                    target: section.revealed ? page.revealPlace.key : -1
+                                    ChoiceField {}
+                                }
+
+                                FirstView.Rows {
+                                    id: besidePart
+                                    values: section.modelData.rows
+                                    objectProp: "slot"
+                                    target: section.revealed ? page.revealPlace.beside : -1
+                                    BesideRow {}
+                                }
                             }
 
                             FirstView.Rows {
@@ -938,7 +965,6 @@ FocusScope {
                                     readonly property string fieldKey: modelData
                                     width: section.width
                                     title: page.row.schema[modelData].label
-                                    referenceable: true
                                     referenced: page.revealedRow === groupedListSection
                                     description: page.row.schema[modelData].description === undefined ? "" : page.row.schema[modelData].description
                                     onPageActivated: (id, tab) => { if (page !== null && page.panel !== null) page.panel.openPage(id, tab); }
@@ -977,7 +1003,6 @@ FocusScope {
                             readonly property string fieldKey: modelData
                             width: body.width
                             title: page.row.schema[modelData].label
-                            referenceable: true
                             referenced: page.revealedRow === listSection
                             description: page.row.schema[modelData].description === undefined ? "" : page.row.schema[modelData].description
                             onPageActivated: (id, tab) => { if (page !== null && page.panel !== null) page.panel.openPage(id, tab); }
@@ -1006,7 +1031,9 @@ FocusScope {
                     // A list of rows the user changes, each a section of
                     // its own after the schema's.
                     FirstView.Rows {
+                        id: rowLists
                         values: page.settingsRows
+                        target: page.revealPlace.rows
                         RowsList {
                             id: settingsList
                             required property string modelData
@@ -1016,6 +1043,13 @@ FocusScope {
                             reply: lastPress === null ? "" : page.replyFor(lastPress, entry)
                             onPressed: button => page.press(button, entry)
                             onConfirm: button => page.panel.confirmAction(settingsList, button)
+                            referenced: page.revealedRow === settingsList
+                            editing: page.editing !== null && page.editing.key === modelData ? page.editing.form : null
+                            choices: entry === null || entry.editor === null ? [] : entry.editor.offers
+                            editorError: page.editorError
+                            editorSaving: page.editorSaving
+                            onSaveWanted: (form, secret) => page.saveEditor(form, secret)
+                            onCancelWanted: form => page.cancelEditor(form)
                             onOpenLink: link => { if (page !== null && page.row !== null) page.panel.openLink(page.row.id, link); }
                             onPageActivated: (id, tab) => { if (page !== null && page.panel !== null) page.panel.openPage(id, tab); }
                         }
@@ -1033,7 +1067,6 @@ FocusScope {
                             readonly property Item keyRows: keyPart
                             width: parent.width
                             title: "Keys"
-                            referenceable: true
                             referenced: page.revealedRow === keysSection
                             description: page.row !== null && page.row.binds.length > 0 ? "Activate a shortcut field, then press the new keys" : ""
                             // design-system.md § Copy: a line that states a time
@@ -1041,211 +1074,119 @@ FocusScope {
                             info: page.row === null || page.row.binds.length === 0 || page.panel === null || !page.panel.capture ? ""
                                 : "Other shortcuts stop working while this field listens.\nIt stops after " + Math.round(page.panel.capture.timeoutMs / 1000) + " seconds so your shortcuts work again."
 
-                            FirstView.Rows {
-                                id: keySettings
-                                values: page.keyFields
-                                target: page.revealPlace.keys ? page.revealPlace.key : -1
-                                ChoiceField { width: keysSection.width }
-                            }
+                            GroupList {
+                                boxed: true
+                                padsRows: true
+                                width: keysSection.width
 
-                            // One shortcut a step, as a group's fields build.
-                            FirstView.Rows {
-                                id: keyPart
-                                values: page.row === null ? [] : page.row.binds
-                                objectProp: "shortcut"
-                                KeyField {
-                                    id: keyField
-                                    required property var modelData
-                                    width: body.width
-                                    pluginId: page.row.id
-                                    bind: modelData
-                                    editable: page.editable
-                                    capture: page.panel.capture
-                                    edits: unsaved
-                                    onOpenPage: (id, tab) => { if (page !== null && page.panel !== null) page.panel.openPage(id, tab); }
-                                    onRemovalAsked: row => page.panel.confirmRemoval(keyField, row)
-                                    onLineAsked: row => page.panel.openUserLine(row)
-                                    onResetHolder: (id, shortcut) => page.panel.writeKey(id, shortcut, undefined)
-                                    onApplyKey: key => {
-                                        if (page === null || page.row === null) return;
-                                        settle(key, Reply.isOk(page.panel.writeKey(pluginId, modelData.shortcut, key)));
+                                FirstView.Rows {
+                                    id: keySettings
+                                    values: page.keyFields
+                                    target: page.revealPlace.keys ? page.revealPlace.key : -1
+                                    ChoiceField {}
+                                }
+
+                                // One shortcut a step, as a group's fields build.
+                                FirstView.Rows {
+                                    id: keyPart
+                                    values: page.row === null ? [] : page.row.binds
+                                    objectProp: "shortcut"
+                                    KeyField {
+                                        id: keyField
+                                        required property var modelData
+                                        width: parent === null ? 0 : parent.width
+                                        pluginId: page.row.id
+                                        bind: modelData
+                                        editable: page.editable
+                                        capture: page.panel.capture
+                                        edits: unsaved
+                                        onOpenPage: (id, tab) => { if (page !== null && page.panel !== null) page.panel.openPage(id, tab); }
+                                        onRemovalAsked: row => page.panel.confirmRemoval(keyField, row)
+                                        onLineAsked: row => page.panel.openUserLine(row)
+                                        onResetHolder: (id, shortcut) => page.panel.writeKey(id, shortcut, undefined)
+                                        onApplyKey: key => {
+                                            if (page === null || page.row === null) return;
+                                            settle(key, Reply.isOk(page.panel.writeKey(pluginId, modelData.shortcut, key)));
+                                        }
                                     }
                                 }
                             }
                         }
                     }
 
-                    FirstView.Rows {
-                        values: page.moreSettings
-                        Field {
-                            id: moreSettingsRow
-                            required property var modelData
-                            width: settingsPage.width
-                            label: SettingValues.PAGE_LABELS.moreSettings
-                            inline: true
-                            hint: modelData.reason
-                            error: page.row === null ? "" : page.panel.replyOf(page.row.id, page.panel.tuiKey(modelData.name))
-                            RowAction {
-                                text: moreSettingsRow.modelData.label
-                                enabled: moreSettingsRow.modelData.enabled
-                                onClicked: page.panel.openTui(page.row.id, moreSettingsRow.modelData.name)
-                            }
-                        }
-                    }
-
+                    // The extras no setting stands for.
                     FirstView.Block {
-                        visible: page.paneHolder !== null
-                        // A Loader with a width sizes its item to it
-                        // (https://doc.qt.io/qt-6/qml-qtquick-loader.html);
-                        // the Row keeps the button at its own width.
-                        Row {
-                            Button {
-                                text: page.paneHolder === null ? "" : "More settings in " + page.paneHolder.name
-                                iconName: page.paneHolder === null ? "" : page.paneHolder.icon
-                                variant: "secondary"
-                                enabled: page.editable
-                                onClicked: page.panel.openPane(page.row.id)
+                        id: extrasBlock
+                        visible: page.extras.length > 0
+                        target: page.revealPlace.extra !== -1
+                        Section {
+                            id: extrasSection
+                            readonly property Item besideRows: extrasPart
+                            width: parent.width
+                            title: Steps.EXTRAS_TITLE
+                            GroupList {
+                                boxed: true
+                                padsRows: true
+                                width: extrasSection.width
+                                FirstView.Rows {
+                                    id: extrasPart
+                                    values: page.extras
+                                    objectProp: "slot"
+                                    target: page.revealPlace.extra
+                                    BesideRow {}
+                                }
                             }
                         }
                     }
-                }
 
-                // The strip's second page. Setup stands between Settings and
-                // Details when the plugin has it, so the second page is
-                // Setup for such a plugin and Details for any other, which
-                // then draws here, under sections that are none: an Item's
-                // `parent` is writable, and a Column lays out the children
-                // it has that are shown and sized
-                // (https://doc.qt.io/qt-6/qml-qtquick-item.html#parent-prop,
-                // https://doc.qt.io/qt-6/qml-qtquick-column.html).
-                Column {
-                    id: setupPage
-                    spacing: Theme.stack.page
-                    onPositioningComplete: if (page.revealing !== "" && page.revealTab !== "Settings") Qt.callLater(page.revealField)
-
-                    // While the plugin is off, the tab opens with one Turn on
-                    // for every step, through the Enabled switch's route
-                    // (press), and the steps draw none (Steps.stepAction).
-                    // An always-on plugin is never off.
-                    Callout {
-                        width: body.width
-                        visible: !page.plugin.enabled && page.hasSetup
-                        iconName: "power"
-                        tone: "info"
-                        title: "Turn on " + page.plugin.name + " to continue setup"
-                        linkText: "Turn on"
-                        onActivated: page.press(Steps.turnOn(page.plugin.name), null)
-                    }
-
-                    // The manifest's guide to the steps, which opens its
-                    // README section in the default browser
-                    // (PluginLogic.setupGuideRow); a plugin with no README
-                    // to open draws it with no link.
-                    Callout {
-                        readonly property var guide: page.hasSetup && page.row !== null ? page.row.guide : null
-                        width: body.width
-                        visible: guide !== null
-                        iconName: "book-open"
-                        title: guide === null ? "" : guide.title
-                        text: guide === null ? "" : guide.text
-                        linkText: guide === null || guide.url === "" ? "" : guide.link
-                        onActivated: page.panel.openLink(page.row.id, { url: guide.url })
-                    }
-
-                    Section {
-                        width: body.width
-                        title: "Setup"
-                        visible: page.hasSetup
+                    // The ways to the plugin's other settings: its page in
+                    // the panes holder, and its own configuration screens.
+                    FirstView.Block {
+                        visible: page.paneHolder !== null || page.moreSettings.length > 0
                         GroupList {
-                            id: requiredSteps
-                            width: setupPage.width
+                            boxed: true
+                            padsRows: true
+                            width: parent.width
+
+                            Field {
+                                width: parent.width
+                                visible: page.paneHolder !== null
+                                label: SettingValues.PAGE_LABELS.moreSettings
+                                inline: true
+                                Button {
+                                    text: "Open"
+                                    variant: "secondary"
+                                    enabled: page.editable
+                                    onClicked: page.panel.openPane(page.row.id)
+                                }
+                            }
                             Repeater {
                                 model: ScriptModel {
-                                    values: page.setupSections.length === 0 ? [] : page.setupSections[0].items
-                                    objectProp: "slot"
+                                    values: page.moreSettings
+                                    objectProp: "key"
                                 }
-                                Loader {
-                                    id: requiredEntry
+                                Field {
+                                    id: moreSettingsRow
                                     required property var modelData
-                                    // The key a page reference names the step by (revealField).
-                                    readonly property string statusKey: modelData.keys ? "" : modelData.key
-                                    width: requiredSteps.width
-                                    // A step whose entry left the row draws no line.
-                                    visible: modelData.keys || modelData.tools === true || page.statusEntry(modelData.key) !== null
-                                    sourceComponent: modelData.keys ? requiredKeys : requiredState
-                                    Component {
-                                        id: requiredKeys
-                                        StatusRow {
-                                            // ScriptModel can keep modelData when the same update
-                                            // changes and moves a row. Read current key presence
-                                            // without replacing an unchanged masked editor.
-                                            entry: page.statusEntry(requiredEntry.modelData.key)
-                                            setup: true
-                                            plugin: page.plugin
-                                            panel: page.panel
-                                            pluginId: page.row === null ? "" : page.row.id
-                                            secretLabel: page.row === null ? "" : page.row.secretLabel
-                                            onOpenLink: link => page.panel.openLink(page.row.id, link)
-                                            onOpenPage: (id, tab) => page.panel.openPage(id, tab)
-                                        }
-                                    }
-                                    Component {
-                                        id: requiredState
-                                        // The step's entry and its actions read the manager
-                                        // row again, as its key list does, since ScriptModel
-                                        // can keep a moved row's modelData.
-                                        EntryRow {
-                                            referenced: page.revealedRow === requiredEntry
-                                            readonly property bool tools: requiredEntry.modelData.tools === true
-                                            entry: tools ? requiredEntry.modelData.entry : page.statusEntry(requiredEntry.modelData.key)
-                                            setup: true
-                                            action: page.row === null ? null : tools ? requiredEntry.modelData.button
-                                                : entry === null ? null : failure !== null && page.plugin.enabled ? requiredEntry.modelData.button
-                                                : Steps.stepAction(entry, page.row.requirements, page.plugin)
-                                            asideAction: entry === null || tools || !page.plugin.enabled || page.plugin.startState !== "running" ? null : Steps.asideButton(entry)
-                                            failure: requiredEntry.modelData.failure === undefined ? null : requiredEntry.modelData.failure
-                                        }
+                                    width: parent === null ? 0 : parent.width
+                                    label: SettingValues.PAGE_LABELS.moreSettings
+                                    inline: true
+                                    hint: modelData.reason
+                                    error: page.row === null ? "" : page.panel.replyOf(page.row.id, page.panel.tuiKey(modelData.name))
+                                    Button {
+                                        text: moreSettingsRow.modelData.label
+                                        variant: "secondary"
+                                        enabled: moreSettingsRow.modelData.enabled
+                                        onClicked: page.panel.openTui(page.row.id, moreSettingsRow.modelData.name)
                                     }
                                 }
                             }
-
-                        }
-                    }
-
-                    // A list of rows set up here, each a section of its own
-                    // after the steps, with its in-page editor.
-                    Repeater {
-                        model: ScriptModel {
-                            values: page.setupRows
-                        }
-                        RowsList {
-                            id: setupList
-                            required property string modelData
-                            width: body.width
-                            entry: page.statusEntry(modelData)
-                            plugin: page.plugin
-                            reply: lastPress === null ? "" : page.replyFor(lastPress, entry)
-                            editing: page.editing !== null && page.editing.key === modelData ? page.editing.form : null
-                            choices: entry === null || entry.editor === null ? [] : entry.editor.offers
-                            editorError: page.editorError
-                            editorSaving: page.editorSaving
-                            onPressed: button => page.press(button, entry)
-                            onConfirm: button => page.panel.confirmAction(setupList, button)
-                            onSaveWanted: (form, secret) => page.saveEditor(form, secret)
-                            onCancelWanted: form => page.cancelEditor(form)
-                            onOpenLink: link => { if (page !== null && page.row !== null) page.panel.openLink(page.row.id, link); }
-                            onPageActivated: (id, tab) => { if (page !== null && page.panel !== null) page.panel.openPage(id, tab); }
                         }
                     }
                 }
 
                 Column {
                     id: detailsPage
-                    // The strip's last page beside a Setup tab, as declared.
-                    parent: page.hasSetup ? settingsPage.parent : setupPage
-                    // The strip shows and hides its own pages alone, and hid
-                    // this one as its third.
-                    onParentChanged: if (parent === setupPage) visible = true
                     spacing: Theme.stack.page
                     onPositioningComplete: if (page.revealing !== "" && page.revealTab === "Details") Qt.callLater(page.revealField)
 
@@ -1255,112 +1196,6 @@ FocusScope {
                         text: page.row === null ? "" : page.row.description
                         width: parent.width
                         wrapMode: Text.Wrap
-                    }
-
-                    Flow {
-                        width: parent.width
-                        spacing: Theme.stack.row
-                        visible: page.row !== null && page.row.capabilities.length > 0
-                        Repeater {
-                            model: page.row === null ? [] : page.row.capabilities
-                            Badge { required property string modelData; text: modelData; iconName: "shield" }
-                        }
-                    }
-
-                    Column {
-                        width: parent.width
-                        spacing: Theme.stack.row
-
-                        Repeater {
-                            model: page.row === null ? [] : [["Author", page.row.author], ["Version", page.row.version], ["License", page.row.license], ["Source", page.row.source === "bundled" ? "Included with VGS" : "Installed"]].filter(pair => pair[1] !== "")
-                            Field {
-                                id: detail
-                                required property var modelData
-                                width: body.width
-                                label: modelData[0]
-                                inline: true
-                                Label { role: "value"; text: detail.modelData[1]; width: parent.width; elide: Text.ElideRight }
-                            }
-                        }
-
-                        Field {
-                            width: parent.width
-                            label: "Readme"
-                            inline: true
-                            visible: page.row !== null && page.row.readme !== ""
-                            RowAction {
-                                text: "Open on GitHub"
-                                onClicked: page.panel.openLink(page.row.id, { url: page.row.readme })
-                            }
-                        }
-
-                        // A bundled plugin is disabled, never updated or removed.
-                        Field {
-                            width: parent.width
-                            label: "Manage"
-                            inline: true
-                            visible: page.row !== null && page.row.source === "installed"
-                            hint: "You can review changes before you apply them"
-                            RowActions {
-                                RowAction {
-                                    text: "Update"
-                                    onClicked: page.panel.updatePlugin(page.row.id)
-                                }
-                                RowAction {
-                                    text: "Remove"
-                                    tone: "danger"
-                                    onClicked: page.panel.removePlugin(page.row.id)
-                                }
-                            }
-                        }
-
-                        // Each screen opens through the manager, and the
-                        // last refusal of each reads under the row in its
-                        // own line, so it never takes the hint's place. A
-                        // screen of a plugin that is off takes no press and
-                        // no Tab stop; its reason reads in the row's hint
-                        // and opens on hover.
-                        Column {
-                            id: detailActions
-                            width: parent.width
-                            spacing: Theme.field.gap
-                            visible: page.detailScreens.length > 0
-                            Field {
-                                width: parent.width
-                                label: "Actions"
-                                inline: true
-                                hint: Steps.withheldHint(page.detailScreens)
-                                RowActions {
-                                    width: parent.width
-                                    Repeater {
-                                        model: ScriptModel {
-                                            values: page.detailScreens
-                                            objectProp: "key"
-                                        }
-                                        RowAction {
-                                            id: detailScreen
-                                            required property var modelData
-                                            text: modelData.label
-                                            enabled: modelData.enabled
-                                            onClicked: page.panel.openTui(page.row.id, modelData.name)
-                                            Tooltip { text: detailScreen.modelData.reason }
-                                        }
-                                    }
-                                }
-                            }
-                            Repeater {
-                                model: page.panel === null ? [] : page.detailScreens.map(screen => page.panel.tuiKey(screen.name))
-                                Label {
-                                    required property string modelData
-                                    role: "hint"
-                                    color: Theme.color.danger
-                                    text: page.row === null || page.panel === null ? "" : page.panel.replyOf(page.row.id, modelData)
-                                    visible: text !== ""
-                                    width: detailActions.width
-                                    wrapMode: Text.Wrap
-                                }
-                            }
-                        }
                     }
 
                     // What the plugin published, read-only.
@@ -1378,6 +1213,8 @@ FocusScope {
                             // Each entry is one group, divided from the next.
                             GroupList {
                                 id: statusRows
+                                boxed: true
+                                padsRows: true
                                 width: statusSection.width
 
                                 Repeater {
@@ -1390,9 +1227,9 @@ FocusScope {
                                         // The key a page reference names the row by (revealField).
                                         readonly property string statusKey: modelData
                                         referenced: page.revealedRow === detailRow
-                                        // An optional feature's own action beside its fact.
-                                        readonly property var buttons: entry === null ? ({ action: null, aside: null }) : Steps.detailButtons(entry, page.plugin)
-                                        width: statusRows.width
+                                        // An installed plugin's fact can offer an action.
+                                        readonly property var buttons: Steps.lineButtons(entry, page.plugin, [])
+                                        width: parent === null ? 0 : parent.width
                                         entry: page.statusEntry(modelData)
                                         plugin: page.plugin
                                         action: detailRow.buttons.action
@@ -1430,18 +1267,151 @@ FocusScope {
                         }
                     }
 
-                    Section {
-                        id: toolsSection
-                        // The plugin's tools, as readings: Setup's Tools and
-                        // Optional tools steps install the missing or
-                        // outdated ones.
-                        readonly property var tools: page.row === null ? [] : Steps.detailRequirements(page.row.requirements)
+                    // Every tool the plugin uses, closed until asked for,
+                    // the ones that lack first. Settings installs them.
+                    GroupList {
+                        id: toolsRow
+                        readonly property var view: Steps.toolsView(page.row === null ? [] : page.row.requirements)
+                        boxed: true
                         width: parent.width
-                        title: "Tools"
-                        visible: tools.length > 0
-                        Repeater {
-                            model: toolsSection.tools
-                            RequirementRow { required property var modelData; width: toolsSection.width; requirement: modelData }
+                        visible: view.tools.length > 0
+                        Disclosure {
+                            width: parent.width
+                            text: "Tools"
+                            trailing: [
+                                Label {
+                                    role: "value"
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: toolsRow.view.text
+                                }
+                            ]
+                            Repeater {
+                                model: ScriptModel {
+                                    values: toolsRow.view.tools
+                                    objectProp: "name"
+                                }
+                                RequirementRow { required property var modelData; width: parent === null ? 0 : parent.width; requirement: modelData }
+                            }
+                        }
+                    }
+
+                    Section {
+                        width: body.width
+                        title: "About"
+
+                        GroupList {
+                            id: about
+                            readonly property bool added: page.row !== null && page.row.source === "installed"
+                            boxed: true
+                            padsRows: true
+                            width: parent.width
+
+                            Repeater {
+                                model: page.row === null ? [] : [["Version", page.row.version + (about.added ? "" : ", included with VGS")],
+                                    ["Author", about.added ? page.row.author : ""],
+                                    ["License", page.row.readme === "" ? page.row.license : ""]].filter(pair => pair[1] !== "")
+                                Field {
+                                    id: detail
+                                    required property var modelData
+                                    width: parent === null ? 0 : parent.width
+                                    label: modelData[0]
+                                    inline: true
+                                    Label { role: "value"; text: detail.modelData[1]; width: parent.width; elide: Text.ElideRight }
+                                }
+                            }
+
+                            Field {
+                                width: parent.width
+                                label: "Readme and license"
+                                inline: true
+                                visible: page.row !== null && page.row.readme !== ""
+                                Button {
+                                    text: "Open on GitHub"
+                                    variant: "secondary"
+                                    onClicked: page.panel.openLink(page.row.id, { url: page.row.readme })
+                                }
+                            }
+
+                            Field {
+                                width: parent.width
+                                label: page.guide === null ? "" : page.statusEntry(page.guide.step).label
+                                inline: true
+                                visible: page.guide !== null && page.guide.url !== "" && !page.guideOpen
+                                Button {
+                                    text: page.guide === null ? "" : page.guide.link
+                                    variant: "secondary"
+                                    onClicked: page.panel.openLink(page.row.id, page.guide)
+                                }
+                            }
+
+                            // An included plugin is turned off, never
+                            // updated or removed by itself.
+                            Field {
+                                width: parent.width
+                                label: "Manage"
+                                inline: true
+                                visible: about.added
+                                hint: "You can review changes before you apply them"
+                                RowActions {
+                                    RowAction {
+                                        text: "Update"
+                                        onClicked: page.panel.updatePlugin(page.row.id)
+                                    }
+                                    RowAction {
+                                        text: "Remove"
+                                        tone: "danger"
+                                        onClicked: page.panel.removePlugin(page.row.id)
+                                    }
+                                }
+                            }
+
+                            // Each screen opens through the manager, and the
+                            // last refusal of each reads under the row in its
+                            // own line, so it never takes the hint's place. A
+                            // screen of a plugin that is off takes no press and
+                            // no Tab stop; its reason reads in the row's hint
+                            // and opens on hover.
+                            Column {
+                                id: detailActions
+                                width: parent.width
+                                spacing: Theme.field.gap
+                                visible: page.detailScreens.length > 0
+                                Field {
+                                    width: parent.width
+                                    label: "Actions"
+                                    inline: true
+                                    hint: Steps.withheldHint(page.detailScreens)
+                                    RowActions {
+                                        width: Math.min(implicitWidth, parent.width)
+                                        Repeater {
+                                            model: ScriptModel {
+                                                values: page.detailScreens
+                                                objectProp: "key"
+                                            }
+                                            RowAction {
+                                                id: detailScreen
+                                                required property var modelData
+                                                text: modelData.label
+                                                enabled: modelData.enabled
+                                                onClicked: page.panel.openTui(page.row.id, modelData.name)
+                                                Tooltip { text: detailScreen.modelData.reason }
+                                            }
+                                        }
+                                    }
+                                }
+                                Repeater {
+                                    model: page.panel === null ? [] : page.detailScreens.map(screen => page.panel.tuiKey(screen.name))
+                                    Label {
+                                        required property string modelData
+                                        role: "hint"
+                                        color: Theme.color.danger
+                                        text: page.row === null || page.panel === null ? "" : page.panel.replyOf(page.row.id, modelData)
+                                        visible: text !== ""
+                                        width: detailActions.width
+                                        wrapMode: Text.Wrap
+                                    }
+                                }
+                            }
                         }
                     }
                 }

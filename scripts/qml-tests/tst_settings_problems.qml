@@ -27,7 +27,7 @@ Item {
         return {
             id: "acme.problem", name: "Problem app", version: "1", description: "", author: "VGS", license: "", icon: "package", source: "bundled",
             enabled: true, alwaysOn: false, placed: false, kinds: ["service"], capabilities: [],
-            schema: schema, settings: settings, settingChoices: {}, fieldRows: PluginLogic.fieldRows(schema, {}),
+            schema: schema, settings: settings, settingChoices: {}, fieldRows: PluginLogic.fieldRows(schema),
             withheldFields: [], fieldProblems: {}, status: [], secretLabel: "", guide: null,
             tuis: [], builtins: [], opens: "", paneHolder: "", binds: [], requirements: [], errors: errors,
             setupLifecycle: { enabled: true, startState: "running", failureExplanation: "" }

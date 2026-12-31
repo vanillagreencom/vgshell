@@ -26,14 +26,14 @@ VGS syncs folders on this computer with Google Drive. Choose copy-only sync or t
 
 ## Setup
 
-Open the Google Drive page in Settings and select Setup. Take the steps in their order on the tab.
+Open the Google Drive page in Settings. Needs attention, at the top of the Settings tab, lists the steps that are left. A step that is done leaves the list.
 
 1. At the top, Open the step-by-step guide opens [Get your Google Drive keys](#get-your-google-drive-keys). Follow it to make your Client ID and Client secret in Google Cloud.
-2. Under Google Cloud keys, select Add key beside Client ID and beside Client secret, and paste each key into its masked field. The Client ID ends in `.apps.googleusercontent.com`. The Client secret starts with `GOCSPX-`. VGS stores every key in your keyring.
-3. Under Sign in to Google, select Sign in. Google opens in your browser. Step 6 of the guide says what to select on each Google screen.
-4. Under First folder pair, select Add a folder pair and choose a name, the Google Drive folder and the folder on this computer. A folder pair cannot be your home folder, a folder that holds a Git repository, a folder of VGS or your system services, or the whole Drive, and two pairs cannot overlap. A folder that another person shares with you is only a shortcut in your Drive, and VGS cannot sync a shortcut. The hourly schedule turns on with the first folder pair.
-5. If Two-way sync is on, a pair that needs setup stays stopped. The notice names the affected folders. Select Set up two-way sync from the notice or flyout to open that pair's setup, or choose a pair when several need it. The same action on the Setup tab always asks you to choose a pair. Keep other writers paused. Review earlier removals and moves, make the ordinary files match in both folders, then review the roots and preview. Confirm only when the preview shows the changes you want; No is selected first. Setup keeps the pair's pause. A failed or canceled setup must be reviewed and confirmed again.
-6. Under Tools, select Review all missing or outdated tools when a tool is missing.
+2. Under Google account, select Add key beside Client ID and beside Client secret, and paste each key into its masked field. The Client ID ends in `.apps.googleusercontent.com`. The Client secret starts with `GOCSPX-`. VGS stores every key in your keyring.
+3. Beside Google account, select Sign in. Google opens in your browser. Step 6 of the guide says what to select on each Google screen.
+4. Beside First folder pair, select Add a folder pair and choose a name, the Google Drive folder and the folder on this computer. A folder pair cannot be your home folder, a folder that holds a Git repository, a folder of VGS or your system services, or the whole Drive, and two pairs cannot overlap. A folder that another person shares with you is only a shortcut in your Drive, and VGS cannot sync a shortcut. The hourly schedule turns on with the first folder pair.
+5. If Two-way sync is on, a pair that needs setup stays stopped. The notice names the affected folders. Select Set up two-way sync from the notice or flyout to open that pair's setup, or choose a pair when several need it. The same action beside Two-way sync setup, under Needs attention, always asks you to choose a pair. Keep other writers paused. Review earlier removals and moves, make the ordinary files match in both folders, then review the roots and preview. Confirm only when the preview shows the changes you want; No is selected first. Setup keeps the pair's pause. A failed or canceled setup must be reviewed and confirmed again.
+6. When a tool is missing, select Install beside it: under Needs attention for a tool that Google Drive needs, or under Extras for an optional one.
 
 The setup preview lists the folders to create where only one side has them, missing access files to create in both folders and unchanged Google document download copies to move into the separate download folder. A file on one side only stops setup, which names it. VGS keeps their subfolders. It moves only copies that match their saved sync record, and never replaces an existing download or discards a file. Edited or unknown copies and duplicate names on Drive stop setup with paths and instructions. Declining the preview creates no folders or access files and moves no copies.
 
@@ -41,7 +41,7 @@ After an actual copy-only run, or a change to the account, folders or sync rules
 
 Google document copies in the separate download folder can keep old names after a Drive-side rename or removal. Copy-only sync downloads these copies into the synced folder; the setup preview handles them before two-way sync starts.
 
-The Settings tab lists your folder pairs. Remove, in a pair's More actions menu, stops its sync after you confirm. Sign out, on the Setup tab, stops the sync and removes the sign-in from your keyring. Either way, your files stay on this computer and in Google Drive. Disabling the plugin does not stop the hourly sync.
+The Settings tab lists your folder pairs. Remove, in a pair's More actions menu, stops its sync after you confirm. Sign out, beside Google account on the same tab, stops the sync and removes the sign-in from your keyring. Either way, your files stay on this computer and in Google Drive. Disabling the plugin does not stop the hourly sync.
 
 ## Get your Google Drive keys
 
@@ -52,8 +52,8 @@ Google Drive needs a Client ID and a Client secret from your own Google account.
 3. **[Describe your app to Google](https://console.cloud.google.com/auth/overview).** Google Auth Platform opens. Select Get started. Name the app VGS and give your email. For Audience, choose Internal if your account belongs to a Google Workspace organization, else External. Accept the Google API Services User Data Policy and select Create.
 4. **[Publish the app](https://console.cloud.google.com/auth/audience).** Do this step only for External. On Audience, select Publish app. A new app starts in Testing. Google ends each sign-in to an app in Testing 7 days after you allow access, and Google Drive then stops until you sign in again ([Google](https://support.google.com/cloud/answer/15549945)).
 5. **[Make the client](https://console.cloud.google.com/auth/clients).** On Clients, select Create client. For Application type, choose Desktop app, then select Create. Copy the Client ID and the Client secret now. Google shows the secret only when it makes the client ([Google](https://developers.googleblog.com/en/usability-and-safety-updates-to-google-auth-platform/)).
-6. **Paste and sign in.** Add each key on the Setup tab, then select Sign in. On "Google hasn't verified this app", select Advanced, then Go to VGS. It is your own app. Tick the box for Google Drive access and select Continue.
+6. **Paste and sign in.** Add each key under Google account on the Settings tab, then select Sign in. On "Google hasn't verified this app", select Advanced, then Go to VGS. It is your own app. Tick the box for Google Drive access and select Continue.
 
-If you lost the Client secret, open your client on [Clients](https://console.cloud.google.com/auth/clients) and select Add secret ([Google](https://support.google.com/cloud/answer/15549257)). Copy the new secret and add it on the Setup tab.
+If you lost the Client secret, open your client on [Clients](https://console.cloud.google.com/auth/clients) and select Add secret ([Google](https://support.google.com/cloud/answer/15549257)). Copy the new secret, then replace the Client secret under Google account on the Settings tab.
 
 [developer.md](developer.md) states the sync contract, the conflict records, the credential rules, the files and the runner's commands.

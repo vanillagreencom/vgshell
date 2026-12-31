@@ -331,7 +331,7 @@ function verifySoundRuleActivation(source) {
         assert.equal(rule.step, "unavailable", "an unsupported install reports unavailable");
         assert.equal(rule.problem, reason);
         const status = logic.soundRuleSetup(rule.step, rule.problem);
-        assert.equal(status.available, false);
+        assert.equal(pluginLogic.statusRows(manifest.manifest, {}).find(row => row.key === "soundRuleSetup").placement, "details", "a fact the user can do nothing about stands on Details");
         const written = pluginLogic.statusWrite(manifest.manifest, {}, "soundRuleSetup", status);
         assert.equal(written.ok, true, "Settings admits the unsupported setup notice");
         assert.ok(pluginLogic.statusRows(manifest.manifest, written.values).some(row => row.key === "soundRuleSetup"),
@@ -452,7 +452,6 @@ function verifySoundRuleStatus(logic, ruleSource, serviceSource) {
             assert.ok(reading(), initial + ": " + loss + " restores the setup notice");
             assert.notEqual(reading().tone, "success", initial + ": " + loss + " withdraws Ready");
             assert.ok(value(), loss + ": unready audio publishes its setup state");
-            assert.equal(value().available, false, loss + ": unready audio never remains available");
             deliver(ready);
             assert.equal(reading(), undefined, loss + ": later readiness removes the setup notice");
         }
@@ -461,7 +460,6 @@ function verifySoundRuleStatus(logic, ruleSource, serviceSource) {
         const pending = logic.soundRuleSetup(phase, "");
         assert.notEqual(pending, null, "activation publishes its current checking state");
         assert.notEqual(pending.tone, "ok");
-        assert.equal(pending.available, false);
         const written = pluginLogic.statusWrite(manifest.manifest, {}, "soundRuleSetup", pending);
         assert.equal(written.ok, true);
         assert.ok(pluginLogic.statusRows(manifest.manifest, written.values).some(row => row.key === "soundRuleSetup"),
@@ -538,7 +536,7 @@ function stored(timestamp, id, extra) {
 }
 const BOOT = "4b1c0e2a-6d55-4d2e-9a0f-3f1b2c4d5e6f";
 function stateText(value) {
-    return JSON.stringify(Object.assign({ version: 4, boot: BOOT, sound: true, dnd: false, readBefore: 0, live: [], history: [] }, value));
+    return JSON.stringify(Object.assign({ version: 5, boot: BOOT, sound: true, dnd: false, readBefore: 0, live: [], history: [] }, value));
 }
 
 // Bodies: [label, body, app, what the card renders].
@@ -571,11 +569,11 @@ const STATE_V3 = fs.readFileSync(path.join(__dirname, "fixtures", "notifications
 // State files the migration leaves as they are, each for the judge to
 // refuse: [label, text, the error].
 const STATE_UNMIGRATED = [
-    ["zero version", stateText({ version: 0 }), "version want=4"],
-    ["negative version", stateText({ version: -1 }), "version want=4"],
-    ["fractional version", stateText({ version: 1.5 }), "version want=4"],
-    ["string version", stateText({ version: "1" }), "version want=4"],
-    ["a later version", stateText({ version: 5 }), "version want=4"],
+    ["zero version", stateText({ version: 0 }), "version want=5"],
+    ["negative version", stateText({ version: -1 }), "version want=5"],
+    ["fractional version", stateText({ version: 1.5 }), "version want=5"],
+    ["string version", stateText({ version: "1" }), "version want=5"],
+    ["a later version", stateText({ version: 6 }), "version want=5"],
     ["not JSON", "{ nope", "not-json"],
     ["a list", "[]", "not-object"]
 ];
@@ -586,8 +584,8 @@ const STATE_REFUSED = [
     ["not JSON", "{ nope", "not-json"],
     ["a list", "[]", "not-object"],
     ["an unknown key", stateText({ extra: 1 }), "extra unknown"],
-    ["the first version, which named no boot", stateText({ version: 1, boot: undefined }), "version want=4"],
-    ["the third version, which marked no entry read", stateText({ version: 3 }), "version want=4"],
+    ["the first version, which named no boot", stateText({ version: 1, boot: undefined }), "version want=5"],
+    ["the third version, which marked no entry read", stateText({ version: 3 }), "version want=5"],
     ["a read mark that is not true", stateText({ history: [stored(5, 1, { read: false })] }), "history.0.read want=true"],
     ["no Sound", stateText({ sound: undefined }), "sound want=boolean"],
     ["a Sound that is no boolean", stateText({ sound: "on" }), "sound want=boolean"],
@@ -1177,7 +1175,7 @@ function verify(logic) {
     same(logic.ownedImages([again.entry, stored(5, 1, { image: "file://" + IMAGES + "/5-1-image" }), stored(6, 1, { image: "file:///elsewhere/6-1-image.png" })]), ["1000-7-appIcon", "5-1-image"]);
 
     // The state file's judge.
-    const good = { version: 4, boot: BOOT, sound: false, dnd: true, readBefore: 50, live: [stored(9, 2, { deadline: 99 })], history: [stored(5, 1)] };
+    const good = { version: 5, boot: BOOT, sound: false, dnd: true, readBefore: 50, live: [stored(9, 2, { deadline: 99 })], history: [stored(5, 1)] };
     same(logic.parseState(JSON.stringify(good)), { ok: true, state: { boot: BOOT, sound: false, dnd: true, readBefore: 50, live: good.live, history: good.history } });
     // An entry stored before senders could add hints has no hint roles,
     // and reads back with each one empty.
@@ -1229,7 +1227,23 @@ function verify(logic) {
     const paged = third.history.map(entry => Object.assign({}, entry, { hintAvatar: "", hintPage: "" }));
     same(moved.migrated, true, "a version 3 file is migrated");
     same(logic.parseState(moved.text), { ok: true, state: { boot: third.boot, sound: true, dnd: true, readBefore: third.readBefore, live: [], history: paged } }, "a migrated file reads with its history, Silence and Sound");
-    same(JSON.parse(logic.serializeState(logic.fromBoot(logic.parseState(moved.text).state, third.boot).state)), Object.assign({}, third, { version: 4, history: paged }), "a migrated file is written as version 4 with every other value kept");
+    same(JSON.parse(logic.serializeState(logic.fromBoot(logic.parseState(moved.text).state, third.boot).state)), Object.assign({}, third, { version: 5, history: paged }), "a migrated file is written as version 5 with every other value kept");
+    // A saved link to a Setup tab opens its row on Settings, once.
+    for (const [page, want] of [
+        ["[Set up](page:vgs.power/Setup/wakeSources)", "[Set up](page:vgs.power/Settings/wakeSources)"],
+        ["[Setup](page:vgs.voice/Setup)", "[Setup](page:vgs.voice/Settings/Attention)"],
+        ["[Tools](page:vgs.voice/Setup/required-tools)", "[Tools](page:vgs.voice/Settings/Attention)"],
+        ["[Tools](page:vgs.voice/Setup/optional-tools)", "[Tools](page:vgs.voice/Settings/Attention)"],
+        ["[Brain](page:vgs.jarvis/Settings/brain)", "[Brain](page:vgs.jarvis/Settings/brain)"],
+        ["[Log](file:~%2FSetup)", "[Log](file:~%2FSetup)"],
+        ["", ""]
+    ]) {
+        const linked = stored(70, 3, { hintPage: page });
+        const text = stateText({ version: 4, live: [linked], history: [stored(45, 4, { hintPage: page })] });
+        const read = logic.parseState(logic.migrateState(text, BOOT).text);
+        same([read.ok, read.ok && read.state.live[0].hintPage, read.ok && read.state.history[0].hintPage], [true, want, want], "a saved page link: " + page);
+        same(logic.migrateState(logic.serializeState(read.state), BOOT).migrated, false, "the rewritten link is read as it is: " + page);
+    }
     for (const [label, text, want] of STATE_UNMIGRATED) {
         same(logic.migrateState(text), { text: text, migrated: false }, "unmigrated: " + label);
         same(logic.parseState(logic.migrateState(text).text), { ok: false, error: want }, "unmigrated and refused: " + label);
@@ -1907,6 +1921,7 @@ const CONTROLS = [
     ["version 1 conversion is required", "if (parsed.version === 1) {", "if (false) {"],
     ["version 2 conversion is required", "if (parsed.version === 2) {", "if (false) {"],
     ["version 3 advances to version 4", "if (parsed.version === 3) parsed.version = 4;", ""],
+    ["a saved Setup link stays", "entry.hintPage = settingsLink(entry.hintPage);", ""],
     ["version 1 keeps a supplied boot", "if (parsed.boot === undefined) parsed.boot = boot;", "parsed.boot = boot;"],
     ["version 2 keeps supplied Sound", "if (parsed.sound === undefined) parsed.sound = true;", "parsed.sound = true;"],
     ["an Inbox dismissal keeps the entry", 'var kept = mode === "inbox" ? [Object', "var kept = false ? [Object"],

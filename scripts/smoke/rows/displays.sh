@@ -316,6 +316,24 @@ geometry expect_poll "the System page reaches its bottom before the modal test" 
 disp_scrim_matches() {
   disp_modal_read "$1" | py_reply 'import json,sys; v=json.load(sys.stdin); print(v.get("loaded") is True and v.get("card") is True and v.get("scrim") is True and v.get("inputAll") is True)'
 }
+# The footer is inside the sidebar's scroll area. Its box can be read
+# even when the viewport clips it, so reveal it before sampling its point.
+disp_sidebar_point() {
+  local scroll box
+  scroll="$(ipc smoke revealText window vgs.system ContentRow 'Shell & Plugins')" || return 1
+  [[ $scroll =~ ^[0-9.]+$ ]] || { printf 'displays: cannot reveal sidebar footer: %s\n' "$scroll" >&2; return 1; }
+  box="$(ipc smoke windowGeometry window vgs.system ContentRow 'Shell & Plugins')" || return 1
+  at_centre "window:System Settings" "$box"
+}
+disp_sidebar_hover() {
+  hover "$((disp_bg_x+1))" "$disp_bg_y" >/dev/null &&
+    hover "$disp_bg_x" "$disp_bg_y" >/dev/null &&
+    control_hovered window vgs.system ContentRow 'Shell & Plugins'
+}
+read -r disp_bg_x disp_bg_y < <(disp_sidebar_point) || { fail "the sidebar footer has no point before the trial"; return 1; }
+disp_sidebar_before="$failures"
+expect_poll "the revealed sidebar footer takes hover before any modal opens" true disp_sidebar_hover
+[[ $failures == "$disp_sidebar_before" ]] || return 1
 for disp_layout in PaneLayout PaneNotModal PaneNotCentered PaneVrrOutside PaneNoScrim PaneMasked; do
   expect "the probe builds the layout copy $disp_layout" ok ipc smoke popupLoad "displays-layout-$disp_layout" "${disp_layout_stages[$disp_layout]}/shell/plugins/vgs.displays/$disp_layout.qml" window vgs.displays '{"width":600,"reader":"@reader"}'
   expect "the layout copy closes before its modal can map" ok ipc smoke popupCall "displays-layout-$disp_layout" closeBeforeLoad
@@ -328,7 +346,7 @@ for disp_layout in PaneLayout PaneNotModal PaneNotCentered PaneVrrOutside PaneNo
     expect_poll "the modal has a full shared scrim and full input region" True disp_scrim_matches "$disp_layout"
     expect_poll "the VRR row follows Refresh rate in the display group" true ipc smoke popupRead "displays-layout-$disp_layout" vrrGrouped
     expect "the disposable body hides for real-page pointer checks" ok ipc smoke popupCall "displays-layout-$disp_layout" hideCopyBody
-    read -r disp_bg_x disp_bg_y < <(at_centre "window:System Settings" "$(control_box window vgs.system ContentRow 'Shell & Plugins')")
+    hover "$((disp_bg_x+1))" "$disp_bg_y" || fail "entering the trial scrim failed"
     hover "$disp_bg_x" "$disp_bg_y" || fail "hovering behind the trial failed"
     disp_scrim_hovered() { disp_modal_read PaneLayout | py_reply 'import json,sys; print(json.load(sys.stdin).get("scrimHovered") is True)'; }
     expect_poll "the scrim takes background hover" True disp_scrim_hovered
@@ -379,8 +397,8 @@ PY
       disp_modal_read "$disp_layout"
       # Opening Plugins leaves the System pane mounted. The probe owns
       # the masked copy until it drops it.
-      disp_masked_hover() { hover "$((disp_bg_x+1))" "$disp_bg_y" >/dev/null && hover "$disp_bg_x" "$disp_bg_y" >/dev/null && control_hovered window vgs.system ContentRow 'Shell & Plugins'; }
-      expect_poll "control: a card-only input region lets the sidebar take hover" true disp_masked_hover
+      read -r disp_bg_x disp_bg_y < <(disp_sidebar_point) || { fail "the sidebar footer has no point for the masked control"; return 1; }
+      expect_poll "control: a card-only input region lets the sidebar take hover" true disp_sidebar_hover
       click "$disp_bg_x" "$disp_bg_y" || fail "clicking the masked sidebar control failed"
       expect_poll "control: a card-only input region lets the sidebar open Plugins" 1 window_count Plugins
       expect "the probe drops the masked layout copy" ok ipc smoke popupDrop "displays-layout-$disp_layout"
@@ -441,6 +459,7 @@ expect_poll "the real trial holds" holding disp_trial_phase
 expect_poll "the real trial moves $disp_main to the advertised mode" "1920x1080 scale=1" mode_scale_of "$disp_main"
 expect_poll "the real trial modal suppresses the passive banner" 1 disp_read trialDialogs
 expect "the passive trial banner is hidden while its modal is mapped" '[]' disp_banner_screens
+read -r disp_bg_x disp_bg_y < <(disp_sidebar_point) || { fail "the sidebar footer has no point after the mode change"; return 1; }
 click "$disp_bg_x" "$disp_bg_y" || fail "clicking the real trial scrim failed"
 expect "a real trial keeps holding after its scrim is clicked" holding disp_trial_phase
 expect "Settings closes during the real holding trial" ok ipc shell hide window vgs.system

@@ -2543,7 +2543,7 @@ def inside(name, box, vertical=True):
         bad.append("clipped=" + name)
 inside("header", header["box"])
 inside("list", view["box"])
-if any(i["type"] == "KeyHints" for i in all_items): bad.append("footer=hints")
+if any(i["type"] == "KeyCaps" for i in all_items): bad.append("footer=hints")
 scrollbar = first(lambda i: i["name"] == "notificationPanelScrollBar")
 if scrollbar is not None: inside("scrollbar", scrollbar["box"])
 # The cards scroll in the list, which clips them top and bottom; across,
@@ -3260,7 +3260,7 @@ expect "Sound turns on after the reboot" on notes sound on
 expect "control: Mark read stays after a reboot" "$earlier_read_before" state_at readBefore
 expect_log "the cleared earlier boot is logged with its count" 1 'notifications: history from an earlier boot cleared: entries=2'
 
-# The previous version: a version 3 file of this boot loads with its
+# A version 3 file of this boot loads with its
 # history, Sound and Silence, and is written once as this version, and
 # the shell logs no error from the start over
 # that file to the end of this part: the harness's log judge reads the lines
@@ -3274,7 +3274,7 @@ third_version_log_from="$(wc -l <"$instance_log")"
 expect "re-enabling over the version 3 file is allowed" ok ipc shell setPluginEnabled vgs.notifications true
 expect_poll "the service over the version 3 file is built" True record_exists vgs.notifications
 expect_poll "the store loads the version 3 file" '"loaded"' note_status store.state
-expect_poll "the version 3 file is written as version 4" 4 state_at version
+expect_poll "the version 3 file is written as version 5" 5 state_at version
 expect "the migrated file keeps Sound off" false state_at sound
 expect "the migrated file keeps Silence" true state_at dnd
 expect "the migrated file keeps its history" '["Third version newest", "Third version middle", "Third version oldest"]' history_summaries
@@ -3285,7 +3285,7 @@ expect_poll "the version 3 file's newest entry is a History row" True has_row pa
 expect "the version 3 file's oldest entry is a History row" True has_row panel "Third version oldest"
 expect "the history panel over the migrated file closes" ok notes close
 expect_poll "the history panel over the migrated file closed" '""' read_notes panelMode
-expect_log "the migration is logged once with its version" 1 'notifications: state migrated: file=.*state\.json version=4'
+expect_log "the migration is logged once with its version" 1 'notifications: state migrated: file=.*state\.json version=5'
 expect "the migration is logged no second time" 1 log_lines 'notifications: state migrated: '
 tail -n +"$((third_version_log_from + 1))" -- "$instance_log" >"$sandbox/notifications-third-version.log"
 check_unexpected_log "the shell's log over the version 3 file" "$sandbox/notifications-third-version.log"
@@ -3319,7 +3319,7 @@ for saved_version in 1 2; do
   saved_migrations="$(log_lines 'notifications: state migrated: ')"
   expect "notifications start over saved version $saved_version" ok ipc shell setPluginEnabled vgs.notifications true
   expect_poll "saved version $saved_version opens in the store" '"loaded"' note_status store.state
-  expect_poll "saved version $saved_version is written as current" 4 state_at version
+  expect_poll "saved version $saved_version is written as current" 5 state_at version
   expect "saved version $saved_version keeps every history entry" "$saved_history" history_summaries
   expect "saved version $saved_version keeps Do Not Disturb" true state_at dnd
   expect "saved version $saved_version keeps its prior Sound behavior" true state_at sound
@@ -5694,8 +5694,8 @@ CONF
   rule_wireplumber_restart
   expect_poll "the custom-service bootstrap has no loaded rule" absent notification_hold_version
   expect "the custom-service bootstrap enables notifications" ok ipc shell setPluginEnabled vgs.notifications true
-  expect_poll "custom-service bootstrap reports its Settings requirement" '"unavailable"' rule_phase
-  expect "the unsupported custom-service bootstrap publishes its Settings requirement" True notification_hold_notice
+  expect_poll "custom-service bootstrap reports unavailable" '"unavailable"' rule_phase
+  expect_poll "the unsupported custom-service bootstrap publishes the App notification sounds reading for Details" True notification_hold_notice
   # Install the generated owned files only in this row's private
   # home; the real daemon receives the fragment through a private config copy.
   notification_hold_install

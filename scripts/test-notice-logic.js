@@ -5,7 +5,9 @@
 // merges, rests and fills, which notices a scan keeps, what the shown
 // notice lists and installs, and
 // how a detection's answer is read, and what the consent slot draws: the
-// first-start welcome, its key rows and when it is seen. The file loads under node through
+// first-start welcome, its key rows and when it is seen. It also runs
+// Notices.qml's read of the install details, which an opening of a plugin's
+// Settings starts. The file loads under node through
 // bin/lib/qml-library.js, as the shell loads it. The controls at the end
 // edit a copy of the judge, one rule at a time, and the suite must fail on
 // every copy. Exit 1 when a row or a control fails.
@@ -13,6 +15,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const vm = require("vm");
 const { load } = require("../bin/lib/qml-library.js");
 
 const CORE = path.join(__dirname, "..", "shell", "Core");
@@ -62,13 +65,14 @@ function suite(ctx, check) {
     // noticeRequest: [name, missing, trigger, commands, want as
     // [answer, commands, required]].
     const requestRows = [
-        ["installed lists every missing command and requires the needed ones", allMissing, "installed", undefined, ["ok", ["vgs-one", "vgs-two", "vgs-bare", "vgs-nix"], ["vgs-one", "vgs-nix"]]],
-        ["enabled asks as installed does", allMissing, "enabled", undefined, ["ok", ["vgs-one", "vgs-two", "vgs-bare", "vgs-nix"], ["vgs-one", "vgs-nix"]]],
-        ["only optional commands missing raise no notice", ["vgs-two", "vgs-bare"], "enabled", undefined, ["satisfied", ["vgs-two", "vgs-bare"], []]],
+        ["installed lists and requires the missing commands the plugin needs, no optional one", allMissing, "installed", undefined, ["ok", ["vgs-one", "vgs-nix"], ["vgs-one", "vgs-nix"]]],
+        ["enabled asks as installed does", allMissing, "enabled", undefined, ["ok", ["vgs-one", "vgs-nix"], ["vgs-one", "vgs-nix"]]],
+        ["only optional commands missing raise no notice", ["vgs-two", "vgs-bare"], "enabled", undefined, ["satisfied", [], []]],
         ["nothing missing raises no notice", [], "installed", undefined, ["satisfied", [], []]],
-        ["a request lists and requires every missing command, optional ones too", allMissing, "requested", undefined, ["ok", ["vgs-one", "vgs-two", "vgs-bare", "vgs-nix"], ["vgs-one", "vgs-two", "vgs-bare", "vgs-nix"]]],
-        ["a request with only optional commands missing raises the notice", ["vgs-two", "vgs-bare"], "requested", undefined, ["ok", ["vgs-two", "vgs-bare"], ["vgs-two", "vgs-bare"]]],
-        ["a request with nothing missing is satisfied", [], "requested", undefined, ["satisfied", [], []]],
+        ["a request lists and requires the commands it names alone, an optional one too", allMissing, "requested", ["vgs-two"], ["ok", ["vgs-two"], ["vgs-two"]]],
+        ["a request of seventeen commands", allMissing, "requested", Array(17).fill("vgs-one"), ["ok", ["vgs-one"], ["vgs-one"]]],
+        ["a request with nothing missing is satisfied", [], "requested", ["vgs-one"], ["satisfied", [], []]],
+        ["a request that names no command", allMissing, "requested", undefined, ["refused: requirements=malformed", [], []]],
         ["an offer lists and requires its missing commands, optional ones too", allMissing, "offered", ["vgs-two", "vgs-one"], ["ok", ["vgs-one", "vgs-two"], ["vgs-one", "vgs-two"]]],
         ["an offer of present commands is satisfied", allMissing, "offered", ["sh"], ["satisfied", [], []]],
         ["an offer of a command it did not declare", allMissing, "offered", ["vgs-one", "pacman"], ["refused: requirement=pacman reason=undeclared", [], []]],
@@ -106,7 +110,7 @@ function suite(ctx, check) {
         ["enabling a plugin whose only lack is an outdated command raises no notice", [], "enabled", undefined, ["satisfied", [], []]],
         ["installing one raises none either", [], "installed", undefined, ["satisfied", [], []]],
         ["enabled lists a missing command beside an outdated one, and not the outdated one", ["vgs-one"], "enabled", undefined, ["ok", ["vgs-one"], ["vgs-one"]]],
-        ["a request lists and requires the outdated command", [], "requested", undefined, ["ok", ["vgs-old"], ["vgs-old"]]],
+        ["a request lists and requires the outdated command", [], "requested", ["vgs-old"], ["ok", ["vgs-old"], ["vgs-old"]]],
         ["an offer lists and requires the outdated command", [], "offered", ["vgs-old", "vgs-far"], ["ok", ["vgs-old"], ["vgs-old"]]],
         ["a choice lists and requires the outdated command", [], "chosen", ["vgs-old"], ["ok", ["vgs-old"], ["vgs-old"]]],
     ];
@@ -603,7 +607,7 @@ function suite(ctx, check) {
     // An install attempt: what Notices keeps of a press's run from the
     // press, how its end settles it, through the run's `done` or its ended
     // record after a restart, what it reads back from its file, and what
-    // the plugin's Setup step shows of a failure.
+    // the tool's row on Settings shows of a failure.
     const installRun = ctx.noticeRun("pacman", true, ["one", "two"], []);
     const updateRun = ctx.noticeRun("aur", false, ["two-git"], ["old-bin"]);
     check("noticeRun: the primary's install names its packages alone", [installRun.action, installRun.args], ["install", ["one", "two"]]);
@@ -676,10 +680,9 @@ suite(load(LOGIC), report);
 // around it; the suite must fail on every copy. The copy sits at the
 // judge's own place in a temporary tree, beside the files it imports.
 const CONTROLS = [
-    ["installed requires only the needed commands", ": listed.filter(function (row) { return !row.optional; });", ": listed;"],
-    ["a request requires its optional commands", "required = trigger === \"requested\" ? listed : ", "required = "],
-    ["installed lists only missing commands", "var lacking = rows.filter(function (row) { return row.state !== \"present\"; });", "var lacking = rows;"],
-    ["an install or enable trigger lists no outdated command", "listed = trigger === \"requested\" ? lacking : lacking.filter(function (row) { return row.state === \"missing\"; });", "listed = lacking;"],
+    ["installed asks for the commands the plugin needs alone", "return row.state === \"missing\" && !row.optional;", "return row.state === \"missing\";"],
+    ["a request takes no more commands than an offer", "(trigger !== \"requested\" && commands.length > NOTICE_OFFER_MAX)", "commands.length > NOTICE_OFFER_MAX"],
+    ["an install or enable trigger lists no outdated command", "return row.state === \"missing\" && !row.optional;", "return !row.optional;"],
     ["an unchanged run names a requirement of the manager that ran", "r.package !== null && r.package.manager === ran.manager && (", "r.package !== null && ("],
     ["a package the press updated is judged outdated", "var stillOutdated = judged(ran.updates, \"outdated\");", "var stillOutdated = function () { return false; };"],
     ["a package the press installed is judged missing", "var stillMissing = judged(ran.installs, \"missing\");", "var stillMissing = function () { return false; };"],
@@ -711,13 +714,13 @@ const CONTROLS = [
     ["a view lists only the packages its press handles", "entries.filter(function (e) { return e.manager === pressed.manager; })", "entries"],
     ["a press updates only a package of its own manager", "e.manager === group.manager && e.chip === name && e.update", "e.chip === name && e.update"],
     ["an offer is a list", "if (!Array.isArray(commands) || commands.length === 0", "if (commands.length === 0"],
-    ["an offer is not empty", " || commands.length === 0 || commands.length > NOTICE_OFFER_MAX", " || commands.length > NOTICE_OFFER_MAX"],
-    ["an offer names at most sixteen commands", " || commands.length > NOTICE_OFFER_MAX || ", " || "],
+    ["an offer is not empty", " || commands.length === 0 || (trigger", " || (trigger"],
+    ["an offer names at most sixteen commands", " || (trigger !== \"requested\" && commands.length > NOTICE_OFFER_MAX) || ", " || "],
     ["an offer names strings", " || !commands.every(function (c) { return typeof c === \"string\"; }))", ")"],
     ["an offer names declared commands", "        if (undeclared.length > 0)\n", "        if (false)\n"],
     ["an offer lists only missing commands", "return row.state !== \"present\" && commands.indexOf(row.name) !== -1;", "return commands.indexOf(row.name) !== -1;"],
     ["an offer of nothing lacking is satisfied", "answer: listed.length === 0 ? \"satisfied\" : \"ok\"", "answer: \"ok\""],
-    ["nothing required is satisfied", "answer: required.length === 0 ? \"satisfied\" : \"ok\"", "answer: \"ok\""],
+    ["nothing required is satisfied", "answer: listed.length === 0 ? \"satisfied\" : \"ok\"", "answer: \"ok\""],
     ["a held plugin's notice is merged", "    if (at !== -1) {\n", "    if (false) {\n"],
     ["a merge keeps the held commands", "var union = function (held, added) { return held.concat(", "var union = function (held, added) { return [].concat(added, "],
     ["a suggestion rests", "if (trigger === \"suggested\" && hasOwn(rest, id) && rest[id] > now)", "if (false)"],
@@ -736,7 +739,7 @@ const CONTROLS = [
     ["a settle keeps the installing notice", "        if (n.id === installing)\n            return true;\n", ""],
     ["a settle drops a notice whose owner went", "        if (!hasOwn(owners, n.id))\n            return false;\n", ""],
     ["a settle drops a satisfied notice", "        return !noticeView(owners[n.id]", "        return true || !noticeView(owners[n.id]"],
-    ["a choice lists as an offer", "    case \"suggested\":\n    case \"chosen\":\n", "    case \"suggested\":\n"],
+    ["a choice lists as an offer", "    case \"requested\":\n    case \"chosen\":\n", "    case \"requested\":\n"],
     ["an owner is a string", "    if (typeof owner !== \"string\")\n        return \"refused: owner=malformed\";\n", ""],
     ["an owner is known", "    if (!hasOwn(owners, owner))\n        return \"refused: owner=\"", "    if (false)\n        return \"refused: owner=\""],
     ["a plugin owner is enabled", "if (owner !== CORE_OWNER && enabled.indexOf(owner) === -1)", "if (false)"],
@@ -773,6 +776,66 @@ const CONTROLS = [
     ["a kept failure's lines are judged", "(e.state === \"failed\" && PackageReview.failureLinesValid(e.lines))", "e.state === \"failed\""],
     ["a pending attempt shows no failure", "    if (entry.state !== \"failed\") return null;\n", ""],
 ];
+
+// The install details of missing tools, read when a plugin's Settings opens:
+// Notices.qml's own handler and reader over stand-ins for the core's state
+// and its two processes. OPENED is what each step of a row does: a page
+// report, { id, tab }, or the detection's end. The result is the packages of
+// each read that started, one list per read, and how often a detection ran.
+const NOTICES = fs.readFileSync(path.join(CORE, "Notices.qml"), "utf8");
+function detailReads(source, opened) {
+    const cut = (head, end) => {
+        const parts = source.split(head);
+        if (parts.length !== 2) throw new Error("Notices.qml holds " + (parts.length - 1) + " of " + head.trim());
+        return head + parts[1].split(end)[0] + end;
+    };
+    const seen = { detections: 0, reads: [] };
+    const reader = { names: [], completion: null, command: [] };
+    Object.defineProperty(reader, "running", { get: () => false, set: value => { if (value) seen.reads.push(reader.names); } });
+    const world = {
+        Logic: { hasOwn: (map, key) => Object.prototype.hasOwnProperty.call(map, key), requirementAurNames: (owner, missing) => missing },
+        Registry: { requirementOwners: { "acme.a": {}, "acme.b": {}, "acme.whole": {} }, commandVersions: {} },
+        missingOf: id => id === "acme.whole" ? [] : [id + "-tool"],
+        PluginStatus: { viewing: { id: "", tab: "" } }, Quickshell: { shellDir: "/shell" },
+        managers: {}, availabilityOwner: "", lastSettingsOwner: "",
+        availabilityReader: reader, detector: { running: false },
+        detect: () => { seen.detections += 1; world.detector.running = true; },
+    };
+    world.root = vm.createContext(world);
+    vm.runInContext(cut("        function onViewingChanged() {\n", "\n        }\n") + cut("    function readAvailability() {\n", "\n    }\n"), world.root);
+    for (const step of opened) {
+        if (step === "detected") {
+            world.detector.running = false;
+            world.root.readAvailability();
+        } else {
+            world.PluginStatus.viewing = step;
+            world.root.onViewingChanged();
+        }
+    }
+    return [seen.detections, seen.reads];
+}
+const at = (id, tab) => ({ id, tab });
+const CLOSED = at("", "");
+const DETAIL_ROWS = [
+    ["one opening reads once, however often the page reports itself", [at("acme.a", "Settings"), "detected", at("acme.a", "Settings"), "detected"], [1, [["acme.a-tool"]]]],
+    ["Details reads nothing", [at("acme.a", "Details")], [0, []]],
+    ["a page that closes before the managers are known reads nothing", [at("acme.a", "Settings"), CLOSED, "detected"], [1, []]],
+    ["a page left for its Details reads nothing", [at("acme.a", "Settings"), at("acme.a", "Details"), "detected"], [1, []]],
+    ["the page opened last is the one read", [at("acme.a", "Settings"), at("acme.b", "Settings"), "detected"], [2, [["acme.b-tool"]]]],
+    ["a second opening reads again", [at("acme.a", "Settings"), "detected", CLOSED, at("acme.a", "Settings"), "detected"], [2, [["acme.a-tool"], ["acme.a-tool"]]]],
+    ["a plugin with every tool installed asks for no package", [at("acme.whole", "Settings"), "detected"], [1, []]],
+];
+for (const [name, opened, want] of DETAIL_ROWS) report("install details: " + name, detailReads(NOTICES, opened), want);
+for (const [label, needle, replacement] of [
+    ["a repeated report starts nothing", "if (id === root.lastSettingsOwner) return;", ""],
+    ["Settings alone starts it", 'viewed.tab === "Settings" ? viewed.id : ""', "viewed.id"],
+    ["a closed page cancels its read", "root.availabilityOwner = id;", 'if (id !== "") root.availabilityOwner = id;'],
+]) {
+    report("control: " + label + ": the text to replace occurs once", NOTICES.split(needle).length - 1, 1);
+    const mutant = NOTICES.replace(needle, () => replacement);
+    report("control: a row fails without the rule: " + label,
+        DETAIL_ROWS.some(([, opened, want]) => JSON.stringify(detailReads(mutant, opened)) !== JSON.stringify(want)), true);
+}
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "notice-logic-control-"));
 try {

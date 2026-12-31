@@ -25,7 +25,7 @@ import "PrintersLogic.js" as Logic
 // Each other answers `ok`, `busy` while a change runs, or a refusal; a
 // change's end is published, never answered.
 //
-// It publishes the status `printing`, the Setup step, which reads the tool
+// It publishes the status `printing`, the required step, which reads the tool
 // scan and the core's service-cups step and so needs no open pane, and
 // `printers`, the data the pane draws.
 //

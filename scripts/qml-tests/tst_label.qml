@@ -28,7 +28,7 @@ Item {
     Rectangle { anchors.fill: parent; color: "black" }
     Label { id: body; text: "Plugin updates" }
     Label { id: bodyTwo; text: "Plugin updates\nready"; y: 120 }
-    Label { id: eyebrow; role: "eyebrow"; text: "Community registry"; y: 30 }
+    Label { id: capitals; role: "bar"; text: "Community registry"; y: 30 }
     Label { id: light; text: "Weight"; y: 60; font.weight: 300; font.variableAxes: ({ wght: 300 }); color: "white" }
     Label { id: heavy; text: "Weight"; y: 90; font.weight: 800; font.variableAxes: ({ wght: 800 }); color: "white" }
     Repeater {
@@ -173,16 +173,16 @@ Item {
         }
 
         function test_role_sets_every_font_property() {
-            const role = Theme.text.eyebrow;
-            compare(eyebrow.font.family, role.family);
-            compare(eyebrow.font.pixelSize, role.size);
-            compare(eyebrow.font.weight, role.weight);
-            compare(eyebrow.font.variableAxes.wght, role.weight);
+            const role = Theme.text.bar;
+            compare(capitals.font.family, role.family);
+            compare(capitals.font.pixelSize, role.size);
+            compare(capitals.font.weight, role.weight);
+            compare(capitals.font.variableAxes.wght, role.weight);
             // QFont keeps letter spacing to a sixteenth of a pixel.
-            fuzzyCompare(eyebrow.font.letterSpacing, role.letterSpacing * role.size, 0.07);
-            compare(eyebrow.font.capitalization, Font.AllUppercase);
-            compare(eyebrow.typography.lineHeight, role.lineHeight);
-            compare(String(eyebrow.color), String(Qt.color(role.color)));
+            fuzzyCompare(capitals.font.letterSpacing, role.letterSpacing * role.size, 0.07);
+            compare(capitals.font.capitalization, Font.AllUppercase);
+            compare(capitals.typography.lineHeight, role.lineHeight);
+            compare(String(capitals.color), String(Qt.color(role.color)));
             compare(body.font.capitalization, Font.MixedCase);
             compare(String(body.color), String(Qt.color(Theme.text.body.color)));
         }
@@ -210,12 +210,13 @@ Item {
                 { tag: "menuItemHint", family: sans, size: 12, weight: 400, spacing: 0, uppercase: false, lineHeight: 1 },
                 { tag: "calloutDismiss", family: sans, size: 14, weight: 400, spacing: 0, uppercase: false, lineHeight: 1.714 },
                 { tag: "hint", family: sans, size: 13, weight: 400, spacing: 0, uppercase: false, lineHeight: 1.55 },
-                { tag: "eyebrow", family: mono, size: 12, weight: 700, spacing: 0.18, uppercase: true, lineHeight: 1 },
-                { tag: "label", family: mono, size: 12, weight: 500, spacing: 0.08, uppercase: true, lineHeight: 1 },
+                { tag: "label", family: sans, size: 15, weight: 500, spacing: 0, uppercase: false, lineHeight: 1.6 },
+                { tag: "subheader", family: sans, size: 14, weight: 500, spacing: 0, uppercase: false, lineHeight: 1.429 },
+                { tag: "tag", family: sans, size: 13, weight: 500, spacing: 0, uppercase: false, lineHeight: 1 },
                 { tag: "calendarWeekday", family: mono, size: 10, weight: 500, spacing: 0.08, uppercase: true, lineHeight: 1 },
                 { tag: "tileCaption", family: sans, size: 12, weight: 500, spacing: 0, uppercase: false, lineHeight: 1 },
-                { tag: "value", family: sans, size: 13, weight: 400, spacing: 0, uppercase: false, lineHeight: 1 },
-                { tag: "button", family: mono, size: 12, weight: 500, spacing: 0.08, uppercase: true, lineHeight: 1 },
+                { tag: "value", family: sans, size: 15, weight: 400, spacing: 0, uppercase: false, lineHeight: 1 },
+                { tag: "button", family: sans, size: 14, weight: 500, spacing: 0, uppercase: false, lineHeight: 1 },
                 { tag: "kbd", family: mono, size: 12, weight: 600, spacing: 0.02, uppercase: false, lineHeight: 1 },
                 { tag: "keyName", family: mono, size: 11, weight: 600, spacing: 0.02, uppercase: false, lineHeight: 1 },
                 { tag: "keyHint", family: sans, size: 12, weight: 400, spacing: 0, uppercase: false, lineHeight: 1 },
@@ -244,7 +245,8 @@ Item {
         // Every role of the table is a row above, so a role added without
         // its reference values reddens this test.
         function test_every_role_is_pinned() {
-            compare(Object.keys(Theme.text).sort(), test_role_draws_the_reference_metrics_data().map(row => row.tag).sort());
+            // Nothing draws `eyebrow` (the note in Tokens.js).
+            compare(Object.keys(Theme.text).filter(name => name !== "eyebrow").sort(), test_role_draws_the_reference_metrics_data().map(row => row.tag).sort());
         }
 
         // The scale's steps, restated: a role at a size between them adds a
@@ -311,10 +313,10 @@ Item {
             for (const scale of [1, 2]) {
                 const at = " at " + scale + "x";
                 rows.push({ tag: "mixed case" + at, scale: scale, role: "body", text: "The catalog is unavailable.", capitals: false });
-                rows.push({ tag: "an uppercase role" + at, scale: scale, role: "eyebrow", text: "Community registry", capitals: true });
+                rows.push({ tag: "an uppercase role" + at, scale: scale, role: "bar", text: "Community registry", capitals: true });
                 rows.push({ tag: "figures" + at, scale: scale, role: "body", text: "42%", capitals: true });
                 rows.push({ tag: "empty text" + at, scale: scale, role: "body", text: "", capitals: false });
-                rows.push({ tag: "empty text in an uppercase role" + at, scale: scale, role: "eyebrow", text: "", capitals: true });
+                rows.push({ tag: "empty text in an uppercase role" + at, scale: scale, role: "bar", text: "", capitals: true });
             }
             return rows;
         }
@@ -354,16 +356,16 @@ Item {
         function test_measurements_read_back() {
             verify(bodyTwo.halfLeading > 0, "body text has fixed leading");
             fuzzyCompare(bar.halfLeading, 0, 0.1);
-            verify(eyebrow.capCentre > 0, "the cap centre is measured");
-            verify(eyebrow.opticalWidth < eyebrow.implicitWidth, "tracked text has a smaller optical width");
-            fuzzyCompare(eyebrow.topForCapCenter(Theme.badge.size.sm.height) + eyebrow.capCentre, Theme.badge.size.sm.height / 2, 1);
+            verify(capitals.capCentre > 0, "the cap centre is measured");
+            verify(capitals.opticalWidth < capitals.implicitWidth, "tracked text has a smaller optical width");
+            fuzzyCompare(capitals.topForCapCenter(Theme.badge.size.sm.height) + capitals.capCentre, Theme.badge.size.sm.height / 2, 1);
         }
 
         function test_supplied_last_line_keeps_pending_separate_from_default_data() {
             return [
                 { tag: "plain", text: "gjpqy\nT", format: Text.PlainText, role: "body" },
                 { tag: "styled", text: "<b>gjpqy</b><br>T", format: Text.StyledText, role: "body" },
-                { tag: "capitals", text: "<b>gjpqy</b><br>T", format: Text.StyledText, role: "eyebrow" }
+                { tag: "capitals", text: "<b>gjpqy</b><br>T", format: Text.StyledText, role: "bar" }
             ];
         }
 
@@ -422,16 +424,16 @@ Item {
             fuzzyCompare(deviceTop, Math.round(deviceTop), 0.001);
         }
 
-        // expected-log: theme: font=No Such Family VGS unavailable; drawing JetBrains Mono -- the eyebrow names an absent family on purpose
+        // expected-log: theme: font=No Such Family VGS unavailable; drawing JetBrains Mono -- the bar role names an absent family on purpose
         // expected-log: theme: font=No Such Family VGS unavailable; drawing Inter Variable -- the body names an absent family on purpose
         function test_theme_change_moves_the_role() {
-            compare(UnitTheme.override({ text: { body: { size: 20, family: "No Such Family VGS", uppercase: true }, eyebrow: { family: "No Such Family VGS" } } }), "ok");
+            compare(UnitTheme.override({ text: { body: { size: 20, family: "No Such Family VGS", uppercase: true }, bar: { family: "No Such Family VGS" } } }), "ok");
             compare(body.font.pixelSize, 20);
             compare(body.font.capitalization, Font.AllUppercase);
             // An absent family draws the bundled family its token's default
-            // names: sans for body, mono for the eyebrow.
+            // names: sans for body, mono for the bar.
             compare(body.font.family, "Inter Variable");
-            compare(eyebrow.font.family, "JetBrains Mono");
+            compare(capitals.font.family, "JetBrains Mono");
         }
 
         // expected-log: Label: no text role named "heading" -- the test names an unknown role on purpose

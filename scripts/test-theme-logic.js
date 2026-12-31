@@ -27,7 +27,7 @@ const DEFAULTS = [
     ["control.minWidth", 16],
     ["control.maxWidth", 320],
     ["field.minWidth", 128],
-    ["field.maxWidth", 392],
+    ["field.maxWidth", 272],
     ["scheme.mode", "dark"],
     ["inputMeter.track", "#202020ff"],
     ["inputMeter.low", "#ffd600ff"],
@@ -95,7 +95,7 @@ const DEFAULTS = [
     ["hyprland.glow.range", 40],
     ["hyprland.glow.renderPower", 4],
     // mul(15, 2.27) = 34.05, mul(15, 1.33) = 19.95, mul(15, 1.2) = 18, mul(15, 1.07) = 16.05,
-    // mul(15, 0.87) = 13.05, mul(15, 0.8) = 12, mul(15, 0.73) = 10.95
+    // mul(15, 0.93) = 13.95, mul(15, 0.87) = 13.05, mul(15, 0.8) = 12, mul(15, 0.73) = 10.95
     ["text.display.size", 34],
     ["text.h1.size", 24],
     ["text.h2.size", 20],
@@ -115,26 +115,44 @@ const DEFAULTS = [
     ["text.code.lineHeight", 1.5],
     ["text.bar.size", 12],
     ["text.bar.lineHeight", 1],
-    // Chrome is 12 px, 15 * 0.8, and a key/value value 13 px, 15 * 0.87
-    // rounded: capitals within a pixel of each other's height.
-    ["text.label.size", 12],
+    // The type scale of VGS-2924's design: a label and its value at the
+    // body size, 15/24; a secondary header 14/20, a button 14; a hint and
+    // a tag 13. The label is the stronger, by weight and ink; a hint and a
+    // value draw in the muted ink. All in sans and sentence case.
+    ["text.label.size", 15],
+    ["text.label.weight", 500],
+    ["text.label.lineHeight", 1.6],
+    ["text.label.uppercase", false],
+    ["text.label.color", "#d7d7d9ff"],
+    ["text.subheader.size", 14],
+    ["text.subheader.weight", 500],
+    ["text.subheader.lineHeight", 1.429],
+    ["text.subheader.family", "Inter Variable"],
+    ["text.subheader.uppercase", false],
+    ["text.subheader.color", "#aaaaabff"],
+    ["text.tag.size", 13],
+    ["text.tag.weight", 500],
+    ["text.tag.family", "Inter Variable"],
+    ["text.tag.uppercase", false],
+    ["text.hint.color", "#aaaaabff"],
+    ["text.itemHint.color", "#aaaaabff"],
+    ["text.value.color", "#aaaaabff"],
     ["text.kbd.size", 12],
     ["text.keyName.size", 11],
     // Local Sync's path chip: 11 px at the owner's request (Slack 1793993418).
     ["text.pathChip.size", 11],
     ["text.keyHint.size", 12],
-    ["text.button.size", 12],
-    ["text.eyebrow.size", 12],
-    ["text.value.size", 13],
+    ["text.button.size", 14],
+    ["text.button.weight", 500],
+    ["text.button.lineHeight", 1],
+    ["text.button.uppercase", false],
+    ["text.value.size", 15],
     ["text.value.family", "Inter Variable"],
-    ["text.eyebrow.uppercase", true],
-    ["text.eyebrow.color", "#ff5a36ff"],
     ["text.body.family", "Inter Variable"],
     ["text.display.family", "Inter Variable"],
-    ["text.label.family", "JetBrains Mono"],
+    ["text.label.family", "Inter Variable"],
     ["text.bar.family", "JetBrains Mono"],
-    ["text.button.family", "JetBrains Mono"],
-    ["text.eyebrow.family", "JetBrains Mono"],
+    ["text.button.family", "Inter Variable"],
     ["text.code.family", "JetBrains Mono"],
     ["font.family.sans", "Inter Variable"],
     ["font.family.caps", "JetBrains Mono"],
@@ -182,7 +200,8 @@ const DEFAULTS = [
     ["stack.group", 12],
     ["stack.page", 20],
     ["stack.section", 24],
-    ["stack.heading", 40],
+    ["stack.heading", 48],
+    ["navList.headingSpace", 48],
     ["stack.inline", 8],
     ["button.paddingX", 12],
     ["textField.paddingX", 10],
@@ -240,6 +259,10 @@ const DEFAULTS = [
     // A menu entry's fill rounds with the menu, square by default.
     ["menu.item.radius", 0],
     ["groupList.gap", 12],
+    // A boxed row: 1 px of frame, then 12 at its sides and 6 above and below
+    // its 36 px, 48 in all.
+    ["groupList.paddingX", 12],
+    ["groupList.paddingY", 6],
     // A card: space.lg, 3 * 4, inside a 1 px outline, its lines
     // space.xs, 4, apart.
     ["card.padding", 12],
@@ -452,7 +475,7 @@ const ACCEPTED = [
     { tokens: { hyprland: { border: { size: 4 }, window: { radius: 8, roundingPower: 3 }, motion: { preset: "snappy" }, shadow: { color: "#11223344" } } }, want: [["hyprland.border.size", 4], ["hyprland.window.radius", 8], ["hyprland.window.roundingPower", 3], ["hyprland.motion.preset", "snappy"], ["hyprland.shadow.color", "#11223344"]] },
     { tokens: { scheme: { mode: "light" }, palette: { background: "#f7f7f7" } }, want: [["hyprland.shadow.color", "#4545458c"]] },
     { tokens: { text: { body: { uppercase: true, family: "Inter", weight: 500 } } }, want: [["text.body.uppercase", true], ["text.body.family", "Inter"], ["text.body.weight", 500]] },
-    { tokens: { text: { body: { uppercase: "{text.eyebrow.uppercase}" } } }, want: [["text.body.uppercase", true]] },
+    { tokens: { text: { body: { uppercase: "{text.bar.uppercase}" } } }, want: [["text.body.uppercase", true]] },
     // A dialog's roles name any role of `text`.
     { tokens: { dialog: { titleRole: "h2", bodyRole: "itemHint" } }, want: [["dialog.titleRole", "h2"], ["dialog.bodyRole", "itemHint"]] },
     { tokens: { motion: { easing: { standard: "linear" } } }, want: [["motion.easing.standard", "linear"]] },
@@ -907,7 +930,7 @@ function verify(judge) {
     assert.equal(judge.BOUNDARY_FLOOR, 3);
     assert.equal(judge.contrastRatio(judge.parseColor("#000000"), judge.parseColor("#ffffff")), 21);
     assert.deepEqual(plain(readability(judge, defaults.values)), [], "default vgs readability");
-    verifyHintMargin(judge);
+    verifyFaintInk(judge);
     verifyDrawnWeights(judge);
     const faintFailure = judge.accept(TOKENS, document({ color: { textFaint: "#111111" } }));
     assert.equal(faintFailure.ok, true, faintFailure.ok ? "" : judge.refusalLine(faintFailure));
@@ -1450,7 +1473,7 @@ function verifyAppearance(judge) {
     // leaves code and key names; a theme's fixed-width family reaches the
     // capitals until the user sets a font; the terminal font sets no token.
     const fonts = over(shipped, { interfaceFont: "Noto Serif" }).values;
-    assert.deepEqual([at(fonts, "font.family.sans"), at(fonts, "text.body.family"), at(fonts, "text.h1.family"), at(fonts, "text.bar.family"), at(fonts, "text.label.family"), at(fonts, "text.button.family"), at(fonts, "text.eyebrow.family")],
+    assert.deepEqual([at(fonts, "font.family.sans"), at(fonts, "text.body.family"), at(fonts, "text.h1.family"), at(fonts, "text.bar.family"), at(fonts, "text.label.family"), at(fonts, "text.button.family"), at(fonts, "text.calendarWeekday.family")],
         ["Noto Serif", "Noto Serif", "Noto Serif", "Noto Serif", "Noto Serif", "Noto Serif", "Noto Serif"], "the interface font sets the reading text and the capitals");
     assert.deepEqual([at(fonts, "font.family.mono"), at(fonts, "text.code.family"), at(fonts, "text.kbd.family"), at(fonts, "text.itemCode.family")],
         ["JetBrains Mono", "JetBrains Mono", "JetBrains Mono", "JetBrains Mono"], "and leaves code and key names in the fixed-width family");
@@ -1656,22 +1679,7 @@ verify(load(judgeFile));
 
 // The production judge owns the rendering margin. These old catalogue
 // amounts passed token contrast but fail the sampled-stroke floor.
-function verifyHintMargin(judge, table = TOKENS) {
-    for (const name of ["vgs", "catalog/flexoki-light"]) {
-        const source = fs.readFileSync(path.join(repo, "themes", name, "theme.json"), "utf8");
-        const result = judge.accept(table, source);
-        assert.equal(result.ok, true, name + ": shared hint theme is accepted");
-        const values = result.values;
-        // A surface-solved word keeps the same margin: on a field's
-        // selection mark, where the default word ink falls short of it.
-        const ground = judge.overlay(judge.parseColor(values.color.selection), judge.parseColor(values.textField.background));
-        const wordRatio = ink => judge.contrastRatio(ink, ground);
-        assert.ok(wordRatio(judge.parseColor(values.text.keyHint.color)) < 5.2, name + ": the default hint word is re-solved on the selection mark");
-        const context = { fill: judge.parseColor(values.textField.background), plate: judge.parseColor(values.color.selection), sheen: judge.parseColor("#00000000") };
-        assert.ok(wordRatio(judge.keyHintInk(values, context, "word")) >= 5.2, name + ": a surface-solved hint word keeps its solid rendering margin");
-        const ratio = judge.contrastRatio(judge.parseColor(values.text.keyHint.color), judge.parseColor(values.color.surfaceRaised));
-        assert.ok(ratio >= 5.2, name + ": shared hint keeps its solid rendering margin");
-    }
+function verifyFaintInk(judge) {
     for (const [name, oldInk, expected] of [
         ["vgs", "#7d7d7e", null],
         ["catalog/flexoki-light", "#6b6965", null],
@@ -1681,7 +1689,7 @@ function verifyHintMargin(judge, table = TOKENS) {
     ]) {
         const source = JSON.parse(fs.readFileSync(path.join(repo, "themes", name, "theme.json"), "utf8"));
         source.tokens.color = { ...source.tokens.color, textFaint: oldInk };
-        const values = judge.accept(table, JSON.stringify(source)).values;
+        const values = judge.accept(TOKENS, JSON.stringify(source)).values;
         assert.ok(judge.contrastRatio(judge.parseColor(values.color.textFaint), judge.parseColor(values.color.surfaceRaised)) >= 4.5, name + ": old token contrast passes");
         const row = readability(judge, values).find(row => row.text === "color.textFaint" && row.surface === "color.surfaceRaised");
         assert.ok(row, name + ": old hint is refused by stroke-core contrast");
@@ -1720,13 +1728,17 @@ function verifyDrawnWeights(judge) {
     assert.equal(dangerRows(600, "#b74339").length, 1, "control: the judge rejects one red unit lighter at bodyStrong weight");
     assert.equal(dangerRows(400).length, 1, "the actual bodyStrong weight is judged");
     verifyDrawingWeightSources(judge);
-    // Every default typography colour has its drawing role represented.
+    // Every default typography colour has its drawing role represented, and
+    // `eyebrow`, which nothing draws (the note in Tokens.js), has none.
+    const sources = judge.readabilityWeights(judge.defaults(TOKENS).values);
+    assert.ok(!Object.values(sources).flat().includes("text.eyebrow.weight"), "a role nothing draws is not judged");
     for (const [role, type] of Object.entries(TOKENS.text)) {
+        if (role === "eyebrow") continue;
         // A role that names one colour is judged as that colour; a role
         // whose colour is an expression is judged under its own path.
         const reference = /^\{([^}]+)\}$/.exec(type.color.value);
         const source = reference === null ? "text." + role + ".color" : reference[1];
-        assert.ok(judge.readabilityWeights(judge.defaults(TOKENS).values)[source] !== undefined && judge.readabilityWeights(judge.defaults(TOKENS).values)[source].includes("text." + role + ".weight"), role + ": typography is judged at its own weight");
+        assert.ok(sources[source] !== undefined && sources[source].includes("text." + role + ".weight"), role + ": typography is judged at its own weight");
     }
 }
 
@@ -1739,7 +1751,7 @@ function verifyDrawingWeightSources(judge) {
         ["color.textMuted", "text.item.weight"], // SaveBar
         ["color.textMuted", "text.button.weight"], // Tabs
         ["color.textMuted", "text.kbd.weight"], // Mono chrome
-        ["text.keyHint.color", "text.keyHint.weight"], // KeyHints
+        ["text.keyHint.color", "text.keyHint.weight"], // KeyCaps linked guidance
         ["color.textFaint", "text.item.weight"], // TextField and Select placeholders
         ["color.textFaint", "text.body.weight"], // TextArea placeholder
         ["color.textFaint", "text.kbd.weight"], // ShortcutField placeholder
@@ -2110,18 +2122,17 @@ verifyMidToneThemes(load(judgeFile));
 // endpoint whose weakest ground reads best: a field's selection mark in
 // these themes reaches no hint margin.
 function verifyUnreachedHintGround(judge) {
-    for (const [name, part] of [["catalog/eldritch", "key"], ["catalog/kurayami", "key"], ["catalog/lunar", "word"], ["catalog/dracula", "key"]]) {
+    for (const name of ["catalog/eldritch", "catalog/kurayami", "catalog/dracula"]) {
         const values = JUDGED_THEMES.find(theme => theme.name === name).values;
         const plate = judge.overlay(judge.parseColor(values.color.selection), judge.parseColor(values.textField.background));
-        const ground = part === "key" ? judge.overlay(judge.parseColor(values.kbd.background), plate) : plate;
-        const ink = judge.keyHintInk(values, { fill: judge.parseColor(values.textField.background), plate: judge.parseColor(values.color.selection), sheen: judge.parseColor("#00000000") }, part);
+        const ground = judge.overlay(judge.parseColor(values.kbd.background), plate);
+        const ink = judge.keyHintInk(values, { fill: judge.parseColor(values.textField.background), plate: judge.parseColor(values.color.selection), sheen: judge.parseColor("#00000000") }, "key");
         const best = Math.max(...["#000000", "#ffffff"].map(endpoint => judge.contrastRatio(judge.parseColor(endpoint), ground)));
-        assert.equal(judge.contrastRatio(ink, ground), best, `${name}: an unreached ${part} margin takes the highest contrast`);
+        assert.equal(judge.contrastRatio(ink, ground), best, `${name}: an unreached key margin takes the highest contrast`);
     }
 }
 verifyUnreachedHintGround(load(judgeFile));
 const TOKEN_CONTROLS = [
-    ["shared hint solid margin", 'wordMargin: number(5.2, 4.5, 21)', 'wordMargin: number(4.95, 4.5, 21)', table => verifyHintMargin(load(judgeFile), table)],
     ["shared key-name margin", 'capMargin: number(5.1, 4.5, 21)', 'capMargin: number(4.65, 4.5, 21)', verifyCapMargin],
     ["shared value-key margin", 'valueMargin: number(4.65, 4.5, 21)', 'valueMargin: number(4.5, 4.5, 21)', verifyCapMargin],
     ["title space", 'titleSpace: bodyLines(1)', 'titleSpace: bodyLines(1.2)', verifyTitleSpace],
@@ -2200,7 +2211,7 @@ function launcherMenuFills(judge, look, values, glass, style) {
     const lifted = judge.parseColor(judge.formatColor(judge.liftedOpaque(judge.parseColor(glass.glass.fill), glass.glass.solidLift)));
     return style === (values.scheme.mode === "light" ? "light" : "dark") ? [lifted, judge.parseColor(values.surface.level.raised.background)] : [lifted];
 }
-function launcherTextReadings(judge, launcher, menuFills = launcherMenuFills, hintInk = (values, context, part) => judge.keyHintInk(values, context, part)) {
+function launcherTextReadings(judge, launcher, menuFills = launcherMenuFills) {
     const out = [];
     for (const { name, values } of JUDGED_THEMES) for (const style of STYLES) {
         const glass = glassIn(judge, values, style);
@@ -2222,23 +2233,6 @@ function launcherTextReadings(judge, launcher, menuFills = launcherMenuFills, hi
                 out.push([name, role, state, ratio(ink, fill, 400), style]);
         for (const [state, fill] of menuFills(judge, look, values, glass, style).flatMap(fill => [fill, plate(fill)]).entries())
             out.push([name, "menu", state, ratio(look.text.detail.color, fill, 400), style]);
-        // Match GlassSurface's drawn, solid and glass-off branches. Build
-        // expected fills from this test's wallpaper/solid grounds and the
-        // selected plate's direct sheen, independently of the ink judge.
-        for (const [branch, fill] of [fillColour, ...solid].entries()) {
-            const context = { fill, plate: judge.parseColor(look.highlight.plate), sheen: judge.parseColor(look.highlight.sheen) };
-            const word = hintInk(values, context, "word");
-            const key = hintInk(values, context, "key");
-            const expectedGrounds = (branch === 0 ? grounds : [solid[branch - 1]]).flatMap(ground => {
-                const selected = plate(ground);
-                return [selected, judge.overlay(judge.parseColor(look.highlight.sheen), selected)];
-            });
-            for (const [state, ground] of expectedGrounds.entries()) {
-                const capFill = judge.overlay(judge.parseColor(values.kbd.background), ground);
-                out.push([name, "keyHint", `${branch}/${state}`, judge.drawnTextRatio(word, ground, values.text.keyHint.weight), style]);
-                out.push([name, "key", `${branch}/${state}`, judge.drawnTextRatio(key, capFill, values.text.kbd.weight), style]);
-            }
-        }
     }
     return out;
 }
@@ -2268,15 +2262,13 @@ function opaqueGlass(judge, values) {
     assert.equal(glass.ok, true, glass.ok ? "" : judge.refusalLine(glass));
     return judge.parseColor(judge.formatColor(judge.liftedOpaque(judge.parseColor(glass.values.glass.fill), glass.values.glass.solidLift)));
 }
-// A hint row, its caps and a field's value caps straight on that glass,
-// as the Jarvis confirmation, its console, the power menu and the
-// clipboard draw them with glass on.
+// A shortcut's caps and a field's value caps straight on that glass.
 function glassHintReadings(judge, hintInk = (values, context, part) => judge.keyHintInk(values, context, part)) {
     return JUDGED_THEMES.flatMap(({ name, values }) => {
         const fill = opaqueGlass(judge, values);
         const context = { fill, plate: judge.parseColor("#00000000"), sheen: judge.parseColor("#00000000") };
         const capFill = judge.overlay(judge.parseColor(values.kbd.background), fill);
-        return [["word", fill, values.text.keyHint.weight], ["key", capFill, values.text.keyName.weight], ["value", capFill, values.text.kbd.weight]]
+        return [["key", capFill, values.text.keyName.weight], ["value", capFill, values.text.kbd.weight]]
             .map(([part, ground, weight]) => [name, part, judge.drawnTextRatio(hintInk(values, context, part), ground, weight)]);
     });
 }
@@ -2302,15 +2294,10 @@ function launcherDetailShortfalls(judge, launcher) {
 }
 {
     const judge = load(judgeFile);
-    assert.deepEqual(launcherDetailShortfalls(judge, LAUNCHER), [], "the launcher's detail, link and shared hint read at 4.5:1 on the card in every theme");
+    assert.deepEqual(launcherDetailShortfalls(judge, LAUNCHER), [], "the launcher's detail and link read at 4.5:1 on the card in every theme");
     const readings = launcherTextReadings(judge, LAUNCHER);
-    const oldSharedInks = launcherTextReadings(judge, LAUNCHER, launcherMenuFills, (values, context, part) => judge.parseColor(part === "key" ? values.kbd.foreground : values.text.keyHint.color));
-    for (const name of ["vgs", "catalog/flexoki-light"])
-        for (const role of ["key", "keyHint"])
-            assert.ok(oldSharedInks.some(([theme, ink, , ratio]) => theme === name && ink === role && ratio < 4.5), `control: the old default ${role} fails the composed Launcher fill in ${name}`);
     for (const { name, values } of JUDGED_THEMES) {
         assert.equal(judge.formatColor(judge.keyHintInk(values, null, "key")), values.kbd.foreground, `${name}: ordinary key ink stays muted`);
-        assert.equal(judge.formatColor(judge.keyHintInk(values, null, "word")), values.text.keyHint.color, `${name}: ordinary hint ink stays muted`);
         assert.equal(judge.formatColor(judge.keyHintInk(values, null, "value")), values.kbd.valueForeground, `${name}: ordinary bound key ink stays the value ink`);
     }
     for (const { name, values } of JUDGED_THEMES.filter(({ name }) => name === "vgs" || name === "catalog/flexoki-light"))
@@ -2320,10 +2307,9 @@ function launcherDetailShortfalls(judge, launcher) {
     const oldValueInk = selectionHintReadings(judge, values => judge.parseColor(values.kbd.valueForeground));
     assert.ok(oldValueInk.some(([, ratio]) => ratio < 4.5), "control: body ink alone fails a field's selection mark in some theme");
     assert.deepEqual(plateHintShortfalls(judge), [], "a selected row's keys read at 4.5:1 on the list plate in every theme");
-    assert.deepEqual(glassHintShortfalls(judge), [], "a hint's words and keys read at 4.5:1 on opaque glass in every theme");
+    assert.deepEqual(glassHintShortfalls(judge), [], "key names and bound keys read at 4.5:1 on opaque glass in every theme");
     const unpublished = glassHintReadings(judge, (values, context, part) => judge.keyHintInk(values, null, part));
-    for (const part of ["word", "key"])
-        assert.ok(unpublished.some(([theme, ink, ratio]) => theme === "vgs" && ink === part && ratio < 4.5), `control: without the surface's ground the default ${part} ink fails glass in vgs`);
+    assert.ok(unpublished.some(([theme, ink, ratio]) => theme === "vgs" && ink === "key" && ratio < 4.5), "control: without the surface's ground the default key ink fails glass in vgs");
     const oldKeyInk = plateHintReadings(judge, values => judge.parseColor(values.kbd.foreground));
     for (const name of ["vgs", "catalog/flexoki-light"])
         assert.ok(oldKeyInk.some(([theme, , ratio]) => theme === name && ratio < 4.5), `control: the default key ink fails the list plate in ${name}`);
@@ -2383,11 +2369,9 @@ const CONTROLS = [
     ["input colours stay fixed across themes", 'token.indexOf("inputMeter.") === 0 && hasOwn(overrides, token)', "false", verifyInputMeter],
     ["a hint ink refuses a mid-tone theme", 'return tree.name === "reachMix" ? args[0] : fail(', 'return false ? args[0] : fail(', verifyMidToneThemes],
     ["an unreached hint margin takes the weaker endpoint", "return weakest(black) >= weakest(white) ? black : white;", "return weakest(black) >= weakest(white) ? white : black;", verifyUnreachedHintGround],
-    ["shared hint ignores its composed surface", "if (context === null) return ink;", "return ink;", judge => assert.deepEqual(launcherDetailShortfalls(judge, LAUNCHER), [], "shared hint inks keep the reached fill floor")],
     ["a hint ignores the glass its surface publishes", "if (context === null) return ink;", "return ink;", judge => assert.deepEqual(glassHintShortfalls(judge), [], "a hint keeps the floor on opaque glass")],
     ["a selected row's keys ignore the list plate", "if (context === null) return ink;", "return ink;", judge => assert.deepEqual(plateHintShortfalls(judge), [], "a selected row's keys keep the floor on the list plate")],
     ["a field's bound key ignores its selection mark", "if (context === null) return ink;", "return ink;", judge => assert.deepEqual(selectionHintShortfalls(judge), [], "a bound key keeps the floor on its selection mark")],
-    ["a surface-solved hint word keeps the old margin", "var margin = valueAt(values, spec.margin);", "var margin = spec.cap ? valueAt(values, spec.margin) : 4.95;", judge => verifyHintMargin(judge)],
     ["screensaver gradient is judged", '    ["screensaver.gradientStart", "screensaver.background"],\n', "", verifyScreensaver],
     ["screensaver fixed canvas", 'leaf.type === "color" && token === "screensaver.background" && (value.r !== 0 || value.g !== 0 || value.b !== 0 || value.a !== 1)', "false", verifyScreensaver],
     ["notice counts distinct roles", "var count = Object.keys(roles).length;", "var count = shortfalls.length;", verifyReadabilityNotice],
@@ -2650,6 +2634,7 @@ const GRID_EXCEPTIONS = [
     [/^(space\.xxs|segmented\.padding|segmented\.gap|toggle\.inset|focusRing\.offset|scrollArea\.barInset|titleButton\.underlineGap|rowAction\.underlineGap)$/, "2 px steps inside one component"],
     [/^textField\.paddingX$/, "optical insets inside one component"],
     [/^(space\.sm|badge\.size\.sm\.paddingX|kbd\.paddingX|menu\.inset)$/, "6 px padding inside a chip, a key cap or a menu's list"],
+    [/^groupList\.paddingY$/, "the 6 px that stands a 36 px row in a 48 px box row, the height the owner saw (VGS-2924 design)"],
     [/^pathChip\.padding$/, "the owner's 3 px path chip padding (Slack 1793993418)"],
     [/^bar\.spacer\.(gap|inset)$/, "the owner's bar gap and separator room"],
     [/^motion\./, "motion distances"],

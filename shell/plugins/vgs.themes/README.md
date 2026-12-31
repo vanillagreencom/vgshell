@@ -18,7 +18,7 @@ Themes changes your desktop colours and wallpaper. Select a theme to apply it to
 
 ## Setup
 
-Browser theming needs a one-time step. The Arch and Fedora packages set it up for every user. On a home install, Install browser theming, an optional step on the plugin's Setup tab, opens a terminal where sudo asks for your password.
+Browser theming needs a one-time step. The Arch and Fedora packages set it up for every user. On a home install, select Install browser theming under Extras on the plugin's Settings tab. It opens a terminal where sudo asks for your password.
 
 <details><summary>Show command</summary>
 

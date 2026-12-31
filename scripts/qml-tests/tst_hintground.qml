@@ -19,11 +19,11 @@ Item {
         id: holder
         width: 300
         height: 60
-        KeyHints { id: inside; y: 10; hints: [{ key: "Ctrl+K", text: "Open" }] }
+        KeyCaps { id: inside; y: 10; shortcut: "Ctrl+K" }
     }
 
     Surface { id: beneath; y: 80; width: 300; height: 60 }
-    KeyHints { id: over; y: 90; hints: [{ key: "Ctrl+K", text: "Open" }] }
+    KeyCaps { id: over; y: 90; shortcut: "Ctrl+K" }
 
     Surface {
         y: 160
@@ -53,9 +53,9 @@ Item {
             Repeater {
                 id: listRows
                 model: ListModel { id: rowModel; ListElement { n: 0 } ListElement { n: 1 } ListElement { n: 2 } }
-                KeyHints {
+                KeyCaps {
                     property int groundChanges: 0
-                    hints: [{ key: "Ctrl+K", text: "Open" }]
+                    shortcut: "Ctrl+K"
                     onGroundChanged: groundChanges++
                 }
             }
@@ -77,8 +77,6 @@ Item {
             const f = Qt.color(fill), b = Qt.color(base);
             return Qt.rgba(b.r + (f.r - b.r) * f.a, b.g + (f.g - b.g) * f.a, b.b + (f.b - b.b) * f.a, 1);
         }
-        function word(hints) { return hints.children[0].children[1]; }
-        function capsOf(hints) { return hints.children[0].children[0].children.find(item => item.shortcut !== undefined); }
         function keys(chord) { return chord.children.filter(item => item.ink !== undefined); }
         function keyName(cap) { return cap.children[0]; }
 
@@ -91,8 +89,7 @@ Item {
             const capGround = composed(Theme.kbd.background, glass);
             verify(Theme.contrastRatio(Qt.color(Theme.kbd.foreground), capGround) < 4.5, "the default key ink fails opaque glass");
             verify(Qt.colorEqual(inside.ground.fill, glass), "the row takes its surface's opaque glass");
-            verify(Theme.contrastRatio(word(inside).color, glass) >= 4.5, "a word reads " + Theme.contrastRatio(word(inside).color, glass));
-            for (const cap of keys(capsOf(inside)).concat(keys(chord), [lone], keys(dialogChord)))
+            for (const cap of keys(inside).concat(keys(chord), [lone], keys(dialogChord)))
                 verify(Theme.contrastRatio(keyName(cap).color, capGround) >= 4.5, "a key reads " + Theme.contrastRatio(keyName(cap).color, capGround));
             verify(Qt.colorEqual(dialogChord.ground.fill, dialog.hintGround), "a dialog's content takes the dialog card's ground");
         }
@@ -100,8 +97,7 @@ Item {
         // With glass off the surfaces publish resting fills, where the
         // default muted inks already hold, so the look is unchanged.
         function test_resting_surfaces_keep_the_muted_defaults() {
-            compare(word(inside).color, Qt.color(Theme.text.keyHint.color));
-            for (const cap of keys(capsOf(inside)).concat([lone]))
+            for (const cap of keys(inside).concat([lone]))
                 compare(keyName(cap).color, Qt.color(Theme.kbd.foreground));
         }
 

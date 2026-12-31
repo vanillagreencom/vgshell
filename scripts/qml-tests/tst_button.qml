@@ -409,8 +409,8 @@ Item {
         // rounded corner the sides keep the corner's clearing, which adds
         // side space at sm alone, and left still equals right. A look's own
         // height, corner and side gap go through the same measure: its
-        // sides follow the gap it hands. The native-size ink coverage
-        // must agree within the layout rule's 1 px.
+        // sides follow the gap it hands. The text holds no descender, since
+        // text counts by its capital height.
         function test_button_draws_equal_ink_gaps_data() {
             const rows = [];
             for (const font of [{ name: "shipped", size: 0 }, { name: "larger text", size: 20 }])
@@ -435,7 +435,7 @@ Item {
             const sides = [];
             for (const [index, pad] of looks.entries()) {
                 const look = pad === null ? "" : "variant: 'secondary'; controlHeight: 26; paddingX: " + pad + "; radius: 13; restFill: '#1a2b3c'; textColor: '#e6e8ee'; ";
-                const text = data.text === undefined ? "Set up" : data.text;
+                const text = data.text === undefined ? "Set on" : data.text;
                 const button = createTemporaryQmlObject("import qs.Ui; Button { x: 170; y: " + (10 + 50 * index) + "; text: '" + text + "'; size: '" + data.size + "'; iconName: '" + data.icon + "'; " + look + "}", root);
                 const gaps = inkGaps(button);
                 const [left, top, right, bottom] = gaps;
@@ -444,12 +444,26 @@ Item {
                 verify(Math.abs(left - right) <= 1, what + ": left equals right");
                 if (data.clears === true)
                     verify(left > Math.max(top, bottom) + 1, what + ": the corner adds side space");
-                else if (pad === null)
-                    verify(Math.max(...gaps) - Math.min(...gaps) <= 1, what + ": the four gaps agree");
+                else if (pad === null) {
+                    // The baseline stands on a whole pixel, which can take
+                    // one from the gap above and give it to the one below.
+                    verify(Math.abs(top - bottom) <= 2, what + ": above agrees with below");
+                    verify(Math.abs((left + right - top - bottom) / 2) <= 1, what + ": the sides are the mean of the two");
+                }
                 sides.push(left);
             }
             if (looks.length === 2)
                 fuzzyCompare(sides[1] - sides[0], looks[1] - looks[0], 0.5, "the look's sides follow its gap: " + sides);
+        }
+
+        // Text pads by its capital height, so the letters a label holds,
+        // one with a descender beside one of small letters, move no side.
+        function test_a_descender_moves_no_side() {
+            const sides = ["Send", "Apply", "now"].map(text => {
+                const button = createTemporaryQmlObject("import qs.Ui; Button { text: '" + text + "' }", root);
+                return button.sideGap;
+            });
+            compare(sides, [sides[0], sides[0], sides[0]]);
         }
 
         // A caller that binds a button's width owns that allocation. The

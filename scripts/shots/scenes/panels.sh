@@ -82,8 +82,6 @@ themes_panel_shown() {
   ipc_visibility open closed smoke readInstance panel vgs.themes packages
 }
 
-themes_panel_last() { ipc smoke readInstance panel vgs.themes last | py_reply 'import json,sys; l=json.load(sys.stdin); print("applying" if l["applying"] else "result" if l["result"] else "none")'; }
-
 # The state of the last apply result the panel draws, or `applying` or
 # `none`.
 themes_panel_result() { ipc smoke readInstance panel vgs.themes last | py_reply 'import json,sys; l=json.load(sys.stdin); r=l["result"]; print("applying" if l["applying"] else "none" if r is None else r["state"])'; }
@@ -154,7 +152,12 @@ themes_stand_in() {
   cat >"$repo/bin/vgshell.next" <<SH || return 1
 #!/usr/bin/env bash
 if [[ \${1:-} == theme && \${2:-} == apply ]]; then
-  for _ in \$(seq 1 200); do [[ -e $(printf %q "$themes_gate") ]] && break; sleep 0.05; done
+  # A stalled capture must never release a result on its own.
+  SECONDS=0
+  while [[ ! -e $(printf %q "$themes_gate") ]]; do
+    (( SECONDS < 120 )) || { echo "themes: apply gate was not released" >&2; exit 1; }
+    sleep 0.05
+  done
   { IFS= read -r code && IFS= read -r answer; } <$(printf %q "$themes_answer") || exit 1
   printf '%s\n' "\$answer"
   exit "\$code"
@@ -202,11 +205,11 @@ scene_themes_panel() { # MODE
   rm -f -- "$themes_gate"
   { themes_answer_write 3 "$themes_failed" && themes_stand_in; } || fail "the themes panel's stand-in runner could not be written"
   click_in vgs:panel panel vgs.themes NavigationRow vgs || fail "the click on the themes panel's vgs row failed"
-  expect_poll "the themes panel shows the held apply" applying themes_panel_last
-  park_pointer
+  shots_baseline_safety expect_poll "the themes panel shows the held apply" applying themes_panel_result
   take "panels-$1-themes-applying"
-  touch -- "$themes_gate"
-  expect_poll "the themes panel shows the partial result" result themes_panel_last
+  shots_baseline_safety expect "the apply is still held after capture" applying themes_panel_result
+  touch -- "$themes_gate" || fail "the themes apply gate could not be released"
+  shots_baseline_safety expect_poll "the themes panel shows the partial result" partial themes_panel_result
   themes_panel_compare "$1" failure
   take "panels-$1-themes-failure"
   themes_answer_write 0 "$themes_quiet" || fail "the themes panel's quiet answer could not be written"

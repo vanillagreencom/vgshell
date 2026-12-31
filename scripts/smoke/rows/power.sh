@@ -147,7 +147,7 @@
 # battery and deliberate disable clear it. The other preferences stay
 # unchanged. Scope cases observe every stage under the two options.
 # power_stay_awake_controls plants missed release, missed persistence and unrelated writes.
-# Power button and lid choices write only Settings until Setup opens the
+# Power button and lid choices write only Settings until Apply opens the
 # core terminal. The terminal records argv, and fake systemd replies test
 # the fresh applied reading without sending power events.
 # loads: scripts/smoke/rows/device-fakes.sh -- state another row leaves
@@ -291,16 +291,15 @@ power_exists() { [[ -e $1 ]] && echo yes || echo no; }
 # tab draws, as the sorted schema keys whose label a Field of the Settings
 # window shows. The keys are listed here, not read from the manifest's
 # shownWhen, so a field that loses its condition still counts. The same
-# read must hold the tab's own Show in bar row (SettingValues.PAGE_LABELS
-# showInBar), drawn for Power with or without a battery, else it prints
-# page-absent: an empty list then means a drawn Settings tab without the
+# read must hold a field with no condition, drawn for Power with or
+# without a battery, else it prints page-absent: an empty list then means a drawn Settings tab without the
 # battery fields, not a blank page or another tab.
 power_battery_keys='["batteryProfile", "chargerProfile", "criticalThreshold", "lowThreshold"]'
 power_battery_fields() { ipc smoke itemTexts window vgs.settings Field | py_reply 'import json,re,sys
 schema = json.load(open(sys.argv[1]))["schema"]
-anchor = re.search(r"showInBar: \"([^\"]+)\"", open(sys.argv[3]).read()).group(1).lower()
+anchors = {s["label"].lower() for s in schema.values() if "shownWhen" not in s and "label" in s}
 drawn = {t.lower() for row in json.load(sys.stdin) for t in row}
-print(json.dumps(sorted(k for k in json.loads(sys.argv[2]) if schema[k]["label"].lower() in drawn)) if anchor in drawn else "page-absent")' "$repo/shell/plugins/vgs.power/manifest.json" "$power_battery_keys" "$repo/shell/Commons/SettingValues.js"; }
+print(json.dumps(sorted(k for k in json.loads(sys.argv[2]) if schema[k]["label"].lower() in drawn)) if anchors & drawn else "page-absent")' "$repo/shell/plugins/vgs.power/manifest.json" "$power_battery_keys"; }
 power_alert_keys='["criticalThreshold", "lowThreshold"]'
 # power_pane_fields: which of the same four settings Power's section in
 # System Settings draws, as the sorted keys whose label a Field of the
@@ -399,7 +398,7 @@ power_wake_plain() { # ID READING
   local label badge action
   label="$(ipc smoke scopedWindowGeometry window "$1" Field 'Wake sources' Label "$2")" || return 1
   badge="$(ipc smoke scopedWindowGeometry window "$1" Field 'Wake sources' Badge "$2")" || return 1
-  action="$(ipc smoke scopedWindowGeometry window "$1" Field 'Wake sources' RowAction Allow)" || return 1
+  action="$(ipc smoke scopedWindowGeometry window "$1" Field 'Wake sources' Button Allow)" || return 1
   [[ $label == \[* && $badge == absent && $action == absent ]] && echo plain || echo mismatch
 }
 power_wake_modal_link() {
@@ -423,7 +422,7 @@ power_wake_failure_reason_matches() {
   hint="$(ipc smoke scopedWindowGeometry window acme.power-wakefail Field 'Wake sources' LinkText "$explanation")" || return 1
   jq -cn --argjson blocker "$blocker" --argjson rows "$rows" --arg hint "$hint" \
     '$blocker.state == "unavailable" and $blocker.explanation != "" and $blocker.pageReference == null and ($hint | startswith("[")) and
-     any($rows[]; .key == "wakeSources" and (.lines | index($blocker.explanation) != null) and .buttons == [])'
+     any($rows[]; .key == "wakeSources" and (.lines | index($blocker.explanation) != null) and all(.buttons[]; .enabled | not))'
 }
 power_wake_setup_guidance() {
   local point x y tree="$sandbox/power-wake-failure"
@@ -431,7 +430,7 @@ power_wake_setup_guidance() {
   rescan "Power rereads the disabled permission on the fake USB hub"
   expect_poll "Wake sources has a reported setup step" needed power_wake_step
   expect_poll "the mounted Power pane agrees with the manager service lifecycle" running power_wake_lifecycle vgs.power
-  expect_poll "Wake sources has a plain readiness reading, no chip or duplicate Allow" plain power_wake_plain vgs.power 'Setup needed'
+  expect_poll "Wake sources has a plain readiness reading, no chip or duplicate Allow" plain power_wake_plain vgs.power 'Not allowed yet'
   terminal_stand_in
   terminal_ready "Wake Setup navigation"
   expect "the fake hub starts with wake permission disabled" disabled power_fake_usb_permission
@@ -442,7 +441,7 @@ power_wake_setup_guidance() {
   point="$(at_centre vgs:dialog "$(power_wake_modal_link)")" || { fail "the Wake sources link has no position"; return 1; }
   read -r x y <<<"$point"
   click "$x" "$y" || fail "clicking the Wake sources link failed"
-  expect_poll "the warning opens Power's Setup tab, not System Settings" '"vgs.power/Setup"' ipc smoke readInstance window vgs.settings shownPage
+  expect_poll "the warning opens Power's own page, not System Settings" '"vgs.power/Settings"' ipc smoke readInstance window vgs.settings shownPage
   expect_poll "the exact Wake sources row receives the reveal mark" true power_wake_destination
   expect "following the link starts no system action" idle key_idle core/system
   expect "no Allow terminal was launched" absent recorded
@@ -479,8 +478,8 @@ PYTHON
   expect "the Power pane can open despite the fixture's failed service" ok ipc shell summon window vgs.system '{"pane":"acme.power-wakefail"}'
   expect_poll "the pane survives and both lifecycle readers report failed" failed power_wake_lifecycle acme.power-wakefail
   expect_poll "the failed pane draws plain unavailable readiness" plain power_wake_plain acme.power-wakefail 'Not available'
-  expect "the fixture's Setup tab can be inspected without an action" ok ipc shell summon window vgs.settings '{"plugin":"acme.power-wakefail","tab":"Setup"}'
-  expect_poll "the pane and Setup draw the same cause and offer no dead link or action" true power_wake_failure_reason_matches
+  expect "the fixture's page can be inspected without an action" ok ipc shell summon window vgs.settings '{"plugin":"acme.power-wakefail"}'
+  expect_poll "the pane and Needs attention draw the same cause and offer no dead link or action" true power_wake_failure_reason_matches
   expect "the fixture's Settings page closes" ok ipc shell hide window vgs.settings
   expect "the failed fixture is disabled" ok ipc shell setPluginEnabled acme.power-wakefail false
   power_move_away "$power_wake_failure_dir"
@@ -674,13 +673,14 @@ print(json.dumps(dict(sorted(out.items()))))' "$1"; }
 # power_wol_written FROM: the connections written since nmcli call FROM.
 power_wol_written() { power_wol_writes "$1" | py_reply 'import json,sys; print(json.dumps(sorted(json.load(sys.stdin))))'; }
 # power_page_field KEY: whether Power's Settings tab draws the field of
-# schema KEY, by its manifest label, anchored on the tab's own Show in bar
-# row as power_battery_fields is.
+# schema KEY, by its manifest label, anchored on a field with no condition
+# as power_battery_fields is.
 power_page_field() { ipc smoke itemTexts window vgs.settings Field | py_reply 'import json,re,sys
-anchor = re.search(r"showInBar: \"([^\"]+)\"", open(sys.argv[1]).read()).group(1).lower()
-label = json.load(open(sys.argv[2]))["schema"][sys.argv[3]]["label"].lower()
+schema = json.load(open(sys.argv[1]))["schema"]
+anchors = {s["label"].lower() for s in schema.values() if "shownWhen" not in s and "label" in s}
+label = schema[sys.argv[2]]["label"].lower()
 drawn = {t.lower() for row in json.load(sys.stdin) for t in row}
-print(("shown" if label in drawn else "hidden") if anchor in drawn else "page-absent")' "$repo/shell/Commons/SettingValues.js" "$repo/shell/plugins/vgs.power/manifest.json" "$1"; }
+print(("shown" if label in drawn else "hidden") if anchors & drawn else "page-absent")' "$repo/shell/plugins/vgs.power/manifest.json" "$1"; }
 power_wol_click() { power_pane_pick "Wake on LAN" Switch ""; }
 # power_page_switch_click KEY: a click on the switch of schema KEY's field
 # on Power's Settings tab, found by its manifest label.
@@ -866,11 +866,10 @@ power_buttons_check() {
   expect "saving a choice alone opens no root terminal" absent recorded
   expect "saving a choice leaves the fake live policy alone" poweroff power_button_live
   expect "saving a choice writes no privileged override" absent power_button_override
-  settings_setup
   hold_runs
   action_failures="$failures"
-  settings_press --type RowAction Apply EntryRow "Power button choice" || fail "the Setup Apply press failed"
-  expect_poll "Setup Apply opens the existing core TUI with the saved suspend value" \
+  settings_press --type Button Apply Field "Power button choice" || fail "the Apply press failed"
+  expect_poll "Apply opens the existing core TUI with the saved suspend value" \
     "$(core_words core/system "System setup" org.vgs.tui system apply power-key suspend)" recorded
   expect_poll "the saved choice terminal stays live until released" busy key_idle core/system
   if ((failures != action_failures)); then release_runs; return; fi
@@ -913,11 +912,10 @@ power_buttons_check() {
   expect_poll "the core reports the default live with policy still to reconcile" '"reconcile"' lent system.steps.power-key.reason
   expect "the ready default is live before recovery" poweroff power_button_live
   expect_poll "the matching live value still offers Apply for owned recovery" '[true, "poweroff"]' power_button_action
-  settings_setup
   hold_runs
   action_failures="$failures"
-  settings_press --type RowAction Apply EntryRow "Power button choice" || fail "the default Setup Apply press failed"
-  expect_poll "Setup applies the explicit default through the existing core TUI" \
+  settings_press --type Button Apply Field "Power button choice" || fail "the default Apply press failed"
+  expect_poll "Apply sends the explicit default through the existing core TUI" \
     "$(core_words core/system "System setup" org.vgs.tui system apply power-key poweroff)" recorded
   expect_poll "the default choice terminal stays live until released" busy key_idle core/system
   power_unlink "$override"
@@ -1805,7 +1803,7 @@ EOF_STAND
   rescan "rescan with hdparm absent from the safe system directories answers ok"
   expect_poll "the scanner reads the absent hdparm missing" missing power_requirement_state hdparm
   expect_poll "the disk step reads needed with hdparm missing" "needed hdparm-missing" system_disk_state
-  expect_poll "the missing-tool status withholds Setup's direct Disk sleep action" False power_disk_action
+  expect_poll "the missing-tool status withholds the direct Disk sleep action" False power_disk_action
   expect_poll "with hdparm missing Disk sleep reads Not available with a hint" '[false, true]' power_disk_unavailable
   expect_poll "the pane still offers Disk sleep Allow to install hdparm" yes power_disk_allow_shown
   if power_pane_pick "$power_disk_label" RowAction "$power_disk_allow"; then

@@ -57,7 +57,7 @@ var BODY_PACKAGES_MAX = 47;
 // The words of the Crash watch reading, one per state of the follower.
 var WATCH = {
     "no-agent": { tone: "info", text: "Off", hint: "Starts when you [choose an agent](page:vgs.agent-debug/Settings/agent)" },
-    "no-journal": { tone: "info", text: "Off", hint: "Starts when the system journal tool is installed from the [Setup tab](page:vgs.agent-debug/Setup)" },
+    "no-journal": { tone: "info", text: "Off", hint: "Starts when you [install the system journal tool](page:vgs.agent-debug/Settings/tool:journalctl)" },
     "starting": { tone: "info", text: "Starting" },
     "watching": { tone: "ok", text: "Watching" },
     "stopped": { tone: "warning", text: "Stopped", info: "Agent Debug cannot read the system journal, so it stopped checking for crashes.\nTurn Agent Debug off and on to try again." }

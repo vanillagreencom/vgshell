@@ -48,7 +48,7 @@ while true; do
         { vgs_tui_failed "$log" "Jarvis could not read your accounts. Close this window and try again."; continue; }
       if [[ -z $table ]]; then
         vgs_tui_warn "Jarvis found no account."
-        vgs_tui_warn "Add a folder with Add directory, or a key with Add API key on the Jarvis Setup tab."
+        vgs_tui_warn "Add a folder with Add directory, or a key with Add API key on the Jarvis page."
       else
         gum table --print <<<"$table"
       fi
@@ -69,7 +69,7 @@ while true; do
     item)
       choices="$(accounts items "$columns")" ||
         { vgs_tui_failed "$log" "Jarvis could not read your keyring. Unlock it, then try again."; continue; }
-      [[ -n $choices ]] || { vgs_tui_warn "Your keyring has no API key that Jarvis can use. Add one with Add API key on the Jarvis Setup tab."; continue; }
+      [[ -n $choices ]] || { vgs_tui_warn "Your keyring has no API key that Jarvis can use. Add one with Add API key on the Jarvis page."; continue; }
       item="$(choose --header "API key in your keyring" <<<"$choices")" || exit 130
       providers="$(accounts providers key "$columns")" ||
         { vgs_tui_failed "$log" "Jarvis could not list the providers. Close this window and try again."; continue; }
@@ -78,7 +78,7 @@ while true; do
       if accounts remember "$item" "$selected" "$label" >>"$log"; then
         vgs_tui_success "Jarvis can use the key now."
       else
-        vgs_tui_failed "$log" "Jarvis could not use this keyring item." "Select a different item, or add the key with Add API key on the Jarvis Setup tab."
+        vgs_tui_failed "$log" "Jarvis could not use this keyring item." "Select a different item, or add the key with Add API key on the Jarvis page."
       fi
       ;;
     verify)

@@ -51,8 +51,7 @@ var DAEMON_LINES = {
 // false while voxtype is not found, and DAEMON, the capability's
 // `daemon` word: { tone, text, lines, action, engine, model }, or
 // { hidden, lines, action, engine, model } without voxtype, which
-// setupPublished states as a step the Review action on its own row
-// installs. Ready reads the version and the model; otherwise each line
+// setupPublished states as a step that voxtype's own row installs. Ready reads the version and the model; otherwise each line
 // names one thing that is missing. `action` names the manifest's step
 // that applies: `stop` while another voxtype holds the daemon's place,
 // whatever else is missing, since the core's setup cannot free it,
@@ -83,12 +82,11 @@ function setupState(reads, daemon) {
 }
 
 // The `setup` entry's value from STATE, setupState's. Without voxtype the
-// step waits on the one install action, PluginLogic.STATUS_TOOLS_ACTION,
-// which the page offers as Review on the step's row. While another voxtype
-// holds the daemon's place the step reads Not available (`available:
-// false`): its hint names the Other dictation service step, whose Stop the
-// other voxtype is the one action for that cause. Otherwise the step
-// offers Set up while setupState names it.
+// step waits for Install on the missing tool's row in Needs attention.
+// While another voxtype holds the daemon's place the step reads Not
+// available (`available: false`). Its hint names the Other dictation
+// service step. Stop the other voxtype is the one action for that cause.
+// Otherwise the step offers Set up while setupState names it.
 function setupPublished(state) {
     if (state.hidden) return { tone: "warning", text: "Not installed", hint: "Install the dictation tool to use Voice", action: "tools" };
     var value = { tone: state.tone, text: state.text };
@@ -166,9 +164,9 @@ var FEEDBACK_STAGES = ["read", "kind", "write", "restart", "verify"];
 // whose page reference the Sounds pane opens; the key is the log's.
 var FEEDBACK_PROBLEMS = {
     "": "",
-    "missing": "Voice records speech with voxtype. Install it on the [Voice page](page:vgs.voice/Setup).",
+    "missing": "Voice records speech with voxtype. Install it on the [Voice page](page:vgs.voice/Settings/Attention).",
     "unread": "VGS could not read the voxtype settings.",
-    "no-config": "Voice is not set up. Use Set up on the [Voice page](page:vgs.voice/Setup).",
+    "no-config": "Voice is not set up. Use Set up on the [Voice page](page:vgs.voice/Settings/setup).",
     "link": "Your voxtype config is a link to another file, so VGS did not change it. Use Configure on the [Voice page](page:vgs.voice/Settings).",
     "write": "VGS could not change the voxtype settings.",
     "restart": "The change is saved. It applies when voxtype starts again.",

@@ -12,7 +12,7 @@
 # drags. An installed plugin's Update and Remove buttons, on its Details
 # page, where the keyboard's Right on the tab strip and a click on its tab
 # lead, the list's Add
-# plugin button and a missing requirement's Install all missing button each open the
+# plugin button and a missing requirement's Install button each open the
 # manager's core floating TUI for that plugin, read back from the stand-in
 # terminal's recorded argv, which runs none of them, and the window stays
 # open behind the terminal, which Hyprland focuses; a bundled plugin's
@@ -189,7 +189,8 @@ expect_poll "the Settings window is one window" 1 window_count Plugins
 main_monitor="$(first_monitor)" || fail "the first monitor's name is unreadable"
 geometry expect_poll "the window is the token width, grows for its titled content up to the cap, centred across at the pinned top" '[]' window_fits "$main_monitor"
 expect_poll "the window takes the keyboard when it opens" true ipc smoke activeFocusIn window vgs.settings
-listed_names() { ipc smoke itemTexts window vgs.settings NavigationRow | py_reply 'import json,sys; print(json.dumps([t[0] for t in json.load(sys.stdin)]))'; }
+# itemTexts returns an empty list for each hidden row.
+listed_names() { ipc smoke itemTexts window vgs.settings NavigationRow | py_reply 'import json,sys; print(json.dumps([t[0] for t in json.load(sys.stdin) if t]))'; }
 type_keys probe || fail "typing into the Settings search failed"
 expect_poll "typing filters the list to the matching plugin" '["Probe"]' listed_names
 type_keys -k BackSpace -k BackSpace -k BackSpace -k BackSpace -k BackSpace || fail "clearing the Settings search failed"
@@ -328,7 +329,7 @@ settings_self_listing() { row_of vgs.settings icon source capabilities binds err
 expect "the Settings plugin lists itself, bundled, with its icon, capabilities and key" '["plug", "bundled", ["ipc", "manager", "run", "screens", "shortcut", "surfaces", "tui"], [{"shortcut": "toggle", "key": "SUPER+PERIOD", "keys": ["SUPER+PERIOD"], "default": "SUPER+PERIOD"}], []]' settings_self_listing
 expect "an installed fixture is listed as installed with its manifest icon" '["Probe", "flask-conical", "installed", "acme"]' row_of acme.probe name icon source author
 expect "a plugin without a manifest icon is listed with the package icon" '["package"]' row_of acme.bare icon
-expect "a manager row carries each requirement with its state and placement" '[[{"name": "sh", "title": "sh", "bus": null, "packages": {"pacman": "bash"}, "optional": false, "purpose": "A command every sandbox has", "floor": null, "onRequest": false, "drmDriver": null, "requestOnly": false, "state": "present", "badge": {"text": "Present", "tone": "success"}}, {"name": "vgs-smoke-absent", "title": "vgs-smoke-absent", "bus": null, "packages": {}, "optional": true, "purpose": "A command no sandbox has", "floor": null, "onRequest": false, "drmDriver": null, "requestOnly": false, "state": "missing", "badge": {"text": "Optional", "tone": "info"}}]]' row_of acme.bare requirements
+expect "a manager row carries each requirement with its state and placement" '[[{"name": "sh", "title": "sh", "bus": null, "packages": {"pacman": "bash"}, "optional": false, "purpose": "A command every sandbox has", "floor": null, "onRequest": false, "drmDriver": null, "requestOnly": false, "setting": "", "group": "", "state": "present", "badge": {"text": "Present", "tone": "success"}}, {"name": "vgs-smoke-absent", "title": "vgs-smoke-absent", "bus": null, "packages": {}, "optional": true, "purpose": "A command no sandbox has", "floor": null, "onRequest": false, "drmDriver": null, "requestOnly": false, "setting": "", "group": "", "state": "missing", "badge": {"text": "Optional", "tone": "info"}}]]' row_of acme.bare requirements
 
 # The cursor over the list: the hand over each control that takes a click,
 # the Add plugin button, a row, the switch in it and its chevron, which
@@ -379,27 +380,30 @@ def shown(i):
 print(sum(1 for i,r in enumerate(rows) if r["type"] == "Slider" and shown(i)))'; }
 expect "the two bounded numbers draw sliders" 2 sliders
 # page_alignment SETTINGS KEYS: [] when the shown page draws SETTINGS
-# setting fields and KEYS key rows and every inline field it shows, the
-# switches included, leaves equal insets around the content box, starts a
-# field label on the content edge and its control `field.labelWidth` plus
-# `field.labelGap` past that, caps its width at `field.maxWidth`, puts
+# setting fields and KEYS key rows and every inline field it shows
+# leaves equal insets around the content box, pads each
+# field alike inside its group's box, `card.borderWidth` and
+# `groupList.paddingX` in, starts a field label on the left of it, ends its
+# control on the right, gives each list and text field the one column
+# `field.maxWidth` wide, puts
 # section headers on the content edge and leaves the scroll bar inside
 # the whole column's right inset. Unit mutations in tst_pane, tst_scroll
 # and tst_spacing are the controls for these geometry rules. `[]` is the pass.
 page_alignment() {
-  local rows label_w label_gap inset ring_width ring_offset max_width
+  local rows box_border box_padding label_gap inset ring_width ring_offset max_width
   rows="$(settings_geometry)" || return
-  label_w="$(ipc smoke themeValue field.labelWidth)" || return
+  box_border="$(ipc smoke themeValue card.borderWidth)" || return
+  box_padding="$(ipc smoke themeValue groupList.paddingX)" || return
   label_gap="$(ipc smoke themeValue field.labelGap)" || return
   inset="$(ipc smoke themeValue inset.window)" || return
   ring_width="$(ipc smoke themeValue focusRing.width)" || return
   ring_offset="$(ipc smoke themeValue focusRing.offset)" || return
   max_width="$(ipc smoke themeValue field.maxWidth)" || return
   ring=$((ring_width + ring_offset))
-  python3 - "$rows" "$label_w" "$label_gap" "$inset" "$1" "$2" "$ring" "$max_width" "${3:-}" <<'PY'
+  python3 - "$rows" "$((box_border + box_padding))" "$label_gap" "$inset" "$1" "$2" "$ring" "$max_width" "${3:-}" <<'PY'
 import json, sys
 sys.argv[1] = open(sys.argv[1]).read()
-rows, label_w, label_gap, inset, want_settings, want_keys, ring, max_width = (json.loads(a) for a in sys.argv[1:9])
+rows, box_pad, label_gap, inset, want_settings, want_keys, ring, max_width = (json.loads(a) for a in sys.argv[1:9])
 plant = sys.argv[9] == "plant"
 out = []
 def inside(j, i):
@@ -421,7 +425,7 @@ def field_label(r):
 def slider_label(j):
     r = rows[j]
     # Displayed owners exclude the help label's painted child.
-    return r["displayedOwner"] and not r["semanticLabel"] and r.get("role") == "label"
+    return r["displayedOwner"] and not r["semanticLabel"] and r.get("role") == "value"
 page = [i for i, r in enumerate(rows) if r["type"] == "PluginPage"]
 areas = [i for i, r in enumerate(rows) if r["type"] == "ScrollArea" and page and inside(i, page[0])]
 if len(page) != 1 or len(areas) != 1:
@@ -450,12 +454,12 @@ area = rows[areas[0]]
 column_right = right(area) - inset
 # Pane's viewport starts a focus ring's room left of the content edge.
 content_left = area["box"][0] + ring
-box_right = min(column_right, content_left + label_w + label_gap + max_width)
+row_left, row_right = content_left + box_pad, column_right - box_pad
 check("content.leftInset", content_left - rows[page[0]]["box"][0], inset)
 check("content.rightInset", right(rows[page[0]]) - column_right, inset)
 headers = [i for i, r in enumerate(rows) if r["type"] == "SectionHeader" and inside(i, page[0])]
 for n, i in enumerate(headers):
-    labels = [j for j, r in enumerate(rows) if r["semanticLabel"] and r["parent"] == i and r.get("role") == "eyebrow"]
+    labels = [j for j, r in enumerate(rows) if r["semanticLabel"] and r["parent"] == i and r.get("role") == "h3"]
     if len(labels) != 1: out.append("section%d labels=%d" % (n, len(labels))); continue
     check("section%d.x" % n, rows[labels[0]]["box"][0], content_left)
 setting_roots = [i for i, r in enumerate(rows) if r["type"] == "SettingField" and inside(i, page[0]) and visible(i)]
@@ -476,23 +480,25 @@ for n, i in enumerate(fields):
     # are hidden.
     slots = [j for j, r in enumerate(rows) if r["parent"] == lines[0] and r["type"] == "QQuickItem" and visible(j) and r["box"][1] < label["box"][1] + label["box"][3] and r["box"][1] + r["box"][3] > label["box"][1]]
     if len(slots) != 1: out.append("%s slots=%d" % (name, len(slots))); continue
-    slot = rows[slots[0]]
     values = [r for r in rows if r["parent"] == slots[0]]
     if len(values) != 1: out.append("%s values=%d" % (name, len(values))); continue
-    check(name + ".left", left, content_left)
-    check(name + ".label.x", label["box"][0], content_left)
-    check(name + ".control.x", slot["box"][0], content_left + label_w + label_gap)
-    check(name + ".control.right", right(slot), box_right)
-    if label["words"]: check(name + ".label.y", first_centre(label), first_centre(values[0]))
+    check(name + ".left", left, row_left)
+    check(name + ".label.x", label["box"][0], row_left)
+    check(name + ".control.right", right(values[0]), row_right)
+    # A message stands under the label, and the two centre on the row as one.
+    message = [r for j, r in enumerate(rows) if r["parent"] == lines[0] and r["type"] == "LinkText" and visible(j)]
+    if label["words"] and not message: check(name + ".label.y", first_centre(label), first_centre(values[0]))
     for j, r in enumerate(rows):
-        if r["type"] in ("TextField", "DraftField", "Select") and inside(j, i) and visible(j): check(name + "." + r["type"] + ".right", right(r), box_right)
+        if r["type"] in ("TextField", "DraftField", "Select") and inside(j, i) and visible(j):
+            check(name + "." + r["type"] + ".right", right(r), row_right)
+            check(name + "." + r["type"] + ".width", r["box"][2], max_width)
         if r["type"] == "Slider" and inside(j, i):
             labels_after = [q for q, row in enumerate(rows) if slider_label(q) and row["box"][0] > right(r) and inside(q, i)]
             if labels_after: check(name + ".slider.gap", rows[labels_after[0]]["box"][0] - right(r), label_gap)
 print(json.dumps(out))
 PY
 }
-geometry expect_poll "the page's fields share one label edge, one control edge and one right edge, each label on its control" '[]' page_alignment 9 0
+geometry expect_poll "the page's fields share one label edge, one right edge and one control column, each label on its control" '[]' page_alignment 9 0
 page_alignment_planted() { page_alignment 9 0 plant | py_reply 'import json,sys; o=json.load(sys.stdin); print(any(".slider.gap=" in e for e in o) and any(".Select.right=" in e for e in o) and any(e.endswith(" slots=0") for e in o))'; }
 expect "control: overlapping the slider value, stretching a Select and moving a control under its label are each refused" True page_alignment_planted
 
@@ -896,21 +902,18 @@ release_runs
 expect_run_end "the add's run ends" core/plugin-add
 expect_poll "the add's terminal closes" 0 tui_windows
 
-# Required tools share one Setup step, and optional tools the Optional
-# tools step, whose Review installs the missing optional one. A
+# A missing optional tool has a row of its own on Settings with Install,
+# and a present required one none. A
 # temporary manifest makes that tool required and adds two required
-# actionless steps. The real rows supply the spacing proof and controls.
-# The Tools link opens the existing requirement notice over Settings.
+# actionless steps, so Needs attention holds three rows. The real rows
+# supply the spacing proof and controls.
+# Install opens the existing requirement notice over Settings.
 settings_show acme.bare
-settings_setup
-# The required shell command is complete. The missing optional command
-# gives the Optional tools step its one install action.
-manager_tools() { ipc smoke itemTexts window vgs.settings Field | py_reply 'import json,sys; print(json.dumps([row for row in json.load(sys.stdin) if row and row[0] == "Tools"]))'; }
-manager_tool_links() { ipc smoke itemTexts window vgs.settings RowAction | py_reply 'import json,sys; print(json.dumps([row for row in json.load(sys.stdin) if row and "tools" in row[0].lower()]))'; }
-expect_poll "Setup combines the present required tool into one Done step" '[["Tools", "Done", "Every required tool is installed"]]' manager_tools
-expect "the missing optional tool gives the Optional tools step its Review" '[["Review all missing or outdated tools"]]' manager_tool_links
-settings_details
-expect_poll "Details draws the optional tool's purpose" drawn settings_label "A command no sandbox has"
+settings_settings
+# manager_work: the page's setup work, each row as its label, its kind in
+# Needs attention, its actions and its lines.
+manager_work() { ipc smoke setupRows window vgs.settings | py_reply 'import json,sys; print(json.dumps([[row["label"], row["kind"], [b["text"] for b in row["buttons"]], row["lines"]] for row in json.load(sys.stdin)]))'; }
+expect_poll "the missing optional tool alone has a row, with its purpose and its install" '[["vgs-smoke-absent", "", ["Install"], ["A command no sandbox has"]]]' manager_work
 manager_required_manifest="$bare/manifest.json"
 manager_required_saved="$sandbox/manager-required-manifest.json"
 cp -- "$manager_required_manifest" "$manager_required_saved"
@@ -936,21 +939,20 @@ expect_poll "the temporary fixture declares the capability its status entries ne
 manager_required_status() { settings_rows | py_reply 'import json,sys; rows=[row for row in json.load(sys.stdin) if row["id"] == "acme.bare"]; print(json.dumps([[entry["key"], entry["setup"], entry["report"]] for entry in rows[0]["status"]]) if len(rows) == 1 else "fixture-absent")'; }
 expect_poll "the current manager row holds both required unreported steps" '[["first", "required", "unreported"], ["second", "required", "unreported"]]' manager_required_status
 settings_show acme.bare
-settings_setup
-expect_poll "the missing required tool is one To do step" '[["Tools", "To do", "Review all missing or outdated tools", "vgs-smoke-absent (missing)"]]' manager_tools
-expect "the aggregate Tools step has one text link" '[["Review all missing or outdated tools"]]' manager_tool_links
-# The Setup section's required rows are groups (GroupList): two shown groups
-# of a list sit `groupList.gap` apart, within a pixel, with one Divider in
-# the gap. Where in the gap it sits follows the groups' drawn pixels, which
-# tst_grouplist.qml reads from an image. One control plants a copy of the
+settings_settings
+expect_poll "Needs attention holds the required tool and both steps VGS still checks" '[["vgs-smoke-absent", "todo", ["Install"], ["A command no sandbox has"]], ["First step", "waiting", [], ["Checking\u2026"]], ["Second step", "waiting", [], ["Checking\u2026"]]]' manager_work
+# Its rows are the groups of one box (GroupList): two shown groups
+# sit `groupList.paddingY` on each side of one Divider apart, within a
+# pixel. tst_grouplist.qml reads the drawn box from an image. One control plants a copy of the
 # same reading with the second group 8 px lower, one with the first
 # hairline gone and one with it 20 px low, inside the next group, which
 # the check refuses on each rule. `[]` is the pass.
 group_geometry() { # [gap|line|low]
-  local rows gap
+  local rows padding line
   rows="$(settings_geometry)" || return
-  gap="$(ipc smoke themeValue groupList.gap)" || return
-  python3 - "$rows" "$gap" "${1:-}" <<'PY'
+  padding="$(ipc smoke themeValue groupList.paddingY)" || return
+  line="$(ipc smoke themeValue divider.thickness)" || return
+  python3 - "$rows" "$((2 * padding + line))" "${1:-}" <<'PY'
 import json, re, sys
 sys.argv[1] = open(sys.argv[1]).read()
 words = [a for a in sys.argv[1:3] if not re.match(r"^(\[|-?[0-9])", a)]
@@ -993,14 +995,14 @@ if checked == 0 and not out: out.append("gaps=0")
 print(json.dumps(out))
 PY
 }
-geometry expect_poll "required Setup rows are groups a gap apart with a hairline in it" '[]' group_geometry
+geometry expect_poll "the rows of Needs attention are groups a gap apart with a hairline in it" '[]' group_geometry
 group_planted() { group_geometry "$1" | py_reply 'import json,sys; o=json.load(sys.stdin); print(any(sys.argv[1] in e for e in o))' "$2"; }
 expect "control: a second group 8 px lower is refused" True group_planted gap .gap1=
 expect "control: a missing hairline is refused" True group_planted line .hairlines=
 expect "control: a hairline inside the next group is refused" True group_planted low .hairline1=
-settings_press --type RowAction "Review all missing or outdated tools" || fail "the click on the Tools text link failed"
-expect_poll "the Tools link shows the requirement notice with the required command" '["acme.bare", ["vgs-smoke-absent"], ["vgs-smoke-absent"], false]' notice_shown
-expect "the Tools link leaves the Settings window open under the notice" 1 window_count Plugins
+settings_press --type Button Install || fail "the click on Install failed"
+expect_poll "Install shows the requirement notice with the required command" '["acme.bare", ["vgs-smoke-absent"], ["vgs-smoke-absent"], false]' notice_shown
+expect "Install leaves the Settings window open under the notice" 1 window_count Plugins
 expect_poll "the Settings request's notice holds the keyboard" true ipc smoke noticeFocused
 type_keys -k Escape || fail "sending Escape to the notice failed"
 expect_poll "Escape closes the Settings request's notice" null notice_shown
@@ -1019,9 +1021,9 @@ geometry expect_poll "the Details page's rows share the Settings fields' label e
 # The plugin page's header and metadata, on its Details page. The header row is at least
 # `size.control.md` tall; the back button's glyph, not its box, sits on the
 # content edge the page's first hint line starts at; the title's capital centre sits
-# on the row's centre; each read-only metadata row (Author, Version,
-# Source) use the same `row.height` as the Enabled row and setting rows,
-# and consecutive metadata rows sit `stack.row` apart. Each check holds
+# on the row's centre; each read-only metadata row (Author, Version)
+# uses `row.height`. A row with a hint grows to fit the label, hint and
+# field gap. The hidden Settings tab keeps its own boxes. Each check holds
 # within one pixel and reads containment, so a larger theme font passes.
 # The control plants a copy of the same reading with the back button 8 px
 # right, the title 8 px down and the first key/value row 8 px taller,
@@ -1031,7 +1033,7 @@ page_geometry() { # [PLANT]
   rows="$(settings_geometry)" || return
   md="$(ipc smoke themeValue size.control.md)" || return
   row_height="$(ipc smoke themeValue row.height)" || return
-  gap="$(ipc smoke themeValue stack.row)" || return
+  gap="$(ipc smoke themeValue field.gap)" || return
   glyph="$(ipc smoke readShownDescendant window vgs.settings IconButton glyphStart)" || return
   cap="$(ipc smoke readShownDescendant window vgs.settings TitleButton capCentre)" || return
   python3 - "$rows" "$md" "$row_height" "$gap" "$glyph" "$cap" "${1:-}" <<'PY'
@@ -1049,14 +1051,15 @@ def inside(j, i):
         if j == i: return True
         j = rows[j]["parent"]
     return False
-def shown(r): return r["box"][2] > 0 and r["box"][3] > 0
+def shown(r): return r["visible"] and r["box"][2] > 0 and r["box"][3] > 0
 def check(name, got, want):
     if abs(got - want) > 1: out.append("%s=%.2f want=%.2f" % (name, got, want))
 pages = [i for i, r in enumerate(rows) if r["type"] == "PluginPage" and shown(r)]
 if len(pages) != 1: print(json.dumps(["pages=%d" % len(pages)])); sys.exit()
 under = lambda kind: [i for i, r in enumerate(rows) if r["type"] == kind and inside(i, pages[0]) and shown(r)]
 headers, backs, titles = under("PageHeader"), under("IconButton"), under("TitleButton")
-hints = [i for i, r in enumerate(rows) if r["displayedOwner"] and r.get("role") == "hint" and inside(i, pages[0]) and shown(r)]
+hints = [i for i, r in enumerate(rows) if r["displayedOwner"] and r.get("role") == "hint" and inside(i, pages[0]) and shown(r)
+    and headers and r["box"][1] >= rows[headers[0]]["box"][1] + rows[headers[0]]["box"][3]]
 if len(headers) != 1 or not backs or len(titles) != 1 or not hints:
     print(json.dumps(["headers=%d backs=%d titles=%d hints=%d" % (len(headers), len(backs), len(titles), len(hints))])); sys.exit()
 header, back, title = rows[headers[0]], rows[backs[0]], rows[titles[0]]
@@ -1066,17 +1069,19 @@ if plant:
 if header["box"][3] < md - 1: out.append("header.height=%.2f min=%d" % (header["box"][3], md))
 check("back.glyph.x", back["box"][0] + glyph, rows[hints[0]]["box"][0])
 check("title.capCentre", title["box"][1] + cap, header["box"][1] + header["box"][3] / 2)
-field_rows = [dict(r) for i, r in enumerate(rows) if r.get("name") == "fieldRow" and inside(i, pages[0]) and shown(r)]
+field_rows = [i for i, r in enumerate(rows) if r.get("name") == "fieldRow" and inside(i, pages[0]) and shown(r)]
 if plant and field_rows:
-    field_rows[0]["box"] = field_rows[0]["box"][:3] + [field_rows[0]["box"][3] + 8]
+    rows[field_rows[0]]["box"][3] += 8
 if not field_rows:
     out.append("fieldRows=0")
-for n, row in enumerate(field_rows):
-    check("fieldRow%d.height" % n, row["box"][3], row_height)
+for n, i in enumerate(field_rows):
+    lines = [r for r in rows if r["parent"] == i and r["displayedOwner"] and shown(r)]
+    height = max(row_height, sum(r["box"][3] for r in lines) + gap * (len(lines) - 1))
+    check("fieldRow%d.height" % n, rows[i]["box"][3], height)
 print(json.dumps(out))
 PY
 }
-geometry expect_poll "the plugin page's header puts the back glyph on the content edge, the title on its centre and each key/value row at one height" '[]' page_geometry
+geometry expect_poll "the back glyph meets the content edge, the title centres on the header and each Details row fits its text" '[]' page_geometry
 page_planted() { page_geometry shift | py_reply 'import json,sys; o=json.load(sys.stdin); print(all(any(e.startswith(p) for e in o) for p in ("back.glyph.x=", "title.capCentre=", "fieldRow0.height=")))'; }
 expect "control: a shifted back glyph, a lowered title and a taller key/value row are each refused" True page_planted
 type_keys -k Escape || fail "sending Escape to the page failed"
@@ -1187,7 +1192,7 @@ expect "a later write clears the refusal" ok ipc smoke invokeInstance window vgs
 # row disable it.
 expect "the window opens its own page" ok ipc smoke invokeInstance window vgs.settings openPlugin vgs.settings
 expect_poll "its own page is open" '"vgs.settings"' settings_page
-enabled_switch() { ipc smoke scopedWindowGeometry window vgs.settings Field Enabled Switch "" | py_reply 'import sys; print("drawn" if sys.stdin.read().startswith("[") else "absent")'; }
+enabled_switch() { ipc smoke namedWindowGeometry window vgs.settings Switch settings-enabled | py_reply 'import sys; print("drawn" if sys.stdin.read().startswith("[") else "absent")'; }
 expect_poll "its own page draws no Enabled switch" absent enabled_switch
 expected_errors+=('settings: vgs\.settings/action:enable refused: enabled=vgs\.settings reason=always-on')
 expect "the window's toggle is refused for its own plugin" "refused: enabled=vgs.settings reason=always-on" ipc smoke invokeInstanceArgs window vgs.settings setEnabled '{"args":["vgs.settings", false]}'

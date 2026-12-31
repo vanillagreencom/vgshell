@@ -6,8 +6,8 @@ import qs.Ui
 // that states where its value comes from and offers the way back. `source`
 // is `theme`, `user` or `hyprland`, Hyprland's own value while VGS writes
 // none. `themeOffered` says the theme can set the value, so the row names
-// it: Set by theme, the theme's value beside the user's, or Set by your
-// Hyprland config. `hyprland` is what the `hyprland` capability lends,
+// it: the theme's value beside the user's, or Set by your Hyprland config.
+// A value that follows the theme says nothing. `hyprland` is what the `hyprland` capability lends,
 // `values`, `userValues` and `overridden`, and `path` the option the row
 // maps to, from which the row reads `hyprlandValue`, Hyprland's own value
 // while VGS writes none, `hyprlandConfigValue`, the value the user's
@@ -58,11 +58,11 @@ FormRow {
         : source === "user" ? userValue
         : hyprlandValue !== undefined ? hyprlandValue
         : themeOffered ? themeValue : userValue
-    // `config`, `overridden`, `theme`, `user`, `hyprland`, or "" for a
+    // `config`, `overridden`, `user`, `hyprland`, or "" for a
     // row with nothing to say.
     readonly property string messageKind: hyprlandConfigValue !== undefined ? "config"
         : overridden ? "overridden"
-        : themeOffered ? source : ""
+        : themeOffered && source !== "theme" ? source : ""
     readonly property bool offersHyprlandValue: messageKind === "config"
     readonly property bool offersThemeValue: themeOffered && source !== "theme" && messageKind !== "overridden"
     readonly property string configWords: "Hyprland config"
@@ -78,7 +78,6 @@ FormRow {
         switch (kind) {
         case "config": return "Hyprland config sets " + formatValue(hyprlandConfigValue);
         case "overridden": return "Overridden by your Hyprland config";
-        case "theme": return "Set by theme";
         case "user": return "The theme sets " + formatValue(themeValue);
         case "hyprland": return "Set by your Hyprland config";
         case "": return "";
@@ -103,9 +102,6 @@ FormRow {
     // An action is only offered beside a message: every kind that offers
     // one names a source.
     warning: [messageText(messageKind)].concat(actionWords).join(". ")
-    // The smaller role draws the message and its links as small text under
-    // the control.
-    warningRole: "tooltip"
     warningTone: messageKind === "config" || messageKind === "overridden" ? "warning" : "muted"
     warningLink: (messageKind === "config" || messageKind === "overridden" || messageKind === "hyprland" ? [configWords] : []).concat(actionWords)
     onWarningLinkActivated: words => {

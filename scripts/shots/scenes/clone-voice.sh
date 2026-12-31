@@ -1,11 +1,14 @@
 # Sourced by scripts/sandbox-shots.sh.
 
-scene_clone-voice_ships() { [[ $manager_scene == settings && $has_setup_tab == true ]] && ships_plugin vgs.jarvis; }
+scene_clone-voice_ships() { [[ $manager_scene == settings ]] && ships_plugin vgs.jarvis && { "$has_setup_tab" || clone_ships; }; }
 
 scene_clone-voice_init() {
   # The tab the tree draws the Cloned voice row on (status_tab): Details
-  # while the row is a reading, Setup once it is an optional step.
+  # while the row is a reading, Setup on a before tree, Settings beside
+  # the switch on the new page.
   clone_tab=""
+  clone_button=StepButton
+  if "$has_setup_tab"; then clone_button=RowAction; fi
   clone_world_tool="$(dirname -- "$self")/clone-world.py"
   # The world of doubles clone_steps prepares for the mode it runs in.
   clone_world=""
@@ -28,8 +31,8 @@ jarvis_input_label() {
 # model, recording or tier is judged. The local
 # voice is the Large tier, ready: its marker, the world's local-mode at
 # ready and setup-local's own choices for a card its pick takes as Large.
-# Details holds the optional Cloned voice state and its action; Settings
-# holds its switch. The consent shots run the real tui/clone-voice.sh
+# Settings holds the optional Cloned voice state and its action beside
+# its switch. The consent shots run the real tui/clone-voice.sh
 # under gum in a kitty, as dictation-setup does, and close it at its first
 # question, before any download. The clone setup has no launcher entry,
 # so the manager's openTui refuses it as undeclared (listedTuiRequest in
@@ -102,11 +105,12 @@ clone_page() { page_status vgs.jarvis clonedVoiceSetup || fail "the Cloned voice
 
 # clone_step KEY: what the shown tab draws of row KEY, "absent" with no
 # such row. A Details reading draws its published text as its chips. A
-# Setup step draws its step chip and the published text as a line under
+# Settings step draws its published text. A before tree's Setup step
+# draws its step chip and the published text as a line under
 # it, or as its chip while that text warns (Steps.stepView), so it reads
 # the service's published text once drawn there, else "undrawn".
 clone_step() {
-  if [[ $clone_tab != Setup ]]; then
+  if [[ $clone_tab == Details ]]; then
     ipc smoke settingRows "$settings_kind" vgs.settings | py_reply 'import json,sys
 t=sys.stdin.read(); r=json.loads(t) if t.startswith("[") else []
 v=next((x for x in r if x["key"]==sys.argv[1]),None)
@@ -118,7 +122,7 @@ print("absent" if v is None else " / ".join(c[0] for c in v["chips"]))' "$1"
   ipc smoke setupRows "$settings_kind" vgs.settings | py_reply 'import json,sys
 t=sys.stdin.read(); r=json.loads(t) if t.startswith("[") else []
 v=next((x for x in r if x["key"]==sys.argv[1]),None)
-print("absent" if v is None else sys.argv[2] if sys.argv[2] in [c[0] for c in v["chips"]] + v["lines"] else "undrawn")' "$1" "$text"
+print("absent" if v is None else sys.argv[2] if sys.argv[2] in [v.get("text")] + [c[0] for c in v["chips"]] + v["lines"] else "undrawn")' "$1" "$text"
 }
 
 # field_section ID KEY: the Settings section that draws plugin ID's field
@@ -145,17 +149,17 @@ clone_settings_shot() {
 # under the Local voice section on Details, or by its own label on Setup,
 # where steps sort by their reading.
 clone_row_shot() {
-  if [[ $clone_tab == Setup ]]; then
-    clone_anchor_shot "clone-voice-$1-$2-setup" DisplayedText "$(jarvis_status_label clonedVoiceSetup)" 96
+  if [[ $clone_tab != Details ]]; then
+    clone_anchor_shot "clone-voice-$1-$2-${clone_tab,,}" DisplayedText "$(jarvis_status_label clonedVoiceSetup)" 96
   else
     clone_anchor_shot "clone-voice-$1-$2-details" SectionHeader "Local voice"
   fi
 }
 
-# clone_offers LABEL: whether the page shows an enabled RowAction LABEL.
+# clone_offers LABEL: whether the page shows the enabled step action.
 clone_offers() {
   local box
-  box="$(ipc smoke windowGeometry "$settings_kind" vgs.settings RowAction "$1")" || return 1
+  box="$(ipc smoke windowGeometry "$settings_kind" vgs.settings "$clone_button" "$1")" || return 1
   [[ $box == \[* ]] && echo shown || echo absent
 }
 
@@ -577,7 +581,7 @@ open(os.path.join(sys.argv[2],"scenario.json"),"w").write(json.dumps({"start": "
 row=json.load(open(sys.argv[1]))["status"]["clonedVoiceSetup"]
 print(row["actions"]["setup"]["label"]); print(row["actions"]["remove"]["label"])' "$repo/shell/plugins/vgs.jarvis/manifest.json") ||
       fail "the manifest names no Cloned voice step, Set up or Remove action"
-    clone_tab="$(status_tab vgs.jarvis clonedVoiceSetup)" && [[ $clone_tab == Details || $clone_tab == Setup ]] ||
+    clone_tab="$(status_tab vgs.jarvis clonedVoiceSetup)" && [[ $clone_tab == Details || $clone_tab == Setup || $clone_tab == Settings ]] ||
       fail "the Cloned voice row's tab is unreadable: $clone_tab"
     # off: no recording, the setting off.
     clone_page
@@ -587,7 +591,7 @@ print(row["actions"]["setup"]["label"]); print(row["actions"]["remove"]["label"]
     clone_settings_tab "with the Cloned voice off"
     expect_poll "the daemon holds the Cloned voice off" false clone_daemon_setting
     expect_poll "the Local voice field reads the Large pick" false jarvis_select_list_open "$auto"
-    clone_settings_shot "clone-voice-$mode-off-settings"
+    if [[ $clone_tab != Settings ]]; then clone_settings_shot "clone-voice-$mode-off-settings"; fi
     # consent: the real clone setup at its first question, over the
     # Settings tab, then opened by the row's button on its tab,
     # each moved beside the Settings window (clone_arrange_consent),
@@ -603,13 +607,15 @@ print(row["actions"]["setup"]["label"]); print(row["actions"]["remove"]["label"]
         if [[ $(clone_asking) == asking && $(clone_tui_windows) == 1 ]]; then
           clone_window_log "$mode" "settings-tab"
           park_pointer
-          take_posed "clone-voice-$mode-consent-settings"
-          clone_record "clone-voice-$mode-consent-settings" tui settings
+          if [[ $clone_tab != Settings ]]; then
+            take_posed "clone-voice-$mode-consent-settings"
+            clone_record "clone-voice-$mode-consent-settings" tui settings
+          fi
           clone_tui_close "over the Settings tab"
         fi
         clone_page
         rm -f -- "${sandbox:?}/clone-voice-confirm" "${sandbox:?}/clone-voice-confirms"
-        settings_press --type RowAction "$setup_label" || fail "the click on $setup_label failed"
+        settings_press --type "$clone_button" "$setup_label" || fail "the click on $setup_label failed"
         clone_consent_shown "from $clone_tab"
         clone_arrange_consent "from $clone_tab"
         if [[ $(clone_asking) == asking && $(clone_tui_windows) == 1 ]]; then
@@ -657,13 +663,13 @@ print(row["actions"]["setup"]["label"]); print(row["actions"]["remove"]["label"]
     expect_poll "the Cloned voice step offers $remove_label" shown clone_offers "$remove_label"
     clone_row_shot "$mode" cloned
     clone_settings_tab "with the Cloned voice on"
-    clone_settings_shot "clone-voice-$mode-cloned-settings"
+    if [[ $clone_tab != Settings ]]; then clone_settings_shot "clone-voice-$mode-cloned-settings"; fi
     # removed: Remove recording's run ended; the page reports whether the
     # runtime turned the setting off.
     clone_page
     hold_runs
     forget_record
-    settings_press --type RowAction "$remove_label" || fail "the click on $remove_label failed"
+    settings_press --type "$clone_button" "$remove_label" || fail "the click on $remove_label failed"
     expect_poll "the stand-in recording removal run is live" busy key_idle vgs.jarvis/clone-voice-remove
     rm -f -- "${state:?}/voice-reference.wav" "${state:?}/clone-ready.json"
     clone_answer info "Not set up" setup false || fail "the clone status answer is not written"
@@ -675,7 +681,7 @@ print(row["actions"]["setup"]["label"]); print(row["actions"]["remove"]["label"]
     clone_row_shot "$mode" removed
     clone_settings_tab "after the removal"
     printf 'clone-voice: removed-setting mode=%s value=%s\n' "$mode" "$(clone_daemon_setting)"
-    clone_settings_shot "clone-voice-$mode-removed-settings"
+    if [[ $clone_tab != Settings ]]; then clone_settings_shot "clone-voice-$mode-removed-settings"; fi
     # large-not-ready: Large chosen, by Auto here, and not set up yet, as on
     # home when the owner reported it (VGS-2735): the clone probe reads the
     # tier not ready. The row is the tree's own SetupGate's, planted
@@ -695,7 +701,7 @@ console.log(JSON.stringify(gate.clonedVoiceStep(answer, "local", "large", null))
 JSCLONELARGE
 )" || fail "the Large model not ready row is unreadable"
     expect "the Large model not ready row publishes" ok ipc smoke heldStatusSet clonedVoiceSetup "$large_row"
-    page_setup
+    clone_page
     jarvis_label_shot "clone-voice-$mode-large-not-ready" "$(jarvis_status_label clonedVoiceSetup)" 96
   fi
   park_pointer

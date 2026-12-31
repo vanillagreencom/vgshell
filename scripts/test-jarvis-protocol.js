@@ -713,7 +713,7 @@ for (const shown of [
     startText, { ...startText, size: { kind: "unreadable" } }, { ...startText, size: { kind: "read", tokens: 1350, layers: [] } },
     { ...startText, size: { kind: "read", tokens: 9000, layers: ["home/persona", "home/AGENTS.md", "home/skills", "home/MEMORY.md", "home/state"].map(layer => ({ layer, tokens: 100 })) } }])
     assert.equal(JSON.stringify(Protocol.accept(JSON.stringify(shown), "daemon")), JSON.stringify(shown));
-// Setup's opening asks for the home's drift with no field of its own.
+// Opening Settings requests the home's package drift without a separate field.
 assert.equal(Protocol.accept(changed(intent, { intent: "home-drift" }), "shell").intent, "home-drift");
 assert.equal(Protocol.accept(changed(intent, { intent: "main-host-read" }), "shell").intent, "main-host-read");
 {

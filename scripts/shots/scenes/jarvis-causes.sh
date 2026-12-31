@@ -116,7 +116,20 @@ scene_jarvis-causes() { # MODE
     take_posed "jarvis-causes-$1-$phase-$slug-widget"
     park_pointer
     expect_poll "the Jarvis tooltip closes for $label" false tooltip_opened vgs.jarvis
-    jarvis_anchor_shot "jarvis-causes-$1-$phase-$slug-setup" SectionHeader Setup
+    # The four start failures share the same unchecked steps. The daemon
+    # reading on Details carries the distinct cause. The probe timeout is
+    # local to the Local voice reading, while the speech timeout opens Voice.
+    case "$slug" in
+      local-voice)
+        page_setup
+        jarvis_attention_shot "jarvis-causes-$1-$phase-$slug-setup" Voice ;;
+      probe-timeout)
+        page_details
+        jarvis_label_shot "jarvis-causes-$1-$phase-$slug-details" "$(jarvis_status_label localRuntime)" 96 ;;
+      *)
+        page_details
+        jarvis_label_shot "jarvis-causes-$1-$phase-$slug-details" "$(jarvis_status_label daemon)" 96 ;;
+    esac
   done
   settings_close
   expect "disabling vgs.jarvis after cause sheets is allowed" ok ipc shell setPluginEnabled vgs.jarvis false

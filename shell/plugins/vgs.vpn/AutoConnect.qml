@@ -47,22 +47,26 @@ Column {
         width: root.width
         title: root.schema.autoConnect === undefined ? "" : root.schema.autoConnect.group
 
-        Field {
-            width: root.width
-            inline: true
-            label: root.schema.autoConnect === undefined ? "" : root.schema.autoConnect.label
-            info: root.schema.autoConnect === undefined ? "" : root.schema.autoConnect.info
-            error: typeof root.values.autoConnectProblem === "string" ? root.values.autoConnectProblem : ""
+        GroupList {
+            boxed: true
+            padsRows: true
+            Field {
+                width: parent.width
+                inline: true
+                label: root.schema.autoConnect === undefined ? "" : root.schema.autoConnect.label
+                info: root.schema.autoConnect === undefined ? "" : root.schema.autoConnect.info
+                error: typeof root.values.autoConnectProblem === "string" ? root.values.autoConnectProblem : ""
 
-            Select {
-                objectName: "vpn-auto-connect"
-                Accessible.name: "Connect automatically: " + currentText
-                model: root.choices
-                textRole: "label"
-                currentIndex: root.chosenIndex
-                // A saved profile no longer listed; the error line says so.
-                placeholderText: "Profile unavailable"
-                onActivated: index => root.save("autoConnect", index === 0 ? "" : root.choices[index].value)
+                Select {
+                    objectName: "vpn-auto-connect"
+                    Accessible.name: "Connect automatically: " + currentText
+                    model: root.choices
+                    textRole: "label"
+                    currentIndex: root.chosenIndex
+                    // A saved profile no longer listed; the error line says so.
+                    placeholderText: "Profile unavailable"
+                    onActivated: index => root.save("autoConnect", index === 0 ? "" : root.choices[index].value)
+                }
             }
         }
     }

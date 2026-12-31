@@ -22,7 +22,7 @@ Capture takes PNG screenshots. It can save them, copy them, or do both. It also 
 
 Open Plugin settings from the launcher and choose Capture. On Settings, choose whether screenshots save, copy or do both. Leave the folders empty to use Screenshots in your Pictures folder and Screencasts in your Videos folder. A custom folder is an absolute path or starts with `~/`.
 
-Choose recording audio and a camera on the same page. Text languages selects the languages Capture reads; use Install languages on Setup for missing language data. Open with chooses the viewer, editor and player used by capture notifications.
+Choose recording audio and a camera on the same page. Text languages selects the languages Capture reads; use Install languages under it for missing language data. Open with chooses the viewer, editor and player used by capture notifications.
 
 Every saved recording puts its file link on the clipboard, which replaces what the clipboard held. A missing tool opens the install notice for the action that needs it.
 

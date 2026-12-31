@@ -18,7 +18,7 @@ Connect sends gliff's own standard output and error output to the system journal
 
 ## Setup
 
-Both computers need gliff, and the computer you connect to needs SSH on. Open Settings → Plugins → Remote desktop → Setup to install missing tools under Optional tools. SSH on this computer starts the SSH server and keeps it on after a restart when you allow hosting.
+Both computers need gliff, and the computer you connect to needs SSH on. Open Settings → Plugins → Remote desktop. Under Hosting and Computers, Install adds each missing tool. Under Hosting, SSH on this computer starts the SSH server and keeps it on after a restart when you allow hosting.
 
 In System Settings → Remote desktop, select Set up sign-in beside a computer. The setup window asks before it prepares an SSH key and copies it to that computer. Type the other computer's password and any key passphrase there. VGS does not see or keep them.
 

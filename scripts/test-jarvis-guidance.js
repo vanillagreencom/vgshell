@@ -360,7 +360,7 @@ world("jg", root => {
             // names both values and routes to communication's Reader modes,
             // which the persona's required guidance holds and help reads:
             // VGS sends no copy of that rule. No choices, or no home, adds
-            // none, and the Setup page's size names no such layer.
+            // none, and the Conversation start text size names no such layer.
             for (const [technical, style] of [["off", "concise"], ["on", "fun"], ["off", "friendly"], ["on", "concise"]]) {
                 const what = row.class + " " + technical + "/" + style;
                 const replied = logic.compose(row.engine, row.class, row.language, full, { technical, style });

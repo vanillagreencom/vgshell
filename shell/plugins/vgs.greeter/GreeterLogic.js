@@ -438,26 +438,24 @@ function promptAnswer(responseRequired, echoResponse, pending) {
 // The `greeter` status: the step's reading as the Settings row shows it,
 // { tone, text, action, available?, hint? }, or null, which clears the
 // entry, while the step has no reading, so the row reads Checking. `text`
-// is the short state under the step's chip and `hint` the sentence under
-// it. A step that reads
-// ready is done, in the ok tone. Set up is offered while it reads needed
+// names the state and `hint` explains it in Needs attention. A ready step
+// leaves that group. Set up is offered while the step reads needed
 // or nixos, in the warning tone of an open step. Every reading but nixos
 // carries its own hint, which replaces the manifest's, so the manifest's
 // hint, true in every state, shows only while the step is unreported and
 // beside the NixOS snippet. While greetd is missing
-// the step names the `tools` action, which the Setup tab draws as Review
-// all missing or outdated tools: the manifest declares greetd a required
-// tool, so that review installs it. Every other reading offers the user no
+// the step names the `tools` action and waits for greetd's own row, which
+// installs it: the manifest declares greetd a required tool. Every other reading offers the user no
 // action and does not wait on them, so it says `available: false` in the
 // info tone (PluginLogic.statusDeclarationFits), and its hint says why and
 // the one thing that changes it: install VGS for all users, which the
 // manifest's link on the entry opens, Turn Login screen off and on, which
 // opens the plugin's Settings tab where its Enabled switch is, or what
 // someone else must do. Hyprland is no declared requirement of this
-// plugin, so the review would not list it, and its reading offers no
+// plugin, so no row installs it, and its reading offers no
 // action. A probe that could not answer, or names a reason this table
-// does not know, reads the same as unknown, so a failed check raises no
-// Setup needed.
+// does not know, reads the same as unknown, so a failed check counts as
+// no problem.
 var STEP_STATES = ["ready", "needed", "nixos", "absent", "denied", "unknown"];
 var GREETD_MISSING = "greetd-missing";
 // [text, hint] per reason that reads Not available.
@@ -541,7 +539,7 @@ function unattendedRestartState(step, choices, saved) {
                 hint: mode === "always" ? RESTART_RISK : "The next restart can skip both password prompts",
                 action: mode, actionValue: mode };
         }
-        reading = ["Choice unavailable", "Pick a different duration in [Settings](page:vgs.greeter/Settings/unattendedRestartMode)"];
+        reading = ["Choice unavailable", "Pick a [different duration](page:vgs.greeter/Settings/unattendedRestartMode)"];
     } else if (step.state === "absent" || step.state === "nixos") {
         reading = ["Boot setup unsupported", "This needs a supported encrypted disk, security chip and VGS login screen"];
     } else if (step.state === "denied") {

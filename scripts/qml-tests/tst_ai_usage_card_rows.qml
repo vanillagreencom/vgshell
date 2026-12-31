@@ -55,9 +55,9 @@ Item {
             tryVerify(() => label("Resets") !== null, 5000, "the card draws Resets after its API credits");
             const title = label("Codex"), weekly = label("Weekly limit"), credits = label("API credits"), resets = label("Resets");
             verify(title !== null && weekly !== null && credits !== null && resets !== null);
-            compare(title.role, "eyebrow");
-            compare(String(title.color), String(Qt.color(Theme.text.eyebrow.color)));
-            compare(title.font.pixelSize, Theme.text.eyebrow.size);
+            compare(title.role, "subheader");
+            compare(String(title.color), String(Qt.color(Theme.text.subheader.color)));
+            compare(title.font.pixelSize, Theme.text.subheader.size);
             const values = [label("4%"), label("10"), label("3")];
             verify(values.every(value => value !== null));
             const rows = [weekly, credits, resets];

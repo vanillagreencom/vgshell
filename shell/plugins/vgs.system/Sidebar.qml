@@ -210,6 +210,7 @@ FocusScope {
                         function rowAt(index) { return rows.itemAt(index); }
                         width: body.width
                         title: modelData.name
+                        titleRole: "subheader"
                         rowSpacing: 0
                         spaceAbove: Theme.navList.headingSpace
                         spaceBelow: Theme.navList.headingGap

@@ -86,7 +86,7 @@ Column {
         implicitHeight: heading.implicitHeight
         Label {
             id: heading
-            role: "eyebrow"
+            role: "subheader"
             width: parent.width - (spinner.visible ? spinner.width + Theme.stack.inline : 0)
             elide: Text.ElideRight
             text: root.idle ? Logic.words(root.extend).heading : root.active ? root.words.active
@@ -296,8 +296,8 @@ Column {
             : root.receiver.phase === "starting" ? "Starting AirPlay"
             : root.receiver.phase === "stopping" ? "Stopping AirPlay"
             : block === "tools" ? "AirPlay needs another program. " + action
-            : block === "discovery" ? action ? "The service that finds devices is off. " + action : "Check the service that finds devices in Setup."
-            : block === "firewall" ? action ? "Your firewall blocks AirPlay to this computer. " + action : root.values.receiverFirewall?.hint || "Check the firewall in Setup."
+            : block === "discovery" ? action ? "The service that finds devices is off. " + action : root.values.discovery?.hint || "Check the discovery service on this computer"
+            : block === "firewall" ? action ? "Your firewall blocks AirPlay to this computer. " + action : root.values.receiverFirewall?.hint || "Check the firewall on this computer"
             : block === "offline" ? root.receiver.phase === "ended" ? "AirPlay stopped. Reconnect to Wi-Fi or Ethernet." : "Connect to Wi-Fi or Ethernet."
             : root.receiver.phase === "ended" ? "AirPlay stopped. Turn it on again." : ""
         hintLink: action

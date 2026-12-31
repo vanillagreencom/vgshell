@@ -599,7 +599,7 @@ function bluetoothWakeReading(code, text) {
 function wakeSourcesValue(step, bluetooth) {
     if (!step) return { tone: "info", text: "Checking", pending: true };
     if (step.state === "needed" || step.state === "nixos")
-        return { tone: "info", text: "Setup needed", action: true, hint: "Allow wake source changes before VGS can apply these settings." };
+        return { tone: "info", text: "Not allowed yet", action: true, hint: "Allow wake source changes before VGS can apply these settings." };
     if (step.state !== "ready") return { tone: "info", text: "Not available", available: false,
         hint: step.state === "absent" ? "No connected USB device supports wake from sleep"
             : step.state === "denied" ? "USB wake setup is not permitted on this computer"

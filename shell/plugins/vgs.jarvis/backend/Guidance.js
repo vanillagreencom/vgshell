@@ -4,7 +4,7 @@
 // classes are "duplex" (the voice model), "text" or "local" (a brain). The
 // local chained consumer appends afterToolResult as instructions after EACH
 // tool result. overBudget holds the causes of the texts over their budget,
-// which the Setup page names. size is { home, start }: home each home
+// which the Conversation start text row names. size is { home, start }: home each home
 // layer's { layer, bytes } in layer order, start the bytes of the whole
 // instructions, which the Jarvis page shows as tokens(). home is
 // the user's Jarvis home folder or null: a brain gets the base package's
@@ -137,7 +137,7 @@ function userFolderFacts({ HOME: home, XDG_CONFIG_HOME: config }) {
 // the causes of the texts over their budget, in that order. A voice rules
 // mark Home refuses, or one naming a file that is absent or a link, is a
 // cause there too and loads no rules: the conversation starts without them. Each text loads whole whatever its size,
-// and a budget only informs, so Setup names the text over it (owner decision
+// and a budget only informs, so its row names the text over it (owner decision
 // C, VGS-1771): a cut persona would read as the user's own words, a cut memory
 // index would hide the notes below the cut, and a refusal would stop Jarvis
 // over a file the user can shorten later. A skill set over Home's entry bound
@@ -233,7 +233,7 @@ function compose(engine, brainClass, language, home = null, replies = null, envi
         homeSize.push(Object.freeze({ layer: name, bytes: Buffer.byteLength(text) }));
     }
     // The choices are the home's settings, so a consumer with no home text
-    // gets none; the Setup page's start-text reading names no such layer.
+    // gets none; the start-text reading names no such layer.
     if (home !== null && replies !== null) {
         if (typeof replies.technical !== "string" || typeof replies.style !== "string") throw new Error("jarvis: guidance=replies");
         names.push("home/replies");

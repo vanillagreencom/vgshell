@@ -3507,7 +3507,7 @@ async function cases(kit, server, only = null, mutation = false) {
                 { "qs.Commons 1.0": { PageReference: references } });
             assert.equal(view.faultKind(w.s().fault), "dictationFailed", "the terminal refusal shows its dictation message");
             const targets = references.references(view.faultText(w.s().fault, w.s().engine.kind, null).action).links;
-            // Voice's Setup shows no problem for a recording voxtype failed
+            // Voice Settings shows no problem for a recording voxtype failed
             // to stop, so the card links to none; its View log and Send to
             // agent take the error further.
             assert.deepEqual(Array.from(targets, target => [target.page, target.tab]), [],

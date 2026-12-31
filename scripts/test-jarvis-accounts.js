@@ -1393,10 +1393,8 @@ world(async () => {
         const reference = require("node:vm").createContext({});
         require("node:vm").runInContext(fs.readFileSync(path.join(tree, "shell", "Commons", "PageReference.js"), "utf8").replace(/^\.pragma.*$/m, ""), reference);
         const target = reference.parse(update);
-        // The line is drawn in the Accounts row on Details; Pi is an
-        // optional tool, so it links Setup, whose Optional tools step offers
-        // the Review action it names.
-        assert.deepEqual([target.page, target.tab, update.includes("Review all missing or outdated tools")], ["vgs.jarvis", "Setup", true], "the account tool correction links the Review action");
+        // Pi is an optional tool, so its own row on Settings offers the update.
+        assert.deepEqual([target.page, target.tab], ["vgs.jarvis", "Settings/tool:pi"], "the account tool correction links the row that updates it");
         assert.ok(update.length <= 200 && !update.endsWith("."));
         assert.equal(signedOut(false), "", "a signed-out row has no hint");
         plain(signedOut(true));

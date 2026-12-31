@@ -61,7 +61,6 @@ const CASES = [
     ["refused: idle-setting=lock reason=stale", /changed on another page/],
     ["refused: idle-setting=lock owner=vgs.lock reason=off", /Turn on the plugin that locks the screen to change this time/],
     ["refused: idle-setting=lock owner=none", /No plugin that locks the screen is installed/],
-    ...["unknown", "undrawn"].map(reason => [`refused: page-target=Settings/home reason=${reason}`, /names a row this page does not show/]),
     ["refused: preview=voice reason=none", /cannot play a preview now/],
     ["refused: add-choice=voiceAccount reason=undeclared", /no longer offers that entry/],
     ["build failed: service: file:///fixture/Service.qml:12: No such type", /plugin could not start/],
@@ -307,11 +306,16 @@ function verifyPageRoutes(logic, source) {
     const pages = load(path.join(core, "..", "Commons", "PageReference.js"));
     ctx.Qt = { OtherFocusReason: "other" };
     ctx.PageReference = pages;
-    ctx.rowOf = id => id === "vgs.sounds" ? { kinds: ["pane"] } : id === "acme.setup" ? { kinds: ["service"] } : null;
+    ctx.Steps = load(path.join(dir, "Steps.js"), { "qs.Commons 1.0": { SetupState: load(path.join(core, "..", "Commons", "SetupState.js")) } });
+    ctx.rowOf = id => id === "vgs.sounds" ? { kinds: ["pane"], schema: { volume: {} } } : id === "acme.setup" ? { kinds: ["service"], schema: {} } : null;
     for (const [id, tab, route, reply] of [
         ["vgs.sounds", "", "pane", "ok"],
-        ["vgs.sounds", "Setup", "settings", "ok"],
-        ["vgs.sounds", "Setup/wakeSources", "settings", "ok"],
+        ["vgs.sounds", "Settings", "pane", "ok"],
+        ["vgs.sounds", "Settings/volume", "pane", "ok"],
+        ["vgs.sounds", "Settings/wakeSources", "settings", "ok"],
+        ["vgs.sounds", "Settings/tool:hdparm", "settings", "ok"],
+        ["vgs.sounds", "Settings/Attention", "settings", "ok"],
+        ["vgs.sounds", "Settings/Keys", "settings", "ok"],
         ["acme.setup", "", "settings", "ok"],
         ["acme.setup", "Details", "settings", "ok"],
         ["vgs.nosuch", "", "settings", "unknown: vgs.nosuch"]
@@ -337,7 +341,7 @@ function verifyPageRoutes(logic, source) {
     assert.equal(reference.page, "vgs.jarvis");
     assert.equal(reference.tab, "Details/echoRoute");
     const calls = [];
-    ctx.rowOf = id => id === jarvis.id ? { kinds: jarvis.kinds } : null;
+    ctx.rowOf = id => id === jarvis.id ? { kinds: jarvis.kinds, schema: jarvis.schema } : null;
     ctx.shell.manager.openPane = id => { calls.push(["pane", id]); return "ok"; };
     ctx.openPlugin = (id, reason, tab) => { calls.push(["settings", id, reason, tab]); return "ok"; };
     assert.equal(ctx.openPage(reference.page, reference.tab), "ok");
@@ -471,10 +475,10 @@ fs.mkdirSync(path.join(temp, "Commons"));
 fs.symlinkSync(path.join(path.dirname(file), "SettingValues.js"), path.join(temp, "Commons", "SettingValues.js"));
 let controls = 0;
 try {
-    const paneRoute = '        if (row !== null && row.kinds.indexOf("pane") !== -1 && PageReference.place(tab).tab !== "Setup" && tab !== "Settings/Keys") return openPane(id);\n';
+    const paneRoute = '        if (row !== null && row.kinds.indexOf("pane") !== -1 && !ownRow) return openPane(id);\n';
     assert.equal(windowSource.split(paneRoute).length, 2);
     assert.throws(() => verifyPageRoutes(logic, windowSource.replace(paneRoute, "")));
-    assert.throws(() => verifyPageRoutes(logic, windowSource.replace(paneRoute, paneRoute.replace(' && PageReference.place(tab).tab !== "Setup"', ""))));
+    assert.throws(() => verifyPageRoutes(logic, windowSource.replace(paneRoute, paneRoute.replace(" && !ownRow", ""))));
     controls += 2;
     const patterns = source.match(/^    \[\/.*$/gm);
     assert.ok(patterns.length >= 30, "extractor: mapper pattern table incomplete");

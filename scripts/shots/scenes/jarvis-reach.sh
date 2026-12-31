@@ -83,7 +83,9 @@ scene_jarvis-reach() { # MODE
   expect_poll "the Jarvis console maps for the forwarding warning" 1 window_count Jarvis
   jarvis_reach_capture "jarvis-reach-$1-unavailable" no-home Settings/home
   expect "the unreadable main computer publishes" ok ipc smoke heldStatusSet mainReach '{"kind":"satellite","host":"not a host","reachable":null,"cause":"setting-invalid","checkedAt":null}'
-  jarvis_reach_capture "jarvis-reach-$1-setting-invalid" setting-invalid Setup/jarvisMain
+  local main_tab=Settings
+  if "$has_setup_tab"; then main_tab=Setup; fi
+  jarvis_reach_capture "jarvis-reach-$1-setting-invalid" setting-invalid "$main_tab/jarvisMain"
   local before="$failures"
   if devices_ready jarvis-reach; then
     if jarvis_reach_tailscale_setup && [[ $failures == "$before" ]]; then
