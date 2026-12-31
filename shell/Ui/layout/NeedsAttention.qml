@@ -45,8 +45,7 @@ Section {
     visible: problems.length > 0
 
     GroupList {
-        boxed: true
-        padsRows: true
+        rowStyle: "settings"
         width: root.width
 
         Repeater {

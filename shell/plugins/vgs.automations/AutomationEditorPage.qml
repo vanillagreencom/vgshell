@@ -87,8 +87,7 @@ FocusScope {
                     visible: page.draft.sync !== undefined
 
                     GroupList {
-                        boxed: true
-                        padsRows: true
+                        rowStyle: "settings"
                         Field {
                             label: "Name"
                             width: parent.width
@@ -244,8 +243,7 @@ FocusScope {
                     width: parent.width
 
                     GroupList {
-                        boxed: true
-                        padsRows: true
+                        rowStyle: "settings"
                         Field {
                             id: networkField
                             width: parent.width

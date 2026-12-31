@@ -47,8 +47,7 @@ FocusScope {
 
         GroupList {
             width: parent.width
-            boxed: true
-            padsRows: true
+            rowStyle: "settings"
 
             ValueSourceRow {
                 id: radiusRow

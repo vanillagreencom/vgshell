@@ -31,8 +31,7 @@ Section {
     }
 
     GroupList {
-        boxed: true
-        padsRows: true
+        rowStyle: "settings"
         Field {
             objectName: "vpn-kill-switch-field"
             width: parent.width

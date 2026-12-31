@@ -81,7 +81,7 @@ import qs.Ui
 // or a Field that holds it, which takes `inkTop` as its top padding. The
 // row box stays `row.height` either way, and a row under anything that is
 // no key/value row, such as a section's heading, keeps that item's
-// spacing. In a GroupList that pads its rows the box places them, so a row
+// spacing. In a GroupList that pads its rows the list places them, so a row
 // reads none above it there.
 Item {
     id: root
@@ -157,7 +157,7 @@ Item {
                     return list === null && item.keyValueRow === true ? { item: item, room: room + holder.spacing } : null;
                 }
             }
-            if (list !== null && list.padsRows) return null;
+            if (list !== null && list.dividedRows) return null;
             if (list === null) room += holder.topPadding;
             at = list === null ? holder : list;
         }
