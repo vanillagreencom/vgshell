@@ -2,7 +2,7 @@
 
 Read when changing execution or source admission for attended updates. The [manifest](manifest.json) declares the all-source and single-source TUIs. Both use [tui/pipeline.sh](tui/pipeline.sh). Its header defines invocation, source order, paths and exits. [bin/facts](bin/facts) translates runner JSON for the pipeline.
 
-On Arch, the [Auto update rules](../../../docs/architecture/commands-are-data.md#packages) govern daily pacman and mise upgrades. AUR builds, VGS updates, Qt repair and VGS snapshots belong to the attended pipeline.
+On Arch, the [Auto update rules](../../../docs/architecture/commands-are-data.md#packages) govern the daily run: pacman and mise upgrades, then builds of AUR packages and VGS that install nothing. The package owner prepares them and keeps the record. [tui/prepared.sh](tui/prepared.sh) installs them after the user's press through `vgshell pkg install-prepared`. The attended pipeline does not use the prepared files. Qt repair and VGS snapshots belong to the attended pipeline.
 
 ## Transaction boundaries
 

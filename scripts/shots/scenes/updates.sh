@@ -73,6 +73,31 @@ else:
     print("pending")'
 }
 
+# updates_source_rows scroll|view: the four source rows with their texts in
+# the page's view. `scroll` prints the position that centres them, `view`
+# prints `whole` once they lie in the view clear of its fades.
+updates_source_rows() {
+  local label box view fade boxes=()
+  for label in "System packages" "Developer tools (mise)" "AUR packages" "VGS"; do
+    box="$(ipc smoke shownWindowGeometry "$settings_kind" vgs.settings Field "$label")" || return 1
+    [[ $box == "["* ]] || { echo "row=$label $box"; return; }
+    boxes+=("$box")
+  done
+  view="$(ipc smoke viewHolding "$settings_kind" vgs.settings "AUR packages")" || return 1
+  fade="$(ipc smoke themeValue scrollArea.fadeHeight)" || return 1
+  python3 -c 'import json,sys
+view, fade, *rows = map(json.loads, sys.argv[2:])
+top, height, y = view["box"][1], view["box"][3], view["contentY"]
+start, end = min(r[1] for r in rows), max(r[1] + r[3] for r in rows)
+if sys.argv[1] == "scroll":
+    print(max(0, round(y + (start + end) / 2 - top - height / 2)))
+else:
+    above = top + (fade if y > 0 else 0)
+    below = top + height - (fade if y + height < view["contentHeight"] else 0)
+    whole = above <= start and end <= below and all(r[2] > 0 and r[3] > 0 for r in rows)
+    print("whole" if whole else "cut rows=%s view=%s" % (rows, view))' "$1" "$view" "$fade" "${boxes[@]}"
+}
+
 updates_auto_settings() { # MODE
   local box saved="$sandbox/updates-$1-shell.json" slot
   expect "the time is hidden while Auto update is off" absent updates_auto_time
@@ -113,6 +138,15 @@ PY
   take "updates-$1-settings-on"
   box="$(surface_box "$settings_surface")" || return 1
   record_item "updates-$1-settings-on" "$box"
+  if tree_has shell/plugins/vgs.updates/manifest.json '"autoSystem"'; then
+    local at
+    at="$(updates_source_rows scroll)" && [[ $at =~ ^[0-9]+$ ]] || { fail "the source switches are unreadable: ${at:-no reply}"; return 1; }
+    ipc smoke scrollTo "$settings_kind" vgs.settings "$at" >/dev/null || return 1
+    expect_poll "the four source switches are whole in view" whole updates_source_rows view
+    take "updates-$1-settings-sources"
+    record_item "updates-$1-settings-sources" "$box"
+    ipc smoke scrollTo "$settings_kind" vgs.settings 0 >/dev/null || return 1
+  fi
   if "$has_setup_tab"; then
     page_setup
     expect_poll "Setup offers access for Auto update" "Set up access" updates_setup_reading
@@ -140,28 +174,80 @@ PY
   settings_scroll_to 0 || return 1
 }
 
+updates_prepared_empty='{"args":[{"run":null,"open":false,"reviewed":true,"ready":[],"flagged":[],"waiting":[]}]}'
+
+# updates_prepared_shot NAME READING: the prompt over READING, planted as
+# the answer of `vgshell pkg prepared`. Nothing here is built, and an empty
+# answer ends the prompt, so no answer is written either.
+updates_prepared_shot() {
+  local layer box
+  ipc smoke invokeInstanceArgs service vgs.updates takePrepared "{\"args\":[$2]}" >/dev/null || return 1
+  expect_poll "the $1 prompt is mapped" 1 layer_count vgs:panel
+  summon_drawn panel vgs.updates || return 1
+  park_pointer
+  take "$1"
+  layer="$(surface_box vgs:panel)" || return 1
+  box="$(ipc smoke descendantGeometry panel vgs.updates | py_reply 'import json,sys
+layer = json.loads(sys.argv[1])
+box = next(row["box"] for row in json.load(sys.stdin) if row["type"] == "PreparedNotice")
+print(json.dumps([layer[0] + box[0], layer[1] + box[1], box[2], box[3]]))' "$layer")" || return 1
+  record_item "$1" "$box"
+  ipc smoke invokeInstanceArgs service vgs.updates takePrepared "$updates_prepared_empty" >/dev/null || return 1
+  expect_poll "the $1 prompt is gone" 0 layer_count vgs:panel
+}
+
+updates_prepared_ready='{"base":"vsys-bin","tree":"a1","names":["vsys-bin"],"version":"1.4.2-1","reviewed":true}'
+updates_prepared_unreviewed='{"base":"example-tools","tree":"c3","names":["example-tools"],"version":"2.4.1-1","reviewed":false}'
+
+# updates_prepared_mixed OPEN: a reading with a package in each state.
+updates_prepared_mixed() {
+  printf '{"run":"shots-1","open":%s,"reviewed":true,"ready":[%s,%s],"flagged":[%s],"waiting":[%s]}' "$1" "$updates_prepared_ready" "$updates_prepared_unreviewed" \
+    '{"base":"example-sync","tree":"b2","names":["example-sync"],"version":"0.9.3-2","reviewed":true,"concerns":["The recipe downloads a program that no checksum covers."],"brings":["example-helper"]}' \
+    '{"names":["example-cli"],"reason":"It needs example-lib first. Use Update all."}'
+}
+
+updates_prepared_shots() { # MODE
+  updates_prepared_shot "updates-$1-prepared" "$(updates_prepared_mixed true)" || return 1
+  updates_prepared_shot "updates-$1-prepared-unreviewed" '{"run":"shots-1","open":true,"reviewed":false,"ready":['"$updates_prepared_unreviewed"'],"flagged":[],"waiting":[]}'
+}
+
+# Whether the notice names each package of the mixed reading by its state.
+updates_prepared_named() {
+  ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto text | py_reply 'import json,sys
+lines = json.load(sys.stdin).split("\n")
+want = ["vsys-bin: Ready to install.", "example-tools: Ready to install, but not reviewed.",
+        "example-sync: The AI review found a concern.", "example-cli: It needs example-lib first. Use Update all."]
+print(all(line in lines for line in want))'
+}
+
 updates_auto_notice() { # MODE CASE
-  local dir="$home/.local/state/vgshell/updates/auto" box name="updates-$1-auto" title
+  local dir="$home/.local/state/vgshell/updates/auto" box name="updates-$1-auto" title causes=old
+  # Each tree's notice shows the causes its own runner writes.
+  if tree_has bin/vgshell-pkg 'only when you press Install or Update all.'; then causes=new; fi
   case "$2" in
     3) title="Last Auto update left 3 packages unchanged" ;;
     7) name+="-seven"; title="Last Auto update left 7 packages unchanged" ;;
+    prepared) name+="-prepared"; title="Last Auto update left 4 packages unchanged" ;;
     permission|qt) name+="-$2"; title="Auto update failed" ;;
     *) return 1 ;;
   esac
-  python3 - "$dir" "$2" <<'PY' || return 1
+  python3 - "$dir" "$2" "$causes" <<'PY' || return 1
 import json, pathlib, sys, time
 folder = pathlib.Path(sys.argv[1])
 run = "shots-1"
 log = folder / run / "update.log"
 log.parent.mkdir(parents=True)
 now = int(time.time() * 1000)
-aur = "Use Update all to review and install this AUR package."
+aur, vgs = {
+    "new": ("AUR packages install only when you press Install or Update all.", "VGS installs only when you press Install or Update all."),
+    "old": ("Use Update all to review and install this AUR package.", "Use Update all to update VGS."),
+}[sys.argv[3]]
 case = sys.argv[2]
-count = 3 if case in ("permission", "qt") else int(case)
+count = {"permission": 3, "qt": 3, "prepared": 4}.get(case) or int(case)
 packages = [dict(name=name, source="aur", pending=True, result="unchanged", reason=reason, cause=cause)
             for name, reason, cause in [
                 ("vsys-bin", "aur", aur),
-                ("vgshell-git", "vgs", "Use Update all to update VGS."),
+                ("example-sync", "aur", aur) if case == "prepared" else ("vgshell-git", "vgs", vgs),
                 ("example-tools", "aur", aur),
                 ("example-cli", "aur", aur),
                 ("example-docs", "aur", aur),
@@ -170,8 +256,9 @@ packages = [dict(name=name, source="aur", pending=True, result="unchanged", reas
 mise = dict(status="failed", cause="The download timed out.", exit=1)
 result = dict(run=run, startedAt=now-900000, endedAt=now-720000, status="finished", cause="",
               systemExit=0, incomplete=False, restart=False, log=run+"/update.log")
-if case in ("permission", "qt"):
+if case in ("permission", "qt", "prepared"):
     mise = dict(status="finished", cause="", exit=0)
+if case in ("permission", "qt"):
     result["status"] = "failed"
     if case == "permission":
         del result["systemExit"]
@@ -188,7 +275,11 @@ PY
   ipc smoke invokeInstance service vgs.updates readAutoOutcome '' >/dev/null || return 1
   expect_poll "the notice offers the bound log" '"See log"' ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto linkText
   expect_poll "the notice shows the $2 outcome" "\"$title\"" ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto title
-  if [[ $2 == permission ]]; then
+  if [[ $2 == prepared ]]; then
+    ipc smoke invokeInstanceArgs service vgs.updates takePrepared "{\"args\":[$(updates_prepared_mixed false)]}" >/dev/null || return 1
+    expect_poll "the notice names each prepared package by its state" True updates_prepared_named
+    expect_poll "the notice links to the prompt" '["Show prepared packages"]' ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto links
+  elif [[ $2 == permission ]]; then
     expect_poll "the notice offers access recovery" '["Set up access in Updates"]' ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto links
   elif [[ $2 == qt ]]; then
     expect_poll "the Qt notice has no access action" '[]' ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto links
@@ -203,6 +294,9 @@ PY
   take "$name"
   box="$(surface_box window:Updates)" || return 1
   record_item "$name" "$box"
+  if [[ $2 == prepared ]]; then
+    ipc smoke invokeInstanceArgs service vgs.updates takePrepared "$updates_prepared_empty" >/dev/null || return 1
+  fi
   rm -f -- "$dir/outcome.json" "$dir/shots-1/update.log"
   rmdir -- "$dir/shots-1" "$dir"
   ipc smoke invokeInstance service vgs.updates readAutoOutcome '' >/dev/null || return 1
@@ -326,6 +420,9 @@ scene_updates() { # MODE
     updates_auto_notice "$1" 3 || fail "the Auto update notice shot failed"
     updates_auto_notice "$1" 7 || fail "the seven-package Auto update notice shot failed"
     updates_auto_notice "$1" permission || fail "the missing access notice shot failed"
+    if tree_has shell/plugins/vgs.updates/Service.qml 'function takePrepared('; then
+      updates_auto_notice "$1" prepared || fail "the prepared packages notice shot failed"
+    fi
     updates_qt_shot "$1" || fail "the Qt mismatch notice shot failed"
   fi
   # A refresh can replace the cache while the window is open. Build the
@@ -351,6 +448,9 @@ PY
   record_item "updates-$1-aur" "$box"
   expect "the Updates window hides" ok ipc shell hide window vgs.updates
   expect_poll "the Updates window is gone" closed updates_window
+  if tree_has shell/plugins/vgs.updates/Service.qml 'function takePrepared('; then
+    updates_prepared_shots "$1" || fail "the prepared packages shots failed"
+  fi
   rm -f -- "${home:?}/.local/state/vgshell/updates/outcome.json"
   ipc smoke invokeInstance service vgs.updates readOutcome '' >/dev/null || fail "the updates service could not drop the planted outcome"
   expect_poll "the updates service drops the planted outcome" none updates_last_run

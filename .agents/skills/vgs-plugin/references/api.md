@@ -179,13 +179,15 @@ by removing the optional saved preference. It starts no review or install.
 
 ### Auto update choice
 
-Only a user press in the bundled Settings window or a bundled pane may call `shell.manager.setSetting(id, "autoUpdate", value)` for the enabled bundled service holding `autoUpdate`. A boolean starts the fixed attended terminal, including a repeat choice to repair access. Here `ok` means the launch was accepted. The previous choice stays in effect until the exact run succeeds and the core confirms the guarded write. Configuration reads and direct setting writes start no terminal.
+Only a user press in the bundled Settings window or a bundled pane may call `shell.manager.setSetting(id, key, value)` with key `autoUpdate` or `autoSystem` for the enabled bundled service holding `autoUpdate`. The right to start a system upgrade is due while both settings are on. A press that changes the right starts the fixed attended terminal. Any other press saves the setting at once. For the terminal, `ok` means the launch was accepted, and the previous choice stays in effect until the exact run succeeds and the core confirms the guarded write. Configuration reads and direct setting writes start no terminal.
 
-The bundled service may call `shell.autoUpdate.retryAccess()` once inside the handler of a published `autoAccess` Setup action pressed in Settings. The core takes the direction from the saved choice and opens the same terminal without writing the setting. A direct call, a delayed call or a call from another instance is refused.
+The bundled service may call `shell.autoUpdate.retryAccess()` once inside the handler of a published `autoAccess` Setup action pressed in Settings. The core takes the direction from the two saved settings and opens the same terminal without writing the setting. A direct call, a delayed call or a call from another instance is refused.
+
+`shell.autoUpdate.autoRight(settings)` returns whether the plugin's `settings` need the right.
 
 `shell.autoUpdate.autoGrantReport(done, output, errors)` judges the service's own `vgshell sudo auto-status` read. Pass the process completion `{ code, status }` or null on a failed start, then stdout and stderr. The package runner uses the same judge. Only a clean exit and one exact line return `active` or `inactive`. All other readings return `unknown`.
 
-`shell.manager.autoAccess` and `shell.autoUpdate.access` expose the same read-only, bindable `{ pending, wanted, result, grant }`. `wanted` is the requested boolean or null if unknown. `result` is `idle`, `pending`, `saved`, `repaired` for a successful Setup retry, `failed`, `stale` for a changed owner or configuration, or `unconfirmed` for a missing result or unconfirmed save. `grant` is the terminal's last proof, `active`, `inactive` or `unknown`. Read current access independently. A restarted shell may observe a live terminal but cannot save its choice.
+`shell.manager.autoAccess` and `shell.autoUpdate.access` expose the same read-only, bindable `{ pending, wanted, result, grant }`. `wanted` is whether the requested choice needs the right, or null if unknown. `result` is `idle`, `pending`, `saved`, `repaired` for a successful Setup retry, `failed`, `stale` for a changed owner or configuration, or `unconfirmed` for a missing result or unconfirmed save. `grant` is the terminal's last proof, `active`, `inactive` or `unknown`. Read current access independently. A restarted shell may observe a live terminal but cannot save its choice.
 
 ### Layer glass
 

@@ -1185,16 +1185,18 @@ Singleton {
     // choice. Never replay a refused save against a newer configuration.
     function commitAutoChoice(choice) {
         const manifest = Registry.manifests[choice.manifest.id];
+        const settings = Logic.deliveredSettings(Config.effective, manifest).settings;
+        const before = settings[choice.key];
+        settings[choice.key] = choice.value;
         if (manifest !== choice.manifest || Registry.autoChoiceOwner(manifest.id) !== choice.owner ||
-                Logic.deliveredSettings(Config.effective, manifest).settings.autoUpdate !== choice.before ||
+                before !== choice.before || Logic.autoRight(settings) !== choice.wanted ||
                 Config.compareUserFile(choice.userText) !== "") return "stale";
         if (choice.repair) return "repaired";
-        if (setSetting(manifest.id, "autoUpdate", choice.wanted) !== "ok") return "unconfirmed";
+        if (setSetting(manifest.id, choice.key, choice.value) !== "ok") return "unconfirmed";
         if (Config.compareUserFile(Config.userText) !== "" ||
-                Logic.deliveredSettings(Config.effective, manifest).settings.autoUpdate !== choice.wanted)
+                Logic.deliveredSettings(Config.effective, manifest).settings[choice.key] !== choice.value)
             return "unconfirmed";
-        if (choice.before !== choice.wanted)
-            PluginStatus.chosen(manifest.id, "autoUpdate", choice.wanted, choice.before);
+        PluginStatus.chosen(manifest.id, choice.key, choice.value, choice.before);
         return "saved";
     }
 

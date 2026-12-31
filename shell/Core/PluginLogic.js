@@ -4332,7 +4332,16 @@ function tuiAutoUpdate(ctx, enabled, source, runner) {
     return { ok: true, key: AUTO_UPDATE_KEY, run: runner.run, argv: [AUTO_UPDATE_NAME, "--run", runner.run] };
 }
 
+// The daily system upgrade needs its right only while both settings are on.
+// Every reader of the right takes it from here.
+var AUTO_RIGHT_KEYS = ["autoUpdate", "autoSystem"];
+function autoRight(settings) {
+    return AUTO_RIGHT_KEYS.every(function (key) { return settings[key] === true; });
+}
+
 // The manager's choice route alone can start an attended grant change.
+// `value` is what to save under `key`, `wanted` the right that needs, and
+// `terminal` whether the terminal must run: for a repair or a changed right.
 // Both Settings and the Packages pane draw this field. A plugin's own
 // configure writes and offline edits never pass a manager instance here.
 function autoChoice(manifest, key, value, caller, owner, shipped, config, repair) {
@@ -4342,11 +4351,16 @@ function autoChoice(manifest, key, value, caller, owner, shipped, config, repair
     if (owner === null || !hasOwn(manifest.schema, key) || manifest.schema[key].type !== "boolean" ||
             typeof manifest.settings[key] !== "boolean")
         return { ok: false, answer: "refused: setting=autoUpdate reason=owner" };
-    var before = deliveredSettings(config, manifest).settings[key];
+    var settings = deliveredSettings(config, manifest).settings;
+    var before = settings[key];
     if (repair) value = before;
     if (typeof value !== "boolean" || settingRefusal(manifest, key, value) !== "")
         return { ok: false, answer: "refused: setting=autoUpdate want=boolean" };
-    return { ok: true, manifest: manifest, owner: owner, before: before, wanted: value, repair: repair };
+    var due = autoRight(settings);
+    settings[key] = value;
+    var wanted = autoRight(settings);
+    return { ok: true, manifest: manifest, owner: owner, key: key, before: before, value: value, wanted: wanted,
+        repair: repair, terminal: repair || wanted !== due };
 }
 
 // A private key serializes both directions. There is no row for tuiOpen,

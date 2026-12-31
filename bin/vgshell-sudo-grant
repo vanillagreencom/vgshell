@@ -986,10 +986,10 @@ user_auto_on() {
   vgs_tui_warn "This access stays on after a restart until you turn it off."
   vgs_tui_warn "Only VGS checks the schedule, power, locks and sleep protection."
   vgs_tui_warn "Trust the administrator, repositories, packages and their scripts."
-  vgs_tui_text "Auto update runs system updates and mise once a day. AUR packages and VGS wait for Update all."
+  vgs_tui_text "This access covers system packages only. AUR packages and VGS install only when you press Install or Update all."
   vgs_tui_text "Turning it on starts no upgrade. Sudo may ask for your password."
   confirm_grant "Allow passwordless system updates until you turn them off?"
-  say "If this step fails, the rule may still be present. Turn Auto update off to remove it."
+  say "If this step fails, the rule may still be present. Turn off System packages or Auto update to remove it."
   auto_change __auto-on auto-access=published
   state="$(user_auto_status)" || exit 1
   [[ $state == auto-access=active ]] || auto_refuse "path=$(auto_path "$uid") cause=not-listed"

@@ -627,7 +627,7 @@ Singleton {
         const choice = root.autoRetryPress;
         if (choice === null || !ctx.active || ctx.kind !== "service" || ctx.id !== choice.manifest.id ||
                 Registry.autoChoiceOwner(ctx.id) !== choice.owner ||
-                Logic.deliveredSettings(Config.effective, choice.manifest).settings.autoUpdate !== choice.before)
+                Logic.autoRight(Logic.deliveredSettings(Config.effective, choice.manifest).settings) !== choice.wanted)
             return "refused: action=autoAccess reason=unavailable";
         root.autoRetryPress = null;
         return tuis.chooseAutoAccess(choice);
@@ -644,9 +644,10 @@ Singleton {
     // migration or a write through configure.set starts nothing.
     function managerChoose(id, key, value, ctx) {
         const manifest = typeof id === "string" && Registry.has(id) ? Registry.manifests[id] : null;
-        if (manifest !== null && key === "autoUpdate" && manifest.capabilities.indexOf("autoUpdate") !== -1) {
+        if (manifest !== null && Logic.AUTO_RIGHT_KEYS.indexOf(key) !== -1 && manifest.capabilities.indexOf("autoUpdate") !== -1) {
             const choice = root.autoChoice(ctx, manifest, key, value, false);
-            return choice.ok ? tuis.chooseAutoAccess(choice) : choice.answer;
+            if (!choice.ok) return choice.answer;
+            if (choice.terminal) return tuis.chooseAutoAccess(choice);
         }
         const before = manifest === null ? undefined : Logic.deliveredSettings(Config.effective, manifest).settings[key];
         const reply = Plugins.setSetting(id, key, value);

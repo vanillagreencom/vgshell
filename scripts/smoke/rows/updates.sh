@@ -254,7 +254,7 @@ del doc["capabilityKinds"]["autoUpdate"]
 assert "finish" not in doc["tui"], doc["tui"]
 doc["tui"]["finish"] = {"script": "tui/finish.sh", "title": "Updates smoke", "size": "default", "presentation": "plain", "entry": {"label": "Updates smoke", "icon": "terminal", "group": "Smoke"}}
 manifest.write_text(json.dumps(doc))
-assert sorted(doc["tui"]) == ["finish", "log", "update", "update-source"], sorted(doc["tui"])
+assert sorted(doc["tui"]) == ["finish", "log", "prepared", "update", "update-source"], sorted(doc["tui"])
 PY
 mkdir -p "$updates_dir/tui"
 cp -- "$repo/scripts/smoke/fixtures/tui/vgs.updates/tui/finish.sh" "$updates_dir/tui/finish.sh"

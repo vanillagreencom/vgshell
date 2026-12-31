@@ -18,7 +18,7 @@ import "UpdatesLogic.js" as Logic
 // that service to offer the reboot-notice choice before its TUI; a source
 // update and the log open their TUIs directly (UpdatesLogic.tuiRequest). The
 // window asks to be `size.panel.lg` wide and fits its content up to
-// `size.panel.maxHeight`, or the room its screen leaves when that is less, and the sources scroll
+// `size.panel.maxHeight`, or the room its screen leaves when that is less, and the notices and the sources scroll
 // in whatever size Hyprland gives it after. An Escape nothing here takes
 // goes on to the window host, which closes the window. A payload may carry
 // the refusal from a setup terminal's attempt to start the update.
@@ -46,6 +46,10 @@ FocusScope {
     onPublishedChanged: if (requestState === "opening" && published.checking === true) requestState = "idle"
 
     function open(payloadJson) {
+        // The host focuses the first source after this. The scroll area
+        // reveals an item the focus moves to; told that the focus is there
+        // already, it stays at its top, where the last run's notice stands.
+        layout.scrollArea.lastFocus = initialFocus;
         problem = "";
         refresh();
         const payload = JSON.parse(payloadJson);
@@ -86,6 +90,13 @@ FocusScope {
     implicitHeight: layout.implicitHeight
     focus: true
 
+    // The focused source can lie below the view until a key is pressed.
+    // The generic pressed signal leaves the key to its item.
+    Connections {
+        target: root.Window.activeFocusItem === null ? null : root.Window.activeFocusItem.Keys
+        function onPressed(event) { layout.scrollArea.revealFocus(); }
+    }
+
     // The sources' cursor, in the body's scrolling content with the rows:
     // the plate under the pointer, as every list's (ListItem.lit).
     ListCursor {
@@ -93,10 +104,10 @@ FocusScope {
         parent: layout.scrollArea.contentItem
     }
 
-    // One inset box: the heading, the scrolling sources, and a footer
-    // with Update all, Refresh and the last log that stays in view
-    // while the sources scroll; Pane draws the divider over it while more
-    // sources lie below.
+    // One inset box: the heading with the summary and the refusal of the
+    // last action, the scrolling notices and sources, and a footer with
+    // Update all, Refresh and the last log that stays in view while they
+    // scroll; Pane draws the divider over it while more lies below.
     Pane {
         id: layout
         anchors.fill: parent
@@ -160,44 +171,6 @@ FocusScope {
                         }
                     }
                 }
-                Callout {
-                    objectName: "updates-auto"
-                    readonly property var notice: Logic.autoNotice(root.values.lastAuto, Time.now.getTime(), Timestamp.text, root.restartReading)
-                    width: parent.width
-                    visible: notice !== null
-                    tone: visible ? notice.tone : "info"
-                    title: visible ? notice.title : ""
-                    text: visible ? notice.text : ""
-                    plain: true
-                    linkText: visible && notice.logRun ? "See log" : ""
-                    links: visible && notice.access ? ["Set up access in Updates"] : []
-                    onActivated: root.run("auto-log", notice.logRun)
-                    onActionActivated: root.shell.surfaces.openPage("vgs.updates",
-                        root.values.autoAccess?.action !== undefined ? "Settings/autoAccess" : "Settings/autoUpdate")
-                }
-                // Why the check did not finish; Refresh is its action.
-                Callout {
-                    objectName: "updates-check"
-                    readonly property var notice: Logic.windowNotice(root.values)
-                    width: parent.width
-                    visible: notice !== null
-                    tone: visible ? notice.tone : "warning"
-                    title: visible ? notice.title : ""
-                    text: visible ? notice.text : ""
-                    onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
-                }
-                // Keep the run result and restart advice together. The
-                // service clears a restart-only result after the restart.
-                Callout {
-                    objectName: "updates-run"
-                    readonly property var notice: Logic.runNotice(root.outcome, root.restartReading)
-                    width: parent.width
-                    visible: notice !== null
-                    tone: visible ? notice.tone : "warning"
-                    title: visible ? notice.title : ""
-                    text: visible ? notice.text : ""
-                    plain: true
-                }
                 Label {
                     width: parent.width
                     role: "hint"
@@ -209,12 +182,62 @@ FocusScope {
             }
         ]
 
+        // The notices scroll with the sources, so a long one leaves the
+        // footer whole.
+        Column {
+            id: notices
+            width: layout.contentWidth
+            spacing: layout.bodySpacing
+
+            Callout {
+                objectName: "updates-auto"
+                readonly property var notice: Logic.autoNotice(root.values.lastAuto, Time.now.getTime(), Timestamp.text, root.restartReading)
+                width: parent.width
+                visible: notice !== null
+                tone: visible ? notice.tone : "info"
+                title: visible ? notice.title : ""
+                text: visible ? notice.text : ""
+                plain: true
+                linkText: visible && notice.logRun ? "See log" : ""
+                links: visible ? notice.links : []
+                onActivated: root.run("auto-log", notice.logRun)
+                onActionActivated: index => notice.links[index] === Logic.PREPARED_LINK ? root.answered(root.shell.ipc.call("prepared-show", "")) : root.shell.surfaces.openPage("vgs.updates",
+                    root.values.autoAccess?.action !== undefined ? "Settings/autoAccess" : "Settings/autoUpdate")
+            }
+            // Why the check did not finish; Refresh is its action.
+            Callout {
+                objectName: "updates-check"
+                readonly property var notice: Logic.windowNotice(root.values)
+                width: parent.width
+                visible: notice !== null
+                tone: visible ? notice.tone : "warning"
+                title: visible ? notice.title : ""
+                text: visible ? notice.text : ""
+                onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
+            }
+            // Keep the run result and restart advice together. The
+            // service clears a restart-only result after the restart.
+            Callout {
+                objectName: "updates-run"
+                readonly property var notice: Logic.runNotice(root.outcome, root.restartReading)
+                width: parent.width
+                visible: notice !== null
+                tone: visible ? notice.tone : "warning"
+                title: visible ? notice.title : ""
+                text: visible ? notice.text : ""
+                plain: true
+            }
+        }
+
         // The sources, one group of rows.
         Column {
             id: sections
             property Item firstFocus: null
             width: layout.contentWidth
             spacing: Theme.stack.row
+            // Under a notice the sources keep the space they have under
+            // the title, not the smaller one between two blocks.
+            topPadding: notices.height > 0 ? layout.headerBodyGap - layout.bodySpacing : 0
 
             Repeater {
                 id: rowsRepeater

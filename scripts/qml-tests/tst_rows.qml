@@ -69,6 +69,8 @@ Item {
         menuActions: [{ key: "remove", text: "Remove", iconName: "trash" }]
         trailing: [ Switch { id: secondarySwitch; size: "sm"; anchors.verticalCenter: parent.verticalCenter } ]
     }
+    Component { id: contentRowComponent; ContentRow { text: "Backup" } }
+    ListCursor { id: rowPlate }
     SignalSpy { id: actionClicks; target: contentAction; signalName: "clicked" }
     SignalSpy { id: rowClicks; target: bare; signalName: "clicked" }
 
@@ -126,6 +128,48 @@ Item {
             const layout = row => JSON.stringify([row.topPadding, row.bottomPadding, row.height]);
             tryVerify(() => layout(stackedHidden) === layout(stackedShown), 1000,
                 "the row lays out as one stacked while shown: " + layout(stackedHidden) + " against " + layout(stackedShown));
+        }
+
+        // A layer surface has no width until the compositor configures it, so
+        // a row can be built with none and be widened on a later turn. It
+        // then lays out as one built at that width.
+        function test_a_stacked_row_built_without_width_lays_out_once_it_has_one_data() {
+            return [
+                { tag: "a detail of one word", row: { detail: "1.4.2-1" } },
+                { tag: "a detail that wraps", row: { detail: "It needs another package first." } },
+                { tag: "a status", row: { status: "Done", statusTone: "success" } },
+                { tag: "an icon", row: { detail: "1.4.2-1", iconName: "clock" } },
+                { tag: "a plate", row: { detail: "1.4.2-1", cursor: rowPlate } }
+            ];
+        }
+        function test_a_stacked_row_built_without_width_lays_out_once_it_has_one(data) {
+            const wide = createTemporaryObject(contentRowComponent, root, Object.assign({ width: 300 }, data.row));
+            const late = createTemporaryObject(contentRowComponent, root, Object.assign({ width: 0 }, data.row));
+            // The turn that measures the row runs before the width comes.
+            tryVerify(() => !late.settlePending);
+            late.width = 300;
+            verify(renderedFrame(late));
+            const layout = row => {
+                const name = displayedTextItems(row).find(item => displayedText(item) === "Backup");
+                return [name.mapToItem(row, 0, 0).y, row.stackItem.mapToItem(row, 0, 0).y, row.height];
+            };
+            const drawn = layout(late);
+            verify(drawn[1] > drawn[0], "the stacked lines stand under the name: " + JSON.stringify(drawn));
+            tryVerify(() => JSON.stringify(layout(late)) === JSON.stringify(layout(wide)), 1000,
+                "the row lays out as one built wide: " + JSON.stringify(layout(late)) + " against " + JSON.stringify(layout(wide)));
+        }
+
+        // The name's line grows by a second line and shrinks again while the
+        // row is shown; the row then lays out as one built that way.
+        function test_a_stacked_row_measures_its_names_line_again_when_it_changes() {
+            const row = createTemporaryObject(contentRowComponent, root, { width: 300, detail: "1.4.2-1", iconName: "clock" });
+            const layout = item => JSON.stringify([item.titleCentre, item.stackItem.mapToItem(item, 0, 0).y, item.height, item.headInkAbove, item.headInkBelow]);
+            for (const secondary of ["", "Every 10 minutes", ""]) {
+                row.secondary = secondary;
+                const built = createTemporaryObject(contentRowComponent, root, { width: 300, detail: "1.4.2-1", iconName: "clock", secondary: secondary });
+                tryVerify(() => !row.settlePending && !built.settlePending && layout(row) === layout(built), 1000,
+                    "with \"" + secondary + "\": " + layout(row) + " against " + layout(built));
+            }
         }
 
         function test_a_stacked_rows_menu_and_controls_stand_on_its_names_line() {

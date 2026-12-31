@@ -6,9 +6,22 @@
 // explicit --config spared the paru.conf read and that read failed.
 // pkg-review reads config; Updates reads explicit to retain a custom
 // command's --config when customMode recognizes its stripped words.
+// `paru --prepare`, for pkg-prepare.js, also prints clones, the folder paru
+// keeps its AUR clones in, and refuses paru-setting=<directive> for a
+// setting ADMITTED lacks.
 "use strict";
 const fs = require("node:fs"), path = require("node:path");
 const [helper, ...argv] = process.argv.slice(2);
+const prepares = argv[0] === "--prepare";
+// makepkg runs without paru before the press, and paru runs without questions
+// at it, so only the settings that change neither build nor install pass
+// (paru 2.2.1 config.rs:965-1190). The press overrides UseAsk and SudoLoop.
+const ADMITTED = {
+    options: ["SkipReview", "BottomUp", "TopDown", "Auto", "AurOnly", "SudoLoop", "UseAsk", "Devel", "CleanAfter", "Provides", "PgpFetch",
+        "BatchInstall", "NewsOnUpgrade", "InstallDebug", "Redownload", "Rebuild", "Sign", "KeepRepoCache", "FailFast", "KeepSrc", "SignDb",
+        "PacmanConf", "DevelSuffixes", "IgnoreDevel", "CloneDir", "BuildDir", "CompletionInterval", "AurUrl", "AurRpcUrl", "RemoveMake"],
+    bin: ["Pager", "Bat", "FileManager", "BatFlags", "FileManagerFlags"]
+};
 function refuse(reason) { process.stderr.write("package-review: refused: " + reason + "\n"); process.exit(1); }
 if (!helper) refuse("config=helper-missing");
     let original, chrootArg;
@@ -23,7 +36,7 @@ if (!helper) refuse("config=helper-missing");
         else if (argv[i] === "--nochroot") chrootArg = false;
     }
     const explicit = original !== undefined;
-    let chroot;
+    let chroot, clones = path.join(process.env.XDG_CACHE_HOME || path.join(process.env.HOME, ".cache"), "paru/clone");
     if (original === undefined && path.basename(helper) === "yay") {
         // yay(8) exposes its effective settings through --currentconfig.
         const r = require("node:child_process").spawnSync(helper, ["--show", "--currentconfig"], { encoding: "utf8", cwd: process.env.HOME, timeout: 10000 });
@@ -55,9 +68,11 @@ if (!helper) refuse("config=helper-missing");
                 const split = entry.indexOf("=");
                 const key = (split === -1 ? entry : entry.slice(0, split)).trim(), value = split === -1 ? null : entry.slice(split + 1).trim();
                 if (section === "options" && key === "Chroot") chroot = true;
+                if (prepares && key !== "Include" && !ADMITTED[section]?.includes(key)) refuse("paru-setting=" + key.replace(/\s/g, ""));
                 if (value === null) continue;
                 if (key === "Include") read(value);
                 else if (section === "options" && key === "PacmanConf" && !explicit) original = value;
+                else if (section === "options" && ["CloneDir", "BuildDir"].includes(key)) clones = value;
             }
             active.delete(absolute);
         };
@@ -76,4 +91,5 @@ if (!helper) refuse("config=helper-missing");
     }
     original = original === undefined ? "/etc/pacman.conf" : original;
     if (!original || /[\u0000-\u001f\u007f]/.test(original)) refuse("pacman-config=invalid-path", 1);
-    process.stdout.write(JSON.stringify({config: path.resolve(process.env.HOME, original), explicit, ...(chroot === undefined ? {} : { chroot })}) + "\n");
+    process.stdout.write(JSON.stringify({config: path.resolve(process.env.HOME, original), explicit, ...(chroot === undefined ? {} : { chroot }),
+        ...(prepares ? { clones: process.env.AURDEST || clones } : {})}) + "\n");

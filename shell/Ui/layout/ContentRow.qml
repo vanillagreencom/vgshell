@@ -69,7 +69,9 @@ ListItem {
     // a turn later, as ClearingInset settles, rather than in a binding that
     // reads its own result. A hidden row settles once it shows: a hidden
     // ancestor makes every child read not visible, so no child would read as
-    // ink.
+    // ink. A row with no width settles once it has one, for the same reason:
+    // measured with no ink, its paddings leave the content item taller than
+    // its content, and that extra height would then count as ink room.
     property real headInkAbove: 0
     property real headInkBelow: 0
     property bool settlePending: false
@@ -89,6 +91,7 @@ ListItem {
             top = Math.min(top, child.y + (painted !== null ? painted[1] : Theme.inkAbove(child)));
             bottom = Math.max(bottom, child.y + (painted !== null ? painted[3] : child.height - Theme.inkBelow(child)));
         }
+        if (bottom === 0) return;
         headInkAbove = top;
         headInkBelow = contentItem.height - bottom;
     }

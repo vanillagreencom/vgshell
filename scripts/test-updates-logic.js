@@ -309,6 +309,7 @@ function verify(logic) {
   same(logic.statusWrites({}, { accessState: { hidden: true } }), [{ key: "accessState", value: { hidden: true } }]);
   const pkg = (name, result, pending = true) => ({ name, result, pending, source: "pacman", cause: "" });
   const waiting = (name, reason, cause) => ({ ...pkg(name, "unchanged"), source: reason === "vgs" ? "vgs" : "aur", reason, cause });
+  const autoNotice = (outcome, prepared = null, unread = false) => logic.autoNotice(logic.autoNamed(outcome, prepared, unread), 20, Timestamp.text);
   const autoReport = { run: "7-1", endedAt: 10, status: "finished", cause: "", incomplete: false,
     log: "7-1/update.log", unchanged: 3, packages: [waiting("one", "aur", "AUR waits for Update all."),
       waiting("two", "vgs", "VGS waits for Update all."), { ...pkg("three", "unchanged"), cause: "Unchanged." },
@@ -332,7 +333,7 @@ function verify(logic) {
     ["unreadable result", undefined, "7-1", "warning", null, false]
   ]) {
     const outcome = logic.autoOutcome(value, ended, 12, ended);
-    const notice = logic.autoNotice(outcome, 20, Timestamp.text);
+    const notice = autoNotice(outcome);
     same([notice.tone, outcome.unchanged, notice.logRun], [tone, count, ended], label);
     if (notice.tone === "warning" && count === null) assert.equal(outcome.status, "incomplete", label);
     const rows = notice.text.split("\n").filter(line => /^(one|two|three|dependency|replaced|unknown):/.test(line));
@@ -340,17 +341,49 @@ function verify(logic) {
       "one: AUR waits for Update all.", "two: VGS waits for Update all.", "three: Unchanged."
     ] : [], label + ": only known unchanged targets get a line in the window");
     assert.equal(outcome.restartHeld === true, !!value?.engine, label);
-    assert.equal(notice.access, label === "permission", label);
+    same(notice.links, label === "permission" ? [logic.ACCESS_LINK] : [], label);
   }
   const packages = Array.from({ length: 300 }, (_, i) => waiting("example-" + i, "aur", "Waiting.\nSee the log."));
   const longRun = logic.autoOutcome({ ...autoReport, packages, unchanged: packages.length }, "7-1", 12, "7-1");
-  const longNotice = logic.autoNotice(longRun, 20, Timestamp.text);
+  const longNotice = autoNotice(longRun);
   same(longNotice.text.split("\n"), [
     ...packages.slice(0, 5).map(p => p.name + ": Waiting. See the log."),
     "295 more packages in the log.", Timestamp.text(10, 20)
   ]);
   assert.equal(longNotice.logRun, "7-1");
-  assert.ok(Buffer.byteLength(JSON.stringify({ ...bounded, lastAuto: longRun })) < logic.STATUS_MAX_BYTES);
+  assert.ok(Buffer.byteLength(JSON.stringify({ ...bounded, lastAuto: logic.autoNamed(longRun, null, false) })) < logic.STATUS_MAX_BYTES);
+  // The record of prepared packages owns the state of each package it
+  // holds. Another package keeps its cause from the outcome, and all of
+  // them share the notice's line limit.
+  const ready = (...names) => ({ base: names[0], tree: "t", names, version: "2", reviewed: true });
+  const prepared = (lists, reviewed = true) => ({ run: "7-1", open: false, reviewed, ready: [], flagged: [], waiting: [], ...lists });
+  const flaggedTwo = { ...ready("two"), concerns: ["It downloads a program."], brings: [] };
+  const threeRows = logic.autoOutcome(autoReport, "7-1", 12, "7-1");
+  for (const [label, reading, unread, first, links, tone] of [
+    ["no reading yet", null, false, ["one: AUR waits for Update all.", "two: VGS waits for Update all.", "three: Unchanged."], [], "warning"],
+    ["nothing held", prepared({}), false, ["one: AUR waits for Update all.", "two: VGS waits for Update all.", "three: Unchanged."], [], "warning"],
+    ["each state", prepared({ ready: [ready("one")], flagged: [flaggedTwo], waiting: [{ names: ["four"], reason: "It needs five first." }] }), false,
+      ["one: Ready to install.", "two: The AI review found a concern.", "four: It needs five first.", "three: Unchanged."], [logic.PREPARED_LINK], "warning"],
+    ["no review", prepared({ ready: [{ ...ready("one"), reviewed: false }] }, false), false,
+      ["one: Ready to install, but not reviewed.", "two: VGS waits for Update all.", "three: Unchanged."], [logic.PREPARED_LINK], "warning"],
+    ["one of two reviewed", prepared({ ready: [ready("one"), { ...ready("two"), reviewed: false }] }), false,
+      ["one: Ready to install.", "two: Ready to install, but not reviewed.", "three: Unchanged."], [logic.PREPARED_LINK], "warning"],
+    ["only waiting", prepared({ waiting: [{ names: ["one"], reason: "The build failed." }] }), false,
+      ["one: The build failed.", "two: VGS waits for Update all.", "three: Unchanged."], [], "warning"],
+    ["a split package past the limit", prepared({ ready: [ready("a", "b", "c", "d")] }), false,
+      ["a: Ready to install.", "b: Ready to install.", "c: Ready to install.", "d: Ready to install.", "one: AUR waits for Update all.", "2 more packages in the log."], [logic.PREPARED_LINK], "warning"]
+  ]) {
+    const notice = autoNotice(threeRows, reading, unread);
+    same([notice.text.split("\n").slice(0, -1), notice.links, notice.tone], [first, links, tone], "prepared packages: " + label);
+  }
+  const skippedRun = logic.autoOutcome({ ...autoReport, status: "skipped", cause: "On battery." }, "7-1", 12, "7-1");
+  same(autoNotice(skippedRun, prepared({ ready: [ready("one")] })).links, [logic.PREPARED_LINK], "a skipped run keeps what an earlier one prepared");
+  const readable = autoNotice(skippedRun);
+  const unreadable = autoNotice(skippedRun, null, true);
+  same([readable.tone, unreadable.tone, unreadable.text.split("\n").length], ["info", "warning", readable.text.split("\n").length + 1], "an unread record is said, not taken for empty");
+  assert.equal(logic.autoNamed(null, prepared({}), false), null);
+  same(logic.tuiRequest("install"), { name: "prepared", args: [] });
+  same(logic.tuiRequest("anyway", ["two", "t"]), { name: "prepared", args: ["--anyway", "two", "t"] });
   // The mise reading belongs to its own step. Keep the package result,
   // the unchanged lines and the run's log even when the tool upgrade fails.
   const failedMise = { status: "failed", exit: 1, cause: "The download timed out." };
@@ -366,10 +399,10 @@ function verify(logic) {
     ["skipped slot", { ...autoReport, status: "skipped" }, { status: "skipped", exit: null, cause: "On battery." }, null],
     ["contradictory exit", autoReport, { ...finishedMise, exit: 1 }, "warning"]
   ]) {
-    const base = logic.autoNotice(logic.autoOutcome(report, "7-1", 12, "7-1"), 20, Timestamp.text);
+    const base = autoNotice(logic.autoOutcome(report, "7-1", 12, "7-1"));
     const outcome = logic.autoOutcome({ ...report, mise }, "7-1", 12, "7-1");
-    const notice = logic.autoNotice(outcome, 20, Timestamp.text);
-    same([notice.title, notice.logRun, notice.access], [base.title, base.logRun, base.access], label);
+    const notice = autoNotice(outcome);
+    same([notice.title, notice.logRun, notice.links], [base.title, base.logRun, base.links], label);
     assert.equal(outcome.mise?.tone ?? null, tone, label);
     const lines = notice.text.split("\n");
     assert.equal(lines.at(-1), Timestamp.text(10, 20), label);
@@ -973,6 +1006,10 @@ const controls = [
   ["an interrupted Auto update cannot inherit a previous result", "(endedRun && endedRun !== value.run)", "false"],
   ["Auto update names every known unchanged package", "else unchanged.push(pkg);", "else if (unchanged.length === 0) unchanged.push(pkg);"],
   ["Auto update keeps the package's own reason", "if (!cause) cause = pkg.result", "if (true) cause = pkg.result"],
+  ["a prepared package shows its own state", "return !held[pkg.name];", "return true;"],
+  ["an unread record is said", "if (outcome.unread) {", "if (false) {"],
+  ["only a package to decide on offers the prompt", "if (outcome.decide) notice", "if (true) notice"],
+  ["each package follows its own review", 'entry.reviewed ? "Ready to install." : ', 'prepared.reviewed ? "Ready to install." : '],
   ["Auto update bounds a long list", "Math.min(5, packages.length)", "packages.length"],
   ["access not given yet is no failure", 'row.tone = failed ? "danger" : "warning";', 'row.tone = "danger";'],
   ["the access stands in one place", 'return { step: row, reading: { hidden: true } };', 'return { step: row, reading: row };'],

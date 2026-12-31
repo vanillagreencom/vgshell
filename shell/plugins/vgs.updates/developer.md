@@ -20,6 +20,14 @@ At start and at each TUI end the service reads the pipeline's [outcome file](pip
 
 `UpdatesLogic` owns cache age, prior-boot handling, retry timing, TUI-end detection and the outcome judge. A new service instance does not treat old ended TUIs as new runs.
 
+## Auto update
+
+One switch in Schedule turns on the daily run, and one switch for each source leaves that source out. `PluginLogic.autoRight` alone says when the right to start a system upgrade is due: while Auto update and System packages are both on. A press that changes the right goes through its terminal, and every other press saves at once.
+
+`vgshell pkg prepared` is the only source for what is ready, flagged or waiting. The service reads it at its start, when the daily run ends, when a TUI ends and after each answer it writes. A failed read keeps the last reading and says so in the window. The notice of the last run names each package with its state from that reading, up to the notice's line limit. **Show prepared packages** in the notice opens the prompt again.
+
+The plugin has one panel, [Question.qml](Question.qml), for two questions: the restart notices and the prepared packages. The service holds the open one, and only its owner hides it. A question asked meanwhile waits until the panel closes. The prompt opens while the record says it is owed. Closing it writes `prepared-close` and installs nothing. **Install** and **Update anyway** open the `prepared` TUI. When that TUI ends, the prompt opens again if a package still needs an answer.
+
 ## IPC
 
 `check` returns `started` when the refresh is accepted after status publication; a check process starts only after startup reads complete and connectivity admission succeeds. It returns `queued` when joining an active refresh. The argument `run` marks the request as an update run's own check, which queues the replacement [§ Cadence](#cadence) describes; any other request schedules no further check. If checking-status publication fails, it returns `refused: check=status-unavailable` and starts no admission or check process. `status` returns the published values. The service's registration block is the current handler list.

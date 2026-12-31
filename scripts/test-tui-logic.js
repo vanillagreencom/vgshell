@@ -1848,8 +1848,8 @@ function autoRetrySuite(logic, check) {
         "managerStep(id, request, ctx, done)", "autoChoice(ctx, manifest, key, value, repair)", "retryAutoAccess(ctx)"]
         .map(header => runnerFunction(CAPABILITIES, header)).join("") + runnerFunction(RUNNER, "autoUpdateProvider(ctx, retry)");
     const id = "acme.updates";
-    const manifest = { id, capabilities: ["autoUpdate"], settings: { autoUpdate: false },
-        schema: { autoUpdate: { type: "boolean" } },
+    const manifest = { id, capabilities: ["autoUpdate"], settings: { autoUpdate: false, autoSystem: true },
+        schema: { autoUpdate: { type: "boolean" }, autoSystem: { type: "boolean" } },
         status: { autoAccess: { type: "state", setup: "optional", action: { handler: true } } } };
     const page = { id: "acme.settings", kind: "window", active: true, manifest: { __revision: "r1" } };
     const service = { id, kind: "service", active: true, manifest };
@@ -1881,7 +1881,8 @@ function autoRetrySuite(logic, check) {
         sandbox.root = sandbox;
         vm.runInContext(functions, sandbox);
         const provider = sandbox.autoUpdateProvider(target, sandbox.retryAutoAccess);
-        check("the autoUpdate provider uses the core grant judge", provider.autoGrantReport === logic.autoGrantReport, true);
+        check("the autoUpdate provider uses the core's judges of the right",
+            [provider.autoGrantReport === logic.autoGrantReport, provider.autoRight === logic.autoRight], [true, true]);
         const retry = provider.retryAccess;
         retry();
         sandbox.managerAct(id, "autoAccess", undefined, undefined, caller);
@@ -1901,11 +1902,12 @@ function autoAccessSuite(logic, check) {
         runnerFunction(PLUGINS, "writeSetting(id, key, value)");
     const run = (wanted, change, end) => {
         const id = "acme.updates";
-        const manifest = { id, settings: { autoUpdate: false }, schema: { autoUpdate: { type: "boolean" } } };
+        const key = change === "system" ? "autoSystem" : "autoUpdate";
+        const manifest = { id, settings: { autoUpdate: change === "system", autoSystem: true }, schema: { autoUpdate: { type: "boolean" }, autoSystem: { type: "boolean" } } };
         const owner = {};
         const repair = change === "retry";
         const before = repair ? wanted : !wanted;
-        const effective = { plugins: [{ id, autoUpdate: before }] };
+        const effective = { plugins: [{ id, [key]: before }] };
         const disk = { bytes: "old" };
         const calls = [];
         let done;
@@ -1919,7 +1921,7 @@ function autoAccessSuite(logic, check) {
                 effective, user: effective, userText: "old",
                 compareUserFile: bytes => disk.bytes === bytes && sandbox.Config.userText === bytes ? "" : "changed",
                 writeUser: value => {
-                    calls.push(["save", value.plugins[0].autoUpdate]);
+                    calls.push(["save", value.plugins[0][key]]);
                     if (change === "refused") return "refused: user-config=unwritable";
                     sandbox.Config.effective = value;
                     sandbox.Config.userText = "new";
@@ -1933,13 +1935,15 @@ function autoAccessSuite(logic, check) {
         sandbox.root = sandbox;
         sandbox.Plugins = sandbox;
         vm.runInContext(functions, sandbox);
-        const choice = { manifest, owner, before, wanted, repair };
+        const choice = { manifest, owner, key, before, value: wanted, wanted, repair };
         const accepted = sandbox.chooseAutoAccess(choice);
         const busy = sandbox.chooseAutoAccess({ ...choice, wanted: before });
         check("pending choice holds the old setting " + change,
-            [accepted, busy.endsWith("reason=busy"), sandbox.Config.effective.plugins[0].autoUpdate, calls.length],
+            [accepted, busy.endsWith("reason=busy"), sandbox.Config.effective.plugins[0][key], calls.length],
             ["ok", true, before, 1]);
         if (change === "disk") disk.bytes = "external";
+        // The other half of the right moved while the terminal was open.
+        if (change === "half") sandbox.Config.effective = { plugins: [{ id, autoUpdate: before, autoSystem: false }] };
         if (change === "choice") sandbox.Config.effective = { plugins: [{ id, autoUpdate: wanted }] };
         if (change === "missed") {
             // A lost directory event can leave the launch pending even
@@ -1954,13 +1958,15 @@ function autoAccessSuite(logic, check) {
         const result = [sandbox.autoRequest, sandbox.autoResult.result, sandbox.autoResult.grant, calls.slice()];
         if (change === "missed") {
             sandbox.runner = () => ({ run: "7-3", busy: sandbox.pending.map(row => row.key), launcher: "present" });
-            check("a fresh press can retry after a missed result", sandbox.chooseAutoAccess({ manifest, owner, before, wanted }), "ok");
+            check("a fresh press can retry after a missed result", sandbox.chooseAutoAccess({ ...choice }), "ok");
         }
         return result;
     };
     for (const [name, wanted, end, result, grant, calls] of [
         ["on", true, { code: 0, reason: null }, "saved", "active", ["auto-on", ["save", true], ["chosen", true, false]]],
         ["off", false, { code: 0, reason: null }, "saved", "inactive", ["auto-off", ["save", false], ["chosen", false, true]]],
+        ["system", false, { code: 0, reason: null }, "saved", "inactive", ["auto-off", ["save", false], ["chosen", false, true]]],
+        ["half", true, { code: 0, reason: null }, "stale", "active", ["auto-on"]],
         ["retry", true, { code: 0, reason: null }, "repaired", "active", ["auto-on"]],
         ["retry", false, { code: 0, reason: null }, "repaired", "inactive", ["auto-off"]],
         ["refusal", true, { code: 1, reason: null }, "failed", "unknown", ["auto-on"]],

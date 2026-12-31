@@ -47,12 +47,13 @@ function output(argv, env) {
 }
 
 // Package checks and review account probes share one isolated query owner.
-// The caller owns cancellation and consumes the captured buffers.
-function runOwnedQuery(argv, timeout, { cwd, env, own, maxBytes = Infinity }) {
+// The caller owns cancellation and consumes the captured buffers. STREAMS,
+// two open files, take the output instead, as interactive's do.
+function runOwnedQuery(argv, timeout, { cwd, env, own, maxBytes = Infinity, streams = ["pipe", "pipe"] }) {
     const graceMs = 5000;
     return new Promise(resolve => {
         const child = cp.spawn("env", ["--default-signal=TERM,INT,HUP", "setpriv", "--pdeathsig", "TERM", "--", path.join(__dirname, "owned-group.py"), String(process.pid), String(graceMs / 1000), ...argv], {
-            cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: true
+            cwd, env, stdio: ["ignore", ...streams], detached: true
         });
         const chunks = [], errors = [];
         let error = null, bytes = 0, grace = null;
@@ -77,8 +78,8 @@ function runOwnedQuery(argv, timeout, { cwd, env, own, maxBytes = Infinity }) {
                 stop();
             }
         };
-        child.stdout.on("data", chunk => receive(chunks, chunk));
-        child.stderr.on("data", chunk => receive(errors, chunk));
+        child.stdout?.on("data", chunk => receive(chunks, chunk));
+        child.stderr?.on("data", chunk => receive(errors, chunk));
         child.on("error", e => { error ||= e; });
         child.on("close", (status, signal) => {
             clearTimeout(timer);
@@ -281,8 +282,8 @@ async function ui(kind, ...args) {
 // The package owner's effective helper-config adapter's answer for
 // BINARY: { answer: { config, explicit, chroot } }, or { answer: null,
 // cause } with the adapter's refusal key when it refused.
-function helperConfig(binary) {
-    const r = query([process.execPath, path.join(__dirname, "pkg-config.js"), binary]);
+function helperConfig(binary, ...words) {
+    const r = query([process.execPath, path.join(__dirname, "pkg-config.js"), binary, ...words]);
     if (!r.error && r.status === 0) return { answer: JSON.parse(r.stdout) };
     const key = /refused: (\S+(?: error=\S+)?)/.exec(r.stderr || "");
     return { answer: null, cause: key ? key[1] : "adapter=" + (r.error?.code || r.status || r.signal) };
@@ -516,7 +517,7 @@ function assertCloneOutsideWriteRoots(clone, evidence) {
 // aur-fetch 0.11.3 Fetch::make_view supplies clone symlinks, convenience
 // .PKGBUILD/.SRCINFO links and optional .diff links; only clones are bases.
 // https://docs.rs/crate/aur-fetch/0.11.3/source/src/fetch.rs
-function copyView(view, evidence, single) {
+function copyView(view, evidence, single, exempt = true) {
     const sources = single ? [single] : fs.readdirSync(view)
         .filter(name => fs.statSync(path.join(view, name)).isDirectory()).map(name => [name, path.join(view, name)]);
     if (!sources.length) throw new Error("Paru supplied no AUR build files to review.");
@@ -543,7 +544,7 @@ function copyView(view, evidence, single) {
         if (!same(declared, [base]) || !names.length || names.some(name => dependencyName(name) !== name)) throw new Error("An AUR recipe has unreadable package names.");
         if (!snapshot.files.includes("PKGBUILD")) throw new Error("An AUR recipe has no tracked PKGBUILD.");
         // A base is exempt only when every split package has the publisher.
-        const own = names.every(name => judge.publisher(name, true, published.names) === "vgs");
+        const own = exempt && names.every(name => judge.publisher(name, true, published.names) === "vgs");
         if (own) {
             fs.rmSync(folder, { recursive: true });
             if (snapshot.compared) fs.unlinkSync(delta);
@@ -681,10 +682,17 @@ function skipNeeded(bases, skipped, named) {
 // base's SRCINFO; its base fields precede the first pkgname.
 const UNPINNED_GIT = /^git[^:]*:\/\/[^#]+(?:#(?!commit=|tag=).*)?$/;
 function develBase(fields) {
+    return develSources(fields).length ? fields.find(field => field.key === "pkgbase")?.value || null : null;
+}
+// Those sources, each { url, branch } as paru asks git ls-remote for them,
+// branch undefined for the remote's HEAD.
+function develSources(fields) {
     const first = fields.findIndex(field => field.key === "pkgname");
-    const own = fields.slice(0, first < 0 ? fields.length : first);
-    if (!own.some(field => /^source(?:_|$)/.test(field.key) && UNPINNED_GIT.test(field.value.split("::").pop()))) return null;
-    return own.find(field => field.key === "pkgbase")?.value || null;
+    return fields.slice(0, first < 0 ? fields.length : first).filter(field => /^source(?:_|$)/.test(field.key))
+        .map(field => field.value.split("::").pop()).filter(value => UNPINNED_GIT.test(value)).map(value => {
+            const [, url, branch] = /^(?:[^:]*\+)?([^?#]+)[^#]*(?:#branch=([^?]+))?/.exec(value);
+            return { url, branch };
+        });
 }
 // The devel bases a run without a file-manager review builds: the
 // VGS-published recipes that build one of TARGETS. null when the shipped
@@ -1017,24 +1025,26 @@ function dropReviewAuthorizations() {
 // output is held and only agentMessages' lines are shown; a saved one may
 // be interactive and keeps the terminal. Shown messages say why a run
 // failed, so the log line stands in only without them. The exit status is
-// judged before the verdict, so a run that failed gives none.
-async function agentAttempt(run, pristine, plan, names, account) {
+// judged before the verdict, so a run that failed gives none. ALONE, given
+// when nobody can answer, starts the agent in the terminal's place and
+// answers interactive's fields with both outputs; no message is shown.
+async function agentAttempt(run, pristine, plan, names, account, alone = null) {
     const diagnostic = fields => process.stderr.write("vgshell: review-diagnostic: agent=" + (plan.agent || "command") + " " + fields + "\n");
     if (account.state === "missing") {
         diagnostic("account=missing");
         return { failure: failureSentence(plan, account, "unrun"), unrun: true };
     }
     const evidence = fs.mkdtempSync(path.join(workRoot(true), "evidence-"));
-    const held = plan.state === "agent" ? ["stdout", "stderr"].map(name => path.join(run, path.basename(evidence) + "." + name)) : [];
+    const held = plan.state === "agent" && alone === null ? ["stdout", "stderr"].map(name => path.join(run, path.basename(evidence) + "." + name)) : [];
     const streams = held.map(file => fs.openSync(file, "wx", 0o600));
     try {
         fs.cpSync(pristine, evidence, { recursive: true });
         const prompt = fs.readFileSync(path.join(__dirname, "review/third-party.md"), "utf8").replaceAll("{review_dir}", evidence);
         const launch = judge.reviewCommand(plan, { home: agentHome(), evidence });
         const env = agentEnvironment(plan.agent, account, process.env);
-        const shown = await ui("show", "Reviewing AUR build files as your user" + (account.state === "account" ? ", on the account in " + shownFolder(account.directory) : ""), ...launch.argv);
+        const shown = alone ? {} : await ui("show", "Reviewing AUR build files as your user" + (account.state === "account" ? ", on the account in " + shownFolder(account.directory) : ""), ...launch.argv);
         if (shown.cancelled) return shown;
-        const ended = await interactive([...launch.argv, prompt + launch.promptEnd], { cwd: launch.cwd, env, streams: held.length ? streams : undefined });
+        const ended = await (alone || interactive)([...launch.argv, prompt + launch.promptEnd], { cwd: launch.cwd, env, streams: held.length ? streams : undefined });
         const stopped = stoppedStatus(ended);
         if (stopped !== null) return { cancelled: true, status: stopped };
         const unrun = Boolean(ended.error) || ended.status !== 0;
@@ -1063,6 +1073,50 @@ function skipSentence(name, sentences, dependents, needed) {
 // NAMES as one plain list: a, b and c.
 function listed(names) {
     return names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names.at(-1) : names[0];
+}
+// One plain sentence per flag, by package: the install-script check's own,
+// or the agent's concern after its package name, with no spelled-out
+// terminal colour code.
+function concernSentences(flags) {
+    const concerns = new Map();
+    for (const flag of flags) {
+        const sentence = judge.failureLines(flag.sentence || flag.name + ": " + flag.concern.replace(/\\(?:e|033|x1b|u001b)\[[0-9;]*[A-Za-z]/gi, "")).join(" ");
+        concerns.set(flag.name, [...(concerns.get(flag.name) || []), sentence]);
+    }
+    return concerns;
+}
+// The review of the one clone in VIEW with nobody to ask, for
+// pkg-prepare.js, whose START runs the agent. A VGS recipe is reviewed too.
+// An error's message is the reason the package waits.
+async function reviewAlone(view, start) {
+    const run = newRun();
+    try {
+        const pristine = fs.mkdtempSync(path.join(run, "snapshot-"));
+        const [base] = copyView(view, pristine, null, false), { settings } = settingsRead();
+        const field = key => base.fields.find(row => row.key === key)?.value, epoch = field("epoch");
+        const version = (epoch ? epoch + ":" : "") + field("pkgver") + "-" + field("pkgrel");
+        const result = { version, sources: develSources(base.fields), concerns: [], reviewed: false };
+        if (settings.enabled === false) return result;
+        const found = foundAgents(settings);
+        let plan = judge.reviewPlan(settings, found);
+        if (judge.initialChoice(settings, found).ask) throw new Error("Choose in the package review settings if an AI agent reviews AUR packages.");
+        if (plan.state === "command") throw new Error("The review command in your settings needs a terminal.");
+        if (plan.state !== "agent") throw new Error(NO_AGENT);
+        const risks = recipeEvidence([base], effectiveConfig(undefined, "paru"), pristine);
+        const discovery = discoveredFolders(), deadline = performance.now() + ACCOUNT_SCAN_MS;
+        let account = judge.reviewAccount(plan.agent, settings.account || "", discovery.folders);
+        dropReviewAuthorizations();
+        // The attended review's silent move to the next signed-in account.
+        if (["found", "missing"].includes((await accountStatus(plan, account, deadline)).kind)) {
+            const agents = [plan.agent, ...judge.REVIEW_AGENTS.map(row => row.id).filter(id => id !== plan.agent)];
+            const next = await signedInAccounts(discovery, agents, [{ agent: plan.agent, directory: account.directory }], deadline, true);
+            if (next.kind !== "accounts") throw new Error(failureSentence(plan, account, "unrun"));
+            ({ plan, account } = next.found[0]);
+        }
+        const attempt = await agentAttempt(run, pristine, plan, base.names, account, start);
+        if (!attempt.verdict) throw new Error(attempt.failure || "The review stopped before it ended.");
+        return { ...result, concerns: [...concernSentences([...attempt.verdict.flags, ...risks]).values()].flat(), reviewed: true };
+    } finally { fs.rmSync(run, { recursive: true, force: true }); }
 }
 async function reviewFiles(run, view, config, bootstrapClone = null) {
     reviewRun(run);
@@ -1209,14 +1263,7 @@ async function reviewFiles(run, view, config, bootstrapClone = null) {
             // A line of its own: failureLines cuts one line at FAILURE_LINE_MAX.
             return outcome(run, { kind: "skipped", sentence: (exhausted || failure) + "\nYou chose to skip the AUR packages." });
         }
-        // One plain sentence per flag: the install-script check's own, or
-        // the agent's concern after its package name, with no spelled-out
-        // terminal colour code.
-        const concerns = new Map();
-        for (const flag of [...(verdict?.flags || []), ...deterministic]) {
-            const sentence = judge.failureLines(flag.sentence || flag.name + ": " + flag.concern.replace(/\\(?:e|033|x1b|u001b)\[[0-9;]*[A-Za-z]/gi, "")).join(" ");
-            concerns.set(flag.name, [...(concerns.get(flag.name) || []), sentence]);
-        }
+        const concerns = concernSentences([...(verdict?.flags || []), ...deterministic]);
         let skipped = [], results = [];
         if (concerns.size) {
             const flagged = [...concerns.keys()];
@@ -1352,16 +1399,28 @@ function viewBases(run) { return readJson(path.join(run, "view.json")); }
 // system or global configuration, replacement object, hook or fsmonitor.
 // { tree } or { cause }, git's failure as a key=value word.
 function cloneTree(clone) {
+    const read = cloneGit(clone, ["rev-parse", "--verify", "HEAD^{tree}"]);
+    if (read.cause !== undefined) return read;
+    return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(read.text) ? { tree: read.text } : { cause: "git-output=unreadable" };
+}
+function cloneGit(clone, args, protocol = "") {
     const git = commandFile("git");
     if (git === null) return { cause: "git=absent" };
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
-    const read = cp.spawnSync(git, ["--no-replace-objects", "-C", clone, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "rev-parse", "--verify", "HEAD^{tree}"], {
-        cwd: clone, encoding: "utf8", timeout: 30000, stdio: ["ignore", "pipe", "pipe"],
-        env: { ...env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1" } });
+    const read = cp.spawnSync(git, ["--no-replace-objects", "-C", clone, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", ...args], {
+        encoding: "utf8", timeout: 30000, stdio: ["ignore", "pipe", "pipe"],
+        env: { ...env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ALLOW_PROTOCOL: protocol, GIT_NO_LAZY_FETCH: "1" } });
     if (read.error) return { cause: "git-error=" + read.error.code };
     if (read.status !== 0) return { cause: read.status === null ? "git-signal=" + read.signal : "git-status=" + read.status };
-    const tree = read.stdout.trim();
-    return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(tree) ? { tree } : { cause: "git-output=unreadable" };
+    return { text: read.stdout.trim() };
+}
+// Copies the commit paru last accepted from its OWN clone of the base into
+// CLONE, a new one, where copyView compares with it. Without one the agent
+// judges the whole recipe.
+function copyAccepted(own, clone) {
+    const { text } = fs.existsSync(own) ? cloneGit(own, ["rev-parse", "--verify", "--quiet", "AUR_SEEN^{commit}"]) : {};
+    if (text && cloneGit(clone, ["fetch", "--quiet", "--no-tags", "--", own, text], "file").cause === undefined)
+        cloneGit(clone, ["update-ref", "AUR_SEEN", text]);
 }
 // The packages one makepkg --packagelist names, name to version, as paru
 // 2.2.0 parse_package_list reads each pkgname-pkgver-pkgrel-arch.pkgext
@@ -1548,4 +1607,5 @@ async function bootstrap(tree) {
     } finally { fs.rmSync(run, { recursive: true, force: true }); }
 }
 module.exports = { accountChoices, available, savedAccount, bootstrap, buildRoot, customMode, judge, settingsRead, settingsWrite, createRun, withReview, reviewFiles, reviewBuild,
-    refuseFileManagerFlags, resultLine, runOwnedQuery, signInHere, terminalChild, workRoot, ownedDirectory, privateFile, ui, orphanInfo, unavailableCustom };
+    refuseFileManagerFlags, resultLine, runOwnedQuery, signInHere, terminalChild, workRoot, ownedDirectory, privateFile, ui, orphanInfo, unavailableCustom,
+    managers, query, helperConfig, reviewRun, launcher, interactive, cloneTree, copyAccepted, packageList, reviewAlone };
