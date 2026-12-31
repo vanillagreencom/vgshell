@@ -3,23 +3,26 @@ import QtQuick
 import Quickshell
 
 // The passive layers plugins draw in. A plugin's `layers` capability calls
-// `show` with a Component of its own; the layer host builds that component
-// once per screen inside a core-owned surface that never takes keyboard
-// focus, and destroys every copy when the plugin releases it or its
-// instance goes. The plugin keeps its state; the component reads it
-// through the ids of the file that declares it.
+// `show` or `showEdge` with a Component of its own; the layer host builds a
+// `show` component once per screen inside a core-owned surface that never
+// takes keyboard focus, the edge host a `showEdge` one inside a small
+// window at an edge, and each destroys every copy when the plugin releases
+// it or its instance goes. The plugin keeps its state; the component reads
+// it through the ids of the file that declares it.
 Singleton {
     id: root
 
-    // One registration per `show`, in registration order: { serial,
-    // pluginId, component, screens }. `screens` is the host's record of what
-    // it built, screen name -> that screen's copy of the content; it changes
-    // without replacing the list.
+    // One registration per `show` or `showEdge`, in registration order:
+    // { serial, pluginId, component, edge, screens }. `edge` says which host
+    // builds it. `screens` is that host's record of what it built, screen
+    // name -> that screen's copy of the content; it changes without
+    // replacing the list.
     property var entries: []
     property int serial: 0
-    // The entries' serials, the host's model: Variants copies a JS object it
-    // is handed, so it is keyed by a value and looks the entry up.
-    readonly property var serials: entries.map(e => e.serial)
+    // The entries' serials, each host's model: Variants copies a JS object
+    // it is handed, so it is keyed by a value and looks the entry up.
+    readonly property var serials: entries.filter(e => !e.edge).map(e => e.serial)
+    readonly property var edgeSerials: entries.filter(e => e.edge).map(e => e.serial)
     // Completed bar frames, written only by BarHost. An observation names
     // the real widget's owner/revision, output, request key and drawn dot.
     property var barFrames: ({})
@@ -57,6 +60,21 @@ Singleton {
         return Object.freeze(allRows(barCoverRows).map(row => Object.freeze(Object.assign({}, row))));
     }
 
+    // What the shown edge windows that reserve no space cover, written only
+    // by EdgeHost: host key -> [{ output, edge, depth }]. `depth` counts from
+    // the edge of the area the passive layers fill.
+    property var edgeCoverRows: ({})
+
+    function setEdgeCovers(host, rows) { edgeCoverRows = withHostRows(edgeCoverRows, host, rows); }
+
+    // How far a passive layer on SCREEN stands clear of each edge.
+    function edgeClear(screen) {
+        const clear = { bottom: 0, left: 0, right: 0, top: 0 };
+        for (const row of allRows(edgeCoverRows))
+            if (screen !== null && row.output === screen.name) clear[row.edge] = Math.max(clear[row.edge], row.depth);
+        return clear;
+    }
+
     function barIndicators(ctx) {
         if (!ctx.active) return Object.freeze([]);
         return Object.freeze(allRows(barFrames).filter(row =>
@@ -69,15 +87,19 @@ Singleton {
     // still exists.
     signal released(int serial)
 
-    // Show `component` on every screen for the instance `ctx` belongs to;
-    // answers the disposer. A component that cannot be built now is refused.
-    function show(ctx, component) {
+    // Show `component` on every screen for the instance `ctx` belongs to,
+    // over the whole work area or in a small window at an edge; answers the
+    // disposer. A component that cannot be built now is refused.
+    function show(ctx, component) { return register(ctx, component, false); }
+    function showEdge(ctx, component) { return register(ctx, component, true); }
+
+    function register(ctx, component, edge) {
         if (component === null || typeof component !== "object" || typeof component.createObject !== "function")
             throw new Error("refused: layers=not-a-component");
         if (component.status !== Component.Ready)
             throw new Error("refused: layers=component-not-ready status=" + component.status);
         serial += 1;
-        const entry = { serial: serial, pluginId: ctx.id, component: component, screens: {} };
+        const entry = { serial: serial, pluginId: ctx.id, component: component, edge: edge, screens: {} };
         entries = entries.concat([entry]);
         return ctx.onDispose(() => root.remove(entry));
     }
@@ -90,6 +112,32 @@ Singleton {
         if (entries.indexOf(entry) === -1) return;
         released(entry.serial);
         entries = entries.filter(e => e !== entry);
+    }
+
+    // Build ENTRY's content for the screen SCREENNAME inside PARENT. ADOPT
+    // hands the item the host's properties and throws on a content that
+    // lacks one. Answers the item, or null with the cause logged.
+    function build(entry, screenName, parent, adopt) {
+        const refused = cause => console.error("layers: " + entry.pluginId + " content not built on " + screenName + ": " + cause);
+        const item = entry.component.createObject(parent);
+        if (item === null) {
+            refused("createObject answered null");
+            return null;
+        }
+        try {
+            adopt(item);
+        } catch (e) {
+            refused(e.message);
+            item.destroy();
+            return null;
+        }
+        entry.screens[screenName] = item;
+        return item;
+    }
+
+    function unbuild(entry, screenName, item) {
+        if (entry.screens[screenName] === item) delete entry.screens[screenName];
+        item.destroy();
     }
 
     // Every registration by plugin, with the screens it is built on.

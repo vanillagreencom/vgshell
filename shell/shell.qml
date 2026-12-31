@@ -143,6 +143,11 @@ ShellRoot {
 
     LazyLoader {
         active: root.guarded
+        EdgeHost {}
+    }
+
+    LazyLoader {
+        active: root.guarded
         FreezeHost {}
     }
 
