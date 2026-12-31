@@ -290,9 +290,8 @@ Column {
                     readonly property bool below: secret.width + Theme.stack.inline + editorActions.implicitWidth > width
                     implicitHeight: below ? secret.height + Theme.stack.row + editorActions.height : secret.height
                     Component.onCompleted: secret.forceActiveFocus()
-                    TextField {
+                    PasswordField {
                         id: secret
-                        password: true
                         leadingIcon: "key-round"
                         placeholderText: line.secretLabel
                         onAccepted: line.saveSecret(text)

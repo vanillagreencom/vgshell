@@ -826,7 +826,7 @@ Item {
             actionsOf(storedKey)[0].clicked();
             tryVerify(() => findChild(storedKey, TextField) !== null);
             let input = findChild(storedKey, TextField);
-            verify(input.password);
+            verify(input instanceof PasswordField);
             compare(input.text, "");
             verify(input.activeFocus);
             compare(actionsOf(storedKey).length, 2);
@@ -835,7 +835,7 @@ Item {
             storedKey.saveSecret("two\nlines");
             storedKey.saveSecret("two\rlines");
             compare(stores.count, 0, "a multiline key cannot reach the writer");
-            input.text = "typed-key";
+            input.insert(0, "typed-key");
             storedKey.busy = true;
             input.accepted();
             compare(stores.count, 0, "busy Enter cannot save");
@@ -851,13 +851,13 @@ Item {
             actionsOf(storedKey)[0].clicked();
             input = findChild(storedKey, TextField);
             compare(input.text, "", "reopening retains no input");
-            input.text = "discarded-key";
+            input.insert(0, "discarded-key");
             actionsOf(storedKey).find(action => action.text === "Cancel").clicked();
             tryVerify(() => findChild(storedKey, TextField) === null);
             verify(actionsOf(storedKey)[0].activeFocus);
             stepOf(absentKey).clicked();
             tryVerify(() => findChild(absentKey, TextField) !== null);
-            findChild(absentKey, TextField).text = "discarded-key";
+            findChild(absentKey, TextField).insert(0, "discarded-key");
             keyClick(Qt.Key_Escape);
             tryVerify(() => findChild(absentKey, TextField) === null);
             verify(stepOf(absentKey).activeFocus, "Escape returns focus to Add key");
@@ -867,7 +867,7 @@ Item {
             storedKey.text = "Present";
             compare(stores.count, 1);
             actionsOf(storedKey)[0].clicked();
-            findChild(storedKey, TextField).text = "discarded-on-navigation";
+            findChild(storedKey, TextField).insert(0, "discarded-on-navigation");
             storedKey.visible = false;
             tryVerify(() => findChild(storedKey, TextField) === null);
             storedKey.visible = true;
@@ -877,7 +877,7 @@ Item {
             const beginWrite = () => storedKey.busy = true;
             storedKey.storeSecret.connect(beginWrite);
             actionsOf(storedKey)[0].clicked();
-            findChild(storedKey, TextField).text = "replacement-key";
+            findChild(storedKey, TextField).insert(0, "replacement-key");
             findChild(storedKey, TextField).accepted();
             verify(storedKey.busy);
             storedKey.storeSecret.disconnect(beginWrite);
@@ -923,7 +923,7 @@ Item {
                     absentKey.access = "connect";
                     stepOf(absentKey).clicked();
                     const input = findChild(absentKey, TextField);
-                    input.text = "first-key";
+                    input.insert(0, "first-key");
                     input.accepted();
                     verify(absentKey.busy);
                     // SecretWriter.finish calls done before the plugin's asynchronous
@@ -965,10 +965,10 @@ Item {
             source.clicked();
             compare(sources.count, 1, "the press asks for the source");
             const input = findChild(sourcedKey, TextField);
-            verify(input !== null && input.password, "the press opened the masked field first");
+            verify(input !== null && input instanceof PasswordField, "the press opened the masked field first");
             verify(input.activeFocus, "the field holds the keyboard the source's window hands back");
             compare(input.text, "");
-            input.text = "typed-key";
+            input.insert(0, "typed-key");
             sourceOf(sourcedKey).clicked();
             compare(sources.count, 2);
             compare(findChild(sourcedKey, TextField), input, "a second press keeps the open field");
@@ -985,7 +985,7 @@ Item {
         function test_a_key_source_follows_the_fields_actions_in_tab_order() {
             sourceOf(sourcedKey).clicked();
             const input = findChild(sourcedKey, TextField);
-            input.text = "typed-key";
+            input.insert(0, "typed-key");
             const editor = actionsOf(sourcedKey);
             const order = [];
             for (let i = 0; i < 3; i++) {

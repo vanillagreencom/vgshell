@@ -148,9 +148,9 @@ FocusScope {
         closeShare();
         openNetwork = "";
         Logic.closeHotspot(leaseId);
-        hotspotPassword.text = "";
+        hotspotPassword.clear();
         if (promptKey !== "") cancelPassword(false);
-        password.text = "";
+        password.clear();
         promptKey = "";
         if (leased && shell !== null) {
             shell.ipc.call("lease", JSON.stringify({ id: leaseId, open: false }));
@@ -173,7 +173,7 @@ FocusScope {
         const next = network.prompt ? network.prompt.key : "";
         if (next === promptKey) return;
         const held = prompt.activeFocus;
-        password.text = "";
+        password.clear();
         promptKey = next;
         if (next === "") {
             if (held) list.forceActiveFocus(Qt.OtherFocusReason);
@@ -228,7 +228,7 @@ FocusScope {
         // can write it. The service releases the callback if the form closes.
         const feed = kind !== "configure" ? null : helper => {
             const input = JSON.stringify({ name: hotspotName.text, password: hotspotPassword.text });
-            hotspotPassword.text = "";
+            hotspotPassword.clear();
             helper.write(input);
         };
         return answered(Logic.submitHotspot(kind, leaseId, feed));
@@ -252,7 +252,7 @@ FocusScope {
         joinInterface = "";
     }
     function cancelPassword(takeFocus = true) {
-        password.text = "";
+        password.clear();
         promptKey = "";
         action("cancel", null);
         if (takeFocus) list.forceActiveFocus(Qt.ShortcutFocusReason);
@@ -265,7 +265,7 @@ FocusScope {
         const n = device ? device.networks.values.find(item => item.name === row.name) : null;
         if (n === null) { cancelPassword(); localProblem = "This network is no longer available."; return; }
         const secret = password.text;
-        password.text = "";
+        password.clear();
         if (action("psk", row) !== "ok") return;
         promptKey = "";
         n.connectWithPsk(secret);
@@ -666,10 +666,9 @@ FocusScope {
                 width: parent.width
                 label: "Password"
                 info: "For WPA2, use 8 to 63 characters. Use letters, numbers, spaces or punctuation from a standard English keyboard."
-                TextField {
+                PasswordField {
                     id: hotspotPassword
                     objectName: "network-hotspot-password"
-                    password: true
                     enabled: root.hotspotIdle && !root.hotspotActive
                     placeholderText: root.hotspot.saved && hotspotName.text === root.hotspot.name ? "Saved password" : ""
                     onAccepted: root.submitHotspot()
@@ -921,11 +920,10 @@ FocusScope {
             wrapMode: Text.Wrap
             text: root.promptName === "" ? "Enter the password for this network." : "Enter the password for " + root.promptName + "."
         }
-        TextField {
+        PasswordField {
             id: password
             objectName: "network-password"
             width: parent.width
-            password: true
             placeholderText: "Wi-Fi password"
         }
     }

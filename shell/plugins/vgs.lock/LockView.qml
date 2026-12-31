@@ -30,8 +30,16 @@ Item {
         if (field.enabled) field.forceActiveFocus();
     }
 
+    // Show the one password the service holds. Its cursor stands at the end.
+    function follow() {
+        const password = service === null ? "" : service.password;
+        if (field.text === password) return;
+        field.clear();
+        field.insert(0, password);
+    }
+
     Component.onCompleted: {
-        field.text = service === null ? "" : service.password;
+        follow();
         if (service !== null) service.viewShown(root);
         Qt.callLater(focusField);
     }
@@ -78,12 +86,11 @@ Item {
             }
         }
 
-        TextField {
+        PasswordField {
             id: field
             objectName: "field"
             width: parent.width
             leadingIcon: "lock"
-            echoMode: TextInput.Password
             placeholderText: "Password"
             enabled: root.service !== null && root.service.locked && !root.checking
             error: root.failure !== ""
@@ -126,12 +133,8 @@ Item {
         }
     }
 
-    // The one password, followed by assignment rather than a binding, since
-    // typing into a field assigns its text.
     Connections {
         target: root.service
-        function onPasswordChanged() {
-            if (field.text !== root.service.password) field.text = root.service.password;
-        }
+        function onPasswordChanged() { root.follow(); }
     }
 }

@@ -2008,10 +2008,11 @@ Scope {
     }
 
     // A native Text query includes QML types that inherit Text, as the
-    // scope's text reader above does. Declared component queries stay exact.
+    // scope's text reader above does. A TextField query finds a
+    // PasswordField too. Other declared component queries stay exact.
     function matchesType(item, type) {
         return type === "SemanticLabel" ? root.isSemanticLabel(item) : type === "DisplayedText" ? root.isDisplayedOwner(item)
-            : type === "QQuickText" ? item instanceof Text : type === "Field" ? item instanceof Ui.Field : typeName(item) === type;
+            : type === "QQuickText" ? item instanceof Text : type === "Field" ? item instanceof Ui.Field : type === "TextField" && item instanceof Ui.PasswordField || typeName(item) === type;
     }
 
     // How many instances of plugin `id` the core records under `hostKey`.
@@ -2905,13 +2906,13 @@ Scope {
                 const required = [
                     "Button primary", "Button secondary", "Button tertiary", "Button ghost", "Button danger",
                     "IconButton", "ToggleButton", "BarItem", "Switch", "Checkbox", "Radio",
-                    "SegmentedControl", "TileGroup", "Select", "TextField", "ShortcutField", "Slider", "TitleButton", "RowAction", "ContentRow action",
+                    "SegmentedControl", "TileGroup", "Select", "TextField", "PasswordField", "ShortcutField", "Slider", "TitleButton", "RowAction", "ContentRow action",
                     "Tabs", "Disclosure", "DeviceRow", "Dialog accept action", "CardCarousel", "KeyCaps", "KeyNav list"
                 ];
                 const previewRequired = {
                     "Button primary": true, "Button secondary": true, "Button tertiary": true, "Button ghost": true, "Button danger": true,
                     "IconButton": true, "ToggleButton": true, "BarItem": true, "Switch": true, "Checkbox": true, "Radio": true,
-                    "SegmentedControl": true, "TileGroup": true, "Select": true, "TextField": true, "ShortcutField": true, "Slider": true, "TitleButton": true, "RowAction": true,
+                    "SegmentedControl": true, "TileGroup": true, "Select": true, "TextField": true, "PasswordField": true, "ShortcutField": true, "Slider": true, "TitleButton": true, "RowAction": true,
                     "ContentRow action": true
                 };
                 const found = {};
@@ -3398,8 +3399,10 @@ Scope {
             const client = root.credentialEditor(lines.id), secret = root.credentialEditor(lines.secret);
             if (client === undefined || secret === undefined || client.width <= 0 || client.height <= 0
                 || secret.width <= 0 || secret.height <= 0) return "editors-not-open";
-            client.text = root.credentialIdDraft;
-            secret.text = root.credentialSecretDraft;
+            client.clear();
+            client.insert(0, root.credentialIdDraft);
+            secret.clear();
+            secret.insert(0, root.credentialSecretDraft);
             root.credentialIdEditor = client;
             return "held";
         }
@@ -3510,7 +3513,7 @@ Scope {
             if (item === null) return "absent";
             const field = root.descendants(item).find(child => child.objectName === "network-password");
             if (field === undefined) return "no-field";
-            return root.json({ masked: field.password, length: field.text.length, focused: field.activeFocus });
+            return root.json({ masked: field.echoMode === TextInput.Password, length: field.text.length, focused: field.activeFocus });
         }
         // The QR matrix is secret-derived. Report geometry and owner lifetime,
         // never matrix data or collector output through the smoke IPC.
@@ -4032,13 +4035,14 @@ Scope {
         // Every StatusRow under an instance, in tree order, as the type
         // names of its descendants that take an edit: a text input, a text
         // edit that is not read-only, a checkable control, or an item with
-        // a setting's or a key's apply. A read-only row lists none.
+        // a setting's or a key's apply. A masked field is listed as the
+        // TextField it is. A read-only row lists none.
         function statusRowInputs(hostKey: string, id: string): string {
             const item = root.instance(hostKey, id);
             if (item === null) return "absent";
             const takesEdit = child => child instanceof TextInput || (child instanceof TextEdit && !child.readOnly) || child.checkable === true || typeof child.apply === "function" || typeof child.applyKey === "function";
             return root.json(root.descendants(item).filter(child => root.typeName(child) === "StatusRow").map(row =>
-                root.descendants(row).filter(child => child !== row && takesEdit(child)).map(child => root.typeName(child))));
+                root.descendants(row).filter(child => child !== row && takesEdit(child)).map(child => root.matchesType(child, "TextField") ? "TextField" : root.typeName(child))));
         }
         // Each shown TextField of every StatusRow as [the length of its text,
         // whether it or an item inside it holds the keyboard], one list per
@@ -4047,7 +4051,7 @@ Scope {
             const item = root.instance(hostKey, id);
             if (item === null) return "absent";
             return root.json(root.descendants(item).filter(child => root.typeName(child) === "StatusRow").map(row =>
-                root.descendants(row).filter(child => root.typeName(child) === "TextField" && child.visible).map(field =>
+                root.descendants(row).filter(child => root.matchesType(child, "TextField") && child.visible).map(field =>
                     [field.text.length, field.activeFocus || root.descendants(field).some(inner => inner.activeFocus === true)])));
         }
         // Keep an instance's `status` provider, answering `held` or `absent`.

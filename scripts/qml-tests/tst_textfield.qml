@@ -100,7 +100,7 @@ Item {
                 + (data.layout ? "ColumnLayout" : "Item") + " { width: 900; height: 200 }", root);
             const inputs = [
                 createTemporaryQmlObject('import QtQuick; import qs.Ui; TextField { width: parent.width }', formBox),
-                createTemporaryQmlObject('import QtQuick; import qs.Ui; TextField { width: parent.width; password: true }', formBox)
+                createTemporaryQmlObject('import QtQuick; import qs.Ui; PasswordField { width: parent.width }', formBox)
             ];
             for (const width of [900, 80, 600]) {
                 formBox.width = width;
@@ -137,7 +137,7 @@ Item {
             compare(plain.background.border.width, Theme.textField.border);
             compare(plain.background.radius, Theme.textField.radius);
             compare(plain.background.children[2].visible, false);
-            const password = createTemporaryQmlObject('import QtQuick; import qs.Ui; TextField { password: true; y: 40 }', holder);
+            const password = createTemporaryQmlObject('import QtQuick; import qs.Ui; PasswordField { y: 40 }', holder);
             compare(password.echoMode, TextInput.Password);
             compare(String(password.background.color), String(Qt.color(Theme.textField.background)));
             compare(password.background.border.width, Theme.textField.border);

@@ -7,8 +7,8 @@ import qs.Ui
 // A one-line text input. `leadingIcon` and `trailingIcon` name Lucide
 // icons drawn inside the field; `actions` holds buttons drawn after the
 // trailing icon, such as a clear or a submit button; `error` colours the
-// outline with the error colour; `password` masks what is typed, for a
-// secret the shell stores (D061), and Qt then keeps it off the clipboard. The template owns the text, the cursor,
+// outline with the error colour. A secret is typed into a PasswordField,
+// which is built on this one. The template owns the text, the cursor,
 // the selection, `validator` and `acceptableInput`; the outline follows
 // hover, keyboard focus and error, in that order of precedence reversed, and the
 // focus ring of a field in error draws in the error colour, so the cue
@@ -36,7 +36,6 @@ T.TextField {
     property string leadingIcon: ""
     property string trailingIcon: ""
     property bool error: false
-    property bool password: false
     property bool escapeReverts: false
     property string committedText: ""
     property alias actions: actionRow.data
@@ -55,7 +54,6 @@ T.TextField {
     topPadding: searchVariant ? Theme.textField.searchPadding : 0
     bottomPadding: searchVariant ? Theme.textField.searchPadding : 0
     verticalAlignment: TextInput.AlignVCenter
-    echoMode: password ? TextInput.Password : TextInput.Normal
     hoverEnabled: true
     opacity: enabled ? 1 : Theme.opacity.disabled
     color: Theme.color.text

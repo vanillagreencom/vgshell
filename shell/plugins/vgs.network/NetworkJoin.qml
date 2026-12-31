@@ -32,7 +32,7 @@ FocusScope {
         if (value.kind === "ok") dismissed();
     }
     function clear() {
-        password.text = "";
+        password.clear();
         Logic.closeJoin(owner);
         pending = false;
     }
@@ -42,7 +42,7 @@ FocusScope {
     function submit() {
         if (!canSubmit || shell === null) return;
         const secret = password.text;
-        password.text = "";
+        password.clear();
         pending = true;
         result = { kind: "joining" };
         notice = "";
@@ -85,7 +85,7 @@ FocusScope {
                 enabled: !root.pending && root.target === null
                 onActivated: index => {
                     root.securityIndex = index;
-                    password.text = "";
+                    password.clear();
                 }
             }
         }
@@ -111,7 +111,7 @@ FocusScope {
         Field {
             width: parent.width
             label: "Password"
-            TextField { id: password; objectName: "network-join-password"; password: true; enabled: !root.pending; placeholderText: "Network password"; onAccepted: root.submit() }
+            PasswordField { id: password; objectName: "network-join-password"; enabled: !root.pending; placeholderText: "Network password"; onAccepted: root.submit() }
         }
         Row {
             spacing: Theme.control.gap

@@ -14,6 +14,7 @@ Process arguments, IPC, status and configuration expose values beyond the operat
 
 ## Rules
 
+- Type every secret into a `PasswordField` from `qs.Ui`. Empty it with `clear()` and fill it with `insert()`. Give it no `validator`, `inputMask`, `maximumLength`, `passwordMaskDelay` or `escapeReverts`. `scripts/check-password-fields.py` checks that no other field in `shell/` masks its text and that a `PasswordField` sets none of these. `scripts/qml-tests/tst_passwordfield.qml` checks the component.
 - Send personal Wi-Fi passwords directly to `WifiNetwork.connectWithPsk`; hidden and enterprise Wi-Fi use the helper's stdin. IPC carries network identity alone. `scripts/smoke/rows/network.sh` checks secret isolation.
 - Send VPN prompt passwords through the local `VpnLogic.submitConnect` call to nmcli's stdin, then close it. Never carry the password through IPC. `scripts/test-vpn-logic.js` checks transport.
 - Feed shared-profile passwords to `qrencode` on stdin. `scripts/test-network-share.py` checks this boundary.

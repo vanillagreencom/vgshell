@@ -353,6 +353,9 @@ Item {
                     TextField { id: named; text: "acme.weather"; trailingIcon: "package"; actions: [ IconButton { iconName: "x"; label: "Clear"; size: "sm"; onClicked: named.clear() } ] }
                     TextField { text: "taken"; error: true }
                     TextField { text: "read only"; readOnly: true; enabled: false }
+                    PasswordField { leadingIcon: "key-round"; placeholderText: "Password" }
+                    PasswordField { Component.onCompleted: insert(0, "example"); error: true }
+                    PasswordField { placeholderText: "Password"; enabled: false }
                 }
                 Field { label: "Display name"; hint: "Shown in the bar"; width: parent.width; TextField { width: parent.width; placeholderText: "Weather" } }
                 Field { label: "Format"; error: "Not a Qt date format"; inline: true; width: parent.width; TextField { width: parent.width; text: "HH:mm:" } }
@@ -1276,6 +1279,11 @@ Item {
                                 property string focusExample: "TextField"
                                 property bool focusPreview: true
                                 text: "Focused text"
+                            }
+                            PasswordField {
+                                property string focusExample: "PasswordField"
+                                property bool focusPreview: true
+                                placeholderText: "Focused password"
                             }
                             ColorField {
                                 property string focusExample: "ColorField"

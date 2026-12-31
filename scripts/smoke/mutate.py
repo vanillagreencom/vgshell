@@ -2047,7 +2047,7 @@ NETWORK_CONTROLS = {
         CallArgument("NetworkBody.qml", "FocusScope", "submitPassword", "n.connectWithPsk", '""', "root", in_function=True),
     ),
     "prompt-outside": (
-        MoveChild("NetworkBody.qml", "TextField", "password", "FocusScope", "root", "Scrim", parent_id="prompt"),
+        MoveChild("NetworkBody.qml", "PasswordField", "password", "FocusScope", "root", "Scrim", parent_id="prompt"),
         AssignmentStatement("NetworkBody.qml", "FocusScope", "onNetworkChanged", "promptView", "break;", "root",
                             in_binding=True, if_reference="Flickable", whole_statement=True),
     ),

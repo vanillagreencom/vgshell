@@ -440,7 +440,7 @@ net_hotspot_exercise() {
   # with info does (shell/Ui/controls/Field.qml's label InfoButton).
   type_keys 'VGS Smoke Hotspot' && type_keys -k Tab -k Tab || return 1
   expect_poll "the Hotspot password field takes focus" true net_hotspot_view window TextField password activeFocus
-  expect "the Hotspot password is masked" true net_hotspot_view window TextField password password
+  expect "the Hotspot password is masked" 2 net_hotspot_view window TextField password echoMode
   [[ $(net_hotspot_view window TextField password activeFocus) == true ]] || return 1
   type_keys hotspot-smoke-fixture-password || return 1
   ipc smoke revealText window vgs.system Button Start | py_reply 'import json,sys; json.load(sys.stdin)' || return 1
@@ -963,7 +963,7 @@ PYJOINCALLS
 expect "Other Network scrolls into view" scrolled net_other_reveal
 click_in 'window:System Settings' window vgs.network Button 'Other Network…' || fail "Other Network could not be opened"
 expect_poll "Other Network opens its hidden form" idle net_join_result
-expect "the hidden password field is masked" true ipc smoke readMatchingDescendant window vgs.network TextField objectName network-join-password password
+expect "the hidden password field is masked" 2 ipc smoke readMatchingDescendant window vgs.network TextField objectName network-join-password echoMode
 expect "the hidden form selects personal security" false ipc smoke readDescendant window vgs.network NetworkJoin enterprise
 type_keys 'Hidden smoke Wi-Fi'
 type_keys -k Tab
@@ -1106,7 +1106,7 @@ fi
 expect_poll "enterprise input uses the shared form" idle net_join_result
 expect "the form selects enterprise security" true ipc smoke readDescendant window vgs.network NetworkJoin enterprise
 (( failures == net_enterprise_before )) || { net_enterprise_abandon; return 0; }
-expect "the enterprise password field is masked" true ipc smoke readMatchingDescendant window vgs.network TextField objectName network-join-password password
+expect "the enterprise password field is masked" 2 ipc smoke readMatchingDescendant window vgs.network TextField objectName network-join-password echoMode
 local -a net_enterprise_step=()
 [[ $net_enterprise_method != ttls ]] || net_enterprise_step=(-k Down)
 net_join_choose 'PEAP / MSCHAPv2' method "${net_enterprise_step[@]}" || { net_enterprise_abandon; return 0; }

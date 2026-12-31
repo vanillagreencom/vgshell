@@ -126,9 +126,8 @@ Column {
             label: root.editor.secret
             warning: root.editing !== "" ? "The saved key stays until you save a replacement" : ""
             warningTone: "muted"
-            TextField {
+            PasswordField {
                 id: secretField
-                password: true
                 leadingIcon: "key-round"
                 placeholderText: root.editor.secret
                 onAccepted: root.submit()

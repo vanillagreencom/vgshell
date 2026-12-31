@@ -774,7 +774,7 @@ expect_poll "the Needs password switch opens the password prompt in System Setti
 expect "the prompt names the profile" true vpn_prompt_names window "Travel L2TP"
 expect "the prompt draws no retry line before a password was tried" false vpn_named window DisplayedText vpn-password-retry visible
 expect_poll "the masked field holds the keys" true vpn_named window TextField vpn-password activeFocus
-expect "the field is masked" true vpn_named window TextField vpn-password password
+expect "the field is masked" 2 vpn_named window TextField vpn-password echoMode
 type_keys vpn-smoke-draft
 expect_poll "the field takes the typed text" 15 vpn_named window TextField vpn-password length
 vpn_focus_roundtrip "ordinary focus with a draft"
@@ -882,7 +882,7 @@ expect "the prompt is drawn on no layer of its own" 0 layer_count vgs:dialog
 expect "the dropdown prompt names the profile" true vpn_prompt_names panel "Travel L2TP"
 expect "no retry line shows before a password was tried" false vpn_named panel DisplayedText vpn-password-retry visible
 expect_poll "the dropdown's masked field holds the keys" true vpn_named panel TextField vpn-password activeFocus
-expect "the dropdown's field is masked" true vpn_named panel TextField vpn-password password
+expect "the dropdown's field is masked" 2 vpn_named panel TextField vpn-password echoMode
 expect "the switch hands the stand-in nmcli no plain up" '[]' vpn_changes "$vpn_before"
 type_keys "$vpn_planted"
 expect_poll "the field takes the planted password" "${#vpn_planted}" vpn_named panel TextField vpn-password length

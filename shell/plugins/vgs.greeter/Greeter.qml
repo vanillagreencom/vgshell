@@ -152,7 +152,7 @@ Item {
         asking = false;
         echo = false;
         launching = null;
-        field.text = "";
+        field.clear();
         Qt.callLater(focusField);
     }
 
@@ -161,7 +161,7 @@ Item {
             if (!asking) return;
             asking = false;
             const answer = field.text;
-            field.text = "";
+            field.clear();
             Greetd.respond(answer);
             return;
         }
@@ -179,7 +179,7 @@ Item {
             return;
         }
         pending = field.text.length > 0 ? field.text : null;
-        field.text = "";
+        field.clear();
         busy = true;
         say("", false);
         Greetd.createSession(user);
@@ -393,11 +393,11 @@ Item {
                 onAccepted: root.focusField()
             }
 
-            TextField {
+            PasswordField {
                 id: field
                 width: parent.width
                 leadingIcon: root.asking && root.echo ? "key-round" : "lock"
-                password: !(root.asking && root.echo)
+                echo: root.asking && root.echo
                 placeholderText: root.asking && root.message !== "" ? root.message : "Password"
                 // Read-only, not disabled, while greetd works, so the field
                 // keeps the focus and Escape cancels the login.

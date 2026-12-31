@@ -100,7 +100,7 @@ Item {
         function tabsOf(window) { return descendants(pageOf(window)).find(item => item instanceof TabPages); }
         function onTab(window, type) { return descendants(tabsOf(window).currentPage).filter(item => item instanceof type && item.visible); }
         function editorOf(window) { return onTab(window, RowsEditor)[0]; }
-        function secretOf(editor) { return descendants(editor).find(item => item instanceof TextField && item.password && item.visible); }
+        function secretOf(editor) { return descendants(editor).find(item => item instanceof PasswordField && item.visible); }
         function buttonOf(editor, text) { return descendants(editor).find(item => item instanceof Button && item.visible && item.text === text); }
         // Press an editor button through its own click route once it holds
         // no disabled reason: a pointer press on the newly opened form did
@@ -138,7 +138,7 @@ Item {
             const window = opened("Settings");
             ask(voiceForm);
             tryVerify(() => editorOf(window) !== undefined);
-            secretOf(editorOf(window)).text = root.standIn;
+            secretOf(editorOf(window)).insert(0, root.standIn);
             const row = root.pluginRow();
             fakeManager.plugins = [Object.assign({}, row, {
                 enabled: false, setupLifecycle: { enabled: false, startState: "starting", failureExplanation: "" }
@@ -188,7 +188,7 @@ Item {
             ask(voiceForm);
             tryVerify(() => editorOf(window) !== undefined, 2000);
             const editor = editorOf(window);
-            secretOf(editor).text = root.standIn;
+            secretOf(editor).insert(0, root.standIn);
             press(buttonOf(editor, "Save and use"));
             compare(fakeManager.saves, [["acme.keys", "keys", "", "alpha", "Alpha", "target", root.standIn]]);
             compare(secretOf(editor).text, "", "the typed key leaves the field as the save starts");
@@ -204,7 +204,7 @@ Item {
             const editor = editorOf(window);
             const picker = descendants(editor).find(item => item instanceof Select && item.visible);
             picker.activated(1);
-            secretOf(editor).text = root.standIn;
+            secretOf(editor).insert(0, root.standIn);
             press(buttonOf(editor, "Save"));
             compare(fakeManager.saves, [["acme.keys", "keys", "", "beta", "Beta", "", root.standIn]], "the name follows the choice");
             fakeManager.pending.done({ ok: false, text: "The key list is full." });

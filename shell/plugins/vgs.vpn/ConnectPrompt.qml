@@ -38,7 +38,7 @@ Dialog {
         canceled(uuid);
     }
 
-    function clear() { password.text = ""; }
+    function clear() { password.clear(); }
     function submit() {
         if (target === null || !ready) return;
         const uuid = target.uuid;
@@ -64,11 +64,10 @@ Dialog {
         wrapMode: Text.Wrap
         text: "Enter the password for this VPN profile."
     }
-    TextField {
+    PasswordField {
         id: password
         objectName: "vpn-password"
         width: parent.width
-        password: true
         placeholderText: "VPN password"
     }
 }

@@ -34,12 +34,12 @@ Item {
 
     function open(payloadJson) {
         if (flow === null) throw new Error("polkit: refused: flow=none");
-        secret.text = "";
+        secret.clear();
         Qt.callLater(() => dialog.forceActiveFocus());
     }
 
     function close() {
-        secret.text = "";
+        secret.clear();
         cancel();
     }
 
@@ -50,7 +50,7 @@ Item {
     function submit() {
         if (flow === null || !flow.isResponseRequired) return;
         const response = secret.text;
-        secret.text = "";
+        secret.clear();
         flow.submit(response);
     }
 
@@ -58,7 +58,7 @@ Item {
     // conversation again, so the field is cleared.
     function selectIdentity(index) {
         if (flow === null || index < 0 || index >= flow.identities.length || flow.identities[index] === flow.selectedIdentity) return;
-        secret.text = "";
+        secret.clear();
         flow.selectedIdentity = flow.identities[index];
     }
 
@@ -134,11 +134,11 @@ Item {
             hint: root.view !== null && root.view.note !== null && root.view.note.tone === "info" ? root.view.note.text : ""
             error: root.view !== null && root.view.note !== null && root.view.note.tone === "danger" ? root.view.note.text : ""
 
-            TextField {
+            PasswordField {
                 id: secret
                 width: parent.width
                 leadingIcon: "key-round"
-                echoMode: root.view !== null && root.view.echo ? TextInput.Normal : TextInput.Password
+                echo: root.view !== null && root.view.echo
                 enabled: root.view !== null && root.view.inputEnabled
                 error: root.view !== null && root.view.note !== null && root.view.note.tone === "danger"
             }
