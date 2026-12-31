@@ -148,6 +148,8 @@ Item {
             bubble.screen = { name: "SMOKE-1" };
             root.width = 600;
             root.height = 600;
+            bubble.anchors.leftMargin = 0;
+            bubble.anchors.topMargin = 0;
             mouseMove(root, 1, 1);
         }
         function cleanup() {
@@ -298,6 +300,26 @@ Item {
             }
         }
 
+        // The layer as LayerHost stands it beside edge windows at the left
+        // and the top: off the origin the service and a task count from.
+        function push() {
+            bubble.anchors.leftMargin = 30;
+            bubble.anchors.topMargin = 50;
+        }
+
+        function test_the_console_box_counts_from_a_pushed_layer() {
+            const frame = { output: "SMOKE-1", x: 100, y: 300, width: 300, height: 300 };
+            service.consoleBox = frame;
+            compare(JSON.stringify(bubble.consoleBox), JSON.stringify(frame));
+            push();
+            compare(bubble.consoleBox.x, 70);
+            compare(bubble.consoleBox.y, 250);
+            compare(bubble.consoleBox.output, "SMOKE-1");
+            compare(bubble.consoleBox.width, 300);
+            service.consoleBox = null;
+            compare(bubble.consoleBox, null);
+        }
+
         function test_show_placement_data() {
             return [
                 { tag: "clear", target: "clear", top: false, moved: false },
@@ -306,16 +328,19 @@ Item {
                 { tag: "Stop", target: "stop", top: false, moved: true },
                 { tag: "card", target: "card", top: false, moved: true },
                 { tag: "both places", target: "both", top: false, moved: false },
-                { tag: "reserved bar", target: "bar", top: false, moved: false }
+                { tag: "reserved bar", target: "bar", top: false, moved: false },
+                { tag: "beside an edge window", target: "clear", top: false, moved: false, pushed: true },
+                { tag: "under an edge window", target: "bar", top: false, moved: false, pushed: true }
             ];
         }
         function test_show_placement(data) {
+            if (data.pushed) push();
             service.orbPlace = data.top ? "top" : "bottom";
             showScreen();
             const orb = centreOf(orbOf());
             const stop = findChild(bubble.plateLayer, "orbStop");
             const card = findChild(bubble.plateLayer, "overlayCard");
-            const box = point => ({ x: point.x + 20, y: point.y + 40, w: 20, h: 20 });
+            const box = point => ({ x: point.x + 20 + bubble.x, y: point.y + 40 + bubble.y, w: 20, h: 20 });
             const points = {
                 clear: [Qt.point(40, 40), Qt.point(40, 100)], orb: [orb],
                 stop: [centreOf(stop)], card: [centreOf(card)],
@@ -331,8 +356,8 @@ Item {
             compare(outlines.length, count);
             compare(bubble.atTop, data.moved ? !data.top : data.top);
             for (let i = 0; i < count; ++i) {
-                compare(outlines[i].x, marks[i].x - 20);
-                compare(outlines[i].y, marks[i].y - 40);
+                compare(outlines[i].x, points[data.target][i].x);
+                compare(outlines[i].y, points[data.target][i].y);
                 verify(Qt.colorEqual(outlines[i].children[0].border.color, bubble.look.palette.accent));
                 verify(Qt.colorEqual(outlines[i].border.color, bubble.look.answer.tinted.ink));
             }

@@ -16,7 +16,9 @@
 # where the reveal decides something: whether the window already shows,
 # which of several windows, and whether to move at all when the
 # application moved first. Those three cases carry the old path or the old
-# rule as their control. The row ends with its windows closed, its monitor
+# rule as their control. The row also reads what a move to a hidden special
+# workspace and back does to a grouped, a pinned and a fullscreen window,
+# each step printed as an `away step=` line. The row ends with its windows closed, its monitor
 # removed and workspace 1 focused.
 set -euo pipefail
 leak_plugin_setup acme.probe true || { fail "compositor-reveal: fixture precondition failed"; return 1; }
@@ -186,6 +188,107 @@ if open_other "$sandbox/toplevel-reveal-other.log"; then
   else
     fail "the group-tab windows map"
   fi
+
+  # What a move to a hidden special workspace and back to the workspace in
+  # front does to a grouped, a pinned and a fullscreen window, through the
+  # capability's moveWindowToWorkspace. Hyprland 0.57.2
+  # (CGlobalWindowController::moveWindowToWorkspace) moves a group whole,
+  # sets a fullscreen again after the move, and leaves a pinned window
+  # where it is while the request still answers ok.
+  away=special:vgs-away
+  # away_state ADDRESS: `hidden` on the special workspace while no monitor
+  # shows it, `front` on its monitor's own workspace, else the workspace's
+  # name; then the group's size, pinned and fullscreen.
+  away_state() {
+    local clients monitors
+    clients="$(hypr -j clients)" && monitors="$(hypr -j monitors)" || return 1
+    python3 -c '
+import json, sys
+clients, monitors = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+c = next((c for c in clients if c["address"] == sys.argv[3]), None)
+if c is None: print("absent"); sys.exit()
+name = c["workspace"]["name"]
+where = name
+if name == sys.argv[4] and not any(m["specialWorkspace"]["name"] == name for m in monitors): where = "hidden"
+elif any(m["id"] == c["monitor"] and m["activeWorkspace"]["name"] == name for m in monitors): where = "front"
+print("%s group=%d pinned=%s fullscreen=%d" % (where, len(c["grouped"]), c["pinned"], c["fullscreen"]))' "$clients" "$monitors" "$1" "$away"
+  }
+  # away_note STEP ADDRESS: the window's whole placement, for the log.
+  away_note() {
+    local state box
+    state="$(away_state "$2")" && box="$(hypr -j clients | py_reply 'import json,sys; print(next(("at=%s size=%s floating=%s" % (c["at"], c["size"], c["floating"]) for c in json.load(sys.stdin) if c["address"] == sys.argv[1]), "absent"))' "$2")" || { fail "the $1 placement is readable"; return 0; }
+    printf '  away step=%s %s %s active=%s\n' "$1" "$state" "$box" "$(active_window)"
+  }
+  # away_queue_done WORKSPACE LABEL: the capability's requests run in order,
+  # so the workspace switch shows only once the move before it was judged.
+  away_queue_done() {
+    expect "the workspace $1 request follows $2" ok probe dispatch "focusWorkspace $1"
+    expect_poll "workspace $1 is in front after $2" "$1" active_ws
+  }
+  if open_reveal away-group-one && away_one_pid="$reveal_pid" && away_one="$reveal_window" &&
+    expect "the away group forms" ok hypr dispatch "hl.dsp.group.toggle({ window = \"address:$away_one\" })" &&
+    open_reveal away-group-two; then
+    away_two_pid="$reveal_pid"
+    away_two="$reveal_window"
+    expect_poll "the away group holds both windows" "front group=2 pinned=False fullscreen=0" away_state "$away_two"
+    away_note group-before "$away_two"
+    expect "the grouped window's move away is accepted" ok probe dispatch "moveWindowToWorkspace $away_two $away"
+    expect_poll "the grouped window is hidden, still grouped" "hidden group=2 pinned=False fullscreen=0" away_state "$away_two"
+    expect "its group's other window went with it" "hidden group=2 pinned=False fullscreen=0" away_state "$away_one"
+    away_note group-hidden "$away_two"
+    away_queue_done 4 "the group's move away"
+    expect "the grouped window's move back is accepted" ok probe dispatch "moveWindowToWorkspace $away_two 4"
+    expect_poll "the grouped window is on the workspace in front, still grouped" "front group=2 pinned=False fullscreen=0" away_state "$away_two"
+    expect "its group's other window came back with it" "front group=2 pinned=False fullscreen=0" away_state "$away_one"
+    away_note group-back "$away_two"
+    close_toplevel "$away_two_pid" "the away group's second helper exits 0 on SIGTERM"
+    close_toplevel "$away_one_pid" "the away group's first helper exits 0 on SIGTERM"
+  else
+    fail "the away group maps"
+  fi
+  away_queue_done 1 "the away group"
+
+  if open_reveal away-pinned; then
+    away_pid="$reveal_pid"
+    away_window="$reveal_window"
+    expect "the pinned window floats first" ok hypr dispatch "hl.dsp.window.float({ action = \"enable\", window = \"address:$away_window\" })"
+    expect "the window is pinned" ok hypr dispatch "hl.dsp.window.pin({ action = \"enable\", window = \"address:$away_window\" })"
+    expect_poll "the window reads pinned" "front group=0 pinned=True fullscreen=0" away_state "$away_window"
+    away_note pinned-before "$away_window"
+    expect "the pinned window's move away is accepted" ok probe dispatch "moveWindowToWorkspace $away_window $away"
+    away_queue_done 4 "the pinned window's move away"
+    expect "the pinned window did not hide" "front group=0 pinned=True fullscreen=0" away_state "$away_window"
+    away_note pinned-stays "$away_window"
+    expect "the window is unpinned" ok hypr dispatch "hl.dsp.window.pin({ action = \"disable\", window = \"address:$away_window\" })"
+    expect "the unpinned window's move away is accepted" ok probe dispatch "moveWindowToWorkspace $away_window $away"
+    expect_poll "the unpinned window hides" "hidden group=0 pinned=False fullscreen=0" away_state "$away_window"
+    expect "the unpinned window's move back is accepted" ok probe dispatch "moveWindowToWorkspace $away_window 4"
+    expect_poll "the unpinned window is on the workspace in front" "front group=0 pinned=False fullscreen=0" away_state "$away_window"
+    away_note unpinned-back "$away_window"
+    close_toplevel "$away_pid" "the away pinned window's helper exits 0 on SIGTERM"
+  else
+    fail "the away pinned window maps"
+  fi
+  away_queue_done 1 "the pinned window"
+
+  if open_reveal away-full; then
+    away_pid="$reveal_pid"
+    away_window="$reveal_window"
+    expect "the away window goes fullscreen" ok hypr dispatch "hl.dsp.window.fullscreen({ window = \"address:$away_window\" })"
+    expect_poll "the away window reads fullscreen" "front group=0 pinned=False fullscreen=2" away_state "$away_window"
+    away_note full-before "$away_window"
+    expect "the fullscreen window's move away is accepted" ok probe dispatch "moveWindowToWorkspace $away_window $away"
+    expect_poll "the fullscreen window is hidden, still fullscreen" "hidden group=0 pinned=False fullscreen=2" away_state "$away_window"
+    away_note full-hidden "$away_window"
+    away_queue_done 4 "the fullscreen window's move away"
+    expect "the fullscreen window's move back is accepted" ok probe dispatch "moveWindowToWorkspace $away_window 4"
+    expect_poll "the fullscreen window is on the workspace in front, still fullscreen" "front group=0 pinned=False fullscreen=2" away_state "$away_window"
+    away_note full-back "$away_window"
+    close_toplevel "$away_pid" "the away fullscreen window's helper exits 0 on SIGTERM"
+  else
+    fail "the away fullscreen window maps"
+  fi
+  away_queue_done 1 "the fullscreen window"
 
   # A second monitor: the reveal must focus the window and show its
   # workspace on that monitor.
