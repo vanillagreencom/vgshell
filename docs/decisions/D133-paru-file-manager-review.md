@@ -10,7 +10,7 @@
 
 **Decision**: Attended paru installs and updates use its file-manager review step for the agent review. The agent reads a private copy of the tracked recipe files and the comparison with paru's last accepted commit in the same clone. Paru builds the clones it supplied to that step. Yay keeps its own review menus.
 
-[VGS-2625](https://linear.app/vanillagreen/issue/VGS-2625) uses paru's `PreBuildCommand` for Auto update because `--noconfirm` suppresses the file-manager review. Every base, including VGS, requires a clean verdict on that clone. The build guard checks the reviewed tree. A rejected hook stops preparation before builds and dependency installation. The package owner can prepare again only after excluding a new base and its dependents.
+[VGS-2625](https://linear.app/vanillagreen/issue/VGS-2625) leaves AUR builds and VGS updates to the attended path. [D034](D034-one-package-manager-table.md) limits Auto update to pacman and mise.
 
 **Why**: A review before paru fetched its recipes could approve different files from those it built. Later comparisons stopped updates when mirrors or AUR metadata changed, yet version comparisons missed recipe changes without a version increase. Paru owns the reviewed clones and the build order. The private copy keeps agent writes away from those clones and from the run's verdict store. [D155](D155-skip-builds-through-a-guard.md) owns the attended Skip.
 

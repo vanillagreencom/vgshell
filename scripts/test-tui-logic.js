@@ -207,6 +207,18 @@ function suite(ctx, check) {
             ? { ok: false, answer: "refused: tui=auto-update reason=" + refusal, action: "none", key: null }
             : { ok: true, key: "core/auto-update", run: "7-1", argv: ["auto-update", "--run", "7-1"] });
     }
+    for (const [wanted, verb] of [[true, "auto-on"], [false, "auto-off"]]) {
+        const launch = ctx.tuiAutoAccess("/core/bin", runner("present", []), wanted);
+        check("fixed access choice " + verb, launch, { ok: true, key: "core/auto-access", run: "7-1",
+            argv: ["launch", "--title", "Auto update", "--size", "default", "--presentation", "full",
+                "--record", "core/auto-access", "--run", "7-1", "--", "/core/bin/vgshell", "sudo", verb] });
+        check("both choices share the same lock " + verb,
+            ctx.tuiAutoAccess("/core/bin", runner("present", ["core/auto-access"]), wanted).ok, false);
+    }
+    check("a verb cannot substitute for a boolean", ctx.tuiAutoAccess("/core/bin", runner("present", []), "grant").ok, false);
+    check("a missing terminal refuses the access request", ctx.tuiAutoAccess("/core/bin", runner("missing", []), true).ok, false);
+    check("the public launcher cannot open the access key",
+        ctx.tuiOpen({}, [], "/run/src", "/core/bin", runner("present", []), ctx.CORE_TUIS, {}, "core/auto-access").ok, false);
     for (const [name, enabled, launcher, busy, script, args, want] of runRows) {
         const r = ctx.tuiRun(running, enabled, "/run/src", runner(launcher, busy), script, args);
         check("tuiRun: " + name, r.ok ? r.argv : [r.answer, r.action], want);
@@ -1829,6 +1841,143 @@ managerSuite(CAPABILITIES, load(LOGIC), report);
     report("control: the manager rows fail when managerStep drops the request's arguments", red > 0, true);
 }
 
+// A Setup handler can consume one repair during its own dispatch. The
+// service cannot manufacture a press, select its direction or save it.
+function autoRetrySuite(logic, check) {
+    const functions = ["managerSubject(id)", "managerAct(id, key, row, rowAction, ctx, done)",
+        "managerStep(id, request, ctx, done)", "autoChoice(ctx, manifest, key, value, repair)", "retryAutoAccess(ctx)"]
+        .map(header => runnerFunction(CAPABILITIES, header)).join("") + runnerFunction(RUNNER, "autoUpdateProvider(ctx, retry)");
+    const id = "acme.updates";
+    const manifest = { id, capabilities: ["autoUpdate"], settings: { autoUpdate: false },
+        schema: { autoUpdate: { type: "boolean" } },
+        status: { autoAccess: { type: "state", setup: "optional", action: { handler: true } } } };
+    const page = { id: "acme.settings", kind: "window", active: true, manifest: { __revision: "r1" } };
+    const service = { id, kind: "service", active: true, manifest };
+    for (const [name, saved, caller, offered, target, want] of [
+        ["saved on", true, page, true, service, [true]],
+        ["saved off", false, page, true, service, [false]],
+        ["unoffered", true, page, false, service, []],
+        ["self press", true, service, true, service, []],
+        ["released", true, page, true, { ...service, active: false }, []],
+        ["other service", true, page, true, { ...service, id: "acme.other" }, []]
+    ]) {
+        const calls = [];
+        const owner = {};
+        const sandbox = vm.createContext({
+            Logic: logic, autoRetryPress: null,
+            Config: { shipped: { manager: { id: page.id } }, effective: { plugins: [{ id, autoUpdate: saved }] } },
+            Registry: { has: () => true, manifests: { [id]: manifest, [page.id]: page.manifest },
+                sourceOf: () => "bundled", isEnabled: () => true, autoChoiceOwner: () => owner },
+            tuis: { chooseAutoAccess: choice => { calls.push(choice.wanted); return "ok"; } },
+            PluginStatus: {
+                valuesOf: () => ({ autoAccess: { action: offered } }),
+                act: () => {
+                    const reply = retry(!saved);
+                    retry();
+                    return reply;
+                }
+            }
+        });
+        sandbox.root = sandbox;
+        vm.runInContext(functions, sandbox);
+        const provider = sandbox.autoUpdateProvider(target, sandbox.retryAutoAccess);
+        check("the autoUpdate provider uses the core grant judge", provider.autoGrantReport === logic.autoGrantReport, true);
+        const retry = provider.retryAccess;
+        retry();
+        sandbox.managerAct(id, "autoAccess", undefined, undefined, caller);
+        retry();
+        check("Setup retry " + name, [calls, sandbox.autoRetryPress], [want, null]);
+    }
+}
+autoRetrySuite(load(LOGIC), report);
+
+// Drive the real pending choice and guarded writer with a terminal recorder
+// and independent disk and watcher readings. A late callback must not
+// authorize a second save, even after a missed wait or a second press.
+function autoAccessSuite(logic, check) {
+    const functions = runnerFunction(RUNNER, "chooseAutoAccess(choice)") +
+        runnerFunction(RUNNER, "autoAccessEnded(choice, end)") + runnerFunction(RUNNER, "checkAutoWait()") +
+        runnerFunction(PLUGINS, "commitAutoChoice(choice)") + runnerFunction(PLUGINS, "setSetting(id, key, value)") +
+        runnerFunction(PLUGINS, "writeSetting(id, key, value)");
+    const run = (wanted, change, end) => {
+        const id = "acme.updates";
+        const manifest = { id, settings: { autoUpdate: false }, schema: { autoUpdate: { type: "boolean" } } };
+        const owner = {};
+        const repair = change === "retry";
+        const before = repair ? wanted : !wanted;
+        const effective = { plugins: [{ id, autoUpdate: before }] };
+        const disk = { bytes: "old" };
+        const calls = [];
+        let done;
+        const sandbox = vm.createContext({
+            Logic: logic, coreBin: "/core/bin", autoRequest: null, autoWaitMissed: false, pending: [],
+            runner: () => ({ run: "7-1", busy: sandbox.pending.map(row => row.key), launcher: "present" }),
+            start: (launch, owner, callback) => { calls.push(launch.argv.at(-1)); done = callback; return "ok"; },
+            Registry: { has: () => true, manifests: { [id]: manifest }, isEnabled: () => true,
+                autoChoiceOwner: () => change === "disabled" ? null : change === "replaced" ? {} : owner },
+            Config: {
+                effective, user: effective, userText: "old",
+                compareUserFile: bytes => disk.bytes === bytes && sandbox.Config.userText === bytes ? "" : "changed",
+                writeUser: value => {
+                    calls.push(["save", value.plugins[0].autoUpdate]);
+                    if (change === "refused") return "refused: user-config=unwritable";
+                    sandbox.Config.effective = value;
+                    sandbox.Config.userText = "new";
+                    disk.bytes = change === "lost" ? "other" : "new";
+                    return "ok";
+                }
+            },
+            PluginStatus: { chosen: (owner, key, value, old) => calls.push(["chosen", value, old]) },
+            recordStore: { settled: {}, waitId: (key, runId) => key + "|" + runId, deliver: (runId, result) => done(result) }
+        });
+        sandbox.root = sandbox;
+        sandbox.Plugins = sandbox;
+        vm.runInContext(functions, sandbox);
+        const choice = { manifest, owner, before, wanted, repair };
+        const accepted = sandbox.chooseAutoAccess(choice);
+        const busy = sandbox.chooseAutoAccess({ ...choice, wanted: before });
+        check("pending choice holds the old setting " + change,
+            [accepted, busy.endsWith("reason=busy"), sandbox.Config.effective.plugins[0].autoUpdate, calls.length],
+            ["ok", true, before, 1]);
+        if (change === "disk") disk.bytes = "external";
+        if (change === "choice") sandbox.Config.effective = { plugins: [{ id, autoUpdate: wanted }] };
+        if (change === "missed") {
+            // A lost directory event can leave the launch pending even
+            // after the wait ends. Only its own run may be retired.
+            sandbox.pending = [{ key: "core/auto-access", run: "7-1" }, { key: "core/edit", run: "7-2" }];
+            sandbox.recordStore.settled["core/auto-access|7-1"] = true;
+            sandbox.checkAutoWait();
+            check("a missed access result releases only its launch", sandbox.pending, [{ key: "core/edit", run: "7-2" }]);
+        }
+        done(end);
+        done({ code: 0, reason: null });
+        const result = [sandbox.autoRequest, sandbox.autoResult.result, sandbox.autoResult.grant, calls.slice()];
+        if (change === "missed") {
+            sandbox.runner = () => ({ run: "7-3", busy: sandbox.pending.map(row => row.key), launcher: "present" });
+            check("a fresh press can retry after a missed result", sandbox.chooseAutoAccess({ manifest, owner, before, wanted }), "ok");
+        }
+        return result;
+    };
+    for (const [name, wanted, end, result, grant, calls] of [
+        ["on", true, { code: 0, reason: null }, "saved", "active", ["auto-on", ["save", true], ["chosen", true, false]]],
+        ["off", false, { code: 0, reason: null }, "saved", "inactive", ["auto-off", ["save", false], ["chosen", false, true]]],
+        ["retry", true, { code: 0, reason: null }, "repaired", "active", ["auto-on"]],
+        ["retry", false, { code: 0, reason: null }, "repaired", "inactive", ["auto-off"]],
+        ["refusal", true, { code: 1, reason: null }, "failed", "unknown", ["auto-on"]],
+        ["cancel", false, { code: 130, reason: null }, "failed", "unknown", ["auto-off"]],
+        ["launch", true, { code: null, reason: "launcher-failed" }, "unconfirmed", "unknown", ["auto-on"]],
+        ["vanished", false, { code: null, reason: "vanished" }, "unconfirmed", "unknown", ["auto-off"]],
+        ["missed", true, { code: 0, reason: null }, "unconfirmed", "unknown", ["auto-on"]],
+        ["disk", true, { code: 0, reason: null }, "stale", "active", ["auto-on"]],
+        ["choice", true, { code: 0, reason: null }, "stale", "active", ["auto-on"]],
+        ["disabled", false, { code: 0, reason: null }, "stale", "inactive", ["auto-off"]],
+        ["replaced", true, { code: 0, reason: null }, "stale", "active", ["auto-on"]],
+        ["refused", true, { code: 0, reason: null }, "unconfirmed", "active", ["auto-on", ["save", true]]],
+        ["lost", false, { code: 0, reason: null }, "unconfirmed", "inactive", ["auto-off", ["save", false]]]
+    ]) check("attended access " + name, run(wanted, name, end), [null, result, grant, calls]);
+}
+autoAccessSuite(load(LOGIC), report);
+
 // Each control removes one rule from a copy of the judge and keeps the text
 // around it; the suite must fail on every copy. The copy sits at the
 // judge's own place in a temporary tree, beside the files it imports.
@@ -1845,6 +1994,8 @@ const CONFIG_CONTROLS = [
     ["a launch key's name is a name", "if (slash === -1 || !NAME_PATTERN.test(key.slice(slash + 1)))", "if (slash === -1)"],
 ];
 const CONTROLS = [
+    ["access is a fixed verb", 'wanted ? "auto-on" : "auto-off"', 'wanted ? "grant" : "revoke"'],
+    ["access needs a boolean", 'if (typeof wanted !== "boolean") return tuiRefusal(AUTO_ACCESS_KEY, "args");', ""],
     ["a gone wait is matched to its run by key and run", "return row.key === key && row.run === run;", "return row.key === key;"],
     ["a gone wait of a run still awaited is logged", "logs: awaited ? [prefix + \" reason=gone \"", "logs: false ? [prefix + \" reason=gone \""],
     ["a gone wait of a run no longer awaited logs nothing", "if (completion.status === 0 && completion.code === TUI_WAIT_GONE) {", "if (false) {"],

@@ -84,7 +84,7 @@ const STEP_PLACES = {
     "vgs.tailscale": { setup: "Attention" },
     "vgs.themes": { browserTheming: "Extras" },
     "vgs.traffic": { capture: "Extras" },
-    "vgs.updates": { autoAccess: "autoUpdate" },
+    "vgs.updates": { autoAccess: "Attention", accessState: "autoUpdate" },
     "vgs.voice": { setup: "Attention", otherService: "Attention" },
     "vgs.vpn": { killSwitch: "Extras" }
 };

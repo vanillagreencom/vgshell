@@ -9,8 +9,8 @@
   "icon": "refresh-cw",
   "kinds": ["service", "bar-widget", "window", "panel"],
   "entryPoints": { "service": "Service.qml", "bar-widget": "Widget.qml", "window": "Window.qml", "panel": "RebootNotice.qml" },
-  "capabilities": ["configure", "ipc", "requirements", "run", "screens", "shortcut", "status", "surfaces", "system", "tui", "autoUpdate", "sudo"],
-  "capabilityKinds": { "run": ["window"], "autoUpdate": ["service"], "sudo": ["service"] },
+  "capabilities": ["configure", "ipc", "requirements", "run", "screens", "shortcut", "status", "surfaces", "system", "tui", "autoUpdate"],
+  "capabilityKinds": { "run": ["window"], "autoUpdate": ["service"] },
   "systemSteps": ["reboot-notice"],
   "defaultSection": "right",
   "requirements": [
@@ -50,8 +50,8 @@
     "intervalHours": {"type": "number", "label": "Check interval", "min": 1, "max": 48, "step": 1, "unit": "hours", "group": "Schedule"},
     "autoUpdate": {
       "type": "boolean", "label": "Auto update", "group": "Schedule",
-      "description": "Updates system packages and mise tools daily. AUR recipes get an AI review before installation.",
-      "info": "VGS updates system packages. It installs only AUR packages whose recipes pass review.\nSystem updates need passwordless sudo. Use [Set up access](page:vgs.updates/Settings/autoAccess) to choose how long your account has it.\nAuto update never restarts the computer or VGS."
+      "description": "System packages and developer tools (mise) update daily, while AUR and VGS wait for Update all. On and Off may ask for your password. While on, any program in your account can start this system upgrade without a password and do nothing else with this right.",
+      "info": "On Arch, turning this on starts no update. Access lasts across restarts until you turn it off.\nOnly VGS checks the schedule and power. Other programs can start the upgrade at any time.\nTrust your administrator, repositories, packages and their scripts. A separate full sudo grant still gives full access.\nAuto update never restarts the computer or VGS."
     },
     "autoTime": {
       "type": "enum", "label": "Daily time", "group": "Schedule",
@@ -97,7 +97,8 @@
     ]
   },
   "status": {
-    "autoAccess": {"type": "state", "label": "System update access", "setup": "optional", "setting": "autoUpdate", "action": {"label": "Set up access", "handler": true}, "info": "Passwordless sudo lets every program in your account use sudo without your password. You choose how long it lasts."},
+    "autoAccess": {"type": "state", "label": "System update access", "setup": true, "actions": {"retry": {"label": "Set up access", "handler": true}, "remove": {"label": "Remove access", "handler": true, "tone": "danger", "icon": "shield-off"}}},
+    "accessState": {"type": "state", "label": "System update access", "setup": "optional", "setting": "autoUpdate", "info": "This access covers one full Arch system upgrade. A separate full sudo grant stays in effect.\nIf VGS cannot check access, you can retry the saved choice. Removing access may ask for your password."},
     "pending": {"type": "count", "label": "Updates available"},
     "lastCheck": {"type": "time", "label": "Last checked"},
     "checkState": {"type": "state", "label": "Check"},

@@ -366,9 +366,49 @@ launch_row "vgshell tui present with a title and a size" "$(lines --app-id=org.v
 # The headless presenter retains the shell marker and private channel and
 # launch cannot supply a command. Only the test copy's package stand-in runs.
 auto_root="$tmp/auto"
-mkdir -p "$auto_root/bin"
+mkdir -p "$auto_root/bin" "$auto_root/shell"
 cp -- "$subject" "$auto_root/bin/"
 ln -s -- "$repo/bin/lib" "$auto_root/bin/lib"
+# The private Settings key can record only the two fixed attended verbs.
+# Keep the entire command in the disposable tree, including vgshell itself.
+cat >"$auto_root/bin/vgshell" <<'SH'
+#!/bin/sh
+printf '%s\n' "$@" >"$XDG_RUNTIME_DIR/grant-argv"
+test "$#" = 2 && test "$1" = sudo || exit 2
+case "$2" in
+  auto-on) exit 0 ;;
+  auto-off) exit 130 ;;
+  *) exit 2 ;;
+esac
+SH
+chmod +x "$auto_root/bin/vgshell"
+access_dir="$rt/access"
+access_present=("$auto_root/bin/vgshell-tui" present --record core/auto-access --record-dir "$access_dir"
+  --app-id org.vgs.tui --window-title "VGS · Auto update")
+for row in 'auto-on|0' 'auto-off|130'; do
+  IFS='|' read -r access_verb access_code <<<"$row"
+  on_tty "${access_present[@]}" --run "$access_verb" -- "$auto_root/shell/../bin/vgshell" sudo "$access_verb"
+  check "private access presents $access_verb alone" test "$(cat "$rt/grant-argv")" == "$(lines sudo "$access_verb")"
+  check "private access preserves $access_verb exit" test "$tty_status" == "$access_code"
+  check "private access returns without a second confirmation" test "$(grep -cF 'Press any key to close.' "$tmp/out")" == 0
+  check "private access records $access_verb" python3 - "$access_dir/core@auto-access@$access_verb.ended.json" "$access_code" <<'PY'
+import json, sys
+with open(sys.argv[1]) as stream:
+    record = json.load(stream)
+assert record['key'] == 'core/auto-access' and record['state'] == 'ended' and record['code'] == int(sys.argv[2])
+PY
+done
+rm -f -- "$rt/grant-argv"
+for bad in 'sudo grant' 'sudo auto-on extra' 'pkg auto-off'; do
+  read -r -a bad_args <<<"$bad"
+  plain_run "${access_present[@]}" --run invalid -- "$auto_root/bin/vgshell" "${bad_args[@]}"
+  check "private access refuses $bad" test "$plain_status" == 2
+done
+plain_run "${access_present[@]}" --run invalid -- record sudo auto-on
+check "private access refuses a substituted executable" test "$plain_status" == 2
+plain_run "${access_present[@]}" --run unwritable --record-dir "$auto_root/bin/vgshell" -- "$auto_root/bin/vgshell" sudo auto-on
+check "private access refuses an unwritable run" test "$plain_status" == 1
+check "refused requests never reach the grant stand-in" test ! -e "$rt/grant-argv"
 cat >"$auto_root/bin/vgshell-pkg" <<'SH'
 #!/bin/sh
 test "$#" = 1 && test "$1" = auto-update && test "$VGSHELL_RUNNER_PID" = 4242 || exit 2

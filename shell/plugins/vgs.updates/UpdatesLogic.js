@@ -547,7 +547,7 @@ function statusRecordBytes(values) {
 function statusWrites(previous, next) {
     var before = previous || {};
     var out = [];
-    var keys = ["restartReading", "lastRun", "lastAuto", "autoAccess", "pending", "lastCheck", "checkState", "sources", "admission", "rebootNotice", "rebootNotices", "rebootNoticeOwner"];
+    var keys = ["restartReading", "lastRun", "lastAuto", "autoAccess", "accessState", "pending", "lastCheck", "checkState", "sources", "admission", "rebootNotice", "rebootNotices", "rebootNoticeOwner"];
     // Readers see each write. Mask before entry and unmask only after all
     // fields belong to the complete accepted result or qualified history.
     if (next.checking === true) keys.unshift("checking");
@@ -645,12 +645,36 @@ function autoAccessNeeded(outcome) {
     return outcome && outcome.status === "failed" && outcome.cause === "System updates need permission. Set up access in Updates.";
 }
 
-function autoAccess(enabled, grant, outcome) {
-    if (!enabled && !autoAccessNeeded(outcome)) return { hidden: true };
-    if (grant === "active") return { tone: "ok", text: "System updates have permission" };
-    if (grant === "nixos") return { tone: "info", text: "VGS cannot grant access on NixOS", available: false,
-        hint: "Auto update needs pacman and sudo" };
-    return { tone: "warning", text: "System updates need permission", action: true };
+// The two places of system update access, of which one shows at a time:
+// `step`, the required step that stands in Needs attention while the user
+// has something to do, and `reading`, the state under the Auto update
+// switch while there is nothing to do.
+function autoAccess(enabled, grant, operation) {
+    var settled = { tone: "ok", text: "Nothing to set up" };
+    function quiet(reading) { return { step: settled, reading: reading }; }
+    if (!operation || grant === "unread") return quiet({ hidden: true });
+    if (operation.pending || grant === "checking")
+        return quiet({ tone: "info", text: "Checking access", pending: true });
+    var failed = ["failed", "stale", "unconfirmed"].indexOf(operation.result) !== -1;
+    var known = grant === "active" || grant === "inactive";
+    var matches = known && enabled === (grant === "active");
+    if (matches && !failed && !enabled) return quiet({ hidden: true });
+    var row = {
+        tone: matches ? "ok" : "info",
+        text: !known ? "Access unknown" : grant === "active" ? "Access active" : enabled ? "Access needed" : "Access off"
+    };
+    if (failed) row.hint = "The change did not finish. Try again.";
+    else if (!known) row.hint = "VGS could not verify system update access";
+    else if (!matches && !enabled) row.hint = "Auto update is off, but the right to start a system upgrade remains";
+    else if (!matches) row.hint = "System packages wait for access. Developer tools can still update.";
+    // A normal account may need a password even to list its rules. Only
+    // a confirmed grant or an unfinished change warrants a removal offer.
+    if (matches || !(enabled || grant === "active" || failed)) return quiet(row);
+    // The danger tone tags the step Failed, so only a change that did not
+    // finish has it. Access not given yet is work to do.
+    row.tone = failed ? "danger" : "warning";
+    row.action = enabled ? "retry" : "remove";
+    return { step: row, reading: { hidden: true } };
 }
 
 // Whether a run of one of the plugin's TUIs ended between PREVIOUS and
@@ -1057,18 +1081,12 @@ function windowNotice(values) {
 // holds every package and its full cause.
 function autoPackageLines(packages) {
     var rows = [];
-    var reasons = {
-        excluded: "The recipe did not pass review.",
-        "build-failed": "The build failed.",
-        "test-failed": "The package tests failed.",
-        "install-failed": "The installation failed.",
-        unattempted: "The update stopped before installation.",
-        unchanged: "The package manager left this package unchanged."
-    };
     for (var i = 0; i < Math.min(5, packages.length); i++) {
         var pkg = packages[i];
         var cause = typeof pkg.cause === "string" ? pkg.cause.replace(/\s+/g, " ").trim() : "";
-        rows.push(pkg.name + ": " + (cause || reasons[pkg.result]).slice(0, 200));
+        if (!cause) cause = pkg.result === "unattempted" ? "The update stopped before installation."
+            : "The package manager left this package unchanged.";
+        rows.push(pkg.name + ": " + cause.slice(0, 200));
     }
     return { rows: rows, more: packages.length - rows.length };
 }
@@ -1112,7 +1130,10 @@ function autoOutcome(value, endedRun, endedAt, logRun) {
     for (var i = 0; i < value.packages.length; i++) {
         var pkg = value.packages[i];
         if (!isPlainObject(pkg) || typeof pkg.name !== "string" || !/^[!-~]{1,256}$/.test(pkg.name) || hasOwn(names, pkg.name)
-                || typeof pkg.pending !== "boolean" || ["updated", "unchanged", "excluded", "build-failed", "test-failed", "install-failed", "unattempted", "unknown"].indexOf(pkg.result) < 0)
+                || typeof pkg.pending !== "boolean" || ["updated", "unchanged", "unattempted", "unknown"].indexOf(pkg.result) < 0)
+            return partial;
+        if (pkg.result === "unchanged" && (pkg.source === "aur" || pkg.source === "vgs")
+                && (["aur", "vgs", "qt-mismatch"].indexOf(pkg.reason) < 0 || typeof pkg.cause !== "string" || !pkg.cause.trim()))
             return partial;
         names[pkg.name] = true;
         if (!pkg.pending) continue;
@@ -1123,29 +1144,31 @@ function autoOutcome(value, endedRun, endedAt, logRun) {
     // An incomplete inventory can still establish individual results.
     // Show those without claiming a total for the whole run.
     result.packages = autoPackageLines(unchanged);
-    // A failed engine repair still needs attention after any AUR build
-    // failure. Keep the runner's cause and the Update all recovery path.
-    if (value.engine && (value.engine.cause || ["mismatch", "unread"].indexOf(value.engine.state) >= 0)) {
+    // The daily run never rebuilds Quickshell. A mismatch or an unreadable
+    // compatibility check holds restart until Update all can check it.
+    if (value.engine && ["mismatch", "unread"].indexOf(value.engine.state) >= 0) {
         result.status = "failed";
-        result.engineRepair = true;
+        result.restartHeld = true;
         return result;
     }
     if (incomplete) {
         if (value.status !== "failed") result.status = "incomplete";
         return result;
     }
-    if (value.status === "failed" && (value.systemExit !== 0 || !unchanged.some(function (pkg) {
-        return pkg.result === "build-failed" || pkg.result === "test-failed";
-    }))) return result;
+    if (value.status === "failed") return result;
     if (unchanged.length !== value.unchanged) return partial;
-    // A system upgrade that finished can leave a failed build or test
-    // behind. The package-level warning names what remains.
-    result.status = "finished";
     result.unchanged = unchanged.length;
     return result;
 }
 
-function autoNotice(outcome, now, timeText) {
+// The facts reader's engine-qt verb owns the compatibility check. Only a
+// clean match or absence can release advice held by a past daily run.
+function compatibleEngine(done, output, errors) {
+    return !!done && done.code === 0 && done.status === 0 && errors === ""
+        && (output === "state match\n" || output === "state absent\n");
+}
+
+function autoNotice(outcome, now, timeText, restartReading) {
     if (!isPlainObject(outcome)) return null;
     var time = Number.isSafeInteger(outcome.endedAt) ? timeText(outcome.endedAt, now) : "";
     var notice = { tone: "info", title: "Last Auto update", text: "", logRun: outcome.logRun,
@@ -1158,7 +1181,8 @@ function autoNotice(outcome, now, timeText) {
         notice.tone = "danger";
         notice.title = "Auto update failed";
         lines.push(notice.access ? "System updates need permission." : outcome.cause || "Refresh to check which updates are available.");
-        if (outcome.engineRepair) lines.push("Run Update all before restarting VGS.");
+        if (outcome.restartHeld && (!restartReading || restartReading.held !== false))
+            lines.push("Run Update all before restarting VGS.");
     } else if (outcome.status === "incomplete") {
         notice.tone = "warning";
         notice.title = "Auto update incomplete";
@@ -1191,11 +1215,12 @@ function autoNotice(outcome, now, timeText) {
 function runNotice(outcome, restartReading) {
     var run = isPlainObject(outcome) && !(outcome.ended === "stopped" && outcome.remedy === "") ? outcome : null;
     var reading = isPlainObject(restartReading) ? restartReading : {};
-    var owed = reading.owed === true;
+    var owed = reading.owed === true && reading.held !== true;
     var unread = reading.unread === true;
     var restartText = "Restart the computer to finish installing updates.";
     var unreadText = "VGS could not check whether the computer needs a restart.";
     if (run !== null && run.ended !== "finished") {
+        if (reading.held === true && (run.remedy === "computer-restart" || run.remedy === "shell-restart")) return null;
         var text = run.text;
         if (run.remedy !== "update-all" && run.remedy !== "computer-restart") {
             if (owed) text += "\n" + restartText;

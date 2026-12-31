@@ -1180,6 +1180,24 @@ Singleton {
         return writeSetting(id, key, value);
     }
 
+    // A concurrent edit may still be on disk awaiting the watcher. The
+    // whole-file comparison protects unrelated settings as well as the
+    // choice. Never replay a refused save against a newer configuration.
+    function commitAutoChoice(choice) {
+        const manifest = Registry.manifests[choice.manifest.id];
+        if (manifest !== choice.manifest || Registry.autoChoiceOwner(manifest.id) !== choice.owner ||
+                Logic.deliveredSettings(Config.effective, manifest).settings.autoUpdate !== choice.before ||
+                Config.compareUserFile(choice.userText) !== "") return "stale";
+        if (choice.repair) return "repaired";
+        if (setSetting(manifest.id, "autoUpdate", choice.wanted) !== "ok") return "unconfirmed";
+        if (Config.compareUserFile(Config.userText) !== "" ||
+                Logic.deliveredSettings(Config.effective, manifest).settings.autoUpdate !== choice.wanted)
+            return "unconfirmed";
+        if (choice.before !== choice.wanted)
+            PluginStatus.chosen(manifest.id, "autoUpdate", choice.wanted, choice.before);
+        return "saved";
+    }
+
     // Set, unbind or reset the key of shortcut `shortcut` of plugin `id` in
     // its plugins row, for the plugin manager: a key string or key list
     // rebinds, null unbinds, undefined resets to the manifest's key. The

@@ -45,6 +45,11 @@ Item {
     // outcome.json, null before one is read.
     property var lastRun: null
     property var lastAuto: null
+    // Keep the daily history and the boot's restart debt. Only a fresh
+    // compatibility reading can release the current restart advice.
+    property bool autoRepairHeld: false
+    readonly property bool repairBusy: autoState?.running === true
+        || ["update", "update-source"].some(name => currentTuiState[name]?.running === true)
     readonly property var shellStartedAt: /^\d+$/.test(Quickshell.env("VGSHELL_STARTED_AT")) ? Number(Quickshell.env("VGSHELL_STARTED_AT")) : null
     // The TUI state this instance last read, null before the first read.
     property var lastTuiState: null
@@ -85,8 +90,10 @@ Item {
     readonly property var currentTuiState: shell === null || shell.tui === undefined ? ({}) : shell.tui.state
     readonly property var autoState: shell?.autoUpdate?.state
     readonly property string autoEnd: autoState?.endedRun ?? ""
-    readonly property string autoTime: shell?.autoUpdate && shell.settings.autoUpdate === true ? shell.settings.autoTime : ""
-    readonly property string grantState: shell?.sudo?.state?.state ?? "unknown"
+    readonly property bool autoEnabled: !!shell?.autoUpdate && shell.settings.autoUpdate === true
+    readonly property string autoTime: autoEnabled ? shell.settings.autoTime : ""
+    readonly property var accessOperation: shell?.autoUpdate?.access ?? null
+    property string grantState: "unread"
     property double autoDue: 0
     // Whether an install run of this plugin's TUIs (shell.tui.state is keyed
     // by script name) has not yet asked its own check: until then its
@@ -118,7 +125,11 @@ Item {
         autoDue = Logic.nextAutoSlot(autoTime, Date.now());
         publishNow();
     }
-    onGrantStateChanged: publishNow()
+    onAutoEnabledChanged: if (registered && autoEnabled && grantState !== "checking") readAutoAccess()
+    onAccessOperationChanged: {
+        if (registered && accessOperation !== null && (autoEnabled || pageViewed ||
+                accessOperation.result !== "idle" || grantState === "checking")) readAutoAccess();
+    }
     onAutoEndChanged: if (registered && autoEnd !== "") readAutoOutcome()
     onRebootStepChanged: {
         publishNow();
@@ -126,6 +137,7 @@ Item {
     }
     onPageViewedChanged: {
         if (!pageViewed) rebootOfferVisited = false;
+        if (pageViewed && registered) readAutoAccess();
         offerRebootNotice();
     }
     onRebootRequestChanged: {
@@ -183,6 +195,9 @@ Item {
         const due = autoDue;
         autoDue = Logic.nextAutoSlot(autoTime, now);
         if (now - due >= 60000) return;
+        // The runner independently checks the grant before pacman. An
+        // unreadable listing here must never block the user's mise step.
+        readAutoAccess();
         const reply = shell.autoUpdate.run();
         if (reply !== "ok") console.warn("updates: " + reply);
     }
@@ -209,13 +224,15 @@ Item {
         // config edit or reload (plugin API, status.handleChoice).
         shell.status.handleChoice("rebootNotice", value => root.takeRebootRequest(value));
         shell.status.handleActions(press => {
-            if (press.key !== "autoAccess" || !Logic.autoAccess(root.autoTime !== "", root.grantState, root.lastAuto).action)
+            if (press.key !== "autoAccess" || !root.accessOperation || !press.action ||
+                    Logic.autoAccess(root.autoEnabled, root.grantState, root.accessOperation).step.action !== press.action)
                 return "refused: action=autoAccess reason=unavailable";
-            return root.shell.tui.open("core/sudo-grant");
+            return root.shell.autoUpdate.retryAccess();
         });
         cacheReader.path = statusPath;
         readOutcome();
         if (shell.autoUpdate) readAutoOutcome();
+        if (shell.settings.autoUpdate === true || shell.status.viewed) readAutoAccess();
         bootReader.path = bootPath;
         bootIdReader.path = bootIdPath;
         packageLogWatch.path = packageLogPath;
@@ -535,15 +552,39 @@ Item {
     }
 
     function readOutcome() {
+        if (engineReader.running) engineReader.queued = true;
         if (outcomeReader.running) { outcomeReader.queued = true; return; }
         outcomeReader.command = factsCommand.concat(["outcome", outcomePath]);
         outcomeReader.running = true;
     }
 
     function readAutoOutcome() {
+        if (engineReader.running) engineReader.queued = true;
         if (autoReader.running) { autoReader.queued = true; return; }
         autoReader.command = factsCommand.concat(["auto-outcome", autoDir, autoEnd, autoState?.endedAt ?? ""]);
         autoReader.running = true;
+    }
+
+    function checkAutoRepair() {
+        if (!lastAuto?.restartHeld || repairBusy || outcomeReader.running || autoReader.running) return;
+        if (engineReader.running) {
+            engineReader.queued = true;
+            return;
+        }
+        engineReader.running = true;
+    }
+
+    // A new press or page visit invalidates a previous listing. Only the
+    // last requested read may answer, even when the presenter disappeared.
+    function readAutoAccess() {
+        if (accessOperation === null) return;
+        grantState = "checking";
+        publishNow();
+        if (grantReader.running) {
+            grantReader.queued = true;
+            return;
+        }
+        if (!accessOperation.pending) grantReader.running = true;
     }
 
     function publishNow(completed) {
@@ -553,11 +594,13 @@ Item {
         // result has a successful process exit and a committed snapshot.
         const reading = checkSource === "" && checkStream?.rows !== undefined ? checkStream : partialReadings;
         const retry = { source: checkSource, failures: retryFailures };
+        const access = Logic.autoAccess(autoEnabled, grantState, accessOperation);
         const values = Object.assign(Logic.publishValues(snapshot, completed !== true && checking, Date.now(), currentIntervalMs, checkFailure, aurCommand, admission, reading, retry),
             { lastRun: Logic.pendingOutcome(lastRun, shellStartedAt, bootedAt),
                 lastAuto: lastAuto,
-                autoAccess: Logic.autoAccess(autoTime !== "", grantState, lastAuto),
-                restartReading: { owed: restartOwed, unread: restartUnread || restartMarkerUnread } },
+                autoAccess: access.step,
+                accessState: access.reading,
+                restartReading: { owed: restartOwed, unread: restartUnread || restartMarkerUnread, held: autoRepairHeld } },
             { rebootNotice: notice, rebootNotices: Logic.rebootNoticeChoices(notice), rebootNoticeOwner: Logic.rebootNoticeOwnerValue(rebootStep) });
         const writes = Logic.statusWrites(reported, values);
         const next = Object.assign({}, reported);
@@ -612,6 +655,31 @@ Item {
                 else root.takeOutcome(Logic.runOutcome(outcomeOut.text));
             } else console.warn("updates: outcome unreadable: " + (done === null ? "start=failed" : "exit=" + done.code) + " " + outcomeErr.text.trim());
             if (queued) { queued = false; root.readOutcome(); }
+            else root.checkAutoRepair();
+        }
+    }
+
+    // The installed CLI owns the noninteractive grant check. A failed
+    // Process start reports only runningChanged, as for outcomeReader.
+    Process {
+        id: grantReader
+        property bool queued: false
+        property var completion: null
+        command: [root.vgshellPath, "sudo", "auto-status"]
+        stdout: StdioCollector { id: grantOut }
+        stderr: StdioCollector { id: grantErr }
+        onExited: (code, status) => { completion = { code: code, status: status }; }
+        onRunningChanged: {
+            if (running) return;
+            const done = completion;
+            completion = null;
+            if (queued) {
+                queued = false;
+                root.readAutoAccess();
+                return;
+            }
+            root.grantState = root.shell.autoUpdate.autoGrantReport(done, grantOut.text, grantErr.text);
+            root.publishNow();
         }
     }
 
@@ -638,6 +706,32 @@ Item {
             } catch (error) {
                 root.lastAuto = Logic.autoOutcome(undefined, root.autoEnd, null, null);
             }
+            root.autoRepairHeld = root.lastAuto?.restartHeld === true;
+            root.publishNow();
+            root.checkAutoRepair();
+        }
+    }
+
+    // A later outcome or a new transaction overtakes any reading in flight.
+    Process {
+        id: engineReader
+        property bool queued: false
+        property var completion: null
+        command: root.factsCommand.concat(["engine-qt"])
+        stdout: StdioCollector { id: engineOut }
+        stderr: StdioCollector { id: engineErr }
+        onExited: (code, status) => { completion = { code: code, status: status }; }
+        onRunningChanged: {
+            if (running) return;
+            const done = completion;
+            completion = null;
+            if (queued) {
+                queued = false;
+                root.checkAutoRepair();
+                return;
+            }
+            if (root.repairBusy) return;
+            root.autoRepairHeld = !Logic.compatibleEngine(done, engineOut.text, engineErr.text);
             root.publishNow();
         }
     }

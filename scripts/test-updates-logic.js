@@ -268,10 +268,29 @@ function verify(logic) {
     ["03:00", local(21, 3, 1), local(22, 3, 0)],
     ["00:00", local(30, 23, 59), local(31, 0, 0)]
   ]) assert.equal(logic.nextAutoSlot(time, now), expected);
-  for (const [enabled, grant, offered] of [
-    [false, "inactive", false], [true, "active", false], [true, "inactive", true],
-    [true, "unknown", true], [true, "nixos", false]
-  ]) assert.equal(logic.autoAccess(enabled, grant).action === true, offered);
+  // The access stands in one place. PLACE is `step` for Needs attention,
+  // `reading` for the row under the switch and "" for neither. Only a
+  // change that did not finish has the danger tone, and its text says so.
+  for (const [enabled, grant, result, place, tone, action] of [
+    [false, "unread", "idle", "", undefined, undefined], [false, "inactive", "idle", "", undefined, undefined],
+    [true, "active", "saved", "reading", "ok", undefined], [true, "active", "repaired", "reading", "ok", undefined],
+    [true, "inactive", "idle", "step", "warning", "retry"], [false, "active", "idle", "step", "warning", "remove"],
+    [true, "unknown", "idle", "step", "warning", "retry"], [false, "unknown", "idle", "reading", "info", undefined],
+    [true, "inactive", "failed", "step", "danger", "retry"], [true, "unknown", "stale", "step", "danger", "retry"],
+    [false, "unknown", "unconfirmed", "step", "danger", "remove"], [false, "inactive", "failed", "reading", "ok", undefined],
+    [false, "active", "pending", "reading", "info", undefined], [true, "checking", "saved", "reading", "info", undefined]
+  ]) {
+    const label = ["access", enabled, grant, result].join(" ");
+    const access = logic.autoAccess(enabled, grant, { result, pending: result === "pending", grant: "active" });
+    const shown = [];
+    if (access.step.tone !== "ok") shown.push("step");
+    if (access.reading.hidden !== true) shown.push("reading");
+    same(shown, place === "" ? [] : [place], label + " stands in one place");
+    const row = place === "" ? {} : access[place];
+    same([row.tone, row.action, row.pending === true], [tone, action, result === "pending" || grant === "checking"], label);
+    if (place === "step")
+      assert.equal(row.hint === "The change did not finish. Try again.", tone === "danger", label + " says when a change failed");
+  }
   assert.equal(logic.tuiRunEnded({}, {}), false);
   assert.equal(logic.tuiRunEnded(null, { update: { running: false, code: 0, endedAt: "2026-10-05T03:30:10.000Z" } }), false);
   assert.equal(logic.tuiRunEnded({}, { update: { running: false, code: 0, endedAt: "2026-10-05T03:30:10.000Z" } }), true);
@@ -287,23 +306,26 @@ function verify(logic) {
   same(logic.statusWrites({ lastRun: { ended: "failed" } }, { lastRun: null }), [{ key: "lastRun", value: null }], "a withdrawn outcome clears the banner");
   same(logic.statusWrites({}, { lastRun: null }), [], "no outcome before one was published writes nothing");
   same(logic.statusWrites({ lastAuto: { status: "finished" } }, { lastAuto: null }), [{ key: "lastAuto", value: null }]);
-  same(logic.statusWrites({}, { autoAccess: { hidden: true } }), [{ key: "autoAccess", value: { hidden: true } }]);
-  const pkg = (name, result, pending = true) => ({ name, result, pending, source: "aur", cause: "" });
+  same(logic.statusWrites({}, { accessState: { hidden: true } }), [{ key: "accessState", value: { hidden: true } }]);
+  const pkg = (name, result, pending = true) => ({ name, result, pending, source: "pacman", cause: "" });
+  const waiting = (name, reason, cause) => ({ ...pkg(name, "unchanged"), source: reason === "vgs" ? "vgs" : "aur", reason, cause });
   const autoReport = { run: "7-1", endedAt: 10, status: "finished", cause: "", incomplete: false,
-    log: "7-1/update.log", unchanged: 3, packages: [{ ...pkg("one", "excluded"), cause: "Depends on blocked." },
-      pkg("two", "build-failed"), pkg("three", "test-failed"), pkg("dependency", "excluded", false), pkg("replaced", "updated")] };
+    log: "7-1/update.log", unchanged: 3, packages: [waiting("one", "aur", "AUR waits for Update all."),
+      waiting("two", "vgs", "VGS waits for Update all."), { ...pkg("three", "unchanged"), cause: "Unchanged." },
+      pkg("dependency", "unchanged", false), pkg("replaced", "updated")] };
   for (const [label, value, ended, tone, count, showPackages = true] of [
     ["three starting targets", autoReport, "7-1", "warning", 3],
-    ["a failed test after the system upgrade", { ...autoReport, status: "failed", systemExit: 0 }, "7-1", "warning", 3],
-    ["a failed test and engine repair", { ...autoReport, status: "failed", systemExit: 0, engine: { state: "mismatch", cause: "Quickshell needs a rebuild.", repaired: false } }, "7-1", "danger", null],
-    ["an unread engine", { ...autoReport, status: "failed", systemExit: 0, engine: { state: "unread", cause: "VGS could not check Quickshell compatibility.", repaired: false } }, "7-1", "danger", null],
+    ["failed system upgrade", { ...autoReport, status: "failed", systemExit: 1 }, "7-1", "danger", null],
+    ["Qt mismatch", { ...autoReport, status: "failed", systemExit: 0, engine: { state: "mismatch", cause: "Quickshell needs a rebuild." } }, "7-1", "danger", null],
+    ["an unread engine", { ...autoReport, status: "failed", systemExit: 0, engine: { state: "unread", cause: "VGS could not check Quickshell compatibility." } }, "7-1", "danger", null],
     ["an inventory error", { ...autoReport, inventory: [{ source: "aur", error: "unreadable" }] }, "7-1", "warning", null],
     ["ready", { ...autoReport, packages: [pkg("one", "updated")], unchanged: 0 }, "7-1", "info", 0, false],
     ["skipped", { ...autoReport, status: "skipped", cause: "Another update was running." }, "7-1", "info", null, false],
     ["permission", { ...autoReport, status: "failed", cause: "System updates need permission. Set up access in Updates." }, "7-1", "danger", null],
     ["partial list", { ...autoReport, incomplete: true }, "7-1", "warning", null],
     ["unknown package", { ...autoReport, packages: autoReport.packages.concat(pkg("unknown", "unknown")) }, "7-1", "warning", null],
-    ["duplicate package", { ...autoReport, packages: autoReport.packages.concat(pkg("one", "excluded")) }, "7-1", "warning", null, false],
+    ["duplicate package", { ...autoReport, unchanged: 4, packages: autoReport.packages.concat(pkg("one", "unchanged")) }, "7-1", "warning", null, false],
+    ["unknown waiting reason", { ...autoReport, unchanged: 1, packages: [waiting("one", "other", "Waiting.")] }, "7-1", "warning", null, false],
     ["wrong count", { ...autoReport, unchanged: 4 }, "7-1", "warning", null, false],
     ["foreign log", { ...autoReport, log: "8-1/update.log" }, "7-1", "warning", null, false],
     ["interrupted run", autoReport, "8-1", "warning", null, false],
@@ -315,15 +337,16 @@ function verify(logic) {
     if (notice.tone === "warning" && count === null) assert.equal(outcome.status, "incomplete", label);
     const rows = notice.text.split("\n").filter(line => /^(one|two|three|dependency|replaced|unknown):/.test(line));
     same(rows, showPackages ? [
-      "one: Depends on blocked.", "two: The build failed.", "three: The package tests failed."
+      "one: AUR waits for Update all.", "two: VGS waits for Update all.", "three: Unchanged."
     ] : [], label + ": only known unchanged targets get a line in the window");
+    assert.equal(outcome.restartHeld === true, !!value?.engine, label);
     assert.equal(notice.access, label === "permission", label);
   }
-  const packages = Array.from({ length: 300 }, (_, i) => ({ ...pkg("example-" + i, "excluded"), cause: "Review stopped.\nSee the log." }));
+  const packages = Array.from({ length: 300 }, (_, i) => waiting("example-" + i, "aur", "Waiting.\nSee the log."));
   const longRun = logic.autoOutcome({ ...autoReport, packages, unchanged: packages.length }, "7-1", 12, "7-1");
   const longNotice = logic.autoNotice(longRun, 20, Timestamp.text);
   same(longNotice.text.split("\n"), [
-    ...packages.slice(0, 5).map(p => p.name + ": Review stopped. See the log."),
+    ...packages.slice(0, 5).map(p => p.name + ": Waiting. See the log."),
     "295 more packages in the log.", Timestamp.text(10, 20)
   ]);
   assert.equal(longNotice.logRun, "7-1");
@@ -406,6 +429,25 @@ function verify(logic) {
     ["failed with the engine repair", repair, { none: asIs(repair, "danger"), owed: asIs(repair, "danger"), unread: asIs(repair, "danger"), both: asIs(repair, "danger") }]
   ]) for (const reading of Object.keys(readings))
     same(logic.runNotice(outcome, readings[reading]), wants[reading], label + ", restart reading " + reading);
+  const held = { owed: true, held: true };
+  for (const outcome of [null, finished, stopped, restart, { ...restart, remedy: "shell-restart" }])
+    same(logic.runNotice(outcome, held), null, "daily repair withholds restart advice");
+  same(logic.runNotice(failed, held), asIs(failed, "danger"), "an unrelated failure keeps its own advice");
+  same(logic.runNotice(repair, held), asIs(repair, "danger"), "an attended repair remains visible");
+  same(logic.runNotice(null, { ...held, unread: true }), onlyUnread, "the unread restart check remains visible");
+  const dailyHold = { status: "failed", cause: "Quickshell needs attention.", restartHeld: true, logRun: "7-1" };
+  const warning = "Run Update all before restarting VGS.";
+  assert.ok(logic.autoNotice(dailyHold, 20, Timestamp.text, held).text.includes(warning));
+  const history = logic.autoNotice(dailyHold, 20, Timestamp.text, { ...held, held: false });
+  same([history.text, history.logRun], [dailyHold.cause, dailyHold.logRun], "proof releases only the warning");
+  const done = { code: 0, status: 0 };
+  for (const [result, output, errors, compatible] of [
+    [done, "state match\n", "", true], [done, "state absent\n", "", true],
+    [done, "state mismatch\n", "", false], [done, "state unread\n", "", false],
+    [done, "state match\nextra\n", "", false], [done, "state match\n", "error", false],
+    [null, "state match\n", "", false], [{ code: 1, status: 0 }, "state match\n", "", false],
+    [{ code: 0, status: 1 }, "state absent\n", "", false]
+  ]) assert.equal(logic.compatibleEngine(result, output, errors), compatible, "only clean compatibility proof releases a hold");
   for (const source of ["aur", "verified-file", "deb-file", "rpm-file"]) {
     const reading = logic.rowReading({ source, count: 1, error: null, packages: [] });
     assert.equal(reading.detail, "", "a single-package update adds no detail");
@@ -922,10 +964,19 @@ try {
 }
 
 const controls = [
+  ["the normal unreadable Off case offers no removal", 'enabled || grant === "active" || failed', 'true'],
+  ["an interrupted grant exposes removal", 'enabled || grant === "active" || failed', 'enabled || grant === "active"'],
+  ["a confirmed mismatch reaches Needs attention", 'if (matches || !(enabled ||', 'if (known || !(enabled ||'],
+  ["a failed daily upgrade stays failed", 'if (value.status === "failed") return result;', 'if (false) return result;'],
+  ["the Qt mismatch holds restart", 'result.restartHeld = true;', 'result.restartHeld = false;'],
+  ["only a named waiting reason is shown", '["aur", "vgs", "qt-mismatch"].indexOf(pkg.reason) < 0', 'false'],
   ["an interrupted Auto update cannot inherit a previous result", "(endedRun && endedRun !== value.run)", "false"],
   ["Auto update names every known unchanged package", "else unchanged.push(pkg);", "else if (unchanged.length === 0) unchanged.push(pkg);"],
-  ["Auto update keeps the package's own reason", "cause || reasons[pkg.result]", "reasons[pkg.result]"],
+  ["Auto update keeps the package's own reason", "if (!cause) cause = pkg.result", "if (true) cause = pkg.result"],
   ["Auto update bounds a long list", "Math.min(5, packages.length)", "packages.length"],
+  ["access not given yet is no failure", 'row.tone = failed ? "danger" : "warning";', 'row.tone = "danger";'],
+  ["the access stands in one place", 'return { step: row, reading: { hidden: true } };', 'return { step: row, reading: row };'],
+  ["Auto update left off asks for nothing", 'if (matches && !failed && !enabled) return quiet({ hidden: true });', 'if (matches && !failed && !enabled) return { step: { tone: "warning", text: "Access off" }, reading: { hidden: true } };'],
   ["mise failure keeps its reason", 'var cause = step.cause.replace(/\\s+/g, " ").trim().slice(0, 200);', 'var cause = "";'],
   ["a failed mise exit cannot read as success", 'step.status === "finished" && step.exit === 0', 'step.status === "finished"'],
   ["the scheduled minute is already past at activation", "slot.getTime() <= now", "slot.getTime() < now"],
@@ -1042,6 +1093,10 @@ const controls = [
   ["a newer boot clears restart-only results", 'if (typeof bootedAt === "number" && bootedAt > outcome.endedAt) return null;', ""],
   ["other failures survive a restart", 'if (outcome === null || (outcome.remedy !== "shell-restart" && outcome.remedy !== "computer-restart")) return outcome;', 'if (outcome === null || (outcome.remedy !== "shell-restart" && outcome.remedy !== "computer-restart" && outcome.remedy !== "")) return outcome;'],
   ["a computer restart remedy does not repeat the step", 'if (run.remedy !== "update-all" && run.remedy !== "computer-restart") {', 'if (run.remedy !== "update-all") {'],
+  ["a daily repair defers reboot advice", 'var owed = reading.owed === true && reading.held !== true;', 'var owed = reading.owed === true;'],
+  ["a daily repair defers restart remedies", 'if (reading.held === true && (run.remedy === "computer-restart" || run.remedy === "shell-restart")) return null;', ""],
+  ["a repaired engine releases the warning", 'if (outcome.restartHeld && (!restartReading || restartReading.held !== false))', 'if (outcome.restartHeld)'],
+  ["a failed compatibility check cannot release a hold", 'return !!done && done.code === 0 && done.status === 0 && errors === ""', 'return !!done'],
   ["a withdrawn outcome is written", 'if (next[key] === null && (["lastRun", "lastAuto"].indexOf(key) === -1 || !hasOwn(before, key) || before[key] === null)) continue;', "if (next[key] === null) continue;"],
   ["failed probe is reported", "if (!probe || probe.status !== 0) return { ok: false, error: commandError(name, probe || { status: null, stderr: \"\" }) };", "if (!probe || probe.status !== 0) return { ok: true, value: [] };"],
 ];

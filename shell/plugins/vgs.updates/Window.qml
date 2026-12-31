@@ -162,7 +162,7 @@ FocusScope {
                 }
                 Callout {
                     objectName: "updates-auto"
-                    readonly property var notice: Logic.autoNotice(root.values.lastAuto, Time.now.getTime(), Timestamp.text)
+                    readonly property var notice: Logic.autoNotice(root.values.lastAuto, Time.now.getTime(), Timestamp.text, root.restartReading)
                     width: parent.width
                     visible: notice !== null
                     tone: visible ? notice.tone : "info"
@@ -172,7 +172,8 @@ FocusScope {
                     linkText: visible && notice.logRun ? "See log" : ""
                     links: visible && notice.access ? ["Set up access in Updates"] : []
                     onActivated: root.run("auto-log", notice.logRun)
-                    onActionActivated: root.shell.surfaces.openPage("vgs.updates", "Settings/autoAccess")
+                    onActionActivated: root.shell.surfaces.openPage("vgs.updates",
+                        root.values.autoAccess?.action !== undefined ? "Settings/autoAccess" : "Settings/autoUpdate")
                 }
                 // Why the check did not finish; Refresh is its action.
                 Callout {

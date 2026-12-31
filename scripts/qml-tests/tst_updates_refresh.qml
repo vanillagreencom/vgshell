@@ -740,6 +740,44 @@ Item {
             compare(root.values.lastRun, repaired);
             compareRestart(true, false);
         }
+        function test_daily_repair_defers_owed_restart() {
+            startup(10, fixtureBootId, fixtureBootId + "\n");
+            compareRestart(true, false);
+            const daily = { status: "failed", cause: "Quickshell was built for another Qt version.",
+                endedAt: 12000, logRun: "7-1", restartHeld: true };
+            service.readAutoOutcome();
+            process("auto-outcome").finish(0, 0, JSON.stringify(daily), "");
+            const notice = findChild(view, "updates-auto");
+            const reboot = findChild(view, "updates-run");
+            const warning = "Run Update all before restarting VGS.";
+            verify(notice.visible && notice.text.includes(warning));
+            verify(root.values.restartReading.owed && !reboot.visible, "the hold starts before the probe returns");
+            process("engine-qt").finish(0, 0, "state mismatch\n", "");
+            verify(!reboot.visible);
+
+            const finished = { version: 1, ended: "finished", title: "", text: "", remedy: "", endedAt: 15000 };
+            service.shell = Object.assign({}, root.facade, { tui: { state: {
+                "update-source": { running: false, code: 0, endedAt: new Date(16000).toISOString() }
+            } } });
+            process("outcome").finish(0, 0, JSON.stringify(finished), "");
+            process("engine-qt").finish(0, 0, "state mismatch\n", "");
+            verify(root.values.restartReading.owed && !reboot.visible, "a source run alone cannot release the hold");
+
+            service.readOutcome();
+            process("outcome").finish(0, 0, JSON.stringify(finished), "");
+            const stale = process("engine-qt");
+            startTui("update");
+            stale.finish(0, 0, "state match\n", "");
+            verify(!reboot.visible, "an older probe cannot release advice during Update all");
+            endRun(new Date(19000).toISOString());
+            process("outcome").finish(0, 0, JSON.stringify(Object.assign({}, finished, { endedAt: 18000 })), "");
+            verify(!reboot.visible);
+            process("engine-qt").finish(0, 0, "state match\n", "");
+            compareRestart(true, false);
+            compare(root.values.lastAuto, daily);
+            verify(notice.visible && !notice.text.includes(warning));
+            compare(notice.linkText, "See log");
+        }
         // expected-log: updates: reboot-packages=unread exit=1 -- the facts reader is refused
         function test_reboot_read_failure_keeps_an_owed_restart() {
             startup();
@@ -768,7 +806,7 @@ Item {
                 delete raw.schema.autoTime;
                 delete raw.settings.autoUpdate;
                 delete raw.settings.autoTime;
-                delete raw.status.autoAccess.setting;
+                delete raw.status.accessState.setting;
                 for (const requirement of raw.requirements)
                     if (requirement.setting === "autoUpdate") delete requirement.setting;
             }
@@ -782,9 +820,10 @@ Item {
             let runs = 0;
             const grants = [];
             const facade = Object.assign({}, root.facade, {
-                autoUpdate: { run: () => { runs += 1; return "ok"; } },
-                sudo: { state: { state: "inactive" } },
-                tui: { state: {}, open: key => { grants.push(key); return "ok"; } }
+                autoUpdate: { run: () => { runs += 1; return "ok"; },
+                    autoGrantReport: PluginLogic.autoGrantReport,
+                    access: { pending: false, result: "idle" },
+                    retryAccess: () => { grants.push("retry"); return "ok"; } }
             });
             const toggle = createTemporaryObject(settingComponent, root, { key: "autoUpdate" });
             const time = createTemporaryObject(settingComponent, root, { key: "autoTime" });
@@ -802,32 +841,73 @@ Item {
                 user = PluginLogic.withSetting(user, manifest, key, value, {});
                 deliver();
             }
-            toggle.apply.connect(value => save(toggle.key, value));
+            // The manager retains the previous value while the terminal
+            // runs. Only the fixture's explicit confirmation writes it.
+            function pressSwitch(value) {
+                facade.autoUpdate.access = { pending: true, result: "pending", wanted: value };
+                deliver();
+            }
+            function confirmSwitch() {
+                const wanted = facade.autoUpdate.access.wanted;
+                save(toggle.key, wanted);
+                facade.autoUpdate.access = { pending: false, result: "saved", wanted: wanted };
+                deliver();
+                process("auto-status").finish(0, 0, "auto-access=inactive\n", "");
+            }
+            // What the page draws of the access in each of its two places.
+            function attention() {
+                return SetupState.setupProblems(PluginLogic.statusRows(manifest, root.values), [], { enabled: true, startState: "running", failureExplanation: "" })
+                    .map(row => [row.key, row.kind, row.text, row.buttons.map(button => button.label)]);
+            }
+            function underSwitch() {
+                return PluginLogic.statusRows(manifest, root.values).filter(row => row.setup === "optional" && row.setting === "autoUpdate").map(row => row.key);
+            }
+            toggle.apply.connect(pressSwitch);
             time.apply.connect(value => save(time.key, value));
             deliver();
             const control = descendants(toggle).find(item => item instanceof Switch);
             const selector = descendants(time).find(item => item instanceof Select);
             compare([control.checked, time.visible, service.autoDue], [false, false, 0]);
+            compare([attention(), underSwitch()], [[], []]);
             control.click();
+            compare([control.checked, time.visible, root.values.accessState.pending], [false, false, true]);
+            compare(attention(), []);
+            confirmSwitch();
             compare([control.checked, time.visible, time.value, runs], [true, true, "03:00", 0]);
             compare(selector.model[selector.currentIndex].value, "03:00");
             verify(service.autoDue > Date.now());
             compare(grants, []);
+            // Access not given yet is one step to do, with no Failed tag.
             const access = PluginLogic.statusRows(manifest, root.values).find(row => row.key === "autoAccess");
-            compare([access.setup, access.action.offered], ["optional", true]);
+            compare([access.setup, access.action.offered], ["required", true]);
+            compare(attention(), [["autoAccess", "todo", "System packages wait for access. Developer tools can still update.", ["Set up access"]]]);
+            compare(underSwitch(), []);
             const press = PluginLogic.statusActionRequest(manifest, manifest.id, true, root.values, access.key);
             compare(press.kind, "handler");
             compare(root.handlers.setup(press), "ok");
-            compare(grants, ["core/sudo-grant"]);
+            compare(grants, ["retry"]);
             selector.activated(selector.model.findIndex(row => row.value === "16:00"));
             compare([time.value, runs, new Date(service.autoDue).getHours()], ["16:00", 0, 16]);
+            // A setup that failed says so. Given access leaves Needs attention.
+            facade.autoUpdate.access = { pending: false, result: "failed", wanted: true };
+            deliver();
+            process("auto-status").finish(0, 0, "auto-access=inactive\n", "");
+            compare(attention(), [["autoAccess", "failed", "Access needed. The change did not finish. Try again.", ["Set up access"]]]);
+            facade.autoUpdate.access = { pending: false, result: "repaired", wanted: true };
+            deliver();
+            process("auto-status").finish(0, 0, "auto-access=active\n", "");
+            compare([attention(), underSwitch(), root.values.accessState.text], [[], ["accessState"], "Access active"]);
             const due = service.autoDue;
             control.click();
+            compare([control.checked, time.visible], [true, true]);
+            confirmSwitch();
             compare([control.checked, time.visible, service.autoDue], [false, false, 0]);
+            compare([attention(), underSwitch()], [[], []]);
             const originalClock = Time.now;
             Time.now = new Date(due);
             compare(runs, 0);
             control.click();
+            confirmSwitch();
             compare([time.value, runs], ["16:00", 0]);
             const first = service.autoDue;
             Time.now = new Date(first - 60000);
@@ -841,6 +921,37 @@ Item {
             verify(service.autoDue > Time.now.getTime());
             Time.now = originalClock;
         }
+        function test_auto_access_reads_only_when_needed_and_discards_old_answers() {
+            const access = { pending: false, result: "idle" };
+            const facade = Object.assign({}, root.facade, { settings: { autoUpdate: false },
+                autoUpdate: { access: access, autoGrantReport: PluginLogic.autoGrantReport, retryAccess: () => "ok" } });
+            service.shell = facade;
+            compare(service.grantState, "unread");
+            compare(ProcessRegistry.processes.filter(row => row.running && row.command.includes("auto-status")).length, 0);
+            service.shell = Object.assign({}, facade, { status: Object.assign({}, facade.status, { viewed: true }) });
+            const reader = process("auto-status");
+            compare(reader.command, [service.vgshellPath, "sudo", "auto-status"]);
+            compare(reader.stdinEnabled, false);
+            reader.finish(1, 0, "", "sudo: a password is required");
+            compare([service.grantState, root.values.accessState.tone, root.values.autoAccess.action], ["unknown", "info", undefined]);
+            service.readAutoAccess();
+            service.shell = Object.assign({}, facade, { autoUpdate: { access: { pending: true, result: "pending" } } });
+            reader.finish(0, 0, "auto-access=inactive\n", "");
+            compare([reader.running, root.values.accessState.pending], [false, true]);
+            service.shell = Object.assign({}, facade, { autoUpdate: { access: { pending: false, result: "unconfirmed" },
+                autoGrantReport: PluginLogic.autoGrantReport, retryAccess: () => "ok" } });
+            compare(reader.running, true);
+            reader.failStart();
+            compare([service.grantState, root.values.autoAccess.action], ["unknown", "remove"]);
+            service.readAutoAccess();
+            reader.finish(0, 0, "auto-access=active\n", "");
+            compare([root.values.autoAccess.tone, root.values.accessState.hidden, root.values.autoAccess.action], ["danger", true, "remove"]);
+            compare(root.handlers.setup({ key: "autoAccess", action: "retry" }), "refused: action=autoAccess reason=unavailable");
+            compare(root.handlers.setup({ key: "autoAccess", action: "remove" }), "ok");
+            service.readAutoAccess();
+            reader.finish(0, 0, "auto-access=inactive\n", "");
+            compare(root.values.autoAccess.action, undefined);
+        }
         function test_auto_notice_keeps_its_own_log() {
             const opened = [];
             const facade = Object.assign({}, root.facade, {
@@ -852,7 +963,7 @@ Item {
             const reader = process("auto-outcome");
             compare(reader.command.slice(-2), ["7-1", "2026-11-21T12:00:00.000Z"]);
             const summary = { status: "finished", unchanged: 3, endedAt: Time.now.getTime(), logRun: "7-1",
-                reasons: ["excluded", "build-failed", "test-failed"] };
+                packages: { rows: ["one: AUR", "two: VGS", "three: AUR"], more: 0 } };
             reader.finish(0, 0, JSON.stringify(summary), "");
             const banner = findChild(view, "updates-auto");
             compare([banner.visible, banner.tone, banner.linkText], [true, "warning", "See log"]);

@@ -8,10 +8,20 @@
 #                                     grant instead
 #   vgshell-sudo-grant revoke            end the active grant now, timed or indefinite
 #   vgshell-sudo-grant install           install the root half and its boot cleanup, once; sudo asks
-#   vgshell-sudo-grant uninstall         remove every grant, then the root half and its boot cleanup; sudo asks
+#   vgshell-sudo-grant uninstall         confirm removal of all accounts' grants and the installed root half
+#   vgshell-sudo-grant auto-on           confirm indefinite access for one Arch upgrade command
+#   vgshell-sudo-grant auto-off          remove that rule and verify absence as root
+#   vgshell-sudo-grant auto-status       check the caller's rule and pacman configuration without prompting
+#
+# The Auto update verbs take no arguments. On and Off use the fixed package
+# helper, never a checkout. The daily runner in bin/vgshell-pkg reads the
+# single stdout line of auto-status, auto-access=active or auto-access=inactive.
+# A refusal exits nonzero with the file or repository on stderr. The broad
+# grant's status and toggle are separate. Uninstall removes every Auto
+# update rule under the grant lock before it removes the broad root half.
 #
 # Run as the user, from the checkout through `vgshell sudo`, the file is the
-# user half and takes those five verbs. `install` prints what it places,
+# user half. `install` prints what it places,
 # then through sudo copies bin/lib/tmpfiles.d/vgs-sudo-grant.conf to
 # /etc/tmpfiles.d/vgs-sudo-grant.conf, whose `r!` line removes every timed
 # grant at boot, and then this file to /usr/local/bin/vgs-sudo-grant, both
@@ -42,13 +52,15 @@
 # active, and no sudo timestamp outlives the command: uninstall drops the
 # credential again when it ends. It runs under `bash -p`, runs itself again with an
 # environment of PATH, LC_ALL and SUDO_UID alone, holds /run/vgs-sudo-grant.lock,
-# and takes three actions, each for SUDO_UID's own account and nothing else:
+# and takes these actions for SUDO_UID, with all accounts covered by uninstall:
 #
 #   __status <uid>              print `active deadline=<YYYYMMDDHHMMSS>Z` or `active indefinite`
 #                               and exit 0, or `inactive` and exit 3
 #   __enable <uid> <duration>   write the rule, arm a timed rule's expiry, publish it; print as __status
 #   __disable <uid>             stop the expiry and remove both rules; print `revoked`, or `inactive`
 #                               and exit 3
+#   __auto-on|__auto-off <uid>  install or remove the separate pacman rule
+#   __uninstall <uid>           remove all grants, the installed root half and boot cleanup
 #
 # A timed grant is one file, /etc/sudoers.d/99-vgs-nopasswd-<uid>, holding
 # `<user> ALL=(ALL) NOTAFTER=<UTC deadline> NOPASSWD: ALL`: sudo itself
@@ -66,8 +78,8 @@
 # /usr/bin/true`; a sudo that does not honour the rule has it revoked again.
 #
 # Every refusal prints one keyed line first: `vgs-sudo-grant: refused: <key>=<value>`.
-# On NixOS, detected through the package-manager table before any sudo
-# call, every user verb writes nothing and runs no sudo. Each reports
+# On NixOS, the broad controls detect the package manager before any sudo
+# call, write nothing and run no sudo. Each reports
 # `skipped=nixos-config`; `grant` prints a `security.sudo.extraRules`
 # snippet with the same `NOTAFTER` deadline, or none for `indefinite`. If
 # that detection fails or its first line cannot be read, the user half
@@ -98,6 +110,9 @@ umask 022
 self="$(readlink -f -- "${BASH_SOURCE[0]}")"
 lib_dir="${self%/*}/lib"
 installed="$prefix/usr/local/bin/vgs-sudo-grant"
+package_helper="$prefix/usr/share/vgshell/bin/vgshell-sudo-grant"
+pacman_config="$prefix/etc/pacman.conf"
+auto_command='/usr/bin/pacman -Syu --noconfirm'
 sudoers_d="$prefix/etc/sudoers.d"
 tmpfiles_d="$prefix/etc/tmpfiles.d"
 boot_file="$tmpfiles_d/vgs-sudo-grant.conf"
@@ -146,6 +161,7 @@ boot_lines() { # FILE
 
 rule_path() { printf '%s/99-vgs-nopasswd-%s' "$sudoers_d" "$1"; }
 permanent_path() { printf '%s/99-vgs-permanent-nopasswd-%s' "$sudoers_d" "$1"; }
+auto_path() { printf '%s/99-vgs-auto-update-%s' "$sudoers_d" "$1"; }
 timer_unit() { printf 'vgs-sudo-grant-expire-%s' "$1"; }
 
 # The UTC deadline D, YYYYMMDDHHMMSSZ, as ISO 8601.
@@ -187,6 +203,111 @@ trusted() { # PATH
   [[ (-d $1 || -f $1) && ! -L $1 ]] || return 1
   info="$(stat -c '%u %a' -- "$1")" || return 1
   [[ $info == "0 "* ]] && (((8#${info#* } & 8#022) == 0))
+}
+
+# A writable ancestor can replace a root-owned file. Walk from the root
+# before opening a path or expanding a glob in a configuration directory.
+trusted_path() { # ABSOLUTE_PATH
+  local path="$1" parent
+  [[ $path == "$prefix/"* && $path != */../* && $path != */.. ]] || return 1
+  if [[ $path != "$prefix/" ]]; then
+    parent="${path%/*}"
+    [[ $parent != "$prefix" ]] || parent="$prefix/"
+    trusted_path "$parent" || return 1
+  fi
+  trusted "$path"
+}
+
+auto_refuse() { refuse 1 "auto-access=unknown $1"; }
+
+# pacman 7.1.0 src/common/ini.c trims whole lines, skips leading #
+# comments and splits at the first =. pacman-conf cannot list Includes
+# (src/pacman/pacman-conf.c), so check the input tree before querying it.
+auto_config_file() { # FILE DEPTH
+  local file="$1" depth="$2" directives key path directory pattern child
+  local -a matches
+  ((depth <= 10)) || auto_refuse "path=$file cause=include-depth"
+  trusted_path "$file" && [[ -f $file ]] || auto_refuse "path=$file cause=untrusted"
+  directives="$(awk '
+    length($0) >= 4095 || index($0, "\0") { exit 1 }
+    /^[[:space:]]*#/ { next }
+    /^[[:space:]]*(Include|HookDir)[[:space:]]*=/ {
+      sub(/^[[:space:]]*/, "")
+      sub(/[[:space:]]*=[[:space:]]*/, "=")
+      sub(/[[:space:]]*$/, "")
+      print
+    }
+  ' "$file")" || auto_refuse "path=$file cause=unreadable"
+  [[ -n $directives ]] || return 0
+  while IFS='=' read -r key path; do
+    [[ $path == /* && $path != *\\* && $path != *[[:cntrl:]]* ]] ||
+      auto_refuse "path=$file cause=unsupported-$key"
+    path="$prefix$path"
+    if [[ $key == HookDir ]]; then
+      auto_hook_dir "$path"
+      continue
+    fi
+    # conf.c process_include uses glob(3) from / with a depth limit of 10.
+    # Only expand the last component, after proving the parent is trusted.
+    directory="${path%/*}"
+    pattern="${path##*/}"
+    [[ -n $pattern && $directory != *[\*\?\[]* ]] ||
+      auto_refuse "path=$path cause=unsupported-include"
+    trusted_path "${directory:-/}" && [[ -d ${directory:-/} ]] ||
+      auto_refuse "path=$directory cause=untrusted"
+    # shellcheck disable=SC2206 # Expand the final glob without word splitting.
+    local IFS=''
+    matches=( "$directory"/$pattern )
+    for child in "${matches[@]}"; do
+      auto_config_file "$child" "$((depth + 1))"
+    done
+  done <<<"$directives"
+}
+
+auto_hook_dir() { # DIRECTORY
+  local path="${1%/}" parent
+  # libalpm/hook.c skips ENOENT. A stock Arch install may lack the
+  # optional local directory. Prove the parent is safe and searchable.
+  if [[ $path == "$prefix/etc/pacman.d/hooks" && ! -e $path && ! -L $path ]]; then
+    parent="${path%/*}"
+    trusted_path "$parent" && [[ -d $parent && -r $parent && -x $parent ]] ||
+      auto_refuse "path=$parent cause=untrusted"
+    return
+  fi
+  trusted_path "$path" && [[ -d $path ]] || auto_refuse "path=$path cause=untrusted"
+}
+
+auto_pacman_conf() {
+  env -i PATH="$prefix/usr/bin" LC_ALL=C "$prefix/usr/bin/pacman-conf" --config "$pacman_config" "$@" </dev/null
+}
+
+auto_preflight() {
+  local hooks repos repo level path
+  export LC_ALL=C
+  shopt -s nullglob
+  auto_config_file "$pacman_config" 0
+  # pacman.conf(5) adds HookDir to the system hooks. conf.c setdefaults
+  # supplies /etc/pacman.d/hooks when no HookDir is configured.
+  auto_hook_dir "$prefix/usr/share/libalpm/hooks"
+  hooks="$(auto_pacman_conf HookDir)" || auto_refuse "path=$pacman_config cause=hooks"
+  [[ -n $hooks ]] || auto_refuse "path=$pacman_config cause=hooks"
+  while IFS= read -r path; do
+    [[ $path == /* ]] || auto_refuse "path=$pacman_config cause=hooks"
+    auto_hook_dir "$prefix$path"
+  done <<<"$hooks"
+  repos="$(auto_pacman_conf --repo-list)" || auto_refuse "path=$pacman_config cause=repositories"
+  [[ -n $repos ]] || auto_refuse "path=$pacman_config cause=repositories"
+  while IFS= read -r repo; do
+    [[ -n $repo ]] || auto_refuse "path=$pacman_config cause=repositories"
+    level="$(auto_pacman_conf --repo "$repo" SigLevel)" ||
+      auto_refuse "repo=$(printf '%q' "$repo") cause=signatures"
+    # pacman-conf.c show_siglevel prints separate package and database
+    # lines. DatabaseOptional is the Arch default for signed packages.
+    [[ $level == $'PackageRequired\nPackageTrustedOnly\nDatabaseNever' ||
+       $level == $'PackageRequired\nPackageTrustedOnly\nDatabaseOptional\nDatabaseTrustedOnly' ||
+       $level == $'PackageRequired\nPackageTrustedOnly\nDatabaseRequired\nDatabaseTrustedOnly' ]] ||
+      auto_refuse "repo=$(printf '%q' "$repo") cause=signatures"
+  done <<<"$repos"
 }
 
 # The uid the root half acts for: a uid other than root's, and the one sudo
@@ -357,6 +478,81 @@ root_disable() { # UID
   printf 'revoked\n'
 }
 
+require_package_helper() {
+  trusted_path "$package_helper" && [[ -f $package_helper && -x $package_helper ]] ||
+    auto_refuse "path=$package_helper cause=untrusted"
+}
+
+auto_rule() { # UID
+  # sudoers(5) uses #uid for the invoking account. A command-scoped
+  # Defaults line takes an alias when the command has arguments.
+  printf 'Cmnd_Alias VGS_AUTO_%s = %s\n' "$1" "$auto_command"
+  printf 'Defaults!VGS_AUTO_%s env_reset, secure_path="/usr/bin"\n' "$1"
+  printf '#%s ALL=(root:root) CWD=/ NOPASSWD: NOSETENV: %s\n' "$1" "$auto_command"
+}
+
+root_auto_on() { # UID
+  local file
+  enable_staged="" enable_file="" enable_unit=""
+  file="$(auto_path "$1")"
+  trusted_path "$sudoers_d" || auto_refuse "path=$sudoers_d cause=untrusted"
+  auto_preflight
+  if [[ -e $file || -L $file ]]; then
+    trusted "$file" && [[ -f $file ]] && auto_rule "$1" | cmp -s -- "$file" - ||
+      auto_refuse "path=$file cause=foreign"
+  else
+    # A dotted name stays outside sudo's includedir until the rename.
+    enable_staged="$(mktemp -- "$sudoers_d/.vgs-auto-update.XXXXXX")" ||
+      auto_refuse "path=$sudoers_d cause=staging"
+    trap enable_undo EXIT
+    auto_rule "$1" >"$enable_staged" || auto_refuse "path=$file cause=write"
+    chown root:root -- "$enable_staged" && chmod 0440 -- "$enable_staged" ||
+      auto_refuse "path=$file cause=mode"
+    visudo -cqf "$enable_staged" >/dev/null || auto_refuse "path=$file cause=visudo"
+    mv -T -- "$enable_staged" "$file" || auto_refuse "path=$file cause=publish"
+    trap - EXIT
+  fi
+  printf 'auto-access=published\n'
+}
+
+# A failed read of sudoers.d cannot prove absence. Off and uninstall both
+# re-enumerate under the grant lock, even after a successful unlink.
+remove_auto_rules() { # NAME or GLOB
+  local remaining
+  trusted_path "$sudoers_d" || auto_refuse "path=$sudoers_d cause=untrusted"
+  find "$sudoers_d" -mindepth 1 -maxdepth 1 -name "$1" ! -type d -delete ||
+    auto_refuse "path=$sudoers_d/$1 cause=remove"
+  remaining="$(find "$sudoers_d" -mindepth 1 -maxdepth 1 -name "$1" -print)" ||
+    auto_refuse "path=$sudoers_d/$1 cause=verify"
+  [[ -z $remaining ]] || auto_refuse "path=$remaining cause=still-present"
+}
+
+root_auto_off() { # UID
+  local file
+  file="$(auto_path "$1")"
+  remove_auto_rules "${file##*/}"
+  printf 'auto-access=inactive\n'
+}
+
+root_uninstall() { # UID
+  remove_auto_rules '99-vgs-auto-update-*'
+  if [[ -e $installed || -L $installed ]]; then
+    (root_disable "$1") >/dev/null || [[ $? == "$status_inactive" ]] ||
+      refuse 1 "uninstall=grants path=$sudoers_d"
+  fi
+  if [[ -e $boot_file || -L $boot_file ]]; then
+    trusted "$boot_file" && [[ $(boot_lines "$boot_file") == "$boot_rule" ]] ||
+      refuse 1 "uninstall=grants path=$boot_file"
+    systemd-tmpfiles --remove --boot -- "$boot_file" ||
+      refuse 1 "uninstall=grants path=$boot_file"
+  fi
+  find "$sudoers_d" -maxdepth 1 -name '99-vgs-permanent-nopasswd-*' ! -type d -delete ||
+    refuse 1 "uninstall=indefinite-grants path=$sudoers_d"
+  rm -f -- "$installed" || refuse 1 "uninstall=root-half path=$installed"
+  rm -f -- "$boot_file" || refuse 1 "uninstall=boot-cleanup path=$boot_file"
+  printf 'ok sudo-grant=uninstalled\n'
+}
+
 root_main() {
   [[ $- == *p* ]] || refuse 2 "startup=unprivileged" "the root half runs as #!/bin/bash -p"
   sanitize "$@"
@@ -369,7 +565,19 @@ root_main() {
       with_lock root_enable "$2" "$3"
       ;;
     __disable:2) caller "$2"; with_lock root_disable "$2" ;;
-    status:*|grant:*|revoke:*|install:*|uninstall:*)
+    __auto-on:2|__auto-off:2)
+      caller "$2"
+      [[ $self == "$package_helper" ]] || auto_refuse "path=$package_helper cause=helper"
+      export PATH="$prefix/usr/bin"
+      require_package_helper
+      if [[ $1 == __auto-on ]]; then with_lock root_auto_on "$2"; else with_lock root_auto_off "$2"; fi
+      ;;
+    __uninstall:2)
+      caller "$2"
+      [[ $self == "$package_helper" || $self == "$installed" ]] || refuse 1 "uninstall=helper path=$self"
+      with_lock root_uninstall "$2"
+      ;;
+    status:*|grant:*|revoke:*|install:*|uninstall:*|auto-on:*|auto-off:*|auto-status:*)
       refuse 1 "root=$1" "run vgshell sudo $1 as your own user; sudo asks for the password"
       ;;
     *) bad_invocation "argument=$(printf '%q' "${1-}") count=$#" ;;
@@ -736,44 +944,122 @@ user_install() {
   printf 'ok sudo-grant=installed root-half=%s boot-cleanup=%s\n' "$installed" "$boot_file"
 }
 
+auto_listing() {
+  env -i PATH="$prefix/usr/bin" LC_ALL=C "$prefix/usr/bin/sudo" -n -k -l -l "$@" </dev/null
+}
+
+user_auto_status() {
+  local file listing entry expected winner
+  file="$(auto_path "$uid")"
+  listing="$(auto_listing)" || auto_refuse "path=$file cause=listing"
+  grep -q '^Sudoers entry: ' <<<"$listing" || auto_refuse "path=$file cause=listing"
+  entry="$(listed_entry "$listing" "$file")" || auto_refuse "path=$file cause=listing"
+  if [[ -z $entry ]]; then
+    printf 'auto-access=inactive\n'
+    return
+  fi
+  # sudo 1.9.17p2 plugins/sudoers/display.c prints the long entry with
+  # setenv before authenticate. With a command, display_cmnd prints the
+  # winning entry and Matched line. A bare -l success can mean PASSWD.
+  printf -v expected 'Sudoers entry: %s\n    RunAsUsers: root\n    RunAsGroups: root\n    Options: !setenv, !authenticate\n    Cwd: /\n    Commands:\n\t%s' "$file" "$auto_command"
+  [[ $entry == "$expected" ]] || auto_refuse "path=$file cause=rule"
+  winner="$(auto_listing -u root -- /usr/bin/pacman -Syu --noconfirm)" ||
+    auto_refuse "path=$file cause=policy"
+  [[ $winner == "$expected"$'\n    Matched: '"$auto_command" ]] ||
+    auto_refuse "path=$file cause=policy"
+  auto_preflight
+  printf 'auto-access=active\n'
+}
+
+auto_change() { # ACTION EXPECTED
+  local file reply
+  file="$(auto_path "$uid")"
+  vgs_tui_commands "$prefix/usr/bin/sudo -k -- $package_helper $1 $uid"
+  reply="$("$prefix/usr/bin/sudo" -k -- "$package_helper" "$1" "$uid" </dev/null)" ||
+    auto_refuse "path=$file cause=change"
+  [[ $reply == "$2" ]] || auto_refuse "path=$file cause=reply"
+}
+
+user_auto_on() {
+  local state
+  vgs_tui_warn "Any program running as you outside confinement can start a full Arch system update without a password."
+  vgs_tui_warn "This access stays on after a restart until you turn it off."
+  vgs_tui_warn "Only VGS checks the schedule, power, locks and sleep protection."
+  vgs_tui_warn "Trust the administrator, repositories, packages and their scripts."
+  vgs_tui_text "Auto update runs system updates and mise once a day. AUR packages and VGS wait for Update all."
+  vgs_tui_text "Turning it on starts no upgrade. Sudo may ask for your password."
+  confirm_grant "Allow passwordless system updates until you turn them off?"
+  say "If this step fails, the rule may still be present. Turn Auto update off to remove it."
+  auto_change __auto-on auto-access=published
+  state="$(user_auto_status)" || exit 1
+  [[ $state == auto-access=active ]] || auto_refuse "path=$(auto_path "$uid") cause=not-listed"
+  printf '%s\n' "$state"
+}
+
+user_auto_off() {
+  vgs_tui_text "Remove your Auto update grant. Sudo may ask for your password."
+  auto_change __auto-off auto-access=inactive
+  printf 'auto-access=inactive\n'
+}
+
 user_uninstall() {
-  # A credential cached earlier on this terminal would answer every root
-  # action below with no password.
-  sudo -k || refuse 1 "sudo=reset-failed before=uninstall"
-  trap 'sudo -k || say "sudo=revoke-failed"' EXIT
-  if [[ -e $installed || -L $installed ]]; then
-    reply_status=0
-    reply="$(sudo -- "$installed" __disable "$uid" </dev/null)" || reply_status=$?
-    [[ $reply_status == 0 || $reply_status == "$status_inactive" ]] ||
-      refuse 1 "revoke=failed exit=$reply_status" "the root half stays until the grant is revoked"
+  local target="$package_helper" reply
+  # Existing broad-only installs have a root half of their own. A stale
+  # copy cannot prove removal of the narrow grants.
+  if [[ -e $target || -L $target ]]; then
+    require_package_helper
+    cmp -s -- "$self" "$target" || refuse 1 "uninstall=stale path=$target"
+  else
+    target="$installed"
+    trusted_path "$target" && [[ -x $target ]] && cmp -s -- "$self" "$target" ||
+      refuse 1 "uninstall=helper path=$target"
   fi
-  if [[ -e $boot_file || -L $boot_file ]]; then
-    sudo systemd-tmpfiles --remove --boot -- "$boot_file" </dev/null ||
-      refuse 1 "uninstall=grants path=$boot_file" "the root half and the boot cleanup stay until every grant is removed"
-  fi
-  # sudoers.d is root's alone, so root expands the indefinite grants' name.
-  sudo find "$sudoers_d" -maxdepth 1 -name '99-vgs-permanent-nopasswd-*' ! -type d -delete </dev/null ||
-    refuse 1 "uninstall=indefinite-grants path=$sudoers_d" "the root half and the boot cleanup stay until every grant is removed"
-  sudo rm -f -- "$installed" </dev/null || refuse 1 "uninstall=root-half path=$installed"
-  sudo rm -f -- "$boot_file" </dev/null || refuse 1 "uninstall=boot-cleanup path=$boot_file"
-  printf 'ok sudo-grant=uninstalled\n'
+  confirm_grant "Remove all accounts’ VGS sudo grants, including Auto update, and the installed helper?"
+  vgs_tui_commands "sudo -k -- $target __uninstall $uid"
+  reply="$(sudo -k -- "$target" __uninstall "$uid" </dev/null)" ||
+    refuse 1 "uninstall=failed path=$target"
+  [[ $reply == 'ok sudo-grant=uninstalled' ]] || refuse 1 "uninstall=reply path=$target"
+  printf '%s\n' "$reply"
 }
 
 user_main() {
   local verb="${1:-}"
   (($# == 0)) || shift
   case "$verb" in
-    status|revoke|install|uninstall) (($# == 0)) || bad_invocation "argument=$(printf '%q' "$1")" ;;
+    status|revoke|install|uninstall|auto-on|auto-off|auto-status) (($# == 0)) || bad_invocation "argument=$(printf '%q' "$1")" ;;
     grant)
       (($# <= 1)) || bad_invocation "argument=$(printf '%q' "$2")"
       (($# == 0)) || duration_valid "$1" || bad_invocation "duration=$(printf '%q' "$1")"
       ;;
     *) bad_invocation "verb=$(printf '%q' "$verb")" ;;
   esac
+  if [[ $verb == auto-* ]]; then
+    export LC_ALL=C PATH="$prefix/usr/bin"
+  fi
   uid="$(id -u)" || refuse 1 "user=unknown"
-  detect_or_refuse
-  if [[ $detected_system == nix ]]; then
-    "nixos_$verb" "$@"
+  if [[ $verb == auto-* ]]; then
+    if grep -Eq '^ID="?nixos"?$' /etc/os-release; then
+      auto_refuse "path=/etc/os-release cause=nixos"
+    fi
+    if [[ $verb == auto-status ]]; then
+      user_auto_status
+      return
+    fi
+    require_package_helper
+    cmp -s -- "$self" "$package_helper" || auto_refuse "path=$package_helper cause=stale"
+  else
+    detect_or_refuse
+    if [[ $detected_system == nix ]]; then
+      "nixos_$verb" "$@"
+      return
+    fi
+  fi
+  if [[ $verb == auto-* || $verb == uninstall ]]; then
+    [[ -z ${VGSHELL_RUNNER_PID:-} && -t 0 && -t 1 ]] || refuse 1 "terminal=required"
+    # shellcheck source=lib/tui.sh
+    source "$lib_dir/tui.sh" || refuse 1 "library=missing path=$lib_dir/tui.sh"
+    cold_sudo
+    "user_${verb//-/_}"
     return
   fi
   "user_$verb" "$@"

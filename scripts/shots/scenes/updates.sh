@@ -41,7 +41,7 @@ updates_setup_reading() {
   ipc smoke setupRows "$settings_kind" vgs.settings | py_reply 'import json,sys
 rows = json.load(sys.stdin)
 tools = [row for row in rows if row["key"] in ("required-tools", "optional-tools")]
-access = [row for row in rows if row["key"] == "autoAccess"]
+access = [row for row in rows if row["key"] in ("autoAccess", "accessState") and not row.get("kind")]
 if sys.argv[1] == "true" and (not tools or any(not row["chips"] or row["chips"][0][0] != "Done" for row in tools)):
     print("pending")
 elif not access:
@@ -61,15 +61,53 @@ updates_access_step() {
   status_row vgs.updates autoAccess | py_reply 'import json,sys; print(json.load(sys.stdin)["setup"])'
 }
 
+updates_access_attention() {
+  ipc smoke setupRows "$settings_kind" vgs.settings | py_reply 'import json,sys
+rows = [r for r in json.load(sys.stdin) if r["key"] == "autoAccess" and r.get("kind")]
+if not rows:
+    print("clear")
+elif len(rows) == 1 and any(
+        b["enabled"] and b["text"] == "Set up access" for b in rows[0]["buttons"]):
+    print(rows[0]["kind"])
+else:
+    print("pending")'
+}
+
 updates_auto_settings() { # MODE
-  local box
+  local box saved="$sandbox/updates-$1-shell.json" slot
   expect "the time is hidden while Auto update is off" absent updates_auto_time
-  shots_baseline_safety expect "the schedule fixture turns Auto update on" ok ipc smoke invokeInstance "$settings_kind" vgs.settings applySetting '{"id":"vgs.updates","key":"autoUpdate","value":true}'
-  expect_poll "the daily time reads its default" 03:00 updates_auto_time
+  # A switch press can open an authorization terminal. Change only the
+  # disposable user file and keep the next daily slot outside the shot.
+  cp -- "$home/.config/vgshell/shell.json" "$saved" || return 1
+  slot="$(python3 -c 'import time; print("15:00" if time.localtime().tm_hour == 2 else "03:00")')" || return 1
+  user_config_write python3 - "$saved" "$slot" <<'PY' || return 1
+import json, sys
+with open(sys.argv[1]) as source:
+    config = json.load(source)
+plugins = config.setdefault("plugins", [])
+rows = [row for row in plugins if row.get("id") == "vgs.updates"]
+if len(rows) > 1:
+    sys.exit("duplicate Updates settings")
+if not rows:
+    plugins.append({"id": "vgs.updates"})
+row = rows[0] if rows else plugins[-1]
+row.update(autoUpdate=True, autoTime=sys.argv[2])
+json.dump(config, sys.stdout, indent=2)
+print()
+PY
+  shots_baseline_safety expect "the schedule fixture reloads" ok ipc shell reloadConfig
+  expect_poll "the daily time follows the fixture" "$slot" updates_auto_time
   if ! "$has_setup_tab"; then
-    expect_poll "Settings offers access beside Auto update" "Set up access" updates_setup_reading
-    expect "the access step is optional" optional updates_access_step
-    expect_poll "the access action is drawn beside the schedule" true ipc smoke readMatchingDescendant "$settings_kind" vgs.settings StepButton text "Set up access" enabled
+    # The product that checks the narrow grant draws missing access once,
+    # as a step to do. An earlier one draws an optional row at the switch.
+    local attention=clear beside="Set up access" step=optional
+    if tree_has shell/Core/PluginLogic.js 'function autoGrantReport('; then
+      expect_poll "the grant probe reads inactive" '"inactive"' ipc smoke readInstance service vgs.updates grantState
+      attention=todo beside="tools ready" step=required
+    fi
+    expect_poll "Needs attention reflects the saved choice and grant" "$attention" updates_access_attention
+    expect_poll "the access row stands in one place" "$beside" updates_setup_reading
+    expect "the access step has the product's kind" "$step" updates_access_step
   fi
   park_pointer
   take "updates-$1-settings-on"
@@ -85,13 +123,31 @@ updates_auto_settings() { # MODE
     record_item "updates-$1-setup" "$box"
     settings_settings
   fi
-  shots_baseline_safety expect "the schedule fixture turns Auto update off" ok ipc smoke invokeInstance "$settings_kind" vgs.settings applySetting '{"id":"vgs.updates","key":"autoUpdate","value":false}'
+  user_config_restore "$saved" || return 1
+  shots_baseline_safety expect "the saved configuration reloads" ok ipc shell reloadConfig
   expect_poll "the daily time is hidden again" absent updates_auto_time
+  expect_poll "the access action is gone" "tools ready" updates_setup_reading
+  expect_poll "Auto update off has no problem" clear updates_access_attention
+  if ! "$has_setup_tab"; then
+    expect_poll "Needs attention is gone with Auto update off" absent ipc smoke sectionSpan "$settings_kind" vgs.settings "Needs attention"
+  fi
+  settings_press --type SemanticLabel "Auto update" SettingField "Auto update" || return 1
+  shots_baseline_safety expect_poll "the Auto update help opens" true ipc smoke helpLabelRead "$settings_kind" vgs.settings "Auto update" infoOpen
+  park_pointer
+  take "updates-$1-auto-help"
+  info_close_click "Auto update" || return 1
+  shots_baseline_safety expect_poll "the Auto update help closes" false ipc smoke helpLabelRead "$settings_kind" vgs.settings "Auto update" infoOpen
+  settings_scroll_to 0 || return 1
 }
 
-updates_auto_notice() { # MODE COUNT
-  local dir="$home/.local/state/vgshell/updates/auto" box name="updates-$1-auto"
-  if [[ $2 == 7 ]]; then name+="-seven"; fi
+updates_auto_notice() { # MODE CASE
+  local dir="$home/.local/state/vgshell/updates/auto" box name="updates-$1-auto" title
+  case "$2" in
+    3) title="Last Auto update left 3 packages unchanged" ;;
+    7) name+="-seven"; title="Last Auto update left 7 packages unchanged" ;;
+    permission|qt) name+="-$2"; title="Auto update failed" ;;
+    *) return 1 ;;
+  esac
   python3 - "$dir" "$2" <<'PY' || return 1
 import json, pathlib, sys, time
 folder = pathlib.Path(sys.argv[1])
@@ -99,26 +155,48 @@ run = "shots-1"
 log = folder / run / "update.log"
 log.parent.mkdir(parents=True)
 now = int(time.time() * 1000)
-packages = [dict(name=name, source="aur", pending=True, result=result, cause=cause)
-            for name, result, cause in [
-                ("vsys-bin", "excluded", "The review did not give a clean verdict."),
-                ("example-git", "build-failed", "The build failed."),
-                ("example-tools", "test-failed", "The package tests failed."),
-                ("example-cli", "excluded", "Depends on vsys-bin."),
-                ("example-docs", "build-failed", "The build failed."),
-                ("example-qt", "test-failed", "The package tests failed."),
-                ("example-utils", "excluded", "The review was interrupted.")][:int(sys.argv[2])]]
+aur = "Use Update all to review and install this AUR package."
+case = sys.argv[2]
+count = 3 if case in ("permission", "qt") else int(case)
+packages = [dict(name=name, source="aur", pending=True, result="unchanged", reason=reason, cause=cause)
+            for name, reason, cause in [
+                ("vsys-bin", "aur", aur),
+                ("vgshell-git", "vgs", "Use Update all to update VGS."),
+                ("example-tools", "aur", aur),
+                ("example-cli", "aur", aur),
+                ("example-docs", "aur", aur),
+                ("example-qt", "aur", aur),
+                ("example-utils", "aur", aur)][:count]]
 mise = dict(status="failed", cause="The download timed out.", exit=1)
+result = dict(run=run, startedAt=now-900000, endedAt=now-720000, status="finished", cause="",
+              systemExit=0, incomplete=False, restart=False, log=run+"/update.log")
+if case in ("permission", "qt"):
+    mise = dict(status="finished", cause="", exit=0)
+    result["status"] = "failed"
+    if case == "permission":
+        del result["systemExit"]
+        result["cause"] = "System updates need permission. Set up access in Updates."
+    else:
+        cause = "Quickshell needs a reviewed rebuild in Update all."
+        result.update(cause=cause, engine=dict(state="mismatch", cause=cause))
+        packages[-1].update(name="vgshell-quickshell", reason="qt-mismatch", cause=cause)
+result.update(packages=packages, unchanged=len(packages), mise=mise)
 log.write_text("Auto update\n" + "".join("{name} {result} {cause}\n".format(**row) for row in packages)
                + "mise {status} {cause}\n".format(**mise))
-result = dict(run=run, startedAt=now-900000, endedAt=now-720000, status="finished", cause="",
-              packages=packages, unchanged=len(packages), incomplete=False, snapshot="taken", restart=False, log=run+"/update.log", mise=mise)
 (folder / "outcome.json").write_text(json.dumps(result))
 PY
   ipc smoke invokeInstance service vgs.updates readAutoOutcome '' >/dev/null || return 1
   expect_poll "the notice offers the bound log" '"See log"' ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto linkText
-  expect_poll "the notice counts the unchanged packages" "\"Last Auto update left $2 packages unchanged\"" ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto title
-  if tree_has shell/plugins/vgs.updates/UpdatesLogic.js 'lines.push("mise tools: "'; then
+  expect_poll "the notice shows the $2 outcome" "\"$title\"" ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto title
+  if [[ $2 == permission ]]; then
+    expect_poll "the notice offers access recovery" '["Set up access in Updates"]' ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto links
+  elif [[ $2 == qt ]]; then
+    expect_poll "the Qt notice has no access action" '[]' ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto links
+    if tree_has shell/plugins/vgs.updates/Service.qml 'command: root.factsCommand.concat(["engine-qt"])'; then
+      expect_poll "the compatibility probe reached the stand-in" --private-check-compat updates_qt_probe
+    fi
+    expect_poll "the Qt notice holds restart advice" True updates_qt_notice_held
+  elif tree_has shell/plugins/vgs.updates/UpdatesLogic.js 'lines.push("mise tools: "'; then
     expect_poll "the notice shows the failed mise update" '"danger"' ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto tone
   fi
   park_pointer
@@ -129,6 +207,46 @@ PY
   rmdir -- "$dir/shots-1" "$dir"
   ipc smoke invokeInstance service vgs.updates readAutoOutcome '' >/dev/null || return 1
   expect_poll "the notice fixture is gone" false ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto visible
+}
+
+updates_qt_probe() {
+  if [[ -f $updates_qt_fixture/checked ]]; then cat -- "$updates_qt_fixture/checked"; else echo pending; fi
+}
+
+updates_qt_notice_held() {
+  ipc smoke readMatchingDescendant window vgs.updates Callout objectName updates-auto text |
+    py_reply 'import json,sys; print("Run Update all before restarting VGS." in json.load(sys.stdin))'
+}
+
+# The live compatibility reader asks pacman for the installed executable.
+# The disposable executable answers only the compatibility query.
+updates_qt_shot() {
+  local updates_qt_fixture target="$shim/pacman" status=0
+  updates_qt_fixture="$(mktemp -d "$sandbox/updates-$1-qt.XXXXXXXX")" || return 1
+  local saved="$updates_qt_fixture/original" engine="$updates_qt_fixture/bin/quickshell"
+  mkdir -p -- "$updates_qt_fixture/bin" || return 1
+  cat >"$engine" <<'SH' || return 1
+#!/bin/sh
+test "$#" = 1 && test "$1" = --private-check-compat || exit 2
+printf '%s\n' "$1" >"${0%/bin/quickshell}/checked" || exit 2
+printf '\033[31mCOMPATIBILITY WARNING: Quickshell was built against Qt 6.9.0 but the system has updated to Qt 6.9.1 without rebuilding the package. This is likely to cause crashes, so you must rebuild the quickshell package.\n\033[0m'
+exit 1
+SH
+  printf '#!/bin/bash\n[[ $# == 3 && $1 == -Qql && $2 == -- && $3 == vgshell-quickshell ]] || exit 2\nprintf "%%s\\n" %q\n' "$engine" >"$updates_qt_fixture/pacman" || return 1
+  chmod 755 -- "$engine" "$updates_qt_fixture/pacman" || return 1
+  if [[ -e $target || -L $target ]]; then cp -a -- "$target" "$saved" || return 1; fi
+  mv -T -- "$updates_qt_fixture/pacman" "$target" || return 1
+  if [[ $(shell_resolves pacman) == "$target" ]]; then
+    updates_auto_notice "$1" qt || status=1
+  else
+    status=1
+  fi
+  if [[ -e $saved || -L $saved ]]; then
+    mv -T -- "$saved" "$target" || return 1
+  else
+    rm -f -- "$target" || return 1
+  fi
+  return "$status"
 }
 
 scene_updates() { # MODE
@@ -207,6 +325,8 @@ scene_updates() { # MODE
   if tree_has shell/plugins/vgs.updates/Service.qml 'function readAutoOutcome()'; then
     updates_auto_notice "$1" 3 || fail "the Auto update notice shot failed"
     updates_auto_notice "$1" 7 || fail "the seven-package Auto update notice shot failed"
+    updates_auto_notice "$1" permission || fail "the missing access notice shot failed"
+    updates_qt_shot "$1" || fail "the Qt mismatch notice shot failed"
   fi
   # A refresh can replace the cache while the window is open. Build the
   # partial check from the known packages with a fresh timestamp.

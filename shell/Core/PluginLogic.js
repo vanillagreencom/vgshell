@@ -1311,6 +1311,15 @@ function sudoReport(completion, stdout, stderr) {
     return failed("sudo: read=malformed line=" + JSON.stringify(text.split("\n")[0]));
 }
 
+// The package runner and the Updates service independently read the narrow
+// grant. Only the exact answer of a clean auto-status run proves access.
+function autoGrantReport(done, output, errors) {
+    if (!done || done.code !== 0 || done.status !== 0 || errors !== "") return "unknown";
+    if (output === "auto-access=active\n") return "active";
+    if (output === "auto-access=inactive\n") return "inactive";
+    return "unknown";
+}
+
 // The name a raw requirement entry, one requirementsError accepted, is
 // listed and named by: its command, library, D-Bus name or NetworkManager service.
 function requirementName(requirement) {
@@ -3760,6 +3769,7 @@ var TUI_ACTIONS = ["none", "probe", "focus"];
 var TUI_RECORD_STATES = ["starting", "running", "ended"];
 var AUTO_UPDATE_NAME = "auto-update";
 var AUTO_UPDATE_KEY = tuiOwnKey(CORE_OWNER, AUTO_UPDATE_NAME);
+var AUTO_ACCESS_KEY = tuiOwnKey(CORE_OWNER, "auto-access");
 // A run id the core hands bin/vgshell-tui with --run, and the key a record
 // carries: `core/<name>` or `<plugin id>/<name>`.
 var TUI_RUN_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
@@ -4316,6 +4326,48 @@ function tuiAutoUpdate(ctx, enabled, source, runner) {
     if (runner.busy.indexOf(AUTO_UPDATE_KEY) !== -1)
         return tuiRefusal(AUTO_UPDATE_NAME, "busy");
     return { ok: true, key: AUTO_UPDATE_KEY, run: runner.run, argv: [AUTO_UPDATE_NAME, "--run", runner.run] };
+}
+
+// The manager's choice route alone can start an attended grant change.
+// Both Settings and the Packages pane draw this field. A plugin's own
+// configure writes and offline edits never pass a manager instance here.
+function autoChoice(manifest, key, value, caller, owner, shipped, config, repair) {
+    if (!caller || !caller.active || !caller.bundled || !caller.enabled ||
+            (caller.kind !== "pane" && !(caller.kind === "window" && caller.id === managerId(shipped))))
+        return { ok: false, answer: "refused: setting=autoUpdate reason=manager" };
+    if (owner === null || !hasOwn(manifest.schema, key) || manifest.schema[key].type !== "boolean" ||
+            typeof manifest.settings[key] !== "boolean")
+        return { ok: false, answer: "refused: setting=autoUpdate reason=owner" };
+    var before = deliveredSettings(config, manifest).settings[key];
+    if (repair) value = before;
+    if (typeof value !== "boolean" || settingRefusal(manifest, key, value) !== "")
+        return { ok: false, answer: "refused: setting=autoUpdate want=boolean" };
+    return { ok: true, manifest: manifest, owner: owner, before: before, wanted: value, repair: repair };
+}
+
+// A private key serializes both directions. There is no row for tuiOpen,
+// no plugin-supplied argv and no duration, command or package argument.
+function tuiAutoAccess(coreBin, runner, wanted) {
+    if (typeof wanted !== "boolean") return tuiRefusal(AUTO_ACCESS_KEY, "args");
+    var refusal = tuiRunnerRefusal(runner, AUTO_ACCESS_KEY, AUTO_ACCESS_KEY);
+    if (refusal !== null) return refusal;
+    var row = { title: "Auto update", size: "default", presentation: "full" };
+    var command = [coreBin + "/vgshell", "sudo", wanted ? "auto-on" : "auto-off"];
+    return { ok: true, key: AUTO_ACCESS_KEY, run: runner.run, argv: tuiArgv(row, null, AUTO_ACCESS_KEY, runner.run, command) };
+}
+
+// Only the exact run's proved success may reach the writer. A write
+// refusal can leave a real grant, so keep its last proof separate.
+function autoChoiceResult(choice, end, write) {
+    var result = { pending: false, wanted: choice.wanted, result: "unconfirmed", grant: "unknown" };
+    if (!end || end.reason !== null || !Number.isInteger(end.code)) return result;
+    if (end.code !== 0) {
+        result.result = "failed";
+        return result;
+    }
+    result.grant = choice.wanted ? "active" : "inactive";
+    result.result = write(choice);
+    return result;
 }
 
 // The key and label of `shell.tui.ssh`, the one request that opens the

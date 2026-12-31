@@ -597,9 +597,63 @@ function unattendedRestartActions(ctx, check) {
     }
 }
 
+// Exercise the manager's actual choice route with a recorded terminal and
+// writer. An ordinary preference and a similarly named setting on another
+// plugin still write immediately.
+function autoChoices(ctx, check) {
+    const manifest = ctx.validateManifest({
+        schemaVersion: 1, id: "acme.updates", name: "Updates", version: "1", author: "A", description: "Updates",
+        kinds: ["service"], entryPoints: { service: "Service.qml" }, capabilities: ["autoUpdate"],
+        settings: { autoUpdate: false, other: false },
+        schema: { autoUpdate: { type: "boolean", label: "Daily" }, other: { type: "boolean", label: "Other" } }
+    }, "/p").manifest;
+    const page = { id: "acme.settings", kind: "window", active: true, manifest: { __revision: "current" } };
+    const shipped = { manager: { id: page.id } };
+    const manager = CAPABILITIES_SOURCE.match(/\n    function managerChoose\(id, key, value, ctx\) \{([\s\S]*?)\n    \}\n/);
+    const choice = CAPABILITIES_SOURCE.match(/\n    function autoChoice\(ctx, manifest, key, value, repair\) \{([\s\S]*?)\n    \}\n/);
+    const select = (caller, target, owner, key, value, saved, source) => {
+        const calls = [];
+        const config = { plugins: [{ id: target.id, autoUpdate: saved }] };
+        const sandbox = vm.createContext({
+            Logic: ctx, Config: { shipped, effective: config },
+            Registry: {
+                has: id => id === target.id, manifests: { [target.id]: target, [page.id]: page.manifest },
+                sourceOf: () => source, isEnabled: () => true, autoChoiceOwner: () => owner
+            },
+            tuis: { chooseAutoAccess: choice => { calls.push(["terminal", choice.before, choice.wanted]); return "ok"; } },
+            Plugins: { setSetting: (id, field, wanted) => { calls.push(["write", field, wanted]); return "ok"; } }
+        });
+        sandbox.root = sandbox;
+        vm.runInContext("function autoChoice(ctx, manifest, key, value, repair) {" + choice[1] + "\n}\n" +
+            "function managerChoose(id, key, value, ctx) {" + manager[1] + "\n}", sandbox);
+        const reply = sandbox.managerChoose(target.id, key, value, caller);
+        return [reply === "ok", calls];
+    };
+    const denied = [false, []];
+    for (const [name, caller, owner, value, saved, source, want] of [
+        ["on", page, manifest, true, false, "bundled", [true, [["terminal", false, true]]]],
+        ["off", page, manifest, false, true, "bundled", [true, [["terminal", true, false]]]],
+        ["revoke after failed save", page, manifest, false, false, "bundled", [true, [["terminal", false, false]]]],
+        ["pane", { ...page, kind: "pane" }, manifest, true, false, "bundled", [true, [["terminal", false, true]]]],
+        ["no manager press", undefined, manifest, true, false, "bundled", denied],
+        ["installed manager", page, manifest, true, false, "installed", denied],
+        ["released manager", { ...page, active: false }, manifest, true, false, "bundled", denied],
+        ["replaced manager", { ...page, manifest: { __revision: "old" } }, manifest, true, false, "bundled", denied],
+        ["disabled or installed service", page, null, true, false, "bundled", denied],
+        ["string", page, manifest, "true", false, "bundled", denied],
+        ["number", page, manifest, 1, false, "bundled", denied]
+    ]) check("Auto update choice: " + name, select(caller, manifest, owner, "autoUpdate", value, saved, source), want);
+    check("another setting writes directly", select(page, manifest, manifest, "other", true, false, "bundled"),
+        [true, [["write", "other", true]]]);
+    check("an unrelated setting with the same name writes directly",
+        select(page, { ...manifest, capabilities: [] }, null, "autoUpdate", true, false, "bundled"),
+        [true, [["write", "autoUpdate", true]]]);
+}
+
 function suite(ctx, configLogic, check) {
     const currentVersion = configLogic.CONFIG_VERSION;
     systemValueActions(ctx, check);
+    autoChoices(ctx, check);
     unattendedRestartActions(ctx, check);
     keyClashResets(ctx, check);
     conversationMigration(configLogic, check);
@@ -3927,6 +3981,18 @@ function suite(ctx, configLogic, check) {
     } finally {
         ctx.ConfigLogic.SECTIONS = sections;
     }
+    const activeGrant = "auto-access=active\n";
+    for (const [name, done, output, errors, want] of [
+        ["active", sudoDone, activeGrant, "", "active"],
+        ["inactive", sudoDone, "auto-access=inactive\n", "", "inactive"],
+        ["failed start", null, activeGrant, "", "unknown"],
+        ["nonzero", { code: 1, status: 0 }, activeGrant, "", "unknown"],
+        ["crash", { code: 0, status: 1 }, activeGrant, "", "unknown"],
+        ["errors", sudoDone, activeGrant, "error", "unknown"],
+        ["broad grant", sudoDone, "sudo-grant=active until=indefinite root-half=current\n", "", "unknown"],
+        ["extra output", sudoDone, activeGrant + "extra\n", "", "unknown"],
+        ["missing result", sudoDone, "", "", "unknown"]
+    ]) check("autoGrantReport: " + name, ctx.autoGrantReport(done, output, errors), want);
 }
 
 suite(load(LOGIC), load(CONFIG), report);
@@ -4158,6 +4224,12 @@ openRoutes(load(LOGIC), report, bundled);
 // judge's own place in a temporary tree, beside the other judge, the icon
 // set, the package-manager table and the Hyprland layer's table they import.
 const CONTROLS = [
+    ["a failed access read cannot prove access", 'done.code !== 0 || done.status !== 0 || errors !== ""', 'done.status !== 0 || errors !== ""'],
+    ["an unreadable grant cannot become an inactive grant", 'if (output === "auto-access=inactive\\n") return "inactive";', 'return "inactive";'],
+    ["a failed access check cannot prove a grant", 'if (!done || done.code !== 0 || done.status !== 0 || errors !== "") return "unknown";', 'if (!done) return "unknown";'],
+    ["a grant requires exactly one result", 'if (output === "auto-access=active\\n") return "active";', 'if (output.startsWith("auto-access=active")) return "active";'],
+    ["an Auto update choice requires the live holder", "if (owner === null || !hasOwn(manifest.schema, key)", "if (!hasOwn(manifest.schema, key)"],
+    ["an Auto update choice requires a live manager", "!caller.active || !caller.bundled", "!caller.bundled"],
     ["system action values must come from the root report", "entry.values.indexOf(args[2]) === -1", "false", "system manager admission: unlisted value"],
     ["a saved non-default holder offers reset", "&& defaults.indexOf(normalized) === -1;", "&& false;", "key clash reset:"],
     ["shared key hints keep Settings navigation in its view", 'return (hasOwn(names, p.id) ? names[p.id] : p.id) + " (" + p.shortcut + ")";',

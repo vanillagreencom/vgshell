@@ -426,6 +426,18 @@ check_common() {
     [[ $record_key =~ $record_key_rule ]] || bad_invocation "record=$record_key"
     [[ $record_run =~ $record_run_rule ]] || bad_invocation "run=$record_run"
   fi
+  # Only the Settings choice uses this key. An unrelated command's exit
+  # must never supply the record that commits the switch.
+  if [[ $record_key == core/auto-access ]]; then
+    # Quickshell passes shell/../bin. Resolve that spelling against the
+    # launcher installation before handing the command to the terminal.
+    local command_path
+    command_path="$(readlink -f -- "${argv[0]}")" || bad_invocation "auto-access=command"
+    [[ -z $plugin_id && -z $engine_source && -z $engine_copy && $presentation == full &&
+       ${#argv[@]} == 3 && $command_path == "$root/bin/vgshell" && ${argv[1]} == sudo &&
+       ( ${argv[2]} == auto-on || ${argv[2]} == auto-off ) ]] || bad_invocation "auto-access=arguments"
+    argv[0]="$command_path"
+  fi
 }
 
 # present's window options: all three with --record, none without it.
@@ -819,6 +831,12 @@ present() {
   trap 'exit 129' HUP
   trap 'exit 143' TERM
   [[ -z $record_key ]] || record_start || :
+  # A task that could change persistent access must have a tracked run
+  # before it can prompt. Never let an unwritable record become consent.
+  if [[ $record_key == core/auto-access && $record_active != 1 ]]; then
+    printf 'vgshell-tui: refused: %s\nVGS cannot track this change. Close this window and try again.\n' "$refusal" >&2
+    exit 1
+  fi
   # A window of this plugin that failed and still waits for its key closes
   # once this run starts: its prompt waits on the marker removed here.
   if [[ -n $plugin_id && -n $record_key ]]; then rm -f -- "${window_dir:?}/${record_key%%/*}@"*.failed; fi
@@ -868,7 +886,11 @@ present() {
   if [[ $presentation == full && $code != 0 && $code != 130 && -n $plugin_id && -n $record_key ]]; then
     { : >"$window_dir/$stem@$record_run.failed"; } 2>/dev/null && fail_marker="$window_dir/$stem@$record_run.failed"
   fi
-  [[ $presentation == plain ]] || vgs_tui_close_prompt "$code" "$fail_marker" "$package_kind"
+  # Hand the proof to Settings immediately. A second key press on a Done
+  # prompt could delay the save until after an independent grant change.
+  if [[ $presentation != plain && ( $record_key != core/auto-access || $code != 0 ) ]]; then
+    vgs_tui_close_prompt "$code" "$fail_marker" "$package_kind"
+  fi
   exit "$code"
 }
 

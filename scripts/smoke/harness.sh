@@ -401,8 +401,8 @@ if [[ -e $repo/bin/vgshell-system ]] && ! devices_tree_state="$(devices_system_t
   printf 'qml-smoke: system-tree=failed %s\n' "$devices_tree_state"
   exit 1
 fi
-# SudoGrant.qml probes an absolute path, so the PATH sentinel cannot
-# intercept it. The disposable tree supplies only the inactive reading.
+# The broad grant and Auto update probe an absolute path, so the PATH
+# sentinel cannot intercept them. Only the two inactive readings are safe.
 install_sudo_grant_stand_in() { # OWNED_TREE AUTH_LOG
   local target="$1/bin/vgshell-sudo-grant" log="$2" staged
   [[ ! -L $target ]] || return 1
@@ -414,6 +414,10 @@ install_sudo_grant_stand_in() { # OWNED_TREE AUTH_LOG
 #!/bin/bash -p
 if [[ $# == 1 && $1 == status ]]; then
   printf '%s\n' 'sudo-grant=inactive root-half=absent'
+  exit 0
+fi
+if [[ $# == 1 && $1 == auto-status ]]; then
+  printf '%s\n' 'auto-access=inactive'
   exit 0
 fi
 SH

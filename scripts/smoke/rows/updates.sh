@@ -56,9 +56,11 @@
 # The reboot notice: the sandbox's system-step tree holds no CachyOS reboot
 # hook, so the reboot-notice step reads absent, the service publishes the
 # row hidden and the Reboot notice setting no choice, and the Settings page
-# draws only the four status rows. With the hook planted in that tree the
-# step reads needed and the first page visit offers VGS only or keeping
-# CachyOS notices. Closing alone offers again on the next visit; either
+# reads only the four status rows. The copy holds no capability autoUpdate,
+# so its system update access reads nothing to set up, offers no action and
+# is drawn neither in Needs attention nor under the switch. With the
+# hook planted in that tree the step reads needed and the first page visit
+# offers VGS only or keeping CachyOS notices. Closing alone offers again on the next visit; either
 # choice is remembered across service rebuilds. Ready and denied probes
 # offer no panel, independently of that saved answer. The setting keeps
 # the notice in place first. A
@@ -289,6 +291,7 @@ except (OSError, ValueError, KeyError, TypeError):
     print("unreadable")' "$home/.local/state/vgshell/updates/status.json" "$1"; }
 updates_idle() { updates_values | py_reply 'import json,sys; print("checking" if json.load(sys.stdin).get("checking") else "idle")'; }
 updates_status_rows() { settings_rows | py_reply 'import json,sys; rows=[p for p in json.load(sys.stdin) if p["id"]=="vgs.updates"][0]["status"]; print(json.dumps([[r["key"], r["report"]] for r in rows]))'; }
+updates_access_rows() { ipc smoke setupRows window vgs.settings | py_reply 'import json,sys; print(json.dumps([[r["key"], r.get("kind", "")] for r in json.load(sys.stdin) if r["key"] in ("autoAccess", "accessState")]))'; }
 updates_widget_section() { ipc shell listShellConfig | py_reply 'import json,sys; l=json.load(sys.stdin)["bar"]["layout"]; print(([s for s in ("left","center","right") if any(e["id"]=="vgs.updates" for e in l.get(s,[]))] + ["none"])[0])'; }
 updates_tui_running() { lent tui.runs | py_reply 'import json,sys; r=(json.load(sys.stdin) or {}).get("vgs.updates/finish"); print(json.dumps(r is not None and r.get("running") is not None))'; }
 # Runs of one stand-in, from the log every stand-in appends to.
@@ -330,7 +333,9 @@ expect "the Settings window opens for the updates rows" ok ipc shell summon wind
 expect_poll "the Settings window is open for the updates rows" open settings_open
 expect "the Settings window opens the updates page" ok ipc smoke invokeInstance window vgs.settings openPlugin vgs.updates
 expect_poll "the reboot notice is hidden while its step reads absent" '{"hidden": true}' updates_field rebootNotice
-expect_poll "the Settings page reads the four status rows" '[["pending", "reported"], ["lastCheck", "reported"], ["checkState", "reported"]]' updates_status_rows
+expect_poll "the Settings page reads the four status rows" '[["autoAccess", "reported"], ["pending", "reported"], ["lastCheck", "reported"], ["checkState", "reported"]]' updates_status_rows
+expect "the system update access has nothing to set up" '{"tone": "ok", "text": "Nothing to set up"}' updates_field autoAccess
+expect "the switch has no access reading" '{"hidden": true}' updates_field accessState
 expect_poll "the Settings page started no check" STEADY checks_settle_at 1
 expect "the reboot notice offers no choice while its step reads absent" '[]' updates_field rebootNotices
 
@@ -421,6 +426,8 @@ forget_record
 expect_poll "the Settings tab's Reboot notice field reads the notice in place over both choices" \
   '["CachyOS and VGS", ["CachyOS and VGS", "VGS only (recommended)"]]' updates_reboot_field
 forget_record
+# The page has drawn its fields here, so a missing row is not a late one.
+expect "the Settings page draws no access row" '[]' updates_access_rows
 expect "the Settings page writes the notice in place" ok updates_reboot_choose both
 expect_poll "the service clears a choice of the notice in place" null updates_reboot_held
 expect "a choice of the notice in place hands the terminal nothing" absent recorded

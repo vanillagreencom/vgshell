@@ -3433,7 +3433,7 @@ for spec in "${package_controls[@]}"; do
 done
 
 # A revision without the grant helper keeps it absent. A revision with it
-# uses the sandbox's inactive reply at the absolute path read by the core.
+# uses the sandbox's inactive replies at the absolute path read by the core.
 sudo_grant_helper="$tmp/sudo-grant-helper.sh"
 sed -n '/^install_sudo_grant_stand_in() {/,/^}/p; /^sentinel_state() {/,/^}/p' "$repo/scripts/smoke/harness.sh" >"$sudo_grant_helper"
 if env -i PATH="/usr/bin:/bin" "$BASH" -c '
@@ -3451,16 +3451,22 @@ if env -i PATH="/usr/bin:/bin" "$BASH" -c '
   [[ $(sentinel_state "$target") == sentinel ]]
   reply="$(env -i "$target" status)"
   [[ $reply == "sudo-grant=inactive root-half=absent" && ! -e $auth_log ]]
+  env -i "$target" auto-status >"$copied/readback"
+  cmp -s -- "$copied/readback" <(printf "%s\n" "auto-access=inactive")
+  [[ ! -e $auth_log ]]
+  count=0
   rejects() {
     local reply status=0
     reply="$(env -i "$target" "$@" 2>/dev/null)" || status=$?
     [[ $status == 2 && -z $reply ]]
+    count=$((count + 1))
   }
   rejects
-  rejects grant
+  for verb in grant revoke install uninstall auto-on auto-off unknown; do rejects "$verb"; done
   rejects status extra
+  rejects auto-status extra
   marker="vgshell-sudo-grant refused=arguments"
-  cmp -s -- "$auth_log" <(printf "%s\n" "$marker" "$marker" "$marker")
+  cmp -s -- "$auth_log" <(for ((i = 0; i < count; i++)); do printf "%s\n" "$marker"; done)
 ' _ "$sudo_grant_helper" "$tmp"; then
   ok "the sandbox grant helper publishes only an inactive status"
 else

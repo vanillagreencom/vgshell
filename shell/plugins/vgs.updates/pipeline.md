@@ -1,10 +1,12 @@
 # Update pipeline reference
 
-Read when changing update execution or source admission. The [manifest](manifest.json) declares the all-source and single-source TUIs. Both use [tui/pipeline.sh](tui/pipeline.sh); its header defines invocation, source order, paths and exits. [bin/facts](bin/facts) translates runner JSON for the pipeline.
+Read when changing execution or source admission for attended updates. The [manifest](manifest.json) declares the all-source and single-source TUIs. Both use [tui/pipeline.sh](tui/pipeline.sh). Its header defines invocation, source order, paths and exits. [bin/facts](bin/facts) translates runner JSON for the pipeline.
+
+On Arch, the [Auto update rules](../../../docs/architecture/commands-are-data.md#packages) govern daily pacman and mise upgrades. AUR builds, VGS updates, Qt repair and VGS snapshots belong to the attended pipeline.
 
 ## Transaction boundaries
 
-One lock protects the update run. A busy run leaves the active run's log intact. Low disk space and snapshot failure warn without refusing the update.
+Both attended runs and Auto update take the same Updates lock. A busy run leaves the active run's log intact. Low disk space and snapshot failure warn without refusing the attended update.
 
 The plan precedes the snapshot and Updates' credential session. Package steps keep the system's and helper's own configuration. A missing AUR helper reviews its fetched clone before building it, after the system upgrade and after Updates ends its session.
 

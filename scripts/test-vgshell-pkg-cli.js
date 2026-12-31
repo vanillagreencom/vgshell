@@ -86,6 +86,8 @@ function verifyCli(texts, tmp) {
         expectCommand(verb + " requires a private presenter", run(scripts.pkg, [verb]), 1, "", "vgshell: refused: auto-update=presenter");
         expectCommand(verb + " rejects extra argv", run(scripts.pkg, [verb, "install", "foo"]), 2, "", "vgshell: refused: " + verb + "=arguments");
     }
+    expectCommand("No background AUR review entry", run(scripts.pkg, ["auto-review", "--run", "test"]), 2, "",
+        "vgshell: refused: pkg-subcommand=auto-review");
     // The desktop entry only asks the running shell to open its page. The
     // private endpoint records argv; no compositor or terminal is started.
     const reviewPage = makeTree(path.join(tmp, "review-page"), Object.assign({}, texts, { vgshell: `#!/usr/bin/env node

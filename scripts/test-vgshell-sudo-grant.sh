@@ -8,7 +8,7 @@
 # root half and its startup.
 # Every row runs a copy of vgshell and of the
 # helper whose `prefix` is a temporary tree, so its /etc, /run and /usr are
-# that tree's. sudo, visudo, systemd-run, systemctl, getent and gum are
+# that tree's. sudo, visudo, pacman-conf, systemd-run, systemctl, getent and gum are
 # stand-ins there; the sudo stand-in runs the root half under `unshare -r`,
 # where the tree reads as root's and nothing outside it is writable, so no
 # row reaches the real /etc, the system's sudo or systemd. NixOS rows bind
@@ -35,6 +35,9 @@ root="$tmp/root"; bin="$root/usr/bin"; installed="$root/usr/local/bin/vgs-sudo-g
 vgs="$tmp/vgshell"; helper="$vgs/bin/vgshell-sudo-grant"
 rule="$root/etc/sudoers.d/99-vgs-nopasswd-$uid"; boot="$root/etc/tmpfiles.d/vgs-sudo-grant.conf"
 perm="$root/etc/sudoers.d/99-vgs-permanent-nopasswd-$uid"
+auto="$root/etc/sudoers.d/99-vgs-auto-update-$uid"
+package_helper="$root/usr/share/vgshell/bin/vgshell-sudo-grant"
+pacman_conf="$root/etc/pacman.conf"
 unit="vgs-sudo-grant-expire-$uid"
 mkdir -p "$bin" "$vgs/bin" "$vgs/shell/Core" "$tmp/home"
 cp -- "$repo/bin/vgshell" "$vgs/bin/vgshell"
@@ -46,12 +49,17 @@ for tool in awk cat chmod chown cmp cp env find flock grep id install mkdir mkte
   tool_bin="$(command -v "$tool")" || { echo "$suite: status=not-measured missing=$tool"; exit 77; }
   ln -s -- "$tool_bin" "$bin/$tool"
 done
-# stat reports owner 1234 for the path $tmp/foreign names.
+# The namespace owns the fixture tree. Outside it, report that same root
+# ownership for the user's preflight, except for the one planted foreign path.
 cat >"$bin/stat" <<EOF
 #!/bin/sh
 out="\$($stat_bin "\$@")" || exit \$?
 for last; do :; done
-if [ -f "$tmp/foreign" ] && [ "\$last" = "\$(cat "$tmp/foreign")" ]; then printf '%s\n' "\$out" | sed 's/^[0-9]* /1234 /'; else printf '%s\n' "\$out"; fi
+if [ -f "$tmp/foreign" ] && [ "\$last" = "\$(cat "$tmp/foreign")" ]; then
+  printf '%s\n' "\$out" | sed 's/^[0-9]* /1234 /'
+else
+  printf '%s\n' "\$out" | sed 's/^[0-9]* /0 /'
+fi
 EOF
 # date prints a malformed deadline for `-d @<epoch>` while $tmp/date-junk exists.
 cat >"$bin/date" <<EOF
@@ -77,8 +85,22 @@ case "\$1" in
     echo 'usage: sudo -h | -K | -k | -V'
     if [ -e "$tmp/sudo-old" ]; then echo 'usage: sudo [-ABbEHPSn] [-C num]'; else echo 'usage: sudo -v [-ABkNnS] [-g group]'; fi
     exit 0 ;;
-  -k) rm -f "$tmp/sudo-cached"; exit 0 ;;
+  -k) rm -f "$tmp/sudo-cached"; [ "\$#" -gt 1 ] || exit 0; shift ;;
 esac
+if [ "\$1 \$2 \$3 \$4" = "-n -k -l -l" ]; then
+  [ ! -e "$tmp/list-refused" ] || exit 1
+  if [ "\$#" = 4 ]; then
+    printf 'Sudoers entry: $root/etc/sudoers.d/10-wheel\n    RunAsUsers: ALL\n    Options: !authenticate\n    Commands:\n\tALL\n\n'
+    [ -e "$auto" ] && [ ! -e "$tmp/unlisted" ] || exit 0
+    cat "$tmp/auto-entry"
+    exit 0
+  fi
+  [ "\$*" = '-n -k -l -l -u root -- /usr/bin/pacman -Syu --noconfirm' ] || exit 64
+  [ -e "$auto" ] || exit 1
+  if [ -e "$tmp/winner" ]; then cat "$tmp/winner"; else cat "$tmp/auto-entry"; fi
+  printf '    Matched: /usr/bin/pacman -Syu --noconfirm\n'
+  exit 0
+fi
 if [ "\$*" = "-n -l -l" ]; then
   if [ -e "$tmp/sudo-list-exit" ]; then read -r st <"$tmp/sudo-list-exit"; cat "$tmp/sudo-list-raw"; exit "\$st"; fi
   if ! cat "$rule" "$perm" 2>/dev/null | grep -q NOPASSWD; then echo 'sudo: a password is required' >&2; exit 1; fi
@@ -102,8 +124,28 @@ if [ \$nonint = 1 ]; then
 fi
 if [ -f "$tmp/sudo-exit" ]; then read -r st <"$tmp/sudo-exit"; exit "\$st"; fi
 [ \$keep = 1 ] || touch "$tmp/sudo-cached"
+if [ -e "$tmp/interrupted" ]; then
+  $unshare_bin -r env SUDO_UID="$uid" "\$@" || exit 1
+  exit 130
+fi
 exec $unshare_bin -r env SUDO_UID="\${STUB_SUDO_UID:-$uid}" "\$@"
 EOF
+# Only the fixed pacman-conf stand-in may answer these queries. Its
+# repository results model pacman 7.1.0 pacman-conf.c show_siglevel.
+cat >"$bin/pacman-conf" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >>"$tmp/conf.log"
+[ "\$1 \$2" = "--config $pacman_conf" ] || exit 64
+shift 2
+case "\$*" in
+  HookDir) printf '%s\n' /etc/pacman.d/hooks /etc/other-hooks ;;
+  --repo-list) printf '%s\n' core local ;;
+  '--repo core SigLevel') printf '%s\n' PackageRequired PackageTrustedOnly DatabaseOptional DatabaseTrustedOnly ;;
+  '--repo local SigLevel') cat "$tmp/local-level" ;;
+  *) exit 64 ;;
+esac
+EOF
+chmod +x "$bin/pacman-conf"
 # visudo keeps the file it checked and its environment, and exits with $tmp/visudo-exit, 0 when absent.
 cat >"$bin/visudo" <<EOF
 #!/bin/sh
@@ -184,17 +226,29 @@ place() { # SOURCE
 }
 # A new tree with nothing installed and every record cleared.
 fresh() {
-  rm -rf -- "${root:?}/etc" "${root:?}/run" "${root:?}/usr/local"
+  rm -rf -- "${root:?}/etc" "${root:?}/run" "${root:?}/usr/local" "${root:?}/usr/share"
   mkdir -p "$root/etc/sudoers.d" "$root/etc/tmpfiles.d" "$root/run" "$root/usr/local/bin"
   chmod 0755 "$root/etc" "$root/etc/tmpfiles.d" "$root/run"; chmod 0750 "$root/etc/sudoers.d"
   rm -f -- "$tmp"/{sudo.log,systemd-run.log,systemctl.log,gum.log,gum-choose.log,gum-choice,gum-choice-exit,tmpfiles.log,checked-rule,visudo-env,timer-active,foreign,date-junk,sudo-old,sudo-exit,sudo-ignores,sudo-cached,sudo-unnamed,sudo-list-raw,sudo-list-exit,visudo-exit,arm-exit,tmpfiles-exit,account,before-tree,after-tree}
   printf '0\n' >"$tmp/gum-answer"
+  rm -f -- "$tmp"/{auto-entry,conf.log,local-level,list-refused,unlisted,winner,interrupted}
 }
 # fresh, then the placed helper installed as the root half with its boot cleanup.
 installed() {
   fresh
   cp -- "$helper" "$installed"; chmod 0755 "$installed"
   cp -- "$template" "$boot"; chmod 0644 "$boot"
+}
+auto_world() {
+  installed
+  mkdir -p "$root/usr/share/vgshell/bin" "$root/usr/share/libalpm/hooks" \
+    "$root/etc/pacman.d/hooks" "$root/etc/other-hooks" "$root/etc/pacman.d/repos"
+  cp -- "$helper" "$package_helper"
+  printf '%s\n' '[options]' 'HookDir = /etc/other-hooks' 'Include = /etc/pacman.d/repos/*.conf' >"$pacman_conf"
+  printf '%s\n' '[core]' '  Include = /etc/pacman.d/mirrorlist' >"$root/etc/pacman.d/repos/core.conf"
+  printf '%s\n' 'Server = https://example.invalid/$repo/os/$arch' >"$root/etc/pacman.d/mirrorlist"
+  printf '%s\n' PackageRequired PackageTrustedOnly DatabaseRequired DatabaseTrustedOnly >"$tmp/local-level"
+  printf 'Sudoers entry: %s\n    RunAsUsers: root\n    RunAsGroups: root\n    Options: !setenv, !authenticate\n    Cwd: /\n    Commands:\n\t/usr/bin/pacman -Syu --noconfirm\n' "$auto" >"$tmp/auto-entry"
 }
 caller="$tmp/caller"; mkdir -p "$caller"
 ln -s -- "$node_bin" "$caller/node"
@@ -709,9 +763,9 @@ run_tty "a grant before uninstall" 0 grant
 printf 'other ALL=(ALL) NOTAFTER=29990101000000Z NOPASSWD: ALL\n' >"$other"
 printf 'other ALL=(ALL) NOPASSWD: ALL\n' >"$other_perm"
 rm -f -- "$tmp/sudo.log"
-run "uninstall succeeds" 0 "" uninstall
+run_tty "uninstall succeeds" 0 uninstall
 check "uninstall drops the credential before it reaches the root half" test "$(sed -n 1,2p "$tmp/sudo.log")" == "-k
--- $installed __disable $uid"
+-k -- $installed __uninstall $uid"
 check "uninstall reports it" test "$(tail -n 1 "$tmp/out")" == "ok sudo-grant=uninstalled"
 check "uninstall revokes the grant" test ! -e "$rule"
 check "uninstall runs the boot cleanup's line now" test "$(cat "$tmp/tmpfiles.log")" == "--remove --boot -- $boot"
@@ -720,12 +774,162 @@ check "uninstall removes another account's indefinite grant" test ! -e "$other_p
 check "uninstall removes the root half and the boot cleanup" test ! -e "$installed" -a ! -e "$boot"
 installed; printf 'Indefinitely\n' >"$tmp/gum-choice"
 run_tty "an indefinite grant before uninstall" 0 grant
-run "uninstall with an indefinite grant succeeds" 0 "" uninstall
+run_tty "uninstall with an indefinite grant succeeds" 0 uninstall
 check "uninstall revokes the indefinite grant" no_rule
 installed
 printf 'other ALL=(ALL) NOTAFTER=29990101000000Z NOPASSWD: ALL\n' >"$other"; printf '1\n' >"$tmp/tmpfiles-exit"
-run "uninstall stops when the grants cannot be removed" 1 "vgs-sudo-grant: refused: uninstall=grants path=$boot" uninstall
+run_tty "uninstall stops when the grants cannot be removed" 1 uninstall
+check "uninstall reports the boot cleanup path" out_has "uninstall=grants path=$boot"
 check "a stopped uninstall keeps the root half and the boot cleanup" test -e "$installed" -a -e "$boot"
+
+# Auto update owns one persistent, command-specific rule. Neither broad
+# access, a cached credential nor a successful command lookup proves it.
+place "$source_file"
+auto_world
+for verb in auto-on auto-off auto-status; do
+  run_nixos "NixOS refuses $verb before sudo" 1 "vgs-sudo-grant: refused: auto-access=unknown path=/etc/os-release cause=nixos" "$verb"
+  run "$verb rejects extra arguments" 2 "vgs-sudo-grant: refused: argument=extra" "$verb" extra
+done
+run "on requires an attended terminal" 1 "vgs-sudo-grant: refused: terminal=required" auto-on
+run "off requires an attended terminal" 1 "vgs-sudo-grant: refused: terminal=required" auto-off
+check "bad invocations reach no sudo" test ! -e "$tmp/sudo.log"
+root "the local root half cannot grant auto access" 1 "vgs-sudo-grant: refused: auto-access=unknown path=$package_helper cause=helper" __auto-on "$uid"
+root "another UID cannot be targeted" 1 "vgs-sudo-grant: refused: caller=mismatch uid=4242 sudo-uid=$uid" __auto-off 4242
+printf 'vgsuser ALL=(ALL) NOPASSWD: ALL\n' >"$perm"
+touch "$tmp/sudo-cached"
+run "broad access alone is inactive" 0 "" auto-status
+check "only the named grant can count" test "$(cat "$tmp/out")" == auto-access=inactive
+check "status only lists without a timestamp" test "$(sudo_calls)" == "-n -k -l -l"
+
+auto_world
+printf '1\n' >"$tmp/gum-answer"
+tty_env=(VGS_TUI_UNATTENDED=1)
+run_tty "an unattended answer cannot grant access" 1 auto-on
+tty_env=()
+check "declining leaves no rule" no_rule
+check "declining avoids elevation" test "$(sudo_calls)" == "-k
+-k"
+auto_world
+printf '130\n' >"$tmp/gum-answer"
+run_tty "cancelling the question stops the grant" 130 auto-on
+check "cancelling leaves no rule" no_rule
+auto_world
+printf '1\n' >"$tmp/sudo-exit"
+run_tty "a refused elevation leaves no grant" 1 auto-on
+check "refusal leaves no rule" no_rule
+auto_world
+printf '1\n' >"$tmp/visudo-exit"
+run_tty "visudo refusal prevents publication" 1 auto-on
+check "visudo refusal cleans the stage" no_rule
+auto_world
+printf '# foreign\n' >"$auto"
+run_tty "on refuses a foreign file" 1 auto-on
+check "on preserves foreign files" test "$(cat "$auto")" == '# foreign'
+auto_world
+printf 'changed\n' >>"$package_helper"
+run_tty "on refuses a stale package helper" 1 auto-on
+check "stale helper never reaches sudo" test ! -e "$tmp/sudo.log"
+
+auto_world
+printf '#!/bin/sh\ntouch "%s"\nexit 1\n' "$tmp/path-used" >"$caller/pacman-conf"
+chmod +x "$caller/pacman-conf"
+run_tty "on publishes and independently checks the rule" 0 auto-on
+check "one question" test "$(grep -c '^confirm$' "$tmp/gum.log")" == 1
+check "the exact rule and command defaults" test "$(cat "$auto")" == "Cmnd_Alias VGS_AUTO_$uid = /usr/bin/pacman -Syu --noconfirm
+Defaults!VGS_AUTO_$uid env_reset, secure_path=\"/usr/bin\"
+#$uid ALL=(root:root) CWD=/ NOPASSWD: NOSETENV: /usr/bin/pacman -Syu --noconfirm"
+check "visudo checked the published bytes" cmp -s -- "$tmp/checked-rule" "$auto"
+check "only the packaged root helper runs and no update starts" test "$(sudo_calls)" == "-k
+-k -- $package_helper __auto-on $uid
+-n -k -l -l
+-n -k -l -l -u root -- /usr/bin/pacman -Syu --noconfirm
+-k"
+check "the effective local repository is checked at publication and readback" test "$(grep -cFx -- "--config $pacman_conf --repo local SigLevel" "$tmp/conf.log")" == 2
+check "a caller's pacman-conf is ignored" test ! -e "$tmp/path-used"
+check "no cached credential survives" test ! -e "$tmp/sudo-cached"
+check "the daily runner reads the direct helper's line" test "$("${row_env[@]}" "$helper" auto-status </dev/null)" == auto-access=active
+rmdir "$root/etc/pacman.d/hooks"
+run "the stock optional local hooks directory can be absent" 0 "" auto-status
+check "absent optional hooks leave the rule usable" test "$(cat "$tmp/out")" == auto-access=active
+run "broad status ignores the narrow rule" 0 "" status
+check "broad status stays inactive" test "$(cat "$tmp/out")" == "sudo-grant=inactive root-half=current"
+printf 'vgsuser ALL=(ALL) NOPASSWD: ALL\n' >"$perm"
+run "broad revoke leaves auto access alone" 0 "" revoke
+check "auto survives broad revoke" test -e "$auto" -a ! -e "$perm"
+
+for change in 's/--noconfirm/--noconfirm --config file/' 's/--noconfirm/--noconfirm --extra/' \
+    's/pacman/other/' 's/!authenticate/authenticate/' 's/!setenv/setenv/' \
+    's/RunAsGroups: root/RunAsGroups: ALL/' 's|Cwd: /|Cwd: /tmp|'; do
+  sed "$change" "$tmp/auto-entry" >"$tmp/winner"
+  run "changed winning rule is refused $change" 1 "vgs-sudo-grant: refused: auto-access=unknown path=$auto cause=policy" auto-status
+  check "a changed rule never reports active" test ! -s "$tmp/out"
+done
+sed 's|99-vgs-auto-update-.*|10-wheel|' "$tmp/auto-entry" >"$tmp/winner"
+run "a different winning file is refused" 1 "vgs-sudo-grant: refused: auto-access=unknown path=$auto cause=policy" auto-status
+rm -f -- "$tmp/winner"
+sed -i 's/!authenticate/authenticate/' "$tmp/auto-entry"
+run "a password-protected named entry is refused" 1 "vgs-sudo-grant: refused: auto-access=unknown path=$auto cause=rule" auto-status
+auto_world
+touch "$tmp/unlisted"
+run_tty "publication alone never completes on" 1 auto-on
+check "an unlisted rule can still be removed" test -e "$auto"
+touch "$tmp/list-refused"
+run "a refused listing leaves access unknown" 1 "vgs-sudo-grant: refused: auto-access=unknown path=$auto cause=listing" auto-status
+printf 'vgsuser ALL=(ALL) NOPASSWD: ALL\n' >"$perm"
+run_tty "off verifies removal even when listing fails" 0 auto-off
+check "off removes only the named rule" test ! -e "$auto" -a -e "$perm"
+run_tty "off also confirms an already absent rule" 0 auto-off
+
+auto_world
+touch "$tmp/interrupted"
+run_tty "an interrupted on cannot report success" 1 auto-on
+run "the next reading sees the published rule" 0 "" auto-status
+check "the rule survived interruption" test "$(cat "$tmp/out")" == auto-access=active
+run_tty "an interrupted off cannot report success" 1 auto-off
+check "the root action still removed the rule" test ! -e "$auto"
+auto_world
+run_tty "grant before a configuration change" 0 auto-on
+for path in "$pacman_conf" "$root/etc/pacman.d/repos/core.conf" "$root/etc/pacman.d/mirrorlist" \
+    "$root/etc/other-hooks" "$root/etc/pacman.d/hooks" "$root/usr/share/libalpm/hooks"; do
+  chmod g+w "$path"
+  run "the daily check refuses writable $path" 1 "vgs-sudo-grant: refused: auto-access=unknown path=$path cause=untrusted" auto-status
+  chmod g-w "$path"
+done
+printf '%s\n' "$root/etc/pacman.d/mirrorlist" >"$tmp/foreign"
+run "a foreign included file blocks daily access" 1 "vgs-sudo-grant: refused: auto-access=unknown path=$root/etc/pacman.d/mirrorlist cause=untrusted" auto-status
+auto_world
+chmod o+w "$root/etc/pacman.d/mirrorlist"
+run_tty "on checks included files before publishing" 1 auto-on
+check "untrusted input leaves no rule" no_rule
+auto_world
+run_tty "grant before a signature change" 0 auto-on
+for level in PackageNever PackageOptional PackageTrustAll empty; do
+  printf '%s\n' "$level" DatabaseOptional DatabaseTrustedOnly >"$tmp/local-level"
+  run "daily rejects $level for the local repo" 1 "vgs-sudo-grant: refused: auto-access=unknown repo=local cause=signatures" auto-status
+done
+auto_world
+printf '%s\n' PackageOptional PackageTrustedOnly DatabaseOptional DatabaseTrustedOnly >"$tmp/local-level"
+run_tty "on refuses an unsigned local repo" 1 auto-on
+check "unsigned packages leave no rule" no_rule
+check "the refusal names the repo" out_has 'repo=local cause=signatures'
+
+other_auto="$root/etc/sudoers.d/99-vgs-auto-update-4242"
+auto_world
+touch "$auto" "$other_auto"
+printf '1\n' >"$tmp/gum-answer"
+run_tty "uninstall requires confirmation" 1 uninstall
+check "declined uninstall keeps both rules and helper" test -e "$auto" -a -e "$other_auto" -a -e "$installed"
+printf '0\n' >"$tmp/gum-answer"
+run_tty "uninstall clears every UID under the grant lock" 0 uninstall
+check "uninstall removes all narrow rules and the local helper" test ! -e "$auto" -a ! -e "$other_auto" -a ! -e "$installed"
+auto_world
+mkdir "$other_auto"
+run_tty "uninstall stops if any narrow file remains" 1 uninstall
+check "failed verification keeps the helper and boot cleanup" test -e "$installed" -a -e "$boot"
+auto_world
+mkdir "$auto"
+run_tty "off refuses an unverifiable removal" 1 auto-off
+check "off reports the remaining path" out_has "path=$auto cause=still-present"
 
 # Must-fail controls, each on a copy of the helper missing one rule, placed
 # and installed as its own root half.
@@ -748,7 +952,7 @@ control nixos-blind 'if [[ $detected_system == nix ]]; then' 'if false; then'
 run_nixos_dirty "the nixos-blind mutant reaches the normal status" 0 "" status
 check "the nixos-blind mutant prints the normal status" test "$(cat "$tmp/out")" == "sudo-grant=inactive root-half=current"
 check "the nixos-blind mutant reaches sudo" test -e "$tmp/sudo.log"
-control skip-visudo 'visudo -cqf "$enable_staged" >/dev/null ||' 'true ||'
+control skip-visudo 'visudo -cqf "$enable_staged" >/dev/null || refuse 1 "rule=refused"' 'true || refuse 1 "rule=refused"'
 printf '1\n' >"$tmp/visudo-exit"
 run_tty "the skip-visudo mutant grants" 0 grant
 check "the skip-visudo mutant publishes a rule visudo refused" test -e "$rule"
@@ -818,7 +1022,8 @@ control listing-expiry-blind 'if [[ $now < $deadline ]]; then' 'if true; then'
 printf 'vgsuser ALL=(ALL) NOTAFTER=20000101000000Z NOPASSWD: ALL\n' >"$rule"
 run "the listing-expiry-blind mutant's status" 0 "" status
 check "the listing-expiry-blind mutant reads an expired listing as active" grep -q "^sudo-grant=active until=2000-01-01T00:00:00Z" "$tmp/out"
-control unnamed-blind "grep -q '^Sudoers entry: ' <<<\"\$listing\" ||" 'true ||'
+control unnamed-blind "grep -q '^Sudoers entry: ' <<<\"\$listing\" ||
+    refuse 1 \"sudo=unsupported\"" 'true || refuse 1 "sudo=unsupported"'
 printf 'vgsuser ALL=(ALL) NOTAFTER=29990101000000Z NOPASSWD: ALL\n' >"$rule"; touch "$tmp/sudo-unnamed"
 run "the unnamed-blind mutant reads a listing that names no file" 0 "" status
 check "the unnamed-blind mutant reads an active grant as inactive" test "$(cat "$tmp/out")" == "sudo-grant=inactive root-half=current"
@@ -847,16 +1052,24 @@ control warm-sudo '  sudo -k || refuse 1 "sudo=reset-failed"
   trap'
 run "the warm-sudo mutant's revoke" 0 "" revoke
 check "the warm-sudo mutant keeps the cached credential" test "$(sed -n 2p "$tmp/sudo.log")" == "-N -- $installed __disable $uid"
-control cold-uninstall '  sudo -k || refuse 1 "sudo=reset-failed before=uninstall"' '  true'
-run "the cold-uninstall mutant uninstalls" 0 "" uninstall
-check "the cold-uninstall mutant reaches the root half with the cached credential" test "$(sed -n 1p "$tmp/sudo.log")" == "-- $installed __disable $uid"
-control grants-kept '    sudo systemd-tmpfiles --remove --boot -- "$boot_file" </dev/null ||' '    true ||'
+control cold-uninstall '    cold_sudo
+    "user_${verb//-/_}"' '  true
+    "user_${verb//-/_}"'
+run_tty "the cold-uninstall mutant uninstalls" 0 uninstall
+check "the cold-uninstall mutant skips the initial reset" test "$(sed -n 1p "$tmp/sudo.log")" == "-k -- $installed __uninstall $uid"
+control grants-kept '    systemd-tmpfiles --remove --boot -- "$boot_file" ||' '    true ||'
 printf 'other ALL=(ALL) NOTAFTER=29990101000000Z NOPASSWD: ALL\n' >"$other"
-run "the grants-kept mutant uninstalls" 0 "" uninstall
+run_tty "the grants-kept mutant uninstalls" 0 uninstall
 check "the grants-kept mutant leaves another account's grant without its boot cleanup" test -e "$other" -a ! -e "$boot"
-control indefinite-kept "  sudo find \"\$sudoers_d\" -maxdepth 1 -name '99-vgs-permanent-nopasswd-*' ! -type d -delete </dev/null ||" '  true ||'
+control indefinite-kept "  find \"\$sudoers_d\" -maxdepth 1 -name '99-vgs-permanent-nopasswd-*' ! -type d -delete ||" '  true ||'
 printf 'other ALL=(ALL) NOPASSWD: ALL\n' >"$other_perm"
-run "the indefinite-kept mutant uninstalls" 0 "" uninstall
+run_tty "the indefinite-kept mutant uninstalls" 0 uninstall
 check "the indefinite-kept mutant leaves another account's indefinite grant without its root half" test -e "$other_perm" -a ! -e "$installed"
+control auto-winning-blind '[[ $winner == "$expected"' '[[ $winner != "$expected"'
+auto_world
+touch "$auto"
+sed 's/!authenticate/authenticate/' "$tmp/auto-entry" >"$tmp/winner"
+run "the winning-entry mutant accepts a password-protected command" 0 "" auto-status
+check "the winning-entry mutant reports active" test "$(cat "$tmp/out")" == auto-access=active
 
 rows_done "$suite"

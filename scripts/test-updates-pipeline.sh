@@ -2287,7 +2287,7 @@ row_log() {
   local auto="$state/vgshell/updates/auto"
   mkdir -p -- "$auto/7-1"
   printf 'Auto update\n' >"$auto/7-1/update.log"
-  printf '%s\n' '{"run":"7-1","endedAt":1000,"status":"finished","cause":"","incomplete":false,"log":"7-1/update.log","packages":[],"unchanged":0}' >"$auto/outcome.json"
+  printf '%s\n' '{"run":"7-1","endedAt":1000,"status":"finished","cause":"","incomplete":false,"log":"7-1/update.log","packages":[{"name":"foreign","source":"aur","pending":true,"result":"unchanged","reason":"aur","cause":"Use Update all to review and install this AUR package."}],"unchanged":1}' >"$auto/outcome.json"
   log_tui yes auto 7-1
   assert "See log opens the bound Auto update log after an attended run" seq_is "less -R +G -- $auto/7-1/update.log"
   log_tui yes auto ../other
@@ -2298,7 +2298,10 @@ row_log() {
 const [facts, loader, dir] = process.argv.slice(2);
 const assert = require("node:assert/strict");
 const read = (run) => JSON.parse(require("node:child_process").execFileSync(process.execPath, [facts, loader, "auto-outcome", dir, run, ""], { encoding: "utf8" }));
-assert.deepEqual([read("7-1").status, read("7-1").logRun], ["finished", "7-1"]);
+const finished = read("7-1");
+assert.deepEqual([finished.status, finished.logRun, finished.unchanged], ["finished", "7-1", 1]);
+assert.equal(finished.packages.rows.length, 1);
+assert.match(finished.packages.rows[0], /foreign/);
 assert.deepEqual([read("7-2").status, read("7-2").logRun], ["incomplete", null]);
 require("node:fs").writeFileSync(dir + "/outcome.json", "{");
 assert.deepEqual([read("7-1").status, read("7-1").logRun], ["incomplete", "7-1"]);
