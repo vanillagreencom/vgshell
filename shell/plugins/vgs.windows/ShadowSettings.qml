@@ -10,8 +10,7 @@ GroupList {
     readonly property string mode: shell === null ? "" : shell.settings[declaration.mode]
     signal saved(string reply)
 
-    boxed: true
-    padsRows: true
+    rowStyle: "settings"
 
     component SourceSwitch: FormRow {
         id: row

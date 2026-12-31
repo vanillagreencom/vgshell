@@ -5,7 +5,7 @@ import "WidgetView.js" as WidgetView
 import "SetupGate.js" as Gate
 
 // The console's Owner Tasks page: what waits on the owner, what he has
-// answered and what he snoozed, one section at a time in one box of rows.
+// answered and what he snoozed, one section at a time in one list of rows.
 // It reads the service's short rows and counts, asks the service for one
 // whole text at a time, and owns the one action in flight, so TaskReply,
 // the editor of a reply or a snooze, reads and sends through it. A task
@@ -422,7 +422,7 @@ Column {
     GroupList {
         id: taskList
         objectName: "taskList"
-        boxed: true
+        rowStyle: "entries"
         visible: root.current.rows.length > 0
         width: parent.width
         FirstView.Rows {

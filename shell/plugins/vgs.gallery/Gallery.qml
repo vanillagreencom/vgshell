@@ -525,18 +525,16 @@ Item {
                         }
                     }
                 }
-                // A boxed group, as a settings page draws one, under the
+                // A group of settings rows under the
                 // smaller heading of a group inside a section. A tag stands
                 // for a problem alone.
                 Column {
-                    id: boxedGroup
+                    id: settingsGroup
                     width: parent.width
-                    SectionHeader { text: "Boxed group"; titleRole: "subheader" }
+                    SectionHeader { text: "Settings group"; titleRole: "subheader" }
                     GroupList {
-                        id: boxedRows
-                        boxed: true
-                        padsRows: true
-                        width: boxedGroup.width
+                        rowStyle: "settings"
+                        width: settingsGroup.width
                         FormRow { label: "Show on the bar"; width: parent.width; Switch { size: "sm"; checked: true } }
                         Field { label: "Refresh"; inline: true; hint: "How often the forecast loads"; width: parent.width; Select { width: parent.width; model: ["Every 15 minutes", "Every hour"] } }
                         Field {

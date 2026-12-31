@@ -192,8 +192,7 @@ Column {
         width: parent.width
         title: "Key repeat"
         GroupList {
-            boxed: true
-            padsRows: true
+            rowStyle: "settings"
             Repeater {
                 model: [{ key: "repeatRate", label: "Repeat rate", maximum: 200, unit: "/s" }, { key: "repeatDelay", label: "Repeat delay", maximum: 2000, unit: "ms" }]
                 KeyboardRow {
@@ -229,8 +228,7 @@ Column {
         width: parent.width
         title: "Modifier options"
         GroupList {
-            boxed: true
-            padsRows: true
+            rowStyle: "settings"
             KeyboardRow {
                 id: optionsSource
                 setting: "options"
