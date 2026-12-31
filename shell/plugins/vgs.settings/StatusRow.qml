@@ -27,7 +27,8 @@ import "Steps.js" as Steps
 // it (Steps.itemView). On Settings (`settingsContext`), a stored key list
 // draws no head, since its field or its group names what its keys are for:
 // each key reads as plain text, and while the list has no key to draw, its one
-// sentence (Steps.keyListView) stands in their place. A key of a list
+// sentence (Steps.keyListView) stands in their place unless the setting
+// already explains why the list is empty. A key of a list
 // that declares a `sourceAction` offers it under its hint while the
 // plugin is on, which the manager opens for that key's account
 // (`panel.actSource`); its refusal reads under the key apart from the
@@ -52,6 +53,7 @@ GroupList {
     required property var plugin
     // Whether the row is a stored key list on Settings.
     property bool settingsContext: false
+    property bool hasFieldHint: false
     // The buttons of Steps.lineButtons, each null for none.
     property var action: null
     property var asideAction: null
@@ -81,7 +83,7 @@ GroupList {
     // moves on with the clock.
     readonly property var view: Steps.statusView(entry, ms => Timestamp.text(ms, Time.now.getTime()))
     // What the row draws of a stored key list on Settings.
-    readonly property var keys: settingsContext && entry !== null ? Steps.keyListView(entry, plugin) : null
+    readonly property var keys: settingsContext && entry !== null ? Steps.keyListView(entry, plugin, hasFieldHint) : null
     // The key's source action, offered while the plugin is on.
     readonly property string sourceLabel: entry === null || entry.sourceAction === null || !plugin.enabled ? "" : entry.sourceAction.label
 

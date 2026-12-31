@@ -189,7 +189,9 @@ Column {
             Item {
                 id: valueRow
                 visible: !line.entering
-                readonly property real column: field.valueWidth
+                // A button takes its own width even when it is wider than
+                // the input column. The masked editor keeps the field cap.
+                readonly property real column: step.visible ? Math.max(field.valueWidth, Math.min(field.bodyWidth, step.implicitWidth)) : field.valueWidth
                 readonly property real naturalWidth: valueText.text === "" ? 0 : Math.ceil(valueText.advanceWidth)
                 readonly property real stepStart: naturalWidth > 0 ? naturalWidth + Theme.stack.inline : 0
                 readonly property bool stepBelow: step.visible && (line.stored && naturalWidth > 0 || stepStart + step.implicitWidth > column)

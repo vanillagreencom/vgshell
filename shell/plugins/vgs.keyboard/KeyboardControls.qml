@@ -139,34 +139,37 @@ Column {
             text: root.catalogStatus.state === "failed" ? "The system layout list could not be read." : "Reading the system layout list…"
             wrapMode: Text.Wrap
         }
-        Card {
-            border.color: Theme.textField.borderColor
-            SectionHeader { width: parent.width; text: "Add input source" }
-            FormRow {
-                width: parent.width
-                label: "Layout"
-                Select {
-                    id: layoutPicker
-                    objectName: "layoutPicker"
-                    enabled: root.catalog.length > 0
-                    model: root.catalog
-                    textRole: "name"
-                    currentIndex: root.layoutChoice
-                    onActivated: index => { root.layoutChoice = index; root.variantChoice = 0; }
+        Section {
+            title: "Add input source"
+            GroupList {
+                rowStyle: "settings"
+                FormRow {
+                    width: parent.width
+                    label: "Layout"
+                    Select {
+                        id: layoutPicker
+                        objectName: "layoutPicker"
+                        enabled: root.catalog.length > 0
+                        model: root.catalog
+                        textRole: "name"
+                        currentIndex: root.layoutChoice
+                        onActivated: index => { root.layoutChoice = index; root.variantChoice = 0; }
+                    }
+                }
+                FormRow {
+                    width: parent.width
+                    label: "Variant"
+                    Select {
+                        objectName: "variantPicker"
+                        enabled: root.variants.length > 0
+                        model: root.variants
+                        textRole: "name"
+                        currentIndex: root.variantChoice
+                        onActivated: index => root.variantChoice = index
+                    }
                 }
             }
-            FormRow {
-                width: parent.width
-                label: "Variant"
-                Select {
-                    objectName: "variantPicker"
-                    enabled: root.variants.length > 0
-                    model: root.variants
-                    textRole: "name"
-                    currentIndex: root.variantChoice
-                    onActivated: index => root.variantChoice = index
-                }
-            }
+
             Button {
                 objectName: "addSource"
                 text: "Add input source"
@@ -236,7 +239,7 @@ Column {
                 labelColumn: false
                 SettingField {
                     id: modifierEditor
-                    // The whole row, so its control ends on the box's edge.
+                    // The whole row, so its control ends on the group's edge.
                     width: optionsSource.valueRoom
                     key: "options"
                     spec: root.shell === null ? ({}) : Object.assign({}, root.shell.manifest.schema.options, { label: "Modifier keys", description: "Separate XKB option names with commas." })

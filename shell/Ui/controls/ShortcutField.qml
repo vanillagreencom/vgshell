@@ -154,15 +154,21 @@ FocusScope {
     readonly property real toolsRoom: tools.width + toolsInset + Theme.space.xs
     // Use the unwrapped caps, independent of the tools' position. Keep a
     // chord together whenever it fits the field, even with the tools hidden.
-    readonly property real keyRoom: {
-        let room = 0;
+    readonly property var keyMeasures: {
+        let widest = 0;
+        let together = 0;
         for (let i = 0; i < groupRepeater.count; ++i) {
             const group = groupRepeater.itemAt(i);
-            if (group !== null) room = Math.max(room, group.chips.implicitWidth);
+            if (group === null) continue;
+            widest = Math.max(widest, group.chips.implicitWidth);
+            together += group.implicitWidth + (i > 0 ? groupFlow.spacing : 0);
         }
-        return room;
+        return { widest: widest, together: together };
     }
-    readonly property real rowMinimumWidth: Math.min(Theme.field.maxWidth, keyRoom + 2 * inset)
+    // The row's minimum must be independent of the width the row assigns.
+    readonly property real rowMinimumWidth: Math.min(Theme.field.maxWidth, keyMeasures.widest + 2 * inset)
+    // Reserve one line for alternatives that fit together in this field.
+    readonly property real keyRoom: keyMeasures.together + 2 * inset <= width ? keyMeasures.together : keyMeasures.widest
     readonly property bool toolsBelow: editable && width - inset - toolsRoom < Math.max(Theme.field.minWidth, keyRoom)
     readonly property real endPadding: editable && !toolsBelow ? toolsRoom : sidePadding
     // Keep the row's label beside the first line of keys, also when the
