@@ -376,6 +376,7 @@ f share/vgshell/shell/plugins/vgs.bar/manifest.json
 f share/vgshell/shell/plugins/vgs.bluetooth/BluetoothLogic.js
 f share/vgshell/shell/plugins/vgs.bluetooth/DeviceSections.qml
 f share/vgshell/shell/plugins/vgs.bluetooth/DiscoveryLease.qml
+f share/vgshell/shell/plugins/vgs.bluetooth/LICENSE
 f share/vgshell/shell/plugins/vgs.bluetooth/PairLine.qml
 f share/vgshell/shell/plugins/vgs.bluetooth/Pairing.qml
 f share/vgshell/shell/plugins/vgs.bluetooth/Pane.qml
@@ -385,6 +386,7 @@ f share/vgshell/shell/plugins/vgs.bluetooth/PowerField.qml
 f share/vgshell/shell/plugins/vgs.bluetooth/Prompt.qml
 f share/vgshell/shell/plugins/vgs.bluetooth/Service.qml
 f share/vgshell/shell/plugins/vgs.bluetooth/Widget.qml
+f share/vgshell/shell/plugins/vgs.bluetooth/airpods.py
 f share/vgshell/shell/plugins/vgs.bluetooth/manifest.json
 f share/vgshell/shell/plugins/vgs.bluetooth/search.py
 f share/vgshell/shell/plugins/vgs.capture/Options.qml

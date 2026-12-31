@@ -17,6 +17,9 @@ import "BluetoothLogic.js" as Logic
 // asks the owner through `renameRequested`, Trust or Don't trust, and
 // Forget, which Delete runs too. A page pairing's follow-up connect (`connectPaired`) is pressed and
 // recorded as a row's Connect is. Both lists show only while Bluetooth is on.
+// Between them stand the listening mode and the battery of connected
+// AirPods, once the service's link has a report of either
+// (BluetoothLogic.airpodsState).
 Column {
     id: root
 
@@ -42,6 +45,9 @@ Column {
     readonly property var search: shell === null ? null : shell.status.values.bluetooth
     readonly property bool searchFailed: !!search && search.searchFailed === true
     readonly property bool searching: !searchFailed && root.opened && root.powerOn
+    readonly property var airpods: search ? search.airpods : null
+    // A string, so a new report of the same AirPods rebuilds no choice.
+    readonly property string airpodsProduct: airpods === null ? "" : airpods.product
     readonly property alias mine: mineList
 
     signal pairRequested(string address)
@@ -192,6 +198,59 @@ Column {
             visible: root.lists.mine.length === 0
             role: "hint"
             text: "No devices yet"
+        }
+    }
+
+    Section {
+        title: {
+            const device = root.airpods === null ? null : root.deviceFor(root.airpods.address);
+            return device === null ? "" : Logic.deviceName(device);
+        }
+        visible: root.powerOn && root.airpods !== null
+        width: parent.width
+        GroupList {
+            rowStyle: "settings"
+            Field {
+                width: parent.width
+                visible: root.airpods !== null && root.airpods.mode !== null
+                label: "Listening mode"
+                inline: true
+                // Narrower than its limit, beside its label in the flyout,
+                // the control cuts the longer modes off.
+                controlMinimumWidth: Theme.field.maxWidth
+                Select {
+                    objectName: "listeningMode"
+                    Accessible.name: "Listening mode, " + (currentText === "" ? placeholderText : currentText)
+                    model: Logic.listeningModes(root.airpodsProduct)
+                    textRole: "label"
+                    // The AirPods' own report decides, so a mode they
+                    // refuse goes back by itself.
+                    currentIndex: root.airpods === null ? -1 : model.findIndex(choice => choice.value === root.airpods.mode)
+                    placeholderText: "Another mode"
+                    onActivated: index => root.shell.ipc.call("listening", model[index].value)
+                    // Qt keeps the focus of an item that hides:
+                    // https://doc.qt.io/qt-6/qml-qtquick-item.html#visible-prop
+                    onVisibleChanged: {
+                        if (visible || !root.visible) return;
+                        const held = activeFocus || listOpen;
+                        const row = mineList.rowAt(mineList.current);
+                        if (held && row !== null) KeyNavLogic.returnFocus(row);
+                    }
+                }
+            }
+            Repeater {
+                model: Logic.batteryParts(root.airpodsProduct)
+                Field {
+                    id: part
+                    required property var modelData
+                    readonly property var level: root.airpods === null ? undefined : root.airpods.battery[modelData.value]
+                    width: parent === null ? 0 : parent.width
+                    visible: level !== undefined
+                    label: modelData.label
+                    inline: true
+                    Label { role: "value"; text: part.level + "%" }
+                }
+            }
         }
     }
 

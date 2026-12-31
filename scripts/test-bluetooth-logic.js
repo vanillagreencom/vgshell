@@ -3,7 +3,8 @@
 // (shell/plugins/vgs.bluetooth/BluetoothLogic.js): the rfkill reading, the
 // power view and its lines, the power operation's state machine, the
 // discovery leases, the pairing steps, the pairing dialog's prompts, the
-// device rows, their connect-attempt feedback and the bar icon. A rename's
+// device rows, their connect-attempt feedback, the link to connected AirPods
+// and the bar icon. A rename's
 // byte count is qs.Commons' SettingValues.utf8Bytes, loaded beside it as
 // the shell does. Each control edits a copy of the library and requires
 // this suite to fail with the assertion its rule names.
@@ -710,6 +711,63 @@ function verifyNearbyNames(logic) {
     }
 }
 
+function verifyAirpods(logic) {
+    const hci0 = { adapterId: "hci0" }, hci1 = { adapterId: "hci1" };
+    const local = "02:00:00:00:00:01", pro = "02:00:00:00:00:02", max = "02:00:00:00:00:03";
+    const fact = model => ({ Modalias: "bluetooth:v004Cp" + model + "dB087", Local: local });
+    const facts = { [pro]: fact("2027"), [max]: fact("200A") };
+    const device = (address, state = "Connected", adapter = hci0) => ({ address, state, adapter });
+    const keys = (devices, known = facts, adapter = hci0) => plain(logic.airpodsKeys(devices, d => d.state, known, adapter));
+    const proKey = ["hci0", local, pro, "2027"].join(" "), maxKey = ["hci0", local, max, "200A"].join(" ");
+    for (const [label, devices, known, adapter] of [
+        ["no devices", [], facts, hci0],
+        ["a device that left the list", [null], facts, hci0],
+        ["another device", [device("02:00:00:00:00:04")], { ...facts, "02:00:00:00:00:04": {} }, hci0],
+        ["no facts", [device(pro)], {}, hci0],
+        ["no searching adapter", [device(pro)], facts, null],
+        ["a device on another adapter", [device(pro, "Connected", hci1)], facts, hci0],
+        ["a connecting device", [device(pro, "Connecting")], facts, hci0],
+        ["a disconnecting device", [device(pro, "Disconnecting")], facts, hci0],
+        ["a disconnected device", [device(pro, "Disconnected")], facts, hci0],
+        ["another Apple model", [device(pro)], { [pro]: fact("200E") }, hci0],
+        ["another maker's product with the same number", [device(pro)], { [pro]: { Modalias: "bluetooth:v054Cp2027d0100", Local: local } }, hci0],
+    ]) {
+        same(keys(devices, known, adapter), [], "no AirPods to serve: " + label);
+        assert.equal(logic.airpodsTarget(keys(devices, known, adapter), proKey), "", "the link leaves: " + label);
+    }
+    same(keys([device(max), device(pro)]), [maxKey, proKey], "connected AirPods Max and Pro 3 can be served");
+    same(logic.airpodsPair(proKey), { adapter: "hci0", local, address: pro, product: "2027" }, "a key names the link's ends");
+    for (const [label, current, want] of [["the first pair", "", maxKey], ["a second pair leaves the first alone", proKey, proKey], ["the pair before left", "hci1 a b 2027", maxKey]])
+        assert.equal(logic.airpodsTarget([maxKey, proKey], current), want, "the pair to serve: " + label);
+
+    const shown = (address, product, mode, battery) => ({ address, product, mode, battery });
+    for (const [label, key, report, want] of [
+        ["nothing yet", proKey, {}, null],
+        ["a mode", proKey, { mode: "anc" }, shown(pro, "2027", "anc", {})],
+        ["a mode byte airpods.py does not know", proKey, { mode: "" }, shown(pro, "2027", "", {})],
+        ["the battery before the mode", proKey, { battery: { left: 0 } }, shown(pro, "2027", null, { left: 0 })],
+        ["no case", proKey, { mode: "off", battery: { left: 77, right: 72 } }, shown(pro, "2027", "off", { left: 77, right: 72 })],
+        ["the Max with parts", maxKey, { mode: "anc", battery: { left: 77, case: 5 } }, shown(max, "200A", "anc", {})],
+        ["the Max with parts alone", maxKey, { battery: { left: 77 } }, null],
+    ]) same(logic.airpodsState(key, report), want, "AirPods state: " + label);
+
+    const values = rows => rows.map(row => row.value);
+    same(values(logic.listeningModes("2027")), ["anc", "transparency", "adaptive", "off"], "Pro 3 modes");
+    same(values(logic.listeningModes("200A")), ["anc", "transparency", "off"], "Max modes");
+    same(values(logic.batteryParts("2027")), ["left", "right", "case"], "Pro 3 parts");
+    same([logic.batteryParts("200A"), logic.listeningModes(""), logic.batteryParts("")], [[], [], []], "no parts for the Max, and nothing without AirPods");
+    assert.ok(["2027", "200A"].every(product => logic.listeningModes(product).concat(logic.batteryParts(product)).every(row => row.label)), "each mode and part has a label");
+
+    const reply = (state, mode) => /^refused: .* (reason=no-airpods|want=)/.exec(logic.listeningReply(state, mode))?.[1] ?? logic.listeningReply(state, mode);
+    for (const [label, state, mode, want] of [
+        ["no link", null, "anc", "reason=no-airpods"],
+        ["Pro 3 adaptive", shown(pro, "2027", "anc", {}), "adaptive", "ok"],
+        ["Max adaptive", shown(max, "200A", "anc", {}), "adaptive", "want="],
+        ["a word that is no mode", shown(pro, "2027", "anc", {}), "anc\noff", "want="],
+        ["the unknown mode", shown(pro, "2027", "", {}), "", "want="],
+    ]) assert.equal(reply(state, mode), want, "listening choice: " + label);
+}
+
 function verify(logic) {
     verifyRfkill(logic);
     verifyView(logic);
@@ -723,6 +781,7 @@ function verify(logic) {
     verifyNearbyNames(logic);
     verifyOffers(logic);
     verifyBar(logic);
+    verifyAirpods(logic);
     verifyPlacement(logic, manifestFile);
     verifyDeviceIdentity(logic);
 }
@@ -834,6 +893,7 @@ const controls = [
     ["a connected device disconnects, paired or not", 'if (row.state === "Connected") return "disconnect";', 'if (row.state === "Connected" && row.paired) return "disconnect";', "actions: a connected device that never paired"],
     ["a trusted device keeps Connect in its menu", "else if (row.paired || row.trusted) entries.push", "else if (row.paired) entries.push", "actions: a trusted device that never paired"],
     ["the bar hides with Hide when off while off", "!(hideWhenOff && !power.on)", "true", "bar: off with Hide when off"],
+    ["a link only to connected AirPods", 'if (device.adapter !== adapter || stateOf(device) !== "Connected") continue;', "if (device.adapter !== adapter) continue;", "no AirPods to serve: a connecting device"],
     ["the bar shows connected only while on", "var linked = power.on && connected > 0;", "var linked = connected > 0;", "bar: off with devices still listed connected"],
 ];
 

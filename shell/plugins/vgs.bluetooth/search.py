@@ -64,6 +64,12 @@ def devices(adapter):
             props["UUIDs"] = sorted(SERVICES.intersection(u.lower() for u in props["UUIDs"]))
         if "AdvertisingFlags" in props:
             props["AdvertisingFlags"] = props["AdvertisingFlags"][:1]
+        # Apple's vendor id. Only its AirPods need the model and the adapter's
+        # address, and the status has no room for them on every device.
+        model = values.get("Modalias", {"data": ""})["data"]
+        if model.startswith("bluetooth:v004C"):
+            props["Modalias"] = model
+            props["Local"] = objects[adapter][ADAPTER]["Address"]["data"]
         result[address] = props
     return result
 
