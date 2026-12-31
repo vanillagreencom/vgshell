@@ -401,6 +401,12 @@ function verifyClonedVoice(gate, judged) {
         assert.equal(value.hint === gate.CLONE_READY_HINT, tone === "ok" && reason === null, label + ": only a ready row with nothing withheld takes the done hint");
         const row = judge.statusRows(judged, { clonedVoiceSetup: value }).find(entry => entry.key === "clonedVoiceSetup");
         assert.deepEqual([row.action.offered, row.action.tui || null], [tui !== null, tui], label + ": its press");
+        const unavailable = reason !== null && action === undefined && !aside && reasoned;
+        assert.equal(row.value.available, unavailable ? false : undefined, label + ": a link alone explains a withheld voice");
+        if (unavailable) {
+            const shown = settings.stepView(row, String, jarvisOn, []);
+            assert.deepEqual([shown.text, shown.tone, shown.hint], ["", "", value.hint], label + ": one explanation under the label");
+        }
         assert.equal(needsUser([row]), false, label + ": the row alone opens no Setup needed");
         assert.equal(settings.detailEntries([row], jarvisOn).length, 0, label + ": no fact on Details");
         const steps = stepRows(judge.statusRows(judged,
@@ -1496,7 +1502,13 @@ function verifySession(gate) {
         assert.deepEqual([value.tone, offered(value)], [!wanted && SESSION_INFO_BLOCKS.includes(block) ? "info" : "warning", action], block + ": the tone and the action");
         if (wanted && SESSION_INFO_BLOCKS.includes(block)) assert.notEqual(value.text, gate.SESSION_BLOCKS[block].text, block + ": boot enabled names the block");
         assert.equal(typeof value.text === "string" && value.text !== "" && typeof value.hint === "string" && value.hint !== "", true, block + ": the row has its words");
-        if (action === "none") assert.notEqual(pageReference.parse(value.hint).page, "", block + ": the hint links the page that fixes it");
+        const row = judge.statusRows(manifest, { sessionStart: value }).find(entry => entry.key === "sessionStart");
+        assert.equal(row.value.available, action === "none" ? false : undefined, block + ": only a blocked session without an action is unavailable");
+        if (action === "none") {
+            assert.notEqual(pageReference.parse(value.hint).page, "", block + ": the hint links the page that fixes it");
+            const shown = settings.stepView(row, String, jarvisOn, []);
+            assert.deepEqual([shown.text, shown.tone, shown.hint], ["", "", value.hint], block + ": the page draws that link once");
+        }
     }
     // The no-home hint links the Home folder field, as the Instructions row
     // does, whose badge already says no folder is chosen. A folder that is
@@ -2855,7 +2867,13 @@ function verify(gate) {
     for (const [label, value, requires, missing, names] of SETUP) {
         const got = gate.setupValue(value, requires, missing);
         if (names === null) {
-            assert.equal(got, value, label + ": the probe value is published as it is");
+            if (value === ABSENT && requires.length > 0) {
+                assert.deepEqual(plain(got), { ...value, tone: "info" }, label + ": the optional action is available");
+                const row = judge.statusRows(manifest, { browser: plain(got) }).find(entry => entry.key === "browser");
+                const shown = settings.stepView(row, String, jarvisOn, []);
+                assert.deepEqual([shown.text, shown.tone, shown.hint], ["", "", row.hint], label + ": only the hint and action read");
+                assert.equal(settings.lineButtons(row, jarvisOn, []).action.label, row.action.label);
+            } else assert.equal(got, value, label + ": the probe value is published as it is");
             continue;
         }
         assert.equal(got.tone, "warning", label);

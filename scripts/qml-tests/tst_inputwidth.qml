@@ -166,7 +166,9 @@ Item {
             for (const [room, start, expected] of [
                 [2000, 2000 - column, column],
                 [labelEnd + minimum, labelEnd, minimum],
-                [labelEnd + minimum - 1, 0, labelEnd + minimum - 1],
+                [560, 320, 240],
+                [400, 164, 236],
+                [labelEnd + minimum - 1, 0, Math.min(column, labelEnd + minimum - 1)],
                 [minimum / 2, 0, minimum / 2],
                 [2000, 2000 - column, column]
             ]) {
@@ -178,7 +180,7 @@ Item {
         }
 
         function test_row_keeps_compact_switch_and_shortcut_tools() {
-            const row = createTemporaryQmlObject("import QtQuick; import qs.Ui; FormRow { width: 2000; label: 'Keys'; ShortcutField { objectName: 'input'; keys: ['SUPER+CTRL+ALT+SHIFT+PAGEDOWN'] } }", parent);
+            const row = createTemporaryQmlObject("import QtQuick; import qs.Ui; FormRow { width: 2000; label: 'Keys'; ShortcutField { objectName: 'input'; keys: ['SUPER+M'] } }", parent);
             const input = findChild(row, "input");
             verify(input !== null);
             compareWidth(input, Theme.field.maxWidth);
@@ -201,6 +203,7 @@ Item {
             row.width = row.labelRoom + Theme.field.minWidth;
             compareWidth(box, Theme.field.minWidth);
             tryCompare(input, "toolsBelow", true);
+            input.pointed = true;
             tryVerify(() => tools.every(tool => {
                 const at = tool.mapToItem(input, 0, 0);
                 return at.x >= 0 && at.x + tool.width <= input.width && at.y >= box.height

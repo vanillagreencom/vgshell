@@ -299,7 +299,7 @@ expect "Save in the prompt closes it" False us_prompt
 us_open
 us_edit "the Gap edit for the jump" 55 60
 us_before="$(us_writes)" || fail "the configuration counter is unreadable before Open"
-us_press Button Open || fail "the click on Open failed"
+us_press RowAction Open || fail "the click on Open failed"
 expect_poll "Open maps the fixture's window" 1 window_count Unsaved
 expect "Open with an unsaved edit asks nothing" False us_prompt
 expect "Open stays on the page" "\"$us_id\"" us_page
