@@ -31,6 +31,7 @@ Item {
             readonly property bool shown: root.shown || root.follow && atEdge
             readonly property bool strip: root.strip
             readonly property bool reserve: root.reserve
+            property var screen: null
             property bool atEdge: false
             onAtEdgeChanged: root.atEdge += atEdge ? 1 : -1
             Component.onDestruction: if (atEdge && root !== null) root.atEdge -= 1

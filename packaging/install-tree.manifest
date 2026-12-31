@@ -170,6 +170,7 @@ f share/vgshell/shell/Hosts/NoticeHost.qml
 f share/vgshell/shell/Hosts/OverlaySurface.qml
 f share/vgshell/shell/Hosts/PaneHost.qml
 f share/vgshell/shell/Hosts/PluginSlot.qml
+f share/vgshell/shell/Hosts/PopupHold.qml
 f share/vgshell/shell/Hosts/ServiceHost.qml
 f share/vgshell/shell/Hosts/SummonHost.qml
 f share/vgshell/shell/Hosts/SummonLayer.qml

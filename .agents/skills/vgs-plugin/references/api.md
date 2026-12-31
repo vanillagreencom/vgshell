@@ -236,11 +236,12 @@ The content of `shell.layers.showEdge` declares these properties. The core fills
 |---|---|---|
 | `edge` | string | `bottom`, `left`, `right` or `top`. The core refuses content that starts with another value. |
 | `thickness` | int | The window's depth from the edge, in logical pixels. |
-| `length` | int | The window's size along the edge. The window is centred on it. |
+| `length` | int | The window's size along the edge. The window is centred on it. The core does not bound it: keep it within `screen`. |
 | `shown` | bool | True while the window is out. |
 | `strip` | bool | True keeps a clear strip, `length` long and 2 pixels deep, at the edge while the window is in. The strip takes the pointer from the application below. |
-| `reserve` | bool | True keeps applications clear of the window while it is out. A window at the top never reserves space. Absent reads as false. |
-| `atEdge` | bool | Declare `property bool atEdge: false`. The core sets it while the pointer is on the window and once the pointer has rested on the strip for 150 ms. |
+| `reserve` | bool | True keeps applications clear of the window while it is out. Only a window at the bottom reserves space. Absent reads as false. |
+| `screen` | var | Declare `property var screen: null`. The core assigns the copy's screen after creation. |
+| `atEdge` | bool | Declare `property bool atEdge: false`. The core sets it while the pointer is on the window and once the pointer has rested on the strip for a moment, `restMs` in [`EdgeHost.qml`](../../../../shell/Hosts/EdgeHost.qml). |
 
 - To bring the window out by the pointer, bind `shown` to `atEdge` and set `strip`.
 - The core moves the content of every passive layer on that screen clear of a shown window. A plugin adds no margin for one.

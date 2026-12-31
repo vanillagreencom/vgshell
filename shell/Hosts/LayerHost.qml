@@ -4,24 +4,14 @@ import Quickshell
 import Quickshell.Wayland
 import qs.Commons
 import qs.Core
-import qs.Ui
 
 // Passive layers take no keyboard and restrict pointer input to the
 // content's declared mask, so decoration cannot steal application input.
 //
 // A surface whose content stops being shown while a popup holds the
-// keyboard grab (OverlayState.grabs) stays mapped, its content hidden and
-// its mask empty, until the last grab ends. Hyprland 0.56.2
-// LayerSurface.cpp CLayerSurface::onUnmap gives keyboard focus to
-// focusState()->surface() when the unmapping layer had neither keyboard nor
-// pointer focus, ignoring the popup's grab, its own or the bars' shared one
-// (PopupGrab): the popup stays open and its keys go to the main window.
-// Remove when a Hyprland release that VGS requires stops returning keyboard
-// focus to the main window when an on-screen display closes while a popup
-// holds it, checked against Hyprland's own changelog or code. The content
-// hides when its plugin says; only the unmap waits. Known limit: a release,
-// disable or reload during a grab destroys the surface, and Hyprland still
-// moves the keyboard then.
+// keyboard grab stays mapped, its content hidden and its mask empty, until
+// the last grab ends (PopupHold). The content hides when its plugin says;
+// only the unmap waits.
 Scope {
     id: host
 
@@ -68,9 +58,8 @@ Scope {
                     readonly property bool captureIndicatorDrawn: content !== null && content.captureIndicatorDrawn === true
                     readonly property bool framePending: mapped && presentationAvailable && !presented
                     readonly property bool shown: content !== null && (content.shown === undefined || content.shown === true)
-                    // Mapped past `shown` while a grab is open; set only by
-                    // a grab or a map, never by the drop of `shown`.
-                    property bool held: false
+                    readonly property bool held: hold.held
+                    PopupHold { id: hold; mapped: win.visible }
                     readonly property bool hiding: held && !shown
                     readonly property bool mapped: !hiding && visible && backingWindowVisible && screen === targetScreen
                     readonly property bool presented: mapped && presentationAvailable && framePresented
@@ -112,10 +101,7 @@ Scope {
 
                     Component.onCompleted: build()
                     Component.onDestruction: drop()
-                    onVisibleChanged: {
-                        invalidateFrame();
-                        if (visible && OverlayState.grabs > 0) held = true;
-                    }
+                    onVisibleChanged: invalidateFrame()
                     onHidingChanged: invalidateFrame()
                     onBackingWindowVisibleChanged: invalidateFrame()
                     onPresentationAvailableChanged: invalidateFrame()
@@ -187,31 +173,6 @@ Scope {
                         function onReleased(serial) { if (serial === win.modelData) win.drop(); }
                     }
 
-                    // The last grab ends inside the popup's onVisibleChanged:
-                    // Qt QWindowPrivate::setVisible emits visibleChanged
-                    // before platformWindow->setVisible(false), so the
-                    // xdg_popup is destroyed only after this handler. The
-                    // release waits a turn, so the popup's destroy reaches
-                    // Hyprland before the layer's unmap.
-                    Connections {
-                        target: OverlayState
-                        function onGrabsChanged() {
-                            if (OverlayState.grabs > 0) {
-                                if (win.visible) win.held = true;
-                                if (plates.visible) plates.held = true;
-                            } else {
-                                Qt.callLater(win.release);
-                            }
-                        }
-                    }
-
-                    function release() {
-                        if (OverlayState.grabs === 0) {
-                            plates.held = false;
-                            held = false;
-                        }
-                    }
-
                     function remap() {
                         if (glassMaterial === wantsMaterial) return;
                         if (!visible) {
@@ -252,7 +213,8 @@ Scope {
                             && win.content.platesShown === true
                         property rect lastBounds: Qt.rect(0, 0, 0, 0)
                         readonly property rect viewport: (shown && hasLiveBounds) || !held ? liveBounds : lastBounds
-                        property bool held: false
+                        readonly property bool held: plateHold.held
+                        PopupHold { id: plateHold; mapped: plates.visible }
                         property bool framePresented: false
                         // QsWindow width/height are the configured size;
                         // implicitWidth/Height are requests. Held-request
@@ -283,10 +245,7 @@ Scope {
                         onLiveBoundsChanged: if (hasLiveBounds) lastBounds = liveBounds
                         Binding { target: plates.item; property: "x"; value: -plates.viewport.x }
                         Binding { target: plates.item; property: "y"; value: -plates.viewport.y }
-                        onVisibleChanged: {
-                            framePresented = false;
-                            if (visible && OverlayState.grabs > 0) held = true;
-                        }
+                        onVisibleChanged: framePresented = false
                         onShownChanged: framePresented = false
                         onBackingWindowVisibleChanged: framePresented = false
                         onViewportReadyChanged: if (!viewportReady) framePresented = false

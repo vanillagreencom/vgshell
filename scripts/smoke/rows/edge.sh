@@ -1,17 +1,20 @@
 # The windows at a screen edge (shell/Hosts/EdgeHost.qml), drawn by the
 # fixture service through `shell.layers.showEdge` and read back from the
 # compositor's layer list, the fixture and an observer the probe loads. The
-# strip a hidden window leaves draws one frame when it maps and none while it
-# stands idle, at each display scale; its two logical pixels catch the
-# pointer at each edge and scale, over an application window, and the pixel
-# beside them does not. A pointer that rests on the strip brings the window
-# out and passes to it. The layers fixture's content stands clear of a shown
-# window at each edge, once, whether or not the window reserves its space. A
-# fullscreen window leaves nothing mapped, a maximized one does. Both windows
-# stay mapped, undrawn, while the bar's calendar holds the keyboard grab, so
-# the calendar's keys stay in it. State polls run every 200 ms and an idle
-# window lasts 5 s, or 2 s at each further scale; frame counts are judged,
-# never a time.
+# strip a hidden window leaves draws one frame when it maps at scale 1, and
+# none at each display scale while the shell is still; an animation that
+# starts elsewhere in the shell is not read here and draws one
+# (EdgeHost.qml). Its two logical pixels catch the pointer at each edge and
+# scale, over an application window, and the pixel beside them does not. A
+# pointer that rests on the strip brings the window out and passes to it.
+# The layers fixture's content stands clear of a shown window at each edge,
+# once, and comes back when the window goes in or is released; only a window
+# at the bottom reserves its space. A fullscreen window leaves nothing
+# mapped until it ends or closes, a maximized one does not. A monitor added
+# or removed gains or loses its window. Both windows stay mapped, undrawn,
+# while the bar's calendar holds the keyboard grab, so the calendar's keys
+# stay in it. State polls run every 200 ms and an idle window lasts 5 s, or
+# 2 s at each further scale; frame counts are judged, never a time.
 # loads: shell/Hosts/EdgeHost.qml shell/Hosts/LayerHost.qml -- a startup file the row observes
 set -euo pipefail
 edge_dir="$home/.config/vgshell/plugins/acme.edge"
@@ -46,9 +49,11 @@ QtObject {
 
     function watch(id) {
         const content = reader.layerContents(id)[0];
+        screenName = content === undefined || content.screen === null ? "" : content.screen.name;
         strip = content === undefined ? null
             : Array.from(content.parent.data).find(child => child.objectName === "strip") || null;
     }
+    property string screenName: ""
     // The box a passive layer's content takes in its window.
     property Item layer: null
     readonly property string layerBox: layer === null ? "absent" : [layer.x, layer.y, layer.width, layer.height].join(" ")
@@ -119,6 +124,7 @@ expect "content that is neither shown nor leaves a strip maps no window" 0 layer
 expect "the strip observer loads" ok ipc smoke popupLoad edge-strip "$strip_observer" service acme.edge '{"reader":"@reader"}'
 expect "the observer finds the strip before it maps" ok ipc smoke popupCallWith edge-strip watch acme.edge
 expect "the unmapped strip has no window" unmapped strip_frames
+expect "the content received its screen" "\"$(first_name)\"" ipc smoke popupRead edge-strip screenName
 
 edge_output="$(first_name)"
 edge_base="$(base_mode_scale "$edge_output")"
@@ -233,9 +239,18 @@ for clearance in "bottom 0 0 $mon_w $((free_h - 60))" "left 60 0 $((mon_w - 60))
   expect "the passive layer comes back from the $edge edge" "0 0 $mon_w $free_h" layer_box
   expect_poll "no $edge window is mapped after the clearance" 0 layer_count vgs:edge
 done
+expect "the bottom window comes out before its release" ok edged edge bottom
+expect "the window is shown before its release" ok edged shown 1
+expect "the passive layer keeps clear before the release" "0 0 $mon_w $((free_h - 60))" layer_box
+expect "the fixture releases its window while it is out" ok edged undraw
+expect "the passive layer comes back from a released window" "0 0 $mon_w $free_h" layer_box
+expect_poll "the released window is gone" 0 layer_count vgs:edge
+expect "the fixture registers its content again" ok edged draw
+expect "the fixture hides the new window" ok edged shown 0
 
 # Reserved space moves the passive surface itself, so the content adds no
-# clearance of its own. A window at the top reserves none and is stood clear of.
+# clearance of its own. A window at another edge reserves none and is stood
+# clear of.
 expect "the fixture reserves its space" ok edged reserve 1
 expect "the fixture takes the bottom edge to reserve" ok edged edge bottom
 expect "the reserving window comes out" ok edged shown 1
@@ -244,12 +259,16 @@ expect_poll "the passive surface ends above the reserving window" "[[0, $bar_res
 expect_poll "the passive layer moves clear of the reserving window once" "0 0 $mon_w $((free_h - 60))" layer_box
 expect "the reserving window goes in" ok edged shown 0
 expect_poll "the hidden window reserves nothing" "[0, $bar_reserved, 0, 0]" reserved_edges
-expect "the fixture takes the top edge to reserve" ok edged edge top
-expect "the top window comes out" ok edged shown 1
-geometry expect_poll "the top window stands under the bar" ok edge_box top 60
-expect "a window at the top reserves nothing" "[0, $bar_reserved, 0, 0]" reserved_edges
-expect "the passive layer keeps clear of the top window" "0 60 $mon_w $((free_h - 60))" layer_box
-expect "the top window goes in" ok edged shown 0
+for clearance in "left 60 0 $((mon_w - 60)) $free_h" "right 0 0 $((mon_w - 60)) $free_h" "top 0 60 $mon_w $((free_h - 60))"; do
+  read -r edge want <<<"$clearance"
+  expect "the fixture asks to reserve at the $edge edge" ok edged edge "$edge"
+  expect "the $edge window that asks to reserve comes out" ok edged shown 1
+  geometry expect_poll "the $edge window that asks to reserve stands beside the bar" ok edge_box "$edge" 60
+  expect "a window at the $edge edge reserves nothing" "[0, $bar_reserved, 0, 0]" reserved_edges
+  expect "the passive layer keeps clear of the $edge window that asks to reserve" "$want" layer_box
+  expect "the $edge window that asks to reserve goes in" ok edged shown 0
+  expect_poll "no $edge window that asks to reserve is mapped" 0 layer_count vgs:edge
+done
 expect "the fixture stops reserving" ok edged reserve 0
 
 # A fullscreen window takes the whole screen; a maximized one leaves the edge.
@@ -271,8 +290,29 @@ expect_poll "the client reads maximized" 1 client_fullscreen
 geometry expect "the window stays out over a maximized window" ok edge_box bottom 60
 expect "the client is restored" ok hypr dispatch "hl.dsp.window.fullscreen({ mode = \"maximized\", action = \"unset\", window = \"address:$edge_client\" })"
 
+# Quickshell can keep a closed window's entry, so a fullscreen window that
+# closes must free the edge too.
+geometry expect_poll "the window is out before a fullscreen window closes" ok edge_box bottom 60
+if open_toplevel "$sandbox/toplevel-edge-full.log" smoke.full "Full window"; then
+  edge_full_pid="$toplevel_pid"
+  edge_full="$(toplevel_address "$edge_full_pid")"
+  expect "the second client goes fullscreen" ok hypr dispatch "hl.dsp.window.fullscreen({ mode = \"fullscreen\", action = \"set\", window = \"address:$edge_full\" })"
+  expect_poll "no window is mapped under the second client" 0 layer_count vgs:edge
+  close_toplevel "$edge_full_pid" "the fullscreen client exits 0 on SIGTERM"
+  geometry expect_poll "the window is out once the fullscreen client closed" ok edge_box bottom 60
+else
+  fail "the second client maps"
+fi
+
+# A screen that comes gains its own window; one that goes takes it along.
+edge_second=SMOKE-EDGE
+expect "the nested compositor adds a monitor for the edge" ok create_output "$edge_second"
+expect_poll "the new monitor gets its own edge window" "$((monitors + 1))" layer_count vgs:edge
+expect "the nested compositor removes that monitor" ok hypr output remove "$edge_second"
+expect_poll "the removed monitor's edge window is gone" "$monitors" layer_count vgs:edge
+
 # An unmap under the calendar's grab would send its keys to the main window
-# (LayerHost's header). The window is out as the grab begins; the strip maps
+# (PopupHold.qml). The window is out as the grab begins; the strip maps
 # during it.
 edge_calendar() { ipc smoke readMatchingDescendant panel vgs.clock DisplayedText objectName calendarTitle text; }
 edge_calendar_open() { local title; title="$(edge_calendar)" || return 1; [[ $title == \"* ]] && echo open || echo "$title"; }
@@ -307,6 +347,9 @@ expect "the fixture shows its window before the release" ok edged shown 1
 expect_poll "the window is out before the release" 1 layer_count vgs:edge
 expect "the disposer is accepted" ok edged undraw
 expect_poll "the disposer leaves no edge window" 0 layer_count vgs:edge
+expect "the fixture draws again before its disable" ok edged draw
+expect_poll "the window is out again before the disable" 1 layer_count vgs:edge
 close_other "the client below the edge windows exits 0 on SIGTERM"
 expect "disabling the edge fixture is allowed" ok ipc shell setPluginEnabled acme.edge false
 expect_poll "a disabled fixture holds no edge window" 0 layer_count vgs:edge
+expect "a disabled fixture holds no registration" '[]' edge_registrations
