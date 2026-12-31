@@ -426,7 +426,7 @@ Item {
         readonly property real inputWidth: width
         x: root.valueX
         width: root.valueWidth
-        height: childrenRect.height
+        height: children.reduce((bottom, child) => child.visible ? Math.max(bottom, child.y + child.height) : bottom, 0)
         y: root.shift + root.slotTop
         // The row owns a reading's alignment: it ends on the controls' edge
         // beside the label, and starts under it while the row is stacked.

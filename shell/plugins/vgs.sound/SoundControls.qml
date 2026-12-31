@@ -108,71 +108,71 @@ Column {
         title: "Input"
         visible: root.audio !== null && root.audio.available
 
-        FormRow {
-            width: parent.width
-            label: "Device"
-            Select {
-                objectName: "soundInputSelect"
-                readonly property int chosen: root.audio.inputs.findIndex(r => r.name === root.audio.sourceName)
-                model: root.audio.inputs
-                textRole: "label"
-                currentIndex: chosen
-                readonly property string defaultText: root.audio.inputLabel
-                    + (root.audio.currentInput.availability === "unavailable" ? " (not available)" : "")
-                placeholderText: defaultText
-                emptyText: defaultText !== "" ? defaultText : "No input device"
-                onOpened: root.refreshInputs()
-                onActivated: index => {
-                    const choice = root.audio.inputs[index];
-                    if (choice !== undefined) root.choose("input", choice.name);
-                }
-            }
-        }
-        Label {
-            width: parent.width
-            role: "hint"
-            wrapMode: Text.Wrap
-            visible: root.audio !== null && Logic.showInputAvailabilityHint(root.audio.currentInput.availability)
-            text: root.audio !== null && root.audio.currentInput.availability === "pending"
-                ? "Checking input availability…" : "VGS could not check which inputs are available. The input list still works."
-        }
-        FormRow {
-            width: parent.width
-            label: "Level"
-            visible: root.meter
-            ProgressBar {
+        GroupList {
+            rowStyle: "settings"
+            FormRow {
                 width: parent.width
-                value: root.inputLevel.position
-                trackColor: Theme.inputMeter.track
-                Accessible.name: "Input level"
-                fillGradient: Gradient {
-                    orientation: Gradient.Horizontal
-                    GradientStop { position: 0; color: root.inputLow }
-                    GradientStop {
-                        position: root.inputLevel.lowStop
-                        color: Theme.toColor(root.inputLevel.middleColor)
-                    }
-                    GradientStop {
-                        position: root.inputLevel.highStop
-                        color: Theme.toColor(root.inputLevel.color)
+                label: "Device"
+                warningTone: "muted"
+                warning: root.audio === null || !Logic.showInputAvailabilityHint(root.audio.currentInput.availability) ? ""
+                    : root.audio.currentInput.availability === "pending" ? "Checking input availability…"
+                    : "VGS could not check which inputs are available. The input list still works."
+                Select {
+                    objectName: "soundInputSelect"
+                    readonly property int chosen: root.audio.inputs.findIndex(r => r.name === root.audio.sourceName)
+                    model: root.audio.inputs
+                    textRole: "label"
+                    currentIndex: chosen
+                    readonly property string defaultText: root.audio.inputLabel
+                        + (root.audio.currentInput.availability === "unavailable" ? " (not available)" : "")
+                    placeholderText: defaultText
+                    emptyText: defaultText !== "" ? defaultText : "No input device"
+                    onOpened: root.refreshInputs()
+                    onActivated: index => {
+                        const choice = root.audio.inputs[index];
+                        if (choice !== undefined) root.choose("input", choice.name);
                     }
                 }
             }
-        }
-        FormRow {
-            width: parent.width
-            label: "Volume"
-            LevelSlider {
-                iconName: Logic.inputIcon(true, root.audio.inputMuted)
-                buttonLabel: (root.audio.inputMuted ? "Unmute" : "Mute") + " microphone"
-                value: root.audio.inputVolume
-                text: Logic.levelText(root.audio.inputVolume, root.audio.inputMuted)
-                stepSize: root.step
-                enabled: root.audio.hasInput
-                onMoved: value => root.audio.setNodeVolume(root.audio.source, value)
-                onButtonClicked: root.audio.setNodeMuted(root.audio.source, !root.audio.inputMuted)
+            FormRow {
+                width: parent.width
+                label: "Level"
+                visible: root.meter
+                ProgressBar {
+                    width: parent.width
+                    value: root.inputLevel.position
+                    trackColor: Theme.inputMeter.track
+                    Accessible.name: "Input level"
+                    fillGradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0; color: root.inputLow }
+                        GradientStop {
+                            position: root.inputLevel.lowStop
+                            color: Theme.toColor(root.inputLevel.middleColor)
+                        }
+                        GradientStop {
+                            position: root.inputLevel.highStop
+                            color: Theme.toColor(root.inputLevel.color)
+                        }
+                    }
+                }
+            }
+            FormRow {
+                width: parent.width
+                label: "Volume"
+                LevelSlider {
+                    iconName: Logic.inputIcon(true, root.audio.inputMuted)
+                    buttonLabel: (root.audio.inputMuted ? "Unmute" : "Mute") + " microphone"
+                    value: root.audio.inputVolume
+                    text: Logic.levelText(root.audio.inputVolume, root.audio.inputMuted)
+                    stepSize: root.step
+                    enabled: root.audio.hasInput
+                    onMoved: value => root.audio.setNodeVolume(root.audio.source, value)
+                    onButtonClicked: root.audio.setNodeMuted(root.audio.source, !root.audio.inputMuted)
+                }
             }
         }
+
     }
 
     Section {
@@ -214,20 +214,12 @@ Column {
         width: root.width
         label: "Playing apps"
         visible: root.streams !== null && root.audio !== null && root.audio.available && (root.streamsLine || root.pactlMissing)
-        Column {
-            width: parent.width
-            spacing: Theme.stack.inline
-            Label {
-                width: parent.width
-                role: "hint"
-                wrapMode: Text.Wrap
-                text: root.streams === null ? "" : root.streams.text
-            }
-            RowAction {
-                visible: root.pactlMissing
-                text: "Install pactl"
-                onClicked: root.offerPactl()
-            }
+        warning: root.streams === null ? "" : root.streams.text
+        warningTone: root.pactlMissing ? "warning" : "muted"
+        RowAction {
+            visible: root.pactlMissing
+            text: "Install pactl"
+            onClicked: root.offerPactl()
         }
     }
 

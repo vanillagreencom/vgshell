@@ -71,68 +71,71 @@ Column {
         wrapMode: Text.Wrap
     }
 
-    FormRow {
-        width: root.width
-        visible: !root.form.fixed
-        label: root.editor.choice
-        Select {
-            id: picker
-            model: root.choices
-            textRole: "label"
-            currentIndex: root.chosenIndex
-            placeholderText: "No provider"
-            onActivated: index => {
-                root.chosen = root.choices[index].value;
-                if (!root.named) nameField.text = root.choices[index].label;
+    GroupList {
+        rowStyle: "settings"
+        FormRow {
+            width: root.width
+            visible: !root.form.fixed
+            label: root.editor.choice
+            Select {
+                id: picker
+                model: root.choices
+                textRole: "label"
+                currentIndex: root.chosenIndex
+                placeholderText: "No provider"
+                onActivated: index => {
+                    root.chosen = root.choices[index].value;
+                    if (!root.named) nameField.text = root.choices[index].label;
+                }
             }
         }
-    }
-    FormRow {
-        width: root.width
-        visible: root.form.fixed
-        label: root.editor.choice
-        Label {
-            role: "value"
-            text: root.chosenItem === null ? "" : root.chosenItem.label
+        FormRow {
+            width: root.width
+            visible: root.form.fixed
+            label: root.editor.choice
+            Label {
+                role: "value"
+                text: root.chosenItem === null ? "" : root.chosenItem.label
+            }
         }
-    }
 
-    // An edit keeps the row's name: it reads as text in place of the field.
-    FormRow {
-        width: root.width
-        visible: root.editing === ""
-        label: root.editor.name
-        TextField {
-            id: nameField
-            maximumLength: 80
-            onTextEdited: root.named = true
-            onAccepted: secretField.forceActiveFocus(Qt.TabFocusReason)
+        // An edit keeps the row's name: it reads as text in place of the field.
+        FormRow {
+            width: root.width
+            visible: root.editing === ""
+            label: root.editor.name
+            TextField {
+                id: nameField
+                maximumLength: 80
+                onTextEdited: root.named = true
+                onAccepted: secretField.forceActiveFocus(Qt.TabFocusReason)
+            }
         }
-    }
-    FormRow {
-        width: root.width
-        visible: root.editing !== ""
-        label: root.editor.name
-        Label {
-            role: "value"
-            text: root.form.name
+        FormRow {
+            width: root.width
+            visible: root.editing !== ""
+            label: root.editor.name
+            Label {
+                role: "value"
+                text: root.form.name
+            }
         }
-    }
 
-    FormRow {
-        width: root.width
-        label: root.editor.secret
-        warning: root.editing !== "" ? "The saved key stays until you save a replacement" : ""
-        warningTone: "muted"
-        TextField {
-            id: secretField
-            password: true
-            leadingIcon: "key-round"
-            placeholderText: root.editor.secret
-            onAccepted: root.submit()
-            Keys.onEscapePressed: event => {
-                root.cancel(root.form);
-                event.accepted = true;
+        FormRow {
+            width: root.width
+            label: root.editor.secret
+            warning: root.editing !== "" ? "The saved key stays until you save a replacement" : ""
+            warningTone: "muted"
+            TextField {
+                id: secretField
+                password: true
+                leadingIcon: "key-round"
+                placeholderText: root.editor.secret
+                onAccepted: root.submit()
+                Keys.onEscapePressed: event => {
+                    root.cancel(root.form);
+                    event.accepted = true;
+                }
             }
         }
     }

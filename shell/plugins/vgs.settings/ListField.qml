@@ -93,10 +93,10 @@ Column {
                 readonly property real inkAbove: Theme.inkAbove(itemFields)
                 readonly property real inkBelow: height - Math.max(itemFields.height - Theme.inkBelow(itemFields), remove.y + remove.height - remove.inkBelow)
 
-                Column {
+                GroupList {
                     id: itemFields
+                    rowStyle: "settings"
                     width: Math.max(0, itemGroup.width - remove.width - Theme.stack.inline)
-                    spacing: Theme.stack.row
 
                     Repeater {
                         model: root.fields
@@ -119,7 +119,7 @@ Column {
                 RowAction {
                     id: remove
                     x: itemGroup.width - width
-                    y: Math.round((Theme.row.height - height) / 2)
+                    y: itemFields.rowPadding + Math.round((Theme.row.height - height) / 2)
                     text: "Remove"
                     removesItem: true
                     enabled: root.editable
