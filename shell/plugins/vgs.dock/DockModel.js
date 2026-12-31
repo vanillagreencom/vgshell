@@ -1,0 +1,201 @@
+.pragma library
+
+// What the dock shows and does, from plain data: which app a window belongs
+// to, the items in their order, the clicks and the menus, the list of kept
+// apps, when the dock is out and how long it is. The view draws the answers
+// and runs the actions.
+
+// A web app the vgs.webapps plugin made: its Exec names the app alone, and
+// its Comment holds the site.
+var WEB_APP = "vgs-webapp-";
+
+// The part a Chromium-family browser puts into the class of a site's own
+// window, `<browser>-<host>_<path>-<profile>` with each "/" as "_", or ""
+// for text that is no web address. vgs.webapps' classKey owns the rule; no
+// plugin may import another, so the test holds this copy to it.
+function siteKey(text) {
+    const site = /^(?:--app=)?https?:\/\/([^\/:?#]+)(?::\d+)?(\/[^?#]*)?/i.exec(text);
+    return site === null ? "" : ("-" + site[1] + "_" + (site[2] || "/").replace(/\//g, "_") + "-").toLowerCase();
+}
+
+// index(ENTRIES): what entryOf reads, built once per change of the desktop
+// entries, each { id, name, startupClass, comment, command } with the argv
+// that starts it. The first entry of a StartupWMClass has it. An app id that
+// several commands give their windows names none of them.
+function index(entries) {
+    const out = { ids: new Map(), classes: new Map(), appIds: new Map(), sites: [] };
+    entries.forEach(entry => {
+        const id = entry.id.toLowerCase();
+        const windowClass = entry.startupClass.toLowerCase();
+        out.ids.set(id, entry);
+        if (windowClass !== "" && !out.classes.has(windowClass)) out.classes.set(windowClass, entry);
+        entry.command.concat(id.indexOf(WEB_APP) === 0 ? [entry.comment] : []).forEach(word => {
+            const named = /^--(?:app-id|class)=(.+)$/.exec(word.toLowerCase());
+            const site = siteKey(word);
+            if (named !== null) out.appIds.set(named[1], out.appIds.has(named[1]) ? null : entry);
+            if (site !== "") out.sites.push({ key: site, entry: entry });
+        });
+    });
+    return out;
+}
+
+// The entry a window of class WINDOWCLASS belongs to, or null.
+function entryOf(index, windowClass) {
+    const name = windowClass.toLowerCase();
+    const site = index.sites.find(site => name.indexOf(site.key) !== -1);
+    return index.ids.get(name) || index.classes.get(name) || index.appIds.get(name) || (site ? site.entry : null);
+}
+
+// Minimized windows wait in the first of these special workspaces; a
+// scratchpad's window stands in one that starts with the second
+// (shell/Core/HyprlandLayer.js, PADS). The dock shows no scratchpad.
+var MINIMIZED = "special:vgs-away";
+var SCRATCHPAD = "special:vgs-pad-";
+
+// NOW in the order BEFORE had, with what is new at the end. Hyprland's own
+// list is no order to show: a raise moves a window to its end
+// (windowInFront in shell/Core/Dispatch.js).
+function steady(before, now) {
+    return before.filter(key => now.indexOf(key) !== -1).concat(now.filter(key => before.indexOf(key) === -1));
+}
+
+// The address of the client used last, or "" for none. Hyprland gives -1 to
+// a window that was never focused.
+function lastUsed(clients) {
+    const rank = client => client.focusHistoryID < 0 ? Infinity : client.focusHistoryID;
+    return clients.length === 0 ? "" : clients.reduce((a, b) => rank(b) < rank(a) ? b : a).address;
+}
+
+// The windows of one app: ENTRY's, or those of a class that has none.
+function emptyGroup(entry, name) {
+    return { entry: entry === null ? "" : entry.id, name: entry === null ? name : entry.name, open: [], away: [] };
+}
+
+function appItem(key, group, kept, active, before) {
+    const inUse = group.open.some(client => client.address === active);
+    const drawn = before.find(item => item.key === key);
+    return {
+        key: key, kind: "app", entry: group.entry, name: group.name, kept: kept,
+        mark: inUse ? "in-use" : group.open.length + group.away.length > 0 ? "running" : "none",
+        windows: steady(drawn === undefined ? [] : drawn.windows, group.open.map(client => client.address)),
+        recent: inUse ? active : lastUsed(group.open.length > 0 ? group.open : group.away)
+    };
+}
+
+// items(STATE, BEFORE): the dock's items in order. STATE holds `kept`, the
+// setting's list; `clients`, Hyprland's j/clients reply; `active`, the
+// address of the window that has the focus or ""; and `index`. BEFORE is the
+// last answer, which gives running apps, windows and minimized windows their
+// order. The three sections are the kept apps, the other apps with an open
+// window and the minimized windows. An item is one of
+//   { key, kind: "app", entry, name, kept, mark, windows, recent }: `entry`
+//     the entry's id, "" when no entry matches; `mark` in-use, running or
+//     none; `windows` the open windows' addresses; `recent` the one used
+//     last, a minimized one when none is open;
+//   { key, kind: "window", entry, name, address }: a minimized window;
+//   { key, kind: "separator" }: between two sections that have items.
+function items(state, before) {
+    const groups = new Map();
+    const away = [];
+    state.clients.forEach(client => {
+        const place = client.workspace.name;
+        if (!client.mapped || place.indexOf(SCRATCHPAD) === 0) return;
+        const entry = entryOf(state.index, client.class);
+        const key = entry === null ? "class:" + client.class.toLowerCase() : "app:" + entry.id;
+        if (!groups.has(key)) groups.set(key, emptyGroup(entry, client.class || client.title));
+        const group = groups.get(key);
+        (place === MINIMIZED ? group.away : group.open).push(client);
+        if (place === MINIMIZED)
+            away.push({ key: "window:" + client.address, kind: "window", entry: group.entry, name: client.title || group.name, address: client.address });
+    });
+    const drawn = before.map(item => item.key);
+    const kept = [];
+    state.kept.forEach(row => {
+        const entry = state.index.ids.get(row.app.toLowerCase());
+        const key = entry === undefined ? "" : "app:" + entry.id;
+        if (entry === undefined || kept.some(item => item.key === key)) return;
+        kept.push(appItem(key, groups.get(key) || emptyGroup(entry), true, state.active, before));
+    });
+    const others = Array.from(groups.keys()).filter(key => groups.get(key).open.length > 0 && !kept.some(item => item.key === key));
+    const running = steady(drawn, others).map(key => appItem(key, groups.get(key), false, state.active, before));
+    const minimized = steady(drawn, away.map(item => item.key)).map(key => away.find(item => item.key === key));
+    return [["kept", kept], ["running", running], ["minimized", minimized]].reduce((all, section) => {
+        const line = all.length > 0 && section[1].length > 0 ? [{ key: "separator:" + section[0], kind: "separator" }] : [];
+        return all.concat(line, section[1]);
+    }, []);
+}
+
+// An action the view runs, one of { id, entry } or { id, address }:
+//   open        start the app, a new window when it runs (New window)
+//   keep        Keep in dock
+//   remove      Remove from dock
+//   focus       go to the window
+//   minimize    Minimize window
+//   bring-back  Bring back
+//   close       Close window
+// click(ITEM), middleClick(ITEM) and menu(ITEM) answer them for an app or a
+// minimized window.
+
+// An app in use goes to its next window in the fixed order of `windows`.
+function click(item) {
+    if (item.kind === "window") return { id: "bring-back", address: item.address };
+    if (item.recent === "") return { id: "open", entry: item.entry };
+    if (item.windows.length === 0) return { id: "bring-back", address: item.recent };
+    const step = item.mark === "in-use" ? 1 : 0;
+    return { id: "focus", address: item.windows[(item.windows.indexOf(item.recent) + step) % item.windows.length] };
+}
+
+// A new window of the item's app, or null when no entry says how to start it.
+function middleClick(item) {
+    return item.entry === "" ? null : { id: "open", entry: item.entry };
+}
+
+// The menu's groups in order, a separator between two. With several windows
+// it speaks of the one used last.
+function menu(item) {
+    if (item.kind === "window") return [[{ id: "bring-back", address: item.address }, { id: "close", address: item.address }]];
+    const app = item.entry === "" ? [] : [{ id: "open", entry: item.entry }, { id: item.kept ? "remove" : "keep", entry: item.entry }];
+    const windows = item.windows.length === 0 ? [] : [{ id: "minimize", address: item.recent }, { id: "close", address: item.recent }];
+    return [app, windows].filter(group => group.length > 0);
+}
+
+// The kept apps are the setting's list of { name, app } rows, `app` an
+// entry's id and `name` the unique name the core asks of a list's row.
+// keep and remove answer the list to store.
+function keep(list, app) {
+    if (remove(list, app).length < list.length) return list;
+    let number = 1;
+    while (list.some(row => row.name === "app-" + number)) number += 1;
+    return list.concat([{ name: "app-" + number, app: app }]);
+}
+
+function remove(list, app) {
+    return list.filter(row => row.app.toLowerCase() !== app.toLowerCase());
+}
+
+// presence(STATE): what the edge window does, { shown, strip, reserve } of
+// its content. STATE holds `when`, the setting; `empty`, no item to show;
+// `occupied`, a window on the workspace this screen shows; `atEdge`; and
+// `menuOpen`, whose pointer is off the dock. A window with nothing in it
+// would have no length, so none is asked for.
+function presence(state) {
+    const always = state.when === "always";
+    if (state.when === "off" || state.empty) return { shown: false, strip: false, reserve: false };
+    const free = state.when === "until-window" && !state.occupied;
+    return { shown: always || free || state.atEdge || state.menuOpen, strip: !always, reserve: always };
+}
+
+// layout(ITEMS, MEASURES, ROOM): the sizes to draw with and the dock's
+// length along its edge. MEASURES holds the logical pixels of an `icon`,
+// the `gap` between two items, the `padding` at each end and the room of a
+// `separator`; ROOM is the length the screen has. When the items do not
+// fit, all four shrink by one share, to whole pixels.
+function layout(items, measures, room) {
+    const lines = items.filter(item => item.kind === "separator").length;
+    const length = sizes => items.length === 0 ? 0 : 2 * sizes.padding + (items.length - lines) * sizes.icon
+        + lines * sizes.separator + (items.length - 1) * sizes.gap;
+    const share = Math.min(1, room / Math.max(1, length(measures)));
+    const sizes = { icon: Math.floor(measures.icon * share), gap: Math.floor(measures.gap * share),
+        padding: Math.floor(measures.padding * share), separator: Math.floor(measures.separator * share) };
+    return Object.assign(sizes, { length: length(sizes) });
+}
