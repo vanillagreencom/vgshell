@@ -1130,8 +1130,14 @@ async function otherSound() {
                 w.dispatch("indicator", { gen: w.runner.state.gen, shown: true, bar: "gone" });
             }
         };
+        // Session's clock moves on, and its own deadline then ends the call.
+        const quiet = w => {
+            const { clock } = w.runner, { now } = clock;
+            clock.now = () => now() + Session.CONVERSATION_QUIET_MS;
+            w.runner.schedule();
+        };
         for (const [name, end, hold = false] of [
-            ["close", w => w.dispatch("close")], ["lock", lock], ["failed recording", fail],
+            ["close", w => w.dispatch("close")], ["lock", lock], ["failed recording", fail], ["30 quiet minutes", quiet],
             ["end of Jarvis", w => w.end()], ["hold, close", w => w.dispatch("close"), true]
         ]) {
             volume(0.8);
