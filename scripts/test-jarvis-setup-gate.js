@@ -160,6 +160,25 @@ const manifest = judge.validateManifest(JSON.parse(fs.readFileSync(path.join(pat
     console.log("test-jarvis-setup-gate: control=edit-picker-requirement rejected=true");
 }
 
+// The needs of the local AI models are estimates (artifacts.json), so nothing
+// opens the setup or the removal yet. The launcher, a key, the `openTui` call
+// and the page open a listed screen alone, and the judge refuses an action
+// that names no declared script. Jarvis's own code can still open any script
+// it declares by its name.
+{
+    const folder = path.dirname(file);
+    const windows = ["setup-model", "remove-model"];
+    const raw = JSON.parse(fs.readFileSync(path.join(folder, "manifest.json"), "utf8"));
+    for (const name of windows) assert.ok(name in manifest.tui, name + ": a declared window");
+    assert.deepEqual(Array.from(judge.listedTuis(manifest), tui => tui.name).filter(name => windows.includes(name)), [], "neither window is listed");
+    for (const name of windows) delete raw.tui[name];
+    assert.equal(judge.validateManifest(raw, folder).error, undefined, "no status row, setting or action names either window");
+    assert.equal(manifest.requirements.find(row => row.name === "ollama").requestOnly, true, "no page offers to install Ollama");
+    const code = fs.readdirSync(folder, { recursive: true }).filter(name => /\.(qml|js)$/.test(name));
+    assert.ok(code.includes("Service.qml"));
+    assert.deepEqual(code.filter(name => windows.some(window => fs.readFileSync(path.join(folder, name), "utf8").includes(window))), [], "no Jarvis code opens either window");
+}
+
 // An extra the user may add is a step on Settings, never a fact on Details:
 // the installs and Instructions. Providers and keys, and Apps and local
 // models, are lists of their own on Settings, with Add API key and Find

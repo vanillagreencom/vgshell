@@ -2353,8 +2353,9 @@ class Library(http.server.ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), LibraryHandler)
         self.row, self.names, self.loaded, self.requests = row, {}, [], []
         self.script = {"version": "0.40.26", "pull": "whole", "pulled": row["version"], "calls": [("timer_set", '{"minutes": 5}')],
-                       "vram": 1.0, "load_delay": 0, "chat_status": 200, "create_status": 200, "on_test": lambda: None}
-        self.pulling, self.dropped = threading.Event(), threading.Event()
+                       "vram": 1.0, "load_delay": 0, "chat_status": 200, "create_status": 200, "on_test": lambda: None,
+                       "on_check": lambda: None, "keep_alive": 300}
+        self.pulling, self.dropped, self.pulled = threading.Event(), threading.Event(), threading.Event()
 
     def handle_error(self, *_):
         """A client that hung up, as a stopped download does, is no fault."""
@@ -2368,6 +2369,13 @@ class Library(http.server.ThreadingHTTPServer):
                 return held
         model, _, tag = name.partition(":")
         return next((held.partition(":")[0] for held in self.names if held.partition(":")[0].lower() == model.lower()), model) + ":" + tag
+
+    def runner(self, name):
+        """The loaded model that serves NAME: names with the same weights
+        share one, listed under the name that loaded it (schedulerModelKey
+        in server/sched.go)."""
+        same = {held.lower() for held, digest in self.names.items() if digest in (self.row["version"], "c" * 64)}
+        return next((model for model in self.loaded if {name.lower(), model["name"].lower()} <= same), None)
 
     def sent(self, method, path):
         return [body for item, where, body in self.requests if (item, where) == (method, path)]
@@ -2393,7 +2401,7 @@ class LibraryHandler(http.server.BaseHTTPRequestHandler):
             case "GET", "/api/version":
                 self.answer({"version": script["version"]})
             case "GET", "/api/tags":
-                self.answer({"models": [{"name": name, "digest": digest, "size": 6 * 10**9} for name, digest in server.names.items()] or None})
+                self.answer({"models": [{"name": name, "model": name, "digest": digest, "size": 6 * 10**9} for name, digest in server.names.items()]})
             case "GET", "/api/ps":
                 self.answer({"models": server.loaded})
             case "POST", "/api/pull":
@@ -2401,17 +2409,27 @@ class LibraryHandler(http.server.BaseHTTPRequestHandler):
             case "POST", "/api/create" if script["create_status"] != 200:
                 self.answer({"error": "fixture"}, script["create_status"])
             case "POST", "/api/create":
+                # The source is taken as spelled, and pulled when no stored
+                # name is spelled so (parseFromModel in server/model.go).
+                server.names.setdefault(body["from"], script["pulled"])
                 server.names[server.stored(body["model"])] = "c" * 64
                 self.answer({"status": "success"})
             case "DELETE", "/api/delete":
-                self.answer({} if server.names.pop(server.stored(body["model"]), None) else {"error": "not found"}, 200)
+                if server.names.pop(server.stored(body["model"]), None) is None:
+                    self.answer({"error": "not found"}, 404)
+                else:
+                    self.send_response(200)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
             case "POST", "/api/generate":
-                if body.get("keep_alive") == 0:
-                    server.loaded = [model for model in server.loaded if model["name"] != body["model"]]
+                runner = server.runner(body["model"])
+                if body.get("keep_alive", script["keep_alive"]) == 0:
+                    server.loaded = [model for model in server.loaded if model is not runner]
                 else:
                     time.sleep(script["load_delay"])
                     size = 7 * 2**20
-                    server.loaded = [{"name": body["model"], "size": size, "size_vram": int(size * script["vram"])}]
+                    if runner is None:
+                        server.loaded.append({"name": body["model"], "size": size, "size_vram": int(size * script["vram"])})
                     script["on_test"]()
                 self.answer({"done": True})
             case "POST", "/v1/chat/completions":
@@ -2447,7 +2465,15 @@ class LibraryHandler(http.server.BaseHTTPRequestHandler):
                     self.server.dropped.set()
                 return
             event(status="pulling", digest="sha256:" + digest, total=length, completed=length)
+        # From here Ollama goes on without the client: it checks the files and
+        # stores the name (PullModel in server/images.go).
+        event(status="verifying sha256 digest")
+        script["on_check"]()
+        if script["pull"] == "broken":
+            event(error="digest mismatch, file must be downloaded again")
+            return
         self.server.names[self.server.stored(name)] = script["pulled"]
+        self.server.pulled.set()
         event(status="success")
 
     def chat(self, script):
@@ -2537,6 +2563,7 @@ esac""", self.root / "bin")
                        'SOCKETS = Path("/proc/net")': f"SOCKETS = Path({str(self.root / 'net')!r})",
                        'OLLAMA_LIBRARIES = Path("/usr/lib/ollama")': f"OLLAMA_LIBRARIES = Path({str(self.root / 'libraries')!r})",
                        'OLLAMA_MODELS = Path("/var/lib/ollama")': f"OLLAMA_MODELS = Path({str(self.root / 'models')!r})",
+                       'OLLAMA_HOME = Path("/usr/share/ollama")': f"OLLAMA_HOME = Path({str(self.root / 'account')!r})",
                        "UNLOAD_WAIT = 30, 60, 600, 10": "UNLOAD_WAIT = 0.3, 60, 600, 1"}
         text = (self.plugin / "setup-local").read_text()
         for needle, replacement in self.places.items():
@@ -2705,6 +2732,10 @@ esac""", self.root / "bin")
         self.assertEqual({folder for folder, _ in seen}, {self.root / "models"})
         self.assertEqual(seen[0][1], 6_000_000_000 + 2**30)
         self.assertTrue(2**20 <= seen[0][1] - seen[1][1] < 2**22, seen)
+        # Off Arch the service's account keeps its models in its home.
+        (self.root / "account/.ollama/models").mkdir(parents=True)
+        self.plan()
+        self.assertEqual(seen[2][0], self.root / "account/.ollama/models")
 
     def test_install_downloads_copies_and_tests(self):
         his = {"his:latest": "7" * 64, "Big:latest": "7" * 64}
@@ -2716,19 +2747,42 @@ esac""", self.root / "bin")
         self.assertEqual(self.server.names, his | {self.BIG: "c" * 64})
         self.assertFalse((self.state / "local-model-download.json").exists())
         self.assertEqual(self.server.sent("POST", "/api/create"),
-                         [{"model": self.BIG, "from": "big:q4", "parameters": {"num_ctx": 32768}, "stream": False}])
+                         [{"model": self.BIG, "from": "Big:q4", "parameters": {"num_ctx": 32768}, "stream": False}])
         turn, = self.server.sent("POST", "/v1/chat/completions")
         self.assertEqual((turn["model"], turn["stream"], turn["reasoning_effort"], len(turn["tools"])), (self.BIG, True, "none", 1))
         self.assertIn("5.9 GB of 6.0 GB", words)
         # A second run downloads nothing.
         self.assertIsNone(self.install()[0])
         self.assertEqual(len(self.server.sent("POST", "/api/pull")), 1)
+        self.assertIsNone(self.verb("model_remove", self.state)[0])
+        self.assertEqual(self.server.names, his)
 
     def test_the_users_own_pinned_model_is_used_and_kept(self):
-        self.server.names = {"big:q4": "a" * 64}
-        self.assertIsNone(self.install()[0])
-        self.assertEqual(self.server.names, {"big:q4": "a" * 64, self.BIG: "c" * 64})
-        self.assertFalse(self.server.sent("POST", "/api/pull"))
+        for name in ("big:q4", "Big:Q4"):
+            with self.subTest(name=name):
+                self.server.names = {name: "a" * 64}
+                self.assertIsNone(self.install()[0])
+                self.assertEqual(self.server.names, {name: "a" * 64, self.BIG: "c" * 64})
+                self.assertFalse(self.server.sent("POST", "/api/pull"))
+                self.assertIsNone(self.verb("model_remove", self.state)[0])
+                self.assertEqual(self.server.names, {name: "a" * 64})
+
+    def test_the_copy_is_tested_under_its_own_name(self):
+        """Ollama can hold the weights loaded under the user's name, or be
+        told to keep no model loaded."""
+        for name, loaded, script in (("shared", [{"name": "big:q4", "size": 9, "size_vram": 9}], {}), ("no-keep-alive", [], {"keep_alive": 0})):
+            with self.subTest(case=name):
+                self.server.names, self.server.loaded = {"big:q4": "a" * 64}, loaded
+                self.server.script.update(script)
+                self.assertIsNone(self.install()[0])
+                self.assertEqual([model["name"] for model in self.server.loaded], [self.BIG])
+
+    def test_a_server_that_opens_during_the_download_is_refused(self):
+        self.server.script["on_check"] = lambda: self.listen("00000000")
+        error, words = self.install()
+        self.refused(error, "ollama=open", "Exposed")
+        self.assertIn("not tested yet", words)
+        self.untouched({})
 
     def test_a_fault_before_the_test_leaves_nothing_ready(self):
         mine = {"his:latest": "7" * 64}
@@ -2740,6 +2794,7 @@ esac""", self.root / "bin")
             ("download-cut", "model=download-stopped", "ValueError", None, {"pull": "cut"}, mine),
             ("disk-full", "disk=full", "ValueError", None, {"pull": "full"}, mine),
             ("moved-tag", "model=version-changed", "ValueError", None, {"pull": "moved"}, mine),
+            ("broken-file", "model=download-stopped", "ValueError", None, {"pull": "broken"}, mine),
             ("wrong-version", "model=version-changed", "ValueError", None, {"pulled": "8" * 64}, mine))
         shipped = dict(self.server.script)
         for name, key, kind, plant, script, names in cases:
@@ -2931,6 +2986,24 @@ esac""", self.root / "bin")
                 self.assertIn("The download stopped at ", errors)
                 self.assertTrue(self.server.dropped.wait(20), "the closed connection ends the download")
                 self.untouched({})
+
+    def test_a_stop_during_the_check_leaves_a_download_vgs_owns(self):
+        """Ollama ends the check without the window and stores the name."""
+        stopped, entry = threading.Event(), self.state / "local-model-download.json"
+        self.server.script["on_check"] = lambda: (self.server.pulling.set(), stopped.wait(20))
+        child = subprocess.Popen([sys.executable, "-I", str(self.plugin / "setup-local"), "model", "install"],
+                                 env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        self.assertTrue(self.server.pulling.wait(20))
+        deadline = time.monotonic() + 5
+        while not entry.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        child.send_signal(signal.SIGTERM)
+        self.assertEqual((child.communicate(timeout=20)[0], child.returncode), (None, 143))
+        stopped.set()
+        self.assertTrue(self.server.pulled.wait(20))
+        self.assertEqual(self.server.names, {"big:q4": "a" * 64})
+        self.assertIsNone(self.install()[0])
+        self.assertEqual(self.server.names, {self.BIG: "c" * 64})
 
     def window(self, script, *answers):
         (self.root / "answers").write_text("".join(f"{answer}\n" for answer in answers or [0]))

@@ -151,6 +151,8 @@ SOCKETS = Path("/proc/net")
 # The folders of the Arch package: its NVIDIA part, and the service's models.
 OLLAMA_LIBRARIES = Path("/usr/lib/ollama")
 OLLAMA_MODELS = Path("/var/lib/ollama")
+# The home of the account Ollama's own install script makes for the service.
+OLLAMA_HOME = Path("/usr/share/ollama")
 # The tokens of the copy's context: Jarvis's tools alone pass the 4096 Ollama
 # gives a smaller card.
 CONTEXT = 32768
@@ -1425,10 +1427,11 @@ def ask(method, path, body=None):
 
 
 def models(path):
-    """The models Ollama lists at PATH, each name in lower case, as
-    artifacts.json has them: Ollama takes a name in any case and keeps the
-    spelling it had first (server/routes.go, getExistingName at v0.40.26)."""
-    return [model | {"name": model["name"].lower()} for model in ask("GET", path)["models"] or []]
+    """The models Ollama lists at PATH, each `name` in lower case, as
+    artifacts.json has them. Ollama keeps the spelling a name had first, which
+    `model` still holds, and finds a name in any case (server/routes.go,
+    getExistingName at v0.40.26), but not the source of a copy."""
+    return [model | {"name": model["name"].lower()} for model in ask("GET", path)["models"]]
 
 
 def library():
@@ -1500,9 +1503,17 @@ def passed_copy(state):
 
 
 def model_folder(owner):
-    """Where the server of uid OWNER keeps its models: a server the user
-    started himself uses the home folder, the system service OLLAMA_MODELS."""
-    return Path(os.environ["HOME"]) / ".ollama/models" if owner == os.getuid() else OLLAMA_MODELS
+    """Where the server of uid OWNER keeps its models, or the nearest folder
+    there is: .ollama/models in its home, the user's own or the service's,
+    unless its unit names another as the Arch one does (envconfig/config.go,
+    Models at v0.40.26)."""
+    if owner == os.getuid():
+        folder = Path(os.environ["HOME"]) / ".ollama/models"
+    else:
+        folder = OLLAMA_HOME / ".ollama/models" if OLLAMA_HOME.exists() else OLLAMA_MODELS
+    while not os.path.exists(folder):  # False too in a home closed to others
+        folder = folder.parent
+    return folder
 
 
 def model_room(row, folder, extra=0):
@@ -1518,8 +1529,6 @@ def model_room(row, folder, extra=0):
         return 0
 
     need = row["bytes"] - sum(kept(*layer) for layer in row["layers"].items())
-    while not folder.exists():
-        folder = folder.parent
     room(folder, need + extra + 2**30, "Free some space, then try again.")
 
 
@@ -1603,7 +1612,7 @@ def changed_version(row):
                       f"{row['name']} changed at its source, so VGS did not set it up. Update VGS, then try again.")
 
 
-def pull_events(row, done):
+def pull_events(row, state, done):
     """Follow one download until Ollama reports success, with the bytes of
     each file in DONE and one redrawn line on the screen."""
     line = ""
@@ -1614,6 +1623,11 @@ def pull_events(row, done):
                     raise Answered("ollama=/api/pull error=" + json.dumps(event["error"]))
                 if event["status"] == "success":
                     return
+                if event["status"] == "verifying sha256 digest":
+                    # A closed connection no longer stops it: Ollama ends the
+                    # check and stores the name (server/images.go, PullModel
+                    # at v0.40.26).
+                    publish(state / MODEL_OWNED, {"name": row["tag"], "version": row["version"]})
                 if "digest" not in event:
                     continue
                 digest = event["digest"].removeprefix("sha256:")
@@ -1632,13 +1646,15 @@ def pull_events(row, done):
             print(file=sys.stderr, flush=True)
 
 
-def pull(row):
+def pull(row, state):
     """Download ROW through Ollama, which continues a stopped download and
-    checks every file. Closing the connection stops it."""
+    checks every file. Closing the connection stops it before that check."""
     done = {}
     try:
-        pull_events(row, done)
+        pull_events(row, state, done)
     except (OSError, SystemExit, Answered, json.JSONDecodeError) as error:
+        if not isinstance(error, SystemExit):
+            (state / MODEL_OWNED).unlink(missing_ok=True)  # a failed check stores no name
         if "no space left" in str(error):
             raise ValueError(f"disk=full {error}\nThe disk is full, so the download stopped. Free some space, then try again.") from None
         stopped = f"The download stopped at {size(sum(done.values()))}. Set up local model continues it."
@@ -1650,12 +1666,12 @@ def pull(row):
 
 def fetch(row, state, names):
     """Make ROW's copy. The library name is VGS's to delete only after VGS
-    downloaded it: the entry is written once the download succeeded, never
+    downloaded it: the entry is written once every file arrived, never
     before, so a name with no entry is the user's."""
     if row["tag"] not in names:
         print("jarvis-setup: step=model-download", flush=True)
         print(f"Downloading {row['name']}", flush=True)
-        pull(row)
+        pull(row, state)
         names = library()
         publish(state / MODEL_OWNED, {"name": row["tag"], "version": names[row["tag"]]})
         if names[row["tag"]] != row["version"]:
@@ -1663,9 +1679,12 @@ def fetch(row, state, names):
             raise changed_version(row)
     print("jarvis-setup: step=model-copy", flush=True)
     # A request cannot set the context length, and below 23 GiB of card
-    # memory Ollama's own is 4096 tokens. A model made from another shares its
-    # files (docs/api/openai-compatibility.mdx at v0.40.26).
-    ask("POST", "/api/create", {"model": copy_name(row), "from": row["tag"], "parameters": {"num_ctx": CONTEXT}, "stream": False})
+    # memory Ollama's own is 4096 tokens, so a second model names it
+    # (docs/api/openai-compatibility.mdx at v0.40.26). It shares the files of
+    # its source, which Ollama downloads when it holds none in this very
+    # spelling (server/model.go, parseFromModel).
+    source = next(model["model"] for model in models("/api/tags") if model["name"] == row["tag"])
+    ask("POST", "/api/create", {"model": copy_name(row), "from": source, "parameters": {"num_ctx": CONTEXT}, "stream": False})
     drop_owned(state, names)
 
 
@@ -1694,11 +1713,19 @@ def tool_call(copy):
 
 
 def model_fault(row, copy):
-    """Why COPY fails, None when it passes: it calls the tool, lies whole on
-    the card, and loads in half of a turn's limit."""
-    started = time.monotonic()
-    ask("POST", "/api/generate", {"model": copy, "stream": False})  # no prompt: it loads the model
-    load = time.monotonic() - started
+    """Why COPY fails, None when it passes: it calls the tool, has every layer
+    on the card, and loads in half of a turn's limit."""
+    for _ in range(3):
+        started = time.monotonic()
+        # No prompt: it loads the model. The server's own time can be none.
+        ask("POST", "/api/generate", {"model": copy, "keep_alive": "5m", "stream": False})
+        load = time.monotonic() - started
+        if any(model["name"] == copy for model in loaded_models()):
+            break
+        # The user's own name for the same files was loaded already. Ollama
+        # serves both from that one and lists it under his name
+        # (server/sched.go, schedulerModelKey at v0.40.26), so unload it.
+        ask("POST", "/api/generate", {"model": copy, "keep_alive": 0, "stream": False})
     name, arguments = tool_call(copy)
     held = next(model for model in loaded_models() if model["name"] == copy)
     if held["size_vram"] == 0:
@@ -1781,9 +1808,7 @@ def model_remove(state):
         try:
             folder = model_folder(listener())
         except Exposed:
-            folder = OLLAMA_MODELS  # an open server is no reason to keep the files
-        while not folder.exists():
-            folder = folder.parent
+            folder = model_folder(None)  # an open server is no reason to keep the files
         before = shutil.disk_usage(folder).free
         (state / MODEL_READY).unlink(missing_ok=True)
         drop_owned(state, library())
