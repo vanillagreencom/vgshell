@@ -322,7 +322,7 @@ Item {
         function test_list_item_centres_its_lines_on_its_icon() {
             const icon = row.contentItem.children[0];
             const column = row.contentItem.children[1];
-            const title = column.children[0];
+            const title = displayedTextItems(column).find(child => child instanceof Label && child.role === "item");
             const secondary = column.children.find(child => child instanceof Label && child.role === "itemHint");
             compare(title.role, "item");
             compare(secondary.role, "itemHint");
@@ -372,7 +372,7 @@ Item {
             const wrapped = Qt.createQmlObject("import qs.Ui\nContentRow { text: \"Backup\"; iconName: \"calendar-check\"; width: 300; secondaryWraps: true }", root);
             wrapped.secondary = data.secondary;
             const icon = wrapped.contentItem.children[0];
-            const title = wrapped.contentItem.children[1].children[0];
+            const title = displayedTextItems(wrapped).find(child => child instanceof Label && child.role === "item");
             const secondary = wrapped.contentItem.children[1].children.find(child => child instanceof Label && child.role === "itemHint");
             compare(secondary.lineCount, data.lines);
             compare(secondary.truncated, data.cut);
@@ -392,7 +392,8 @@ Item {
         // or a copied line: a tag in it is text, never markup.
         function test_list_item_draws_plain_text() {
             const column = row.contentItem.children[1];
-            compare(column.children[0].textFormat, Text.PlainText, "the title");
+            const title = displayedTextItems(column).find(child => child instanceof Label && child.role === "item");
+            compare(title.textFormat, Text.PlainText, "the title");
             compare(column.children.find(child => child instanceof Label && child.role === "itemHint").textFormat, Text.PlainText, "the secondary line");
         }
 

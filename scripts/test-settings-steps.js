@@ -448,7 +448,7 @@ function verify(logic, producer, readiness = setup) {
     same(keysOf(keyEntry("unreported", null, "None listed"), failedOn), { items: [], note: failedOn.failureExplanation }, "Settings: a key list of a plugin that could not start says why");
     same(keysOf(keyEntry("reported", [], "None listed"), on), { items: [], note: "None listed" }, "Settings: an empty key list reads its hint");
     same(logic.keyListView(keyEntry("reported", [], "None listed"), on, true), { items: [], note: "" }, "Settings: an empty list under a switch with help leaves that help alone");
-    same(logic.keyListView(keyEntry("unreported", null, "None listed"), on, true), finding, "Settings: a pending list still says it is finding keys");
+    same(logic.keyListView(keyEntry("unreported", null, "None listed"), on, true), { items: [], note: finding.note }, "Settings: a pending list still says it is finding keys");
     assert.notEqual(keysOf(keyEntry("reported", [], ""), on).note, "", "Settings: an empty key list with no hint still reads a sentence");
     const listed = keysOf(keyEntry("reported", [keyItem("A", { hint: "Its own" }), keyItem("B")], "Each key unlocks the feature"), on);
     same([listed.note, listed.items.map(item => [item.key, item.hint])], ["", [["secret acme:A", "Its own"], ["secret acme:B", "Each key unlocks the feature"]]], "Settings: each key reads its own hint, else its list's");

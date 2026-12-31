@@ -191,7 +191,13 @@ Item {
     readonly property real labelRoom: Theme.field.labelWidth + Theme.field.labelGap
     readonly property real tagRoom: tagLoader.active ? tagLoader.width + Theme.stack.inline : 0
     readonly property real markRoom: setupMark !== null && setupMark.width > 0 ? setupMark.width + Theme.stack.inline : 0
-    readonly property real minimumControl: slot.children.reduce((minimum, child) => Math.max(minimum, child.rowMinimumWidth ?? 0), controlMinimumWidth)
+    readonly property real minimumControl: {
+        let minimum = controlMinimumWidth;
+        for (const child of slot.children) {
+            if (child.rowMinimumWidth > minimum) minimum = child.rowMinimumWidth;
+        }
+        return minimum;
+    }
     readonly property real minimumLabel: tagRoom > 0 ? Math.min(Theme.field.labelWidth, labelText.implicitWidth) + tagRoom + markRoom : Theme.field.labelWidth
     readonly property bool stacked: labelColumn && width < minimumLabel + Theme.field.labelGap + minimumControl
     readonly property bool beside: labelColumn && !stacked
@@ -329,6 +335,7 @@ Item {
         for (const child of slot.children) {
             if (child.visible) bottom = Math.max(bottom, slot.y + child.y + child.height - (byFont && child instanceof Label ? fontBelow(child) : Theme.inkBelow(child)));
         }
+        if (tagLoader.visible) bottom = Math.max(bottom, tagLoader.y + tagLoader.height);
         if (message.visible) bottom = Math.max(bottom, message.y + message.height - (byFont ? messageBelow() : message.inkBelow));
         if (actionSlot.visible && root.actionBelow) bottom = Math.max(bottom, actionSlot.y + actionSlot.height);
         return height - bottom;
@@ -338,6 +345,7 @@ Item {
     // read as drawnBelow reads.
     function drawnAbove(byFont) {
         let top = labelColumn && label !== "" ? labelTop + (byFont ? fontAbove(labelText.labelItem) : labelText.inkAbove) : ownHeight;
+        if (tagLoader.visible) top = Math.min(top, tagLoader.y - shift);
         if (message.visible) top = Math.min(top, messageTop + (byFont ? fontAbove(messageProbe) : message.inkAbove));
         for (const child of slot.children) {
             if (child.visible) top = Math.min(top, slotTop + child.y + (byFont && child instanceof Label ? fontAbove(child) : Theme.inkAbove(child)));
@@ -368,7 +376,9 @@ Item {
         info: root.dialogText
         helpMark: root.marksHelp
         visible: root.labelColumn
-        width: Math.max(0, root.textWidth - root.markRoom - root.tagRoom)
+        // A short label's focus and pointer bounds end before its tag.
+        readonly property real room: Math.max(0, root.textWidth - root.markRoom - root.tagRoom)
+        width: root.tagRoom > 0 ? Math.min(implicitWidth, room) : room
         // Wrap prefers word boundaries and keeps an overlong word inside
         // the column: https://doc.qt.io/qt-6/qml-qtquick-text.html#wrapMode-prop
         wrapMode: Text.Wrap
@@ -380,9 +390,11 @@ Item {
         id: tagLoader
         active: root.labelColumn && root.tag !== ""
         visible: active
-        width: Math.min(implicitWidth, Math.max(0, root.width - root.markRoom - Theme.stack.inline - Math.min(labelText.implicitWidth, Theme.field.labelWidth)))
-        x: Math.min(labelText.implicitWidth, labelText.width) + Theme.stack.inline
-        y: labelText.y - labelText.topForCapCenter(height)
+        // A Loader can outlive its sibling during row teardown.
+        readonly property bool placed: active && labelText?.visible !== undefined
+        width: placed ? Math.min(item?.implicitWidth ?? 0, Math.max(0, root.width - root.markRoom - Theme.stack.inline - Math.min(labelText.implicitWidth, Theme.field.labelWidth))) : 0
+        x: placed ? labelText.width + Theme.stack.inline : 0
+        y: placed ? labelText.y - labelText.topForCapCenter(height) : 0
         sourceComponent: Badge {
             text: root.tag
             tone: root.tagTone
@@ -426,7 +438,13 @@ Item {
         readonly property real inputWidth: width
         x: root.valueX
         width: root.valueWidth
-        height: children.reduce((bottom, child) => child.visible ? Math.max(bottom, child.y + child.height) : bottom, 0)
+        height: {
+            let bottom = 0;
+            for (const child of children) {
+                if (child.visible) bottom = Math.max(bottom, child.y + child.height);
+            }
+            return bottom;
+        }
         y: root.shift + root.slotTop
         // The row owns a reading's alignment: it ends on the controls' edge
         // beside the label, and starts under it while the row is stacked.
