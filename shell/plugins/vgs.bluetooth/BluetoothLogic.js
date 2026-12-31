@@ -2,8 +2,8 @@
 
 // Pure decisions for vgs.bluetooth: what rfkill reports, what the power
 // switch and the bar icon show, the power operation, the discovery leases,
-// the pairing steps, the pairing dialog's prompts and the device rows. QML
-// owns the processes, the timers and the Quickshell Bluetooth objects, and
+// the pairing steps, the pairing dialog's prompts, the device rows and the
+// link to connected AirPods. QML owns the processes, the timers and the Quickshell Bluetooth objects, and
 // runs each effect these return.
 //
 // Power is one operation in which the rfkill soft block is the state:
@@ -827,6 +827,81 @@ function manageMenu(row, pairing) {
         row.trusted ? { key: "untrust", text: "Don't trust", iconName: "shield-off" } : { key: "trust", text: "Trust", iconName: "shield-check" },
         { key: "forget", text: "Forget", iconName: "trash" }
     ]);
+}
+
+// --- AirPods --------------------------------------------------------------
+
+// The AirPods with a block of their own, by the product id of their
+// Modalias: the listening modes and the battery parts each has, in the
+// order the block draws them, by the names airpods.py uses. A model that is
+// not here gets no link.
+var AIRPODS = {
+    "2027": { modes: ["anc", "transparency", "adaptive", "off"], parts: ["left", "right", "case"] }, // AirPods Pro 3
+    "200A": { modes: ["anc", "transparency", "off"], parts: [] } // AirPods Max
+};
+var LISTENING_MODES = { "anc": "Noise cancellation", "transparency": "Transparency", "adaptive": "Adaptive", "off": "Off" };
+var BATTERY_PARTS = { "left": "Left", "right": "Right", "case": "Case" };
+
+// The AirPods a link may serve, as keys airpodsPair reads. FACTS are
+// search.py's and belong to ADAPTER, the one it searches; null for none.
+// A device on another adapter, or one that connects or disconnects, is
+// none: the link's own connect would call AirPods that are not connected.
+function airpodsKeys(devices, stateOf, facts, adapter) {
+    var keys = [];
+    if (adapter === null) return keys;
+    for (var i = 0; i < devices.length; i++) {
+        var device = devices[i];
+        var known = device && own(facts, device.address) ? facts[device.address] : {};
+        var model = /^bluetooth:v004Cp([0-9A-F]{4})/.exec(known.Modalias || "");
+        if (model === null || !own(AIRPODS, model[1])) continue;
+        if (device.adapter !== adapter || stateOf(device) !== "Connected") continue;
+        keys.push([adapter.adapterId, known.Local, device.address, model[1]].join(" "));
+    }
+    return keys;
+}
+
+function airpodsPair(key) {
+    var words = key.split(" ");
+    return { adapter: words[0], local: words[1], address: words[2], product: words[3] };
+}
+
+// The one key to serve, "" for none. CURRENT stays while it can, so a
+// second pair takes no link from the first, and a pair whose link ended by
+// itself is not tried again until it left KEYS.
+function airpodsTarget(keys, current) {
+    return keys.indexOf(current) !== -1 ? current : keys.length > 0 ? keys[0] : "";
+}
+
+// What the block shows from REPORT, one line of airpods.py for KEY:
+// { address, product, mode, battery }, or null for nothing. `mode` is null
+// before one was reported and "" for one airpods.py does not know.
+// `battery` holds only the parts this model has.
+function airpodsState(key, report) {
+    var pair = airpodsPair(key);
+    var levels = report.battery || {};
+    var battery = {};
+    AIRPODS[pair.product].parts.forEach(function (part) { if (own(levels, part)) battery[part] = levels[part]; });
+    var mode = report.mode === undefined ? null : report.mode;
+    return mode === null && Object.keys(battery).length === 0 ? null
+        : { address: pair.address, product: pair.product, mode: mode, battery: battery };
+}
+
+// The choices and the battery rows of PRODUCT, "" for no AirPods. They
+// follow from the product alone, so a new report rebuilds no open list.
+function listeningModes(product) {
+    return product === "" ? [] : AIRPODS[product].modes.map(function (mode) { return { value: mode, label: LISTENING_MODES[mode] }; });
+}
+
+function batteryParts(product) {
+    return product === "" ? [] : AIRPODS[product].parts.map(function (part) { return { value: part, label: BATTERY_PARTS[part] }; });
+}
+
+// `ok` when the AirPods of STATE, airpodsState's or null, can take MODE,
+// else a refusal.
+function listeningReply(state, mode) {
+    if (state === null) return "refused: listening=" + JSON.stringify(mode) + " reason=no-airpods";
+    var modes = AIRPODS[state.product].modes;
+    return modes.indexOf(mode) !== -1 ? "ok" : "refused: listening=" + JSON.stringify(mode) + " want=" + modes.join("|");
 }
 
 // --- the bar --------------------------------------------------------------

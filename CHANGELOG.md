@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bluetooth shows the listening mode of connected AirPods Pro 3 and AirPods Max under My devices, in the flyout and in System Settings, and changes it: Noise cancellation, Transparency, Adaptive on AirPods Pro 3, or Off. When the AirPods refuse a mode, the control goes back to the mode they use. AirPods Pro 3 also show the battery of the left one, the right one and the case, each while it reports. VGS talks to the AirPods only while Bluetooth is open, and does not call them back when they leave.
+
 - Jarvis Voice can do work inside an application's window for you, such as answering a mail or filling in a form. Skydive, an OpenAI model, sees the display you are on and clicks and types there. Jarvis asks once before each task and says what came of it. It can't tell if Skydive types in a password field, and the card says so. Stop, the lock screen and the end of the conversation end it at once. OpenAI sees a window from Private windows as a black area. Install it with Set up Skydive on the Jarvis page in Settings, where the Skydive setting turns it off.
 
 - Locking the screen, pressing Talk, changing a Jarvis setting or a failure of the AI model now also stops whatever Jarvis Voice is still doing, if it can be stopped. Before, a search or a command went on until it was done.

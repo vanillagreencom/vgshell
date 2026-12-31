@@ -12,12 +12,19 @@ import "BluetoothLogic.js" as Logic
 //   discovery begin   take a discovery lease; answers `lease=<id>`
 //   discovery end ID  end lease ID; answers `ok` or a refusal
 //   refresh           read rfkill again; answers `ok`
+//   listening MODE    set the listening mode of the connected AirPods to
+//                     anc, transparency, adaptive or off; answers `ok` or
+//                     a refusal
 // A panel or pane takes a discovery lease while it is shown and ends it
 // from its own teardown (DiscoveryLease.qml).
 //
 // It publishes the status `power`, the line the Settings page draws, the
 // status `service`, the setup row for service-bluetooth, and `bluetooth`,
-// the power view and the search's device facts and failure state.
+// the power view, the search's device facts and failure state, and what the
+// connected AirPods report (BluetoothLogic.airpodsState), null for nothing.
+//
+// The link to connected AirPods (airpods.py) needs the search's facts, so
+// it lives only while a view holds a discovery lease.
 //
 // rfkill is read when the service starts, after each of its own block and
 // unblock runs, after each requirement scan and whenever an adapter's
@@ -51,6 +58,10 @@ Item {
     property var discovery: Logic.discoveryIdle()
     property var facts: ({})
     property bool searchFailed: false
+    property var airpods: null
+    // Joined, since a string that did not change starts nothing again.
+    readonly property string airpodsKeys: Logic.airpodsKeys(Bluetooth.devices.values,
+        device => BluetoothDeviceState.toString(device.state), facts, search.adapter).join("\n")
 
     readonly property var view: Logic.powerView({
         rfkillMissing: rfkillMissing,
@@ -70,6 +81,7 @@ Item {
             root.readRfkill();
             return "ok";
         });
+        shell.ipc.handle("listening", arg => root.listen(arg));
         readRfkill();
         publish();
     }
@@ -85,6 +97,8 @@ Item {
         applyDiscovery(Logic.discoveryReplaced(discovery));
         applyDiscovery(Logic.discoveryTick(discovery, discoveryContext()));
     }
+    onAirpodsKeysChanged: link.follow(Logic.airpodsTarget(airpodsKeys.split("\n"), link.target))
+    // The search's end clears the facts, which ends the link too.
     Component.onDestruction: applyDiscovery(Logic.discoveryTeardown(discovery))
 
     function publish() {
@@ -101,7 +115,7 @@ Item {
 
     function publishBluetooth() {
         if (shell === null) return;
-        const data = shell.status.set("bluetooth", { power: view, facts: facts, searchFailed: searchFailed });
+        const data = shell.status.set("bluetooth", { power: view, facts: facts, searchFailed: searchFailed, airpods: airpods });
         if (!shell.status.isOk(data)) console.error("bluetooth: status bluetooth " + data);
     }
 
@@ -184,6 +198,12 @@ Item {
         Qt.callLater(root.publishBluetooth);
     }
 
+    function dropAirpods() {
+        airpods = null;
+        // It can run while a view releases the last lease, as above.
+        Qt.callLater(root.publishBluetooth);
+    }
+
     // `begin`, or `end <id>`.
     function discoveryCall(arg) {
         if (arg === "begin") {
@@ -199,6 +219,19 @@ Item {
         return "ok";
     }
 
+    function listen(mode) {
+        const reply = Logic.listeningReply(airpods, mode);
+        if (reply === "ok") link.write(mode + "\n");
+        else console.warn("bluetooth: " + reply);
+        return reply;
+    }
+
+    // The command that runs the plugin's Python file NAME with bin/lib.
+    function helper(name) {
+        const file = decodeURIComponent(String(Qt.resolvedUrl(name)).replace(/^file:\/\//, ""));
+        return ["python3", "-I", "-B", file, Quickshell.shellDir + "/../bin/lib"];
+    }
+
     Timer {
         id: deadline
         repeat: false
@@ -212,12 +245,14 @@ Item {
         id: search
         property bool wanted: false
         property bool stopping: false
+        // The adapter the facts belong to.
+        property var adapter: null
         stdinEnabled: true
         function launch() {
             wanted = true;
             if (running) return;
-            const helper = decodeURIComponent(String(Qt.resolvedUrl("search.py")).replace(/^file:\/\//, ""));
-            command = ["python3", "-I", "-B", helper, Quickshell.shellDir + "/../bin/lib", root.adapter.adapterId];
+            adapter = root.adapter;
+            command = root.helper("search.py").concat(adapter.adapterId);
             running = true;
         }
         stdout: SplitParser {
@@ -237,6 +272,48 @@ Item {
             root.facts = {};
             root.searchFailed = true;
             root.publishBluetooth();
+        }
+    }
+
+    // The link to the AirPods of `target`, "" for none. It starts once for
+    // a target: a link that ended by itself lost the AirPods, or found the
+    // channel refused or taken, and one more connect would call them back.
+    // As with `search`, the next one waits for the end of the last one.
+    Process {
+        id: link
+        property string target: ""
+        property bool stopping: false
+        stdinEnabled: true
+        function follow(next) {
+            if (next === target) return;
+            target = next;
+            root.dropAirpods();
+            if (!running) return launch();
+            stopping = true;
+            running = false;
+        }
+        function launch() {
+            if (target === "") return;
+            const pair = Logic.airpodsPair(target);
+            command = root.helper("airpods.py").concat(pair.adapter, pair.local, pair.address);
+            running = true;
+        }
+        stdout: SplitParser {
+            onRead: line => {
+                if (!link.running || link.stopping) return;
+                root.airpods = Logic.airpodsState(link.target, JSON.parse(line));
+                root.publishBluetooth();
+            }
+        }
+        stderr: StdioCollector { id: linkErrors }
+        onRunningChanged: {
+            if (running) return;
+            if (stopping) {
+                stopping = false;
+                return launch();
+            }
+            console.info("bluetooth: AirPods link ended " + linkErrors.text.trim());
+            root.dropAirpods();
         }
     }
 
