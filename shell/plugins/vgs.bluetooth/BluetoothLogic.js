@@ -837,7 +837,7 @@ function manageMenu(row, pairing) {
 // not here gets no link.
 var AIRPODS = {
     "2027": { modes: ["anc", "transparency", "adaptive", "off"], parts: ["left", "right", "case"] }, // AirPods Pro 3
-    "200A": { modes: ["anc", "transparency", "off"], parts: [] } // AirPods Max
+    "200A": { modes: ["anc", "transparency", "off"], parts: [] } // AirPods Max with a Lightning port
 };
 var LISTENING_MODES = { "anc": "Noise cancellation", "transparency": "Transparency", "adaptive": "Adaptive", "off": "Off" };
 var BATTERY_PARTS = { "left": "Left", "right": "Right", "case": "Case" };
