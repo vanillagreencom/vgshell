@@ -3032,6 +3032,7 @@ take "00-desktop"
 set -E
 trap 'sandbox_shots_status=$?; if [[ $- == *e* ]]; then if [[ ! -e $sandbox/shots-aborted ]]; then : >"$sandbox/shots-aborted"; printf "sandbox-shots: aborted scene=%s mode=%s command=%q source=%s:%s status=%s\n" "${scene:-setup}" "${mode:-setup}" "$BASH_COMMAND" "${BASH_SOURCE[0]}" "$LINENO" "$sandbox_shots_status" >&2; fi; exit "$sandbox_shots_status"; fi' ERR
 
+shots_scene_complete=false
 shots_scene_loop() {
   for mode in "${mode_list[@]}"; do
     if [[ ${#enable_ids[@]} -gt 0 || ${#disable_ids[@]} -gt 0 ]]; then capture_plugin_states "$mode"; fi
@@ -3042,11 +3043,15 @@ shots_scene_loop() {
       shots_scene_run "scene_$scene" "$mode"
     done
   done
+  shots_scene_complete=true
 }
 # Bash drops the whole top-level command on an expansion error such as
 # $(( 1.5 )), with no failed command for the ERR trap to see. eval turns
 # that drop into status 1, so the trap names the scene and fails the run.
 eval shots_scene_loop
+# A bad array index can also drop eval without a failure status (VGS-3011).
+# Only reaching the end of the loop proves every scene ran.
+[[ $shots_scene_complete == true ]] || { printf 'sandbox-shots: incomplete scene=%s mode=%s\n' "$scene" "$mode" >&2; exit 1; }
 
 # No scene may authenticate against the host user: harness.sh's sentinels
 # log any call, and a logged one fails the run (rows/auth-sentinel.sh).

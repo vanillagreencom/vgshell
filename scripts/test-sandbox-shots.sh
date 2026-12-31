@@ -2011,7 +2011,9 @@ PY
     printf '#!%s\nexit 1\n' "$BASH" >"$dir/bin/python3"
     chmod +x "$dir/bin/python3"
   fi
-  env -i PATH="$dir/bin:$PATH" "$BASH" -c '
+  # Execute the loop at top level, as the runner does: Bash can unwind a
+  # sourced file on an array expansion error before its next line runs.
+  cat >"$dir/case.sh" <<'TAILSCALE_CASE'
     set -euo pipefail
     case_dir="$1" fault="$2" repo="$3"
     theme_file="$case_dir/theme.json" SHOT_DIR="$case_dir/shots" auth_log="$case_dir/auth.log" sandbox="$case_dir/sandbox" shim="$case_dir/shim" devices_system_root="$case_dir/root"
@@ -2022,7 +2024,7 @@ PY
     take_posed() { take "$1"; }
     ipc() { if [[ $fault == read && $2 == statusValues ]]; then return 1; fi; echo 1; }
     # The first scroll fails, inside the shots; the later one in the scene body does not.
-    tailscale_section_top() { if [[ $fault == multiline ]]; then source "$case_dir/multiline.sh"; fi; if [[ $fault == arith ]]; then : $(( 1.5 )); fi; [[ $fault != unrecorded || -e $case_dir/top-failed ]] || { : >"$case_dir/top-failed"; return 1; }; }
+    tailscale_section_top() { if [[ $fault == multiline ]]; then source "$case_dir/multiline.sh"; fi; if [[ $fault == arith ]]; then : $(( 1.5 )); fi; if [[ $fault == unset ]]; then : "$shots_unset_variable"; fi; if [[ $fault == array ]]; then local -a m=(); local id=vgs.capture; m[$id]=1; fi; [[ $fault != unrecorded || -e $case_dir/top-failed ]] || { : >"$case_dir/top-failed"; return 1; }; }
     tailscale_shot_finish() { : >"$case_dir/teardown"; }
     scene_capture() { take "capture-$1-panel"; }
     expect() { :; }; expect_poll() { :; }
@@ -2032,11 +2034,12 @@ PY
     sentinel_saved() { :; }; sentinel_stand_over() { cat >/dev/null; }; sentinel_restore() { :; }
     shell_resolves() { echo none; }
     click_in() { :; }; click_item() { :; }; type_keys() { :; }
-    source "$case_dir/runner.sh"
-  ' _ "$dir" "$fault" "$repo" >"$dir/out" 2>"$dir/err" || status=$?
+TAILSCALE_CASE
+  cat -- "$dir/runner.sh" >>"$dir/case.sh"
+  env -i PATH="$dir/bin:$PATH" "$BASH" "$dir/case.sh" "$dir" "$fault" "$repo" >"$dir/out" 2>"$dir/err" || status=$?
   [[ $status -eq $expected ]] || return 1
   if [[ $fault == unrecorded || $fault == multiline ]]; then
-    command='return 1' source="$dir/runner.sh"
+    command='return 1' source="$dir/case.sh"
     if [[ $fault == multiline ]]; then
       command="$(cat "$dir/multiline.sh")"$'\n' source="$dir/multiline.sh"
     fi
@@ -2045,9 +2048,13 @@ PY
     [[ ! -s $dir/out ]] || return 1
     [[ $(wc -l <"$dir/err") -eq 1 ]] || return 1
     [[ $(cat "$dir/err") =~ ^sandbox-shots:\ aborted\ scene=tailscale-section\ mode=dark\ command="$command"\ source="$source":[1-9][0-9]*\ status=1$ ]] || return 1
+  elif [[ $fault == array ]]; then
+    [[ ! -s $dir/out && $(tail -n 1 -- "$dir/err") == 'sandbox-shots: incomplete scene=tailscale-section mode=dark' ]] || return 1
   elif [[ $fault == arith ]]; then
     # Bash's own error line comes first; the run prints no verdict.
     [[ ! -s $dir/out && $(tail -n 1 -- "$dir/err") =~ ^sandbox-shots:\ aborted\ scene=tailscale-section\ mode=dark\ .*\ status=1$ ]] || return 1
+  elif [[ $fault == unset ]]; then
+    [[ ! -s $dir/out && -s $dir/err ]] || return 1
   else
     [[ ! -s $dir/err ]] || return 1
   fi
@@ -2064,6 +2071,8 @@ read 1 yes
 unrecorded 1 no
 multiline 1 no
 arith 1 no
+unset 1 no
+array 1 no
 TAILSCALE_STOP_CASES
 }
 tailscale_stop_source="$tmp/tailscale-stop-source.sh"

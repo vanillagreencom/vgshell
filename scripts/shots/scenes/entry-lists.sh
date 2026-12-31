@@ -144,20 +144,15 @@ PYWIDE
 
 # entry_lists_run MODE BODY FRAME...: BODY, one scene's steps, then a failure
 # unless it reached entry_lists_finish and took each FRAME, WIDTH-LIST of its
-# name. Bash drops the runner's whole scene loop at an expansion error such
-# as a bad array index, runs no ERR trap and nothing after the error in
-# here, so the scene counts one failure before its first step and takes it
-# back after its last: an error between the two leaves it standing. A scene
-# whose device fakes are not measured ran no step and says so itself.
+# name. A scene whose device fakes are not measured ran no step and says
+# so itself. The runner owns expansion errors that stop the scene loop.
 entry_lists_state=""
 entry_lists_run() {
   local mode="$1" body="$2" frame
   shift 2
   entry_lists_state=started
   printf 'entry-lists: scene=%s mode=%s state=started\n' "$body" "$mode"
-  failures=$((failures + 1))
   "$body" "$mode"
-  failures=$((failures - 1))
   printf 'entry-lists: scene=%s mode=%s state=%s\n' "$body" "$mode" "$entry_lists_state"
   [[ $entry_lists_state != unmeasured ]] || return 0
   [[ $entry_lists_state == finished ]] || fail "$body stopped before its end"
