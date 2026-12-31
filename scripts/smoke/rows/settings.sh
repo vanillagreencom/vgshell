@@ -31,7 +31,7 @@
 # The Bar's Open with select reads the browser profiles when it opens, and
 # a calendar day opens in the profile chosen.
 # The disabled Jarvis page's Home folder field, fed by the homes Jarvis
-# publishes, offers only Custom… while Jarvis publishes none, and its Voice
+# publishes, draws no control and says once why, and its Voice
 # field retains its attached guidance while voices are unreported. Its Voice
 # provider field offers ElevenLabs in words.
 # The window takes the shown page's height on each page or tab change at
@@ -555,11 +555,26 @@ expect "the window toggles the bare fixture back on from its page" ok ipc smoke 
 expect_poll "the window's rows show the bare fixture enabled after its page's readings" '{"acme.bare": true, "acme.probe": true, "vgs.bar": true}' manager_rows
 expect "the window opens the Jarvis page" ok ipc smoke invokeInstance window vgs.settings openPlugin vgs.jarvis
 expect_poll "the Jarvis page opens on Settings" 0 settings_tab
+# field_unread KEY LABEL ID: what the page draws of plugin ID's field KEY,
+# as [the reply of its select's reader, the texts of each field labelled
+# LABEL]. A plugin that is off publishes no choices, so nothing can read
+# the field's choice: field_unread_want LABEL is its label and the one
+# sentence that says so, with no control.
+field_unread() {
+  local reader texts
+  reader="$(ipc smoke invokeInstance window vgs.settings fieldChoice "{\"id\":\"$3\",\"key\":\"$1\"}")" || return
+  texts="$(ipc smoke itemTexts window vgs.settings SettingField)" || return
+  python3 -c 'import json,sys
+reader,texts,label=sys.argv[1:]
+print(json.dumps([reader if not reader.startswith("{") else "select", [row for row in json.loads(texts) if row and row[0] == label]]) if texts.startswith("[") else texts)' "$reader" "$texts" "$2"
+}
+# loads: shell/Commons/SettingValues.js -- the row reads the shipped sentence from this file
+field_unread_text="$(node -e 'process.stdout.write(require("./bin/lib/qml-library.js").load("shell/Commons/SettingValues.js").CHOICE_UNREAD)')" \
+  && [[ -n $field_unread_text ]] || { fail "the sentence of an unread choice is unreadable"; return 1; }
+field_unread_want() { python3 -c 'import json,sys; print(json.dumps(["no-select", [sys.argv[1:]]]))' "$1" "$field_unread_text"; }
 # The Jarvis Home folder field: a Select fed by the homes Jarvis publishes.
-# Disabled, Jarvis publishes none, so it offers only Custom…, unset.
 home_field() { ipc smoke invokeInstance window vgs.settings fieldChoice "{\"id\":\"vgs.jarvis\",\"key\":\"$1\"}"; }
-home_state() { home_field home | py_reply 'import json,sys; d=json.load(sys.stdin); print(json.dumps([[m["label"] for m in d["model"]], d["value"], d["enabled"]]))'; }
-expect_poll "the disabled Jarvis page's Home folder field offers only Custom\u2026, unset" '[["Custom\u2026"], "", false]' home_state
+expect_poll "the disabled Jarvis page's Home folder field draws no control and says once why" "$(field_unread_want "Home folder")" field_unread home "Home folder" vgs.jarvis
 expect "control: a field the Jarvis page lacks reads absent" absent home_field homeFolder
 # Voice hides with no voices reported: its ElevenLabs guidance is a Details fact.
 expect "the disabled Jarvis page hides Voice with no voices reported" absent home_field voice
@@ -1767,12 +1782,19 @@ expect_poll "the restored fixture's list row resolves by its chevron" drawn bare
 expect_poll "the restored optional tool marks nothing" absent bare_mark Badge 1
 expect "the window opens the status fixture's page again" ok ipc smoke invokeInstance window vgs.settings openPlugin acme.status
 expect "disabling the status fixture from its page is allowed" ok ipc smoke invokeInstanceArgs window vgs.settings setEnabled '{"args":["acme.status", false]}'
-expect_poll "a disabled plugin's dynamic Select is read-only and has no offered choices" '[-1, "", "", false]' device_state
+expect_poll "a disabled plugin's field fed by its choices draws no control and says once why" "$(field_unread_want Device)" field_unread device Device acme.status
 settings_details
 expect_poll "a disabled plugin's Details draws no reading" '[]' drawn_status
 settings_settings
 expect_poll "a disabled plugin draws no Needs attention, and keeps its extras" '["Extras"]' section_names
 expect "a disabled plugin draws no step" '"rows=0"' token_drawn
+expect "enabling the status fixture from its page is allowed" ok ipc smoke invokeInstanceArgs window vgs.settings setEnabled '{"args":["acme.status", true]}'
+expect_poll "the enabled fixture's service has its status capability again" '"ok"' ipc smoke readInstance service acme.status startReply
+expect "the enabled fixture offers devices again" ok ipc acme.status invoke set 'devices=[{"label":"Alpha","value":"a"},{"label":"Beta","value":"b"}]'
+expect_poll "the Device select returns with the plugin" '[0, "Alpha", "", true]' device_state
+expect "the returned select lists the published choices, then Custom…" '[{"label": "Alpha", "value": ""}, {"label": "Beta", "value": "b"}, {"label": "Custom\u2026", "custom": true}]' device_model
+expect "disabling the status fixture again is allowed" ok ipc smoke invokeInstanceArgs window vgs.settings setEnabled '{"args":["acme.status", false]}'
+expect_poll "the Device select leaves with the plugin again" "$(field_unread_want Device)" field_unread device Device acme.status
 expect "the window opens the notifications' page" ok ipc smoke invokeInstance window vgs.settings openPlugin vgs.notifications
 expect_poll "the notifications' page opens on its Settings tab" 0 settings_tab
 # The workspace key list stands beside its Settings choice when photos are
