@@ -60,7 +60,7 @@ Item {
             errors: [],
             setupLifecycle: { enabled: true, startState: "running", failureExplanation: "" }
         }, fields);
-        row.fieldRows = PluginLogic.fieldRows(row.schema, {});
+        row.fieldRows = PluginLogic.fieldRows(row.schema);
         return row;
     }
 
@@ -91,10 +91,10 @@ Item {
     readonly property var detailedRow: pluginRow({
         id: "acme.detailed",
         name: "Detailed",
-        description: Array(14).fill("This sentence makes the description of the plugin long enough to wrap over several lines of the Details tab.").join(" ")
+        description: Array(10).fill("This sentence makes the description of the plugin long enough to wrap over several lines of the Details tab.").join(" ")
     })
 
-    // A second page with a Setup tab: one setup step.
+    // A second page, with one setup step.
     readonly property var setupRow: pluginRow({ id: "acme.setup", name: "Setup steps",
         status: PluginLogic.statusRows({ status: { step: { type: "state", label: "Step", setup: true } } }, {}) })
 
@@ -237,16 +237,16 @@ Item {
         }
 
         // Each tab the page switches to is reported, so a plugin can read
-        // what only its Setup tab shows while that tab shows.
+        // what only its Settings tab shows while that tab shows.
         function test_the_window_reports_each_tab_it_shows() {
             const window = opened(JSON.stringify({ plugin: "acme.long" }));
             const p = parts(window);
-            compare(p.tabs.model, ["Settings", "Setup", "Details"]);
+            compare(p.tabs.model, ["Settings", "Details"]);
             const last = () => fakeManager.viewed[fakeManager.viewed.length - 1];
             p.tabs.currentIndex = 1;
-            tryVerify(() => JSON.stringify(last()) === JSON.stringify(["acme.long", "Setup"]), 5000, "the Setup tab is reported");
-            p.tabs.currentIndex = 2;
             tryVerify(() => JSON.stringify(last()) === JSON.stringify(["acme.long", "Details"]), 5000, "the Details tab is reported");
+            p.tabs.currentIndex = 0;
+            tryVerify(() => JSON.stringify(last()) === JSON.stringify(["acme.long", "Settings"]), 5000, "the Settings tab is reported");
             window.showList(Qt.OtherFocusReason);
             tryVerify(() => JSON.stringify(last()) === JSON.stringify(["", ""]), 5000, "the list reports no tab");
         }
@@ -254,9 +254,9 @@ Item {
         // A page opens on the tab it names, and the window reports the page
         // with that tab alone, never with the tab the last page showed,
         // which a new page keeps by name until its open moves it: Jarvis
-        // reads its package drift on its Setup tab's opening (D126), so a
-        // Setup tab the page only passed through would start a check.
-        // [the page Setup shows first, whether the list shows between,
+        // reads its package drift on its Settings tab's opening (D126), so a
+        // Settings tab the page only passed through would start a check.
+        // [the page Details shows first, whether the list shows between,
         // the page then opened on Settings].
         function test_an_opened_page_reports_only_its_settled_tab_data() {
             return [
@@ -267,11 +267,11 @@ Item {
         }
         function test_an_opened_page_reports_only_its_settled_tab(data) {
             fakeManager.plugins = root.fewRows.concat([root.setupRow]);
-            const window = opened(JSON.stringify({ plugin: "acme.long", tab: "Setup" }));
-            tryCompare(fakeManager, "viewed", [["acme.long", "Setup"]], 5000, "a page opened on Setup is reported on Setup alone");
+            const window = opened(JSON.stringify({ plugin: "acme.long", tab: "Details" }));
+            tryCompare(fakeManager, "viewed", [["acme.long", "Details"]], 5000, "a page opened on Details is reported on Details alone");
             if (data.list) {
                 window.showList(Qt.OtherFocusReason);
-                tryCompare(fakeManager, "viewed", [["acme.long", "Setup"], ["", ""]], 5000, "the list shows no plugin's page");
+                tryCompare(fakeManager, "viewed", [["acme.long", "Details"], ["", ""]], 5000, "the list shows no plugin's page");
             }
             fakeManager.viewed = [];
             compare(window.openPlugin(data.target, Qt.OtherFocusReason, "Settings"), "ok");
@@ -302,7 +302,7 @@ Item {
         function test_plugin_tabs_stay_pinned_and_switch_from_the_end() {
             const window = opened('{"plugin":"acme.long"}');
             const p = parts(window);
-            compare(p.tabs.model, ["Settings", "Setup", "Details"]);
+            compare(p.tabs.model, ["Settings", "Details"]);
             const strip = p.page.stickyTabs;
             const surface = descendants(p.page).find(item => item.objectName === "stickyTabsSurface");
             const scroll = p.page.scrollArea;
@@ -314,8 +314,8 @@ Item {
             scroll.contentY = 0;
             rendered(window);
             const restTop = strip.mapToItem(p.page, 0, 0).y;
-            const firstRow = descendants(p.settings).find(item => item.label === "Enabled");
-            verify(firstRow !== undefined, "the Settings page has its first switch row");
+            const firstRow = descendants(p.settings).find(item => item instanceof NeedsAttention);
+            verify(firstRow !== undefined && firstRow.visible, "the Settings page has its first group");
             const track = descendants(strip.background).find(item => item.objectName === "track");
             verify(track !== undefined, "the pinned tab strip has its rule");
             compare(track.mapToItem(p.page, 0, 0).x, p.pane.contentInset,
@@ -323,12 +323,12 @@ Item {
             compare(track.mapToItem(p.page, track.width, 0).x, p.page.width - p.pane.contentInset,
                 "the tab rule ends at the header's opposite inner edge");
             compare(track.mapToItem(p.page, 0, 0).x, firstRow.mapToItem(p.page, 0, 0).x,
-                "the tab rule and content rows share their left edge");
-            compare(track.width, firstRow.width, "the tab rule and content rows span the same width");
+                "the tab rule and the content share their left edge");
+            compare(track.width, firstRow.width, "the tab rule and the content span the same width");
             function contentGap() {
                 return firstRow.mapToItem(scroll, 0, 0).y + scroll.contentY - strip.mapToItem(scroll, 0, strip.height).y;
             }
-            compare(contentGap(), Theme.stack.section, "the first row follows the tab strip by the section spacing token");
+            compare(contentGap(), Theme.stack.section, "the first group follows the tab strip by the section spacing token");
 
             compare(surface.color, Qt.color(Theme.surface.level.raised.background), "the cover matches the application window's raised background");
             compare(surface.mapToItem(scroll, 0, 0).y, scroll.focusInset + scroll.clipPadding,
@@ -337,7 +337,7 @@ Item {
                 "the fade becomes visible below the pinned tabs");
             compare(scroll.fadeTopInset, surface.mapToItem(scroll, 0, 0).y + surface.height - scroll.focusInset - scroll.clipPadding,
                 "the mask keeps the pinned tab band opaque before fading the page");
-            const names = ["Settings", "Setup", "Details"];
+            const names = ["Settings", "Details"];
             function verifyLabelsDraw() {
                 for (const name of names) {
                     const button = descendants(strip).find(item => item.text === name && item.checked !== undefined);
@@ -508,6 +508,30 @@ Item {
             p.tabs.currentIndex = 0;
             rendered(window);
             tryCompare(window, "implicitHeight", height);
+        }
+
+        function test_a_tall_details_tab_takes_the_cap_and_scrolls() {
+            const tall = root.pluginRow({ id: "acme.tall", name: "Tall",
+                description: Array(3).fill(root.detailedRow.description).join(" ") });
+            fakeManager.plugins = [tall];
+            const window = opened('{"plugin":"acme.tall"}');
+            const p = parts(window);
+            const scroll = p.page.scrollArea;
+            const height = window.implicitHeight;
+            const settingsChrome = p.pane.uncappedHeight - p.settings.height;
+            verify(fits(scroll), "Settings fits before the tab change");
+            p.tabs.currentIndex = 1;
+            rendered(window);
+            tryCompare(window, "implicitHeight", cap());
+            compare(p.pane.uncappedHeight, settingsChrome + p.details.height, "Details keeps its full height");
+            compare(p.pane.cappedHeight, cap(), "the pane takes the cap on Details");
+            verify(p.pane.uncappedHeight > cap(), "Details runs past the cap");
+            verify(scroll.overflowing, "a tall Details tab scrolls");
+            compare(scroll.contentHeight - scroll.height, p.pane.uncappedHeight - cap(), "only the excess height scrolls");
+            p.tabs.currentIndex = 0;
+            rendered(window);
+            tryCompare(window, "implicitHeight", height);
+            verify(fits(scroll) && !scroll.overflowing, "Settings fits again");
         }
 
         function test_a_short_list_takes_its_content_height() {

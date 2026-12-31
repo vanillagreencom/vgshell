@@ -403,13 +403,13 @@ FocusScope {
         if (reach.cause === "package-unread")
             return blocked + "the Jarvis package in your home folder did not answer as expected.";
         if (reach.cause === "package")
-            return blocked + "the Jarvis package in your home folder has no session program.\n[Repair session](page:vgs.jarvis/Setup/sessionStart)";
+            return blocked + "the Jarvis package in your home folder has no session program.\n[Repair session](page:vgs.jarvis/Settings/sessionStart)";
         if (reach.cause === "not-set-up")
-            return blocked + "this home folder is not a Jarvis home yet.\n[Set up home](page:vgs.jarvis/Setup/setupHome)";
+            return blocked + "this home folder is not a Jarvis home yet.\n[Set up home](page:vgs.jarvis/Settings/setupHome)";
         if (reach.kind === "unavailable")
             return blocked + "the Jarvis package in your [Home folder](page:vgs.jarvis/Settings/home) cannot be opened.";
         if (reach.cause === "setting-invalid")
-            return "Jarvis could not read the main computer's name. Check [Jarvis main on Setup](page:vgs.jarvis/Setup/jarvisMain).";
+            return "Jarvis could not read the main computer's name. Check [Main computer](page:vgs.jarvis/Settings/jarvisMain).";
         if (reach.cause === "forward-confirm-invalid")
             return blocked + "the Jarvis package in your home folder has a forward confirmation setting that is not on or off.";
         const destination = "Requests that need your main Jarvis go to " + reach.host + ". ";

@@ -23,17 +23,24 @@ import qs.Ui
 // divided alike whatever holds it. `inkAbove` and `inkBelow` are where
 // the first shown group's drawn content starts and the last one's ends, so
 // an outer list and a section after the list measure from that ink.
-// `boxed` draws the groups as the rows of one outlined box, each padded by
-// itself: a row starts where the one above it ends, the hairline runs on
-// that edge from side to side, and the box is what a neighbour measures
-// from. The box has no fill, so a fill inside a row stands out in it.
+// `boxed` draws the groups as the rows of one outlined box: the hairline
+// between two runs from side to side on the upper row's own bottom edge,
+// after its padding, and the box is what a neighbour measures from; a
+// list with no row draws none. Each
+// row is padded by itself, as an entry with a plate of its own is, or, while
+// `padsRows` holds, by the box, `groupList.paddingX` at its sides and
+// `groupList.paddingY` above and below it, as a section's key/value rows
+// are. The box has no fill, so a fill inside a row stands out in it.
 Item {
     id: root
 
     default property alias groups: column.data
 
     property bool boxed: false
+    property bool padsRows: false
     readonly property real frame: boxed ? Theme.card.borderWidth : 0
+    readonly property real sidePadding: boxed && padsRows ? Theme.groupList.paddingX : 0
+    readonly property real rowPadding: boxed && padsRows ? Theme.groupList.paddingY : 0
 
     readonly property real inkAbove: boxed ? 0 : column.shown.length === 0 ? 0 : Theme.inkAbove(column.shown[0])
     readonly property real inkBelow: boxed ? 0 : height - column.height + (column.shown.length === 0 ? 0 : Theme.inkBelow(column.shown[column.shown.length - 1]))
@@ -46,7 +53,7 @@ Item {
     }
     // The y of each hairline, one per gap between two shown groups.
     readonly property var hairlines: column.shown.slice(1).map((child, i) => {
-        if (boxed) return column.y + column.tops[i + 1] - Theme.divider.thickness;
+        if (boxed) return column.y + column.tops[i + 1] - rowPadding - Theme.divider.thickness;
         const above = column.tops[i] + column.shown[i].height - Theme.inkBelow(column.shown[i]);
         return Math.round((above + column.tops[i + 1] + Theme.inkAbove(child) - Theme.divider.thickness) / 2);
     })
@@ -58,11 +65,11 @@ Item {
     // the other while those bindings still run.
     // https://doc.qt.io/qt-6/qml-qtquick-controls-control.html#availableWidth-prop
     width: parent instanceof T.Control ? parent.availableWidth : parent ? parent.width : implicitWidth
-    implicitWidth: column.implicitWidth + 2 * frame
-    implicitHeight: column.implicitHeight + 2 * frame
+    implicitWidth: column.implicitWidth + 2 * (frame + sidePadding)
+    implicitHeight: column.shown.length === 0 ? 0 : column.implicitHeight + 2 * frame
 
     Rectangle {
-        visible: root.boxed
+        visible: root.boxed && column.shown.length > 0
         anchors.fill: parent
         color: "transparent"
         radius: Theme.card.radius
@@ -78,9 +85,9 @@ Item {
         readonly property var shown: children.filter(child => child.visible && child.width > 0 && child.height > 0)
         readonly property var tops: {
             const out = [];
-            let y = 0;
+            let y = root.rowPadding;
             shown.forEach((child, i) => {
-                if (i > 0) y += root.boxed ? Theme.divider.thickness : Theme.groupList.gap - root.headingLift(child);
+                if (i > 0) y += root.boxed ? 2 * root.rowPadding + Theme.divider.thickness : Theme.groupList.gap - root.headingLift(child);
                 out.push(y);
                 y += child.height;
             });
@@ -89,11 +96,11 @@ Item {
 
         function place() { shown.forEach((child, i) => { child.y = tops[i]; }); }
 
-        x: root.frame
+        x: root.frame + root.sidePadding
         y: root.frame
-        width: root.width - 2 * root.frame
+        width: root.width - 2 * x
         implicitWidth: Math.max(0, ...shown.map(child => child.width))
-        implicitHeight: shown.length === 0 ? 0 : tops[tops.length - 1] + shown[shown.length - 1].height
+        implicitHeight: shown.length === 0 ? 0 : tops[tops.length - 1] + shown[shown.length - 1].height + root.rowPadding
         onTopsChanged: place()
         Component.onCompleted: place()
     }

@@ -1,6 +1,6 @@
 # Sourced by scripts/sandbox-shots.sh.
 
-scene_jarvis-role_ships() { [[ $manager_scene == settings && $has_setup_tab == true ]] && ships_plugin vgs.jarvis; }
+scene_jarvis-role_ships() { [[ $manager_scene == settings && $has_tab_pages == true ]] && ships_plugin vgs.jarvis; }
 
 scene_jarvis-role_setup() {
   expect_poll "Settings is enabled for the Jarvis role scenes" True plugin_enabled vgs.settings
@@ -142,7 +142,7 @@ scene_jarvis-role() { # MODE
       fi
       shots_baseline_safety expect_poll "the role row shows its $role reading" "$label" jarvis_status_text jarvisMain
     fi
-    shots_baseline_safety expect_poll "Setup shows the $role role and session controls for this revision" "$want" jarvis_role_setup_rows
+    shots_baseline_safety expect_poll "the page shows the $role role and session controls for this revision" "$want" jarvis_role_setup_rows
     [[ $failures == "$before" ]] || return 1
     label="$(jarvis_status_label "$key")" || return 1
     jarvis_label_shot "jarvis-role-$mode-$role-setup" "$label" 96

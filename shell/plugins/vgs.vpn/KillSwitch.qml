@@ -30,55 +30,59 @@ Section {
         replied(shell.ipc.call("kill-switch", mode), "VGS could not save the kill switch setting.");
     }
 
-    Field {
-        objectName: "vpn-kill-switch-field"
-        width: parent.width
-        inline: true
-        label: "Block on VPN drop"
-        info: "If a VPN started in VGS drops, traffic stays blocked until it reconnects or you turn it off in VGS.\nTurning the VPN off elsewhere keeps the block.\nThe block stays active when VGS closes and after a restart.\nIt works only with WireGuard profiles.\nTurn on Local network to use containers and virtual machines."
-            + (root.view.setup ? "\n" + root.view.hint + "." : "")
-            + (root.view.countInfo === "" ? "" : "\n" + root.view.countInfo)
-        hint: !root.view.setup && root.view.tone === "" ? root.view.hint : ""
-        error: root.view.tone === "danger" ? root.view.hint : ""
+    GroupList {
+        boxed: true
+        padsRows: true
+        Field {
+            objectName: "vpn-kill-switch-field"
+            width: parent.width
+            inline: true
+            label: "Block on VPN drop"
+            info: "If a VPN started in VGS drops, traffic stays blocked until it reconnects or you turn it off in VGS.\nTurning the VPN off elsewhere keeps the block.\nThe block stays active when VGS closes and after a restart.\nIt works only with WireGuard profiles.\nTurn on Local network to use containers and virtual machines."
+                + (root.view.setup ? "\n" + root.view.hint + "." : "")
+                + (root.view.countInfo === "" ? "" : "\n" + root.view.countInfo)
+            hint: !root.view.setup && root.view.tone === "" ? root.view.hint : ""
+            error: root.view.tone === "danger" ? root.view.hint : ""
 
-        RowAction {
-            objectName: "vpn-kill-switch-setup"
-            visible: root.view.setup
-            text: "Set up"
-            onClicked: root.replied(root.shell.status.act("killSwitch"), "VGS could not open the kill switch setup.")
-        }
-        Switch {
-            objectName: "vpn-kill-switch-toggle"
-            visible: !root.view.setup
-            size: "sm"
-            Accessible.name: "Block traffic if the VPN drops"
-            checked: root.view.switchOn
-            disabledReason: root.view.reason
-            onToggled: {
-                const wanted = checked;
-                checked = Qt.binding(() => root.view.switchOn);
-                root.setMode(wanted ? "block" : "off");
+            RowAction {
+                objectName: "vpn-kill-switch-setup"
+                visible: root.view.setup
+                text: "Set up"
+                onClicked: root.replied(root.shell.status.act("killSwitch"), "VGS could not open the kill switch setup.")
+            }
+            Switch {
+                objectName: "vpn-kill-switch-toggle"
+                visible: !root.view.setup
+                size: "sm"
+                Accessible.name: "Block traffic if the VPN drops"
+                checked: root.view.switchOn
+                disabledReason: root.view.reason
+                onToggled: {
+                    const wanted = checked;
+                    checked = Qt.binding(() => root.view.switchOn);
+                    root.setMode(wanted ? "block" : "off");
+                }
             }
         }
-    }
-    Field {
-        objectName: "vpn-kill-switch-lan-field"
-        width: parent.width
-        visible: root.view.lanShown
-        inline: true
-        label: "Local network"
-        info: Logic.KILL_LAN_HINT + "."
+        Field {
+            objectName: "vpn-kill-switch-lan-field"
+            width: parent.width
+            visible: root.view.lanShown
+            inline: true
+            label: "Local network"
+            info: Logic.KILL_LAN_HINT + "."
 
-        Switch {
-            objectName: "vpn-kill-switch-lan"
-            size: "sm"
-            Accessible.name: "Allow local network"
-            checked: root.view.lanOn
-            disabledReason: root.view.reason
-            onToggled: {
-                const wanted = checked;
-                checked = Qt.binding(() => root.view.lanOn);
-                root.setMode(wanted ? "block-lan" : "block");
+            Switch {
+                objectName: "vpn-kill-switch-lan"
+                size: "sm"
+                Accessible.name: "Allow local network"
+                checked: root.view.lanOn
+                disabledReason: root.view.reason
+                onToggled: {
+                    const wanted = checked;
+                    checked = Qt.binding(() => root.view.lanOn);
+                    root.setMode(wanted ? "block-lan" : "block");
+                }
             }
         }
     }

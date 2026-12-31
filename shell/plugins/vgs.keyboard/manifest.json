@@ -51,7 +51,7 @@
         }
       ],
       "allowCustom": true,
-      "group": "Input Sources"
+      "group": "Input sources"
     },
     "variants": {
       "type": "string",
@@ -63,7 +63,7 @@
         }
       ],
       "allowCustom": true,
-      "group": "Input Sources"
+      "group": "Input sources"
     },
     "options": {
       "type": "string",
@@ -91,7 +91,7 @@
         }
       ],
       "allowCustom": true,
-      "group": "Modifier Options"
+      "group": "Modifier options"
     },
     "repeatRate": {
       "type": "number",
@@ -100,7 +100,7 @@
       "max": 200,
       "step": 1,
       "unit": "/s",
-      "group": "Key Repeat"
+      "group": "Key repeat"
     },
     "repeatDelay": {
       "type": "number",
@@ -109,12 +109,12 @@
       "max": 2000,
       "step": 1,
       "unit": "ms",
-      "group": "Key Repeat"
+      "group": "Key repeat"
     },
     "numlockByDefault": {
       "type": "boolean",
       "label": "Num Lock on at startup",
-      "group": "Modifier Options"
+      "group": "Modifier options"
     }
   },
   "hyprland": {

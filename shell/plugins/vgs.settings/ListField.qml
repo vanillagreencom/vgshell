@@ -5,8 +5,8 @@ import qs.Ui
 
 // The editor of one `list` schema entry (Pads.js): one group per item, each
 // of its fields drawn by SettingField as the page draws a flat entry, with
-// its Remove, the trash mark alone (RowAction's `removesItem`), after
-// the first field's value when there's room or below the item otherwise,
+// its Remove, the trash mark alone (RowAction's `removesItem`), inside the
+// item at its right end, on the first field's line,
 // and an Add action, which appends an item of the
 // entry's `defaults` under the lowest whole number no item names. That
 // number is the item's storage key and names nothing the user chose, so no
@@ -80,15 +80,12 @@ Column {
                 values: root.items
                 objectProp: "name"
             }
-            // Allocate the full item width to every field before placing
-            // Remove. The action never decides whether the fields stack.
+            // Every field ends before Remove, so an item's controls share
+            // one edge.
             Item {
                 id: itemGroup
                 required property var modelData
                 required property int index
-                readonly property Item firstField: itemFields.children.find(child => child instanceof SettingField) ?? null
-                readonly property real removeStart: firstField === null ? width : firstField.valueEnd + Theme.stack.inline
-                readonly property bool removeBelow: removeStart + remove.width > width - Theme.field.paddingX
                 width: groups.width
                 implicitHeight: Math.max(itemFields.height, remove.y + remove.height)
 
@@ -98,7 +95,7 @@ Column {
 
                 Column {
                     id: itemFields
-                    width: itemGroup.width
+                    width: Math.max(0, itemGroup.width - remove.width - Theme.stack.inline)
                     spacing: Theme.stack.row
 
                     Repeater {
@@ -121,8 +118,8 @@ Column {
 
                 RowAction {
                     id: remove
-                    x: itemGroup.removeBelow ? Theme.field.paddingX : itemGroup.removeStart
-                    y: itemGroup.removeBelow ? itemFields.height + Theme.field.gap : Math.round((Theme.row.height - height) / 2)
+                    x: itemGroup.width - width
+                    y: Math.round((Theme.row.height - height) / 2)
                     text: "Remove"
                     removesItem: true
                     enabled: root.editable

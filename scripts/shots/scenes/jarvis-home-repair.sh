@@ -91,7 +91,7 @@ JSHOMEREPAIR
       complete|done-failed-*)
         if "$package"; then jarvis_label_shot "$name" "$(jarvis_status_label setupPackage)" 96
         else jarvis_label_shot "$name" "$(jarvis_status_label setupHome)" 96; fi ;;
-      *) jarvis_anchor_shot "$name" SectionHeader Setup ;;
+      *) jarvis_home_step_shot "$name" ;;
     esac
     clone_record "$name" settings
     page_state_record "$name" "$1" vgs.jarvis

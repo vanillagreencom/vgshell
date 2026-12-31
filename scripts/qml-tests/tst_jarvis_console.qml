@@ -1802,12 +1802,12 @@ Item {
                 { tag: "reachable", reach: { kind: "satellite", host: "cachy", reachable: true, cause: "", checkedAt: checkedAt }, shown: true, warning: false, link: "", checked: true },
                 { tag: "uncontacted", reach: { kind: "satellite", host: "cachy", reachable: null, cause: "", checkedAt: null }, shown: true, warning: false, link: "" },
                 { tag: "unanswered", reach: { kind: "satellite", host: "cachy", reachable: false, cause: "main-unreachable", checkedAt: checkedAt }, shown: true, warning: true, link: "", checked: true },
-                { tag: "setting", reach: { kind: "satellite", host: "cachy", reachable: null, cause: "setting-invalid", checkedAt: null }, shown: true, warning: true, link: "page:vgs.jarvis/Setup/jarvisMain" },
+                { tag: "setting", reach: { kind: "satellite", host: "cachy", reachable: null, cause: "setting-invalid", checkedAt: null }, shown: true, warning: true, link: "page:vgs.jarvis/Settings/jarvisMain" },
                 { tag: "forward-confirm", reach: { kind: "satellite", host: "cachy", reachable: true, cause: "forward-confirm-invalid", checkedAt: checkedAt }, shown: true, warning: true, link: "" },
                 { tag: "old", reach: unavailable("package-old"), shown: true, warning: true, link: "" },
                 { tag: "unanswering", reach: unavailable("package-unread"), shown: true, warning: true, link: "" },
-                { tag: "package", reach: unavailable("package"), shown: true, warning: true, link: "page:vgs.jarvis/Setup/sessionStart" },
-                { tag: "not-set-up", reach: unavailable("not-set-up"), shown: true, warning: true, link: "page:vgs.jarvis/Setup/setupHome" },
+                { tag: "package", reach: unavailable("package"), shown: true, warning: true, link: "page:vgs.jarvis/Settings/sessionStart" },
+                { tag: "not-set-up", reach: unavailable("not-set-up"), shown: true, warning: true, link: "page:vgs.jarvis/Settings/setupHome" },
                 { tag: "home-link", reach: unavailable("home-link"), shown: true, warning: true, link: "page:vgs.jarvis/Settings/home" },
                 { tag: "no-home", reach: unavailable("no-home"), shown: true, warning: true, link: "page:vgs.jarvis/Settings/home" }
             ];

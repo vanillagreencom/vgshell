@@ -109,8 +109,8 @@ Item {
             compare(label(card, "Unreported credit"), null, "a pool with no value has no row");
             if (expected.length === 0) return;
             const heading = headings[0], primary = label(card, source.limit), first = reading(card, source.limit);
-            compare(heading.role, "label");
-            compare(heading.font.capitalization, Font.AllUppercase, "a capital label");
+            compare(heading.role, "subheader");
+            compare(heading.font.capitalization, Font.MixedCase, "sentence case");
             compare(String(heading.color), String(Qt.color(Theme.color.textMuted)), "muted ink, neither accent nor body");
             verify(heading.font.pixelSize < primary.font.pixelSize, "smaller than the body rows");
             const limits = source.windows.map(row => reading(card, row.name === "credits" ? source.limit
@@ -122,7 +122,7 @@ Item {
             const header = heading.parent.parent;
             const gap = () => header.mapToItem(card, 0, header.topPadding).y + Math.floor(header.titleCapTop)
                 - (lastLimit.mapToItem(card, 0, lastLimit.height).y - Math.floor(Theme.inkBelow(lastLimit)));
-            const wantGap = Theme.stack.heading - Theme.space.xs;
+            const wantGap = Theme.stack.section + Theme.stack.group;
             tryVerify(() => gap() === wantGap, 5000, "the heading settles");
             compare(gap(), wantGap, "one space step under a page heading's gap");
             let previous = heading;

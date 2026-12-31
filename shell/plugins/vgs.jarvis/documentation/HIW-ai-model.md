@@ -15,7 +15,7 @@ flowchart LR
 
 ## The app and account
 
-Provider and key on Settings names the app or key. An app is Claude Code, Codex, GitHub Copilot or Pi, with the account you signed in to in that app. A key is one you added for an AI provider under Providers and keys on Setup. Backup models lists the models Jarvis Voice tries in order when the answering app refuses or stops; a backup receives only the last request, not the earlier conversation.
+Provider and key on Settings names the app or key. An app is Claude Code, Codex, GitHub Copilot or Pi, with the account you signed in to in that app. A key is one you added for an AI provider under Providers and keys on the same tab. Backup models lists the models Jarvis Voice tries in order when the answering app refuses or stops; a backup receives only the last request, not the earlier conversation.
 
 Jarvis Voice runs an app in a private folder of its own, never in your Jarvis home, with the app's own memory and its own tools off. The app reaches this computer only through Jarvis Voice's actions. When the Account is an app, Jarvis, the long-running session, starts with that same app and account.
 
@@ -58,7 +58,7 @@ Jarvis Voice reports an action as done only when it reads the effect back. When 
 
 ## Your choices
 
-Provider and key and Backup models choose the AI model. They are Jarvis Voice's alone: a change never stops or starts Jarvis, the long-running session. Home folder chooses the Jarvis home, and Edit beside Instructions on Setup opens your instructions. Screen to cloud and Private windows choose what a screen read may send. Changing Provider and key, the Model or the Home folder ends the conversation.
+Provider and key and Backup models choose the AI model. They are Jarvis Voice's alone: a change never stops or starts Jarvis, the long-running session. Home folder chooses the Jarvis home, and Edit beside Instructions on Settings opens your instructions. Screen to cloud and Private windows choose what a screen read may send. Changing Provider and key, the Model or the Home folder ends the conversation.
 
 ## Related pages
 

@@ -30,8 +30,6 @@ QtObject {
         return null;
     }
     readonly property var allocation: rowSlot !== null && inputOwner === null && target.minimumWidth >= Theme.field.minWidth ? rowSlot.inputWidth : null
-    readonly property real availableWidth: rowSlot !== null ? rowSlot.availableWidth
-        : target.parent !== null ? Math.max(target.width, target.parent.width - target.x) : target.width
     onAllocationChanged: if (allocation === null) Qt.callLater(constrain)
 
     function constrain() {

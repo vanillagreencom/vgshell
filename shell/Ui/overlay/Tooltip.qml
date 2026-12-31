@@ -666,8 +666,8 @@ Item {
                 readonly property real countWidth: labelColumnWidth > 0 || valueColumnWidth > 0 ? labelColumnWidth + Theme.tooltip.gap + valueColumnWidth : 0
                 readonly property real detailWidth: Math.min(Math.max(detailColumn.maxColumn("detailWidth"), countWidth), root.maxWidth)
                 readonly property string detailRole: "itemHint"
-                // The role's faint text unless it falls short on the fill
-                // the tooltip's glass draws (Tokens.js tooltip.detail).
+                // The tooltip's own ink, which reads on the fill its
+                // glass draws (Tokens.js tooltip.detail).
                 readonly property color detailColor: Theme.tooltip.detail
                 readonly property real ringBelow: detailColumn.visible ? detailColumn.lastRingBelow() : titleLink.ringBelow
                 readonly property int lineWrapMode: Text.Wrap

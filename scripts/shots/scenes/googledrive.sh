@@ -2,6 +2,13 @@
 
 scene_googledrive_ships() { [[ $manager_scene == settings ]] && ships_plugin vgs.google-drive && tree_has shell/plugins/vgs.google-drive/GoogleDriveLogic.js "function headline("; }
 
+# The guide's callout on Settings, independent of the button in Details.
+cs_guide_shown() {
+  ipc smoke itemValues "$settings_kind" vgs.settings Callout visible,linkText | py_reply 'import json,sys
+rows = json.load(sys.stdin)
+print(any(row["visible"] and row["linkText"] == sys.argv[1] for row in rows))' "$1"
+}
+
 # Every state VGS-1314 sheets, over a local rclone remote that `block`
 # holds inside its copy and `fail` fails, and a keyring stand-in with one
 # file per account, under secrets/ for the plugin's service and
@@ -14,6 +21,9 @@ scene_googledrive_ships() { [[ $manager_scene == settings ]] && ships_plugin vgs
 # as its ID: a rename keeps it, as a rename on Drive keeps the object's ID.
 scene_googledrive() { # MODE
   local m="$1" cs="$sandbox/googledrive-$1" host_rclone host_node drive runner pairs_file cs_two_way=false
+  local cs_guide_step
+  cs_guide_step="$(python3 -c 'import json,sys; print("step" in json.load(open(sys.argv[1])).get("setupGuide", {}))' \
+    "$tree/shell/plugins/vgs.google-drive/manifest.json")" || { fail "the Google Drive guide declaration is unreadable"; return; }
   if tree_has shell/plugins/vgs.google-drive/manifest.json '"twoWaySync"'; then cs_two_way=true; fi
   # The node binary itself: a version manager's shim on PATH may not run
   # under the runner's environment, which the stand-in inherits.

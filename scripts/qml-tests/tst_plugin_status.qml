@@ -146,21 +146,21 @@ Item {
         // The tab the Settings window shows reaches the plugin whose page it
         // is alone, and a bound reader follows each report.
         function test_a_viewed_tab_reaches_only_its_plugin() {
-            PluginStatus.view("acme.a", "Setup");
-            compare([root.aTab, PluginStatus.viewedTabOf("acme.b")], ["Setup", ""]);
+            PluginStatus.view("acme.a", "Settings");
+            compare([root.aTab, PluginStatus.viewedTabOf("acme.b")], ["Settings", ""]);
             PluginStatus.view("acme.a", "Details");
             compare(root.aTab, "Details");
-            PluginStatus.view("acme.b", "Setup");
-            compare([root.aTab, PluginStatus.viewedTabOf("acme.b")], ["", "Setup"]);
+            PluginStatus.view("acme.b", "Settings");
+            compare([root.aTab, PluginStatus.viewedTabOf("acme.b")], ["", "Settings"]);
             PluginStatus.view("", "");
             compare([root.aTab, PluginStatus.viewedTabOf("acme.b"), PluginStatus.viewed], ["", "", ""]);
         }
 
         // A report names its page and tab together: a plugin's bound reader
         // never reads its page beside the tab the page before it showed, as
-        // Jarvis's Setup tab reader would start a package check on it.
+        // Jarvis's Settings tab reader would start a package check on it.
         function test_a_page_change_never_shows_the_last_pages_tab() {
-            PluginStatus.view("acme.b", "Setup");
+            PluginStatus.view("acme.b", "Settings");
             root.aTabs = [];
             PluginStatus.view("acme.a", "Settings");
             compare(root.aTabs, ["Settings"]);

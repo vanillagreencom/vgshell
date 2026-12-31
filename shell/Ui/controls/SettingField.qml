@@ -73,15 +73,13 @@ Column {
     // What the configuration holds, as a text editor shows it.
     readonly property string heldText: value === undefined ? "" : String(value)
     readonly property bool edited: editing(loader.item) || editing(customLoader.item) || editing(numberLoader.item)
-    // Whether the field ends in a description or an error line, which
-    // takes the room under it a Field takes (Theme.subTextRoom).
+    // Whether the field ends in its description or error line, which
+    // takes the room under it a Field takes (Theme.subTextRoom). The line
+    // stands under the label, above a custom editor.
     readonly property bool subText: numeric ? numberLoader.item !== null && numberLoader.item.subText
-        : (customVisible ? customField : primary).subText
+        : !customVisible && primary.subText
     // A key/value row: the row under it stands by ink (Field).
     readonly property bool keyValueRow: true
-    // The list editor places Remove after the same value column the
-    // primary and numeric editors receive.
-    readonly property real valueEnd: primary.valueX + primary.valueWidth
     signal apply(var value)
     signal openLink(var link)
     signal openPage(string page, string tab)
@@ -245,9 +243,9 @@ Column {
         referenced: root.referenced
         info: root.infoText
         labelTooltip: root.tooltipText
-        hint: root.customVisible ? "" : root.hintText
-        hintLink: root.customVisible ? "" : root.linkText
-        error: root.problem
+        hint: root.hintText
+        hintLink: root.linkText
+        error: customLoader.item !== null && customLoader.item.problemText ? customLoader.item.problemText : root.problem
         inline: true
         onHintLinkActivated: root.openDescriptionLink()
         onHintPageActivated: (page, tab) => root.openDescriptionPage(page, tab)
@@ -275,11 +273,6 @@ Column {
         width: root.width
         visible: root.customVisible && !root.numeric
         label: ""
-        hint: root.hintText
-        hintLink: root.linkText
-        onHintLinkActivated: root.openDescriptionLink()
-        onHintPageActivated: (page, tab) => root.openDescriptionPage(page, tab)
-        error: customLoader.item === null || customLoader.item.problemText === undefined ? "" : customLoader.item.problemText
         inline: true
 
         Loader {

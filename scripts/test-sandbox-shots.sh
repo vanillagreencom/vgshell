@@ -3742,7 +3742,7 @@ sandbox_vgshell() {
 }
 terminal_stand_in() { : >"$world/terminal-restored"; }
 capture_terminal_ready() { :; }
-settings_setup() {
+page_setup() {
   ! cmp -s -- "$world/original-gum" "$shim/gum" || return 1
   : >"$world/wrapper-reached"
   return 1
@@ -3961,7 +3961,7 @@ sandbox_vgshell() { [[ $1 == theme && $2 == apply ]]; judge apply "$3"; }
 terminal_stand_in() { :; }
 capture_terminal_ready() { :; }
 settings_count() { echo 1; }
-settings_setup() {
+page_setup() {
   [[ $(ipc smoke themeName) == "$want" ]] || return 99
   python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["name"]==sys.argv[2]' "$theme_state_dir/applied.json" "$want"
   : >"$world/terminal-theme-correct"

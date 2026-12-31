@@ -45,8 +45,14 @@ import "../foundation/KeyNavLogic.js" as KeyNavLogic
 // changes: `committed(key, index)` reports a captured combo, written as the
 // text field's judge writes it, `typed(text, index)` a typed one as
 // entered, and `cleared(index)` the clear button or Delete, which removes
-// that alternative. The buttons keep one place each in one order, shown or
-// not, so the box keeps one width as they come and go: the keyboard, on
+// that alternative. The buttons are tools of the row: they show while the
+// pointer is on the field, or on the row around it while its owner sets
+// `pointed`, while the field holds the keyboard focus and while the text
+// entry is open, and Tab reaches each at any time. They stand inside the
+// box at its trailing end, whose room the keys always leave free, so a
+// tool covers no key and moves nothing as it comes and goes; a box too
+// narrow to hold both keeps a line under it for them (`toolsBelow`).
+// Each keeps one place in one order, shown or not: the keyboard, on
 // every editable field and checked while the text entry is open; the clear
 // button, while the alternative edited holds a key and the text entry is
 // closed, so it never shows for a new alternative's edit; then the
@@ -79,7 +85,7 @@ FocusScope {
     Layout.minimumWidth: minimumWidth
     Layout.maximumWidth: maximumWidth
     width: Math.max(minimumWidth, Math.min(maximumWidth, implicitWidth))
-    InputWidth { id: allocation; target: root }
+    InputWidth { target: root }
 
     property var keys: []
     property var capture: null
@@ -113,6 +119,8 @@ FocusScope {
     property bool focusPreview: false
     property alias actions: actionRow.data
     property alias hintActions: hintActionRow.data
+    property bool pointed: false
+    readonly property bool toolsShown: visible && editable && (hover.hovered || pointed || activeFocus || typing)
     readonly property bool capturing: capture !== null && capture.holder === root
     // Whether the text entry is open: stored, since the entry's own
     // `visible` reads false under a hidden ancestor, and a typed key is
@@ -140,12 +148,16 @@ FocusScope {
     // border as their top, on one line or several.
     readonly property real inset: (Theme.textField.height - Theme.kbd.height) / 2
     readonly property real sidePadding: Theme.controlPadding(inset, Theme.textField.radius, Math.max(Theme.textField.height, box.height), box.implicitContentHeight)
-    // Width belongs to the visible input. The tools keep their places
-    // outside its trailing edge, as on every other settings input.
-    readonly property real room: width
-    readonly property bool toolsBelow: width + tools.width + line.spacing > allocation.availableWidth
-    readonly property real firstLineHeight: toolsBelow ? Theme.textField.height : 0
-    readonly property real inkEnd: Math.max(width, tools.x + tools.width)
+    // The tools stand as far from the border as from its top, `space.xs`
+    // after the keys' room.
+    readonly property real toolsInset: (Theme.textField.height - tools.height) / 2
+    readonly property real toolsRoom: tools.width + toolsInset + Theme.space.xs
+    readonly property bool toolsBelow: editable && width - inset - toolsRoom < Theme.field.minWidth
+    readonly property real endPadding: editable && !toolsBelow ? toolsRoom : sidePadding
+    // Keep the row's label beside the first line of keys, also when the
+    // tools or a hint stand below the box.
+    readonly property real firstLineHeight: toolsBelow || hint !== "" || line.inputHeight > Theme.textField.height
+        ? Theme.textField.height : 0
     readonly property var caps: capturing ? held : key === "" ? [] : key.split("+")
     // What the box draws, one group per alternative: the combo its caps
     // spell and the text that stands in while it has none. A new
@@ -156,7 +168,7 @@ FocusScope {
         const out = [];
         for (let i = 0; i < count; i++) {
             const combo = i === live ? held.join("+") : i < keys.length ? String(keys[i]) : "";
-            const text = i === live ? (held.length === 0 ? "Press keys, Escape to cancel" : "") : keys.length === 0 ? placeholder : "";
+            const text = i === live ? (held.length === 0 ? "Press the new keys" : "") : keys.length === 0 ? placeholder : "";
             out.push({ combo: combo, text: text });
         }
         return out;
@@ -344,10 +356,9 @@ FocusScope {
         onTriggered: root.remaining = Math.max(0, root.remaining - 1)
     }
 
-    // Idle rows need the glyph and its reserved space, not a button's
-    // focus ring, pointer handlers and tooltip. A pointer over the tools
-    // or keyboard focus in the field builds the real IconButtons before
-    // use. The slot itself enters the Tab chain while unloaded, so reverse
+    // An idle row needs a tool's reserved space, not its button's focus
+    // ring, pointer handlers and tooltip: the button is built as the tools
+    // show. The slot itself enters the Tab chain while unloaded, so reverse
     // Tab can reach its button too; the Loader then owns its destruction.
     // https://doc.qt.io/qt-6.8/qml-qtquick-loader.html
     component ToolSlot: FocusScope {
@@ -365,14 +376,6 @@ FocusScope {
         activeFocusOnTab: !control.active
         onActiveFocusChanged: if (activeFocus && control.item) control.item.forceActiveFocus(Qt.TabFocusReason)
 
-        Icon {
-            name: tool.iconName
-            size: Theme.button.size.sm.icon
-            color: tool.checked ? Theme.button.checked.foreground : Theme.color.textMuted
-            x: Math.floor((tool.width - size) / 2)
-            y: Math.floor((tool.height - size) / 2)
-            visible: !control.active
-        }
         Loader {
             id: control
             anchors.fill: parent
@@ -390,6 +393,8 @@ FocusScope {
         }
     }
 
+    HoverHandler { id: hover }
+
     Column {
         id: column
         width: parent.width
@@ -398,22 +403,21 @@ FocusScope {
         Item {
             id: line
             width: parent.width
-            readonly property real spacing: Theme.textField.gap
-            implicitHeight: root.toolsBelow ? (root.typing ? entry.height : box.height) + Theme.field.gap + tools.height
-                : Math.max(root.typing ? entry.height : box.height, tools.height)
+            readonly property real inputHeight: root.typing ? entry.height : box.height
+            implicitHeight: inputHeight + (root.toolsBelow ? Theme.field.gap + tools.height : 0)
 
             T.AbstractButton {
                 id: box
                 readonly property bool focusPreview: root.focusPreview
                 visible: !root.typing
                 focus: true
-                width: root.room
+                width: root.width
                 implicitWidth: Math.max(Theme.size.panel.sm / 2, implicitContentWidth + leftPadding + rightPadding)
                 implicitHeight: Math.max(Theme.textField.height, groupFlow.implicitHeight + 2 * root.inset)
                 leftPadding: root.sidePadding
                 // The countdown takes its room out of the box's content, so
                 // it widens the box only where a combo's caps fill it.
-                rightPadding: root.sidePadding + (countdownLabel.visible ? countdownLabel.width + Theme.space.sm : 0)
+                rightPadding: root.endPadding + (countdownLabel.visible ? countdownLabel.width + Theme.space.sm : 0)
                 enabled: root.editable
                 focusPolicy: root.editable ? Qt.StrongFocus : Qt.NoFocus
                 hoverEnabled: true
@@ -466,7 +470,7 @@ FocusScope {
                     id: countdownLabel
                     objectName: "listeningCountdown"
                     role: "item"
-                    x: box.width - root.sidePadding - width
+                    x: box.width - root.endPadding - width
                     anchors.verticalCenter: parent.verticalCenter
                     color: Theme.textField.placeholder
                     text: root.remaining + " s"
@@ -550,7 +554,7 @@ FocusScope {
                                         Label {
                                             id: prompt
                                             role: root.capturing ? "item" : "kbd"
-                                            width: Math.min(implicitWidth, Math.max(0, root.room - box.leftPadding - box.rightPadding))
+                                            width: Math.min(implicitWidth, Math.max(0, root.width - box.leftPadding - box.rightPadding))
                                             elide: Text.ElideRight
                                             color: Theme.textField.placeholder
                                             text: group.modelData.text
@@ -569,6 +573,7 @@ FocusScope {
                 property bool open: false
                 visible: open
                 width: box.width
+                rightPadding: root.endPadding
                 placeholderText: "MOD+KEY, such as SUPER+SPACE"
                 escapeReverts: true
                 committedText: root.key
@@ -577,14 +582,13 @@ FocusScope {
 
             Row {
                 id: tools
-                spacing: Theme.textField.gap
-                x: root.toolsBelow ? 0 : root.width + line.spacing
-                y: root.toolsBelow ? (root.typing ? entry.height : box.height) + Theme.field.gap : Math.round((line.height - height) / 2)
-                HoverHandler { id: toolsHover }
+                opacity: root.toolsShown ? 1 : 0
+                x: root.toolsBelow ? 0 : root.width - root.toolsInset - width
+                y: root.toolsBelow ? line.inputHeight + Theme.field.gap : Math.round((line.inputHeight - height) / 2)
                 ToolSlot {
                     iconName: "keyboard"
                     label: "Type the keys"
-                    inUse: root.visible && (root.activeFocus || toolsHover.hovered)
+                    inUse: root.toolsShown
                     visible: root.editable; checked: root.typing
                     onClicked: root.typing ? root.stopTyping() : root.startTyping()
                 }
@@ -593,7 +597,7 @@ FocusScope {
                     readonly property bool shown: root.key !== "" && !root.typing
                     iconName: "x"
                     label: root.keys.length > 1 ? "Remove " + PageReference.plain(ShortcutLabels.shortcutText(root.key).text) : "Unbind"
-                    inUse: root.visible && (root.activeFocus || toolsHover.hovered)
+                    inUse: root.toolsShown
                     visible: root.editable; enabled: root.editable && shown
                     opacity: shown ? 1 : 0
                     onClicked: root.cleared(root.editing)
@@ -604,9 +608,7 @@ FocusScope {
                 // (https://doc.qt.io/qt-6/qml-qtquick-row.html).
                 Item {
                     id: actionRow
-                    readonly property real spacing: Theme.textField.gap
                     width: children.reduce((sum, child) => sum + child.width, 0)
-                        + Math.max(0, children.length - 1) * spacing
                     height: children.reduce((most, child) => Math.max(most, child.height), 0)
                     onChildrenChanged: place()
                     onWidthChanged: place()
@@ -615,7 +617,7 @@ FocusScope {
                         let x = 0;
                         for (const child of children) {
                             child.x = x;
-                            x += child.width + spacing;
+                            x += child.width;
                         }
                     }
                 }

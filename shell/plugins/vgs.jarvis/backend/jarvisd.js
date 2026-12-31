@@ -683,7 +683,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                     satellite.refresh();
                     continue;
                 }
-                // The Setup tab's opening, or a finished update, asks for the
+                // The Settings tab's opening, or a finished update, asks for the
                 // selected home's package drift (Drift.js); another tab of the
                 // Jarvis page and a Voice start never do.
                 if (message.type === "intent" && message.intent === "home-drift") {

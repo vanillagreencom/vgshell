@@ -57,7 +57,7 @@ Item {
             keyClick(Qt.Key_Down);
             compare(overlay.selected.id, "second");
             verify(renderedFrame(overlay));
-            compare(find(overlay, item => item instanceof KeyHints || item instanceof KeyCaps), null);
+            compare(find(overlay, item => item instanceof KeyCaps), null);
             return overlay;
         }
 

@@ -47,8 +47,8 @@
 # the held event's row with the stated value, the holder's line in the
 # warning tone, and a picker that takes no choice while the value is
 # unread. Voice's Dictation sounds row without voxtype draws its line's
-# page reference as a link, and a click on it opens Settings on Voice's
-# Setup tab; a click on the line's first word opens nothing.
+# page reference as a link, and a click on it opens Voice's Needs attention
+# group on Settings. A click on the line's first word opens nothing.
 #
 # Control run on 2026-10-09, host cachy, through this row after
 # hyprland-consent on a source_tree copy of the shell whose
@@ -334,10 +334,10 @@ expect_poll "the page's plays leave no player" '[]' sfx_playing
 # link's words box (LinkText.linkBox) until the link reads it, which shows
 # the line is under the pointer. The control: a click on the line's first
 # word, which the link does not hold, opens no page. A click back on the
-# link opens Settings on Voice's Setup tab over the System window.
+# link opens Voice's Needs attention group over the System window.
 expected_errors+=("${dictation_absent_errors[@]}")
 sfx_voice_was="$(plugin_enabled vgs.voice)" || fail "vgs.voice's enabled state is unreadable"
-sfx_voice_line='Voice records speech with voxtype. Install it on the [Voice page](page:vgs.voice/Setup).'
+sfx_voice_line='Voice records speech with voxtype. Install it on the [Voice page](page:vgs.voice/Settings/Attention).'
 sfx_voice_link() { ipc smoke readMatchingDescendant window vgs.sounds LinkText words "Voice page" "$1"; }
 # The still box of the Dictation sounds line in the System window, or 1.
 # The window's scroll area holds the pane, so the window reveals the line.
@@ -397,7 +397,8 @@ else
 fi
 expect_poll "the link opens the Settings window" 1 window_count Plugins
 expect_poll "the link opens Voice's page" '"vgs.voice"' ipc smoke readInstance window vgs.settings page
-expect_poll "the link opens Voice's page on its Setup tab" Setup settings_tab_text
+expect_poll "the link opens Voice's page on its Settings tab" Settings settings_tab_text
+expect_poll "the link marks Voice's Needs attention group" '"Attention"' ipc smoke readDescendant window vgs.settings NeedsAttention referencedKey
 expect "the System window stays open under Settings" 1 window_count 'System Settings'
 expect "the Settings window hides after the link" ok ipc shell hide window vgs.settings
 expect_poll "the Settings window is gone after the link" 0 window_count Plugins

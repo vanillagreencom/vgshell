@@ -258,11 +258,22 @@ PY
 snd_key() { python3 -c 'import json,sys; rows=[r for r in json.load(open(sys.argv[1])).get("plugins", []) if r["id"] == "vgs.sound"]; k=rows[0].get("keys", {}) if rows else {}; print(json.dumps(k[sys.argv[2]]) if sys.argv[2] in k else "absent")' "$snd_file" "$1"; }
 # snd_at_widget: the layout point at the widget's centre, as `X Y`.
 snd_at_widget() { local rect; rect="$(ipc smoke instanceGeometry "$(bar_key)" vgs.sound)" && at_centre vgs:bar "$rect"; }
-# snd_slider_at SHARE: the layout point SHARE along the pane's output
-# slider, the first Slider the pane draws, as `X Y`.
+# snd_slider_at SHARE: the layout point SHARE along the Output slider, as
+# `X Y`. The boxed Output rows sit deeper than Input in the probe's walk.
 snd_slider_at() {
-  local rect
-  rect="$(ipc smoke descendantGeometry window vgs.sound | py_reply 'import json,sys; r=[i["box"] for i in json.load(sys.stdin) if i["type"] == "Slider" and i["visible"]]; print(json.dumps(r[0]) if r else "absent")')" || return 1
+  local rect x y
+  rect="$(ipc smoke descendantGeometry window vgs.sound | py_reply '
+import json,sys
+items = json.load(sys.stdin)
+sections = [r["parent"] for r in items if r["type"] == "SectionHeader" and r["visible"] and r.get("text") == "Output"]
+def in_output(row):
+    at = row["parent"]
+    while at >= 0:
+        if at == sections[0]: return True
+        at = items[at]["parent"]
+    return False
+sliders = [r["box"] for r in items if len(sections) == 1 and r["type"] == "Slider" and r["visible"] and in_output(r)]
+print(json.dumps(sliders[0]) if len(sliders) == 1 else "absent")')" || return 1
   [[ $rect == \[* ]] || { echo "snd_slider_at: no slider: $rect" >&2; return 1; }
   read -r x y < <(at_centre "window:System Settings" "$rect") || return 1
   python3 -c 'import json,sys; r=json.loads(sys.argv[1]); print(int(int(sys.argv[2]) - r[2] / 2 + r[2] * float(sys.argv[4])), sys.argv[3])' "$rect" "$x" "$y" "$1"
@@ -431,11 +442,11 @@ snd_page_close
 
 # Open the actual flyout picker and read the same mark that its MenuItem
 # draws. The current label locates the picker even if the choice is stale.
-snd_output_property() { ipc smoke readDescendant panel vgs.sound Select "$1"; }
+snd_output_property() { ipc smoke scopedItemRead "${2:-panel}" vgs.sound Section Output Select "$1"; }
 snd_output_open() {
   local label
   label="$(snd_output_property currentText | py_reply 'import json,sys; print(json.load(sys.stdin))')" || return
-  click_in vgs:panel panel vgs.sound Select "$label" || return
+  click_scoped_in vgs:panel panel vgs.sound Section Output Select "$label" || return
   expect_poll "the flyout opens its output choices" true snd_output_property listOpen
 }
 snd_output_checked() { ipc smoke popupItemRead panel vgs.sound "" "" MenuItem "$1" checked; }
@@ -620,11 +631,12 @@ expect_poll "the open pane lists the app that started" true snd_texts_hold FormR
 # A click on the output slider sets the volume, and the widget follows it.
 read -r sx sy < <(snd_slider_at 0.3) || fail "the pane's output slider has no box"
 hover "$sx" "$sy" || fail "hovering the output slider failed"
+expect_poll "the pointer reaches the Output slider" true ipc smoke scopedItemRead window vgs.sound Section Output Slider hovered
 click "$sx" "$sy" || fail "the click on the output slider failed"
 expect_poll "the click moved the speakers' volume" changed snd_changed vgs-smoke-speakers "$speakers"
 speakers="$(snd_volume vgs-smoke-speakers)"
 expect_poll "the widget follows the volume set in the pane" "\"Smoke Speakers: ${speakers}%\"" snd_widget tooltip
-expect "the pane's level reads the same volume" true snd_texts_hold LevelSlider "$speakers%"
+expect "the pane's output level reads the same volume" "\"$speakers%\"" ipc smoke scopedItemRead window vgs.sound Section Output LevelSlider text
 expect "System hides" ok ipc shell hide window vgs.system
 
 # The widget's wheel and middle click go through the service and start no
@@ -669,10 +681,10 @@ expect_poll "System opens with the keyboard in its search field" true snd_search
 snd_system_keyboard "SUPER+COMMA gives System the keyboard"
 type_keys -k Return || fail "Enter failed"
 expect_poll "Enter puts the keyboard on the output's Select" '["Select",""]' snd_focus
-expect "the Select shows the speakers" '"Smoke Speakers"' ipc smoke readDescendant window vgs.sound Select currentText
+expect "the Select shows the speakers" '"Smoke Speakers"' snd_output_property currentText window
 rm -f -- "${devices_dir:?}/calls/pactl.calls"
 type_keys -k Down || fail "Down on the Select failed"
-expect_poll "Down chooses the headphones" '"Smoke Headphones"' ipc smoke readDescendant window vgs.sound Select currentText
+expect_poll "Down chooses the headphones" '"Smoke Headphones"' snd_output_property currentText window
 expect_poll "the headphones become WirePlumber's default sink" '"vgs-smoke-headphones"' snd_audio '["defaults"]["sink"]'
 expect_poll "pactl is asked to move the player alone" "$snd_list, [\"move-sink-input\", \"42\", \"vgs-smoke-headphones\"]]" snd_pactl
 headphones="$(snd_volume vgs-smoke-headphones)"
@@ -796,7 +808,7 @@ snd_dsp_step() { # LABEL
   expect "$1: System opens on the Sound section" ok ipc shell summon window vgs.system '{"pane":"vgs.sound"}'
   snd_system_keyboard "$1: the deep link gives System the keyboard"
   expect_poll "$1: the deep link puts the keyboard on the output's Select" '["Select",""]' snd_focus
-  expect "$1: the Select holding the keyboard is the output's" true ipc smoke readDescendant window vgs.sound Select activeFocus
+  expect "$1: the Select holding the keyboard is the output's" true snd_output_property activeFocus window
   type_keys -k Tab || fail "$1: Tab to the mute button failed"
   expect_poll "$1: Tab reaches the output's mute button" '["IconButton","Mute output"]' snd_focus
   type_keys -k Tab || fail "$1: Tab to the slider failed"

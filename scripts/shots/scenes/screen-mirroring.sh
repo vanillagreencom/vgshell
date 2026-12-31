@@ -48,10 +48,18 @@ sm_setup_drawn() {
   ipc smoke setupRows "$settings_kind" vgs.settings | py_reply 'import json,sys
 text=sys.stdin.read()
 rows=json.loads(text) if text.startswith("[") else []
-keys={"optional-tools", "firewall"}
+keys={"firewall"}
 if sys.argv[1] == "true":
     keys.add("receiverFirewall")
-print(str(isinstance(rows, list) and keys.issubset({row["key"] for row in rows if row["chips"]})).lower())' "$receiver"
+if sys.argv[2] == "true":
+    keys.add("optional-tools")
+    ready={row["key"] for row in rows if row["chips"]}
+else:
+    keys.add("discovery")
+    ready={row["key"] for row in rows if row["text"] == "Ready"}
+    if any(row["key"].startswith("tool:") for row in rows):
+        ready.clear()
+print(str(keys.issubset(ready)).lower())' "$receiver" "$has_setup_tab"
 }
 
 sm_setup_shot() { # PREFIX

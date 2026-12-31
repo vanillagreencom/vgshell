@@ -19,9 +19,7 @@ POSITIONERS = frozenset(("Column", "Row", "Flow", "Grid", "ColumnLayout", "RowLa
 DEFAULT_PROPERTY = re.compile(r"(?:^|[;\n])\s*default\s+property\b")
 DEFAULT_DATA = re.compile(r"(?:^|[;\n])\s*default\s+property\s+alias\s+\w+\s*:\s*([A-Za-z_]\w*)\.(?:data|children)\s*(?=;|\n|$)")
 OBJECT_ID = re.compile(r"(?:^|[;\n])\s*id\s*:\s*([A-Za-z_]\w*)\s*(?=;|\n|$)")
-# qs_ui_positioners found 13 when this floor was set (Card, Dialog,
-# Disclosure, GroupList, KeyCaps, KeyHints, Menu, Pane, Popover,
-# RowActions, Section, SectionHeader, TimeChipList).
+# Leave room for components to retire while still catching a broken extractor.
 QS_UI_POSITIONER_FLOOR = 10
 
 

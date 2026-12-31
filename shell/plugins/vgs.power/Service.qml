@@ -436,10 +436,10 @@ Item {
             const supported = step.values && step.values.indexOf(item.saved) !== -1 && (item.saved !== "hibernate" || allowed.hibernate === true);
             if (!supported || ["unknown", "denied", "absent"].indexOf(step.state) !== -1) {
                 report(item.setup, { tone: "warning", text: "Not available", available: false, action: false,
-                    hint: step.state === "unknown" ? "VGS could not read the login service. Open [Settings](page:vgs.power/Settings) to check again."
+                    hint: step.state === "unknown" ? "VGS could not read the login service. Open the list of actions to check again."
                         : step.state === "denied"
                         ? "Another file manages this choice. VGS leaves it unchanged."
-                        : "Choose an available action in [Settings](page:vgs.power/Settings) first." });
+                        : "Choose an available action first." });
                 continue;
             }
             const matches = step.reason !== "reconcile" && step.value === item.saved;
@@ -498,8 +498,8 @@ Item {
     }
 
     // The core probes the step once for all holders. Publish nothing until
-    // that reading arrives, so Setup keeps its standard Checking state. A
-    // state the user cannot act on here reads Not available, its hint
+    // that reading arrives, so the page keeps its standard Checking state. A
+    // state the user cannot act on here offers no action, its hint
     // saying why and what changes that (PluginLogic.statusDeclarationFits).
     // Power's pane draws the same hint beside its own Allow, which raises
     // the hdparm install, so no hint names a Settings step.

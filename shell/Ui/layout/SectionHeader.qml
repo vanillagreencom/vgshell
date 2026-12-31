@@ -2,12 +2,13 @@ import QtQuick
 import qs.Commons
 import qs.Ui
 
-// The heading of one section of a panel: an eyebrow title and an optional
+// The heading of one section of a panel: its title and an optional
 // description under it. `titleRole` sets another type role for a heading
-// that stands under a card's own eyebrow title, such as a card's details. It spans its parent, as a heading does, unless
+// inside a group, such as a card's details or a navigation list's group,
+// `subheader`. It spans its parent, as a heading does, unless
 // given a width; a surface that insets its rows sets `leftPadding` and
-// `rightPadding` to match. `info` gives the title a dotted help underline;
-// its dialog takes `infoTitle`, the title unless set.
+// `rightPadding` to match. A title with `info` opens that help when
+// pressed, in a dialog titled `infoTitle`, the title unless set.
 //
 // It owns the space on both sides, so no page pads a heading. Above, it
 // leaves `spaceAbove`, `stack.heading`, from the lowest drawn pixel of the
@@ -36,11 +37,10 @@ Column {
     property string description: ""
     property string info: ""
     property string infoTitle: text
-    property string titleRole: "eyebrow"
-    property bool referenceable: false
+    property string titleRole: "h3"
     property bool referenced: false
     signal pageActivated(string page, string tab)
-    // The width the eyebrow and the description share: the column's own,
+    // The width the title and the description share: the column's own,
     // less its padding, since a positioner does not narrow its children.
     readonly property real bodyWidth: width - leftPadding - rightPadding
     property real spaceAbove: Theme.stack.heading
@@ -104,8 +104,6 @@ Column {
         id: titleLabel
         width: root.bodyWidth
         role: root.titleRole
-        // A target can take label ink while keeping the heading's type and spacing.
-        inkRole: root.referenceable ? "label" : role
         referenced: root.referenced
         text: root.text
         title: root.infoTitle

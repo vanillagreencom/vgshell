@@ -969,8 +969,8 @@ usage.read(process.argv[2], process.env, { origin: process.argv[3], copilotOrigi
             assert.deepEqual(barOf(settings), want, JSON.stringify(settings));
         assert.notEqual(View.widget(bar, { barShows: "left" }, NOW).tooltip, View.widget(bar, {}, NOW).tooltip, "the tooltip names the share shown");
 
-        // [tone, offers Sign in, Not available]: a sign-in the user cannot
-        // mend here reads Not available on Setup.
+        // Read the tone, whether Sign in is offered and whether the user
+        // can act. The provider's row on Settings explains an unavailable action.
         const row = (usage, provider) => { const r = View.signIn(usage, provider); return [r.tone, r.action === true, r.available === false]; };
         assert.deepEqual(row(null, "claude"), ["info", true, false], "no sign-in offers Sign in");
         assert.deepEqual(row(first, "claude"), ["ok", false, false]);
@@ -979,7 +979,7 @@ usage.read(process.argv[2], process.env, { origin: process.argv[3], copilotOrigi
         assert.deepEqual(row(View.merge(null, reading("failed", []), NOW), "claude"), ["danger", false, true]);
         assert.deepEqual(row(View.merge(null, reading("limited", []), NOW), "claude"), ["ok", false, false], "a limited account stays signed in");
         assert.deepEqual(row(View.merge(null, reading("expired", []), NOW), "claude"), ["warning", false, true], "an expired sign-in waits on its tool");
-        // Each sign-in value is one the core takes for the Setup step.
+        // The core admits each sign-in value for the provider's optional step.
         const judged = Judge.validateManifest(JSON.parse(fs.readFileSync(path.join(__dirname, "..", "shell", "plugins", "vgs.ai-usage", "manifest.json"), "utf8")), "/vgs.ai-usage").manifest;
         for (const usage of [null, first, only("no-plan"), View.merge(null, reading("failed", []), NOW), View.merge(null, reading("expired", []), NOW)])
             assert.equal(Judge.statusWrite(judged, {}, "claude", View.signIn(usage, "claude")).ok, true, "the status judge admits the sign-in: " + JSON.stringify(View.signIn(usage, "claude")));

@@ -1276,18 +1276,19 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
     expect_poll "a second right click on the tray icon closes its menu" absent bc_owner_tray
     bc_owner_free "after the tray menu"
   }
+  bc_owner_output_open() { ipc smoke scopedItemRead panel vgs.sound Section Output Select listOpen; }
   bc_owner_list() {
     bc_owner_rest && bc_owner_to vgs.sound "Sound for its list" || return 1
     type_keys -k space || return 1
-    expect_poll "Space opens Sound's output list" true ipc smoke readDescendant panel vgs.sound Select listOpen
+    expect_poll "Space opens Sound's output list" true bc_owner_output_open
     expect "Sound stays open under its list" open bc_state vgs.sound
     type_keys -k Escape || return 1
-    expect_poll "Escape closes the list" false ipc smoke readDescendant panel vgs.sound Select listOpen
+    expect_poll "Escape closes the list" false bc_owner_output_open
     expect_poll "Sound has the keyboard again" true ipc smoke windowFocused panel vgs.sound
     expect "Sound stays open after its list" open bc_state vgs.sound
     bc_owner_types vgs.sound "after its list" || return 1
     type_keys -M shift -k Tab -m shift -k space || return 1
-    expect_poll "Space opens the list again" true ipc smoke readDescendant panel vgs.sound Select listOpen
+    expect_poll "Space opens the list again" true bc_owner_output_open
     bc_owner_to vgs.tailscale "over Sound's open list"
   }
   bc_owner_closes() {
@@ -2647,7 +2648,7 @@ expect_poll "the restored profile holds no spacer" "$spacer_none" spacer_layout
 
 # A bar item's tooltip link, through the real pointer and the real keys.
 # Two row-time copies of the acme.tiplink fixture stand in the bar. Each
-# one's item tooltip names acme.idle's Setup tab, the plugin this row
+# one's item tooltip names acme.idle's Settings tab, the plugin this row
 # installed disabled above; the second copy, the control, has no
 # onTooltipPageActivated. The pointer rests on the item, crosses the gap
 # onto the link's words and stays there past the tooltip's grace, which
@@ -2856,7 +2857,7 @@ then
   tiplink_hover acme.tiplink linkGeometry || fail "moving the pointer onto the link for the click failed"
   expect_poll "the pointer reaches the link again" true tiplink_read acme.tiplink tooltipHovered
   tiplink_click acme.tiplink linkGeometry || fail "the click on the link failed"
-  expect_poll "a click on the link opens Settings on the page and tab it names" '"acme.idle/Setup"' tiplink_shown
+  expect_poll "a click on the link opens Settings on the page and tab it names" '"acme.idle/Settings"' tiplink_shown
   expect "the frame answered the link ok" '"ok"' tiplink_read acme.tiplink opened
   expect_poll "the click closes the tooltip" false tiplink_read acme.tiplink tooltipOpen
   tiplink_hide_settings "the pointer's link"
@@ -2898,7 +2899,7 @@ then
     type_keys -k Tab || fail "control: sending Tab to the bar failed"
     expect_poll "control: Tab makes the tooltip link current without Exclusive" 1 tiplink_read acme.tiplink currentLine
     type_keys -k Return || fail "control: sending Enter to the tooltip link failed"
-    expect_poll "control: Enter opens Settings on the linked page and tab" '"acme.idle/Setup"' tiplink_shown
+    expect_poll "control: Enter opens Settings on the linked page and tab" '"acme.idle/Settings"' tiplink_shown
     expect_poll "control: Enter closes the tooltip" false tiplink_read acme.tiplink tooltipOpen
     tiplink_hide_settings "the control's keyboard link"
     expect "control: the bar releases its keyboard request" ok tiplink_call acme.tiplink holdKeyboard false

@@ -41,6 +41,11 @@ Field {
 
     property var alternative: undefined
 
+    // The pointer anywhere on the row shows the field's tools. The handler
+    // takes its row as its parent, since a child declared here is the
+    // row's control (https://doc.qt.io/qt-6/qml-qtquick-pointerhandler.html#parent-prop).
+    readonly property HoverHandler rowHover: HoverHandler { parent: root }
+
     // `keys` can arrive as a list-like rather than an Array, as from a ListModel.
     readonly property var keys: bind.keys !== undefined && bind.keys !== null ? Array.from(bind.keys, String)
         : bind.key === null || bind.key === undefined ? [] : [String(bind.key)]
@@ -70,6 +75,7 @@ Field {
         keys: root.keys
         capture: root.capture
         editable: root.editable
+        pointed: root.rowHover.hovered
         pluginId: root.pluginId
         shortcut: String(root.bind.shortcut)
         hintLink: root.hintLink

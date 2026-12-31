@@ -22,7 +22,7 @@ var BODY_MAX = 4096;
 // setting, and a critical notification stays until closed.
 var LOW_LIFETIME = 5000;
 var MAX_LIFETIME = 30000;
-var STATE_VERSION = 4;
+var STATE_VERSION = 5;
 // The state judge accepts the larger saved history capacity so migration
 // preserves entries; new history uses HISTORY_MAX.
 var STATE_HISTORY_MAX = 720;
@@ -1062,22 +1062,22 @@ function soundRuleRunning(text) {
     return read.ok ? { ok: true, version: read.version } : read;
 }
 
-// Sound muting is an optional setup notice while it is unavailable. Once
-// the rule runs, there is no remaining setup for Settings to show.
+// Why sound muting does not work now, a fact of Details with nothing the
+// user can do about it. Once the rule runs, there is nothing to show.
 function soundRuleSetup(phase, problem) {
     if (phase === "running") return { hidden: true };
     if (["installing", "reading"].indexOf(phase) !== -1)
-        return { text: "Checking…", tone: "info", available: false,
+        return { text: "Checking…", tone: "info",
             hint: "Notification sound muting is unavailable while the audio setup starts." };
     if (phase === "pending")
-        return { text: "After restart", tone: "info", available: false,
+        return { text: "After restart", tone: "info",
             hint: "VGS does not restart your audio services because that stops calls, so notification sound muting starts when they next start or the computer restarts." };
     var hints = {
         "not-loaded": "Your audio services started with the VGS setup and did not load notification sound muting. It stays unavailable until an update to VGS or to your audio services lets them load it.",
         "": "Notification sound muting is unavailable until your audio services load the VGS setup.",
         install: "VGS could not save its audio setup. Notification sound muting is unavailable until your audio setup permits the change."
     };
-    return { text: "Unavailable", tone: "info", available: false,
+    return { text: "Unavailable", tone: "info",
         hint: hasOwn(hints, problem) ? hints[problem] : "Your audio setup does not support automatic notification sound muting. It needs user audio services that load the VGS setup from your configuration folder." };
 }
 
@@ -1606,8 +1606,18 @@ function parseState(text) {
     return { ok: true, state: { boot: parsed.boot, sound: parsed.sound, dnd: parsed.dnd, readBefore: parsed.readBefore, live: parsed.live.map(withHintRoles), history: parsed.history.map(withHintRoles) } };
 }
 
+// A version 4 card's page hint PAGE, whose link to a Setup row opens that
+// row on Settings, and one to the tab or its tools the group a missing
+// tool stands in.
+function settingsLink(page) {
+    return page.replace(/^(\[[^\[\]]+\]\(page:[^\s()\/]+)\/Setup(?:\/([^\s()\/]+))?\)$/, function (whole, start, key) {
+        return start + "/Settings/" + (key === undefined || key === "required-tools" || key === "optional-tools" ? "Attention" : key) + ")";
+    });
+}
+
 // Each saved format converts to the next; parseState alone judges the
 // result. Version 1 named no boot, so its entries belong to this read's boot.
+// Version 4 could hold a link to a plugin page's Setup tab, which is gone.
 function migrateState(text, boot) {
     var same = { text: text, migrated: false };
     var parsed;
@@ -1627,6 +1637,14 @@ function migrateState(text, boot) {
         parsed.version = 3;
     }
     if (parsed.version === 3) parsed.version = 4;
+    if (parsed.version === 4) {
+        ["live", "history"].forEach(function (list) {
+            if (Array.isArray(parsed[list])) parsed[list].forEach(function (entry) {
+                if (isPlainObject(entry) && typeof entry.hintPage === "string") entry.hintPage = settingsLink(entry.hintPage);
+            });
+        });
+        parsed.version = 5;
+    }
     return { text: JSON.stringify(parsed), migrated: true };
 }
 

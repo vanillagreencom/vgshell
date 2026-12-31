@@ -18,7 +18,7 @@
     "unattendedRestartMode": {
       "type": "string",
       "label": "Unattended restart",
-      "description": "Save a choice, then turn it on in [Setup](page:vgs.greeter/Setup/unattendedRestart)",
+      "description": "Save a choice, then [turn it on](page:vgs.greeter/Settings/unattendedRestart)",
       "info": "The computer can unlock the disk and sign you in when it starts. Your disk passphrase still works.\nWhile this is on, even before the next restart uses it, another system started from a USB stick or other disk with the same firmware settings can unlock the disk.",
       "optionsFrom": "unattendedRestartChoices",
       "hideEmpty": true
@@ -29,8 +29,9 @@
     "unattendedRestartChoices": { "type": "choices", "label": "Unattended restart choices" },
     "unattendedRestart": {
       "type": "state",
-      "label": "Unattended restart",
+      "label": "Restart access",
       "setup": "optional",
+      "setting": "unattendedRestartMode",
       "actions": {
         "next": { "label": "Turn on for next restart", "system": "unattended-restart" },
         "always": { "label": "Turn on for every restart", "system": "unattended-restart" },

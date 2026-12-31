@@ -963,15 +963,24 @@ placement_reads "the place" true '["right"]'
 expect "unplacing the fixture again is allowed" ok ipc shell setPluginPlaced acme.probe false
 placement_reads "the second unplace" false '[]'
 
-# The drawn switch: real clicks on the page's Show in bar Switch.
+# The drawn switch: real clicks on the title row's Show in bar Switch.
+placement_switch() { ipc smoke namedWindowGeometry window vgs.settings Switch settings-show-in-bar; }
+placement_switch_click() {
+  local rect x y
+  rect="$(placement_switch)" || return 1
+  [[ $rect == \[* ]] || { echo "placement_switch_click: no Show in bar switch: $rect" >&2; return 1; }
+  read -r x y < <(at_centre window:Plugins "$rect") || return 1
+  hover "$((x + 1))" "$y" || return $?
+  click "$x" "$y"
+}
 settings_page_open acme.probe
 expect_poll "the page reads the fixture unplaced" false placement_page
-settings_press --type Switch "" Field "Show in bar" || fail "the click on the Show in bar switch failed"
+placement_switch_click || fail "the click on the Show in bar switch failed"
 expect_poll "the switch places the widget in the user file" '["right"]' placement_sections
 expect_poll "the switch puts the widget in every bar" '[true]' placement_in_bars
 expect_poll "listPlugins reads the fixture enabled and placed after the switch" '[true, true]' placement_listed acme.probe
 expect_poll "the page reads the fixture placed" true placement_page
-settings_press --type Switch "" Field "Show in bar" || fail "the second click on the Show in bar switch failed"
+placement_switch_click || fail "the second click on the Show in bar switch failed"
 expect_poll "the switch takes the widget out of the user file" '[]' placement_sections
 expect_poll "the switch takes the widget off every bar" '[false]' placement_in_bars
 expect_poll "listPlugins reads the fixture enabled and unplaced after the switch" '[true, false]' placement_listed acme.probe
@@ -980,7 +989,7 @@ expect "the fixture's service is still built after the switch" True placement_se
 # that found the probe's switch finds none on acme.tick's page.
 expect "Settings is summoned on acme.tick's page" ok ipc shell summon window vgs.settings '{"plugin":"acme.tick"}'
 expect_poll "the Settings window shows acme.tick's page" '"acme.tick"' ipc smoke readInstance window vgs.settings page
-expect_poll "a widget-only plugin's page draws no Show in bar" absent ipc smoke scopedWindowGeometry window vgs.settings Field "Show in bar" Switch ""
+expect_poll "a widget-only plugin's page draws no Show in bar" absent placement_switch
 settings_page_close acme.probe
 
 expect "placing the fixture before the restart check is allowed" ok ipc shell setPluginPlaced acme.probe true

@@ -1,27 +1,24 @@
 import QtQuick
 import qs.Commons
 import qs.Ui
-import "Steps.js" as Steps
 
-// One read-only line of a Status row: `label` beside its value, the line's
-// one-click setup step (D061) as a RowAction right after the value, or
-// under it where the two do not fit one line or the line holds a stored
-// key, and `hint` under them, the words of it `hintLink` names drawn as a
-// link that emits `hintLinkActivated`, or a page reference in it
+// One line of a status entry: `label` at the left and its value at the
+// right, the line's one-click setup step (D061) as a button right after the
+// value, or under it where the two do not fit one line or the line holds a
+// stored key, and `hint` under the label, the words of it
+// `hintLink` names drawn as a link that emits `hintLinkActivated`, or a page reference in it
 // (LinkText) as a link that emits `hintPageActivated`; a page reference in
 // the label's `info` emits `infoPageActivated`. The value is a
 // Badge reading `text` in `tone`, with one more Badge of that tone under it for each of `lines`,
 // each no wider than the value column, eliding a text too long for it; with
 // `tone` "", `text` as one line in the value role, the label's pair,
-// or the itemHint role while `muted`; with neither, the hint itself on the
-// label's row, its `hintLink` words still a link, so a line that names a
-// group never leaves its value column empty. While `plainLines`, the
+// or the itemHint role while `muted`. While `plainLines`, the
 // Field draws `lines`, then `output`, in place of those Badges. Its lines sit `field.gap` apart: one group of the row's GroupList.
 //
-// The step is one of: `actionLabel` while `actionOffered`, an action in
-// `actionTone`, a danger one led by the mark `actionIcon` names or by the
-// trash mark, that emits `act`, with `asideLabel` while `asideOffered`
-// after it, in `asideTone` with `asideIcon`, which emits `aside`; or, for
+// The step is one of: `action`, a line action (SetupState.lineButton) or
+// null, which emits `act`, with `asideAction` after it, which emits
+// `aside`, each led by its own mark, a danger one by the trash mark while
+// it names none; or, for
 // a line that is the presence of a secret, by `access`: `connect`, an Add
 // key action beside the empty value, and `disconnect`, a Replace action
 // before a Remove action in the danger tone that emits `clearSecret`, both
@@ -35,8 +32,7 @@ import "Steps.js" as Steps
 // "store" or "clear" while this line's own write runs, disables its source
 // action too.
 // `sourceLabel`, when set, is the key's source action
-// (PluginLogic.statusRows `sourceAction`), drawn under the hint on the
-// value column: a press opens the masked field first where the line offers
+// (PluginLogic.statusRows `sourceAction`), drawn under the hint: a press opens the masked field first where the line offers
 // one, so the key the source makes is pasted into the field that kept the
 // keyboard, then emits `source`. `danger` draws a text value in the danger
 // colour. `error`,
@@ -59,18 +55,12 @@ Column {
     property var output: []
     property bool plainLines: false
     property bool muted: false
-    property string actionLabel: ""
-    property bool actionOffered: false
-    // "" or "danger", the declared action's tone (PluginLogic.statusRowAction).
-    property string actionTone: ""
-    // The mark a danger action leads with, "" for the trash mark
-    // (PluginLogic.statusActionIcon).
-    property string actionIcon: ""
+    property var action: null
+    property var asideAction: null
+    // Whether the label marks its help, as a setting's does and a fact's
+    // does not (FormRow).
+    property bool marksHelp: false
     property string access: ""
-    property string asideLabel: ""
-    property bool asideOffered: false
-    property string asideTone: ""
-    property string asideIcon: ""
     property bool busy: false
     // "store" or "clear" while this line's own write runs, else "".
     property string writing: ""
@@ -84,7 +74,7 @@ Column {
     // What the line offers for its secret: Add key, or Replace and Remove.
     readonly property bool adds: access === "connect"
     readonly property bool stored: access === "disconnect"
-    readonly property bool stepShown: (actionLabel !== "" && actionOffered) || asideOffered || adds || stored
+    readonly property bool stepShown: action !== null || asideAction !== null || adds || stored
     readonly property bool sourceShown: sourceLabel !== ""
     readonly property bool subText: field.subText && !sourceShown
 
@@ -158,9 +148,6 @@ Column {
     spacing: Theme.field.gap
     bottomPadding: Theme.subTextRoom(subText, Positioner.index, Positioner.isLastItem, parent)
 
-    // Whether the hint goes under the value: while the line draws a value,
-    // or a key's step or field in its place. Else the hint is the value.
-    readonly property bool valued: tone !== "" || text !== "" || entering || adds || stored
     // What Replace's open field adds to the hint.
     readonly property string replaceNote: entering && stored ? "The saved key stays until you save a replacement" : ""
 
@@ -176,7 +163,8 @@ Column {
         // under the field above by ink as a key's line does, whatever lines
         // the sentence wraps to.
         standsWithoutLabel: true
-        hint: line.valued ? Steps.hintOf([line.hint, line.replaceNote]) : ""
+        marksHelp: line.marksHelp
+        hint: SetupState.hintOf([line.hint, line.replaceNote])
         hintLink: line.hintLink
         onHintLinkActivated: line.hintLinkActivated()
         onHintPageActivated: (page, tab) => line.hintPageActivated(page, tab)
@@ -188,22 +176,25 @@ Column {
         // column; past that, as for a long chip, or while the line holds a
         // stored key and draws its state, the step goes under the value,
         // `field.gap` below it, from the value column, so the two never
-        // overlap. The choice reads the value's natural width, the
+        // overlap. Each ends on the row's right edge. The choice reads the
+        // value's natural width, the
         // chips' bounded to the value column or the whole text's in its own
         // font, never the width the value is then given beside a step, so
         // it does not depend on its own outcome. A long chip or text elides
         // and a hint wraps within the room it has, and the row grows with
         // it.
         Item {
-            width: parent.width
+            width: line.entering ? parent.width : valueRow.width
             implicitHeight: line.entering ? form.height : valueRow.height
             readonly property real inkAbove: line.entering ? Theme.inkAbove(form) : valueRow.inkAbove
             readonly property real inkBelow: line.entering ? Theme.inkBelow(form) : valueRow.inkBelow
             Item {
                 id: valueRow
                 visible: !line.entering
-                readonly property real naturalWidth: line.tone !== "" ? value.implicitWidth : line.text === "" && line.valued ? 0 : Math.ceil(valueText.advanceWidth)
-                readonly property bool stepBelow: step.visible && (line.stored && naturalWidth > 0 || naturalWidth + Theme.stack.inline + step.implicitWidth > width)
+                readonly property real column: field.valueWidth
+                readonly property real naturalWidth: line.tone !== "" ? value.implicitWidth : line.text === "" ? 0 : Math.ceil(valueText.advanceWidth)
+                readonly property real stepStart: naturalWidth > 0 ? naturalWidth + Theme.stack.inline : 0
+                readonly property bool stepBelow: step.visible && (line.stored && naturalWidth > 0 || stepStart + step.implicitWidth > column)
                 // The height of the value's first line, a chip of the default
                 // size or the whole text, and the centre that line shares with
                 // a step beside it.
@@ -211,7 +202,7 @@ Column {
                 readonly property real centre: Math.max(firstLine, step.visible ? step.height : 0) / 2
                 // The width a text value may take: the column, less a step
                 // beside it.
-                readonly property real room: width - (step.visible && !stepBelow ? step.width + Theme.stack.inline : 0)
+                readonly property real room: column - (step.visible && !stepBelow ? step.width + Theme.stack.inline : 0)
                 // Where the value or the step beside it starts and ends to
                 // draw, so a GroupList centres its hairline on what the line
                 // shows.
@@ -223,31 +214,24 @@ Column {
                     const bottom = value.y + value.height - Theme.inkBelow(value);
                     return height - (step.visible ? Math.max(bottom, step.y + step.height - Theme.inkBelow(step)) : bottom);
                 }
-                width: parent.width
+                width: Math.min(column, !step.visible ? naturalWidth : stepBelow ? Math.max(naturalWidth, step.implicitWidth) : stepStart + step.implicitWidth)
                 implicitHeight: stepBelow ? value.height + Theme.field.gap + step.height : Math.max(value.y + value.height, step.visible ? step.y + step.height : 0)
-                // The hint role's face, which a hint drawn as the value takes;
-                // its LinkText reports the control's font, not its text's.
-                Label {
-                    id: hintFace
-                    role: "hint"
-                    visible: false
-                }
                 TextMetrics {
                     id: valueText
-                    // The text's own font once it is built, the hint role's for
-                    // a hint; a chip value measures no text.
-                    font: line.tone === "" && line.text === "" ? hintFace.font
-                        : value.item !== null && value.item.font !== undefined ? value.item.font : Qt.font({ family: Theme.text.value.family, pixelSize: Theme.text.value.size })
-                    text: line.tone !== "" ? "" : line.text !== "" ? line.text : line.hint
+                    // The text's own font once it is built; a chip value
+                    // measures no text.
+                    font: value.item !== null && value.item.font !== undefined ? value.item.font : Qt.font({ family: Theme.text.value.family, pixelSize: Theme.text.value.size })
+                    text: line.tone !== "" ? "" : line.text
                 }
                 Loader {
                     id: value
+                    x: valueRow.stepBelow ? valueRow.width - width : 0
                     y: valueRow.stepBelow ? 0 : Math.round(valueRow.centre - valueRow.firstLine / 2)
                     // An empty item, not null, while nothing is drawn: a Loader
                     // whose component goes null keeps its last item's size, as
                     // a sandbox capture of a failed key write read: Add key
                     // stood a "Saving…" width right of the value column.
-                    sourceComponent: line.tone !== "" ? badge : line.text !== "" ? plain : line.hint !== "" && !line.valued ? hintValue : nothing
+                    sourceComponent: line.tone !== "" ? badge : line.text !== "" ? plain : nothing
                 }
                 // RowActions places only its visible actions, so a line draws
                 // the steps that apply to it alone. The step takes the
@@ -259,29 +243,15 @@ Column {
                 // and measures the actions from that stale height.
                 Item {
                     id: step
-                    x: valueRow.stepBelow ? 0 : value.width > 0 ? value.width + Theme.stack.inline : 0
+                    x: valueRow.width - width
                     y: valueRow.stepBelow ? value.height + Theme.field.gap : Math.round(valueRow.centre - height / 2)
                     implicitWidth: stepActions.implicitWidth
                     implicitHeight: stepActions.implicitHeight
                     visible: line.stepShown && !line.entering
                     RowActions {
                         id: stepActions
-                        RowAction {
-                            visible: line.actionLabel !== "" && line.actionOffered
-                            enabled: !line.busy
-                            text: line.actionLabel
-                            tone: line.actionTone === "danger" ? "danger" : "accent"
-                            markName: line.actionIcon
-                            onClicked: line.act()
-                        }
-                        RowAction {
-                            visible: line.asideOffered
-                            enabled: !line.busy
-                            text: line.asideLabel
-                            tone: line.asideTone === "danger" ? "danger" : "accent"
-                            markName: line.asideIcon
-                            onClicked: line.aside()
-                        }
+                        StepButton { button: line.action; onClicked: line.act() }
+                        StepButton { button: line.asideAction; onClicked: line.aside() }
                         RowAction {
                             id: addKey
                             visible: line.adds
@@ -356,14 +326,22 @@ Column {
         }
     }
 
-    // The key's source action, on the value column under the hint.
+    // The key's source action, under the hint.
     RowAction {
         id: sourceAction
-        x: field.valueX
         visible: line.sourceShown
         enabled: line.writing === ""
         text: line.sourceLabel
         onClicked: line.pressSource()
+    }
+
+    component StepButton: Button {
+        property var button: null
+        visible: button !== null
+        enabled: !line.busy
+        variant: "secondary"
+        text: button === null ? "" : button.label
+        iconName: button === null ? "" : button.tone === "danger" && button.icon === "" ? "trash" : button.icon
     }
 
     Component {
@@ -379,32 +357,16 @@ Column {
             // past the line's edge. It is bounded to the column, not to the
             // room a step beside it leaves, since a chip that does not fit
             // beside the step already puts the step under it.
-            Badge { width: Math.min(implicitWidth, valueRow.width); text: line.text; tone: line.tone }
+            Badge { width: Math.min(implicitWidth, valueRow.column); text: line.text; tone: line.tone }
             Repeater {
                 model: line.plainLines ? [] : line.lines
                 Badge {
                     required property string modelData
-                    width: Math.min(implicitWidth, valueRow.width)
+                    width: Math.min(implicitWidth, valueRow.column)
                     text: modelData
                     tone: line.tone
                 }
             }
-        }
-    }
-
-    // The hint as the value, its `hintLink` words a link as a field's
-    // hint draws them.
-    Component {
-        id: hintValue
-        LinkText {
-            role: "hint"
-            text: line.hint
-            link: line.hintLink
-            color: Theme.text.hint.color
-            width: Math.min(implicitWidth, valueRow.room)
-            wrapMode: Text.Wrap
-            onActivated: line.hintLinkActivated()
-            onPageActivated: (page, tab) => line.hintPageActivated(page, tab)
         }
     }
 

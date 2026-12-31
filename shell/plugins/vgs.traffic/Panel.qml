@@ -155,9 +155,7 @@ Item {
             width: layout.contentWidth
             spacing: Theme.row.lineGap
             readonly property real rateWidth: Math.max(rateSize.width + Theme.stack.inline, downloadHeader.implicitWidth, uploadHeader.implicitWidth)
-            readonly property real connectionsWidth: Math.max(connectionsSize.width + Theme.stack.inline, connectionsHeader.implicitWidth)
             TextMetrics { id: rateSize; font.family: Theme.text.itemCode.family; font.pixelSize: Theme.text.itemCode.size; text: Logic.rateSample(root.kbDigits, root.mbDigits) }
-            TextMetrics { id: connectionsSize; font.family: Theme.text.button.family; font.pixelSize: Theme.text.button.size; text: "CONNECTIONS" }
             RowLayout {
                 x: Theme.listItem.paddingX
                 width: parent.width - 2 * Theme.listItem.paddingX
@@ -165,7 +163,7 @@ Item {
                 Button { Layout.fillWidth: true; text: "Application"; iconName: root.sortKey === "name" ? root.ascending ? "chevron-up" : "chevron-down" : ""; size: "sm"; variant: "ghost"; onClicked: root.sort("name") }
                 Button { id: downloadHeader; Layout.preferredWidth: table.rateWidth; text: "Download"; iconName: root.sortKey === "down" ? root.ascending ? "chevron-up" : "chevron-down" : ""; size: "sm"; variant: "ghost"; onClicked: root.sort("down") }
                 Button { id: uploadHeader; Layout.preferredWidth: table.rateWidth; text: "Upload"; iconName: root.sortKey === "up" ? root.ascending ? "chevron-up" : "chevron-down" : ""; size: "sm"; variant: "ghost"; onClicked: root.sort("up") }
-                Button { id: connectionsHeader; Layout.preferredWidth: table.connectionsWidth; text: "Connections"; iconName: root.sortKey === "connections" ? root.ascending ? "chevron-up" : "chevron-down" : ""; size: "sm"; variant: "ghost"; onClicked: root.sort("connections") }
+                Button { id: connectionsHeader; Layout.preferredWidth: connectionsHeader.implicitWidth; text: "Connections"; iconName: root.sortKey === "connections" ? root.ascending ? "chevron-up" : "chevron-down" : ""; size: "sm"; variant: "ghost"; onClicked: root.sort("connections") }
             }
             Divider { width: parent.width }
             T.Control {
@@ -229,7 +227,7 @@ Item {
                                     anchors.verticalCenter: parent.verticalCenter
                                     Label { role: "itemCode"; color: entry.lit ? Theme.listItem.selectedForeground : Theme.text.itemCode.color; text: root.rate(entry.modelData.down); horizontalAlignment: Text.AlignRight; width: table.rateWidth }
                                     Label { role: "itemCode"; color: entry.lit ? Theme.listItem.selectedForeground : Theme.text.itemCode.color; text: root.rate(entry.modelData.up); horizontalAlignment: Text.AlignRight; width: table.rateWidth }
-                                    Label { role: "itemCode"; color: entry.lit ? Theme.listItem.selectedForeground : Theme.text.itemCode.color; text: entry.modelData.connections === null ? "--" : String(entry.modelData.connections); horizontalAlignment: Text.AlignRight; width: table.connectionsWidth }
+                                    Label { role: "itemCode"; color: entry.lit ? Theme.listItem.selectedForeground : Theme.text.itemCode.color; text: entry.modelData.connections === null ? "--" : String(entry.modelData.connections); horizontalAlignment: Text.AlignRight; width: connectionsHeader.implicitWidth }
                                 }
                             ]
                             // The open overlay of this row, anchored under it,
@@ -349,7 +347,7 @@ Item {
                     pop.request.next = "kill";
                     pop.close();
                 }
-                Label { role: "label"; text: "Processes" }
+                Label { role: "subheader"; text: "Processes" }
                 Repeater {
                     model: pop.app.pids.slice(0, Logic.INSPECT_ROWS)
                     RowLayout {
@@ -373,7 +371,7 @@ Item {
                     role: "hint"
                     text: "And " + (pop.app.pids.length - Logic.INSPECT_ROWS) + " more"
                 }
-                Label { role: "label"; text: "Connections" }
+                Label { role: "subheader"; text: "Connections" }
                 Repeater {
                     model: pop.app.connections
                     RowLayout {

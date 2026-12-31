@@ -139,7 +139,7 @@ if (( status == 3 )); then
   exit 1
 elif (( status == 4 )); then
   vgs_tui_failed "$log" "Your Jarvis home is ready. The background watch setup did not finish." \
-    "Use Repair watch under Agent fleet on the Jarvis Setup tab."
+    "Use Repair watch under Agent fleet on the Jarvis page."
   exit 1
 elif (( status != 0 )); then
   vgs_tui_failed "$log" "VGS did not copy your Jarvis home. The reason is above." \

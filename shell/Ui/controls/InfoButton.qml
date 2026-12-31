@@ -4,7 +4,9 @@ import qs.Commons
 import qs.Ui
 import "../foundation/KeyNavLogic.js" as KeyNavLogic
 
-// Help belongs to the words it explains. LinkText owns their pointer,
+// Help belongs to the words it explains. A dotted underline marks them on
+// the label of a setting row, which sets `helpMark`; any other words underline
+// under the pointer alone, as a link does. LinkText owns their pointer,
 // keyboard target, focus ring and wrapped underlines. The ModalDialog
 // loader owns the screen-wide surface and releases it when help closes.
 LinkText {
@@ -12,6 +14,7 @@ LinkText {
 
     property string title: ""
     property string info: ""
+    property bool helpMark: false
     property Item returnFocus: root
     readonly property string label: title === "" ? "More information" : "About " + title
     readonly property bool infoOpen: dialog.shown
@@ -22,8 +25,8 @@ LinkText {
     role: "label"
     linkColor: color
     parseReferences: false
-    dottedUnderline: true
-    underlineAtRest: true
+    dottedUnderline: helpMark
+    underlineAtRest: helpMark
     Accessible.name: info === "" ? text : label
 
     property bool returningFocus: false

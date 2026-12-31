@@ -15,11 +15,11 @@
   "requirements": [
     {"command": "id", "packages": {"pacman": "coreutils", "apt": "coreutils", "dnf": "coreutils", "nix": "coreutils"}, "optional": false, "purpose": "Finds the crashes of your own programs"},
     {"command": "gum", "packages": {"pacman": "gum", "apt": "gum", "dnf": "gum", "nix": "gum"}, "optional": false, "purpose": "Asks whether to unmute a program"},
-    {"command": "claude", "packages": {"aur": "claude-code", "mise": "claude", "nix": "claude-code"}, "optional": true, "purpose": "Diagnoses a failure with Claude Code"},
-    {"command": "codex", "packages": {"pacman": "openai-codex", "mise": "codex", "nix": "codex"}, "optional": true, "purpose": "Diagnoses a failure with Codex"},
-    {"command": "copilot", "packages": {}, "optional": true, "purpose": "Diagnoses a failure with Copilot"},
-    {"command": "pi", "packages": {"mise": "pi"}, "optional": true, "purpose": "Diagnoses a failure with Pi"},
-    {"command": "opencode", "packages": {}, "optional": true, "purpose": "Diagnoses a failure with OpenCode"},
+    {"command": "claude", "packages": {"aur": "claude-code", "mise": "claude", "nix": "claude-code"}, "optional": true, "requestOnly": true, "purpose": "Diagnoses a failure with Claude Code"},
+    {"command": "codex", "packages": {"pacman": "openai-codex", "mise": "codex", "nix": "codex"}, "optional": true, "requestOnly": true, "purpose": "Diagnoses a failure with Codex"},
+    {"command": "copilot", "packages": {}, "optional": true, "requestOnly": true, "purpose": "Diagnoses a failure with Copilot"},
+    {"command": "pi", "packages": {"mise": "pi"}, "optional": true, "requestOnly": true, "purpose": "Diagnoses a failure with Pi"},
+    {"command": "opencode", "packages": {}, "optional": true, "requestOnly": true, "purpose": "Diagnoses a failure with OpenCode"},
     {"command": "journalctl", "packages": {"pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd"}, "optional": true, "purpose": "Notices program crashes"}
   ],
   "settings": { "agent": "", "muted": [] },
@@ -30,7 +30,7 @@
       "optionsFrom": "agents",
       "placeholder": "No agent",
       "description": "You get failure notifications once an agent is set",
-      "info": "Diagnose opens your agent with what failed, when it failed and where to find the error record.\nThe agent checks this computer for more details and asks before it runs a command.\nVGS sends at most one notification per minute for each program so repeated crashes do not fill your screen."
+      "info": "Diagnose opens your agent with what failed, when it failed and where to find the error record.\nThe agent checks this computer for more details and asks before it runs a command.\nVGS sends at most one notification per minute for each program so repeated crashes do not fill your screen.\nIf your agent is not in the list, install it in [Dev Tools](page:vgs.devtools)."
     }
   },
   "tui": {

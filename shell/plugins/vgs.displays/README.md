@@ -17,7 +17,7 @@ Displays sets each screen's mode, scale, orientation and brightness. Apple Pro D
 
 ## Setup
 
-Brightness control for Apple displays and other external displays can need a one-time permission. When it does, Allow under Access on the plugin's Setup tab opens a terminal that shows the setup and asks for your password.
+Brightness control for Apple displays and other external displays can need a one-time permission. When it does, select Allow beside Apple displays or External displays, under Key and scroll step on the plugin's Settings tab. It opens a terminal that shows the setup and asks for your password.
 
 <details><summary>Show command</summary>
 

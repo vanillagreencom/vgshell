@@ -830,23 +830,27 @@ FocusScope {
             width: parent.width
             visible: root.expanded
             title: "DNS"
-            Field {
-                width: parent.width
-                label: "Provider"
-                inline: true
-                hint: root.dns.disabledReason || root.dns.hint
-                info: "The DNS provider looks up internet addresses for saved Wi-Fi and wired networks.\nA terminal lets you review changes or enter your own DNS servers.\nNetwork default restores the servers VGS replaced."
-                Select {
-                    objectName: "network-dns-provider"
-                    model: root.dnsChoices
-                    textRole: "label"
-                    currentIndex: root.dnsChoices.findIndex(choice => choice.value === root.dns.provider)
-                    placeholderText: root.dns.kind === "pending" ? "Being read" : root.dns.kind === "unavailable" ? "Not available" : root.dns.kind === "partial" ? "Partly applied" : "Set outside VGS"
-                    disabledReason: root.dns.disabledReason
-                    onActivated: index => {
-                        // Select also emits on closed-list arrow navigation. Only
-                        // a confirmed menu choice may start a system change.
-                        if (listOpen) root.chooseDns(root.dnsChoices[index].value);
+            GroupList {
+                boxed: true
+                padsRows: true
+                Field {
+                    width: parent.width
+                    label: "Provider"
+                    inline: true
+                    hint: root.dns.disabledReason || root.dns.hint
+                    info: "The DNS provider looks up internet addresses for saved Wi-Fi and wired networks.\nA terminal lets you review changes or enter your own DNS servers.\nNetwork default restores the servers VGS replaced."
+                    Select {
+                        objectName: "network-dns-provider"
+                        model: root.dnsChoices
+                        textRole: "label"
+                        currentIndex: root.dnsChoices.findIndex(choice => choice.value === root.dns.provider)
+                        placeholderText: root.dns.kind === "pending" ? "Being read" : root.dns.kind === "unavailable" ? "Not available" : root.dns.kind === "partial" ? "Partly applied" : "Set outside VGS"
+                        disabledReason: root.dns.disabledReason
+                        onActivated: index => {
+                            // Select also emits on closed-list arrow navigation. Only
+                            // a confirmed menu choice may start a system change.
+                            if (listOpen) root.chooseDns(root.dnsChoices[index].value);
+                        }
                     }
                 }
             }
@@ -855,14 +859,18 @@ FocusScope {
             width: parent.width
             visible: root.expanded
             title: "Bar"
-            Field {
-                width: parent.width
-                label: "Show disconnected icon"
-                inline: true
-                control: Switch {
-                    size: "sm"
-                    checked: root.shell === null || root.shell.settings.showDisconnected
-                    onClicked: root.answered(root.shell.configure.set("showDisconnected", checked))
+            GroupList {
+                boxed: true
+                padsRows: true
+                Field {
+                    width: parent.width
+                    label: "Show disconnected icon"
+                    inline: true
+                    control: Switch {
+                        size: "sm"
+                        checked: root.shell === null || root.shell.settings.showDisconnected
+                        onClicked: root.answered(root.shell.configure.set("showDisconnected", checked))
+                    }
                 }
             }
         }

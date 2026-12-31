@@ -128,7 +128,7 @@ CLONE_V1_LOCKS = (
 # holds programs for x86-64 alone.
 SCREEN = "screen"
 SCREEN_LOCK = "screen-setup.lock"
-SCREEN_AGAIN = "Skydive setup did not finish: {}. Then set up Skydive again on the Setup tab of the Jarvis page."
+SCREEN_AGAIN = "Skydive setup did not finish: {}. Then set up Skydive again on the Jarvis page."
 # The reference: mono s16 at the speech encoder's 24000 Hz. VGS-1384's
 # reference was 8.54 s; the TUI records 10 s. Shorter than 5 s leaves the
 # encoder little of the voice, longer than 15 s is not what the TUI records.
@@ -640,7 +640,7 @@ UPDATE_FAILED = "local-update-failed.json"
 # The setup window's log: its keyed lines, the children's error lines and
 # the probe's engine output, the one log every failure names.
 LOG = "setup-local.log"
-BACK = "Close this window, then press Set up local voice on the Setup tab of the Jarvis page."
+BACK = "Close this window, then press Set up local voice on the Jarvis page."
 FAILURE_CAUSES = ("busy", "download", "disk", "probe", "unavailable", "refused", "cancelled", "timeout", "other")
 # curl's exit for a failed write of the received data.
 CURL_WRITE_ERROR = 23

@@ -125,15 +125,15 @@ function launcherRows(profiles, items) {
     }));
 }
 
-// Each reading of the core's `service-sshd` probe: the optional Setup step
+// Each reading of the core's `service-sshd` probe: the optional step
 // `ssh` and what Hosting says under its switch while hosting is on.
-const OFF = "Other computers cannot connect: SSH is off. [Turn on SSH](page:vgs.remote-desktop/Setup/ssh).";
+const OFF = "Other computers cannot connect: SSH is off. [Turn on SSH](page:vgs.remote-desktop/Settings/ssh).";
 const SSH = {
     ready: { step: { tone: "ok", text: "On" }, line: "" },
-    needed: { step: { tone: "warning", text: "Off", hint: "Other computers cannot connect while SSH is off", action: true }, line: OFF },
-    nixos: { step: { tone: "warning", text: "Off", hint: "Other computers cannot connect while SSH is off", action: true }, line: OFF },
+    needed: { step: { tone: "info", text: "Off", hint: "Other computers cannot connect while SSH is off", action: true }, line: OFF },
+    nixos: { step: { tone: "info", text: "Off", hint: "Other computers cannot connect while SSH is off", action: true }, line: OFF },
     absent: { step: { tone: "info", text: "Not installed", hint: "Install SSH to let other computers connect", action: "tools" },
-        line: "Other computers cannot connect: SSH is not installed. [Install it](page:vgs.remote-desktop/Setup)." },
+        line: "Other computers cannot connect: SSH is not installed. [Install it](page:vgs.remote-desktop/Settings/tool:sshd)." },
     denied: { step: { tone: "info", text: "Blocked", available: false, hint: "The SSH server is masked, which keeps it from starting, and VGS never unmasks it" },
         line: "Other computers cannot connect: the SSH server is masked, which keeps it from starting." },
     unknown: { step: { tone: "info", text: "Not checked", available: false, hint: "VGS could not read whether the SSH server runs" },
@@ -155,7 +155,7 @@ function sshStep(hosting, ssh) {
 // 200 characters, a status text's bound.
 function hostingText(hosting, ssh, server, permission) {
     if (hosting && !server)
-        return "Other computers cannot connect: remote desktop is not installed here. [Install it](page:vgs.remote-desktop/Setup).";
+        return "Other computers cannot connect: remote desktop is not installed here. [Install it](page:vgs.remote-desktop/Settings/tool:gliff-server).";
     if (hosting)
         return ssh === "" ? "" : (SSH[ssh] || SSH.unknown).line;
     if (permission === "pending-restart")

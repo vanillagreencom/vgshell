@@ -12,8 +12,8 @@ import "BluetoothLogic.js" as Logic
 // draws no word for either. A device that can pair draws Pair, which
 // asks the owner through `pairRequested`, hidden while `pairBusy` holds.
 // The words Connecting…, Disconnecting… and Pairing… show while they last,
-// and a failed connect shows one sentence under My Devices. The row's menu
-// names the same actions, and with `manage` My Devices adds Rename, which
+// and a failed connect shows one sentence under My devices. The row's menu
+// names the same actions, and with `manage` My devices adds Rename, which
 // asks the owner through `renameRequested`, Trust or Don't trust, and
 // Forget, which Delete runs too. A page pairing's follow-up connect (`connectPaired`) is pressed and
 // recorded as a row's Connect is. Both lists show only while Bluetooth is on.
@@ -53,7 +53,7 @@ Column {
     function stateOf(device) { return BluetoothDeviceState.toString(device.state); }
 
     function refreshLifecycle() {
-        // My Devices remains immediate if a rapid reopen or power change
+        // My devices remains immediate if a rapid reopen or power change
         // reaches the full publication guard. The opening Nearby snapshot
         // must exist before the floating host takes its first size request.
         root.refresh(true);
@@ -163,7 +163,7 @@ Column {
     }
 
     Section {
-        title: "My Devices"
+        title: "My devices"
         visible: root.powerOn
         width: parent.width
         DeviceList {

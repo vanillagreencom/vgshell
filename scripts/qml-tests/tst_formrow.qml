@@ -5,25 +5,23 @@ import qs.Commons
 import qs.Ui
 import qs.Unit
 
-// FormRow: the label column is `field.labelWidth` wide and the control
-// starts `field.labelGap` after it and ends at the bounded allocation; the row
+// FormRow: the label stands at the left edge and the control at the right.
+// A control that takes the row's allocation shares one column, up to
+// `field.maxWidth` wide, with every other row; one that takes less ends on
+// the same edge and leaves the label the rest. The row
 // box is `row.height` tall unless its control is taller; the label sits by
 // capital height and the control by its box; beside a control that wraps
-// into lines, a RowActions, a one-line label and its info button sit on
-// the first line, where they sit in a one-line row, and that line's
+// into lines, a RowActions, a one-line label sits on
+// the first line, where it sits in a one-line row, and that line's
 // actions sit where a one-line row's do, while beside a control that is
-// one taller box they centre on the box; a message draws as hint text
-// under the value column, `field.gap` below its control's drawn ink, the
-// same blank rows under a switch, a slider and a segmented control, and
-// wrapped to the column, in its tone's colour, or in the role `warningRole`
-// names, ends the row with the lower of the row box and itself, and moves
-// neither the label nor the control; an action draws on
-// the message's line, on the row's end edge, the message wrapping before
+// one taller box it centres on the box; a message draws as hint text
+// under the label, wrapped to the label's room, in its tone's colour, and the two stand centred on the row as one
+// block beside the centred control; an action draws on
+// the message's line, at the end of its room, the message wrapping before
 // it, only while the row has a message and the action shows, at the
 // message's height so it moves no row below it, and goes on a
 // line of its own under the message where it would leave the message less
-// than the label column's width, and its focus ring crosses no drawn row
-// of the control above; without a label
+// than `field.labelWidth`; without a label
 // column the control takes the full width at its own height; the smoke's
 // `fieldRow` hook names the row. A row with a message is followed by a group
 // space, `stack.group`, before the next item of its column that is no
@@ -48,13 +46,13 @@ Item {
         FormRow { id: filled; width: parent.width; label: "Format"; Select { id: choice; width: parent.width; model: ["HH:mm", "hh:mm ap"] } }
         FormRow { id: tall; width: parent.width; label: "Preview"; Rectangle { id: block; width: 40; height: Theme.row.height + 24; color: "transparent" } }
         FormRow { id: warned; width: parent.width; label: "Speed"; warning: "Overridden"; Slider { id: speed; width: parent.width; from: 0; to: 1; value: 0.5 } }
-        FormRow { id: wrapped; width: parent.width; label: "Scroll"; warning: "A message too long for one line of the value column wraps inside it and never runs under the label column"; Switch { id: wrappedToggle; size: "sm" } }
+        FormRow { id: wrapped; width: parent.width; label: "Scroll"; warning: "A message too long for one line of the row wraps in the room its label has and never runs under the control"; Switch { id: wrappedToggle; size: "sm" } }
         FormRow { id: bare; width: parent.width; label: "Hidden"; labelColumn: false; Rectangle { id: thin; width: parent.width; height: 8; color: "transparent" } }
         FormRow { id: bareWarned; width: parent.width; labelColumn: false; warning: "Refused"; Rectangle { id: thinWarned; width: parent.width; height: 8; color: "transparent" } }
         FormRow { id: acted; width: 700; label: "Speed"; warning: "Set elsewhere"; action: Rectangle { id: undo; width: 90; height: 30; color: "transparent" } Switch { id: actedToggle; size: "sm" } }
         FormRow { id: actedQuiet; width: parent.width; label: "Speed"; action: Rectangle { id: quietUndo; width: 90; height: 30; color: "transparent" } Switch { size: "sm" } }
-        FormRow { id: cramped; width: 2 * Theme.field.labelWidth + Theme.field.labelGap + Theme.stack.inline + crampedUndo.width - 1; label: "Speed"; warning: "Set elsewhere"; action: Rectangle { id: crampedUndo; width: 90; height: 30; color: "transparent" } Switch { id: crampedToggle; size: "sm" } }
-        FormRow { id: roomy; width: cramped.width + 1; label: "Speed"; warning: "Set elsewhere"; action: Rectangle { id: roomyUndo; width: 90; height: 30; color: "transparent" } Switch { id: roomyToggle; size: "sm" } }
+        FormRow { id: cramped; width: Theme.field.labelWidth + Theme.stack.inline + crampedUndo.width + Theme.field.labelGap + crampedToggle.width - 1; label: "Speed"; warning: "Set elsewhere"; action: Rectangle { id: crampedUndo; width: 110; height: 30; color: "transparent" } Switch { id: crampedToggle; size: "sm" } }
+        FormRow { id: roomy; width: cramped.width + 1; label: "Speed"; warning: "Set elsewhere"; action: Rectangle { id: roomyUndo; width: 110; height: 30; color: "transparent" } Switch { id: roomyToggle; size: "sm" } }
         Badge { id: chip; text: "Chip" }
     }
 
@@ -71,7 +69,6 @@ Item {
         FormRow { id: warnedLast; width: parent.width; labelColumn: false; warning: "Overridden"; Rectangle { width: 40; height: Theme.row.height; color: "transparent" } }
     }
 
-    FormRow { id: roled; y: 840; width: 420; label: "Speed"; warning: "Overridden"; warningRole: "tooltip"; Switch { size: "sm" } }
     FormRow {
         id: explainedLabel
         y: 860
@@ -114,61 +111,12 @@ Item {
         y: 1540
         width: 420
         label: "Voice"
-        warning: "Set it up on the [Voice page](page:acme.voice/Setup)."
+        warning: "Set it up on the [Voice page](page:acme.voice/Details)."
         info: "Keys are on the [Models page](page:acme.models/Keys)."
         Switch { size: "sm" }
     }
     SignalSpy { id: warningPages; target: paged; signalName: "warningPageActivated" }
     SignalSpy { id: infoPages; target: paged; signalName: "infoPageActivated" }
-
-    // Rows with the message a value's source draws in Settings, under a
-    // switch, a slider and a segmented control, over the rest of the
-    // window, so the image holds only their ink on the surface colour.
-    Component {
-        id: coveredMessages
-        Rectangle {
-            property alias rows: messageRows
-            anchors.fill: parent
-            z: 1
-            color: Theme.color.surface
-            Column {
-                id: messageRows
-                width: 420
-                spacing: Theme.stack.group
-                FormRow { label: "Animations"; width: parent.width; warning: "Set by theme"; warningRole: "tooltip"; warningTone: "muted"; Switch { size: "sm"; checked: true } }
-                FormRow { label: "Speed"; width: parent.width; warning: "Set by theme"; warningRole: "tooltip"; warningTone: "muted"; Slider { width: parent.width; from: 0; to: 1; value: 0.5 } }
-                FormRow { label: "Curve"; width: parent.width; warning: "Set by theme"; warningRole: "tooltip"; warningTone: "muted"; SegmentedControl { model: ["Linear", "Smooth", "Snappy"] } }
-            }
-        }
-    }
-
-    // Rows whose message carries a RowAction, as a value's source draws
-    // them in Settings, under a slider with a reading and a switch, over the
-    // rest of the window, so the image holds only their ink.
-    Component {
-        id: actedMessages
-        Rectangle {
-            property alias rows: actedRows
-            anchors.fill: parent
-            z: 1
-            color: Theme.color.surface
-            Column {
-                id: actedRows
-                width: 420
-                spacing: Theme.stack.group
-                FormRow {
-                    label: "Gaps"; width: parent.width; warning: "Set by you"; warningRole: "tooltip"; warningTone: "muted"
-                    action: RowActions { RowAction { text: "Use theme value" } }
-                    SavedSlider { width: parent.width; from: 0; to: 32; shown: 20; formatValue: value => Math.round(value) + " px" }
-                }
-                FormRow {
-                    label: "Animations"; width: parent.width; warning: "Set by you"; warningRole: "tooltip"; warningTone: "muted"
-                    action: RowActions { RowAction { text: "Use theme value" } }
-                    Switch { size: "sm"; checked: true }
-                }
-            }
-        }
-    }
 
     UnitCase {
         name: "formrow"
@@ -190,10 +138,17 @@ Item {
         // The room a row with a message takes under it in the first
         // column, whose spacing is 0.
         function room() { return Theme.stack.group; }
-        // Where CONTROL's drawn ink ends in ROW, on a whole pixel row, and
-        // where the row's message starts: `field.gap` under it.
-        function inkEnd(control, row) { return Math.ceil(control.mapToItem(row, 0, control.height).y - Theme.inkBelow(control)); }
-        function messageTop(control, row) { return inkEnd(control, row) + Theme.field.gap; }
+        // Where the row's message starts: right under the label's lines.
+        function messageTop(row) { return labelOf(row).y + labelOf(row).height; }
+        // The label and the message are one block, whose drawn lines leave
+        // the same room above and below in the row box.
+        function blockIsCentred(row) {
+            const label = labelOf(row), message = messageOf(row);
+            const above = label.y + row.fontAbove(label.labelItem);
+            const below = row.boxHeight - (message.y + message.height - row.fontBelow(message.labelItem));
+            fuzzyCompare(above, below, 1.5, "the label and its message leave the row's centre");
+        }
+        function rightIn(item, row) { return xIn(item, row) + item.width; }
         function messageBottom(row, item) {
             const message = messageOf(row);
             return message.mapToItem(item, 0, message.height).y;
@@ -206,26 +161,40 @@ Item {
             compare(help.activeFocusOnTab, true);
             help.forceActiveFocus(Qt.TabFocusReason);
             compare(help.visualFocus, true);
-            compare(help.width, Theme.field.labelWidth);
+            compare(help.helpMark, true, "a setting's help is marked");
+            explainedLabel.marksHelp = false;
+            compare([help.helpMark, help.dottedUnderline, help.underlineAtRest], [false, false, false], "a fact's help is not");
+            compare(help.activeFocusOnTab, true, "it still opens");
+            explainedLabel.marksHelp = true;
         }
 
-        function test_a_row_is_the_row_height_with_a_label_column() {
+        function test_the_label_stands_left_and_the_control_right() {
             for (const row of [plain, filled])
                 compare(row.height, Theme.row.height);
-            compare(plain.valueX, Theme.field.labelWidth + Theme.field.labelGap);
+            compare(xIn(labelOf(plain), plain), 0);
+            compare(rightIn(toggle, plain), plain.width, "a switch ends on the row's right edge");
             compare(xIn(toggle, plain), plain.valueX);
-            compare(xIn(choice, filled), filled.valueX);
-            compare(xIn(choice, filled) + choice.width, filled.width, "the control ends on the row's end edge");
-            compare(labelOf(plain).width, Theme.field.labelWidth);
+            compare(labelOf(plain).width, plain.width - toggle.width - Theme.field.labelGap, "the label takes the rest");
+            compare(rightIn(choice, filled), filled.width, "a list ends on the same edge");
+            compare(choice.width, Math.min(Theme.field.maxWidth, filled.width - Theme.field.labelWidth - Theme.field.labelGap));
+            compare(labelOf(filled).width, filled.width - choice.width - Theme.field.labelGap);
             compare(labelOf(plain).y, labelOf(plain).topForCapCenter(plain.height), "the label sits by capital height");
             fuzzyCompare(centreIn(toggle, plain), plain.height / 2, 1);
             verify(!messageOf(plain).visible, "a row without a message draws one");
         }
 
-        function test_a_message_draws_in_the_role_the_row_names() {
-            const message = displayedTextItems(roled).find(child => child.role === "tooltip");
-            verify(message !== undefined && message.visible, "the row draws no message in the role it names");
-            verify(messageOf(roled) === undefined, "the row draws a hint message too");
+        // A reading is the row's own text: it ends on the controls' edge,
+        // whatever width its caller gives it, and starts under its label
+        // while the row is too narrow for both.
+        function test_a_reading_ends_on_the_controls_edge() {
+            const row = createTemporaryQmlObject("import QtQuick; import qs.Ui; FormRow { width: 420; label: 'Owner'; Label { role: 'value'; width: parent.width; text: 'You' } }", root);
+            const reading = displayedTextItems(row).find(item => item.role === "value");
+            compare(rightIn(reading, row), row.width);
+            compare(reading.horizontalAlignment, Text.AlignRight);
+            row.width = Theme.field.labelWidth + Theme.field.labelGap + Theme.field.minWidth - 1;
+            compare(reading.horizontalAlignment, Text.AlignLeft);
+            compare(xIn(reading, row), 0);
+            verify(reading.mapToItem(row, 0, 0).y >= labelOf(row).height, "the reading goes under its label");
         }
 
         function test_a_taller_control_grows_the_row() {
@@ -241,7 +210,7 @@ Item {
         }
 
         function test_a_wrapped_control_keeps_the_row_pitch_and_the_label_on_its_first_line() {
-            verify(steps.width <= lined.width - lined.valueX, "the actions' two lines pass the value column");
+            compare(rightIn(steps, lined), lined.width, "the actions end on the row's right edge");
             verify(Theme.stack.row > 0, "the rows of a page stand no gap apart, so a dropped line gap reads alike");
             compare(lined.height, 2 * Theme.row.height + Theme.stack.row);
             compare(single.height, Theme.row.height);
@@ -258,169 +227,65 @@ Item {
             compare(lined.inkAbove, Math.min(labelOf(lined).y + labelOf(lined).inkAbove, stepOne.mapToItem(lined, 0, 0).y + stepOne.inkAbove));
         }
 
-        function test_a_message_sits_under_the_value_column() {
+        function test_a_message_sits_under_the_label() {
             const message = messageOf(warned);
             verify(message.visible, "the row draws no message");
             compare(message.role, "hint");
-            compare(xIn(message, warned), warned.valueX);
-            compare(xIn(message, warned) + message.width, warned.width);
-            compare(message.y, messageTop(speed, warned), "the message starts the field gap below the slider's ink");
-            verify(message.y < Theme.row.height, "the message waits for the row box's end under a slider that draws less than its box");
+            compare(xIn(message, warned), 0);
+            compare(message.width, labelOf(warned).width, "the message has the label's room");
+            compare(message.y, messageTop(warned));
             verify(message.height > 0);
-            compare(warned.implicitHeight, message.y + message.height + room(), "the row ends with its message");
+            blockIsCentred(warned);
+            fuzzyCompare(centreIn(speed, warned), warned.boxHeight / 2, 1, "the control leaves the row's centre");
+            compare(warned.implicitHeight, warned.boxHeight + room(), "the row ends with its box");
             compare(warned.height, warned.implicitHeight);
             compare(typesUnder(chip)[0], "Badge", "the reader names no chip");
             verify(typesUnder(warned).indexOf("Badge") === -1, "the row draws a chip");
         }
-
-        function inked(img, x, y) {
-            const bg = Qt.color(Theme.color.surface);
-            return Math.abs(img.red(x, y) - Math.round(bg.r * 255)) > 8 || Math.abs(img.green(x, y) - Math.round(bg.g * 255)) > 8
-                || Math.abs(img.blue(x, y) - Math.round(bg.b * 255)) > 8;
-        }
-        function rowInked(img, y, from, to) {
-            for (let x = from; x < to; x++) if (inked(img, x, y)) return true;
-            return false;
-        }
-
-        // A message stands `field.gap` under its control's drawn ink, so
-        // the blank pixel rows between a control's lowest inked row and its
-        // message's highest, read across the value column, are the same
-        // under a switch, a slider and a segmented control: the gap plus
-        // the message's own blank rows above its glyphs, 7 in this run. Placed
-        // `field.gap` under the row box, the messages read 17, 18 and 9.
-        function test_a_message_stands_the_field_gap_under_every_controls_ink() {
-            const cover = createTemporaryObject(coveredMessages, root);
-            verify(cover !== null);
-            verify(renderedFrame(cover));
-            const img = grabImage(root);
-            const read = cover.rows.children.filter(item => item.objectName === "fieldRow").map(row => {
-                const message = displayedTextItems(row).find(child => child instanceof LinkText && !(child instanceof InfoButton));
-                verify(message.visible, "the row draws no message");
-                const from = Math.round(row.mapToItem(root, row.valueX, 0).x);
-                const to = Math.round(row.mapToItem(root, row.width, 0).x);
-                const box = Math.round(message.mapToItem(root, 0, 0).y);
-                let glyphs = box;
-                while (glyphs < box + message.height && !rowInked(img, glyphs, from, to)) glyphs++;
-                verify(glyphs < box + message.height, "the message draws no ink: " + row.label);
-                let blank = glyphs;
-                while (blank > 0 && !rowInked(img, blank - 1, from, to)) blank--;
-                return { label: row.label, gap: glyphs - blank, above: glyphs - box };
-            });
-            compare(read.length, 3);
-            const text = read.map(entry => entry.label + " " + entry.gap).join(", ");
-            for (const entry of read)
-                compare(entry.gap, Theme.field.gap + entry.above, "every message stands the field gap under its control's ink: " + text);
-        }
-
-        function changed(a, b, x, y) {
-            return Math.abs(a.red(x, y) - b.red(x, y)) > 8 || Math.abs(a.green(x, y) - b.green(x, y)) > 8 || Math.abs(a.blue(x, y) - b.blue(x, y)) > 8;
-        }
-
-        // A message's action centres on the message's line and is taller
-        // than it, so its box rises toward the control; its focus ring
-        // stands clear of what the action draws and crosses no drawn row of
-        // the control. Read from the image: the control's lowest inked row
-        // with the action hidden, and the ring's highest, the first row the
-        // ring changes, beside a slider with its reading and a switch.
-        function test_a_message_actions_ring_crosses_no_part_of_its_control() {
-            const cover = createTemporaryObject(actedMessages, root);
-            verify(cover !== null);
-            const rows = cover.rows.children.filter(item => item.objectName === "fieldRow");
-            compare(rows.length, 2);
-            const read = rows.map(row => {
-                const actions = row.actionItem;
-                verify(actions !== null, "the row draws no action: " + row.label);
-                const action = actions.shown[0];
-                const message = displayedTextItems(row).find(child => child instanceof LinkText && !(child instanceof InfoButton));
-                const from = Math.round(row.mapToItem(root, row.valueX, 0).x);
-                const to = Math.round(row.mapToItem(root, row.width, 0).x);
-
-                actions.visible = false;
-                verify(renderedFrame(cover));
-                const bare = grabImage(root);
-                const box = Math.round(message.mapToItem(root, 0, 0).y);
-                let glyphs = box;
-                while (glyphs < box + message.height && !rowInked(bare, glyphs, from, to)) glyphs++;
-                verify(glyphs < box + message.height, "the message draws no ink: " + row.label);
-                let control = glyphs;
-                while (control > 0 && !rowInked(bare, control - 1, from, to)) control--;
-                control--;
-
-                actions.visible = true;
-                verify(renderedFrame(cover));
-                const resting = grabImage(root);
-                action.focusPreview = true;
-                verify(renderedFrame(cover));
-                const ringed = grabImage(root);
-                const ring = action.background.children[0].children[0];
-                verify(ring.visible, "the action draws no ring: " + row.label);
-                action.focusPreview = false;
-                const left = Math.max(0, Math.floor(ring.mapToItem(root, 0, 0).x));
-                const right = Math.min(root.width, Math.ceil(ring.mapToItem(root, ring.width, 0).x));
-                let top = -1;
-                for (let y = 0; y < root.height && top < 0; y++)
-                    for (let x = left; x < right && top < 0; x++)
-                        if (changed(resting, ringed, x, y)) top = y;
-                verify(top >= 0, "the ring changes no pixel: " + row.label);
-                return { label: row.label, ring: top, control: control };
-            });
-            const text = read.map(entry => entry.label + ": ring top " + entry.ring + ", control's lowest ink " + entry.control).join("; ");
-            for (const entry of read)
-                verify(entry.ring > entry.control, "the action's ring crosses its control's ink: " + text);
-        }
-
         function test_a_message_takes_no_room_from_the_control() {
-            const placed = () => [xIn(speed, warned), speed.width, centreIn(speed, warned), labelOf(warned).y];
+            const placed = () => [xIn(speed, warned), speed.width];
             const withMessage = placed();
-            compare(withMessage[0], warned.valueX);
-            compare(withMessage[1], warned.width - warned.valueX);
-            compare(withMessage[0], xIn(choice, filled), "a message moves the control off a plain row's column");
-            compare(withMessage[1], choice.width, "a message narrows the control");
-            fuzzyCompare(withMessage[2], Theme.row.height / 2, 1, "the control leaves the row box's centre");
-            compare(withMessage[3], labelOf(warned).topForCapCenter(Theme.row.height), "the label leaves the row box's centre");
+            compare(withMessage, [xIn(choice, filled), choice.width], "a message moves the control off a plain row's column");
             warned.warning = "";
             compare(warned.height, Theme.row.height);
+            compare(labelOf(warned).y, labelOf(warned).topForCapCenter(Theme.row.height));
             verify(!messageOf(warned).visible, "an empty message still draws");
             compare(placed(), withMessage);
             warned.warning = "Overridden";
         }
 
-        function test_an_action_sits_on_the_message_line_at_the_end_edge() {
+        function test_an_action_sits_on_the_message_line_at_its_end() {
             const message = messageOf(acted);
             verify(undo.height > message.height, "the action is no taller than the message");
-            compare(undo.mapToItem(acted, 0, 0).x + undo.width, acted.valueX + Theme.field.maxWidth, "the action ends on the field's end edge");
-            compare(xIn(message, acted), acted.valueX);
-            compare(message.width, Theme.field.maxWidth - undo.width - Theme.stack.inline, "the message runs up to the action");
-            compare(message.y, messageTop(actedToggle, acted));
-            compare(acted.height, message.y + message.height + room(), "the row grows for a taller action");
+            compare(rightIn(undo, acted), labelOf(acted).width, "the action ends with the message's room");
+            compare(message.width, labelOf(acted).width - undo.width - Theme.stack.inline, "the message runs up to the action");
+            compare(message.y, messageTop(acted));
+            compare(acted.height, acted.boxHeight + room());
             fuzzyCompare(centreIn(message, acted), centreIn(undo, acted), 1, "the message leaves the action's line");
-            fuzzyCompare(centreIn(actedToggle, acted), Theme.row.height / 2, 1, "the control leaves the row box's centre");
+            fuzzyCompare(centreIn(actedToggle, acted), acted.boxHeight / 2, 1, "the control leaves the row box's centre");
         }
 
-        // The value column of `cramped` is one pixel short of the label
-        // column's width beside the action; `roomy` has that pixel.
+        // The message's room in `cramped` is one pixel short of
+        // `field.labelWidth` beside the action; `roomy` has that pixel.
         function test_an_action_with_no_room_beside_the_message_goes_under_it() {
             const message = messageOf(cramped);
-            compare(message.width, cramped.width - cramped.valueX, "the message gives room to an action that left its line");
-            compare(message.y, messageTop(crampedToggle, cramped));
-            compare(xIn(crampedUndo, cramped), cramped.valueX, "the action leaves the value column's start");
+            compare(message.width, labelOf(cramped).width, "the message gives room to an action that left its line");
+            compare(message.y, messageTop(cramped));
+            compare(xIn(crampedUndo, cramped), 0, "the action leaves the message's start");
             compare(crampedUndo.mapToItem(cramped, 0, 0).y, message.y + message.height + Theme.field.gap, "the action is not the field gap under the message");
-            compare(cramped.height, message.y + message.height + Theme.field.gap + crampedUndo.height + room());
+            verify(crampedUndo.mapToItem(cramped, 0, crampedUndo.height).y <= cramped.boxHeight);
             const beside = messageOf(roomy);
             compare(beside.width, Theme.field.labelWidth, "one more pixel keeps the action beside the message");
-            compare(roomyUndo.mapToItem(roomy, 0, 0).x + roomyUndo.width, roomy.width);
-            compare(beside.y, messageTop(roomyToggle, roomy));
-            compare(roomy.height, beside.y + beside.height + room());
+            compare(rightIn(roomyUndo, roomy), labelOf(roomy).width);
+            compare(beside.y, messageTop(roomy));
         }
 
         function test_a_hidden_action_takes_no_room() {
             const message = messageOf(acted);
             undo.visible = false;
-            compare(message.width, Theme.field.maxWidth);
-            compare(acted.height, messageTop(actedToggle, acted) + message.height + room());
+            compare(message.width, labelOf(acted).width);
             undo.visible = true;
-            compare(message.width, Theme.field.maxWidth - undo.width - Theme.stack.inline);
+            compare(message.width, labelOf(acted).width - undo.width - Theme.stack.inline);
         }
 
         // An action taller than the message, such as a RowAction in the
@@ -444,14 +309,32 @@ Item {
             actedQuiet.warning = "";
         }
 
-        function test_a_long_message_wraps_in_the_value_column() {
+        function test_a_long_message_wraps_in_the_labels_room() {
             const message = messageOf(wrapped);
             verify(message.lineCount > 1, "the message stays on one line");
-            compare(xIn(message, wrapped), wrapped.valueX);
-            compare(message.width, wrapped.width - wrapped.valueX);
+            compare(message.width, wrapped.width - wrappedToggle.width - Theme.field.labelGap);
             verify(message.height > messageOf(warned).height);
-            compare(message.y, messageTop(wrappedToggle, wrapped));
-            compare(wrapped.height, message.y + message.height + room());
+            compare(message.y, messageTop(wrapped));
+            blockIsCentred(wrapped);
+            fuzzyCompare(centreIn(wrappedToggle, wrapped), wrapped.boxHeight / 2, 1);
+        }
+
+        // Too narrow for the least label beside the least control, the
+        // control goes under the label from the left edge, and the message
+        // under the control.
+        function test_a_narrow_row_puts_the_control_under_the_label() {
+            const row = createTemporaryQmlObject("import qs.Ui; FormRow { label: 'Speed'; warning: 'Overridden'; TextField { objectName: 'input' } }", root);
+            const input = findChild(row, "input");
+            const least = Theme.field.labelWidth + Theme.field.labelGap + Theme.field.minWidth;
+            row.width = least;
+            compare([row.stacked, xIn(input, row), input.width], [false, least - Theme.field.minWidth, Theme.field.minWidth]);
+            row.width = least - 1;
+            compare([row.stacked, xIn(input, row), input.width], [true, 0, least - 1]);
+            compare(input.mapToItem(row, 0, 0).y, labelOf(row).height + Theme.field.gap);
+            const message = messageOf(row);
+            compare(message.y, Math.ceil(input.mapToItem(row, 0, input.height).y - Theme.inkBelow(input)) + Theme.field.gap);
+            compare(row.boxHeight, input.mapToItem(row, 0, input.height).y);
+            compare(row.height, message.y + message.height);
         }
 
         // expected-log: FormRow: no warningTone named "loud" -- the test names an unknown tone on purpose
@@ -480,12 +363,11 @@ Item {
         }
 
         function test_a_theme_moves_the_columns() {
-            compare(UnitTheme.override({ field: { labelWidth: 80, labelGap: 5, gap: 9 }, row: { height: 44 } }), "ok");
-            compare(xIn(choice, filled), 85);
-            compare(choice.width, Math.min(filled.width - 85, Theme.field.maxWidth));
+            compare(UnitTheme.override({ field: { labelWidth: 80, labelGap: 5, maxWidth: 200 }, row: { height: 44 } }), "ok");
+            compare(choice.width, 200);
+            compare(rightIn(choice, filled), filled.width);
+            compare(labelOf(filled).width, filled.width - 205);
             compare(plain.height, 44);
-            compare(xIn(messageOf(warned), warned), 85);
-            compare(messageOf(warned).y, inkEnd(speed, warned) + 9);
         }
 
         // A message, a sub-text line, is followed by a group space; a row
@@ -504,7 +386,7 @@ Item {
             message.clicked();
             compare(warningPages.count, 1);
             compare(warningPages.signalArguments[0][0], "acme.voice");
-            compare(warningPages.signalArguments[0][1], "Setup");
+            compare(warningPages.signalArguments[0][1], "Details");
         }
 
         function test_an_info_page_reference_asks_for_its_page() {

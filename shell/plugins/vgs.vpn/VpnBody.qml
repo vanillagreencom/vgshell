@@ -451,16 +451,20 @@ FocusScope {
             objectName: "vpn-updates"
             width: parent.width
             title: "Updates"
-            Field {
-                width: parent.width
-                label: "Check every"
-                info: "This interval applies while VPN Settings and the VPN flyout are closed."
-                inline: true
-                Select {
-                    objectName: "vpn-poll"
-                    model: root.pollChoices.map(seconds => seconds + " s")
-                    currentIndex: root.shell === null ? 1 : root.pollChoices.indexOf(root.shell.settings.pollSeconds)
-                    onActivated: index => root.answered(root.shell.configure.set("pollSeconds", root.pollChoices[index]), "VGS could not save this setting.")
+            GroupList {
+                boxed: true
+                padsRows: true
+                Field {
+                    width: parent.width
+                    label: "Check every"
+                    info: "This interval applies while VPN Settings and the VPN flyout are closed."
+                    inline: true
+                    Select {
+                        objectName: "vpn-poll"
+                        model: root.pollChoices.map(seconds => seconds + " s")
+                        currentIndex: root.shell === null ? 1 : root.pollChoices.indexOf(root.shell.settings.pollSeconds)
+                        onActivated: index => root.answered(root.shell.configure.set("pollSeconds", root.pollChoices[index]), "VGS could not save this setting.")
+                    }
                 }
             }
         }

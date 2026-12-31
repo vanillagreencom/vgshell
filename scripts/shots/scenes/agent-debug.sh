@@ -9,7 +9,7 @@ scene_agent-debug_prelaunch() {
 # Agent Debug, vgs.agent-debug, the real plugin on the branch, each moment
 # the approved VGS-2260 sheets draw: its Settings tab with no agent, with
 # the Agent select open, with Claude Code, with two muted programs and the
-# pointer on an Unmute, and off; its Setup tab, then with gum missing; its
+# pointer on an Unmute, and off; the missing gum row in Needs attention; its
 # Details tab watching and stopped, with the Crash watch info; a crash
 # toast at rest and on hover, a failed setup task's toast above it at rest
 # and with the pointer on it, and the Inbox with both; and its crash
@@ -31,6 +31,12 @@ scene_agent-debug_prelaunch() {
 agent_debug_status() { ipc smoke statusValues vgs.agent-debug | py_reply 'import json,sys; v=json.load(sys.stdin); print(json.dumps(v.get(sys.argv[1])))' "$1"; }
 
 agent_debug_watch() { agent_debug_status watch | py_reply 'import json,sys; v=json.load(sys.stdin); print(v["text"] if v else "unpublished")'; }
+
+agent_debug_gum() {
+  ipc smoke readInstance "$settings_kind" vgs.settings plugins | py_reply 'import json,sys
+tools=[tool for plugin in json.load(sys.stdin) if plugin["id"]=="vgs.agent-debug" for tool in plugin["requirements"] if tool["name"]=="gum"]
+print(tools[0]["state"] if len(tools)==1 else "unreadable")'
+}
 
 agent_debug_muted_count() { agent_debug_status muted | py_reply 'import json,sys; print(len(json.load(sys.stdin) or []))'; }
 
@@ -187,17 +193,23 @@ ADNEEDS
   hover_on "the pointer rests on the Unmute button" "$settings_kind" vgs.settings Button Unmute "$settings_surface" \
     && take_posed "agent-debug-$mode-settings-muted-unmute-hover"
   park_pointer
-  plugin_page_shots "$mode" vgs.agent-debug "agent-debug-$mode-setup" setup
-  # Setup with gum missing: the sandbox shell's gum is the device stand-in
+  local tab=settings
+  if "$has_setup_tab"; then
+    tab=setup
+    plugin_page_shots "$mode" vgs.agent-debug "agent-debug-$mode-setup" setup
+  fi
+  # With gum missing, the sandbox shell's gum is the device stand-in
   # in $shim (scripts/smoke/devices.sh), and the stand-in registry keeps the
   # host's gum off its PATH, so moving the stand-in aside for one scan makes
   # gum missing; it goes back before the terminals.
   if [[ -f $shim/gum ]]; then
     mv -- "$shim/gum" "$world/gum.aside"
     tree_rescan "gum leaves the shell's PATH for the Tools step"
-    plugin_page_shots "$mode" vgs.agent-debug "agent-debug-$mode-setup-gum-missing" setup
+    expect_poll "the page reports gum missing" missing agent_debug_gum
+    plugin_page_shots "$mode" vgs.agent-debug "agent-debug-$mode-$tab-gum-missing" "$tab"
     mv -- "$world/gum.aside" "$shim/gum"
     tree_rescan "gum is back on the shell's PATH"
+    expect_poll "the page reports gum restored" present agent_debug_gum
   else
     fail "the shell's PATH holds no gum stand-in to take away"
   fi

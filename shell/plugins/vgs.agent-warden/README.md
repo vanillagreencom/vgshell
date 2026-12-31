@@ -19,7 +19,7 @@ Agent Warden only reports. The vsys warden checks your agents and tries to move 
 
 ## Setup
 
-While a setup step is needed, the plugin's Setup tab and its panel show it as a button. Install vsys opens the install notice for vsys. Set up opens a floating terminal that starts the warden's checks.
+While a setup step is needed, the plugin's Settings tab shows it under Needs attention, and its panel shows it as a button. Install beside vsys, or Install vsys in the panel, opens the install notice for vsys. Set up opens a floating terminal that starts the warden's checks.
 
 <details><summary>Show command</summary>
 

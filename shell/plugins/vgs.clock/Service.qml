@@ -245,7 +245,7 @@ Item {
             return;
         }
         const reasons = {
-            map: "Get the time zone map in [Clock Setup](page:vgs.clock/Setup).",
+            map: "[Install the time zone map](page:vgs.clock/Settings/tool:libKF6I18nLocaleData.so.6) to use Automatic.",
             scan: "Clock could not read nearby Wi-Fi access points from NetworkManager.",
             wifi: "Clock needs nearby Wi-Fi access points.",
             offline: "Clock could not reach BeaconDB.",

@@ -52,38 +52,42 @@ FocusScope {
             width: content.width
             title: "This computer"
 
-            Field {
-                width: here.width
-                inline: true
-                label: "Hosting"
-                error: root.values.hostingProblem ?? ""
-                onHintPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
+            GroupList {
+                boxed: true
+                padsRows: true
+                Field {
+                    width: parent.width
+                    inline: true
+                    label: "Hosting"
+                    error: root.values.hostingProblem ?? ""
+                    onHintPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
 
-                Row {
-                    spacing: Theme.stack.inline
-                    Label {
-                        anchors.verticalCenter: parent.verticalCenter
-                        role: "value"
-                        text: root.hosting ? "On" : "Off"
-                    }
-                    RowAction {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "Change"
-                        onClicked: root.openSettings("hosting")
+                    Row {
+                        spacing: Theme.stack.inline
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            role: "value"
+                            text: root.hosting ? "On" : "Off"
+                        }
+                        RowAction {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Change"
+                            onClicked: root.openSettings("hosting")
+                        }
                     }
                 }
-            }
 
-            Field {
-                width: here.width
-                inline: true
-                label: "Viewing now"
-                lines: root.session !== null && root.session.active ? Remote.tooltip(root.session).details : []
+                Field {
+                    width: parent.width
+                    inline: true
+                    label: "Viewing now"
+                    lines: root.session !== null && root.session.active ? Remote.tooltip(root.session).details : []
 
-                Label {
-                    role: "value"
-                    textFormat: Text.PlainText
-                    text: root.session === null ? "Checking" : root.session.active ? Remote.tooltip(root.session).title : "Nobody"
+                    Label {
+                        role: "value"
+                        textFormat: Text.PlainText
+                        text: root.session === null ? "Checking" : root.session.active ? Remote.tooltip(root.session).title : "Nobody"
+                    }
                 }
             }
         }

@@ -25,7 +25,7 @@ import "../../shell/plugins/vgs.settings"
 // the line. A line that is a secret's presence draws Replace and Remove,
 // in the danger tone, after its chip, or Add key on the value column while
 // nothing is stored, and Replace or Add key opens the masked field, whose
-// Save hands on what was typed. A step declared danger draws in that tone.
+// Save hands on what was typed. A step declared danger leads with its mark.
 // A line with no value draws its hint in the value column with its
 // `hintLink` words as a link, which emits `hintLinkActivated`.
 // A key's source action stands on the value column under its hint, after
@@ -77,12 +77,11 @@ Item {
         }
     }
 
-    // The groups of a Setup tab on a solid surface, so the image shows
-    // where each group's pixels start and end: Requirements rows whose
-    // hints end with and without a descender, the Install row's filled
+    // Sample rows on a solid surface, so the image shows where each
+    // group's pixels start and end. The tool rows have hints with and
+    // without a descender. The other samples include the Install row's filled
     // button, a step with a text value, one whose action stands alone, a
-    // step whose chip centres in a row as tall as a key/value row, as the
-    // Setup tab's steps do, a label alone, and status lines whose value is
+    // step whose chip centres in a row as tall as a key/value row, a label alone, and status lines whose value is
     // a hint or a chip with its step.
     Rectangle {
         id: inkFrame
@@ -113,7 +112,7 @@ Item {
             }
             Field { width: inkList.width; label: "Keys"; inline: true; hint: "One key per account." }
             StatusLine { width: inkList.width; label: "Accounts"; hint: "Signed in does not prove that the AI answers." }
-            StatusLine { width: inkList.width; label: "Token"; tone: "warning"; text: "Absent"; hint: "Needed to sign in."; actionLabel: "Set up token"; actionOffered: true }
+            StatusLine { width: inkList.width; label: "Token"; tone: "warning"; text: "Absent"; hint: "Needed to sign in."; action: SetupState.lineButton("status", "step", "Set up token") }
         }
     }
 
@@ -303,12 +302,12 @@ Item {
 
     // Status lines with a step: a short chip keeps the step beside it, a
     // chip too long for both puts the step under it.
-    StatusLine { id: shortStep; x: 0; y: 760; width: 400; label: "Token"; tone: "warning"; text: "Absent"; actionLabel: "Set up token"; actionOffered: true }
-    StatusLine { id: linedStep; x: 0; y: 880; width: 400; label: "Setup"; tone: "warning"; text: "Set up needed"; lines: ["The model is missing.", "The service is off."]; actionLabel: "Set up"; actionOffered: true }
-    StatusLine { id: shortText; x: 0; y: 1080; width: 400; label: "Mode"; text: "Local"; actionLabel: "Change"; actionOffered: true }
-    StatusLine { id: longText; x: 0; y: 1140; width: 400; label: "Model"; text: "A model name far too long to share its line with the step beside it"; actionLabel: "Choose a model"; actionOffered: true }
+    StatusLine { id: shortStep; x: 0; y: 760; width: 400; label: "Token"; tone: "warning"; text: "Absent"; action: SetupState.lineButton("status", "step", "Set up token") }
+    StatusLine { id: linedStep; x: 0; y: 880; width: 400; label: "Setup"; tone: "warning"; text: "Set up needed"; lines: ["The model is missing.", "The service is off."]; action: SetupState.lineButton("status", "step", "Set up") }
+    StatusLine { id: shortText; x: 0; y: 1080; width: 400; label: "Mode"; text: "Local"; action: SetupState.lineButton("status", "step", "Change") }
+    StatusLine { id: longText; x: 0; y: 1140; width: 400; label: "Model"; text: "A model name far too long to share its line with the step beside it"; action: SetupState.lineButton("status", "step", "Choose a model") }
     StatusLine { id: longHint; x: 0; y: 1000; width: 400; label: "Accounts"; hint: "Signed in does not prove that the AI answers. A test request may cost money, so check it yourself." }
-    StatusLine { id: longStep; x: 0; y: 820; width: 400; label: "While logged out"; tone: "warning"; text: "Automations run only while you are logged in"; actionLabel: "Enable while logged out"; actionOffered: true }
+    StatusLine { id: longStep; x: 0; y: 820; width: 400; label: "While logged out"; tone: "warning"; text: "Automations run only while you are logged in"; action: SetupState.lineButton("status", "step", "Enable while logged out") }
     StatusLine { id: longState; x: 0; y: 1220; width: 260; label: "Check"; tone: "danger"; text: "The update check failed. Select Refresh to try again."; hint: "The update source could not be reached. Check your connection and select Refresh." }
 
     StatusLine { id: storedKey; x: 0; y: 1420; width: 400; label: "Acme"; tone: "success"; text: "Present"; access: "disconnect"; secretLabel: "Acme key" }
@@ -318,11 +317,11 @@ Item {
     StatusLine { id: linkedHint; x: 0; y: 1740; width: 400; label: "Keys"; hint: "Get a client ID and secret for each direction from Google Cloud credentials."; hintLink: "Google Cloud credentials" }
     SignalSpy { id: linkPresses; target: linkedHint; signalName: "hintLinkActivated" }
     // A page reference in a hint drawn as the value, and in one under a value.
-    StatusLine { id: pagedHint; x: 420; y: 1740; width: 400; label: "Keys"; hint: "Add a key on the [Models page](page:acme.models/Setup)." }
+    StatusLine { id: pagedHint; x: 420; y: 1740; width: 400; label: "Keys"; hint: "Add a key on the [Models page](page:acme.models/Details)." }
     StatusLine { id: pagedState; x: 420; y: 1800; width: 400; label: "Model"; text: "None"; hint: "Choose one on the [Models page](page:acme.models)." }
     SignalSpy { id: pagedHintPages; target: pagedHint; signalName: "hintPageActivated" }
     SignalSpy { id: pagedStatePages; target: pagedState; signalName: "hintPageActivated" }
-    StatusLine { id: dangerStep; x: 0; y: 1540; width: 400; label: "Sign-in"; tone: "success"; text: "Signed in"; actionLabel: "Sign out"; actionOffered: true; actionTone: "danger" }
+    StatusLine { id: dangerStep; x: 0; y: 1540; width: 400; label: "Sign-in"; tone: "success"; text: "Signed in"; action: SetupState.lineButton("status", "step", "Sign out", { tone: "danger" }) }
     SignalSpy { id: stores; target: storedKey; signalName: "storeSecret" }
     // Keys whose list declares a source action: one nothing is stored for,
     // and one the store cannot be asked for, which offers no field.
@@ -577,27 +576,10 @@ Item {
 
         // The ink a hairline reads of the group under it, the line's own
         // `inkAbove`, is the line's first drawn row in the image, within
-        // a pixel, for a link drawn as the value and a text value whose
-        // ink starts below their boxes. A line that reports its value's
-        // box top in place of its ink is off by that ink offset, which
-        // the image shows is more than the pixel allowed: the line draws
-        // nothing, label or value, within 1.5 of its value's box top.
+        // a pixel, for a line with a hint alone and one with a text value.
         function test_a_lines_ink_starts_at_its_first_drawn_row() {
             checkDivided(valueInkList);
             compare(offCentre(valueInkFrame, valueInkList, 2), [], "the dividers centre between the value rows' drawn ink");
-            const link = displayedTextItems(linkInk).find(item => item instanceof LinkText && !(item instanceof InfoButton)) || null;
-            verify(link !== null && link.lineCount === 1, "the hint is drawn as the value, as one line of a link");
-            verify(link.linked, "the hint cites its link's words");
-            // The Loader that holds a line's value, in the frame.
-            const valueTop = line => {
-                const stack = [line];
-                while (stack.length > 0) {
-                    const at = stack.pop();
-                    if (at.firstLine !== undefined) return at.children.find(child => child instanceof Loader).mapToItem(valueInkFrame, 0, 0).y;
-                    for (const child of at.children) stack.push(child);
-                }
-                return null;
-            };
             const img = grabImage(valueInkFrame);
             const scale = img.width / valueInkFrame.width;
             const surface = Qt.color(Theme.color.surface);
@@ -608,7 +590,6 @@ Item {
                 while (row < img.height && !rowDrawn(img, row, surface)) row++;
                 const ink = top + Theme.inkAbove(line);
                 if (Math.abs(row / scale - ink) > 1) out.push(line.label + " ink=" + ink + " drawn=" + row / scale);
-                if ((line === linkInk || line === textInk) && !(row / scale - valueTop(line) > 1.5)) out.push(line.label + " drawn=" + row / scale + " within 1.5 of its value's box top " + valueTop(line));
             }
             compare(out, [], "each line's ink starts at its first drawn row");
         }
@@ -657,9 +638,9 @@ Item {
 
         // The lines of one group sit `field.gap` apart: the key/value row
         // and its hint.
-        // The step's RowAction and the value's chip of a status line, in
+        // The step's button and the value's chip of a status line, in
         // the line's frame.
-        function stepOf(line) { return findChild(line, RowAction); }
+        function stepOf(line) { return findChild(line, Button) || findChild(line, RowAction); }
         function chipOf(line) { return findChild(line, Badge); }
         function findChild(item, type) {
             for (const child of item.children) {
@@ -677,7 +658,8 @@ Item {
             fuzzyCompare(step.y + (step.bottom - step.y) / 2, chip.y + (chip.bottom - chip.y) / 2, 1);
             const longChip = box(chipOf(longStep), longStep), longAction = box(stepOf(longStep), longStep);
             verify(longAction.y >= longChip.bottom, "the step sits under a chip too long for both");
-            compare(longAction.x, longChip.x, "the step starts on the value column");
+            compare(longAction.right, longChip.right, "both end on the row's right edge");
+            compare(step.right, shortStep.width);
         }
 
         // A step beside a chip with further lines centres on the first
@@ -698,10 +680,11 @@ Item {
             // The line's shown text in the value role.
             const value = line => displayedTextItems(line).find(item => item.role === "value") || null;
             const shortValue = box(value(shortText), shortText), shortAction = box(stepOf(shortText), shortText);
-            compare(shortAction.x, shortValue.right + Theme.stack.inline, "the step stands right after a short text");
+            fuzzyCompare(shortAction.x, shortValue.right + Theme.stack.inline, 1, "the step stands right after a short text");
+            compare(shortAction.right, shortText.width);
             const longValue = box(value(longText), longText), longAction = box(stepOf(longText), longText);
             verify(longAction.y >= longValue.bottom, "the step sits under a text too long for both");
-            compare(longAction.x, longValue.x, "the step starts on the value column");
+            compare(longAction.right, longValue.right, "both end on the row's right edge");
             longText.width = 0;
             longText.width = 400;
             tryVerify(() => box(stepOf(longText), longText).y >= box(value(longText), longText).bottom, 1000, "the step stays under the text after a relayout");
@@ -715,7 +698,7 @@ Item {
             const chipBox = box(chip, longState);
             verify(chipBox.right <= longState.width + 0.5, "the chip ends inside the line: " + chipBox.right + " > " + longState.width);
             verify(chip.width < chip.implicitWidth, "the fixture's state is too long for the value column");
-            const label = chip.children.find(child => child.role === "label");
+            const label = chip.children.find(child => child.role === "tag");
             verify(label !== undefined, "the chip holds its label");
             verify(label.truncated, "the label elides");
             verify(box(label, longState).x + label.contentWidth <= chipBox.right + 0.5, "the label's text ends inside the chip");
@@ -723,7 +706,7 @@ Item {
             verify(sentence !== undefined, "the line draws its sentence");
             verify(sentence.lineCount > 1, "the sentence wraps");
             const sentenceBox = box(sentence, longState);
-            verify(sentenceBox.y >= chipBox.bottom, "the sentence sits under the chip");
+            verify(sentenceBox.y >= chipBox.bottom, "the sentence sits under the chip of a stacked line");
             verify(sentenceBox.x + displayedTextRenderer(sentence).contentWidth <= longState.width + 0.5, "the sentence ends inside the line");
             verify(sentenceBox.bottom <= longState.height + 0.5, "the line holds every wrapped line of the sentence");
         }
@@ -741,21 +724,19 @@ Item {
         }
 
         // A stored secret's line: its state, a chip or plain text, alone on
-        // the value line, and under it, from the value column, Replace and
+        // the value line, and under it Replace and
         // Remove `rowAction.gap` after it in the danger tone, on one centre,
-        // with no icon button. A secret nothing is stored for draws no
-        // state, and Add key alone starts on the value column.
+        // with no icon button, both ending on the row's right edge. A secret
+        // nothing is stored for draws no state, and Add key alone ends there.
         function test_a_secret_line_draws_its_steps() {
             const stateOf = line => line.tone !== "" ? chipOf(line) : displayedTextItems(line).find(item => displayedText(item) === line.text);
             for (const line of [storedKey, savedKey]) {
-                const field = line.children.find(child => child.valueX !== undefined);
                 const state = box(stateOf(line), line);
                 const actions = actionsOf(line);
                 compare(actions.map(action => [action.text, action.tone]), [["Replace", "accent"], ["Remove", "danger"]], line.label + " offers Replace and Remove");
                 compare(findChild(line, IconButton), null, "a stored secret's line draws no icon button");
                 const replaceBox = box(actions[0], line), removeBox = box(actions[1], line);
-                compare(state.x, field.valueX, line.label + "'s state starts on the value column");
-                compare(replaceBox.x, field.valueX, "Replace starts on the value column under " + line.label + "'s state");
+                compare([state.right, removeBox.right], [line.width, line.width], line.label + "'s state and its steps end on the right edge");
                 verify(replaceBox.y >= state.bottom, "Replace stands under " + line.label + "'s state, clear of it");
                 compare(removeBox.x, replaceBox.right + Theme.rowAction.gap, "Remove stands right after Replace");
                 fuzzyCompare(removeBox.y + (removeBox.bottom - removeBox.y) / 2, replaceBox.y + (replaceBox.bottom - replaceBox.y) / 2, 1);
@@ -764,21 +745,19 @@ Item {
             compare(actionsOf(absentKey).map(action => action.text), ["Add key"], "it draws Add key alone");
             const add = stepOf(absentKey);
             verify(add !== null && add.text === "Add key", "it draws Add key");
-            const field = absentKey.children.find(child => child.valueX !== undefined);
-            compare(box(add, absentKey).x, field.valueX, "Add key starts on the value column");
+            compare(box(add, absentKey).right, absentKey.width, "Add key ends on the right edge");
         }
 
-        // A hint drawn as the value keeps its link: the shown LinkText on
-        // the value column cites the link's words, and its press emits
-        // the line's hintLinkActivated.
-        function test_a_hint_value_keeps_its_link() {
+        // The hint of a line with no value keeps its link: the shown
+        // LinkText under the label cites the link's words, and its press
+        // emits the line's hintLinkActivated.
+        function test_a_hint_keeps_its_link() {
             linkPresses.clear();
-            const field = linkedHint.children.find(child => child.valueX !== undefined);
             const links = displayedTextItems(linkedHint).filter(item => item.role === "hint" && displayedText(item) === linkedHint.hint);
             compare(links.length, 1, "the hint is drawn once, as one LinkText");
             verify(links[0].linked, "the hint cites its link's words");
             compare(links[0].link, "Google Cloud credentials");
-            compare(box(links[0], linkedHint).x, field.valueX, "the hint starts on the value column");
+            compare(box(links[0], linkedHint).x, 0, "the hint starts under the label");
             links[0].clicked();
             compare(linkPresses.count, 1, "a press on the link emits hintLinkActivated");
         }
@@ -786,7 +765,7 @@ Item {
         // A page reference in a line's hint, drawn as the value or under
         // one, emits the line's hintPageActivated with its page and tab.
         function test_a_hint_page_reference_asks_for_its_page() {
-            for (const [line, spy, tab] of [[pagedHint, pagedHintPages, "Setup"], [pagedState, pagedStatePages, ""]]) {
+            for (const [line, spy, tab] of [[pagedHint, pagedHintPages, "Details"], [pagedState, pagedStatePages, ""]]) {
                 spy.clear();
                 const links = displayedTextItems(line).filter(item => item.role === "hint" && item instanceof LinkText);
                 compare(links.length, 1, "the hint is drawn once, as one LinkText");
@@ -798,10 +777,10 @@ Item {
             }
         }
 
-        // A step declared danger draws in the danger tone.
-        function test_a_danger_step_draws_in_the_danger_tone() {
-            compare(actionsOf(dangerStep).map(action => [action.text, action.tone]), [["Sign out", "danger"]]);
-            compare(actionsOf(shortStep).map(action => action.tone), ["accent"], "a step with no tone draws as an accent action");
+        // A step declared danger leads with its mark.
+        function test_a_danger_step_leads_with_its_mark() {
+            compare([stepOf(dangerStep).text, stepOf(dangerStep).iconName], ["Sign out", "trash"]);
+            compare(stepOf(shortStep).iconName, "", "a step with no tone draws no mark");
         }
 
         // Replace and Add key open the masked field in the steps' place;
@@ -935,7 +914,7 @@ Item {
 
         function sourceOf(line) { return actionsOf(line).find(action => action.text === line.sourceLabel); }
 
-        // The source action stands on the value column under the hint and
+        // The source action stands under the hint and
         // its press opens the empty field, which takes the keyboard, before
         // it asks; a second press leaves the open field and what it holds.
         // A line that offers no field keeps the keyboard on the action.
@@ -946,7 +925,7 @@ Item {
             const hint = displayedTextItems(field).find(child => child.role === "hint" && displayedText(child) !== "");
             const source = sourceOf(sourcedKey);
             verify(source !== undefined, "the line draws its source action");
-            compare(box(source, sourcedKey).x, field.valueX, "the source starts on the value column");
+            compare(box(source, sourcedKey).x, 0, "the source starts with the hint");
             verify(box(source, sourcedKey).y >= box(hint, sourcedKey).bottom, "the source stands under the hint");
             compare(findChild(sourcedKey, TextField), null);
             source.clicked();
@@ -1025,7 +1004,8 @@ Item {
             const row = field.children.find(child => child.objectName === "fieldRow");
             const hint = displayedTextItems(field).find(child => child.role === "hint" && displayedText(child) !== "");
             verify(row !== undefined && hint !== undefined, "the field holds its row and its hint");
-            compare(hint.mapToItem(field, 0, 0).y - (row.y + row.valueBottom), Theme.field.gap, "the hint sits under the value");
+            const label = semanticLabelItems(field).find(item => item.objectName === "fieldLabel");
+            compare(hint.mapToItem(field, 0, 0).y, label.mapToItem(field, 0, label.height).y, "the hint sits under the label");
         }
     }
 }

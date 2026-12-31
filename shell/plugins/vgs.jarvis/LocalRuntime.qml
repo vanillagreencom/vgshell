@@ -105,7 +105,7 @@ Item {
         // setup-local status was measured on this machine on 2026-10-10:
         // python3 -I shell/plugins/vgs.jarvis/setup-local status, five
         // runs, median 58.8 ms and max 72.1 ms. The 10000 ms bound leaves
-        // room for a slow disk without letting Setup wait forever.
+        // room for a slow disk without letting the row wait forever.
         interval: 10000
         repeat: false
         onTriggered: {
@@ -113,7 +113,7 @@ Item {
             // The keyed cause stays in the log: the row draws its words.
             console.warn("jarvis: " + root.setupCause + " check=" + root.statusKey);
             // Quickshell.Io Process owns this probe child. Setting running
-            // false ends the child before the Setup page can wait forever.
+            // false ends the child before the row can wait forever.
             probe.running = false;
             root.publish();
         }

@@ -1,11 +1,11 @@
 # Sourced by scripts/sandbox-shots.sh.
 
 scene_updates_ships() { [[ $manager_scene == settings ]] && ships_plugin vgs.updates && tree_has shell/plugins/vgs.settings/PluginPage.qml "detailScreens"; }
-scene_updates_plan() { scene_use setup-tab; need_setup updates; }
+scene_updates_plan() { scene_use needs-attention; need_setup updates; }
 
 scene_updates_init() {
-  # The Updates page with every tool it requires found. Setup keeps
-  # its completed Tools rows. Each missing command is stood in by
+  # The Updates page with every required tool found. A before tree keeps
+  # the completed Tools rows. Each missing command is stood in by
   # a stand-in no step runs: the service reads the planted snapshot
   # (updates_snapshot_plant), so it starts no check, and it only looks the
   # review agents up on the PATH. The smoke set starts Updates turned off
@@ -30,20 +30,26 @@ PY
 
 updates_last_run() { ipc vgs.updates invoke status '' | py_reply 'import json,sys; v=json.load(sys.stdin).get("lastRun"); print(v["ended"] if isinstance(v, dict) else "none")'; }
 
+updates_required_tools() {
+  ipc smoke readInstance "$settings_kind" vgs.settings plugins | py_reply 'import json,sys
+plugins = [row for row in json.load(sys.stdin) if row["id"] == "vgs.updates"]
+tools = [tool for plugin in plugins for tool in plugin["requirements"] if not tool["optional"]]
+print("ready" if tools and all(tool["state"] == "present" for tool in tools) else "pending")'
+}
+
 updates_setup_reading() {
   ipc smoke setupRows "$settings_kind" vgs.settings | py_reply 'import json,sys
 rows = json.load(sys.stdin)
 tools = [row for row in rows if row["key"] in ("required-tools", "optional-tools")]
-if not tools or any(not row["chips"] for row in tools):
+access = [row for row in rows if row["key"] == "autoAccess"]
+if sys.argv[1] == "true" and (not tools or any(not row["chips"] or row["chips"][0][0] != "Done" for row in tools)):
     print("pending")
-elif any(row["chips"][0][0] != "Done" for row in tools):
-    print(json.dumps(tools))
+elif not access:
+    print("tools ready")
+elif len(access) == 1:
+    print(" / ".join(button["text"] for button in access[0]["buttons"] if button["enabled"]))
 else:
-    access = next((row for row in rows if row["key"] == "autoAccess"), None)
-    if access is None:
-        print("tools ready")
-    else:
-        print(" / ".join(button["text"] for button in access["buttons"] if button["enabled"]))'
+    print("duplicate access rows")' "$has_setup_tab"
 }
 
 updates_auto_time() {
@@ -60,19 +66,25 @@ updates_auto_settings() { # MODE
   expect "the time is hidden while Auto update is off" absent updates_auto_time
   shots_baseline_safety expect "the schedule fixture turns Auto update on" ok ipc smoke invokeInstance "$settings_kind" vgs.settings applySetting '{"id":"vgs.updates","key":"autoUpdate","value":true}'
   expect_poll "the daily time reads its default" 03:00 updates_auto_time
+  if ! "$has_setup_tab"; then
+    expect_poll "Settings offers access beside Auto update" "Set up access" updates_setup_reading
+    expect "the access step is optional" optional updates_access_step
+    expect_poll "the access action is drawn beside the schedule" true ipc smoke readMatchingDescendant "$settings_kind" vgs.settings StepButton text "Set up access" enabled
+  fi
   park_pointer
   take "updates-$1-settings-on"
   box="$(surface_box "$settings_surface")" || return 1
   record_item "updates-$1-settings-on" "$box"
-  settings_setup
-  expect_poll "Setup offers access for Auto update" "Set up access" updates_setup_reading
-  expect "the access step is optional" optional updates_access_step
-  settings_scroll_to 0 || return 1
-  take "updates-$1-setup"
-  box="$(surface_box "$settings_surface")" || return 1
-  record_item "updates-$1-setup" "$box"
-  settings_tab_click Settings || return 1
-  expect_poll "Settings returns after the access shot" Settings settings_tab_text
+  if "$has_setup_tab"; then
+    page_setup
+    expect_poll "Setup offers access for Auto update" "Set up access" updates_setup_reading
+    expect "the access step is optional" optional updates_access_step
+    settings_scroll_to 0 || return 1
+    take "updates-$1-setup"
+    box="$(surface_box "$settings_surface")" || return 1
+    record_item "updates-$1-setup" "$box"
+    settings_settings
+  fi
   shots_baseline_safety expect "the schedule fixture turns Auto update off" ok ipc smoke invokeInstance "$settings_kind" vgs.settings applySetting '{"id":"vgs.updates","key":"autoUpdate","value":false}'
   expect_poll "the daily time is hidden again" absent updates_auto_time
 }
@@ -120,7 +132,7 @@ PY
 }
 
 scene_updates() { # MODE
-  local command commands at fixture box power_fixture=false
+  local command commands at fixture box power_fixture=false was before="$failures"
   devices_ready updates-shot || return 0
   updates_requirement_standins=()
   commands="$(python3 -c 'import json,sys; print("\n".join(r["command"] for r in json.load(open(sys.argv[1]))["requirements"] if "command" in r))' "$repo/shell/plugins/vgs.updates/manifest.json")" ||
@@ -134,21 +146,37 @@ scene_updates() { # MODE
     power_start_mocks shots-updates
     power_fixture=true
   fi
-  updates_snapshot_plant
+  was="$(plugin_enabled vgs.updates)" && [[ $was == True || $was == False ]] ||
+    { fail "the Updates enablement is unreadable"; return 1; }
+  updates_snapshot_plant || return 1
   tree_rescan "the Updates requirement stand-ins are scanned"
   expect "enabling vgs.updates for its page shots is allowed" ok ipc shell setPluginEnabled vgs.updates true
+  # Panels can already have started Updates. Its cache reader runs once
+  # at startup, so hand the new file to that service after its first read.
+  if [[ $was == True ]]; then
+    expect_poll "the running Updates service has read its startup cache" true ipc smoke readInstance service vgs.updates cacheRead
+    [[ $failures == "$before" ]] || return 1
+    fixture="$(python3 -c 'import json,sys; print(json.dumps({"args": [sys.stdin.read()]}))' <"$home/.local/state/vgshell/updates/status.json")" ||
+      { fail "the planted Updates snapshot is unreadable"; return 1; }
+    shots_baseline_safety expect "the running Updates service accepts the planted snapshot" true ipc smoke invokeInstanceArgs service vgs.updates acceptCache "$fixture"
+    [[ $failures == "$before" ]] || return 1
+  fi
   expect_poll "the updates service reads the planted snapshot" 6 updates_pending
   expect "the updates service runs no check" False updates_checking
   close_notices
   expect "the Settings window opens for the Updates page" ok ipc shell summon "$settings_kind" vgs.settings '{}'
   expect_poll "the Settings window maps for the Updates page" 1 settings_count
-  setup_tab_page vgs.updates
+  settings_open_plugin_page vgs.updates
   park_pointer
-  settings_setup
-  expect_poll "Setup shows completed tools with no access request" "tools ready" updates_setup_reading
-  expect "Setup has no warning with Auto update off" clear setup_tab_warning
-  settings_tab_click Settings || return 1
-  expect_poll "Settings returns after the tools reading" Settings settings_tab_text
+  page_setup
+  expect_poll "every required tool is present" ready updates_required_tools
+  expect_poll "there is no access request with Auto update off" "tools ready" updates_setup_reading
+  if "$has_setup_tab"; then
+    expect "Setup has no warning with Auto update off" clear attention_warning
+    settings_settings
+  else
+    expect_poll "the page has no Needs attention group" absent ipc smoke sectionSpan "$settings_kind" vgs.settings "Needs attention"
+  fi
   take "updates-$1-settings"
   box="$(surface_box "$settings_surface")" || return 1
   record_item "updates-$1-settings" "$box"
@@ -159,7 +187,11 @@ scene_updates() { # MODE
   at="$(ipc smoke scrollTo "$settings_kind" vgs.settings 0)" || at=""
   [[ $at == "["* ]] || fail "the Updates Details tab did not scroll to its top: ${at:-no reply}"
   park_pointer
-  expect "Setup has no warning before the Details shot" clear setup_tab_warning
+  if "$has_setup_tab"; then
+    expect "Setup has no warning before the Details shot" clear attention_warning
+  else
+    expect "the access action is absent with Auto update off" absent ipc smoke windowGeometry "$settings_kind" vgs.settings StepButton "Set up access"
+  fi
   take "updates-$1-details"
   settings_close
   # The window after a run that stopped with nothing left to do.

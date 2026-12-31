@@ -102,9 +102,9 @@ clock_zone_problem() {
   ipc smoke readMatchingDescendant window vgs.settings SettingField key timeZone problem | py_reply 'import json,sys
 print(bool(json.load(sys.stdin)))'
 }
-clock_setup_link() {
+clock_map_link() {
   ipc smoke itemValues window vgs.settings LinkText linked,links | py_reply 'import json,sys
-print(any(row["linked"] and any(link.get("page") == "vgs.clock" and link.get("tab") == "Setup" for link in row["links"]) for row in json.load(sys.stdin)))'
+print(any(row["linked"] and any(link.get("page") == "vgs.clock" and link.get("tab") == "Settings/tool:libKF6I18nLocaleData.so.6" for link in row["links"]) for row in json.load(sys.stdin)))'
 }
 clock_zone_writes() {
   device_calls timedatectl | py_reply 'import json,sys
@@ -231,7 +231,7 @@ expect "no fix keeps the last system zone" '"Pacific/Kiritimati"' ipc smoke read
 expect "no fix issues no further write" "$clock_writes_before_failure" clock_zone_writes
 device_reply locate 1 map "$clock_lib" "$clock_version"
 expect "the private link reconnects with the map missing" ok clock_link wifi-up
-expect_poll "the field links the missing map to Clock Setup" True clock_setup_link
+expect_poll "the field links the missing map to its tool row on Clock Settings" True clock_map_link
 expect "manual mode resumes" chosen clock_zone_pick ""
 expect_poll "manual mode clears the location problem" False clock_zone_problem
 

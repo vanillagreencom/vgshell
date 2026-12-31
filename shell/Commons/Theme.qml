@@ -228,7 +228,7 @@ Singleton {
         return toColor(ThemeLogic.formatColor(ThemeLogic.overlay(Qt.color(fill), Qt.color(ground))));
     }
 
-    // The ink of PART of the shared key hint, `word`, `key` or `value`, on
+    // The ink of a hint key or a field's bound value on
     // the composed ground CONTEXT hands, or its default ink for null
     // (ThemeLogic.keyHintInk).
     function keyHintInk(context, part) {

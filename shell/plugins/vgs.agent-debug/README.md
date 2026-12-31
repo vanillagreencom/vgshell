@@ -26,7 +26,7 @@ At the end of a crash diagnosis the agent asks whether to mute that program, and
 
 ## Setup
 
-Choose an agent on the Settings tab. The list shows installed terminal agents and available message receivers. A saved unavailable choice stays selected. Diagnose explains the cause and offers Claude Code or Codex for that failure without changing your saved choice. The Tools step on the Setup tab offers to install missing tools.
+Choose an agent on the Settings tab. The list shows installed terminal agents and available message receivers. A saved unavailable choice stays selected. Diagnose explains the cause and offers Claude Code or Codex for that failure without changing your saved choice. A missing tool has an Install button on the Settings tab: `id` and `gum` under Needs attention, and `journalctl`, which finds crashes, under Extras.
 
 | Setting | What it changes |
 | --- | --- |

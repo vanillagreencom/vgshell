@@ -202,7 +202,7 @@ Scope {
     // tuiRun takes them, absent for none, for the `manager` capability's step runner
     // (Capabilities.managerStep): its act on a status action (D061), whose
     // row action hands the row's id as the one argument, and
-    // its open of a listed setup screen, the Settings page's Setup button.
+    // its open of a listed setup screen, a press on its Settings page.
     // Judged by request, as run is, so a disabled plugin's or an undeclared
     // script, or arguments tuiArgsValid refuses, are refused and one that lacks a required command raises the
     // requirement notice for those commands, for both steps. Answers `ok`
