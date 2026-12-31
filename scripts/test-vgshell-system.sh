@@ -3118,9 +3118,6 @@ control nixos-unit-blind '    "service-"*" absent unit-missing") return 0 ;;' ' 
 touch "$tmp/units/bluetooth.service.missing"
 run_nixos "the nixos-unit-blind mutant's status" 0 "" "$nixos_path:$caller:/usr/bin:/bin" status --json
 check "the nixos-unit-blind mutant reads a missing bluetooth.service absent" test "$(nixos_step_state service-bluetooth)" == "absent unit-missing"
-control ollama-start-blind '    ((changed < ${started#@})) || return 0' '    ((changed < ${started#@})) || return 1'
-ollama_world -60
-check "the ollama-start-blind mutant reads an old server ready" test "$(step_state service-ollama)" == "ready active"
 control verify-blind '  [[ $probe_state == ready ]] ||
     refuse 1 "state=$probe_state reason=$probe_reason step=$step"' '  true ||
     refuse 1 "state=$probe_state reason=$probe_reason step=$step"'

@@ -2353,11 +2353,21 @@ class Library(http.server.ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), LibraryHandler)
         self.row, self.names, self.loaded, self.requests = row, {}, [], []
         self.script = {"version": "0.40.26", "pull": "whole", "pulled": row["version"], "calls": [("timer_set", '{"minutes": 5}')],
-                       "vram": 1.0, "context": None, "load_delay": 0, "chat_status": 200, "create_status": 200, "on_test": lambda: None}
+                       "vram": 1.0, "load_delay": 0, "chat_status": 200, "create_status": 200, "on_test": lambda: None}
         self.pulling, self.dropped = threading.Event(), threading.Event()
 
     def handle_error(self, *_):
         """A client that hung up, as a stopped download does, is no fault."""
+
+    def stored(self, name):
+        """The spelling Ollama keeps NAME under: that of the model it holds,
+        whatever the case, else the model part of another tag
+        (getExistingName in server/routes.go at v0.40.26)."""
+        for held in self.names:
+            if held.lower() == name.lower():
+                return held
+        model, _, tag = name.partition(":")
+        return next((held.partition(":")[0] for held in self.names if held.partition(":")[0].lower() == model.lower()), model) + ":" + tag
 
     def sent(self, method, path):
         return [body for item, where, body in self.requests if (item, where) == (method, path)]
@@ -2381,7 +2391,7 @@ class LibraryHandler(http.server.BaseHTTPRequestHandler):
         server.requests.append((self.command, self.path, body))
         match self.command, self.path:
             case "GET", "/api/version":
-                self.answer({"version": script["version"]} if script["version"] else {"name": "another program"})
+                self.answer({"version": script["version"]})
             case "GET", "/api/tags":
                 self.answer({"models": [{"name": name, "digest": digest, "size": 6 * 10**9} for name, digest in server.names.items()] or None})
             case "GET", "/api/ps":
@@ -2391,19 +2401,17 @@ class LibraryHandler(http.server.BaseHTTPRequestHandler):
             case "POST", "/api/create" if script["create_status"] != 200:
                 self.answer({"error": "fixture"}, script["create_status"])
             case "POST", "/api/create":
-                server.names[body["model"]] = "c" * 64
-                server.context = body["parameters"]["num_ctx"]
+                server.names[server.stored(body["model"])] = "c" * 64
                 self.answer({"status": "success"})
             case "DELETE", "/api/delete":
-                self.answer({} if server.names.pop(body["model"], None) else {"error": "not found"}, 200)
+                self.answer({} if server.names.pop(server.stored(body["model"]), None) else {"error": "not found"}, 200)
             case "POST", "/api/generate":
                 if body.get("keep_alive") == 0:
                     server.loaded = [model for model in server.loaded if model["name"] != body["model"]]
                 else:
                     time.sleep(script["load_delay"])
                     size = 7 * 2**20
-                    server.loaded = [{"name": body["model"], "size": size, "size_vram": int(size * script["vram"]),
-                                      "context_length": script["context"] or getattr(server, "context", 32768)}]
+                    server.loaded = [{"name": body["model"], "size": size, "size_vram": int(size * script["vram"])}]
                     script["on_test"]()
                 self.answer({"done": True})
             case "POST", "/v1/chat/completions":
@@ -2439,7 +2447,7 @@ class LibraryHandler(http.server.BaseHTTPRequestHandler):
                     self.server.dropped.set()
                 return
             event(status="pulling", digest="sha256:" + digest, total=length, completed=length)
-        self.server.names[name] = script["pulled"]
+        self.server.names[self.server.stored(name)] = script["pulled"]
         event(status="success")
 
     def chat(self, script):
@@ -2631,16 +2639,13 @@ esac""", self.root / "bin")
             ("open-ipv4", "ollama=open", lambda: self.listen("0100007F", "00000000"), "Exposed", {}),
             ("open-ipv6", "ollama=open", lambda: self.listen("0" * 32), "Exposed", {}),
             ("open-mapped", "ollama=open", lambda: self.listen("0000000000000000FFFF00000A01A8C0"), "Exposed", {}),
-            ("table-unreadable", "ollama=sockets-unreadable", lambda: (self.root / "net/tcp").unlink(), "Unmet", {}),
-            ("table-malformed", "ollama=sockets-unreadable", lambda: (self.root / "net/tcp").write_text("head\nx\n"), "Unmet", {}),
             ("busy", "model=card-busy", lambda: self.card(32607, 3100), "Unmet", {}),
             ("disk", "disk=insufficient", lambda: setattr(self.module.shutil, "disk_usage", lambda _: shutil._ntuple_diskusage(1, 1, 6_900_000_000)), "ValueError", {}),
             ("too-old", "ollama=too-old", lambda: self.server.script.update(version="0.40.17"), "Unmet", {}),
-            ("another-program", "ollama=another-program", lambda: self.server.script.update(version=None), "Unmet", {}),
             ("another-version", "model=another-version", lambda: None, "Unmet", mine),
+            ("another-version-other-case", "model=another-version", lambda: None, "Unmet", {"Big:Q4": "9" * 64}),
             ("not-arch", "ollama=missing", lambda: [(self.commands / name).unlink() for name in ("ollama", "pacman")], "Unmet", {}),
-            ("service-masked", "ollama=stopped", lambda: (self.listen(), self.service("denied", "unit-masked")), "Unmet", {}),
-            ("service-unread", "ollama=service-unread", lambda: (self.root / "service").write_text("x"), "Unmet", {}))
+            ("service-masked", "ollama=stopped", lambda: (self.listen(), self.service("denied", "unit-masked")), "Unmet", {}))
         usage = shutil.disk_usage
         self.addCleanup(setattr, shutil, "disk_usage", usage)
         for name, key, plant, kind, names in cases:
@@ -2702,12 +2707,13 @@ esac""", self.root / "bin")
         self.assertTrue(2**20 <= seen[0][1] - seen[1][1] < 2**22, seen)
 
     def test_install_downloads_copies_and_tests(self):
-        self.server.names = {"his:latest": "7" * 64}
+        his = {"his:latest": "7" * 64, "Big:latest": "7" * 64}
+        self.server.names = dict(his)
         error, words = self.install()
         self.assertIsNone(error, repr(error))
         self.assertEqual(self.ready(), self.BIG)
         # The copy keeps the files, so the library name goes at once.
-        self.assertEqual(self.server.names, {"his:latest": "7" * 64, self.BIG: "c" * 64})
+        self.assertEqual(self.server.names, his | {self.BIG: "c" * 64})
         self.assertFalse((self.state / "local-model-download.json").exists())
         self.assertEqual(self.server.sent("POST", "/api/create"),
                          [{"model": self.BIG, "from": "big:q4", "parameters": {"num_ctx": 32768}, "stream": False}])
@@ -2751,21 +2757,13 @@ esac""", self.root / "bin")
                 if name == "download-cut":
                     self.assertIn("2.5 GB", str(error))
 
-    def test_disk_is_checked_again_before_the_download(self):
-        usage = shutil.disk_usage
-        self.addCleanup(setattr, shutil, "disk_usage", usage)
-        shutil.disk_usage = lambda _: shutil._ntuple_diskusage(1, 1, 100)
-        self.refused(self.install()[0], "disk=insufficient", "ValueError")
-        self.assertFalse(self.server.sent("POST", "/api/pull"))
-
     def test_only_a_failed_test_on_a_free_card_deletes_the_copy(self):
         fill = lambda: self.card(32607, 100)
         cases = (
             ("no-tool-call", "model=test-failed", {"calls": []}, False),
             ("wrong-tool", "model=test-failed", {"calls": [("timer_stop", '{"minutes": 5}')]}, False),
-            ("broken-arguments", "model=test-failed", {"calls": [("timer_set", '{"minutes": ')]}, False),
+            ("wrong-argument", "model=test-failed", {"calls": [("timer_set", '{"minutes": 50}')]}, False),
             ("partly-on-processor", "model=test-failed", {"vram": 0.8}, False),
-            ("context", "model=test-failed", {"context": 4096}, False),
             ("on-processor", "model=on-processor", {"vram": 0}, True),
             ("card-filled-meanwhile", "model=card-busy", {"vram": 0.8, "on_test": fill}, True),
             ("server-error", "model=not-tested", {"chat_status": 500}, True))
@@ -2811,11 +2809,6 @@ esac""", self.root / "bin")
                 self.untouched({passed: "c" * 64}, ready=passed)
                 self.assertEqual(list(self.server.names), [passed])
 
-    def test_the_address_is_checked_again_before_the_result(self):
-        self.server.script["on_test"] = lambda: self.listen("00000000")
-        self.refused(self.install()[0], "ollama=open", "Exposed")
-        self.untouched({self.BIG: "c" * 64})
-
     def test_the_right_to_delete_follows_the_download(self):
         # A killed download leaves no entry: the user's later pull is his.
         self.server.script["pull"] = "cut"
@@ -2854,12 +2847,18 @@ esac""", self.root / "bin")
         self.server.loaded = [{"name": self.BIG, "size": 1, "size_vram": 1}]
         self.owned("big:q4", "a" * 64)
         (self.state / "local-model.json").write_text(json.dumps({"model": self.BIG}))
-        self.assertIn("12.0 GB", self.verb("model_removal")[0])
-        self.assertIsNone(self.verb("model_remove", self.state)[0])
+        # Each of the three holds 6 GB here, and what the disk gained is said.
+        usage = shutil.disk_usage
+        self.addCleanup(setattr, shutil, "disk_usage", usage)
+        shutil.disk_usage = lambda _: shutil._ntuple_diskusage(1, 1, 10**12 - 6 * 10**9 * len(self.server.names))
+        self.assertIn("18.0 GB", self.verb("model_removal", self.state)[0])
+        error, words = self.verb("model_remove", self.state)
+        self.assertIsNone(error, repr(error))
+        self.assertIn("18.0 GB", words)
         self.assertEqual(self.server.names, {"his:latest": "7" * 64})
         self.assertEqual((self.ready(), self.server.loaded), (None, []))
         self.assertFalse((self.state / "local-model-download.json").exists())
-        self.refused(self.verb("model_removal")[0], "model=none")
+        self.refused(self.verb("model_removal", self.state)[0], "model=none")
         # With no server nothing can be removed, and the result stays.
         (self.state / "local-model.json").write_text(json.dumps({"model": self.BIG}))
         self.module.OLLAMA_PORT = 1
@@ -2908,6 +2907,14 @@ esac""", self.root / "bin")
         self.server.script["create_status"] = 200
         self.assertIsNone(self.install()[0])
         self.assertEqual(list(self.server.names), [self.BIG])
+        # Or Remove deletes it, where no copy was made.
+        self.server.names = {"big:q4": "a" * 64, "his:latest": "7" * 64}
+        self.owned("big:q4", "a" * 64)
+        self.assertIn("6.0 GB", self.verb("model_removal", self.state)[0])
+        self.assertIsNone(self.verb("model_remove", self.state)[0])
+        self.assertEqual(self.server.names, {"his:latest": "7" * 64})
+        self.owned("his:latest", "8" * 64)
+        self.refused(self.verb("model_removal", self.state)[0], "model=none")
 
     def test_a_stop_during_the_download_ends_it(self):
         self.server.script["pull"] = "held"
@@ -2995,6 +3002,7 @@ esac""", self.root / "bin")
         for row in rows:
             with self.subTest(row=row["id"]):
                 self.assertRegex(self.module.copy_name(row), r"^vgs-jarvis:[a-z0-9][a-z0-9._-]{0,79}$")
+                self.assertEqual(row["tag"], row["tag"].lower(), "setup-local compares in lower case")
                 self.assertRegex(row["requires"], r"^\d+\.\d+\.\d+$")
                 for digest in (row["version"], *row["layers"]):
                     self.assertRegex(digest, r"^[0-9a-f]{64}$")

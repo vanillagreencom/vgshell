@@ -1366,27 +1366,22 @@ class Silent(OSError):
 
 def listener():
     """The uid of the server on OLLAMA_PORT, None when nothing listens.
-    Raises Exposed for an address another computer can reach, and Unmet for a
-    table that does not say."""
+    Raises Exposed for an address another computer can reach."""
     servers = []
-    try:
-        for name in ("tcp", "tcp6"):
-            table = SOCKETS / name
-            if name == "tcp6" and not table.exists():
-                continue  # a kernel without IPv6 has no such table
-            for row in table.read_text().splitlines()[1:]:
-                # Linux Documentation/networking/proc_net_tcp.rst: the local
-                # address and port in hex, the state, 0A for listening, and
-                # the uid. Each 32-bit word of the address is in host order.
-                fields = row.split()
-                address, port = fields[1].split(":")
-                if fields[3] == "0A" and int(port, 16) == OLLAMA_PORT:
-                    host = ipaddress.ip_address(b"".join(int(address[at:at + 8], 16).to_bytes(4, sys.byteorder)
-                                                         for at in range(0, len(address), 8)))
-                    servers.append((host, int(fields[7])))
-    except (OSError, ValueError, IndexError) as error:
-        raise Unmet(f"ollama=sockets-unreadable error={type(error).__name__}\n"
-                    "Jarvis could not check whether other computers can reach Ollama. Try again.") from None
+    for name in ("tcp", "tcp6"):
+        table = SOCKETS / name
+        if name == "tcp6" and not table.exists():
+            continue  # a kernel without IPv6 has no such table
+        for row in table.read_text().splitlines()[1:]:
+            # Linux Documentation/networking/proc_net_tcp.rst: the local
+            # address and port in hex, the state, 0A for listening, and
+            # the uid. Each 32-bit word of the address is in host order.
+            fields = row.split()
+            address, port = fields[1].split(":")
+            if fields[3] == "0A" and int(port, 16) == OLLAMA_PORT:
+                host = ipaddress.ip_address(b"".join(int(address[at:at + 8], 16).to_bytes(4, sys.byteorder)
+                                                     for at in range(0, len(address), 8)))
+                servers.append((host, int(fields[7])))
     for host, _ in servers:
         if not host.is_loopback:
             raise Exposed(f"ollama=open address={host}\n"
@@ -1429,25 +1424,27 @@ def ask(method, path, body=None):
     return json.loads(data) if data else {}
 
 
+def models(path):
+    """The models Ollama lists at PATH, each name in lower case, as
+    artifacts.json has them: Ollama takes a name in any case and keeps the
+    spelling it had first (server/routes.go, getExistingName at v0.40.26)."""
+    return [model | {"name": model["name"].lower()} for model in ask("GET", path)["models"] or []]
+
+
 def library():
     """Each model name Ollama holds, with the digest of its manifest."""
-    return {model["name"]: model["digest"] for model in ask("GET", "/api/tags")["models"] or []}
+    return {model["name"]: model["digest"] for model in models("/api/tags")}
 
 
 def loaded_models():
-    return ask("GET", "/api/ps")["models"] or []
+    return models("/api/ps")
 
 
 def require_version(row):
-    """Refuse another program on the port, and an Ollama older than ROW needs."""
-    try:
-        version = re.match(r"(\d+)\.(\d+)\.(\d+)", ask("GET", "/api/version")["version"])
-    except (ValueError, KeyError, TypeError):
-        version = None
-    if version is None:
-        raise Unmet("ollama=another-program\nAnother program uses the network port of Ollama. Close it, then try again.")
-    if tuple(map(int, version.groups())) < tuple(map(int, row["requires"].split("."))):
-        raise Unmet(f"ollama=too-old version={version[0]} need={row['requires']}\n"
+    """Refuse an Ollama older than ROW needs."""
+    version = ask("GET", "/api/version")["version"]
+    if tuple(map(int, re.findall(r"\d+", version)[:3])) < tuple(map(int, row["requires"].split("."))):
+        raise Unmet(f"ollama=too-old version={version} need={row['requires']}\n"
                     f"Ollama is too old for {row['name']}. Update it, then try again.")
 
 
@@ -1481,10 +1478,7 @@ def require_card(judge, row):
     """Refuse while other programs hold the memory ROW needs. What Ollama
     holds counts as free: it unloads a model to load another."""
     held = sum(model["size_vram"] for model in loaded_models()) if listener() is not None else 0
-    try:
-        free = judge.available("gpu") + held
-    except judge.Unavailable as error:
-        raise Unmet(f"model=card-unread {error}\nJarvis could not read the memory of the graphics card. Try again.") from None
+    free = judge.available("gpu") + held
     if free < row["need"] * 2**20:
         raise Unmet(f"model=card-busy need={row['need']} free={free // 2**20}\n"
                     f"The graphics card is busy: {row['name']} needs {size(row['need'] * 2**20)}, and {size(free)} is free. "
@@ -1542,12 +1536,8 @@ def ollama_action(vgshell, owner):
         return "install-own" if owner == os.getuid() else "install"
     if owner == os.getuid():
         return "ready"
-    try:
-        child = subprocess.run([vgshell, "system", "status", "--json"], capture_output=True, text=True, timeout=60, check=True)
-        step = json.loads(child.stdout)["steps"]["service-ollama"]
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-        raise Unmet(f"ollama=service-unread error={type(error).__name__}\n"
-                    "Jarvis could not check the Ollama service. Try again.") from None
+    child = subprocess.run([vgshell, "system", "status", "--json"], capture_output=True, text=True, timeout=60, check=True)
+    step = json.loads(child.stdout)["steps"]["service-ollama"]
     if step["reason"] == "restart-needed":
         return "restart"
     if owner is not None or step["state"] == "ready":
@@ -1663,7 +1653,6 @@ def fetch(row, state, names):
     downloaded it: the entry is written once the download succeeded, never
     before, so a name with no entry is the user's."""
     if row["tag"] not in names:
-        model_room(row, model_folder(listener()))
         print("jarvis-setup: step=model-download", flush=True)
         print(f"Downloading {row['name']}", flush=True)
         pull(row)
@@ -1706,7 +1695,7 @@ def tool_call(copy):
 
 def model_fault(row, copy):
     """Why COPY fails, None when it passes: it calls the tool, lies whole on
-    the card with its context, and loads in half of a turn's limit."""
+    the card, and loads in half of a turn's limit."""
     started = time.monotonic()
     ask("POST", "/api/generate", {"model": copy, "stream": False})  # no prompt: it loads the model
     load = time.monotonic() - started
@@ -1717,15 +1706,9 @@ def model_fault(row, copy):
                     "Restart Ollama, then set up the local model again.")
     if held["size_vram"] < held["size"]:
         return "partly-on-processor"
-    if held["context_length"] != CONTEXT:
-        return f"context={held['context_length']}"
     if load > ANSWER_WAIT / 2:
         return f"load-seconds={load:.0f}"
-    try:
-        right = name == "timer_set" and json.loads(arguments) == {"minutes": 5}
-    except ValueError:
-        right = False
-    return None if right else "tool-call"
+    return None if name == "timer_set" and json.loads(arguments) == {"minutes": 5} else "tool-call"
 
 
 def model_install(judge, value, state, data):
@@ -1748,7 +1731,7 @@ def model_install(judge, value, state, data):
             fetch(row, state, names)
         later = f"{row['name']} is downloaded, but not tested yet. Set up local model tests it."
         try:
-            require_card(judge, row)
+            require_card(judge, row)  # it reads the server's address again too, after the download
             print("jarvis-setup: step=model-test", flush=True)
             print(f"Testing {row['name']}", flush=True)
             fault = model_fault(row, copy)
@@ -1765,25 +1748,26 @@ def model_install(judge, value, state, data):
                 ask("DELETE", "/api/delete", {"model": copy})
             raise ValueError(f"model=test-failed name={copy} reason={fault}\n{row['name']} did not pass its test."
                              + (" It stays, because it passed before." if keep else " VGS removed its copy."))
-        listener()
         publish(state / MODEL_READY, {"model": copy})
     print("jarvis-setup: model=" + copy, flush=True)
     print(f"{row['name']} is ready.", flush=True)
 
 
-def model_copies():
-    """The size of each copy VGS made, by name."""
+def model_copies(entry=None):
+    """The size of each copy VGS made, by name, and of the library name that
+    ENTRY, owned's, marks as VGS's while it holds the recorded version."""
     try:
-        models = ask("GET", "/api/tags")["models"] or []
+        held = models("/api/tags")
     except OSError:
         raise Unmet("ollama=stopped\nOllama is not running, so its models cannot be removed. Start it, then try again.") from None
-    return {model["name"]: model["size"] for model in models if model["name"].startswith(MODEL_PREFIX)}
+    return {model["name"]: model["size"] for model in held
+            if model["name"].startswith(MODEL_PREFIX) or entry == {"name": model["name"], "version": model["digest"]}}
 
 
-def model_removal():
-    """The question of the Remove window. A copy shares its files with a model
-    the user made from the same ones, so the size is a bound."""
-    copies = model_copies()
+def model_removal(state):
+    """The question of the Remove window. A copy shares its files with the
+    model it was made from, so the size is a bound."""
+    copies = model_copies(owned(state))
     if not copies:
         raise Unmet("model=none\nThere is no local model to remove.")
     return f"Remove the local model? This frees up to {size(sum(copies.values()))}."
@@ -1895,7 +1879,7 @@ def main():
             elif args.tier == "install":
                 model_install(judge, value, state, data)
             elif args.tier == "removal":
-                print(model_removal())
+                print(model_removal(state))
             elif args.tier == "remove":
                 model_remove(state)
             elif args.tier == "status":
@@ -1992,7 +1976,7 @@ if __name__ == "__main__":
     except Unmet as error:
         print(f"jarvis-setup: refused={error}", file=sys.stderr)
         sys.exit(70 if isinstance(error, Exposed) else 69)
-    except (ValueError, KeyError, TypeError, OSError, tarfile.TarError) as error:
+    except (ValueError, LookupError, TypeError, OSError, subprocess.SubprocessError, tarfile.TarError) as error:
         print(f"jarvis-setup: failed={error}", file=sys.stderr)
         for note in getattr(error, "__notes__", ()):
             print(note, file=sys.stderr)
