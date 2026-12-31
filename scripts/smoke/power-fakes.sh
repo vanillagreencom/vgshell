@@ -118,7 +118,60 @@ power_charge_setup() {
   power_charge_call "$display" org.freedesktop.DBus.Mock.AddProperties org.freedesktop.UPower.Device "{'ChargeThresholdSupported': <false>, 'ChargeEndThreshold': <uint32 0>}" || return
   # Both traps advertise limits that differ from the actual system battery.
   power_charge_mock_limit "$power_charge_battery" true false 80 || return
-  power_charge_mock_limit "$display" true true 60
+  power_charge_mock_limit "$display" true true 60 || return
+  power_battery_readings 91.0 || return
+  power_history_mock day
+}
+# power_battery_readings HEALTH: the properties of UPower's Device interface
+# that python-dbusmock 0.39.0's battery lacks, once per battery. The added
+# values raise no signal, so the update repeats them for a reader that has
+# already read the battery.
+power_battery_readings() {
+  local readings
+  readings="{'Capacity': <$1>, 'UpdateTime': <uint64 $(date +%s)>}" || return
+  power_charge_call "$power_charge_battery" org.freedesktop.DBus.Mock.AddProperties org.freedesktop.UPower.Device "$readings" || return
+  power_charge_mock_set "$power_charge_battery" "$readings"
+}
+# power_history_mock day|new|refuse: what the battery's GetHistory answers,
+# from now. The reply is UPower 1.91.6's (src/up-history.c and
+# up_device_get_history in src/up-device.c): newest first, one point per
+# change of the level, and one zero point of state 0 where the daemon
+# started. day is a made-up day: a discharge, a night with no reading that
+# ends 4% lower, a charge, a level that stays, and a discharge to 64%. new
+# holds a daemon start alone, and refuse is a battery with no history.
+power_history_mock() {
+  local code
+  code="$(python3 - "$1" <<'PY_HISTORY'
+import sys, time
+now = int(time.time())
+DAY = [(30, 90, 2), (24.5, 84, 2), (23.6, 82, 2), (22.7, 76, 2), (21.8, 70, 2), (20.9, 63, 2), (20, 57, 2), (19.1, 52, 2),
+       (11.2, 0, 0), (11.1, 48, 1), (10.2, 62, 1), (9.3, 78, 1), (8.4, 90, 1), (7.5, 96, 1), (6.6, 100, 4),
+       (4.2, 99, 2), (3.3, 91, 2), (2.4, 82, 2), (1.5, 73, 2), (0.6, 66, 2)]
+replies = {
+    "day": [(now - int(ago * 3600), float(level), state) for ago, level, state in reversed(DAY)],
+    "new": [(now, 0.0, 0)],
+}
+if sys.argv[1] == "refuse":
+    print('raise dbus.exceptions.DBusException("device has no history", name="org.freedesktop.UPower.Device.GeneralError")')
+else:
+    print("ret = %r" % replies[sys.argv[1]])
+PY_HISTORY
+)" || return
+  power_charge_call "$power_charge_battery" org.freedesktop.DBus.Mock.AddMethod org.freedesktop.UPower.Device GetHistory suu 'a(udu)' "$code"
+}
+# Power's record of the last sleep on battery, and a made-up one that
+# ended at 7:10 today after 7 h 12 min and 4%.
+power_last_sleep_path() { printf '%s\n' "$home/.local/state/vgshell/plugins/vgs.power/last-sleep.json"; }
+power_last_sleep_plant() {
+  local record
+  record="$(power_last_sleep_path)" || return
+  mkdir -p -- "${record%/*}" || return
+  python3 - "$record" <<'PY_LAST_SLEEP'
+import datetime, json, os, sys
+ended = datetime.datetime.now().replace(hour=7, minute=10, second=0, microsecond=0)
+with open(os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as record:
+    json.dump({"ended": int(ended.timestamp()), "seconds": 25920, "used": 4}, record)
+PY_LAST_SLEEP
 }
 power_charge_state() { ipc smoke statusValues vgs.power | py_reply 'import json,sys
 limit = json.load(sys.stdin).get("power", {}).get("chargeLimit", {})
@@ -247,6 +300,7 @@ power_set_refuse="$sandbox/power-set.refuse"
 power_set_refused="$sandbox/power-set.refused"
 power_prepare_sleep_1="$sandbox/power-prepare-sleep-1"
 power_prepare_sleep_2="$sandbox/power-prepare-sleep-2"
+power_prepare_sleep_start="$sandbox/power-prepare-sleep-start"
 power_prepare_sleep_signals="$sandbox/power-prepare-sleep.signals"
 power_sleep_replies="$sandbox/power-logind-replies"
 power_sleep_refuse="$sandbox/power-sleep.refuse"
@@ -394,7 +448,12 @@ if [[ \$logind == true ]]; then
   [[ \${1:-} == monitor ]] || exit 64
   echo 'Monitoring signals from all objects owned by org.freedesktop.login1'
   while :; do
-    until [[ -e "$power_prepare_sleep_1" || -e "$power_prepare_sleep_2" ]]; do sleep 0.05; done
+    until [[ -e "$power_prepare_sleep_1" || -e "$power_prepare_sleep_2" || -e "$power_prepare_sleep_start" ]]; do sleep 0.05; done
+    if [[ -e "$power_prepare_sleep_start" ]]; then
+      rm -f -- "${power_prepare_sleep_start:?}"
+      echo '/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleep (true,)'
+      continue
+    fi
     if [[ -e "$power_prepare_sleep_1" ]]; then trigger="$power_prepare_sleep_1"; else trigger="$power_prepare_sleep_2"; fi
     rm -f -- "\$trigger"
     echo '/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleep (false,)'

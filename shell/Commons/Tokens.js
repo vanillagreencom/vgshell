@@ -828,6 +828,12 @@ var TOKENS = {
         duration: duration(1200)
     },
 
+    // A row of level columns, in the progress colours.
+    levelChart: {
+        height: step(14),
+        gap: length("{space.xs}")
+    },
+
     // A fixed dark track keeps the complete fixed signal gradient legible
     // in both light and dark themes, including its mixed colours.
     inputMeter: {

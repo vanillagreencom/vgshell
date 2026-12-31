@@ -6,8 +6,9 @@
 // discharging and critical readings they share with Stay awake's end, the
 // profile to apply when the power source changes, the setting a bar pick
 // remembers, Wake on LAN's value, connection list and write rule, the
-// power menu's availability reads, offers and confirmation hold, and Stay
-// awake's durations and time left.
+// power menu's availability reads, offers and confirmation hold, Stay
+// awake's durations and time left, the battery's health, the hours of its
+// charge history and what the last sleep on battery used.
 // QML owns UPower, the gdbus and nmcli runs that reach the power profiles
 // daemon and NetworkManager, settings writes, IPC and notices.
 
@@ -104,15 +105,21 @@ function dbusProperties(text, names) {
     return fields;
 }
 
-// Only a present system battery with the threshold API is eligible.
+// The named properties of a present system battery's GetAll reply, or null.
 // UPower defines laptop batteries as Type=2 and PowerSupply=true; HID
-// batteries may also have Type=2. A missing end threshold means firmware
-// chooses the limit, so it must never become an invented percentage.
+// batteries may also have Type=2.
 // https://upower.freedesktop.org/docs/Device.html
+function systemBattery(text, names) {
+    var fields = dbusProperties(text, ["Type", "PowerSupply", "IsPresent"].concat(names));
+    return fields === null || fields.Type !== "uint32 2" || fields.PowerSupply !== "true" || fields.IsPresent !== "true" ? null : fields;
+}
+
+// Only a system battery with the threshold API is eligible. A missing end
+// threshold means firmware chooses the limit, so it must never become an
+// invented percentage.
 function chargeDevice(text, path) {
-    var fields = dbusProperties(text, ["Type", "PowerSupply", "IsPresent", "ChargeThresholdSupported", "ChargeThresholdEnabled", "ChargeEndThreshold"]);
-    if (fields === null || fields.Type !== "uint32 2" || fields.PowerSupply !== "true"
-        || fields.IsPresent !== "true" || fields.ChargeThresholdSupported !== "true") return null;
+    var fields = systemBattery(text, ["ChargeThresholdSupported", "ChargeThresholdEnabled", "ChargeEndThreshold"]);
+    if (fields === null || fields.ChargeThresholdSupported !== "true") return null;
     if (fields.ChargeThresholdEnabled !== "true" && fields.ChargeThresholdEnabled !== "false") return null;
     var end = /^uint32 ([0-9]+)$/.exec(fields.ChargeEndThreshold || "");
     var value = end === null ? 0 : Number(end[1]);
@@ -139,6 +146,149 @@ function chargeProblemText(failure) {
     case "write": return "Could not change the limit.";
     default: throw new Error("power: charge-failure=" + JSON.stringify(failure));
     }
+}
+
+// The one system battery of Quickshell's device list, or null: health, the
+// chart and the last sleep each describe one battery, so a computer with
+// two shows none of them.
+function soleBattery(devices) {
+    var found = devices.filter(batteryPresent);
+    return found.length === 1 ? found[0] : null;
+}
+
+// Quickshell 0.3.1 reads UPower's Capacity as healthPercentage, 0 to 100,
+// and healthSupported is false while it is 0:
+// https://quickshell.org/docs/v0.3.1/types/Quickshell.Services.UPower/UPowerDevice
+function batteryHealth(device) {
+    return device !== null && device.healthSupported === true ? Math.min(100, Math.round(device.healthPercentage)) : null;
+}
+
+// The path of a present system battery and what a sleep is judged on, from
+// its GetAll reply, or null for any other device. Energy is in Wh and
+// UpdateTime, `updated`, in epoch seconds.
+function batteryReading(text, path) {
+    var fields = systemBattery(text, ["Energy", "EnergyFull", "State", "UpdateTime"]);
+    if (fields === null) return null;
+    var number = function (key) { return Number(String(fields[key]).replace(/^uint(?:32|64) /, "")); };
+    return { path: path, energy: number("Energy"), energyFull: number("EnergyFull"), state: number("State"), updated: number("UpdateTime") };
+}
+
+// Whether READING, a batteryReading or null, can judge a sleep. UPower
+// 1.91.6 answers EnergyFull 0 where the driver has neither energy_full nor
+// charge_full (src/linux/up-device-supply-battery.c), and still keeps that
+// battery's charge history.
+function energyKnown(reading) {
+    return reading !== null && isFinite(reading.energy) && reading.energyFull > 0 && isFinite(reading.updated);
+}
+
+var HOUR = 3600;
+var HISTORY_HOURS = 24;
+// A steady level adds no point, so the window's first hours take their
+// level from an older one: ask for 30 days, of which UPower answers 95%.
+// The reply comes from its list in memory; seven days is the age limit of
+// its file alone. Once a reply would hold as many points as the last
+// argument, about 350 for each day, UPower averages those that are a few
+// minutes apart (up_history_set_charge_data, up_history_copy_array_timespan,
+// up_history_array_to_file and up_history_array_limit_resolution in
+// src/up-history.c, UPower 1.91.6).
+var HISTORY_ARGUMENTS = ["charge", "2592000", "10000"];
+
+// The points of GetHistory's reply as gdbus prints it,
+// ([(uint32 TIME, LEVEL, uint32 STATE), (TIME, LEVEL, STATE), ...],), by
+// time, in whole percent; null for any other text. UPower adds a zero
+// point of state 0 at each start of the daemon (up_history_load_data),
+// which is no reading.
+function historyPoints(text) {
+    var points = [];
+    var rest = String(text).replace(/\((?:uint32 )?(\d+), (\d+(?:\.\d+)?), (?:uint32 )?(\d+)\)(?:, )?/g, function (point, time, level, state) {
+        if (Number(state) !== STATE.Unknown) points.push({ time: Number(time), level: Math.round(Number(level)) });
+        return "";
+    });
+    if (!/^\((?:@a\(udu\) )?\[\],\)\s*$/.test(rest)) return null;
+    return points.sort(function (a, b) { return a.time - b.time; });
+}
+
+// The last 24 hours of the local clock from POINTS, with LEVEL, the level
+// at NOW in epoch seconds, as the newest point: `start` is the first
+// hour's epoch second and the last value is the hour NOW is in. An hour
+// takes its last point. An hour with none keeps the level before it while
+// the next point is at most 1% away; past a larger step nobody read the
+// level in between, and the hour is null.
+function historyView(points, level, now) {
+    if (points === null) return { state: "failed" };
+    var hour = new Date(now * 1000).setMinutes(0, 0, 0) / 1000;
+    var known = points.filter(function (point) { return point.time < now; });
+    if (known.length === 0 || known[0].time >= hour) return { state: "empty" };
+    known.push({ time: now, level: level });
+    var start = hour - (HISTORY_HOURS - 1) * HOUR;
+    var values = [], last = -1;
+    for (var i = 0; i < HISTORY_HOURS; i++) {
+        var from = start + i * HOUR;
+        while (last + 1 < known.length && known[last + 1].time < from + HOUR) last++;
+        var held = last >= 0 && (known[last].time >= from || Math.abs(known[last + 1].level - known[last].level) <= 1);
+        values.push(held ? known[last].level : null);
+    }
+    return { state: "ready", start: start, values: values };
+}
+
+// The words for one hour of a ready view, "" for none. CLOCK writes epoch
+// milliseconds as the shell's clock time.
+function historyHourText(view, index, clock) {
+    if (view === null || view.state !== "ready" || index < 0 || index >= view.values.length) return "";
+    var from = view.start + index * HOUR;
+    var until = index === view.values.length - 1 ? "now" : clock((from + HOUR) * 1000);
+    var level = view.values[index];
+    return clock(from * 1000) + " to " + until + ", " + (level === null ? "no reading" : level + "%");
+}
+
+// Shorter sleeps say nothing about what a night costs.
+var SLEEP_MIN = 300;
+// UPower reads the battery when the same logind signal reaches it, so its
+// reading can be older than the moment VGS hears of the wake. A sleep that
+// counts is longer than this, so no reading from before it passes.
+var WAKE_SLACK = 60;
+
+// SLEEP is null or { started, ended, before }: epoch seconds, `ended` 0
+// while the computer sleeps, and the batteryReading its start found.
+// READING is the newest one. Answers the sleep still to settle, or null,
+// and the record of one that settled as use, or null. A sleep counts when
+// the battery discharged at both ends and holds no more energy after it.
+// `used` is in points of a full battery, whatever the level says.
+function sleepSettled(sleep, reading) {
+    if (sleep === null || sleep.ended === 0 || !energyKnown(reading) || reading.updated < sleep.ended - WAKE_SLACK) return { sleep: sleep, record: null };
+    var seconds = sleep.ended - sleep.started;
+    var before = sleep.before;
+    if (seconds < SLEEP_MIN || before.state !== STATE.Discharging || reading.state !== STATE.Discharging || reading.energy > before.energy)
+        return { sleep: null, record: null };
+    return { sleep: null, record: { ended: sleep.ended, seconds: seconds, used: (before.energy - reading.energy) / reading.energyFull * 100 } };
+}
+
+// The record of last-sleep.json, sleepSettled's as JSON, or null for text
+// that holds no sleep that counts.
+function lastSleepRead(text) {
+    var record;
+    try {
+        record = JSON.parse(text);
+    } catch (e) {
+        return null;
+    }
+    var within = function (key, least, most) { return hasOwn(record, key) && typeof record[key] === "number" && record[key] >= least && record[key] <= most; };
+    return within("ended", 1, Infinity) && within("seconds", SLEEP_MIN, Infinity) && within("used", 0, 100) ? record : null;
+}
+
+function lastSleepUse(record) {
+    var used = Math.round(record.used);
+    return durationWords(record.seconds) + ", used " + (used === 0 ? "under 1" : used) + "%";
+}
+
+// CLOCK and MOMENT are the shell's wordings of epoch milliseconds: the
+// clock time alone, and the day with it for a moment before yesterday.
+function lastSleepEnd(record, now, clock, moment) {
+    var ended = record.ended * 1000;
+    var today = new Date(now).setHours(0, 0, 0, 0);
+    if (ended >= today) return "Ended today at " + clock(ended);
+    if (ended >= new Date(today).setDate(new Date(today).getDate() - 1)) return "Ended yesterday at " + clock(ended);
+    return "Ended " + moment(ended, now);
 }
 
 function validProfile(name) {
@@ -216,14 +366,16 @@ function timeText(battery) {
 }
 
 function durationText(seconds, suffix) {
-    var total = Math.max(0, Math.round(Number(seconds || 0)));
-    if (total <= 0) return "";
-    var minutes = Math.round(total / 60);
+    var text = durationWords(seconds);
+    return text === "" ? "" : text + " " + suffix;
+}
+
+function durationWords(seconds) {
+    var minutes = Math.round(Math.max(0, Number(seconds || 0)) / 60);
     if (minutes <= 0) return "";
     var hours = Math.floor(minutes / 60);
     var rest = minutes % 60;
-    var text = hours > 0 ? hours + " h" + (rest > 0 ? " " + rest + " min" : "") : rest + " min";
-    return text + " " + suffix;
+    return hours > 0 ? hours + " h" + (rest > 0 ? " " + rest + " min" : "") : rest + " min";
 }
 
 // The bar shows the profile item where there is no battery, and beside the
@@ -367,6 +519,10 @@ function wakeTarget(on) {
 function isPrepareForSleepResume(line) {
     return typeof line === "string"
         && line === "/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleep (false,)";
+}
+
+function isPrepareForSleepStart(line) {
+    return line === "/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleep (true,)";
 }
 
 // logind's Can methods return a string. Only yes authorizes an unattended

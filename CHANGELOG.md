@@ -6,6 +6,8 @@
 
 - `qs.Ui` adds `PasswordField`, the one field for a secret. `TextField` no longer has `password`: use `PasswordField`, with `clear()` and `insert()` in place of setting `text`.
 
+- The Power flyout on a laptop shows the battery's health, a chart of its level over the last 24 hours, and how long the last sleep on battery was and how much of the battery it used. Point at an hour of the chart, or use the arrow keys, to read its level.
+
 - Jarvis Voice can do work inside an application's window for you, such as answering a mail or filling in a form. Skydive, an OpenAI model, sees the display you are on and clicks and types there. Jarvis asks once before each task and says what came of it. It can't tell if Skydive types in a password field, and the card says so. Stop, the lock screen and the end of the conversation end it at once. OpenAI sees a window from Private windows as a black area. Install it with Set up Skydive on the Jarvis page in Settings, where the Skydive setting turns it off.
 
 - Locking the screen, pressing Talk, changing a Jarvis setting or a failure of the AI model now also stops whatever Jarvis Voice is still doing, if it can be stopped. Before, a search or a command went on until it was done.

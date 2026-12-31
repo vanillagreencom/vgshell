@@ -125,7 +125,7 @@
         "nix": "glib"
       },
       "optional": false,
-      "purpose": "Reads and sets power profiles, charging limits, sleep and Bluetooth wake permission"
+      "purpose": "Reads battery history, and reads and sets power profiles, charging limits, sleep and Bluetooth wake permission"
     },
     {
       "command": "nmcli",
@@ -454,6 +454,10 @@
     "power": {
       "type": "data",
       "label": "Power"
+    },
+    "batteryHistory": {
+      "type": "data",
+      "label": "Battery history"
     },
     "battery": {
       "type": "presence",

@@ -239,6 +239,70 @@ Item {
                 compare(awake.y, 0, "the hidden battery group reserves no room");
             }
         }
+        // The three readings of a computer's one battery, with a made-up day.
+        function readings(history, changes) {
+            const scope = shell(battery("discharging"));
+            Object.assign(scope.status.values.power, { soleBattery: true, health: 91, lastSleep: { ended: Date.now() / 1000 - 60, seconds: 25920, used: 4 } }, changes);
+            scope.status.values.power.chargeLimit = { supported: true, enabled: true, end: 80, pending: false, problem: "" };
+            scope.status.values.batteryHistory = history;
+            return scope;
+        }
+        function day() {
+            const values = [];
+            for (let i = 0; i < 24; i++) values.push(i > 5 && i < 12 ? null : 40 + i);
+            return { state: "ready", start: 1767268800, values: values };
+        }
+        function shownFields(view) { return descendants(view).filter(item => item instanceof Field && item.visible).map(item => item.label); }
+        function test_battery_readings_data() {
+            return [
+                { tag: "all", history: day(), changes: {}, chart: true, fields: ["Battery", "Battery health", "Last sleep on battery"] },
+                { tag: "no health", history: day(), changes: { health: null }, chart: true, fields: ["Battery", "Last sleep on battery"] },
+                { tag: "a sleep that used little", history: day(), changes: { lastSleep: { ended: 1767268800, seconds: 43140, used: 0 } }, chart: true, fields: ["Battery", "Battery health", "Last sleep on battery"] },
+                { tag: "no sleep", history: day(), changes: { lastSleep: null }, chart: true, fields: ["Battery", "Battery health"] },
+                { tag: "reading", history: null, changes: {}, chart: false, fields: ["Battery", "Battery health", "Last sleep on battery"] },
+                { tag: "no earlier readings", history: { state: "empty" }, changes: {}, chart: false, says: "No earlier readings", fields: ["Battery", "Battery health", "Last sleep on battery"] },
+                { tag: "history unread", history: { state: "failed" }, changes: {}, chart: false, fields: ["Battery", "Battery health", "Last sleep on battery"] }
+            ];
+        }
+        function test_battery_readings(data) {
+            const whole = createTemporaryObject(flyout, root, { shell: readings(day(), {}) });
+            const view = createTemporaryObject(flyout, root, { shell: readings(data.history, data.changes) });
+            verify(renderedFrame(view) && renderedFrame(whole));
+            compare(shownFields(view).filter(label => label !== "Charge limit" && label !== "Stay awake"), data.fields);
+            compare(descendants(view).filter(item => item instanceof LevelChart && item.visible).length, data.chart ? 1 : 0);
+            if (data.says !== undefined) verify(displayedTextItems(view).some(item => displayedText(item) === data.says), "the chart's room says why it is empty");
+            if (data.fields.length === 3) compare(view.implicitHeight, whole.implicitHeight, "the chart's room keeps its height in every state");
+            // The cap fits a laptop screen of 768 lines under the bar.
+            verify(whole.implicitHeight < Theme.size.panel.maxHeight, "the whole flyout stands without scrolling: " + whole.implicitHeight);
+        }
+        function test_two_batteries_or_none_show_no_reading() {
+            const view = createTemporaryObject(flyout, root, { shell: readings(day(), { soleBattery: false }) });
+            verify(renderedFrame(view));
+            verify(!descendants(view).some(item => item instanceof LevelChart && item.visible));
+            compare(shownFields(view).filter(label => label.indexOf("Battery") === 0 || label.indexOf("Last") === 0), ["Battery"]);
+        }
+        function test_the_chart_reads_its_hour_and_asks_once_per_opening() {
+            const scope = readings(day(), {}), calls = [];
+            scope.ipc = { call: (verb, arg) => { calls.push([verb, arg]); return "ok"; } };
+            const view = createTemporaryObject(flyout, root, { shell: scope });
+            verify(renderedFrame(view));
+            view.open("{}");
+            const chart = descendants(view).find(item => item instanceof LevelChart);
+            const heading = displayedTextItems(view).find(item => displayedText(item) === "Last 24 hours");
+            const height = view.implicitHeight;
+            mouseMove(chart, chart.width * 2.5 / 24, chart.height / 2);
+            tryCompare(chart, "currentIndex", 2);
+            const words = Timestamp.clock((1767268800 + 7200) * 1000) + " to " + Timestamp.clock((1767268800 + 10800) * 1000) + ", 42%";
+            const hour = displayedTextItems(view).find(item => displayedText(item) === words);
+            verify(hour !== undefined, "the hour's words stand in the heading's line");
+            compare(chart.Accessible.name, "Last 24 hours, " + words);
+            compare(view.implicitHeight, height);
+            mouseMove(chart, chart.width * 8.5 / 24, chart.height / 2);
+            tryCompare(chart, "currentIndex", 8);
+            verify(heading.mapToItem(view, heading.implicitWidth, 0).x + Theme.stack.inline <= hour.mapToItem(view, 0, 0).x, "the longest words clear the heading");
+            view.close();
+            compare(calls, [["history", "open"], ["history", "close"]]);
+        }
         function test_stay_awake_spacing() {
             const view = createTemporaryObject(flyout, root, { shell: shell(battery("charging")) });
             verify(view !== null);
