@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 // Real Audio and reducer ports, synthetic PCM. J09 owns all processes.
 "use strict";
-const { assert, fs, path, tree, world, hungWorld, until, unlocked, copyBackend } = require("./fixtures/jarvis/audio.js");
+const { assert, fs, path, cp, tree, world, hungWorld, until, unlocked, copyBackend } = require("./fixtures/jarvis/audio.js");
 const { Readable, Writable, PassThrough } = require("node:stream");
+const { once } = require("node:events");
 const { load } = require("../bin/lib/qml-library.js");
 const Session = load(path.join(tree, "shell/plugins/vgs.jarvis/Session.js"));
 const { SessionRunner, unavailable } = require("../shell/plugins/vgs.jarvis/backend/session-runner.js");
 const file = path.join(tree, "shell/plugins/vgs.jarvis/backend/Audio.js");
-const { Audio, PCM_RATE } = require(file);
+const { Audio, PCM_RATE, peak } = require(file);
 const EchoCancel = require("../shell/plugins/vgs.jarvis/backend/EchoCancel.js");
+const OtherSound = require("../shell/plugins/vgs.jarvis/backend/OtherSound.js");
 require("../shell/plugins/vgs.jarvis/backend/Core.js").use(tree);
 
 function echoGraph(lease, pid) {
@@ -24,9 +26,8 @@ function echoGraph(lease, pid) {
         { id: 60, type: "PipeWire:Interface:Client", info: { props: { "pipewire.sec.pid": pid } } },
         node(61, names.capture, "Stream/Input/Audio", { ...props, "node.autoconnect": true, "target.object": microphone.serial }),
         node(62, names.source, "Audio/Source", exposed),
-        node(63, names.sink, "Audio/Sink", exposed),
-        node(64, names.playback, "Stream/Output/Audio", { ...props, "node.autoconnect": true, "target.object": speaker.serial }),
-        link(65, microphone.id, 61), link(66, 64, speaker.id)
+        node(63, names.reference, "Stream/Input/Audio", { ...props, "node.autoconnect": true, "target.object": speaker.serial }),
+        link(65, microphone.id, 61), link(66, speaker.id, 63)
     ];
 }
 
@@ -45,12 +46,13 @@ function echoDevices() {
     ];
 }
 
-function duplexFixture(Implementation, source, holdToTalk = false) {
-    const w = setup(Implementation, () => {
+function duplexFixture(Implementation, source, holdToTalk = false, room = {}) {
+    const w = setup(Implementation, room.feed ?? (() => {
         const sink = new Writable({ write(frame, encoding, done) { done(); } });
         sink.endInput = () => true;
         return sink;
-    }, source);
+    }), source, room.clock);
+    if (room.environment) w.audio.environment = room.environment;
     const { audio, runner, dispatch } = w;
     const settings = { microphone: "", speaker: "", holdToTalk };
     const snapshot = () => dispatch("snapshot", { locked: false, configured: true, engine: "duplex",
@@ -79,13 +81,12 @@ async function echoRoutes(Implementation = Audio) {
         assert.match(launch.line, /^load-module libpipewire-module-echo-cancel \{ [^\n]+ \}\n$/);
         assert.ok(launch.line.includes("target.object = " + mic) && launch.line.includes("target.object = " + speaker));
         assert.ok(!launch.line.includes("fixture."));
-        assert.equal(launch.line.split("vgs.jarvis.private = true").length - 1, 4);
+        assert.equal(launch.line.split("vgs.jarvis.private = true").length - 1, 3);
         assert.equal(audio.echoActive(), false, "a child alone does not admit overlap");
         const lease = audio.echoLease;
         const graph = echoGraph(lease, launch.pid);
         audio.snapshot(graph);
         assert.ok(!audio.devices.microphones.some(item => item.value === lease.names.source));
-        assert.ok(!audio.devices.speakers.some(item => item.value === lease.names.sink));
         await until(() => runner.state.capture.kind === "open" && runner.state.duplex.kind === "full", "capture opens on graph proof");
         assert.equal(audio.capture.target, lease.names.source);
         assert.equal(audio.echoActive(), true);
@@ -140,8 +141,8 @@ async function echoRoutes(Implementation = Audio) {
         const link = third.graph.at(-1);
         dispatch("speak", { gen, op: runner.state.speech.op });
         source.write(Buffer.alloc(480));
-        await until(() => audio.playback?.written > 0, "duplex writes to the private sink");
-        assert.equal(audio.playback.target, third.lease.names.sink);
+        await until(() => audio.playback?.written > 0, "duplex writes to the speaker the removal hears");
+        assert.equal(audio.playback.target, "fixture.bt.speaker");
         audio.snapshot([{ id: link.id, info: null }]);
         assert.equal(audio.echoActive(), false, "lost physical link revokes overlap immediately");
         await until(() => audio.playback?.target === "fixture.bt.speaker" && runner.state.capture.kind === "closed",
@@ -204,7 +205,7 @@ async function heldDuplex() {
 
 async function echoRefusals() {
     const marker = path.join(process.env.HOME, "echo-missing");
-    for (const fault of ["module", "timeout", "foreign-client", "unmarked", "wrong-priority", "extra-link"]) {
+    for (const fault of ["module", "timeout", "foreign-client", "unmarked", "wrong-priority", "extra-link", "extra-reference"]) {
         const w = duplexFixture(Audio);
         const { audio, runner } = w;
         let expire;
@@ -231,6 +232,8 @@ async function echoRefusals() {
                 if (fault === "wrong-priority") graph[2].info.props["priority.session"] = 2000;
                 if (fault === "extra-link") graph.push({ id: 67, type: "PipeWire:Interface:Link",
                     info: { "output-node-id": 13, "input-node-id": 61, state: "active" } });
+                if (fault === "extra-reference") graph.push({ id: 67, type: "PipeWire:Interface:Link",
+                    info: { "output-node-id": 14, "input-node-id": 63, state: "active" } });
                 if (fault !== "timeout") audio.snapshot(graph);
                 assert.equal(audio.echoActive(), false, fault);
                 expire();
@@ -833,7 +836,531 @@ async function trigger(Implementation, type) {
     } finally { w.runner.close(); await w.audio.close("test-end"); }
 }
 
+// A made voice: a pulse of harmonics under three vowel resonances, in
+// syllables with short gaps and a breath of noise before each. SEED picks
+// the words, PITCH the speaker. Nobody's recorded voice takes part.
+function madeVoice(seconds, { pitch, seed, amplitude = 9000 }) {
+    const pcm = Buffer.alloc(Math.round(seconds * PCM_RATE) * 2);
+    const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+    let phase = 0;
+    for (let at = 0; at < pcm.length / 2;) {
+        const vowel = [300 + 500 * random(), 900 + 1300 * random(), 2300 + 600 * random()];
+        const tune = pitch * (0.9 + 0.25 * random());
+        const length = Math.round((0.12 + 0.12 * random()) * PCM_RATE), breath = 0.03 * PCM_RATE;
+        for (let i = 0; i < length && at < pcm.length / 2; ++i, ++at) {
+            phase += 2 * Math.PI * tune * (1 - 0.1 * i / length) / PCM_RATE;
+            let sample = 0;
+            if (i < breath) sample = (random() - 0.5) * 0.4;
+            else for (let k = 1; k * tune < 3400; ++k)
+                sample += Math.sin(k * phase) * vowel.reduce((sum, f, n) =>
+                    sum + 0.6 ** n / (1 + ((k * tune - f) / 90) ** 2), 0.02);
+            const edge = Math.min(1, i / 240, (length - i) / 480);
+            pcm.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(sample * edge * amplitude))), at * 2);
+        }
+        at += Math.round((random() < 0.2 ? 0.3 : 0.03 + 0.05 * random()) * PCM_RATE);
+    }
+    return pcm;
+}
+
+// A room on a private PipeWire: a speaker, and a microphone that hears it
+// 30 and 47 ms later and hears the user directly. No ALSA, BlueZ or V4L2
+// plugin is listed and WirePlumber runs no monitor, so no real device opens.
+// RUN gets the environment for PipeWire's own tools and a paced player.
+async function privateRoom(run) {
+    const root = fs.mkdtempSync(path.join(process.env.JARVIS_TEST_ROOT, "room-"));
+    const profile = path.join(process.env.XDG_CONFIG_HOME, "wireplumber/wireplumber.conf.d");
+    fs.mkdirSync(profile, { recursive: true });
+    fs.writeFileSync(path.join(root, "room.conf"), `
+context.properties = { core.daemon = true core.name = pipewire-0 support.dbus = false }
+context.spa-libs = { audio.convert.* = audioconvert/libspa-audioconvert support.* = support/libspa-support }
+context.modules = [
+    { name = libpipewire-module-protocol-native } { name = libpipewire-module-metadata }
+    { name = libpipewire-module-access } { name = libpipewire-module-spa-node-factory }
+    { name = libpipewire-module-client-node } { name = libpipewire-module-client-device }
+    { name = libpipewire-module-adapter } { name = libpipewire-module-link-factory }
+    { name = libpipewire-module-filter-chain args = {
+        filter.graph = {
+            nodes = [
+                { type = builtin name = speaker label = copy }
+                { type = builtin name = direct label = delay config = { max-delay = 0.5 } control = { "Delay (s)" = 0.030 } }
+                { type = builtin name = wall label = delay config = { max-delay = 0.5 } control = { "Delay (s)" = 0.047 } }
+                { type = builtin name = air label = mixer control = { "Gain 1" = 0.35 "Gain 2" = 0.12 "Gain 3" = 1.0 } }
+            ]
+            links = [
+                { output = "speaker:Out" input = "direct:In" } { output = "speaker:Out" input = "wall:In" }
+                { output = "direct:Out" input = "air:In 1" } { output = "wall:Out" input = "air:In 2" }
+            ]
+            inputs = [ "speaker:In" "air:In 3" ]
+            outputs = [ "air:Out" ]
+        }
+        capture.props = { node.name = fixture.air node.autoconnect = false audio.position = [ AUX0 AUX1 ] }
+        playback.props = { node.name = fixture.mic media.class = Audio/Source audio.position = [ MONO ] device.id = 7 node.virtual = false priority.session = 2000 }
+    } }
+]
+context.objects = [
+    { factory = spa-node-factory args = { factory.name = support.node.driver node.name = fixture.driver node.group = pipewire.dummy priority.driver = 200000 } }
+    { factory = adapter args = { factory.name = support.null-audio-sink node.name = fixture.speaker media.class = Audio/Sink audio.position = [ FL FR ] device.id = 8 node.virtual = false priority.session = 2000 } }
+    { factory = adapter args = { factory.name = support.null-audio-sink node.name = fixture.mouth media.class = Audio/Sink audio.position = [ MONO ] priority.session = 100 } }
+]
+`);
+    fs.writeFileSync(path.join(profile, "90-room.conf"), `
+wireplumber.profiles = { room = { inherits = [ main, mixin.stateless ]
+    ${["hardware.audio", "hardware.bluetooth", "hardware.video-capture", "monitor.alsa", "monitor.alsa-midi",
+        "monitor.bluez", "monitor.bluez-midi", "monitor.v4l2", "monitor.libcamera", "support.reserve-device",
+        "monitor.alsa.reserve-device", "support.portal-permissionstore", "script.client.access-portal",
+        "support.logind", "monitor.bluez.seat-monitoring"].map(name => name + " = disabled").join("\n    ")}
+} }
+`);
+    const environment = { PATH: "/usr/bin:" + process.env.PATH, HOME: process.env.HOME,
+        XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
+        PIPEWIRE_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR, LANG: "C", LC_ALL: "C" };
+    const children = [];
+    const start = (command, args, extra = {}) => {
+        const child = cp.spawn("/usr/bin/" + command, args, { env: { ...environment, ...extra }, stdio: ["pipe", "pipe", "pipe"] });
+        child.diagnostic = "";
+        child.stderr.on("data", data => { child.diagnostic = (child.diagnostic + data).slice(-2000); });
+        child.stdin.on("error", () => {});
+        children.push({ child, closed: once(child, "close") });
+        return child;
+    };
+    const tool = (command, args) => {
+        const result = cp.spawnSync("/usr/bin/" + command, args, { env: environment, encoding: "utf8", timeout: 5000 });
+        assert.equal(result.status, 0, command + " " + args.join(" ") + " signal=" + result.signal + ": " + result.stderr);
+        return result.stdout;
+    };
+    const timers = [];
+    // One program that plays without a pause into TARGET: silence, then what
+    // the test says. begun() is when TARGET's own monitor first carries it, so
+    // no queue of the player counts as Jarvis's time.
+    const program = async (target, name, role = "Music", channels = 1) => {
+        const child = start("pw-cat", ["--playback", "--raw", "--latency", "20ms", "--rate", String(PCM_RATE),
+            "--channels", String(channels), "--format", "s16", "--target", target, "--media-role", role, "--properties", JSON.stringify({ "node.name": name }), "-"]);
+        const silence = Buffer.alloc(PCM_RATE / 25 * channels);
+        // stdbuf: pw-cat's stdout is buffered in blocks otherwise.
+        const tap = start("stdbuf", ["-o0", "/usr/bin/pw-cat", "--record", "--raw", "--latency", "10ms", "--rate", String(PCM_RATE),
+            "--channels", "1", "--format", "s16", "--target", target,
+            "--properties", JSON.stringify({ "node.name": name + ".tap", "stream.capture.sink": true }), "-"]);
+        let armed = false, last = [];
+        tap.stdout.on("data", data => {
+            const at = performance.now(), level = peak(data.subarray(0, data.length & ~1));
+            last = [...last.filter(row => at - row.at < 60), { at, level }];
+            if (armed && begun === null && level >= 200) begun = at;
+        });
+        let queue = Buffer.alloc(0), written = 0, begun = null;
+        const from = performance.now();
+        // tool() blocks this process, and pw-dump waits for a player that waits
+        // for sound. So the player always has more than one such call ahead.
+        const pace = () => {
+            while (from + written * 20 < performance.now() + 300) {
+                const frame = Buffer.concat([queue.subarray(0, silence.length), silence]).subarray(0, silence.length);
+                queue = queue.subarray(silence.length);
+                child.stdin.write(frame);
+                written++;
+            }
+        };
+        pace();
+        timers.push(setInterval(pace, 5));
+        // It runs only once enough sound arrived, so the pace starts first.
+        await until(() => dump().some(object => object.info?.props?.["node.name"] === name && object.info.state === "running"),
+            name + " plays");
+        return { say(pcm) { queue = pcm; begun = null; armed = true; }, hush() { queue = Buffer.alloc(0); }, begun: () => begun,
+            // The peak of TARGET's last 60 ms, every program's sound together.
+            level: () => Math.max(0, ...last.map(row => row.level)) };
+    };
+    const dump = () => JSON.parse(tool("pw-dump", []));
+    try {
+        const server = start("pipewire", ["-c", path.join(root, "room.conf")]);
+        await until(() => {
+            assert.equal(server.exitCode, null, server.diagnostic);
+            return fs.existsSync(path.join(process.env.XDG_RUNTIME_DIR, "pipewire-0"));
+        }, "the private PipeWire starts");
+        const manager = start("wireplumber", ["--profile", "room"]);
+        await until(() => {
+            assert.equal(manager.exitCode, null, manager.diagnostic);
+            const names = (dump().find(object => object.props?.["metadata.name"] === "default")?.metadata ?? [])
+                .map(entry => entry.key + "=" + entry.value.name);
+            return names.includes("default.audio.sink=fixture.speaker") && names.includes("default.audio.source=fixture.mic");
+        }, "the room's speaker and microphone are the defaults");
+        for (const object of dump().filter(object => object.type === "PipeWire:Interface:Device"))
+            assert.fail("a device opened: " + JSON.stringify(object.info.props));
+        for (const [output, input] of [["fixture.speaker:monitor_FL", "fixture.air:input_AUX0"],
+            ["fixture.mouth:monitor_MONO", "fixture.air:input_AUX1"]]) tool("pw-link", [output, input]);
+        // The session's end: PipeWire and WirePlumber, then every program.
+        // pw-cat does not end by itself once its server is gone.
+        const stop = async () => {
+            for (const { child, closed } of children) {
+                child.kill(child === server || child === manager ? "SIGTERM" : "SIGKILL");
+                await closed;
+            }
+        };
+        await run({ environment, dump, tool, program, stop });
+    } finally {
+        for (const timer of timers) clearInterval(timer);
+        for (const { child, closed } of children.reverse()) {
+            // pw-cat handles a signal only after its read of stdin returns.
+            child.stdin.destroy();
+            if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+            await closed;
+        }
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+}
+
+// One hands-free cloud conversation in ROOM. An onset is what the engine
+// takes as the start of the user's words, and over a reply what stops it.
+async function converse(Implementation, room, run) {
+    const source = new PassThrough(), heard = [];
+    const now = () => performance.now();
+    const w = duplexFixture(Implementation, source, false, { environment: room.environment,
+        clock: { now, set: (fn, ms) => setTimeout(fn, ms), clear: clearTimeout },
+        feed: () => {
+            const sink = new Writable({ write(pcm, encoding, done) { heard.at(-1).pcm.push(Buffer.from(pcm)); done(); } });
+            sink.speechFrame = (onset, overReply) => {
+                if (onset) heard.push({ at: now(), pcm: [], overReply: w.audio.playback !== null });
+                else if (overReply) heard.push({ at: now(), pcm: [], overReply: true });
+            };
+            sink.endInput = () => true;
+            return sink;
+        } });
+    const { audio, runner, dispatch } = w;
+    try {
+        await audio.discover();
+        w.snapshot();
+        dispatch("indicator", { gen: runner.state.gen, shown: false, bar: "gone" });
+        w.press();
+        dispatch("indicator", { gen: runner.state.gen, shown: true, bar: "gone" });
+        await until(() => runner.state.capture.kind === "open", "the conversation listens");
+        assert.deepEqual(audio.echoRoute, { state: "active", reason: "" }, JSON.stringify(w.faults));
+        await run({ heard, audio, runner, answer(pcm) {
+            dispatch("speak", { gen: runner.state.gen, op: runner.state.speech.op });
+            source.write(pcm);
+        } });
+        assert.deepEqual(w.faults, []);
+    } finally { runner.close(); await audio.close("test-end"); }
+}
+
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// Another program plays a made voice into the room while Jarvis listens and
+// then answers. The removal learns a new room in its first second, in which a
+// loud program can still start speech (VGS-2994 numbers), so the count
+// begins after it. The user's word is the one overlapSpeech times.
+async function programSound(Implementation = Audio) {
+    const word = Buffer.alloc(PCM_RATE * 2);
+    for (let i = 0; i < PCM_RATE; ++i) {
+        const t = i / PCM_RATE, phase = 2 * Math.PI * (118 * t + 18 * t * t);
+        word.writeInt16LE(Math.round(19000 * (0.7 * Math.sin(phase) + 0.2 * Math.sin(2 * phase) + 0.1 * Math.sin(3 * phase))), i * 2);
+    }
+    await privateRoom(async room => {
+        const video = await room.program("fixture.speaker", "fixture.video"), user = await room.program("fixture.mouth", "fixture.user");
+        for (let n = 0; n < 3; ++n) {
+            video.say(madeVoice(12, { pitch: 190, seed: 11 + n }));
+            await converse(Implementation, room, async talk => {
+                await wait(2000);
+                assert.ok(video.begun() !== null && talk.audio.capture.frames > PCM_RATE, "the room carries the program");
+                const learned = talk.heard.length;
+                await wait(1500);
+                assert.equal(talk.heard.length, learned, "another program's sound starts no request");
+                talk.answer(madeVoice(6, { pitch: 225, seed: 71 + n }));
+                await wait(2000);
+                assert.equal(talk.runner.state.playback.kind, "playing");
+                assert.equal(talk.heard.length, learned, "neither the program nor the answer stops the answer");
+                user.say(word);
+                await until(() => talk.heard.length > learned, "the user's word is heard over both");
+                assert.ok(talk.heard[learned].overReply, "the word stops the answer");
+                const ms = talk.heard[learned].at - user.begun();
+                console.log(JSON.stringify({ reading: "program-sound", n, learning: learned, stopMs: Math.round(ms) }));
+                assert.ok(ms <= 500, "within half a second: " + ms);
+            });
+            video.hush();
+            user.hush();
+            await wait(500);
+        }
+    });
+}
+
+// A conversation whose daemon lowers the other programs in the room.
+function loweringCall(environment, holdToTalk = false, reply = null) {
+    const w = duplexFixture(Audio, reply, holdToTalk, { environment,
+        clock: { now: () => performance.now(), set: (fn, ms) => setTimeout(fn, ms), clear: clearTimeout } });
+    w.audio.others = OtherSound.create({ audio: w.audio, file: path.join(process.env.XDG_RUNTIME_DIR, "other-sound.json"),
+        fault: reason => w.faults.push(reason) });
+    w.talk = async () => {
+        await w.audio.discover();
+        w.snapshot();
+        w.press();
+        w.dispatch("indicator", { gen: w.runner.state.gen, shown: true, bar: "gone" });
+        await until(() => w.runner.state.capture.kind === "open", "the call listens");
+    };
+    w.end = async () => { w.runner.close(); await w.audio.close("test-end"); };
+    return w;
+}
+
+// What the speaker carries of another program through a call and each of its
+// ends. The program plays one steady tone, so a level is its real volume.
+async function otherSound() {
+    await privateRoom(async room => {
+        const steady = (seconds, channels = 1) => {
+            const pcm = Buffer.alloc(PCM_RATE * 2 * channels * seconds);
+            for (let i = 0; i < pcm.length / 2; ++i)
+                pcm.writeInt16LE(Math.round(20000 * Math.sin(Math.floor(i / channels) * 2 * Math.PI * 400 / PCM_RATE)), i * 2);
+            return pcm;
+        };
+        const tone = steady(90);
+        const video = await room.program("fixture.speaker", "fixture.video");
+        video.say(tone);
+        const file = path.join(process.env.XDG_RUNTIME_DIR, "other-sound.json");
+        const stream = name => room.dump().find(object => object.info?.props?.["node.name"] === name);
+        const own = name => stream(name).info.params.Props[0];
+        // What a mixer writes for the user.
+        const mixer = (props, name = "fixture.video") => room.tool("pw-cli", ["set-param", String(stream(name).id), "Props", JSON.stringify(props)]);
+        const volume = value => mixer({ channelVolumes: [value ** 3] });
+        const plays = (part, message) => until(() => Math.abs(video.level() - 20000 * part ** 3) <= Math.max(6, 400 * part ** 3), message
+            + " plays at " + part);
+        const world = (hold, reply) => loweringCall(room.environment, hold, reply);
+        // The helper holds this lock for as long as it runs.
+        const free = () => cp.spawnSync("flock", ["--nonblock", file + ".lock", "true"]).status === 0;
+        const lock = w => w.dispatch("snapshot", { locked: true, configured: true, engine: "duplex", settings: w.runner.state.settings });
+        const fail = async w => {
+            // The first failure restarts the call, which goes on as one call.
+            while (w.runner.state.conversation.kind !== "ended") {
+                await until(() => w.runner.state.capture.kind === "open" || w.runner.state.conversation.kind === "ended", "a recorder to fail");
+                w.audio.failCapture("capture-overflow", "");
+                await until(() => w.runner.state.capture.kind !== "open", "the recorder failed");
+                w.dispatch("indicator", { gen: w.runner.state.gen, shown: true, bar: "gone" });
+            }
+        };
+        for (const [name, end, hold = false] of [
+            ["close", w => w.dispatch("close")], ["lock", lock], ["failed recording", fail],
+            ["end of Jarvis", w => w.end()], ["hold, close", w => w.dispatch("close"), true]
+        ]) {
+            volume(0.8);
+            await plays(0.8, name + ": before the call the program");
+            const w = world(hold);
+            try {
+                await w.talk();
+                await plays(0.8 * 0.12, name + ": during the call it");
+                assert.ok(Math.abs(own("fixture.video").channelVolumes[0] - 0.8 ** 3) < 1e-4, "the user's own volume is not touched");
+                if (hold) {
+                    w.release();
+                    await until(() => w.runner.state.capture.kind === "closed", "the key is up");
+                    await wait(500);
+                    await plays(0.8 * 0.12, "between two holds it still");
+                }
+                await end(w);
+                await plays(0.8, name + ": after the call it");
+                await until(() => !fs.existsSync(file), "no stream is left to give back");
+            } finally { await w.end(); }
+        }
+        // A call that ends while its fade runs.
+        const quick = world();
+        await quick.talk();
+        quick.dispatch("close");
+        await quick.end();
+        await plays(0.8, "after a call shorter than its fade it");
+
+        // The user's value wins from the moment he sets it: in the call, in the
+        // fade down (0 ms after its record is written) and in the fade back.
+        for (const [name, during, change, want] of [
+            ["a volume in the call", true, () => volume(0.5), 0.5],
+            ["mute and unmute in the call", true, async () => { mixer({ mute: true }); await wait(200); mixer({ mute: false }); }, 0.8],
+            ["a volume in the fade back", false, () => volume(0.3), 0.3],
+            ["mute in the fade back", false, () => mixer({ mute: true }), 0]
+        ]) for (const ms of during ? [600, 0] : [60, 120, 180, 240]) {
+            mixer({ mute: false });
+            volume(0.8);
+            await plays(0.8, name + ": before the call the program");
+            const w = world();
+            await w.talk();
+            if (during) {
+                await until(() => fs.existsSync(file), "the fade begins");
+                await wait(ms);
+                await change();
+                await plays(want, name + " after " + ms + " ms: it");
+            } else await plays(0.8 * 0.12, name + ": during the call it");
+            const levels = [], watch = setInterval(() => levels.push(video.level()), 10);
+            await w.end();
+            if (!during) { await wait(ms); await change(); }
+            await until(free, name + ": the helper ends");
+            clearInterval(watch);
+            if (during) assert.ok(Math.min(...levels) > 20000 * (want - 0.02) ** 3, name + ": no dip at the end: " + Math.min(...levels));
+            await plays(want, name + " after " + ms + " ms: at the end it");
+            await wait(150);
+            await plays(want, name + " after " + ms + " ms: and it stays, it");
+            assert.deepEqual(w.faults, []);
+        }
+        mixer({ mute: false });
+
+        // Slow PipeWire tools: pw-cli reads its input before it knows the
+        // streams and still exits 0, and pw-dump prints before WirePlumber
+        // lets it see any node.
+        const slow = path.join(process.env.JARVIS_TEST_ROOT, "slow-tools");
+        fs.mkdirSync(slow);
+        fs.writeFileSync(path.join(slow, "pw-cli"), "#!/bin/bash\nsleep 0.3\nexec /usr/bin/pw-cli\n", { mode: 0o700 });
+        fs.writeFileSync(path.join(slow, "pw-dump"), "#!/bin/bash\n[[ $* != *--monitor* ]] || { echo '[]'; sleep 0.3; }\n"
+            + "exec /usr/bin/pw-dump \"$@\"\n", { mode: 0o700 });
+        volume(0.5);
+        const late = loweringCall({ ...room.environment, PATH: slow + ":" + room.environment.PATH });
+        await late.audio.discover();
+        await until(() => late.audio.devices.speakers.length !== 0, "the late tools name the speaker");
+        await late.talk();
+        await plays(0.5 * 0.12, "with late tools it");
+        await late.end();
+        await plays(0.5, "after the call with late tools it");
+        await until(() => !fs.existsSync(file), "and is confirmed there");
+
+        // Streams that begin in the call, a call of the user's, a muted
+        // stream and Jarvis's own voice.
+        const w = world();
+        await w.talk();
+        await plays(0.5 * 0.12, "the first program");
+        const low = name => { const { channelVolumes: [user], softVolumes: [heard] } = own(name); return heard / user; };
+        await room.program("fixture.speaker", "fixture.call", "Communication");
+        await room.program("fixture.speaker", "fixture.music");
+        await until(() => Math.abs(low("fixture.music") - 0.12 ** 3) < 1e-6, "a program that begins in the call is lowered");
+        assert.equal(low("fixture.call"), 1, "the user's call in another program is not");
+        await w.end();
+        await until(() => Math.abs(low("fixture.music") - 1) < 1e-6, "and comes back");
+        volume(1);
+        mixer({ mute: true });
+        await plays(0, "the muted program");
+        const reply = new PassThrough(), muted = world(false, reply);
+        try {
+            await muted.talk();
+            await until(() => Math.abs(low("fixture.video") - 0.12 ** 3) < 1e-6, "the muted program is lowered too");
+            await plays(0, "and stays muted: it");
+            muted.dispatch("speak", { gen: muted.runner.state.gen, op: muted.runner.state.speech.op });
+            reply.write(tone.subarray(0, PCM_RATE * 2 * 3));
+            await until(() => video.level() > 19000, "Jarvis's own voice plays");
+            await wait(600);
+            assert.ok(video.level() > 19000, "and is not lowered: " + video.level());
+        } finally { await muted.end(); }
+
+        // Streams that no one wrote a volume to, as mpv's own output reports
+        // them (0.42.0 on PipeWire 1.6.12): no softVolumes, and the two
+        // channelVolumes that WirePlumber restored also for a mono file. The
+        // first write makes the report complete. PipeWire's own players write a
+        // volume at their start, so a stand-in pw-dump hides it from theirs.
+        const unwritten = path.join(process.env.JARVIS_TEST_ROOT, "unwritten-tools");
+        fs.mkdirSync(unwritten);
+        fs.writeFileSync(path.join(unwritten, "pw-dump"), `#!${process.execPath}
+const dump = require("node:child_process").spawn("/usr/bin/pw-dump", process.argv.slice(2), { stdio: ["ignore", "pipe", "inherit"] });
+const names = new Map(), written = new Set();
+let text = "";
+dump.stdout.setEncoding("utf8").on("data", data => {
+    text += data;
+    for (let end; (end = text.search(/^]$/m)) !== -1; text = text.slice(end + 1)) {
+        const objects = JSON.parse(text.slice(0, end + 1));
+        for (const { id, info } of objects) {
+            if (info?.props?.["node.name"]) names.set(id, info.props["node.name"]);
+            const props = info?.params?.Props?.[0];
+            if (!names.get(id)?.startsWith("fixture.unwritten") || !props?.softVolumes) continue;
+            if (props.softVolumes.some(volume => volume !== 1)) written.add(id);
+            if (written.has(id)) continue;
+            props.softVolumes = [];
+            if (props.channelVolumes.length === 1) props.channelVolumes.push(props.channelVolumes[0]);
+        }
+        process.stdout.write(JSON.stringify(objects) + "\\n");
+    }
+});
+process.on("SIGTERM", () => dump.kill());
+dump.on("close", code => process.exit(code ?? 0));
+`, { mode: 0o700 });
+        mixer({ mute: false });
+        video.hush();
+        for (const [name, sides, change = null] of [
+            ["mono", [0.8]], ["stereo", [0.8, 0.8]], ["uneven", [0.8, 0.5]],
+            // The user moves one of two sides that differ while the fade runs.
+            ["moved", [0.8, 0.5], [0.8, 0.6]]
+        ]) {
+            const node = "fixture.unwritten." + name, scale = sides => sides.map(side => side ** 3);
+            const part = sides => Math.cbrt(scale(sides).reduce((sum, side) => sum + side) / sides.length);
+            const player = await room.program("fixture.speaker", node, "Movie", sides.length);
+            player.say(steady(15, sides.length));
+            mixer({ channelVolumes: scale(sides) }, node);
+            await plays(part(sides), name + ", no volume written: before the call it");
+            const w = loweringCall({ ...room.environment, PATH: unwritten + ":" + room.environment.PATH });
+            try {
+                await w.talk();
+                if (change !== null) {
+                    await until(() => fs.existsSync(file), "the fade begins");
+                    mixer({ channelVolumes: scale(change) }, node);
+                }
+                const during = change === null ? part(sides) * 0.12 : part(change);
+                await plays(during, name + ", no volume written: during the call it");
+                await wait(300);
+                await plays(during, name + ", no volume written: and it stays there, it");
+                await w.end();
+                await until(free, "the helper ends");
+                await plays(part(change ?? sides), name + ", no volume written: after the call it");
+                assert.deepEqual(w.faults, []);
+            } finally { await w.end(); }
+            player.hush();
+            await plays(0, name + " ends: the speaker");
+        }
+        video.say(tone);
+
+        // A daemon killed in a call by each end that gives it no time. Two
+        // stand-ins: the daemon is this file run apart, and its process group
+        // is the shell's. Quickshell kills the daemon alone when Jarvis is
+        // turned off (Process::~Process). When the shell ends the kernel kills
+        // the daemon, and the group gets SIGTERM, and SIGKILL five seconds
+        // later (vgs-1993-managed-process-lifetime.patch). When the helper is
+        // killed too, the next start has the record.
+        await until(free, "the last helper ends");
+        volume(0.5);
+        for (const [name, shell] of [
+            ["Jarvis turned off", false], ["killed in the fade down", false], ["shell stopped", true],
+            ["shell restarted", true], ["helper killed too", true], ["session ended", true]
+        ]) {
+            await plays(0.5, name + ": before the call it");
+            const daemon = cp.spawn(process.execPath, [__filename, "--inside", "--lowering-call", JSON.stringify(room.environment)],
+                { detached: true, stdio: ["ignore", "pipe", "inherit"] });
+            const closed = once(daemon, "close");
+            await once(daemon.stdout, "data");
+            if (name === "killed in the fade down") await until(() => fs.existsSync(file), "the fade begins");
+            else await plays(0.5 * 0.12, name + ": during the call it");
+            assert.equal(free(), false, "a helper waits during the call");
+            const from = performance.now();
+            process.kill(daemon.pid, "SIGKILL");
+            if (shell) process.kill(-daemon.pid, name === "helper killed too" ? "SIGKILL" : "SIGTERM");
+            if (name === "session ended") await room.stop();
+            let next = null;
+            if (name === "shell restarted") {
+                next = world();
+                await next.talk();
+                await plays(0.5 * 0.12, "the next daemon's call lowers it: it");
+                await wait(1000);
+                await plays(0.5 * 0.12, "and no earlier helper brings it back: it");
+                assert.deepEqual(next.faults, []);
+                await next.end();
+            } else if (name === "helper killed too") {
+                await until(free, "the helper is gone");
+                await plays(0.5 * 0.12, "nothing brings it back: it");
+                next = world();
+            }
+            if (name !== "session ended") await plays(0.5, name + (next === null ? ", with no next start" : "") + ": it");
+            const back = performance.now() - from;
+            await until(free, name + ": the helper ends");
+            const ended = performance.now() - from;
+            if (next === null) assert.ok(ended < 5000, name + ": before the shell's end kills it: " + ended);
+            if (name !== "session ended") {
+                await plays(0.5, name + ": and it stays, it");
+                assert.equal(fs.existsSync(file), false);
+            }
+            if (next !== null) await next.end();
+            console.log(JSON.stringify({ reading: "killed-daemon", name, backMs: Math.round(back), helperMs: Math.round(ended) }));
+            await closed;
+        }
+    });
+}
+
 async function inside() {
+    if (process.argv[3] === "--lowering-call") {
+        await loweringCall(JSON.parse(process.argv[4])).talk();
+        console.log("open");
+        return;
+    }
     let controls = 0;
     async function firstPlayback(Implementation = Audio) {
         const source = Readable.from([Buffer.alloc(480)]);
@@ -855,6 +1382,12 @@ async function inside() {
     await openingSpeech();
     await openingOrigin();
     await overlapSpeech();
+    const missing = ["pipewire", "wireplumber", "pw-cat", "pw-cli", "pw-dump", "pw-link", "stdbuf"]
+        .filter(name => !fs.existsSync("/usr/bin/" + name));
+    if (missing.length === 0) {
+        await programSound();
+        await otherSound();
+    }
     await unbrokenInput();
     echoMigration();
     await firstPlayback();
@@ -1108,7 +1641,7 @@ async function inside() {
                 && row.argv.includes("20ms") && row.argv.includes("24000")));
             const cat = calls.filter(row => row.command === "pw-cat").at(-1);
             assert.deepEqual(JSON.parse(cat.argv[cat.argv.indexOf("--properties") + 1]),
-                { "node.dont-fallback": true, "node.dont-reconnect": true });
+                { "node.dont-fallback": true, "node.dont-reconnect": true, "vgs.jarvis.voice": true });
         } finally { w.runner.close(); await w.audio.close("test-end"); }
     }
     await playback();
@@ -1504,7 +2037,7 @@ async function inside() {
         'gate: false ?', cloudInput);
     await control("overlap-echo", "if (reference) {", "if (false) {", overlapSpeech);
     await control("question-echo", "overlapLevel(frame, hold.reference).level", "CLOUD_SPEECH_PEAK", questionEcho);
-    await control("echo-physical-links", 'return input && output;',
+    await control("echo-physical-links", 'return input && reference;',
         'return true;', echoRoutes);
     await control("echo-semantic-selection", 'if (settings?.microphone !== state.settings.microphone || settings?.speaker !== state.settings.speaker)',
         'if (settings !== state.settings)', echoRoutes);
@@ -1579,8 +2112,8 @@ async function inside() {
         'this.reportLevel(playback.e.gen, "playback", out);', voiceMute);
     await control("node-cache-bound", 'this.nodes.set(node.id, { group, label: label.slice(0, 60), value });',
         'this.nodes.set(node.id, { ...props, group, label: label.slice(0, 60), value });', cacheBound);
-    await control("closed-owner", 'this.lifetime.kind === "closed" || (kind !== "discovery"',
-        'false || (kind !== "discovery"', async impl => {
+    await control("closed-owner", 'this.lifetime.kind === "closed" || kind !== "discovery"',
+        'false || kind !== "discovery"', async impl => {
         const w = setup(impl);
         w.runner.close();
         await w.audio.close("lease");
@@ -1627,6 +2160,11 @@ async function inside() {
     await control("default-offer", "if (read.microphones !== before.microphones) this.offers(this.devices);",
         "if (false) this.offers(this.devices);", defaultRemoval);
     await control("empty-read", 'text.trim() === "" ? [] : JSON.parse(text)', "JSON.parse(text)", defaultRemoval);
+    if (missing.length !== 0) {
+        console.error("test-jarvis-audio: not-verified missing=" + missing.join(","));
+        process.exitCode = 77;
+        return;
+    }
     console.log("test-jarvis-audio: ok triggers=5 controls=" + controls);
 }
 

@@ -210,6 +210,7 @@ class Audio {
         this.input = input;
         this.echo = echo;
         this.captured = captured;
+        this.others = null;
         this.echoRoute = { state: "idle", reason: "" };
         this.echoLease = null;
         this.failedPair = null;
@@ -299,6 +300,7 @@ class Audio {
         if (settings?.microphone !== state.settings.microphone || settings?.speaker !== state.settings.speaker)
             this.judgeEcho();
         if (this.playback?.waiting && this.allowed("playback")) this.playback.wake?.();
+        this.others?.observe(state);
     }
 
     allowed(kind) {
@@ -309,8 +311,8 @@ class Audio {
     }
 
     async spawn(kind, command, args = []) {
-        if (this.lifetime.kind === "closed" || (kind !== "discovery"
-                && !this.allowed(kind === "playback" ? "playback" : "capture")))
+        if (this.lifetime.kind === "closed" || kind !== "discovery" && kind !== "volume"
+                && !this.allowed(kind === "playback" ? "playback" : "capture"))
             throw new Error("audio-start-refused");
         const child = cp.spawn("setpriv", ["--pdeathsig", "KILL", "--", "python3", "-I",
             path.join(__dirname, "audio-child.py"), "outer", String(process.pid), command, ...args], {
@@ -347,10 +349,10 @@ class Audio {
         const ready = new Promise((resolve, reject) => {
             child.stdio[4].once("error", reject);
             child.stdio[4].once("data", data => {
-                if (kind === "echo" && /^R[1-9]\d{0,9}$/.test(data.toString())) {
+                if (command === "pw-cli" && /^R[1-9]\d{0,9}$/.test(data.toString())) {
                     owner.pid = Number(data.toString().slice(1));
                     resolve();
-                } else if (kind !== "echo" && data.equals(Buffer.from("R"))) resolve();
+                } else if (command !== "pw-cli" && data.equals(Buffer.from("R"))) resolve();
                 else reject(new Error("audio-readiness"));
             });
             closed.then(() => reject(new Error("audio-child: " + owner.diagnostic.trim())));
@@ -554,6 +556,7 @@ class Audio {
         }
         this.devices = devices;
         this.judgeEcho();
+        this.others?.settle();
         this.offers(devices);
         if (this.feed?.question && this.choice("microphones", "microphone", this.state.settings,
                 this.state.engine.kind).target !== this.capture.target)
@@ -570,7 +573,7 @@ class Audio {
     // { target, from } with target null while no store names a default.
     choice(group, setting, settings, engine) {
         if (engine === "duplex" && this.echoRoute.state === "active")
-            return { target: group === "microphones" ? this.echoLease.names.source : this.echoLease.names.sink, from: "echo-cancel" };
+            return { target: group === "microphones" ? this.echoLease.names.source : this.echoLease.speaker.name, from: "echo-cancel" };
         const configured = group === "microphones" && engine === "dictation" ? "" : settings[setting] || "";
         return configured === "" ? { target: this.defaults[group], from: "default" } : { target: configured, from: "setting" };
     }
@@ -635,9 +638,15 @@ class Audio {
         const prior = this.graph.get(node.id), props = node.info.props;
         const read = (key, field) => props[key] === undefined ? prior?.[field] ?? null : props[key];
         const bounded = value => typeof value === "string" && value.length <= 200 ? value : null;
+        // PipeWire can report no softVolumes until something writes a volume,
+        // for mpv's own output for one. The stream then plays at channelVolumes.
+        const sound = node.info.params?.Props?.find(row => row.channelVolumes?.length > 0);
         this.graphSet(node.id, { kind: "node", id: node.id,
+            sound: sound ? { mute: sound.mute, channelVolumes: sound.channelVolumes, softMute: sound.softMute,
+                softVolumes: sound.softVolumes?.length > 0 ? sound.softVolumes : sound.channelVolumes } : prior?.sound ?? null,
             name: bounded(read("node.name", "name")), media: bounded(read("media.class", "media")),
-            group: bounded(read("node.group", "group")), linkGroup: bounded(read("node.link-group", "linkGroup")),
+            role: bounded(read("media.role", "role")), voice: [true, "true"].includes(read("vgs.jarvis.voice", "voice")),
+            state: bounded(node.info.state ?? prior?.state), group: bounded(read("node.group", "group")), linkGroup: bounded(read("node.link-group", "linkGroup")),
             target: String(read("target.object", "target")), serial: read("object.serial", "serial"),
             client: read("client.id", "client"), passive: read("node.passive", "passive"),
             private: [true, "true"].includes(read("vgs.jarvis.private", "private")),
@@ -776,7 +785,7 @@ class Audio {
         }
     }
 
-    // pw-cli's local module is invisible to a remote pw-dump. The four
+    // pw-cli's local module is invisible to a remote pw-dump. The three
     // exported nodes must all belong to one client of the leased child.
     // VGS-2972 private graph, PipeWire 1.6.12: the module's client is
     // distinct from pw-cli's control client, though both have the same PID.
@@ -784,8 +793,7 @@ class Audio {
         if (!lease.owner || lease.owner.stopping || lease.owner.exit !== null) return false;
         const objects = [...this.graph.values()];
         const nodes = {};
-        const media = { capture: "Stream/Input/Audio", source: "Audio/Source",
-            sink: "Audio/Sink", playback: "Stream/Output/Audio" };
+        const media = { capture: "Stream/Input/Audio", source: "Audio/Source", reference: "Stream/Input/Audio" };
         for (const [role, name] of Object.entries(lease.names)) {
             const found = objects.filter(node => node.kind === "node" && node.name === name);
             if (found.length !== 1) return false;
@@ -794,14 +802,14 @@ class Audio {
                     || node.private !== true || node.passive !== true || !Number.isSafeInteger(node.client)
                     || this.graph.get(node.client)?.pid !== lease.owner.pid
                     || node.client !== (nodes.capture?.client ?? node.client)) return false;
-            const exposed = role === "source" || role === "sink";
+            const exposed = role === "source";
             if (node.autoconnect !== !exposed || (exposed && node.priority !== 0)) return false;
             nodes[role] = node;
         }
         if (nodes.capture.target !== String(pair.microphone.serial)
-                || nodes.playback.target !== String(pair.speaker.serial)) return false;
-        if (this.defaults.microphones === nodes.source.name || this.defaults.speakers === nodes.sink.name) return false;
-        let input = false, output = false;
+                || nodes.reference.target !== String(pair.speaker.serial)) return false;
+        if (this.defaults.microphones === nodes.source.name) return false;
+        let input = false, reference = false;
         for (const link of objects) {
             if (link.kind !== "link") continue;
             const connected = link.state === "active" || link.state === "paused";
@@ -809,31 +817,30 @@ class Audio {
                 if (link.output !== pair.microphone.id || !connected) return false;
                 input = true;
             }
-            if (link.output === nodes.playback.id) {
-                if (link.input !== pair.speaker.id || !connected) return false;
-                output = true;
+            if (link.input === nodes.reference.id) {
+                if (link.output !== pair.speaker.id || !connected) return false;
+                reference = true;
             }
             if (link.output === nodes.source.id && this.graph.get(link.input)?.name !== lease.group + "-recorder")
                 return false;
-            if (link.input === nodes.sink.id && this.graph.get(link.output)?.name !== lease.group + "-player")
-                return false;
         }
-        return input && output;
+        return input && reference;
     }
 
     echoActive(engine = this.state?.engine.kind) {
         if (engine !== "duplex" || this.echoRoute.state !== "active") return false;
-        const names = this.echoLease.names;
-        if (this.capture?.target != null && this.capture.target !== names.source) return false;
-        if (this.playback?.target != null && this.playback.target !== names.sink) return false;
+        const { names: { source }, speaker } = this.echoLease;
+        if (this.capture?.target != null && this.capture.target !== source) return false;
+        if (this.playback?.target != null && this.playback.target !== speaker.name) return false;
         // A retired physical recorder/player still owns its child until close.
-        return ![...this.children.values()].some(owner => (owner.kind === "capture" && owner.target !== names.source)
-            || (owner.kind === "playback" && owner.target !== names.sink));
+        return ![...this.children.values()].some(owner => (owner.kind === "capture" && owner.target !== source)
+            || (owner.kind === "playback" && owner.target !== speaker.name));
     }
 
+    // OtherSound tells Jarvis's player from other programs' by its mark.
     streamProperties(choice, role) {
-        if (choice.from !== "echo-cancel") return STREAM_PROPERTIES;
-        return JSON.stringify({ ...JSON.parse(STREAM_PROPERTIES), "node.name": this.echoLease.group + "-" + role });
+        return JSON.stringify({ ...JSON.parse(STREAM_PROPERTIES), ...(role === "player" && { "vgs.jarvis.voice": true }),
+            ...(choice.from === "echo-cancel" && { "node.name": this.echoLease.group + "-" + role }) });
     }
 
     // A device-lost reason: what was missing, where it came from, and what
@@ -1564,7 +1571,8 @@ class Audio {
         this.lifetime = { kind: "closed" };
         if (this.discovery.kind === "waiting") this.clock.clear(this.discovery.timer);
         this.retireEcho();
-        return this.teardown(reason, ["capture", "playback", "discovery"]);
+        this.others?.observe(null);
+        return this.teardown(reason, ["capture", "playback", "discovery", "volume"]);
     }
 }
 

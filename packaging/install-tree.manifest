@@ -526,6 +526,7 @@ f share/vgshell/shell/plugins/vgs.jarvis/backend/LocalSpeech.js
 f share/vgshell/shell/plugins/vgs.jarvis/backend/Mcp.js
 f share/vgshell/shell/plugins/vgs.jarvis/backend/Memory.js
 f share/vgshell/shell/plugins/vgs.jarvis/backend/OpenAIChat.js
+f share/vgshell/shell/plugins/vgs.jarvis/backend/OtherSound.js
 f share/vgshell/shell/plugins/vgs.jarvis/backend/OwnerAsks.js
 f share/vgshell/shell/plugins/vgs.jarvis/backend/PiHarness.js
 f share/vgshell/shell/plugins/vgs.jarvis/backend/PiRpc.js

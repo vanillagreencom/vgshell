@@ -136,20 +136,18 @@ function route(microphone, speaker) {
     if (![microphone, speaker].every(node => Number.isSafeInteger(node.serial) && node.serial > 0))
         throw new Error("echo-cancel-serial");
     const group = "jarvis-ec-" + crypto.randomUUID();
-    const names = { capture: group + "-capture", source: group + "-source",
-        sink: group + "-sink", playback: group + "-playback" };
+    const names = { capture: group + "-capture", source: group + "-source", reference: group + "-reference" };
     const privateNode = "vgs.jarvis.private = true node.passive = true";
     const passive = privateNode + " node.autoconnect = false priority.session = 0";
     const physical = privateNode + " node.dont-fallback = true node.dont-reconnect = true";
     const line = [
         "load-module libpipewire-module-echo-cancel { library.name = aec/libspa-aec-webrtc",
         "node.group = " + group + " node.link-group = " + group,
-        "audio.rate = 48000 audio.channels = 1 audio.position = [ MONO ] monitor.mode = false",
+        "audio.rate = 48000 audio.channels = 1 audio.position = [ MONO ] monitor.mode = true",
         "aec.args = { webrtc.noise_suppression = false webrtc.gain_control = false webrtc.high_pass_filter = true }",
         "capture.props = { node.name = " + names.capture + " target.object = " + microphone.serial + " " + physical + " }",
         "source.props = { node.name = " + names.source + " " + passive + " }",
-        "sink.props = { node.name = " + names.sink + " " + passive + " }",
-        "playback.props = { node.name = " + names.playback + " target.object = " + speaker.serial + " " + physical + " }",
+        "sink.props = { node.name = " + names.reference + " target.object = " + speaker.serial + " " + physical + " }",
         "}"
     ].join(" ") + "\n";
     return { group, names, microphone, speaker, line };

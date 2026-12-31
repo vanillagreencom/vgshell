@@ -380,6 +380,28 @@ async function inside() {
     }
     await probe(daemon);
 
+    // The next daemon takes over the record of the program streams that a
+    // killed one lowered. This stream ended meanwhile, so nothing is left.
+    async function leftLow(file) {
+        const record = path.join(process.env.XDG_RUNTIME_DIR, "other-sound.json");
+        fs.writeFileSync(record, JSON.stringify([{ serial: 77, name: "fixture.ended" }]));
+        const child = cp.spawn("node", [file, "--tree", tree], { env: {
+            PATH: process.env.PATH, HOME: process.env.HOME, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR
+        }, stdio: ["pipe", "ignore", "ignore"] });
+        const closed = once(child, "close");
+        try {
+            child.stdin.write(JSON.stringify(hello) + "\n");
+            for (let wait = 0; fs.existsSync(record); wait++) {
+                assert.ok(wait < 300, "the daemon settles the record after hello");
+                await new Promise(resolve => setTimeout(resolve, 10)); // Polls the daemon's file.
+            }
+            child.stdin.end();
+            assert.deepEqual(await closed, [0, null]);
+            cases++;
+        } finally { if (child.exitCode === null) child.kill("SIGKILL"); }
+    }
+    await leftLow(daemon);
+
     const root = path.join(process.env.JARVIS_TEST_ROOT, "daemon-copies");
     fs.mkdirSync(root);
     const protocol = fs.readFileSync(path.join(tree, "shell/plugins/vgs.jarvis/JarvisProtocol.js"));

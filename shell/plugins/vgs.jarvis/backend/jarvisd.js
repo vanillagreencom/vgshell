@@ -1065,6 +1065,8 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                     try { require("./EchoCancel.js").retire(process.env); }
                     catch { diagnostic("jarvis: echo-cancel=migration-failed"); }
                 }
+                if (first) audio.others = require("./OtherSound.js").create({ audio, fault,
+                    file: path.join(context.directories.runtime, "other-sound.json") });
                 if (first && readVoiceMute()) runner.dispatch({ type: "voice-mute" });
                 if (first && readHidden()) runner.dispatch({ type: "hidden" });
                 judgeSetup();
