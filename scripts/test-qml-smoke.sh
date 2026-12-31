@@ -63,6 +63,8 @@ bluez() { :; }
 bluez_follow() { [[ $1 != off ]] || cleaned_follow=true; }
 plugin_enabled() { echo True; }
 bt_powered_sets() { echo 0; }
+airpods_up() { :; }
+rescan() { :; }
 expect() { :; }
 expect_poll() { :; }
 bt_popup_native() { readiness_failed=true; return 1; }
