@@ -204,7 +204,10 @@ Item {
     // The control's allocation, read from the row's width alone, so a
     // control that fills it moves nothing that sets it.
     readonly property real valueRoom: Math.max(0, beside ? width - labelRoom : width)
-    readonly property real valueLimit: labelColumn ? Theme.field.maxWidth : Theme.control.maxWidth
+    // A slider says of itself that it fills the row under its label
+    // (`fillsStackedRow`); a choice or a text keeps the column's limit there.
+    readonly property bool fillsRow: stacked && Array.from(slot.children).some(child => child.fillsStackedRow === true)
+    readonly property real valueLimit: labelColumn && !fillsRow ? Theme.field.maxWidth : Theme.control.maxWidth
     readonly property real valueWidth: Math.min(valueRoom, valueLimit)
     // How far the control reaches in the slot, up to the room it has.
     readonly property real valueExtent: {

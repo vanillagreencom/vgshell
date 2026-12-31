@@ -20,6 +20,8 @@ T.Slider {
 
     readonly property real minimumWidth: Theme.field.minWidth
     readonly property real maximumWidth: Theme.control.maxWidth
+    // Under its label in a FormRow, a longer rail takes finer steps.
+    readonly property bool fillsStackedRow: true
     Layout.minimumWidth: minimumWidth
     Layout.maximumWidth: maximumWidth
     width: Math.max(minimumWidth, Math.min(maximumWidth, implicitWidth))

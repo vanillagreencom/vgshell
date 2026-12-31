@@ -163,12 +163,14 @@ Item {
             const labelEnd = Theme.field.labelWidth + Theme.field.labelGap;
             const minimum = Theme.field.minWidth;
             const column = Theme.field.maxWidth;
+            const slides = ["Slider", "SavedSlider", "LevelSlider"].includes(data.type);
             for (const [room, start, expected] of [
                 [2000, 2000 - column, column],
                 [labelEnd + minimum, labelEnd, minimum],
                 [560, 320, 240],
+                [270, 0, slides ? 270 : 240],
                 [400, 164, 236],
-                [labelEnd + minimum - 1, 0, Math.min(column, labelEnd + minimum - 1)],
+                [labelEnd + minimum - 1, 0, slides ? labelEnd + minimum - 1 : Math.min(column, labelEnd + minimum - 1)],
                 [minimum / 2, 0, minimum / 2],
                 [2000, 2000 - column, column]
             ]) {
