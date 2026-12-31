@@ -2782,26 +2782,55 @@ expect_poll "the notifications service is as the row found it" "$capture_notes_f
 # VGS-2246: Settings must draw above Capture after its real Settings link,
 # including when Settings already exists below it. The overlap's pixels
 # are compared with Settings alone: focus history is not a stacking index.
+# Capture covers the reference when more than 1% of the crop's pixels differ
+# by more than 32 in a channel. In grim's 400x120 crop at scale 1, bound
+# 480, two still drawings of Settings' Capture page differ by at most 1 on
+# 9 pixels, and Capture in front changes 6898 pixels past 32 (nested trace
+# on VGS-3008, read on 2026-12-31).
 capture_settings_dir="$sandbox/capture-settings"
 mkdir -p "$capture_settings_dir"
 capture_settings_enabled="$(plugin_enabled vgs.capture)" || return 1
-capture_settings_pixels() {
+# capture_settings_compare REFERENCE IMAGE: the verdict, then the pixels past
+# 32 beside their bound, the crop's pixels and the largest channel change.
+capture_settings_compare() { python3 -c "$capture_difference_py"'
+import sys
+from PIL import Image, ImageChops
+one, two = (Image.open(p).convert("RGB") for p in sys.argv[1:])
+assert one.size == two.size, "sizes differ"
+changed, pixels = changed_pixels(one, two), one.size[0] * one.size[1]
+largest = max(high for _, high in ImageChops.difference(one, two).getextrema())
+print("covered=%s changed=%d bound=%d pixels=%d largest=%d" % (changed > pixels // 100, changed, pixels // 100, pixels, largest))
+' "$1" "$2"
+}
+capture_settings_shot() { # FILE
   local socket
   socket="$(shot_socket "$rt_dir" "$nested_socket")" || return 1
-  shot_grim "$socket" "$rt_dir" -s 1 -g "$capture_settings_crop" -t ppm - | sha256sum | cut -d' ' -f1
+  shot_grim "$socket" "$rt_dir" -s 1 -g "$capture_settings_crop" -t png "$1"
 }
+# capture_settings_covered READING: True when a new picture is covered. The
+# picture and its numbers stay as READING.png and READING.txt; one that
+# cannot be taken or compared replaces neither and fails the reading.
 capture_settings_covered() {
-  local pixels
-  pixels="$(capture_settings_pixels)" || return 1
-  [[ $pixels == "$capture_settings_reference" ]] && echo False || echo True
+  local reading="$capture_settings_pictures/$1" numbers
+  capture_settings_shot "$reading.part" || return 1
+  numbers="$(capture_settings_compare "$capture_settings_pictures/reference.png" "$reading.part")" || return 1
+  mv -- "$reading.part" "$reading.png" || return 1
+  printf '%s\n' "$numbers" >"$reading.txt" || return 1
+  numbers="${numbers%% *}"
+  echo "${numbers#covered=}"
+}
+capture_settings_numbers() { # CASE READING
+  printf '  capture-settings: case=%s reading=%s %s\n' "$1" "$2" "$(cat -- "$capture_settings_pictures/$2.txt" || echo unavailable)"
 }
 capture_settings_raise_check() {
-  render expect_poll "Settings draws above Capture across their overlap" False capture_settings_covered
+  render expect_poll "Settings draws above Capture across their overlap" False capture_settings_covered after
 }
+# The one failure counts only beside a picture that read as covered: a
+# picture that could not be read fails the same assertion.
 capture_settings_raise_control() {
   (failures=0 behaviour_failures=0
    capture_settings_raise_check >"$capture_settings_dir/no-raise-check.log"
-   echo "$failures")
+   echo "$failures $(cut -d' ' -f1 -- "$capture_settings_pictures/after.txt")")
 }
 capture_settings_click() {
   local link paragraph words point x y failed_before="$failures"
@@ -2823,6 +2852,10 @@ print(links[0])')" || return 1
 }
 capture_settings_case() {
   local name="$1" want="$2" capture_box settings_box settings_address
+  # smoke/evidence.py keeps the files of a failed row's rows/capture.*
+  # directories; the control's expected red has its own.
+  local capture_settings_pictures="$sandbox/rows/capture.settings/$name"
+  mkdir -p -- "$capture_settings_pictures" || return 1
   expect "$name: Capture starts hidden" ok ipc shell hide window vgs.capture
   expect "$name: Settings starts hidden" ok ipc shell hide window vgs.settings
   expect "$name: Settings opens on Capture's page before the overlap" ok ipc shell summon window vgs.settings '{"plugin":"vgs.capture"}'
@@ -2844,22 +2877,41 @@ print("%d,%d %dx%d" % (x,y,w,h))' "$capture_box" "$settings_box")" || return 1
   expect "$name: the reference gives Settings native focus" ok hypr dispatch "hl.dsp.focus({ window = \"address:$settings_address\" })"
   rest_pointer || return 1
   expect_poll "$name: Settings is focused for its reference" "[\"$shell_class\", \"Plugins\"]" active_window
-  capture_settings_reference="$(capture_settings_pixels)" || return 1
-  expect_poll "$name: the Settings reference pixels settle" "$capture_settings_reference" capture_settings_pixels
+  capture_settings_shot "$capture_settings_pictures/reference.png" || return 1
+  expect_poll "$name: the Settings reference pixels settle" False capture_settings_covered settled
+  capture_settings_numbers "$name" settled
   expect "$name: Capture reopens over the preexisting Settings window" ok ipc shell summon window vgs.capture '{}'
   expect_poll "$name: Capture has native focus before the link" "[\"$shell_class\", \"Capture\"]" active_window
-  expect_poll "$name: Capture visibly covers the reference before the link" True capture_settings_covered
+  expect_poll "$name: Capture visibly covers the reference before the link" True capture_settings_covered before
+  capture_settings_numbers "$name" before
   capture_settings_click || return 1
   rest_pointer || return 1
   if [[ $want == raised ]]; then
     expect_poll "$name: the actual Settings link gives Settings native focus" "[\"$shell_class\", \"Plugins\"]" active_window
     capture_settings_raise_check
   else
-    expect "$name: removing the shared raise fails the same overlap assertion" 1 capture_settings_raise_control
+    expect "$name: removing the shared raise fails the same overlap assertion" "1 covered=True" capture_settings_raise_control
   fi
+  capture_settings_numbers "$name" after
   expect "$name: Capture closes after the overlap reading" ok ipc shell hide window vgs.capture
   expect "$name: Settings closes after the overlap reading" ok ipc shell hide window vgs.settings
 }
+python3 - "$capture_settings_dir" <<'PY' || fail "capture: the comparison's own pictures could not be made"
+import sys
+from PIL import Image
+page = Image.new("RGB", (100, 60), (40, 40, 40))
+page.save(sys.argv[1] + "/page.png")
+drawing = page.copy()
+for i in range(0, 6000, 47):
+    drawing.putpixel((i % 100, i // 100), (41, 41, 41))
+drawing.save(sys.argv[1] + "/drawing.png")
+page.paste((200, 200, 200), (10, 10, 40, 40))
+page.save(sys.argv[1] + "/covered.png")
+PY
+expect "two drawings one level apart on scattered pixels read as not covered" "covered=False changed=0 bound=60 pixels=6000 largest=1" \
+  capture_settings_compare "$capture_settings_dir/page.png" "$capture_settings_dir/drawing.png"
+expect "a clearly different part reads as covered" "covered=True changed=900 bound=60 pixels=6000 largest=160" \
+  capture_settings_compare "$capture_settings_dir/page.png" "$capture_settings_dir/covered.png"
 expect "Capture is enabled for its Settings link" ok capture_enable true
 expect_poll "Capture builds for its Settings link" True record_exists vgs.capture
 capture_settings_case shared raised || fail "the shared Settings raise case could not complete"
