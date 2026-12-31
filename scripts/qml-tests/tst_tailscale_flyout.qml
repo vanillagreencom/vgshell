@@ -594,14 +594,24 @@ Item {
         }
 
         // The network devices, open in the flyout: gateway and pixel
-        // online, then attic-nas.
+        // online, then attic-nas. The list is built once each row draws every
+        // icon action and its positioner has placed them in their order: a
+        // Row places a new child on a later polish than it sizes it.
+        // https://doc.qt.io/qt-6/qml-qtquick-row.html#forceLayout-method
         function builtNetworkList(surface) {
             const read = () => find(surface, item => item.objectName === "tailscale-devices");
             tryVerify(() => {
                 const list = read();
-                return list !== null && list.rows.length > 0 && list.rows.every(row =>
-                    find(list, item => item.objectName === row.key + "/copy" && item.width > 0 && item.height > 0) !== null);
-            });
+                return list !== null && list.rows.length > 0 && list.rows.every(row => {
+                    let end = -Infinity;
+                    return list.iconActionsOf(row).every(action => {
+                        const icon = find(list, item => item.objectName === row.key + "/" + action.key && item.width > 0 && item.height > 0);
+                        const placed = icon !== null && icon.mapToItem(list, 0, 0).x >= end;
+                        if (placed) end = icon.mapToItem(list, icon.width, 0).x;
+                        return placed;
+                    });
+                });
+            }, 5000, "each device row draws its icons in order");
             const list = read();
             renderedFrame(list);
             return list;
