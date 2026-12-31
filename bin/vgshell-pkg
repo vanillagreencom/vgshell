@@ -134,6 +134,17 @@
 //       requirement notice's run <run> holds (bin/lib/pkg-retry.js). It
 //       refuses, running nothing, `retry=unavailable run=<run>` or
 //       `retry=stale run=<run>` when its originating run is gone.
+//   vgshell-pkg prepared
+//       what Auto update built ahead and still holds, for the Updates prompt:
+//       `{ run, open, reviewed, ready, flagged, waiting }`. Changes nothing.
+//   vgshell-pkg prepared-close <run> | prepared-leave <base> <tree>
+//       that run's prompt was answered, or the user leaves this recipe out
+//       until it changes; prints `ok`.
+//   vgshell-pkg install-prepared [--anyway <base> <tree>]
+//       in a terminal, install every ready base, or build and install that
+//       flagged one; one line for each, exit 0 when each is installed.
+//   vgshell-pkg prepared-build --run <private-folder> -- <makepkg words>...
+//       paru's makepkg in install-prepared, which alone supplies it.
 //   vgshell-pkg install|remove [--manager <id>] [names...]
 //       with names, `run install|remove` with them. Without, fzf lists the
 //       manager's packages, available for install and explicitly installed
@@ -221,6 +232,7 @@ const RUNNER = path.join(__dirname, "lib", "pkg-run.sh");
 // The build failure, retry and outcome owner, loaded by the verbs that run
 // steps: the read-only verbs need neither it nor the review judge it loads.
 const pkgRetry = () => require(path.join(__dirname, "lib", "pkg-retry.js"));
+const pkgPrepare = () => require(path.join(__dirname, "lib", "pkg-prepare.js"));
 const pkgFile = () => require(path.join(__dirname, "lib", "pkg-file.js"));
 const SHIPPED_CONFIG = path.join(repo, "config", "shell.json");
 // A picker's list and fzf's answer: a system's whole repository fits.
@@ -994,7 +1006,11 @@ function autoEngine(result, pending) {
     }
 }
 
-function autoResults(result, pending, before, after) {
+const VGS_PACKAGES = ["vgshell", "vgshell-git", "vgshell-quickshell"];
+// The switch that governs a waiting package, by its reason.
+const AUTO_SWITCH = { aur: "autoAur", vgs: "autoVgs", "qt-mismatch": "autoVgs" };
+function autoResults(result, pending, before, after, settings) {
+    const off = what => "Auto update is off for " + what + ".";
     result.incomplete ||= !before || !after;
     for (const [name, source] of pending) {
         const entry = { name, source, pending: true, result: "unknown", cause: "" };
@@ -1003,14 +1019,17 @@ function autoResults(result, pending, before, after) {
         } else if (source === "aur" || source === "vgs") {
             entry.result = "unchanged";
             entry.reason = name === "vgshell-quickshell" && result.engine?.state === "mismatch" ? "qt-mismatch"
-                : source === "vgs" || name === "vgshell-git" ? "vgs" : "aur";
-            entry.cause = entry.reason === "qt-mismatch" ? result.engine.cause
-                : entry.reason === "vgs" ? "Use Update all to update VGS."
-                : "Use Update all to review and install this AUR package.";
+                : source === "vgs" || VGS_PACKAGES.includes(name) ? "vgs" : "aur";
+            // Updates still shows this once the package was installed or left out.
+            entry.cause = !settings[AUTO_SWITCH[entry.reason]] ? off(entry.reason === "aur" ? "AUR packages" : "VGS") : name === "vgs" ? "This VGS installation updates only through Update all."
+                : (entry.reason === "aur" ? "AUR packages install" : "VGS installs") + " only when you press Install or Update all.";
         } else if (!before?.has(name) || !after) {
             result.incomplete = true;
         } else if (before.get(name) !== after.get(name)) {
             entry.result = "updated";
+        } else if (!settings.autoSystem) {
+            entry.result = "unchanged";
+            entry.cause = off("system packages");
         } else {
             entry.result = result.systemExit === 0 ? "unchanged" : "unattempted";
             entry.cause = entry.result === "unattempted" ? result.cause : "The package manager left this package unchanged.";
@@ -1018,7 +1037,7 @@ function autoResults(result, pending, before, after) {
         result.packages.push(entry);
     }
     result.unchanged = result.incomplete ? null : result.packages.filter(pkg => pkg.result !== "updated").length;
-    result.restart = Boolean(before && after && ["vgshell", "vgshell-git", "vgshell-quickshell"].some(name => before.get(name) !== after.get(name)));
+    result.restart = Boolean(before && after && VGS_PACKAGES.some(name => before.get(name) !== after.get(name)));
 }
 
 async function autoPackages(channel) {
@@ -1049,11 +1068,16 @@ async function autoPackages(channel) {
             result.cause = "The computer is running on battery.";
             return;
         }
+        if (!owner.settings.autoSystem) {
+            result.systemExit = null;
+            return;
+        }
         const system = table.autoSystem(onPath);
         if (!system.ok) throw new Error(system.error);
         autoAccess();
         // The inventory and grant checks may have outlived a Settings change.
-        if (autoSettings().settings.autoTime !== slot.time) refuse("auto-update=not-due");
+        const { settings } = autoSettings();
+        if (settings.autoTime !== slot.time || !settings.autoSystem) refuse("auto-update=not-due");
         const ended = autoStep(system.argv, { PATH: "/usr/bin", LC_ALL: "C" }, raw, "/");
         result.systemExit = ended.status;
         if (ended.status !== 0) throw new Error(ended.cause);
@@ -1062,7 +1086,7 @@ async function autoPackages(channel) {
         result.cause = judge.failureLines(error.message).join(" ");
     } finally {
         if (result.systemExit !== undefined) autoEngine(result, pending);
-        autoResults(result, pending, before, autoInstalled());
+        autoResults(result, pending, before, autoInstalled(), owner.settings);
         replaceFile(file, JSON.stringify(result), "auto-result", 0o600);
     }
 }
@@ -1077,10 +1101,7 @@ function autoMise(raw) {
         if (!onPath("mise")) return { status: "unavailable", cause: "mise is not installed.", exit: null };
         const plan = table.plan("mise", "upgrade", [], onPath);
         if (!plan.ok || plan.plan.elevate || plan.plan.steps.length !== 1) return failed("VGS could not prepare the mise upgrade.");
-        const env = { ...process.env };
-        for (const key of ["VGS_TUI_OUTCOME", "VGS_TUI_OUTCOME_PID", "VGS_TUI_RECORD_KEY", "VGS_TUI_RECORD_RUN", "VGS_AUTO_LOCK_STATUS"])
-            delete env[key];
-        const step = autoStep(plan.plan.steps[0], env, raw, process.env.HOME);
+        const step = autoStep(plan.plan.steps[0], process.env, raw, process.env.HOME);
         return step.status === 0 ? { status: "finished", cause: "", exit: 0 }
             : { status: "failed", cause: step.cause, exit: step.status };
     } catch (error) {
@@ -1165,8 +1186,12 @@ async function autoUpdate() {
         result.cause = require("./lib/pkg-review.js").judge.failureLines(error.message).join(" ");
         result.incomplete = true;
     }
-    result.mise = externalPower && result.status !== "skipped" ? autoMise(raw)
-        : { status: "skipped", cause: result.cause, exit: null };
+    // No later child reaches the presenter's private result channel.
+    for (const key of ["VGS_TUI_OUTCOME", "VGS_TUI_OUTCOME_PID", "VGS_TUI_RECORD_KEY", "VGS_TUI_RECORD_RUN", "VGS_AUTO_LOCK_STATUS"])
+        delete process.env[key];
+    const powered = externalPower && result.status !== "skipped";
+    result.mise = !powered ? { status: "skipped", cause: result.cause, exit: null }
+        : owner.settings.autoMise ? autoMise(raw) : { status: "skipped", cause: "Auto update is off for mise tools.", exit: null };
     result.endedAt = Date.now();
     if (result.status === "finished" && result.incomplete) result.status = "incomplete";
     try {
@@ -1175,6 +1200,20 @@ async function autoUpdate() {
         fs.rmSync(raw, { force: true });
     }
     process.exitCode = (result.status === "finished" || result.status === "skipped") && result.mise.status !== "failed" ? 0 : 1;
+    if (!powered) return;
+    // The outcome above stands whatever the hours of builds do.
+    const { settings } = autoSettings();
+    const wanted = result.packages.filter(pkg => pkg.result !== "updated" && pkg.reason && settings[AUTO_SWITCH[pkg.reason]])
+        .map(pkg => ({ name: pkg.name, rebuild: pkg.reason === "qt-mismatch" }));
+    if (wanted.length) await pkgPrepare().prepare(run, wanted, installedNow, autoPower);
+}
+function installedNow() { return autoInstalled() || refuse("prepared=installed-unreadable"); }
+async function installPrepared(anyway) {
+    const lock = lockFile(path.join(process.env.XDG_RUNTIME_DIR || refuse("runtime-dir=unset"), "vgs-tui-updates.lock"), false);
+    if (lock.state !== "held") refuse(lock.state === "busy" ? "updates=running" : "lock=failed error=" + lock.error);
+    const status = await pkgPrepare().install(anyway, installedNow, step => runSteps("build", [step]));
+    rescanShell();
+    process.exit(status);
 }
 const [verb, ...args] = process.argv.slice(2);
 main(async () => {
@@ -1185,6 +1224,24 @@ main(async () => {
     case "auto-packages":
         if (args.length) usage("auto-packages=arguments");
         return autoPackages(autoChannel());
+    case "prepared":
+        if (args.length) usage("prepared=arguments");
+        process.stdout.write(JSON.stringify(pkgPrepare().report(installedNow)) + "\n");
+        break;
+    case "prepared-close":
+    case "prepared-leave":
+        if (args.length !== (verb === "prepared-close" ? 1 : 2)) usage(verb + "=arguments");
+        pkgPrepare()[verb === "prepared-close" ? "close" : "leave"](...args);
+        process.stdout.write("ok\n");
+        break;
+    case "install-prepared":
+        if (args.length && (args.length !== 3 || args[0] !== "--anyway")) usage("install-prepared=arguments");
+        refuseOutsideTerminal(verb, SHELL_CALLER);
+        return installPrepared(args.length ? { base: args[1], tree: args[2] } : null);
+    case "prepared-build":
+        if (args.length < 3 || args[0] !== "--run" || args[2] !== "--") usage("prepared-build=arguments");
+        process.exitCode = await pkgPrepare().build(args[1], args.slice(3), installedNow);
+        break;
     case "availability":
         if (!args.length || args.some(name => !table.validName(name))) usage("availability=names");
         process.stdout.write(JSON.stringify(aurAvailability([...new Set(args)])) + "\n");

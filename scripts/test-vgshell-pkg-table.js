@@ -461,6 +461,15 @@ function verifyTable(t) {
     }
     if (t.autoSystem(onPathOf(["paru", "yay"])).ok || typeof t.autoAur !== "undefined")
         failures.push("Auto update must refuse AUR-only plans");
+    // The preparation installs nothing, and the press asks through sudo alone.
+    const install = ["paru", "-S", "--redownload=yes", "--skipreview", "--noconfirm", "--nouseask", "--nosudoloop"];
+    for (const [words, want] of [
+        [["order", ["a", "b"]], ["paru", "-Po", "--", "a", "b"]],
+        [["recipe", ["a", "b"]], ["paru", "-G", "--", "aur/a", "aur/b"]],
+        [["build"], ["setpriv", "--no-new-privs", "--", "makepkg", "--noconfirm"]],
+        [["install", ["a", "b"], "/guard", false], [...install, "--makepkg", "/guard", "--", "aur/a", "aur/b"]],
+        [["install", ["a"], "/guard", true], [...install, "--nodevel", "--makepkg", "/guard", "--", "aur/a"]]
+    ]) if (!same(t.prepareStep(...words), want)) failures.push("prepare step: " + JSON.stringify(t.prepareStep(...words)));
     for (const [name, text, commands, want] of DETECT_ROWS) {
         const got = t.detect(text, onPathOf(commands));
         if (!same(got, want)) failures.push("detect: " + name + ": got " + JSON.stringify(got));

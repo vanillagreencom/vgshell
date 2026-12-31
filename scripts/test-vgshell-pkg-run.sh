@@ -504,15 +504,24 @@ const scenarios = [
     ["partial", "incomplete", 1],
     ["inventory", "incomplete", 1],
     ["engine", "failed", 1],
-    ["engine-unread", "failed", 1]
+    ["engine-unread", "failed", 1],
+    ["only-system", "finished", 1],
+    ["only-mise", "finished", 0],
+    ["only-aur", "finished", 0],
+    ["only-vgs", "finished", 0],
+    ["only-vgs-engine", "failed", 0]
 ];
+// The four switches of a scenario: the one it names, else the system and
+// mise, whose steps these rows judge.
+const switchesOf = scenario => Object.fromEntries(["System", "Mise", "Aur", "Vgs"].map(name =>
+    ["auto" + name, scenario.startsWith("only-") ? scenario.split("-")[1] === name.toLowerCase() : ["System", "Mise"].includes(name)]));
 for (const [scenario, expected, system] of scenarios) {
     const root = fs.mkdtempSync(path.join(tmp, "auto-"));
     const w = world.create(root, { settings: { enabled: false, agent: "codex", command: "" } });
     const write = (name, text) => fs.writeFileSync(path.join(root, name), text);
     const tool = (name, text) => script(path.join(root, "tools", name), text);
-    const engine = scenario.startsWith("engine");
-    const config = { version: 6, plugins: [{ id: "vgs.updates", autoUpdate: scenario !== "off",
+    const engine = /^(?:only-vgs-)?engine/.test(scenario), switches = switchesOf(scenario);
+    const config = { version: 6, plugins: [{ id: "vgs.updates", autoUpdate: scenario !== "off", ...switches,
         autoTime: scenario === "missed" ? "04:00" : "03:00", snapshot: "auto", aurCommand: "" }],
         packages: { review: { enabled: false, agent: "codex", command: "" } } };
     if (scenario === "doas") config.packages.elevate = "doas";
@@ -582,7 +591,7 @@ exit "$status"
 if [ "$1" = -Qql ]; then
   case "$SCENARIO" in
     engine-unread) exit 3 ;;
-    engine*) echo "$REVIEW_WORLD/engine/bin/quickshell"; exit ;;
+    engine*|*-engine) echo "$REVIEW_WORLD/engine/bin/quickshell"; exit ;;
   esac
   echo "error: package 'vgshell-quickshell' was not found" >&2
   exit 1
@@ -598,8 +607,14 @@ printf '\033[31mCOMPATIBILITY WARNING: Quickshell was built against Qt 6.9.0 but
 exit 1
 `);
     tool("paru", String.raw`
-if [ "$*" != "-Qua" ]; then echo forbidden >>"$REVIEW_WORLD/calls"; exit 1; fi
-echo "foreign 1-1 -> 2-1"
+case "$*" in
+  -Qua) echo "foreign 1-1 -> 2-1" ;;
+  "-Po -- "*)
+    test -s "$XDG_STATE_HOME/vgshell/updates/auto/outcome.json"
+    echo "plan $3" >>"$REVIEW_WORLD/calls"
+    exit 1 ;;
+  *) echo forbidden >>"$REVIEW_WORLD/calls"; exit 1 ;;
+esac
 `);
     const runner = ["auto-present", "--run", "auto-1"];
     const command = scenario === "busy" ? ["flock", path.join(w.env.XDG_RUNTIME_DIR, "vgs-tui-updates.lock"), app, ...runner] : [app, ...runner];
@@ -628,13 +643,24 @@ echo "foreign 1-1 -> 2-1"
     const log = fs.readFileSync(path.join(state, result.log), "utf8");
     assert.equal(log.includes("user:private"), false, scenario + ": masking");
     assert.equal(JSON.stringify(result).includes("user:private"), false, scenario + ": outcome masking");
-    const skipMise = expected === "skipped" || scenario === "power-unread";
+    const skipMise = expected === "skipped" || scenario === "power-unread" || !switches.autoMise;
     const miseStatus = skipMise ? "skipped" : scenario === "mise-absent" ? "unavailable" :
         scenario === "mise-failed" ? "failed" : "finished";
     assert.equal(result.mise.status, miseStatus, detail);
     assert.equal(result.mise.exit, miseStatus === "finished" ? 0 : miseStatus === "failed" ? 8 : null, detail);
     assert.equal(calls.filter(line => line === "mise").length, skipMise || scenario === "mise-absent" ? 0 : 1, detail);
     if (calls.includes("mise")) assert.equal(calls.at(-1), "mise", detail);
+    // Only the packages of a switch that is on are prepared, once the
+    // outcome is published, and a switch that is off is every row's cause.
+    assert.deepEqual(calls.filter(line => line.startsWith("plan ")), { "only-aur": ["plan foreign"], "only-vgs": ["plan vgshell-git"], "only-vgs-engine": ["plan vgshell-quickshell"] }[scenario] || [], detail);
+    if (scenario.startsWith("only-")) {
+        assert.equal(calls.includes("access"), switches.autoSystem, detail);
+        for (const [source, on] of [["pacman", switches.autoSystem], ["aur", switches.autoAur], ["vgs", switches.autoVgs]])
+            for (const pkg of result.packages.filter(pkg => (pkg.reason === "qt-mismatch" ? "vgs" : pkg.reason || pkg.source) === source))
+                assert.equal(pkg.cause.startsWith("Auto update is off for "), !on, pkg.name + " " + detail);
+        const record = path.join(w.env.XDG_CACHE_HOME, "vgshell/package-build/prepared/record.json");
+        assert.equal(fs.existsSync(record) && JSON.parse(fs.readFileSync(record, "utf8")).run, switches.autoAur || switches.autoVgs ? "auto-1" : false, detail);
+    }
     assert.ok(log.includes("mise " + miseStatus), detail);
     if (scenario === "mise-failed") {
         assert.equal(run.status, 1, detail);
@@ -755,8 +781,10 @@ control() {
 control archive-metadata bin/vgshell-pkg 'if (metadata.error || metadata.status !== 0 || metadata.stdout !==' 'if (false && metadata.stdout !==' engine_archive
 control auto-power bin/vgshell-pkg 'return power.stdout === "b true\n";' 'return false;' auto_update
 control auto-access bin/vgshell-pkg '        autoAccess();' '        void 0;' auto_update
+control auto-system-switch bin/vgshell-pkg 'if (!owner.settings.autoSystem) {' 'if (false) {' auto_update
+control auto-switch-builds bin/vgshell-pkg 'pkg.reason && settings[AUTO_SWITCH[pkg.reason]])' 'pkg.reason)' auto_update
 control auto-engine bin/vgshell-pkg 'autoEngine(result, pending);' 'void result;' auto_update
-control auto-mise-after-failure bin/vgshell-pkg 'externalPower && result.status !== "skipped" ? autoMise(raw)' 'externalPower && result.status === "finished" ? autoMise(raw)' auto_update
+control auto-mise-after-failure bin/vgshell-pkg 'const powered = externalPower && result.status !== "skipped";' 'const powered = externalPower && result.status === "finished";' auto_update
 control runs-without-terminal bin/lib/judge-files.js 'fs.closeSync(fs.openSync("/dev/tty", "r+"));' ';' no_terminal
 control elevates-in-shell bin/lib/judge-files.js 'if (process.env.VGSHELL_RUNNER_PID !== undefined)' 'if (false)' shell_process
 if [[ $chooser_status == 0 ]]; then

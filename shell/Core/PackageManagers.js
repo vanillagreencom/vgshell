@@ -713,6 +713,25 @@ function autoSystem(onPath) {
     return { ok: true, argv: ["/usr/bin/sudo", "-n", "-k", "-u", "root", "--", "/usr/bin/pacman", "-Syu", "--noconfirm"] };
 }
 
+// The steps of bin/lib/pkg-prepare.js: Auto update's builds ahead of a press
+// and the press that installs them. paru -Po reads bare names; -G and -S take
+// the AUR's own package by aur/NAME. makepkg(8) gets no -s and no -i, so it
+// installs nothing and ends when a dependency is missing. setpriv(1)'s
+// no_new_privs makes sudo fail when the build calls it. The install downloads
+// the recipe again and puts GUARD in makepkg's place. It alone passes paru's
+// --noconfirm, so --nouseask keeps paru from removing a conflicting package
+// unasked. NODEVEL leaves paru's saved commit alone (paru 2.2.1
+// install.rs:849-854), so a source that moved on stays listed as an update.
+function prepareStep(step, names, guard, nodevel) {
+    if (step === "order") return ["paru", "-Po", "--"].concat(names);
+    if (step === "build") return ["setpriv", "--no-new-privs", "--", "makepkg", "--noconfirm"];
+    var aur = names.map(function (name) { return "aur/" + name; });
+    if (step === "recipe") return ["paru", "-G", "--"].concat(aur);
+    if (step !== "install") throw new Error("prepareStep: unknown step " + step);
+    return ["paru", "-S", "--redownload=yes", "--skipreview", "--noconfirm", "--nouseask", "--nosudoloop"]
+        .concat(nodevel ? ["--nodevel"] : [], ["--makepkg", guard, "--"], aur);
+}
+
 // The helper bootstrap's build of paru's recipe, in the tree the package
 // owner cloned: makepkg(8) -s installs its build dependencies and -i the
 // built package, each asking sudo for itself.
