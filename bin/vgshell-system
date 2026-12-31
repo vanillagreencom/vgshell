@@ -151,8 +151,6 @@
 #                        greeter refuses while this step's journal exists
 #   vgs-quickshell-repository  enable vanillagreen/vgshell in Fedora COPR;
 #                        keep errornointernet/quickshell for cpptrace
-#   voxtype-engine       `voxtype setup onnx --enable`; undo disables ONNX
-#                        only while the step has a root-owned record
 #   reboot-notice        link /etc/pacman.d/hooks/cachyos-reboot-required.hook to
 #                        /dev/null, pacman's own override of the CachyOS hook of
 #                        that name in /usr/share/libalpm/hooks, which turns its
@@ -460,7 +458,7 @@ declare -A dns_ipv4=([cloudflare]='1.1.1.1#cloudflare-dns.com,1.0.0.1#cloudflare
 declare -A dns_ipv6=([cloudflare]='2606:4700:4700::1111#cloudflare-dns.com,2606:4700:4700::1001#cloudflare-dns.com' [google]='2001:4860:4860::8888#dns.google,2001:4860:4860::8844#dns.google')
 
 # The closed table, in the order status prints it.
-steps=(apple-displays disk-sleep i2c-dev service-bluetooth service-avahi service-tailscaled service-cups service-sshd tailscale-operator tailscale-account-add greeter bandwhich-capture reboot-notice voxtype-engine vgs-quickshell-repository wake-sources dns-cloudflare dns-google dns-custom vpn-kill-switch power-key lid-switch wifi-hotspot airplay-send-ports airplay-ports unattended-restart)
+steps=(apple-displays disk-sleep i2c-dev service-bluetooth service-avahi service-tailscaled service-cups service-sshd tailscale-operator tailscale-account-add greeter bandwhich-capture reboot-notice vgs-quickshell-repository wake-sources dns-cloudflare dns-google dns-custom vpn-kill-switch power-key lid-switch wifi-hotspot airplay-send-ports airplay-ports unattended-restart)
 # Only this table owns accepted action values. Shell consumers read it from
 # status --json; neither a manifest nor plugin text supplies root commands.
 declare -A step_values=([power-key]='poweroff suspend hibernate ignore' [lid-switch]='suspend hibernate ignore' [unattended-restart]='next always')
@@ -504,8 +502,6 @@ declare -A step_description=(
   [undo:reboot-notice]='CachyOS will show reboot notices after package updates again.'
   [apply:vgs-quickshell-repository]='Enable the VGS software repository. This supplies the VGS engine and its updates.'
   [undo:vgs-quickshell-repository]='Disable the VGS software repository that VGS enabled. This stops engine updates from that repository.'
-  [apply:voxtype-engine]='Enable the speech engine for dictation. This lets VGS turn your speech into text.'
-  [undo:voxtype-engine]='Disable the speech engine that VGS enabled. Dictation will need another speech engine.'
   [apply:dns-cloudflare]='Use Cloudflare to look up addresses on every Wi-Fi and wired network this computer knows now. A network you join later uses its own DNS until you choose Cloudflare again.'
   [undo:dns-cloudflare]='Return address lookups to the network default. Each network gets back the DNS servers it had before VGS changed them.'
   [apply:dns-google]='Use Google to look up addresses on every Wi-Fi and wired network this computer knows now. A network you join later uses its own DNS until you choose Google again.'
@@ -1302,17 +1298,6 @@ probe_vgs_quickshell_repository() {
   set_probe needed repository-disabled
 }
 
-probe_voxtype_engine() {
-  local engine compiled
-  command -v voxtype >/dev/null || { set_probe absent command-missing; return; }
-  source "$lib_dir/voxtype.sh"
-  engine="$(vgs_voxtype_value engine)" || { set_probe unknown config-unreadable; return; }
-  compiled="$(vgs_voxtype_compiled "$engine")" || { set_probe unknown engines-unreadable; return; }
-  if [[ $compiled == yes ]]; then set_probe ready compiled
-  else set_probe needed engine-not-compiled
-  fi
-}
-
 # Whether /etc/resolv.conf is a link that ends at resolved's stub, as
 # systemd-resolved.service(8) § /ETC/RESOLV.CONF sets it up; any other
 # file sends lookups past resolved and the profiles' servers. NixOS links
@@ -1766,7 +1751,6 @@ probe() { # STEP
     airplay-send-ports|airplay-ports) probe_airplay_ports "$1" ;;
     bandwhich-capture) probe_bandwhich_capture ;;
     reboot-notice) probe_reboot_notice ;;
-    voxtype-engine) probe_voxtype_engine ;;
     vgs-quickshell-repository) probe_vgs_quickshell_repository ;;
     dns-cloudflare|dns-google|dns-custom) probe_dns "$1" ;;
     *) refuse 1 "internal=probe step=$1" "the step table has no probe for it" ;;
@@ -1815,7 +1799,6 @@ nixos_snippet() { # STEP
       awk '!/^[[:space:]]*(#|$)/ { gsub("/usr/bin/hdparm", "${pkgs.hdparm}/bin/hdparm"); print "  " $0 }' "$disk_rule_source"
       printf "'';\n"
       ;;
-    voxtype-engine) printf 'environment.systemPackages = [ pkgs.voxtype ];\n' ;;
     i2c-dev) printf 'boot.kernelModules = [ "i2c-dev" ];\n' ;;
     service-bluetooth) printf 'hardware.bluetooth.enable = true;\n' ;;
     service-avahi) printf 'services.avahi.enable = true;\n' ;;
@@ -1881,7 +1864,7 @@ read_record() { # STEP [probe]
     vpn-kill-switch) allowed=' uid script sync-unit path-unit socket-unit status-unit recover-timer recover-unit state-dir cache-dir ' ;;
     bandwhich-capture) allowed=' uid binary hash ' ;;
     reboot-notice) allowed=' uid link hooks-dir ' ;;
-    voxtype-engine|vgs-quickshell-repository) allowed=' uid enabled ' ;;
+    vgs-quickshell-repository) allowed=' uid enabled ' ;;
     airplay-send-ports|airplay-ports) allowed=' uid ufw-id ufw-stamp ' ;;
     wifi-hotspot) allowed=' uid boot phy ifindex wdev ufw-id ufw-stamp ' ;;
     dns) allowed=' uid provider ipv4 ipv6 dropin dropin-dir ' ;;
@@ -2098,21 +2081,6 @@ undo_vgs_quickshell_repository() {
   [[ $probe_state == ready || $probe_state == needed ]] || refuse 1 "state=$probe_state reason=$probe_reason step=vgs-quickshell-repository"
   [[ ${record[enabled]-} != 1 || $probe_state != ready ]] || cmd "$copr_dnf" copr disable vanillagreen/vgshell
   record_drop vgs-quickshell-repository
-}
-
-apply_voxtype_engine() {
-  local voxtype
-  program voxtype voxtype
-  read_record voxtype-engine || true
-  record_put voxtype-engine "uid=$uid"$'\n'"enabled=1"
-  cmd "$voxtype" setup onnx --enable
-}
-
-undo_voxtype_engine() {
-  local voxtype
-  program voxtype voxtype
-  [[ ${record[enabled]-} != 1 ]] || cmd "$voxtype" setup onnx --disable
-  record_drop voxtype-engine
 }
 
 apply_bandwhich_capture() {
@@ -2979,7 +2947,6 @@ plan() { # VERB STEP
     airplay-send-ports|airplay-ports) "${1}_airplay_ports" "$2" ;;
     bandwhich-capture) "$1_bandwhich_capture" ;;
     reboot-notice) "$1_reboot_notice" ;;
-    voxtype-engine) "$1_voxtype_engine" ;;
     vgs-quickshell-repository) "$1_vgs_quickshell_repository" ;;
     dns-cloudflare|dns-google|dns-custom) "$1_dns" "$2" ;;
     *) refuse 1 "internal=plan step=$2" ;;

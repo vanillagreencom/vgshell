@@ -132,12 +132,8 @@
 # VOXTYPE_MODELS names the caller's voxtype model directory. The run writes
 # the sandbox HOME's voxtype config from config/voxtype/config.toml, keeps
 # its named model and links only that prepared model into the sandbox's
-# normal inventory. It reads the model in place. voxtype has no config key
-# that selects the CPU ONNX build, so the run puts a voxtype wrapper in the
-# sandbox command shim, ahead of the shell's PATH, and that wrapper execs the
-# canonical CPU ONNX build directly. The run takes that build from the
-# variants the voxtype package records as installed; with none for this CPU
-# it ends as selftest=input-missing name=voxtype-cpu.
+# normal inventory. The world mounts the prepared directory read-only.
+# Use voxtype 2.0.0 or newer. The sandbox config selects CPU inference.
 #
 # With --cold N, the record is one JSON object: `kind: "cold-starts"`,
 # `starts` and `cpuPressure`. Each start disables and enables Jarvis and
@@ -202,8 +198,6 @@ set -euo pipefail
 
 self="$(readlink -f -- "${BASH_SOURCE[0]}")"
 repo="$(cd -- "$(dirname -- "$self")/.." && pwd)"
-selftest_voxtype_builds=/usr/lib/voxtype
-selftest_cpuinfo=/proc/cpuinfo
 
 # selftest_accounts TREE BRAIN VOICE: two lines from TREE's own account
 # judge over the caller's folders and saved references, with no vendor
@@ -302,24 +296,6 @@ selftest_local_inputs() {
   printf '%s\n%s\n' "$root" "$(readlink -f -- "$marker")"
 }
 
-# selftest_voxtype_cpu: the canonical CPU ONNX voxtype build the sandbox
-# shell must run. voxtype-bin's PKGBUILD writes the variants it installed to
-# the `included=` line of package-variants and installs CPU variant V as
-# voxtype-V; ORT needs that canonical path. The main CPU builds carry no
-# ONNX engine, and the CUDA build needs a GPU the sandbox does not get.
-selftest_voxtype_cpu() {
-  local included pick variant flag
-  included="$(sed -n 's/^included=//p' -- "$selftest_voxtype_builds/package-variants")" || return 1
-  for pick in onnx-avx512:avx512f onnx-avx2:avx2; do
-    variant="${pick%%:*}" flag="${pick#*:}"
-    [[ " $included " == *" $variant "* ]] && grep -qw -- "$flag" "$selftest_cpuinfo" || continue
-    [[ -x $selftest_voxtype_builds/voxtype-$variant ]] || return 1
-    printf '%s\n' "$selftest_voxtype_builds/voxtype-$variant"
-    return 0
-  done
-  return 1
-}
-
 # selftest_voxtype_config SOURCE MODELS BLOOP DEST: reads SOURCE's engine
 # and model once, checks that MODELS holds the model, and, when DEST is not
 # empty, writes DEST with the named model and the feedback token replaced
@@ -337,10 +313,11 @@ if not isinstance(engine, str) or not engine:
 model_name = (config.get(engine) or {}).get("model")
 if not isinstance(model_name, str) or not model_name:
     raise SystemExit(4)
-if model_name in (".", "..") or os.path.basename(model_name) != model_name:
+if not model_name.endswith(".gguf") or os.path.basename(model_name) != model_name:
     raise SystemExit(4)
 model_path = os.path.join(models, model_name)
-if not os.path.isdir(model_path):
+# A source link could point outside the read-only input and its checksum.
+if not os.path.isfile(model_path) or os.path.islink(model_path) or not os.access(model_path, os.R_OK):
     raise SystemExit(3)
 if dest == "":
     print(model_path)
@@ -349,6 +326,10 @@ token = '"__VGS_DICTATION_BLOOP_THEME__"'
 if body.count(token) != 1:
     raise SystemExit(4)
 rendered = body.replace(token, json.dumps(bloop))
+# Voxtype 2.0.0 src/transcribe/native.rs device_choice gives this setting
+# precedence over the engine's gguf_backend, even on a host with a GPU.
+rendered += '\n[inference]\ndevice = "cpu"\n'
+tomllib.loads(rendered)
 inventory = sandbox_home[0]
 # The harness owns this home. Existing foreign entries, including links
 # at any inventory parent, refuse instead of redirecting a write.
@@ -368,16 +349,14 @@ print(model_path)
 PY
 }
 
-# selftest_voxtype_prepare SOURCE_REPO MODELS: the sandbox HOME's voxtype
-# config and the sandbox shell's voxtype command, which execs the real CPU
-# build. The models folder is read in place and guarded by the caller.
-selftest_voxtype_prepare() { # SOURCE_REPO MODELS CPU
-  local source_repo="$1" models="$2" cpu="$3"
+# selftest_voxtype_prepare SOURCE_REPO MODELS BINARY: the sandbox HOME's
+# voxtype config and the sandbox shell's voxtype command.
+selftest_voxtype_prepare() {
+  local source_repo="$1" models="$2" binary="$3"
   selftest_voxtype_config "$source_repo/config/voxtype/config.toml" "$models" \
     "$source_repo/config/voxtype/sounds/bloop" "$home/.config/voxtype/config.toml" "$home" >/dev/null || stopped voxtype-config-unread
-  # The wrapper keeps the daemon pid as the real voxtype process and reaches
-  # the CPU ONNX binary by its canonical path, which ORT expects.
-  printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$cpu" >"$shim/voxtype.next"
+  # Keep the daemon pid as the real voxtype process.
+  printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$binary" >"$shim/voxtype.next"
   chmod 755 "$shim/voxtype.next"
   mv -T -- "$shim/voxtype.next" "$shim/voxtype"
 }
@@ -1638,6 +1617,7 @@ selftest_gpu_fence() {
   output="$(realpath -m -- "$out")"
   if [[ -n $suite_name || -n $skydive_input ]]; then world_args+=(--out "$output"); else world_args+=(--out "${output%/*}"); fi
   if [[ -n $skydive_input ]]; then world_args+=(--input "$skydive_input"); fi
+  if [[ -n ${voxtype_models:-} ]]; then world_args+=(--input "$voxtype_models"); fi
   if [[ ${brain_kind:-} == cli ]]; then world_args+=(--sign-in "$brain_first" "$brain_second"); fi
   if [[ ${#key_references[@]} -gt 0 || ${copilot_keyring:-false} == true ]]; then world_args+=(--secrets); fi
   export VGSHELL_SELFTEST_ACCOUNTS="${accounts:-}" VGSHELL_SELFTEST_PROGRAM="${brain_program:-}"
@@ -1980,17 +1960,19 @@ if [[ $cloned == true ]]; then
 fi
 voxtype_models=""
 voxtype_models_sum=""
-voxtype_cpu=""
+voxtype_binary=""
 if [[ $hears_here == true ]]; then
   [[ -n ${VOXTYPE_MODELS:-} && -d ${VOXTYPE_MODELS:-} ]] || unavailable input-missing name=VOXTYPE_MODELS
   voxtype_models="$(cd -- "$VOXTYPE_MODELS" && pwd -P)" || unavailable input-missing name=VOXTYPE_MODELS
+  export VOXTYPE_MODELS="$voxtype_models"
   selftest_voxtype_config "$repo/config/voxtype/config.toml" "$voxtype_models" "$repo/config/voxtype/sounds/bloop" "" >/dev/null || {
     case $? in
       3) unavailable input-missing name=VOXTYPE_MODELS ;;
       *) stopped voxtype-config-unread ;;
     esac
   }
-  voxtype_cpu="$(selftest_voxtype_cpu)" || unavailable input-missing name=voxtype-cpu
+  voxtype_binary="$(type -P voxtype)" || unavailable input-missing name=voxtype
+  [[ $voxtype_binary == /* && -f $voxtype_binary && -x $voxtype_binary ]] || unavailable input-missing name=voxtype
   voxtype_models_sum="$(selftest_tree_sum "$voxtype_models")" || unavailable input-missing name=VOXTYPE_MODELS
 fi
 
@@ -2070,7 +2052,7 @@ if [[ $hears_here == true ]]; then
   # setup-local's clone judge reads the recording only as this user's 0600 file.
   [[ $cloned == false ]] || install -m 600 -- "$clone_state/clone-ready.json" "$clone_state/voice-reference.wav" \
     "$home/.local/state/vgshell/jarvis/"
-  selftest_voxtype_prepare "$source_repo" "$voxtype_models" "$voxtype_cpu"
+  selftest_voxtype_prepare "$source_repo" "$voxtype_models" "$voxtype_binary"
 fi
 if [[ ${#key_references[@]} -gt 0 || $copilot_keyring == true ]]; then
   # The world owns the filtered proxy outside the namespace. Only this

@@ -144,6 +144,8 @@ VGS starts with Hyprland and draws the bar, panels and windows on each screen. E
 
 The Arch and Fedora packages start VGS after installation. They start it at login in a uwsm session, or after you choose Connect in the welcome screen.
 
+Voice dictation and Jarvis’s local voice need [Voxtype](https://github.com/peteonrails/voxtype/releases) 2.0.0 or later.
+
 For a curl, Nix or checkout install, add the startup line to `~/.config/hypr/hyprland.lua`:
 
 <details>

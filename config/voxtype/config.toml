@@ -51,8 +51,7 @@ show_engine_icon = true
 enabled = false
 
 [parakeet]
-model = "parakeet-tdt-0.6b-v3"
-model_type = "tdt"
+model = "parakeet-tdt-0.6b-v3-Q8_0.gguf"
 on_demand_loading = false
 streaming = false
 

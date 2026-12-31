@@ -90,7 +90,7 @@ optdepends=(
   'btop: all processes and system readings from the System monitor panel'
   'claude-code: sign in to Claude Code and use its account as the Jarvis AI model'
   'openai-codex: sign in to Codex and use its account as the Jarvis AI model'
-  'voxtype-bin: Voice dictation engine'
+  'voxtype-bin>=2.0.0: Voice dictation and Jarvis local voice'
   'tmux: several Jarvis coding tasks at once'
   'ydotool: Jarvis pointer fallback with an already running input service'
   'bluez-utils: bluetoothctl, the Bluetooth pairing agent that answers pairing prompts'

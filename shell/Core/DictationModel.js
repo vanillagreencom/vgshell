@@ -4,7 +4,7 @@
 // drives them over one `voxtype daemon` child, its status follower and one
 // serial command runner, and scripts/test-dictation-model.js runs event
 // sequences through them. Every event function takes the model and returns
-// { model, effects }, a new model and the effects for the owner to run in
+// { model, effects }, the resulting model and effects for the owner to run in
 // order; start, stop, cancel and restart also return `answer`, `ok` or the
 // refusal:
 //   { kind: "run", tag, argv }  queue one command behind those queued; its
@@ -19,6 +19,7 @@
 //   { kind: "timer", ms }       arm the one timer for MS, or stop it at 0
 //   { kind: "check" }           arm the start check for CHECK_MS; its end
 //                               comes back as checked
+//   { kind: "uncheck" }         stop the start check
 //   { kind: "done", result }    hand RESULT to the stop's callback
 //   { kind: "forget" }          drop the stop's callback uncalled
 //   { kind: "log", line }       one warning line
@@ -38,12 +39,12 @@
 // each 100 ms while it records or transcribes (src/daemon.rs:3845-3848,
 // 4349-4351).
 var GRACE_MS = 2000;
-// How long the daemon has to say `recording` after a `record start` that
-// ended 0 before it is read. It opens the capture before it writes the word,
-// and one that cannot open it writes nothing (src/daemon.rs:4169-4203); the
-// VGS-1200 reading 4 (host cachy, 2026-10-10) measured 4.5 to 24.1 ms from
-// the command's spawn to `recording`, so a read at once can still answer idle.
-var CHECK_MS = 1000;
+// A quiet device can keep voxtype idle for the full 1500 ms warmup
+// after capture opens (2.0.0 src/daemon.rs:800,2548-2594,9935-9958,
+// src/audio/mod.rs:64-94). The VGS-2988 Home comparison dropped the
+// first recording at 1000 ms. Keep that allowance for dispatch and
+// device open in addition to warmup before checking for a failed start.
+var CHECK_MS = 1500 + 1000;
 // `record stop --wait` gives up after this many seconds (exit 4).
 var STOP_TIMEOUT_S = 60;
 // A `text` recording is cancelled this long before voxtype's own cap. At
@@ -58,26 +59,21 @@ var RETRY_MS = [2000, 4000, 8000];
 // state file also prints `stopped` (src/app/status.rs:47-58).
 var LIVE = ["idle", "recording", "streaming", "transcribing"];
 var MODES = ["type", "text"];
-// What each daemon start reads before the child starts, in order: public
-// liveness independent of readiness, then the config values the model needs.
+// First check the voxtype version, then liveness and the config.
 // `config get KEY` prints the resolved value bare (src/app/config_get.rs).
 var PROBE = "probe";
 // The tag of the one-shot read after a recording's last command.
 var STATE = "state";
 var STATUS_ARGV = ["voxtype", "status", "--format", "json"];
 var DIRECTORY = "directory";
-var CLEAN = "clean";
 var CONFIG_KEYS = ["audio.max_duration_secs", "engine", "output.mode", "output.auto_submit", "text.smart_auto_submit", "audio.feedback.enabled"];
-var SETUP_KEYS = ["version", "model", "models", "engines"];
+var SETUP_KEYS = ["model", "migrate", "models", "engines"];
 var OUTPUT_MODES = ["type", "clipboard", "paste", "file"];
 
 // DIR is the 0700 directory the `text` transcripts are written in.
-// STATE_PATH is voxtype's documented state_file=auto path, which a killed
-// daemon leaves behind because only a graceful shutdown removes it
-// (docs/CONFIGURATION.md, src/daemon.rs:4606).
-function initial(dir, statePath, outputReady, inputReady) {
+function initial(dir, outputReady, inputReady) {
     return {
-        dir: dir, statePath: statePath, holders: [], daemon: "absent", step: "", child: "none", timer: "none",
+        dir: dir, holders: [], daemon: "absent", step: "", child: "none", timer: "none", startCheckArmed: false, backend: "",
         recording: null, late: false, stale: false, retries: 0, delivery: 0, reconciling: false, files: 0, pending: 0, removing: 0, status: "idle", config: {}, setup: null, elsewhere: false, maxSecs: 0, engine: "", model: "", device: "", typeFlags: [], outputReady: outputReady, inputReady: inputReady
     };
 }
@@ -95,7 +91,7 @@ function state(s) {
         daemon: s.daemon,
         phase: s.daemon === "ready" ? phase(s) : "idle",
         holder: s.recording === null ? "" : s.recording.holder,
-        engine: s.engine, model: s.model, device: s.device,
+        engine: s.engine, model: s.model, device: s.device, backend: s.backend,
         setup: s.setup === null ? null : Object.freeze(Object.assign({}, s.setup))
     };
 }
@@ -111,15 +107,18 @@ function record(s) {
 }
 
 function steps(s) {
-    var out = [{ tag: PROBE, argv: ["voxtype", "info", "variants", "--json"] }];
+    var out = [
+        { tag: PROBE, argv: ["voxtype", "--version"] },
+        { tag: "inventory", argv: ["voxtype", "info", "variants", "--json"] }
+    ];
     for (var i = 0; i < CONFIG_KEYS.length; i++)
         out.push({ tag: CONFIG_KEYS[i], argv: ["voxtype", "config", "get", CONFIG_KEYS[i]] });
-    out.push({ tag: "version", argv: ["voxtype", "--version"] });
     out.push({ tag: "model", argv: ["voxtype", "config", "get", s.engine + ".model"] });
+    out.push({ tag: "migrate", argv: ["voxtype", "setup", "migrate", "--json"] });
     out.push({ tag: "models", argv: ["voxtype", "info", "models", "--json"] });
     out.push({ tag: "engines", argv: ["voxtype", "info", "engines", "--json"] });
     out.push({ tag: DIRECTORY, argv: ["install", "-d", "-m", "700", "--", s.dir] });
-    out.push({ tag: CLEAN, argv: ["rm", "-f", "--", s.statePath] });
+    out.push({ tag: "readiness", argv: ["voxtype", "status", "--extended", "--format", "json"] });
     return out;
 }
 
@@ -152,6 +151,12 @@ function setTimer(s, effects, name, ms) {
     effects.push({ kind: "timer", ms: ms });
 }
 
+function disarmStartCheck(s, effects) {
+    if (!s.startCheckArmed) return;
+    s.startCheckArmed = false;
+    effects.push({ kind: "uncheck" });
+}
+
 function step(s, effects, tag) {
     var all = steps(s);
     for (var i = 0; i < all.length; i++) {
@@ -170,6 +175,10 @@ function begin(s, effects) {
     s.stale = false;
     s.config = {};
     s.setup = null;
+    s.engine = "";
+    s.model = "";
+    s.device = "";
+    s.backend = "";
     s.elsewhere = false;
     s.typeFlags = [];
     if (s.child !== "none") s.step = "exit";
@@ -193,6 +202,7 @@ function endChild(s, effects) {
 function drop(s, effects, reason) {
     var r = s.recording;
     if (r === null) return;
+    disarmStartCheck(s, effects);
     s.recording = null;
     s.delivery += 1;
     if (s.timer === "cap") setTimer(s, effects, "none", 0);
@@ -301,7 +311,7 @@ function start(s, id, mode) {
     if (mode === "text") {
         t.files += 1;
         t.recording.path = t.dir + "/" + t.files + ".txt";
-        argv.push("--file=" + t.recording.path, "--no-auto-submit", "--no-smart-auto-submit", "--no-osd");
+        argv.push("--file=" + t.recording.path, "--no-auto-submit", "--no-smart-auto-submit", "--no-osd", "--no-feedback");
         setTimer(t, effects, "cap", (t.maxSecs - CAP_MARGIN_S) * 1000);
     } else if (mode === "type") {
         argv = argv.concat(t.typeFlags);
@@ -314,6 +324,7 @@ function stop(s, id) {
     var t = clone(s), effects = [], answer = refusal(t, id, "stop");
     if (answer !== "") return { model: t, effects: effects, answer: answer };
     t.recording.phase = "stopping";
+    disarmStartCheck(t, effects);
     if (t.timer === "cap") setTimer(t, effects, "none", 0);
     command(t, effects, "stop", t.recording.mode === "text"
         ? ["voxtype", "record", "stop", "--wait", "--json", "--timeout", String(STOP_TIMEOUT_S)]
@@ -352,11 +363,13 @@ function refresh(s, effects) {
     return { model: again.model, effects: effects.concat(again.effects) };
 }
 
-// The config file changed on disk. A start that has read nothing of it yet,
-// waiting for the old child's exit or on its probe, reads the new file.
+// A change while blocked may be the migration itself. While a start
+// reads config, the next completion discards the old readings.
 function changed(s) {
     var t = clone(s);
-    if (t.daemon === "ready" || (t.daemon === "starting" && t.step !== "exit" && t.step !== PROBE)) t.stale = true;
+    if (t.holders.length > 0 && t.daemon === "absent" && t.setup !== null && !t.setup.update) return restart(t);
+    if (t.daemon === "starting" && t.step === "audio") return restart(t);
+    if (t.daemon === "ready" || (t.daemon === "starting" && t.step !== "exit" && t.step !== PROBE && t.step !== "inventory")) t.stale = true;
     return refresh(t, []);
 }
 
@@ -412,6 +425,47 @@ function parseJson(text, fallback) {
     try { return JSON.parse(text); } catch (e) { return fallback; }
 }
 
+// The same floor as the package requirements. An unreadable version
+// cannot establish that setup migrate has the 2.0 contract.
+function versionOf(text) {
+    var match = /^voxtype (\d+)\.\d+\.\d+(?:[-+][\w.-]+)?$/.exec(text.trim());
+    if (match === null) return "unread";
+    return Number(match[1]) < 2 ? "update" : "current";
+}
+
+// voxtype 2.0.0 src/model_upgrade/mod.rs:89-147,1243-1270. Only the
+// configured model's removal blocks dictation. Profile notices and
+// ordinary upgrade offers do not. Setup reuses this decision at the press.
+function migrationOf(text, engine, model) {
+    var report = parseJson(text, null);
+    if (!isObject(report) || report.schema !== 1 || !isObject(report.current) ||
+        !engine || !model || report.current.engine !== engine || report.current.model !== model ||
+        ["onnx", "gguf", "ggml", "ggml-deprecated", "openvino", "remote"].indexOf(report.current.format) === -1 ||
+        !Array.isArray(report.offers)) return "unread";
+    var format = null;
+    for (var i = 0; i < report.offers.length; i++) {
+        var offer = report.offers[i];
+        if (!isObject(offer) || ![offer.id, offer.kind, offer.engine, offer.model].every(nonempty)) return "unread";
+        if (offer.id === "format-gguf") {
+            if (format !== null) return "unread";
+            format = offer;
+        }
+    }
+    var notice = report.removal_notice;
+    if (notice === null) return "current";
+    if (!isObject(notice) || ![notice.version, notice.message, notice.pin_command].every(nonempty)) return "unread";
+    // The disclosed download is the v2.0.0 offer (VGS-2988, Linux
+    // setup migrate --json), or zero for the already cached file.
+    if (engine === "parakeet" && model === "parakeet-tdt-0.6b-v3" && report.current.format === "onnx" &&
+        format !== null && format.kind === "format" && format.engine === engine && format.model === model + "-Q8_0.gguf" &&
+        (format.download_bytes === 0 || format.download_bytes === 739508576)) return "migration";
+    return "retired";
+}
+
+function nonempty(value) {
+    return typeof value === "string" && value.trim() !== "";
+}
+
 function modelRows(modelsText, engine) {
     var data = parseJson(modelsText, null);
     if (!isObject(data) || !isObject(data.engines) || !isObject(data.engines[engine]) || !Array.isArray(data.engines[engine].models)) return [];
@@ -439,7 +493,7 @@ function engineAvailable(enginesText, wanted) {
 
 // `info variants --json` serializes Inventory.daemon_pid: Option<i32>,
 // from read_pid_if_alive, independently of the readiness file (voxtype
-// v1.1.0, src/setup/binary.rs:541-555, 839-845; src/daemon_status.rs:27-58).
+// v2.0.0, src/setup/binary.rs:1020-1049; src/daemon_status.rs:26-46).
 // Explicit null is upstream's no-observed-live-PID result, which also
 // folds unreadable locks into absence. Missing or invalid public output
 // is unreadable here. This PID never grants authority to signal a process.
@@ -454,14 +508,37 @@ function ownershipOf(text) {
 // One start step ended with CODE and OUT.
 function stepped(s, effects, tag, code, out) {
     var text = out.trim();
+    // An edit during setup invalidates the entire set of readings, even
+    // if the old config was blocked or the mixed readings failed.
+    if (s.stale) {
+        if (s.child === "none") begin(s, effects);
+        else {
+            endChild(s, effects);
+            begin(s, effects);
+        }
+        return;
+    }
     if (code !== 0) {
         fail(s, effects, tag + " code=" + (code === null ? "none" : code));
         return;
     }
     if (tag === PROBE) {
+        var version = versionOf(text);
+        if (version === "unread") fail(s, effects, "version=unread");
+        else if (version === "update") {
+            s.setup = { engine: "", model: "", version: text, compiled: false, installed: false, update: true };
+            s.daemon = "absent";
+            s.step = "";
+        } else {
+            s.config.version = text;
+            step(s, effects, "inventory");
+        }
+        return;
+    }
+    if (tag === "inventory") {
         var ownership = ownershipOf(text);
         if (ownership === "unread") {
-            fail(s, effects, "probe liveness=unread");
+            fail(s, effects, "inventory liveness=unread");
         } else {
             // begin waits for our Process to exit before this probe. A
             // live PID here belongs elsewhere, including during model load.
@@ -471,14 +548,8 @@ function stepped(s, effects, tag, code, out) {
         return;
     }
     if (tag === DIRECTORY) {
-        // voxtype writes its pid before it loads its model, and
-        // `status --follow` can read the old state while that pid lives
-        // (src/daemon_status.rs:160, src/app/status.rs). The new daemon's
-        // first own word comes only after the model load (src/daemon.rs:3329).
-        step(s, effects, CLEAN);
-        return;
-    }
-    if (tag === CLEAN) {
+        // voxtype 2.0.0 clears the old state under its instance lock
+        // before publishing its PID (src/daemon.rs:8777-8808).
         s.step = "audio";
         if (audioAvailable(s)) launch(s, effects);
         // This reuses the shutdown grace as a chosen startup failure
@@ -486,7 +557,17 @@ function stepped(s, effects, tag, code, out) {
         else setTimer(s, effects, "audio", GRACE_MS);
         return;
     }
-    s.config[tag] = text;
+    if (tag === "readiness") {
+        ready(s, effects, text);
+        return;
+    }
+    if (tag === "migrate") {
+        s.config.migration = migrationOf(text, s.engine, s.config.model);
+        if (s.config.migration === "unread") {
+            fail(s, effects, "migration=unread");
+            return;
+        }
+    } else s.config[tag] = text;
     if (SETUP_KEYS.indexOf(tag) !== -1) {
         var nextSetup = SETUP_KEYS[SETUP_KEYS.indexOf(tag) + 1];
         if (nextSetup !== undefined) step(s, effects, nextSetup);
@@ -498,7 +579,8 @@ function stepped(s, effects, tag, code, out) {
             };
             // The daemon itself notifies on an unavailable engine. Keep it
             // absent until its existing setup readings permit the start.
-            if (s.elsewhere || !s.setup.compiled || !s.setup.installed) {
+            if (s.config.migration !== "current") s.setup[s.config.migration] = true;
+            if (s.elsewhere || s.config.migration !== "current" || !s.setup.compiled || !s.setup.installed) {
                 s.daemon = s.elsewhere ? "elsewhere" : "absent";
                 s.step = "";
             } else step(s, effects, DIRECTORY);
@@ -566,7 +648,11 @@ function ran(s, tag, code, out) {
         if (r !== null && code !== 0) drop(t, effects, "start code=" + (code === null ? "none" : code));
         else if (r !== null && r.phase === "starting") {
             r.phase = "recording";
-            effects.push({ kind: "check" });
+            // The follower can report the recording before the command ends.
+            if (t.status === "idle") {
+                t.startCheckArmed = true;
+                effects.push({ kind: "check" });
+            }
         }
         settle(t, effects);
         break;
@@ -623,7 +709,7 @@ function ran(s, tag, code, out) {
     return refresh(t, effects);
 }
 
-// One line of `status --format json`: { word, model }, or null for a line
+// One line of `status --format json`, or null for a line
 // that is not the object status prints (src/status_json.rs: `alt` holds the
 // state, `model` the model under --extended).
 function statusOf(line) {
@@ -634,7 +720,16 @@ function statusOf(line) {
         return null;
     }
     if (data === null || typeof data !== "object" || typeof data.alt !== "string") return null;
-    return { word: data.alt, model: typeof data.model === "string" ? data.model : "" };
+    return {
+        word: data.alt, model: typeof data.model === "string" ? data.model : "",
+        backend: typeof data.backend === "string" ? data.backend : "",
+        ready: isObject(data.dictation) && data.dictation.ready === true,
+        // The daemon leaves model_unavailable on a failed preload, yet
+        // reports idle and can still report a configured model as ready.
+        // Only the idle tooltip exposes this marker in extended status
+        // (voxtype 2.0.0 src/daemon.rs:8374-8388, status_json.rs:638-686).
+        unavailable: typeof data.tooltip === "string" && data.tooltip.indexOf("Voxtype is running, but the model failed to load.") === 0
+    };
 }
 
 // What a read of the daemon says of it: `idle`, `recording` (voxtype's
@@ -643,6 +738,28 @@ function statusOf(line) {
 function phaseOf(read) {
     if (read === null || (LIVE.indexOf(read.word) === -1 && read.word !== "stopped")) return null;
     return read.word === "streaming" ? "recording" : read.word;
+}
+
+// The plain follower reports only the phase. Read extended status once
+// after the first live word, when the worker has bound its backend
+// (2.0.0 src/status_json.rs:338-359,478-547). The daemon overrides
+// the configured device with --audio-device default.
+function ready(s, effects, text) {
+    var read = statusOf(text);
+    var word = phaseOf(read);
+    if (word === null || word === "stopped" || read.model !== s.setup.model) {
+        fail(s, effects, "readiness=unread");
+    } else if (!read.ready || read.unavailable) {
+        // The inventory still says installed. Both holders need this
+        // failed load until begin clears setup for the next attempt.
+        s.setup.loadFailed = true;
+        fail(s, effects, "model-unavailable");
+    } else {
+        s.model = read.model;
+        s.backend = read.backend;
+        s.daemon = "ready";
+        s.step = "";
+    }
 }
 
 // One line the follower printed.
@@ -657,10 +774,9 @@ function status(s, line) {
     // the child's exit reports a daemon that ended.
     if (word === "stopped") return { model: t, effects: effects };
     t.status = word;
-    t.model = read.model;
+    if (word !== "idle") disarmStartCheck(t, effects);
     if (t.daemon === "starting" && t.step === "child") {
-        t.daemon = "ready";
-        t.step = "";
+        step(t, effects, "readiness");
     }
     // The daemon went idle under a recording it was signalled for and no
     // stop of this owner ended: its own cap, or a caller outside the
@@ -686,6 +802,7 @@ function exited(s, code, complaint) {
     if (s.child === "none") throw new Error("dictation: exit with no child");
     var t = clone(s), effects = [], was = t.child;
     t.child = "none";
+    t.backend = "";
     t.status = "idle";
     t.late = false;
     if (t.timer === "grace" || t.timer === "drain") setTimer(t, effects, "none", 0);
@@ -708,13 +825,14 @@ function exited(s, code, complaint) {
     return { model: t, effects: effects };
 }
 
-// The start check ended: a recording the daemon has not said `recording`
-// for is read once, as the follower prints nothing for a daemon that never
-// left idle. A later start re-arms the check, so it ends CHECK_MS after the
-// last start command.
+// The start check ended. Read once because the follower prints nothing
+// for a daemon that never left idle. A follower update or the end of the
+// recording can have retired the check already.
 function checked(s) {
-    var t = clone(s), effects = [], r = t.recording;
-    if (r !== null && r.phase === "recording" && t.status === "idle") command(t, effects, STATE, STATUS_ARGV);
+    if (!s.startCheckArmed) return { model: s, effects: [] };
+    var t = clone(s), effects = [];
+    t.startCheckArmed = false;
+    command(t, effects, STATE, STATUS_ARGV);
     return { model: t, effects: effects };
 }
 

@@ -745,14 +745,18 @@ function suite(ctx, configLogic, check) {
         check("bundled manifest: shipped " + id + " is judged ok", judged.ok ? "" : judged.error, "");
     }
     const dictationRaw = { schemaVersion: 1, id: "acme.dictation", name: "D", version: "1", author: "a", description: "d", kinds: ["service"], entryPoints: { service: "Service.qml" }, capabilities: ["dictation", "status"], status: { setup: { type: "presence", label: "Setup", setup: true, action: { label: "Set up", dictation: "setup" } } } };
-    for (const [capability, value, accepted] of [[true, "setup", true], [false, "setup", false], [true, "restart", false], [true, null, false], [true, 1, false]]) {
+    for (const [capability, value, coreName] of [
+        [true, "setup", "dictation-setup"], [true, "migrate", "dictation-migrate"],
+        [false, "setup", null], [false, "migrate", null], [true, "restart", null], [true, null, null], [true, 1, null]
+    ]) {
         const raw = JSON.parse(JSON.stringify(dictationRaw));
         raw.capabilities = capability ? ["dictation", "status"] : ["status"];
         raw.status.setup.action.dictation = value;
-        check("dictation action: capability=" + capability + " value=" + value, ctx.validateManifest(raw, "/p").ok, accepted);
+        const judged = ctx.validateManifest(raw, "/p");
+        check("dictation action: capability=" + capability + " value=" + value, judged.ok, coreName !== null);
+        if (judged.ok && coreName !== null)
+            check("dictation " + value + " opens the core TUI", ctx.statusActionRequest(judged.manifest, raw.id, true, { setup: "absent" }, "setup"), { ok: true, kind: "core", name: coreName });
     }
-    const dictationManifest = ctx.validateManifest(dictationRaw, "/p").manifest;
-    check("dictation setup opens the core TUI", ctx.statusActionRequest(dictationManifest, "acme.dictation", true, { setup: "absent" }, "setup"), { ok: true, kind: "core", name: "dictation-setup" });
     // A `rows` entry: the fixture acme.rows as it ships, then its manifest
     // with one defect planted, each refused at its path by its rule.
     const rowsRaw = () => JSON.parse(fs.readFileSync(path.join(__dirname, "smoke/fixtures/plugins/acme.rows/manifest.json"), "utf8"));
@@ -1181,7 +1185,6 @@ function suite(ctx, configLogic, check) {
         ["an install value other than on-request", { requirements: [{ command: "gum", packages: { aur: "gum-bin" }, install: "always", purpose: "p" }] }, "requirements.0.install must be \"on-request\" when present, got \"always\""],
         ["an optional requirement installed on request", { requirements: [{ command: "gum", packages: { aur: "gum-bin" }, optional: true, install: "on-request", purpose: "p" }] }, "requirements.0.install needs a required entry"],
         ["a requirement installed on request with no packages", { requirements: [{ command: "gum", install: "on-request", purpose: "p" }] }, "requirements.0.install needs packages"],
-        ["a requirement installed on request with a floor", { requirements: [{ command: "gum", packages: { aur: "gum-bin" }, floor: "0.14.5", install: "on-request", purpose: "p" }] }, "requirements.0.install cannot stand beside a floor"],
         ["a shortcut bind without a default key", { capabilities: ["shortcut"], hyprland: { binds: [{ shortcut: "start", key: null }] } }, null],
         ["appearance naming a .js file", { appearance: "Appearance.js" }, null],
         ["appearance naming a nested .js file", { appearance: "look/Appearance.js" }, null],
@@ -1499,7 +1502,8 @@ function suite(ctx, configLogic, check) {
         ["a data entry with an action", { capabilities: ["status"], status: { a: { type: "data", label: "A", action: { label: "Go", tui: "setup" } } } }, "status.a.action needs a type whose value says when it applies"],
         // systemSteps (D081): steps of the core's closed table, read through capability system.
         ["systemSteps naming two steps", { capabilities: ["system"], systemSteps: ["apple-displays", "i2c-dev"] }, null],
-        ["every step of the table", { capabilities: ["system"], systemSteps: ["apple-displays", "i2c-dev", "service-bluetooth", "service-avahi", "service-tailscaled", "service-cups", "tailscale-operator", "tailscale-account-add", "greeter", "bandwhich-capture", "reboot-notice", "voxtype-engine"] }, null],
+        ["several steps of the table", { capabilities: ["system"], systemSteps: ["apple-displays", "i2c-dev", "service-bluetooth", "service-avahi", "service-tailscaled", "service-cups", "tailscale-operator", "tailscale-account-add", "greeter", "bandwhich-capture", "reboot-notice"] }, null],
+        ["the retired engine step cannot grant system access", { capabilities: ["system"], systemSteps: ["voxtype-engine"] }, "systemSteps.0 must be one of"],
         ["systemSteps that is not a list", { capabilities: ["system"], systemSteps: "i2c-dev" }, "systemSteps must be a non-empty list of steps of the core's table"],
         ["an empty systemSteps", { capabilities: ["system"], systemSteps: [] }, "systemSteps must be a non-empty list"],
         ["a step outside the table", { capabilities: ["system"], systemSteps: ["etc-shadow"] }, "systemSteps.0 must be one of"],
@@ -2019,7 +2023,7 @@ function suite(ctx, configLogic, check) {
     check("validateManifest normalizes absent requirements to a list", ctx.validateManifest(bar, "/p").manifest.requirements, []);
     check("validateManifest normalizes an absent systemSteps to a list", ctx.validateManifest(bar, "/p").manifest.systemSteps, []);
     check("validateManifest keeps the declared systemSteps", ctx.validateManifest(Object.assign({}, bar, { capabilities: ["system"], systemSteps: ["i2c-dev", "apple-displays"] }), "/p").manifest.systemSteps, ["i2c-dev", "apple-displays"]);
-    check("the system step table is bin/vgshell-system's", ctx.SYSTEM_STEPS, ["apple-displays", "disk-sleep", "i2c-dev", "service-bluetooth", "service-avahi", "service-tailscaled", "service-cups", "service-sshd", "tailscale-operator", "tailscale-account-add", "greeter", "bandwhich-capture", "reboot-notice", "voxtype-engine", "vgs-quickshell-repository", "wake-sources", "dns-cloudflare", "dns-google", "dns-custom", "vpn-kill-switch", "power-key", "lid-switch", "wifi-hotspot", "airplay-send-ports", "airplay-ports", "unattended-restart"]);
+    check("the system step table is bin/vgshell-system's", ctx.SYSTEM_STEPS, ["apple-displays", "disk-sleep", "i2c-dev", "service-bluetooth", "service-avahi", "service-tailscaled", "service-cups", "service-sshd", "tailscale-operator", "tailscale-account-add", "greeter", "bandwhich-capture", "reboot-notice", "vgs-quickshell-repository", "wake-sources", "dns-cloudflare", "dns-google", "dns-custom", "vpn-kill-switch", "power-key", "lid-switch", "wifi-hotspot", "airplay-send-ports", "airplay-ports", "unattended-restart"]);
     const trafficManifest = ctx.validateManifest(JSON.parse(fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.traffic/manifest.json"), "utf8")), "/traffic");
     check("traffic declares its judged capture system step", trafficManifest.ok, true);
     if (trafficManifest.ok) {
@@ -2141,6 +2145,19 @@ function suite(ctx, configLogic, check) {
     // commands, want as [answer, commands, required]], then what the notice
     // shows on a pacman system.
     const pacmanOnly = { primary: { id: "pacman", binary: "pacman" }, overlays: [], sources: [] };
+    const requested = ctx.validateManifest(Object.assign({}, svc, {
+        requirements: [{ command: "acme-tool", packages: { pacman: "acme-tools" }, install: "on-request", floor: "2.0.0", purpose: "Runs" }]
+    }), "/p");
+    check("an on-request command can declare a floor", requested.ok, true);
+    if (requested.ok) {
+        const manifest = requested.manifest;
+        const versions = { "acme-tool": "1.4.5" };
+        const notice = ctx.noticeRequest(manifest, [], versions, "requested", ["acme-tool"]);
+        const view = ctx.noticeView(manifest, [], versions, notice, pacmanOnly);
+        check("an outdated on-request command offers Update for its package",
+            [manifest.requirements[0].onRequest, notice.required, view.rows.map(row => row.state), view.run && [view.run.action, view.run.args]],
+            [true, ["acme-tool"], ["outdated"], ["update", ["acme-tools"]]]);
+    }
     const floorNotices = [
         ["a request lists and requires an outdated command", [], "1.9.12", "requested", ["vgs-tool"], ["ok", ["vgs-tool"], ["vgs-tool"]]],
         ["a choice of an outdated command raises its notice", [], "1.9.12", "chosen", ["vgs-tool"], ["ok", ["vgs-tool"], ["vgs-tool"]]],
@@ -4336,8 +4353,8 @@ const CONTROLS = [
     ["enforcement keys on a boolean setting", "if (!hasOwn(schema, when.setting) || schema[when.setting].type !== \"boolean\")", "if (false)"],
     ["enforcement follows the setting's value", "enforce: settings[declared.permissions.enforceWhen.setting] === declared.permissions.enforceWhen.is", "enforce: true"],
     ["dictation actions need the capability", 'if (capabilities.indexOf("dictation") === -1)', 'if (false)'],
-    ["dictation actions take setup alone", 'if (action.dictation !== "setup")', 'if (false)'],
-    ["dictation actions route to core", 'if (action.dictation !== undefined)\n        return { ok: true, kind: "core", name: "dictation-setup" };', 'if (action.dictation !== undefined)\n        return { ok: true, kind: "tui", name: "setup" };'],
+    ["dictation actions take setup or migrate alone", 'if (action.dictation !== "setup" && action.dictation !== "migrate")', 'if (false)'],
+    ["dictation actions route to their own core TUI", 'name: "dictation-" + action.dictation', 'name: "dictation-setup"'],
     ["an action is judged", "var badAction = statusActionError(entry.type, declared[a].action, at + declared[a].at, tui, system, capabilities);", "var badAction = \"\";"],
     ["an aside sits on a state", "if (entry.type !== \"state\")\n        return at + \".aside needs", "if (false)\n        return at + \".aside needs"],
     ["an aside is never on an undrawn type", 'var drawn = ["group", "hint", "info", "link", "hidden", "action", "actions", "aside"];', 'var drawn = ["group", "hint", "info", "link", "hidden", "action", "actions"];'],
@@ -4492,7 +4509,7 @@ const CONTROLS = [
     ["any install value is accepted", "if (requirement.install !== REQUIREMENT_ON_REQUEST)\n", "if (false)\n"],
     ["an optional requirement may be installed on request", "if (requirement.optional === true)\n                return at + \".install needs a required entry", "if (false)\n                return at + \".install needs a required entry"],
     ["an on-request requirement needs no packages", "if (requirement.packages === undefined)\n                return at + \".install needs packages", "if (false)\n                return at + \".install needs packages"],
-    ["an on-request requirement may carry a floor", "if (requirement.floor !== undefined)\n                return at + \".install cannot stand", "if (false)\n                return at + \".install cannot stand"],
+    ["an on-request requirement keeps its floor", "floor: entry.floor === undefined ? null : entry.floor", "floor: entry.install === REQUIREMENT_ON_REQUEST || entry.floor === undefined ? null : entry.floor", "an outdated on-request command"],
     ["an on-request install is not normalized", "onRequest: entry.install === REQUIREMENT_ON_REQUEST", "onRequest: false"],
     ["request-only placement cannot hide required work", "if (requirement.requestOnly === true && requirement.optional !== true)", "if (false)"],
     ["request-only placement survives normalization", "requestOnly: entry.requestOnly === true", "requestOnly: false"],
