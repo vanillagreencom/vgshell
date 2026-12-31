@@ -489,7 +489,7 @@ Item {
 
     // SECONDS is the epoch second of the signal.
     function sleepStarted(seconds) {
-        sleep = systemBattery === null || batteryRead === null ? null : { started: seconds, ended: 0, before: batteryRead };
+        sleep = systemBattery === null || !Logic.energyKnown(batteryRead) ? null : { started: seconds, ended: 0, before: batteryRead };
     }
 
     function sleepEnded(seconds) {

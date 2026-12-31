@@ -308,7 +308,7 @@ power_sleep_of() {
   power_energy_set "$2" 0
 }
 power_battery_readings_check() {
-  local record one_read='[["/org/freedesktop/UPower/devices/mock_BAT0", "--method", "org.freedesktop.UPower.Device.GetHistory", "charge", "604800", "10000"]]'
+  local record one_read='[["/org/freedesktop/UPower/devices/mock_BAT0", "--method", "org.freedesktop.UPower.Device.GetHistory", "charge", "2592000", "10000"]]'
   record="$(power_last_sleep_path)" || return
   power_unlink "$record"
   : >"$power_gdbus_calls"

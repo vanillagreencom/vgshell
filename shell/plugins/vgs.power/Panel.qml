@@ -168,7 +168,7 @@ FocusScope {
                         Label {
                             anchors.centerIn: parent
                             role: "hint"
-                            text: root.history === null || root.charted ? "" : root.history.state === "empty" ? "No history yet" : "Could not read the history"
+                            text: root.history === null || root.charted ? "" : root.history.state === "empty" ? "No earlier readings" : "Could not read the history"
                         }
                     }
                 }

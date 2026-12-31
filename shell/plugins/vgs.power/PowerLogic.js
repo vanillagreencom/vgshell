@@ -163,26 +163,35 @@ function batteryHealth(device) {
     return device !== null && device.healthSupported === true ? Math.min(100, Math.round(device.healthPercentage)) : null;
 }
 
-// What a sleep is judged on, from one battery's GetAll reply, or null for
-// a device that is no system battery or that reports no energy. Energy is
-// in Wh and UpdateTime, `updated`, in epoch seconds.
+// The path of a present system battery and what a sleep is judged on, from
+// its GetAll reply, or null for any other device. Energy is in Wh and
+// UpdateTime, `updated`, in epoch seconds.
 function batteryReading(text, path) {
     var fields = systemBattery(text, ["Energy", "EnergyFull", "State", "UpdateTime"]);
     if (fields === null) return null;
     var number = function (key) { return Number(String(fields[key]).replace(/^uint(?:32|64) /, "")); };
-    var reading = { path: path, energy: number("Energy"), energyFull: number("EnergyFull"), state: number("State"), updated: number("UpdateTime") };
-    return isFinite(reading.energy) && reading.energyFull > 0 && isFinite(reading.updated) ? reading : null;
+    return { path: path, energy: number("Energy"), energyFull: number("EnergyFull"), state: number("State"), updated: number("UpdateTime") };
+}
+
+// Whether READING, a batteryReading or null, can judge a sleep. UPower
+// 1.91.6 answers EnergyFull 0 where the driver has neither energy_full nor
+// charge_full (src/linux/up-device-supply-battery.c), and still keeps that
+// battery's charge history.
+function energyKnown(reading) {
+    return reading !== null && isFinite(reading.energy) && reading.energyFull > 0 && isFinite(reading.updated);
 }
 
 var HOUR = 3600;
 var HISTORY_HOURS = 24;
 // A steady level adds no point, so the window's first hours take their
-// level from an older one: ask for the seven days UPower keeps. It
-// averages the points of a longer reply than the last argument, which is
-// more than a level that moves by whole percent makes in that time
-// (up_history_get_data, up_history_array_limit_resolution and
-// up_history_set_charge_data in src/up-history.c, UPower 1.91.6).
-var HISTORY_ARGUMENTS = ["charge", "604800", "10000"];
+// level from an older one: ask for 30 days, of which UPower answers 95%.
+// The reply comes from its list in memory; seven days is the age limit of
+// its file alone. Once a reply would hold as many points as the last
+// argument, about 350 for each day, UPower averages those that are a few
+// minutes apart (up_history_set_charge_data, up_history_copy_array_timespan,
+// up_history_array_to_file and up_history_array_limit_resolution in
+// src/up-history.c, UPower 1.91.6).
+var HISTORY_ARGUMENTS = ["charge", "2592000", "10000"];
 
 // The points of GetHistory's reply as gdbus prints it,
 // ([(uint32 TIME, LEVEL, uint32 STATE), (TIME, LEVEL, STATE), ...],), by
@@ -246,7 +255,7 @@ var WAKE_SLACK = 60;
 // the battery discharged at both ends and holds no more energy after it.
 // `used` is in points of a full battery, whatever the level says.
 function sleepSettled(sleep, reading) {
-    if (sleep === null || sleep.ended === 0 || reading === null || reading.updated < sleep.ended - WAKE_SLACK) return { sleep: sleep, record: null };
+    if (sleep === null || sleep.ended === 0 || !energyKnown(reading) || reading.updated < sleep.ended - WAKE_SLACK) return { sleep: sleep, record: null };
     var seconds = sleep.ended - sleep.started;
     var before = sleep.before;
     if (seconds < SLEEP_MIN || before.state !== STATE.Discharging || reading.state !== STATE.Discharging || reading.energy > before.energy)

@@ -260,7 +260,7 @@ Item {
                 { tag: "a sleep that used little", history: day(), changes: { lastSleep: { ended: 1767268800, seconds: 43140, used: 0 } }, chart: true, fields: ["Battery", "Battery health", "Last sleep on battery"] },
                 { tag: "no sleep", history: day(), changes: { lastSleep: null }, chart: true, fields: ["Battery", "Battery health"] },
                 { tag: "reading", history: null, changes: {}, chart: false, fields: ["Battery", "Battery health", "Last sleep on battery"] },
-                { tag: "no history yet", history: { state: "empty" }, changes: {}, chart: false, fields: ["Battery", "Battery health", "Last sleep on battery"] },
+                { tag: "no earlier readings", history: { state: "empty" }, changes: {}, chart: false, says: "No earlier readings", fields: ["Battery", "Battery health", "Last sleep on battery"] },
                 { tag: "history unread", history: { state: "failed" }, changes: {}, chart: false, fields: ["Battery", "Battery health", "Last sleep on battery"] }
             ];
         }
@@ -270,6 +270,7 @@ Item {
             verify(renderedFrame(view) && renderedFrame(whole));
             compare(shownFields(view).filter(label => label !== "Charge limit" && label !== "Stay awake"), data.fields);
             compare(descendants(view).filter(item => item instanceof LevelChart && item.visible).length, data.chart ? 1 : 0);
+            if (data.says !== undefined) verify(displayedTextItems(view).some(item => displayedText(item) === data.says), "the chart's room says why it is empty");
             if (data.fields.length === 3) compare(view.implicitHeight, whole.implicitHeight, "the chart's room keeps its height in every state");
             // The cap fits a laptop screen of 768 lines under the bar.
             verify(whole.implicitHeight < Theme.size.panel.maxHeight, "the whole flyout stands without scrolling: " + whole.implicitHeight);
