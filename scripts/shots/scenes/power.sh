@@ -24,6 +24,10 @@ scene_power() { # MODE
   expect "the power shot starts with a discharging battery object" "/org/freedesktop/UPower/devices/mock_BAT0" power_add_battery 64.0 7200
   power_charge_setup
   power_discharging 64.0 7200
+  # A tree with the chart also draws the last sleep, read at the enable.
+  local history=no
+  if [[ -f $tree/shell/Ui/feedback/LevelChart.qml ]]; then history=yes; fi
+  [[ $history == no ]] || power_last_sleep_plant
   expect "Power enables for its shot" ok ipc shell setPluginEnabled vgs.power true
   expect "Power's requirement notice is absent" null notice_shown
   expect "Power's widget is placed for its shot" ok ipc shell setPluginPlaced vgs.power true
@@ -33,9 +37,15 @@ scene_power() { # MODE
   click_centre "$(bar_key)" vgs.power || fail "opening Power from its widget failed"
   expect_poll "Power opens its panel" shown power_shot_panel
   park_pointer
+  [[ $history == no ]] || expect_poll "the panel shot reads the made-up day" ready power_shot_history_state
   take "power-$1-panel"
   power_shot_charge_limits "$1"
   expect "Power's panel hides" ok ipc shell hide panel vgs.power
+  if [[ $history == yes ]]; then
+    power_shot_history "$1"
+    power_shot_laptop "$1"
+    power_unlink "$(power_last_sleep_path)"
+  fi
   # A tree that ships Stay awake shows it on in the bar and flyout.
   if [[ -f $tree/shell/plugins/vgs.power/StayAwake.qml ]]; then
     expect "Stay awake starts for its shot" ok ipc vgs.power invoke stay-awake "$awake_on"
@@ -97,6 +107,83 @@ scene_power() { # MODE
   power_stop_mocks
   power_logind_stop
   devices_usb_wake remove
+}
+
+# The flyout's chart: a battery with no reading yet, one whose history
+# cannot be read, then the made-up day with the pointer on an hour with a
+# level and on one of the night hours with none.
+power_shot_history() { # MODE
+  local history state name
+  expected_errors+=('power: battery history read exit=1$')
+  while read -r history state name; do
+    expect_poll "Power's panel is gone before the $name shot" hidden power_shot_panel
+    power_history_mock "$history"
+    click_centre "$(bar_key)" vgs.power || fail "opening Power for the $name shot failed"
+    expect_poll "Power opens its panel for the $name shot" shown power_shot_panel
+    expect_poll "the $name shot reads its history" "$state" power_shot_history_state
+    if [[ $history == day ]]; then
+      power_shot_history_hour "power-$1-panel-history-hour" 14
+      power_shot_history_hour "power-$1-panel-history-gap" 8
+    else
+      park_pointer
+      power_shot_item_take "power-$1-panel-$name"
+    fi
+    expect "Power's panel hides after the $name shot" ok ipc shell hide panel vgs.power
+  done <<'HISTORY_SHOTS'
+new empty history-none
+refuse failed history-failed
+day ready history-hour
+HISTORY_SHOTS
+}
+
+power_shot_history_hour() { # NAME COLUMN: the pointer on one of the chart's 24 columns
+  local name="$1" column="$2" box x y
+  box="$(ipc smoke namedGeometry panel vgs.power LevelChart "")" || box=""
+  if ! read -r x y < <(python3 -c 'import json,sys; x,y,w,h=json.loads(sys.argv[1]); print(int(x + w * (int(sys.argv[2]) + 0.5) / 24), int(y + h / 2))' "$box" "$column" 2>/dev/null); then
+    fail "the $name shot has no chart: $box"
+    return
+  fi
+  hover "$((x - 2))" "$y" && hover "$x" "$y" || { fail "the pointer did not reach the chart for the $name shot"; return; }
+  expect_poll "the chart marks the pointer's hour for the $name shot" "$column" ipc smoke readDescendant panel vgs.power LevelChart currentIndex
+  box="$(ipc smoke instanceGeometry panel vgs.power)" && record_item "$name" "$box"
+  take_posed "$name"
+  park_pointer
+}
+
+power_shot_item_take() { # NAME: the flyout with its box recorded for the item crop
+  local box
+  box="$(ipc smoke instanceGeometry panel vgs.power)" || return
+  record_item "$1" "$box"
+  take "$1"
+}
+
+power_shot_history_state() { ipc smoke statusValues vgs.power | py_reply 'import json,sys; print((json.load(sys.stdin).get("batteryHistory") or {}).get("state"))'; }
+
+# The whole flyout on a laptop screen of 1366 by 768, held as narrow_begin
+# holds its narrow one, at the run's scale.
+power_shot_laptop() { # MODE
+  local main_mode
+  if [[ $scale == 2 ]]; then
+    main_mode="$shell_output_mode"
+  else
+    main_mode="$(first_mode)" || { fail "the monitor's mode is unreadable"; return; }
+  fi
+  [[ $scale == 1 ]] || release_mode "the run's scale-2 hold ends for the laptop screen" "$main_name" "$main_mode" "$scale"
+  hold_mode "the monitor is a laptop screen" "$main_name" "$((1366 * scale))x$((768 * scale))" "$scale"
+  expect_poll "the laptop screen is 1366 logical pixels wide" 1366 first_width
+  mon_w=1366 mon_h=768
+  expect_poll "Power's panel is gone before the laptop shot" hidden power_shot_panel
+  click_centre "$(bar_key)" vgs.power || fail "opening Power on the laptop screen failed"
+  expect_poll "Power opens its panel on the laptop screen" shown power_shot_panel
+  expect_poll "the laptop shot reads the made-up day" ready power_shot_history_state
+  park_pointer
+  power_shot_item_take "power-$1-panel-laptop"
+  expect "Power's laptop panel hides" ok ipc shell hide panel vgs.power
+  expect_poll "Power's laptop panel is gone" hidden power_shot_panel
+  release_mode "the run's mode is restored after the laptop screen" "$main_name" "$main_mode" "$scale"
+  [[ $scale == 1 ]] || hold_mode "the monitor holds its scale-2 mode again" "$main_name" "$main_mode" "$scale"
+  expect_poll "the monitor has its width back after the laptop screen" "$run_w" first_width
+  mon_w="$run_w" mon_h="$run_h"
 }
 
 power_shot_charge_limits() { # MODE: the same open flyout and battery on both revisions
