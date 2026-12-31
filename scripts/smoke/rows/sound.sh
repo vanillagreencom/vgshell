@@ -259,7 +259,7 @@ snd_key() { python3 -c 'import json,sys; rows=[r for r in json.load(open(sys.arg
 # snd_at_widget: the layout point at the widget's centre, as `X Y`.
 snd_at_widget() { local rect; rect="$(ipc smoke instanceGeometry "$(bar_key)" vgs.sound)" && at_centre vgs:bar "$rect"; }
 # snd_slider_at SHARE: the layout point SHARE along the Output slider, as
-# `X Y`. The boxed Output rows sit deeper than Input in the probe's walk.
+# `X Y`. The Output sliders sit under their section in the probe's walk.
 snd_slider_at() {
   local rect x y
   rect="$(ipc smoke descendantGeometry window vgs.sound | py_reply '

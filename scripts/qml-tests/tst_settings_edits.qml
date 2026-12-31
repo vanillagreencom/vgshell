@@ -531,7 +531,7 @@ Item {
                 compare(shown(Section).map(section => section.title), ["Account"], "nothing needs attention, and no other group stands");
                 compare(descendants(group).filter(child => child instanceof RowAction && child.visible).map(action => action.text + " " + action.tone), ["Replace accent", "Remove danger"]);
                 compare(descendants(group).filter(child => child instanceof Button && child.visible).map(button => [button.text, button.variant, button.iconName]), [["Sign out", "secondary", "trash"]], "a danger action leads with its mark");
-                compare(descendants(group).filter(child => child instanceof GroupList).map(list => [list.boxed, list.hairlines.length]), [[true, 1], [false, 0]], "one box holds both, divided once");
+                compare(descendants(group).filter(child => child instanceof GroupList).map(list => [list.rowStyle, list.hairlines.length]), [["settings", 1], ["groups", 0]], "one list holds both, divided once");
             } finally {
                 releasePage(page, original);
             }

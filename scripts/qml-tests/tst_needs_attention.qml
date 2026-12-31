@@ -110,6 +110,13 @@ Item {
             verify(renderedFrame(root));
             for (const row of rows(data.at)) {
                 const parts = descendants(row).filter(item => item.visible && (item instanceof Button || item instanceof Badge || item instanceof Spinner || item instanceof InfoButton));
+                const tag = parts.find(item => item instanceof Badge);
+                if (tag !== undefined) {
+                    const label = parts.find(item => item instanceof InfoButton);
+                    const at = tag.mapToItem(label, 0, 0);
+                    compare(at.x, Math.min(label.implicitWidth, label.width) + Theme.stack.inline);
+                    compare(at.y, -label.topForCapCenter(tag.height));
+                }
                 const boxes = parts.map(item => { const at = item.mapToItem(row, 0, 0); return { text: String(item.text), x: at.x, y: at.y, right: at.x + item.width, bottom: at.y + item.height }; });
                 for (const box of boxes) verify(box.x >= -0.5 && box.right <= row.width + 0.5 && box.bottom <= row.height + 0.5, JSON.stringify(box) + " in " + row.width + "x" + row.height);
                 boxes.forEach((a, i) => boxes.slice(i + 1).forEach(b => verify(a.right <= b.x + 0.5 || b.right <= a.x + 0.5 || a.bottom <= b.y + 0.5 || b.bottom <= a.y + 0.5, JSON.stringify(a) + " covers " + JSON.stringify(b))));

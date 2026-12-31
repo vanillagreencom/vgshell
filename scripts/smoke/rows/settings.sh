@@ -719,8 +719,8 @@ expect "the bare fixture's Details ends inside the window" fits fit_judge "$bare
 expect "the bare fixture's Details that fits shows no bottom cue" false fit_field "$bare_details" end cueBelow
 
 open_rows() { settings_rows | py_reply 'import json,sys; ids=("acme.probe","vgs.gallery","vgs.devtools","vgs.themes"); print(json.dumps({r["id"]: r["opens"] for r in json.load(sys.stdin) if r["id"] in ids}, sort_keys=True))'; }
-open_button() { ipc smoke windowGeometry window vgs.settings Button Open | py_reply 'import sys; print("absent" if sys.stdin.read().strip() == "absent" else "drawn")'; }
-shown_open_button() { ipc smoke shownWindowGeometry window vgs.settings Button Open | py_reply 'import sys; print("absent" if sys.stdin.read().strip() == "absent" else "drawn")'; }
+open_button() { ipc smoke windowGeometry window vgs.settings RowAction Open | py_reply 'import sys; print("absent" if sys.stdin.read().strip() == "absent" else "drawn")'; }
+shown_open_button() { ipc smoke shownWindowGeometry window vgs.settings RowAction Open | py_reply 'import sys; print("absent" if sys.stdin.read().strip() == "absent" else "drawn")'; }
 themes_panel_open() {
   local geometry
   geometry="$(ipc smoke instanceGeometry panel vgs.themes)" || return
@@ -730,7 +730,7 @@ themes_panel_open() {
 # scroll reaches, the pointer moved there a pixel off first.
 open_click() {
   local rect x y
-  rect="$(ipc smoke windowGeometry window vgs.settings Button Open)" || return 1
+  rect="$(ipc smoke windowGeometry window vgs.settings RowAction Open)" || return 1
   [[ $rect == \[* ]] || { echo "open_click: no Open: $rect" >&2; return 1; }
   read -r x y < <(at_centre window:Plugins "$rect") || return 1
   hover "$((x + 1))" "$y" || return 1
@@ -747,7 +747,7 @@ expect "the window opens the Gallery page as a key opens it for Open" ok ipc smo
 expect_poll "the Gallery page draws Open" drawn open_button
 expect_poll "the Gallery page's back button holds the keyboard before Open" IconButton focus_type
 type_keys -k Tab -k Tab || fail "tabbing to Gallery Open failed"
-expect_poll "Open is the Tab stop after the title" Button focus_type
+expect_poll "Open is the Tab stop after the title" RowAction focus_type
 type_keys -k Return || fail "pressing Gallery Open with Return failed"
 expect_poll "Open maps the Gallery window by keyboard" 1 window_count "VGS Components"
 expect "hiding the Gallery window after the keyboard Open is allowed" ok ipc shell hide window vgs.gallery
