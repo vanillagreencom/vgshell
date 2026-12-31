@@ -1051,13 +1051,24 @@ usage_keys_owned=false
 rescan "a rescan drops the key placement control copy"
 sentinel_restore "$shim/secret-tool"
 usage_secret_owned=false
-# With AI Gateway credits off the service lists no key, and the field reads
-# the list's hint alone in the key's place, never the key's own ask.
-usage_key_off() { ipc smoke itemTexts window vgs.settings StatusRow | py_reply 'import json,sys; hint=json.load(open(sys.argv[1]))["status"]["gatewayKey"]["hint"]; r=[r for r in json.load(sys.stdin) if hint in r or "AI Gateway" in r]; print(json.dumps(r[0] == [hint]) if len(r) == 1 else "rows=%d" % len(r))' "$usage_plugin/manifest.json"; }
+# With AI Gateway credits off the service lists no key. The setting's own
+# help already says what it needs, so the page draws that help once and no
+# line of the empty key list, neither its label nor its hint.
+usage_key_off() {
+  local lines fields
+  lines="$(ipc smoke itemTexts window vgs.settings StatusRow)" && fields="$(ipc smoke itemTexts window vgs.settings SettingField)" || return
+  python3 -c 'import json,sys
+lines, fields = map(json.loads, sys.argv[1:3])
+manifest = json.load(open(sys.argv[3]))
+key, setting = manifest["status"]["gatewayKey"], manifest["schema"]["aiGateway"]
+drawn = [row for row in lines if key["hint"] in row or key["label"] in row or "AI Gateway" in row]
+field = [row for row in fields if row and row[0] == setting["label"]]
+print("true" if drawn == [] and field == [[setting["label"], setting["description"]]] else json.dumps([drawn, field]))' "$lines" "$fields" "$usage_plugin/manifest.json"
+}
 expect "Settings opens on AI Usage's page with AI Gateway credits on" ok ipc shell summon window vgs.settings '{"plugin":"vgs.ai-usage"}'
 expect "AI Gateway credits turn off through Settings" ok usage_apply_setting aiGateway false
 expect_poll "the service lists no gateway key once the switch is off" '[]' usage_key_row
-expect_poll "the off switch reads the list's hint alone in the key's place" true usage_key_off
+expect_poll "the off switch keeps the setting's own help and draws no key line" true usage_key_off
 expect "the Settings window closes after the off switch" ok ipc shell hide window vgs.settings
 expect_poll "the Settings window is gone after the off switch" 0 window_count Plugins
 
