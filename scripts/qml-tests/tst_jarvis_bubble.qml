@@ -337,7 +337,7 @@ Item {
                 verify(Qt.colorEqual(outlines[i].border.color, bubble.look.answer.tinted.ink));
             }
             compare(bubble.plateInputItems.length, 1);
-            verify(bubble.plateInputItems[0] === stop);
+            verify(bubble.plateInputItems[0] === findChild(bubble.plateLayer, "iconPress"));
             service.showTask = null;
             compare(bubble.showMarks.length, 0);
             compare(bubble.atTop, data.top);
@@ -356,7 +356,7 @@ Item {
             return [
                 { tag: "idle", state: {} },
                 { tag: "listening", state: listening },
-                { tag: "his words", state: listening, values: heard },
+                { tag: "his words", state: thinking, values: heard },
                 { tag: "thinking", state: thinking, values: heard },
                 { tag: "a task", state: tool },
                 { tag: "the permission question", hold: true },
@@ -364,7 +364,7 @@ Item {
                 { tag: "the answer spoken", state: speaking, values: said },
                 { tag: "the answer muted", state: Object.assign({ voiceMute: { kind: "on" } }, speaking), values: said },
                 { tag: "a fault", state: { fault: { kind: "error", reason: "device-lost target=null from=default microphones=0[]", category: "other" } } },
-                { tag: "the console open", state: listening, values: heard, console: true },
+                { tag: "the console open", state: thinking, values: heard, console: true },
                 { tag: "the console open and a question", hold: true, console: true },
                 { tag: "microphone muted", state: listening, muted: true, phase: "muting" },
                 { tag: "stopping", state: { gate: { kind: "down", reason: "starting" } }, phase: "down" }
@@ -468,7 +468,9 @@ Item {
             const caption = (words, stage) => {
                 service.values = { transcript: { role: "user", gen: 0, text: words, stage: stage } };
             };
-            listeningConversation();
+            // His words show from the send, where a late caption can still
+            // lengthen them.
+            service.sessionState = conversation({ turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 } });
             caption(data.first, "partial");
             tryVerify(() => line.visible && line.text === data.first, 2000);
             verify(renderedFrame(bubble));
@@ -486,7 +488,6 @@ Item {
             check();
             caption(text, "final");
             check();
-            service.sessionState = conversation({ turn: { kind: "thinking", gen: 0, op: 4, deadline: 70 } });
             const until = Date.now() + bubble.look.lines.settle + 100;
             while (Date.now() < until) check();
             service.sessionState = conversation(flowRows().find(row => row.tag === "the answer spoken").state);
@@ -635,6 +636,29 @@ Item {
             compare(root.intents, ["stop"]);
             compare(bubble.menuOpened, false);
             compare(centreOf(stop), target);
+            // A press just inside the drawn circle is Stop's on every side,
+            // the orb's press area ends before the circle begins, and More's
+            // begins where Stop's ends.
+            const hit = findChild(bubble, "orbHit");
+            const pill = findChild(bubble, "iconPill");
+            const box = pill.mapToItem(bubble, 0, 0);
+            for (const [side, x, y] of [["toward the orb", box.x + 0.5, target.y], ["away from the orb", box.x + pill.width - 0.5, target.y],
+                    ["above", target.x, box.y + 0.5]]) {
+                root.intents = [];
+                mouseMove(bubble, x, y);
+                tryCompare(stop, "hovered", true, 1000, side);
+                mouseClick(bubble, x, y);
+                compare([side, root.intents, bubble.menuOpened], [side, ["stop"], false]);
+            }
+            root.intents = [];
+            mouseClick(bubble, target.x, stop.mapToItem(bubble, 0, stop.height).y + 0.5);
+            compare(root.intents, [], "the two press areas meet and do not overlap");
+            tryCompare(bubble, "menuOpened", true);
+            keyClick(Qt.Key_Escape);
+            tryCompare(bubble, "menuOpened", false);
+            compare(pill.mapToItem(bubble, 0, 0).x - hit.mapToItem(bubble, hit.width, 0).x, bubble.look.plate.gap);
+            compare([stop.width, stop.height, pill.width], [24, 24, 28]);
+            root.intents = ["stop"];
             mouseMove(bubble, 1, 1);
             tryCompare(more, "visible", false, bubble.look.icon.hold + 1000);
             compare(centreOf(stop), target);
@@ -660,6 +684,34 @@ Item {
             compare(centreOf(more), menuTarget);
         }
 
+        // Send takes Stop's place while sound without a pause holds the words
+        // back. It keeps its place as the noise falls and rises, and turns
+        // into Stop as the words go, with no gap between the two.
+        function test_send_keeps_its_place() {
+            const listening = conversation({ capture: { kind: "open", gen: 1, op: 2, mode: "conversation" }, input: { kind: "conversation", heard: false },
+                indicator: { kind: "shown" } });
+            service.sessionState = listening;
+            const button = findChild(bubble, "orbStop");
+            compare(button.visible, false, "a call that hears pauses shows no Send");
+            const at = (state, event) => Session.reduce(state, Object.assign({ gen: 1, op: 2, device: "fixture.mic" }, event)).state;
+            const loud = at(listening, { type: "input-unbroken", at: 15 });
+            service.sessionState = loud;
+            tryCompare(button, "opacity", 1);
+            compare([button.visible, button.label], [true, "Send"]);
+            const place = centreOf(button);
+            let changes = 0;
+            button.opacityChanged.connect(() => ++changes);
+            service.sessionState = at(loud, { type: "input-sound", at: 16 });
+            service.sessionState = at(service.sessionState, { type: "input-unbroken", at: 17 });
+            wait(bubble.look.icon.fade + 100);
+            compare(changes, 0, "noise that falls and rises moves nothing");
+            mouseClick(bubble, place.x, place.y);
+            compare(root.intents, ["send"]);
+            service.sessionState = conversation({ turn: { kind: "thinking", gen: 1, op: 4, deadline: 70, origin: 4 } });
+            compare([button.visible, button.opacity, button.label], [true, 1, "Stop Jarvis"]);
+            compare(centreOf(button), place);
+        }
+
         // The keyboard path: the Stop key works with no hint on the
         // overlay, so Stop's and More's tooltips name no key; More's menu
         // holds the bar menu's entries, both mutes and Close among them,
@@ -672,11 +724,12 @@ Item {
             tryVerify(() => stop.visible, 2000, "Stop shows while work can be stopped, with no hover");
             compare(stop.tooltip, stop.label, "Stop's tooltip names no key");
             compare(findChild(bubble, "orbMore").tooltip, "More", "More's tooltip names no key");
-            // Stop and More draw their glyphs at the shared icon size 16,
-            // one size for both.
-            compare(Theme.icon.size.md, 16, "the shared token is 16");
-            for (const name of ["orbStop", "orbMore"])
-                compare(findChild(bubble, name).contentItem.size, Theme.icon.size.md, name + " draws its glyph at the shared 16");
+            // Stop and More take the size of the shell's other icon buttons.
+            for (const name of ["orbStop", "orbMore"]) {
+                const button = findChild(bubble, name);
+                compare([button.width, button.height, button.contentItem.size],
+                    [Theme.size.control.sm, Theme.size.control.sm, Theme.button.size.sm.icon], name + " takes the shared small size");
+            }
             const hit = findChild(bubble, "orbHit");
             mouseClick(hit, hit.width / 2, hit.height / 2);
             tryCompare(bubble, "menuOpened", true, 1000, "a press on the orb opens More's menu");
@@ -754,7 +807,7 @@ Item {
             // holds theirs (Bubble.inputItems): Stop alone in both.
             for (const items of [bubble.inputItems, bubble.plateInputItems]) {
                 compare(items.length, 1, "one item takes the pointer");
-                verify(items[0] === stop, "Stop's own button takes it");
+                verify(items[0] === findChild(bubble, "iconPress"), "Stop's own press area takes it");
             }
             const orb = centreOf(orbOf());
             const at = centreOf(stop);
@@ -1267,7 +1320,7 @@ Item {
             const said = { transcript: { role: "assistant", gen: 0, text: "You have three things today. The design review is at ten." } };
             // At the top Skydive frees the space More takes below the orb.
             const rows = [
-                { tag: "his words open", before: { state: listening }, after: [{ state: listening, values: heard }], until: "heard" },
+                { tag: "his words open", before: { state: listening }, after: [{ state: thinking, values: heard }], until: "heard" },
                 { tag: "his words end", before: { state: thinking, values: heard }, after: [{ state: acting }], until: "gone" },
                 { tag: "Stop", before: { state: thinking, values: heard }, after: [{ state: muted }], until: "gone" },
                 { tag: "the muted answer's linger ends", before: { state: muted, values: said }, after: [], until: "gone", linger: true },
@@ -1287,7 +1340,7 @@ Item {
                 // answer follows a request that ended: words that come while
                 // a request holds are its question's.
                 { tag: "a question to an answer", before: { hold: true }, after: [{ state: thinking }, { state: thinking, values: said }], until: "answer" },
-                { tag: "the name to his words", before: { state: listening, rest: true }, after: [{ state: listening, values: heard }], until: "heard" },
+                { tag: "the name to his words", before: { state: listening, rest: true }, after: [{ state: thinking, values: heard }], until: "heard" },
                 { tag: "the name to a muted answer", before: { state: thinking, rest: true }, after: [{ state: thinking, values: said }], until: "answer" },
                 { tag: "the name to a question", before: { state: thinking, rest: true }, after: [{ hold: true }], until: "hold" },
                 { tag: "the name to a fault", before: { state: thinking, rest: true }, after: [{ state: fault }], until: "fault" },

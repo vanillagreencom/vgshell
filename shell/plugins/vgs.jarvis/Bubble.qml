@@ -603,7 +603,7 @@ Item {
         interval: root.look.lines.linger
         onTriggered: root.answerGone = root.answerText
     }
-    // The user's words of this turn, until the answer starts. `heardClosed`
+    // The user's words of this turn, from their send until the answer starts. `heardClosed`
     // holds once the turn moved past them: a task, an answer, a held
     // request, or a turn that went back to listening; new words open it.
     readonly property string heardKey: state !== null && caption !== null && caption.role === "user" && caption.gen === state.gen
@@ -611,7 +611,7 @@ Item {
     property bool heardClosed: false
     onHeardKeyChanged: if (heardKey !== "") heardClosed = false
     readonly property string heardText: heardKey === "" || heardClosed || hidden || hold !== null
-        || phase !== "listening" && phase !== "thinking" ? "" : caption.text
+        || phase !== "thinking" ? "" : caption.text
     property string lastPhase: "down"
     onPhaseChanged: {
         if (phase === "acting" || phase === "speaking" || phase === "confirming"
@@ -719,7 +719,7 @@ Item {
     // nor shows the drawn Stop; a held request and a fault take it at once,
     // as they take the card. The Stop key reads Session.canStop itself
     // (Service.qml), at once.
-    readonly property bool canStopLive: Session.canStop(state)
+    readonly property bool canStopLive: Session.offersStop(state)
     property bool canStopHeld: false
     // Whether nothing else keeps Stop away. Whether work can be stopped
     // settles only while Stop could draw: while something else hides it,
@@ -729,10 +729,11 @@ Item {
     readonly property bool stopAllowed: capsuleAllowed && hold === null && state.fault.kind === "none"
     onStopAllowedChanged: {
         stopSettle.stop();
-        canStopHeld = Session.canStop(state);
+        canStopHeld = Session.offersStop(state);
     }
     onCanStopLiveChanged: {
-        if (!stopAllowed) canStopHeld = canStopLive;
+        // Send turns into Stop as the words go, with no gap between the two.
+        if (!stopAllowed || sendDrawn && canStopLive) canStopHeld = canStopLive;
         if (canStopLive === canStopHeld) stopSettle.stop(); else stopSettle.restart();
     }
     Timer {
@@ -741,6 +742,13 @@ Item {
         onTriggered: root.canStopHeld = root.canStopLive
     }
     readonly property bool stopShown: stopAllowed && canStopHeld
+    // Send takes Stop's place while sound without a pause holds the words
+    // back (Session.canSend). It fades in once and out once.
+    readonly property bool sendWanted: stopAllowed && !stopShown && Session.canSend(state)
+    property real sendOpacity: sendWanted ? 1 : 0
+    Behavior on sendOpacity { NumberAnimation { duration: root.look.icon.fade; easing.type: root.look.icon.easing } }
+    readonly property bool sendDrawn: stopAllowed && !stopShown && sendOpacity > 0
+    readonly property bool actionShown: stopShown || sendDrawn
     // The pointer rests on the orb, the bridge, the icon capsule or an icon;
     // More stays `icon.hold` after it leaves them all. Qt delivers a
     // hover only to the topmost item with a HoverHandler under the
@@ -748,7 +756,7 @@ Item {
     // hover from the sibling's, whatever its `blocking`, while one on a
     // child leaves its parent's hovered (qmltestrunner run, Qt 6.12.0).
     readonly property bool pointerOver: orbHover.hovered || bridgeHover.hovered || pillHover.hovered
-        || stop.hovered || more.hovered
+        || stop.near || more.near
     onPointerOverChanged: if (pointerOver) iconHold.stop(); else iconHold.restart()
     // Whether More stood when the menu opened. The menu's own window takes
     // the pointer from all of them, so the open menu keeps the More it
@@ -758,7 +766,7 @@ Item {
     property real iconOpacity: iconsWanted ? 1 : 0
     Behavior on iconOpacity { NumberAnimation { duration: root.look.icon.fade; easing.type: root.look.icon.easing } }
     readonly property bool iconsShown: capsuleAllowed && iconOpacity > 0
-    readonly property bool pillShown: stopShown || iconsShown
+    readonly property bool pillShown: actionShown || iconsShown
     // More's menu: the bar menu's entries (WidgetView.menuEntries).
     readonly property var menuEntries: View.menuEntries(microphoneMute, voiceMuted, state)
     readonly property bool menuOpened: menuUi.item !== null && menuUi.item.opened
@@ -773,8 +781,8 @@ Item {
         .concat(active && iconsShown ? [bridge] : []))
         .concat(plateRoot.parent === root ? plateInputItems : [])
     readonly property var plateInputItems: !wanted || !visible || showBlank ? []
-        : skydiving && hold === null ? (stopShown ? [stop] : [])
-        : (active && pillShown ? [iconPill] : [])
+        : skydiving && hold === null ? (stopShown ? [iconPress] : [])
+        : (active && pillShown ? [iconPress] : [])
         .concat(active && !skydiving ? textItems.filter(item => root.drawn(item)) : [])
         .concat(hold === null ? [] : textCard.answerItems)
         // A fault behind the muted microphone's look keeps its link.
@@ -887,11 +895,12 @@ Item {
     // as type RowButton, not IconButton (qml-unit run, Qt 6.12.0), which
     // scripts/smoke/rows/jarvis-bubble.sh names.
     component RowButton: IconButton {
+        id: rowButton
         required property var look
         required property var entry
-        // The shared size whose glyph is the icon token's 16
-        // (Tokens.js button.size.md.icon, icon.size.md).
-        size: "md"
+        // The size of the shell's other icon buttons, glyph included
+        // (Tokens.js size.control.sm, button.size.sm.icon).
+        size: "sm"
         label: entry.label
         // The capsule stands top to bottom, so a tooltip opens beside it.
         tooltipSide: "right"
@@ -900,6 +909,37 @@ Item {
         onColor: look.icon.on
         ringColor: look.icon.ring
         disabledReason: entry.disabledReason || ""
+        // The button takes the press over the capsule's drawn rim too, and
+        // as far again away from the orb, except where the other button
+        // stands. The box and what it draws keep their place. Qt delivers
+        // past the box only as far as a handler's margin reaches (BarItem).
+        readonly property real rim: look.plate.pill.padding
+        property bool openAbove: true
+        property bool openBelow: true
+        containmentMask: QtObject {
+            function contains(point: point): bool {
+                return point.x >= -rowButton.rim && point.x < rowButton.width + 2 * rowButton.rim
+                    && point.y >= (rowButton.openAbove ? -2 * rowButton.rim : 0)
+                    && point.y < rowButton.height + (rowButton.openBelow ? 2 * rowButton.rim : 0);
+            }
+        }
+        // Qt keeps one margin for every side, so the hand also reaches a rim
+        // past the capsule toward the orb, over the bridge's end, and takes
+        // the hover from it there: the row counts it as its own.
+        readonly property bool near: hovered || hand.hovered
+        PointerCursor {
+            id: hand
+            margin: 2 * rowButton.rim
+        }
+        // The buttons fill the capsule but for its rim, and a button keeps
+        // a press it does not take from the item under it.
+        // pointer-cursor-exempt: a right click on a button
+        // keyboard-path: the bar widget's menu holds the same entries
+        TapHandler {
+            acceptedButtons: Qt.RightButton
+            enabled: root.wanted && root.active
+            onTapped: eventPoint => root.openMenu(plateBox, parent.mapToItem(plateBox, eventPoint.position))
+        }
     }
 
     visible: shown && (closing ? lastPlacement !== null : hold === null || placed)
@@ -1164,7 +1204,7 @@ Item {
             }
 
             // The capsule beside the orb on its right: Stop while work
-            // can be stopped, More while the pointer
+            // can be stopped or Send in its place, More while the pointer
             // rests on the orb. The plate shows and goes at once; More fades.
             GlassSurface {
                 id: iconPill
@@ -1177,10 +1217,11 @@ Item {
                 readonly property real stopTop: Math.round(overlay.orbCentre - halfStop)
                 readonly property real fullHeight: step + more.height + 2 * pad.padding
                 x: overlay.orbMiddle + root.orbRadius + root.look.plate.gap
-                y: stopTop + (root.stopShown ? 0 : step)
+                y: stopTop + (root.actionShown ? 0 : step)
                 width: more.width + 2 * pad.padding
-                height: (root.stopShown && root.iconsShown ? fullHeight : 2 * halfStop)
+                height: (root.actionShown && root.iconsShown ? fullHeight : 2 * halfStop)
                 visible: root.pillShown
+                opacity: root.stopShown || root.iconsShown ? 1 : root.sendOpacity
                 surface: "jarvis"
                 paced: true
                 // The capsule keeps the still thin rim: only a box that
@@ -1199,6 +1240,19 @@ Item {
                 }
             }
 
+            // Where the capsule's buttons take the pointer, for the layer's
+            // input region (RowButton's containmentMask).
+            Item {
+                id: iconPress
+                objectName: "iconPress"
+                readonly property real rim: iconPill.pad.padding
+                visible: root.pillShown
+                x: iconPill.x
+                y: iconPill.y - rim
+                width: iconPill.width + rim
+                height: iconPill.height + 2 * rim
+            }
+
             // Both targets stay in place even before Qt polishes a newly
             // visible row. Only the glass behind them changes size.
             Item {
@@ -1210,9 +1264,11 @@ Item {
                 RowButton {
                     id: stop
                     objectName: "orbStop"
-                    visible: root.stopShown
+                    visible: root.actionShown
+                    openBelow: !root.iconsShown
+                    opacity: root.stopShown ? 1 : root.sendOpacity
                     look: root.look
-                    entry: View.STOP
+                    entry: root.sendDrawn ? View.SEND : View.STOP
                     iconName: entry.icon
                     onClicked: root.runEntry(entry)
                 }
@@ -1221,6 +1277,7 @@ Item {
                     y: iconPill.step
                     objectName: "orbMore"
                     visible: root.iconsShown
+                    openAbove: !root.actionShown
                     opacity: root.iconOpacity
                     look: root.look
                     entry: View.MORE

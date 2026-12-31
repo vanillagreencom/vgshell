@@ -266,8 +266,8 @@ Item {
             const target = more.mapToItem(root, more.width / 2, more.height / 2);
             const hit = named("orbHit");
             const bridge = named("iconBridge");
-            const pill = named("iconPill");
-            const path = [hit, bridge, pill];
+            const press = named("iconPress");
+            const path = [hit, bridge, press];
             function move(x, y) {
                 const point = data.tag + " at " + x + "," + y;
                 verify(path.some(item => {

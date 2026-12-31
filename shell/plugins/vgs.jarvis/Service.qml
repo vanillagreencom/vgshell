@@ -1975,6 +1975,10 @@ Item {
                     modelFallback(message);
                     continue;
                 }
+                if (message.type === "call-notice") {
+                    notice(View.callClosedNotice());
+                    continue;
+                }
                 if (message.type === "allow") {
                     saveGrant(message);
                     continue;

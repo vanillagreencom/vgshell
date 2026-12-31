@@ -37,7 +37,7 @@ const CAUSE = /^[a-z-]+(?: [a-z]+=[0-9A-Za-z._-]+)*$/;
 // The keys of each sidecar message and whether it carries a payload.
 const SHAPES = Object.freeze({
     ready: [["type"], false], partial: [["id", "rev", "text", "type"], false],
-    heard: [["id", "type"], false],
+    heard: [["id", "type"], false], sending: [["id", "on", "type"], false], unbroken: [["id", "type"], false],
     ended: [["id", "speech", "type"], false], audio: [["id", "type"], true],
     spoken: [["id", "rate", "type"], false], failed: [["cause", "type"], false],
     checked: [["id", "result", "type"], false]
@@ -228,6 +228,13 @@ function open(state, data, clock = CLOCK, changed = () => {}, extra = []) {
         case "heard":
             request(header, "utterance")?.heard();
             return;
+        case "sending":
+            if (typeof header.on !== "boolean") throw new Error("sending=invalid");
+            request(header, "utterance")?.tell({ kind: "sending", on: header.on });
+            return;
+        case "unbroken":
+            request(header, "utterance")?.tell({ kind: "unbroken" });
+            return;
         case "partial": {
             if (typeof header.text !== "string" || !Number.isSafeInteger(header.rev) || header.rev < 1)
                 throw new Error("partial=invalid");
@@ -309,6 +316,9 @@ function open(state, data, clock = CLOCK, changed = () => {}, extra = []) {
             let onset = false;
             const notify = () => { wake?.(); wake = null; };
             value.heard = () => { onset = true; notify(); };
+            // The turn end's reports, few in an utterance and each in order.
+            const told = [];
+            value.tell = event => { told.push(event); notify(); };
             value.partial = header => {
                 if (header.rev <= rev) throw new Error("partial=revision");
                 rev = header.rev;
@@ -349,11 +359,12 @@ function open(state, data, clock = CLOCK, changed = () => {}, extra = []) {
                 [Symbol.asyncIterator]() { return this; },
                 async next() {
                     if (answered) return { value: undefined, done: true };
-                    while (!onset && terminal === null && partial === null) await new Promise(done => { wake = done; });
+                    while (!onset && terminal === null && partial === null && told.length === 0) await new Promise(done => { wake = done; });
                     if (onset) {
                         onset = false;
                         return { value: { kind: "heard" }, done: false };
                     }
+                    if (terminal === null && told.length !== 0) return { value: told.shift(), done: false };
                     if (terminal === null) {
                         const event = partial;
                         partial = null;

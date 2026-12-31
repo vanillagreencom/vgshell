@@ -157,7 +157,7 @@ FocusScope {
     readonly property bool speechOnly: state !== null && state.engine.kind === "duplex"
     // Jarvis works while it thinks, waits for a confirmation, runs a task or
     // speaks: Stop then takes Send's place in the message box.
-    readonly property bool working: Session.canStop(state)
+    readonly property bool working: Session.offersStop(state)
     readonly property bool waitingForMain: state !== null && state.forwardWait.kind === "waiting"
     // The header's status chip: the bar widget's own state reading.
     readonly property var statusLook: WidgetView.stateView(values, Providers.cloudVoice(shell === null ? "" : shell.settings.voiceProvider))
@@ -381,7 +381,7 @@ FocusScope {
         const message = (route === undefined || route === null ? "This voice" : route.text) + " takes speech only.";
         const talk = "[Talk key](page:vgs.jarvis/Settings/Keys)";
         return message + (hold ? " Hold the " + talk + " while you speak."
-            : " Press the " + talk + " to talk, then press it again to finish.");
+            : " Press the " + talk + " to talk, then press it again to close the call.");
     }
 
     // Chat's line for REACH, the daemon's reading of this computer's role

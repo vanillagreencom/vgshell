@@ -7,6 +7,8 @@
 #                                   [--voices DIR]
 #                                   [--home PATH] [--model NAME] [--out DIR]
 #        scripts/jarvis-selftest.sh --skydive INPUT --brain ID --out DIR [--case NAME ...]
+#        scripts/jarvis-selftest.sh --talk N --out DIR [--part press]
+#                                   [--voice local|realtime|gemini|elevenlabs]
 #        scripts/jarvis-selftest.sh (--wav FILE | --tts TEXT | --type TEXT)
 #                                   --brain ID [--home PATH] [--model NAME]
 #                                   [--voice local|realtime|gemini|elevenlabs]
@@ -93,6 +95,17 @@
 # Read each spoken answer against its report and events for the final verdict.
 # Each --case selects a scenario, including repeats. Without it the set runs once,
 # with three turns each for slow, popup and correction. See skydive.py for names.
+# --part press runs only the presses that close the call.
+# --talk N holds whole conversations N times with the made voice, in one
+# world with no network: several requests in a call opened by one press,
+# stops to think, sentences that sound unfinished, a second voice that never
+# stops, words over an answer, and a press that closes the call in each
+# state. The AI model, OpenAI Realtime, Gemini Live and ElevenLabs are
+# loopback stand-ins with fixed times of their own (talk-server.js), so a
+# run costs nothing and firstSoundMs, from the last word to the first sound,
+# measures Jarvis. The local voice and the words it hears are the real ones.
+# A cloud voice's words come from the plan, not from recognition. DIR must
+# be new, under the worktree's tmp/. DIR/results.jsonl holds one row a turn.
 # --confirm key confirms each request Jarvis shows as its Confirm key does,
 # with one press a request, made once Session's draw guard has passed;
 # none, the default, answers none, so a request ends on Jarvis's own bound.
@@ -1615,7 +1628,9 @@ selftest_gpu_fence() {
   local world_args=(--vpn-state --net --out "$repo/tmp/display-record" --out "$repo/tmp/selftest-records" --out "$repo/tmp/qml-smoke")
   local output runtimes
   output="$(realpath -m -- "$out")"
-  if [[ -n $suite_name || -n $skydive_input ]]; then world_args+=(--out "$output"); else world_args+=(--out "${output%/*}"); fi
+  # The conversations reach loopback stand-ins alone.
+  ((talk_repeat == 0)) || world_args=("${world_args[0]}" "${world_args[@]:2}")
+  if [[ -n $suite_name || -n $skydive_input || $talk_repeat -gt 0 ]]; then world_args+=(--out "$output"); else world_args+=(--out "${output%/*}"); fi
   if [[ -n $skydive_input ]]; then world_args+=(--input "$skydive_input"); fi
   if [[ -n ${voxtype_models:-} ]]; then world_args+=(--input "$voxtype_models"); fi
   if [[ ${brain_kind:-} == cli ]]; then world_args+=(--sign-in "$brain_first" "$brain_second"); fi
@@ -1636,6 +1651,8 @@ selftest_gpu_fence() {
 argv=("$@")
 skydive_input=""
 skydive_cases=()
+talk_repeat=0
+talk_part=all
 input_kind=""
 input_value=""
 suite_name=""
@@ -1744,6 +1761,12 @@ while [[ $# -gt 0 ]]; do
     --cold)
       [[ $# -ge 2 && $2 =~ ^[1-9][0-9]*$ ]] || refuse "argument=--cold value=${2-}"
       cold_count="$2"; shift 2 ;;
+    --talk)
+      [[ $# -ge 2 && $2 =~ ^[1-9]$ ]] || refuse "argument=--talk value=${2-}"
+      talk_repeat="$2"; shift 2 ;;
+    --part)
+      [[ $# -ge 2 && $2 == press ]] || refuse "argument=--part value=${2-}"
+      talk_part="$2"; shift 2 ;;
     --suite)
       [[ $# -ge 2 && -n $2 ]] || refuse "argument=--suite value=${2-}"
       suite_name="$2"; shift 2 ;;
@@ -1789,6 +1812,16 @@ if [[ -n $skydive_input ]]; then
   input_value="$(python3 -I "$repo/scripts/fixtures/jarvis/skydive.py" plan correction | cut -f4 | sort -u)" ||
     stopped correction-unread
   confirm=key
+elif ((talk_repeat > 0)); then
+  [[ -z $input_kind && -z $suite_name && -z $repair && -z $home_source && -z $voices_dir && -z $brain && -z $model &&
+     $cold_count == 0 && $cloned == false && $satellite == false && $confirm_seen == false && -n $out ]] ||
+    refuse "argument=--talk reason=needs-out-alone"
+  out="$(realpath -m -- "$out")" || refuse "argument=--out reason=unreadable"
+  # The fence makes the folder before its world starts this script again.
+  [[ $out == "$repo/tmp/"* && ( -n ${VGSHELL_WORLD_ROOT:-} || ! -e $out ) ]] || refuse "argument=--out reason=needs-new-folder-in-tmp"
+  model=stand-in
+elif [[ $talk_part != all ]]; then
+  refuse "argument=--part reason=needs-talk"
 elif (( ${#skydive_cases[@]} )); then
   refuse "argument=--case reason=needs-skydive"
 elif [[ $suite_name == repairs || $suite_name == repairs-screen || -n $repair ]]; then
@@ -1896,8 +1929,16 @@ fi
 # node on PATH may be a version manager's shim, which fails under an
 # environment that is not the caller's; a child runs the binary itself.
 selftest_node="$(node -e 'process.stdout.write(process.execPath)')" || unavailable account-judge-unavailable missing=node
+if ((talk_repeat > 0)); then
+  source "$repo/scripts/fixtures/jarvis/talk.sh"
+  accounts="${VGSHELL_SELFTEST_ACCOUNTS:-$(talk_accounts "$repo" "$voice")}" || stopped account-unread
+  { read -r brain; IFS=$'\t' read -r voice_kind voice_account voice_reference; } <<<"$accounts"
+  # The stand-ins hold no key, so nothing below reads a keyring.
+  brain_kind=local voice_kind=local
+else
 accounts="${VGSHELL_SELFTEST_ACCOUNTS:-$(selftest_accounts "$repo" "$brain" "$voice")}" || stopped account-unread
 { IFS=$'\t' read -r brain_kind brain_first brain_second brain_provider; IFS=$'\t' read -r voice_kind voice_account voice_reference; } <<<"$accounts"
+fi
 account_word=()
 brain_program="${VGSHELL_SELFTEST_PROGRAM:-}"
 key_references=()
@@ -1944,7 +1985,7 @@ fi
 # The prepared local voice is the local voice's, the ElevenLabs voice's
 # hearing and the --tts speaker's.
 local_root=""
-if [[ $hears_here == true || $input_kind == tts ]]; then
+if [[ $hears_here == true || $input_kind == tts || $talk_repeat -gt 0 ]]; then
   local_inputs="$(selftest_local_inputs)" || unavailable local-inputs-unavailable
   { read -r local_root; read -r local_marker; } <<<"$local_inputs"
 fi
@@ -2043,6 +2084,7 @@ rm -rf -- "${repo:?}/shell/plugins/vgs.jarvis"
 cp -R -- "$plugin" "$repo/shell/plugins/vgs.jarvis"
 install -d -m 700 -- "$home/.local/share/vgshell/jarvis" "$home/.local/state/vgshell/jarvis"
 if [[ -n $skydive_input ]]; then skydive_prepare; fi
+if ((talk_repeat > 0)); then talk_prepare; fi
 if [[ $hears_here == true ]]; then
   # The prepared setup's marker names its own data root, so the sandbox's
   # data root is a link to it and the sidecar's readiness judge reads the
@@ -2249,6 +2291,13 @@ if [[ -n $skydive_input ]]; then
   selftest_voxtype_models_kept || stopped voxtype-models-unread
   [[ ! -s $auth_log && $failures -eq 0 ]] || stopped sandbox-checks-failed
   exit 0
+fi
+if ((talk_repeat > 0)); then
+  status=0
+  talk_run || status=$?
+  selftest_voxtype_models_kept || stopped voxtype-models-unread
+  [[ ! -s $auth_log && $failures -eq 0 ]] || stopped sandbox-checks-failed
+  exit "$status"
 fi
 selftest_open "$input_kind" "$input_value" "${wav:-}" "$input_tail"
 

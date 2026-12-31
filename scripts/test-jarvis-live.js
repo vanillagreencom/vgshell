@@ -742,17 +742,21 @@ world(async () => {
         assert.deepEqual(w.delegations.map(event => event.text), ["Automatic request"]);
         assert.deepEqual(w.inputResults, [{ capture, empty: false }]);
         w.dispatch("talk-down");
-        await until(() => w.state.capture.kind === "open" && w.state.capture.op !== capture,
-            "finishing the answered recorder returns to listening without another native result");
-        assert.deepEqual(w.inputResults, [{ capture, empty: false }]);
-        capContinues(w, identity);
+        await until(() => w.state.conversation.kind === "ended" && w.state.capture.kind === "closed", "the next press closes the call");
+        assert.deepEqual(w.delegations.map(event => event.text), ["Automatic request"], "the press sends nothing");
+    }
+    // Send, which stands beside the orb while the room never goes quiet.
+    function sendInNoise(w) {
+        const { gen, op } = w.state.capture;
+        w.dispatch("input-unbroken", { gen, op });
+        w.dispatch("send");
     }
     async function capFinishing(kit, P = REALTIME) {
         const { w, conn } = await capReady(kit, P, "created", { holdToTalk: false });
         const identity = capIdentity(w), capture = w.state.capture.op, oldEvents = w.channelEvents;
         w.sink.write(Buffer.alloc(4800, 5));
         await conn.event(APPEND);
-        w.dispatch("talk-down");
+        sendInNoise(w);
         await nativeEnd(conn);
         await until(() => w.state.capture.kind === "closed", "the recorder closes with an outstanding commit");
         assert.equal(w.state.input.kind, "finishing-input");
@@ -767,7 +771,7 @@ world(async () => {
         assert.notEqual(w.state.capture.op, capture);
         w.sink.write(Buffer.alloc(4800, 9));
         await next.event(APPEND);
-        w.dispatch("talk-down");
+        sendInNoise(w);
         await nativeEnd(next);
         await until(() => w.state.capture.kind === "closed", "the repeated recording awaits its own native result");
         const stale = P === REALTIME ? [{ ...script("turn"), item_id: "lost" },
@@ -1992,8 +1996,8 @@ world(async () => {
     }
 
     async function emptyCaptionAtClose(kit) {
-        for (const holdToTalk of [true, false]) {
-            const { w, conn } = await starting(kit, { holdToTalk });
+        {
+            const { w, conn } = await starting(kit, { holdToTalk: true });
             w.clock.advance(TAP);
             REALTIME.go(conn);
             w.sink.write(Buffer.alloc(4800, 5));
@@ -2003,7 +2007,7 @@ world(async () => {
             conn.nativeSend({ ...script("turn"), item_id: "withdrawn" });
             conn.nativeSend({ ...script("turn-early", 0), item_id: "withdrawn", delta: "Provisional words" });
             await until(() => w.transcripts.length === 1, "the identified provisional caption is visible");
-            w.dispatch(holdToTalk ? "talk-up" : "talk-down");
+            w.dispatch("talk-up");
             await until(() => w.state.capture.kind === "closed", "the recording closes with the result outstanding");
             conn.nativeSend({ ...script("input-empty"), item_id: "withdrawn", transcript: "" });
             await until(() => w.state.conversation.kind === "ended", "empty final ends this call");
@@ -2801,17 +2805,17 @@ world(async () => {
                 if (scenario.pressMs > 0) {
                     await frame(secondEnd + 200, 200, false);
                     await recognize();
-                    await wait(() => last().turn.capture === capture && last().input.heard,
-                        "the recognized interruption still owns the open recording");
+                    await wait(() => last().input.heard && prompts().length === 2, "the brain works on the interruption's words");
                 }
+                await wait(() => P.sent(conn).length - before === PCM_RATE * 2 * P.rate * (scenario.pressMs ? 320 : 120) / 1000,
+                    "the word and any captured hangover reach the provider once");
+                const requests = prompts().length;
                 at(secondEnd + scenario.pressMs);
                 send({ type: "intent", intent: "talk-down" });
                 send({ type: "intent", intent: "talk-up" });
-                await wait(() => last().capture.kind === "open" && last().capture.op !== capture,
-                    "the second Talk finishes the old recording and keeps the call");
-                if (scenario.pressMs === 0) await recognize();
-                assert.equal(P.sent(conn).length - before, PCM_RATE * 2 * P.rate * (scenario.pressMs ? 320 : 120) / 1000,
-                    "the word and any captured hangover reach the provider once");
+                await wait(() => last().conversation.kind === "ended" && last().capture.kind === "closed", "the press closes the call");
+                assert.deepEqual([prompts().length, conn.count(P.SPEAK)], [requests, 2], "the press sends nothing and nothing answers");
+                return;
             } else await heard(secondStart, secondEnd, 2, "pause_second", second);
             await wait(() => prompts().length === (fast ? 1 : 2), "the continuation reaches the brain immediately");
             const joined = !fast && !split && !scenario.bounded;
@@ -2840,8 +2844,7 @@ world(async () => {
                 if (scenario.muted) assert.ok(messages.some(message => message.type === "display" && message.text === ""),
                     "replacement retracts the muted answer's direct display");
             }
-            // A late Talk press has already moved the clock past a fast reply.
-            const secondReadyAt = secondEnd + Math.max(scenario.delay, scenario.pressMs ?? 0);
+            const secondReadyAt = secondEnd + scenario.delay;
             if (scenario.delay < floor) {
                 const waiting = read(outputLog).length;
                 at(secondReadyAt);
@@ -2864,17 +2867,6 @@ world(async () => {
             const users = transcript("user").filter(message => message.stage === "final");
             assert.equal(users.at(-1).text, expected);
             assert.equal(new Set(users.map(message => message.origin)).size, joined ? 1 : 2);
-            if (pressing) {
-                answer("current", 51, "Current answer.");
-                await wait(() => played(51), "the new answer reaches the private speaker");
-                P.end(conn, "current");
-                await conn.sync();
-                at(answerAt + 520);
-                await wait(() => last().playback.kind === "idle" && last().turn.kind === "none", "the new answer finishes");
-                assert.equal(last().conversation.kind, "active");
-                assert.deepEqual([ends(), prompts().length, conn.count(P.SPEAK)], [2, 2, 3],
-                    "one interruption, one new request and one new answer");
-            }
             if (!split && !fast) {
                 answer("current", 51, "Current answer.");
                 await wait(() => last()?.capture.kind === "closed" && played(51), "half-duplex shuts the recorder during the answer");

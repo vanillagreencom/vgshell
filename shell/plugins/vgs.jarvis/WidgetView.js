@@ -45,6 +45,7 @@ var STATES = {
     idle: { name: "Ready", tone: "calm", dot: "", form: "full" },
     listening: { name: "Listening", tone: "neutral", dot: "success", form: "full" },
     hearing: { name: "Listening", tone: "neutral", dot: "success", form: "full", drive: "capture" },
+    sending: { name: "About to send", tone: "info", dot: "success", form: "full" },
     thinking: { name: "Thinking", tone: "info", dot: "", form: "full", band: "fast" },
     acting: { name: "Working", title: "Running a task", tone: "info", dot: "info", form: "arc", motion: "turning" },
     confirming: { name: "Waiting for you", title: "Waiting for confirmation", tone: "calm", dot: "warning", form: "full", motion: "beating" },
@@ -234,7 +235,7 @@ function inputLine(sound, usesSystemMic) {
     case "silent":
         return "Jarvis hears no sound from " + sound.device + ". [Microphone]("
             + (usesSystemMic ? "page:vgs.sound" : "page:vgs.jarvis/Settings/microphone") + ")";
-    case "unbroken": return "Jarvis cannot tell when you stop speaking. Turn on [Hold to talk](page:vgs.jarvis/Settings/holdToTalk) or [lower the microphone level](page:vgs.sound).";
+    case "unbroken": return "Jarvis cannot tell when you stop speaking. Press Send, or turn on [Hold to talk](page:vgs.jarvis/Settings/holdToTalk).";
     default: refuse("sound", sound);
     }
 }
@@ -447,6 +448,8 @@ function voiceLoading(values) {
 }
 
 var STOP = { label: "Stop Jarvis", icon: "square", intent: "stop" };
+// In Stop's place while sound without a pause holds the words back.
+var SEND = { label: "Send", icon: "arrow-up", intent: "send" };
 var CLOSE = { label: "Close Jarvis", icon: "x", intent: "close" };
 var MORE = { label: "More", icon: "ellipsis", intent: "more" };
 
@@ -507,6 +510,12 @@ function restartNotice(category, listening) {
         actions: [{ id: PROBLEMS_ACTION, label: "Show problems" }] };
 }
 
+// The call Session closed at its limit for sound without a pause.
+function callClosedNotice() {
+    return { title: "Jarvis closed the call", tone: "info", icon: "vgs-letter-j",
+        message: "The sound never paused long enough, so your request was not sent." };
+}
+
 function conversationResetNotice(reason) {
     if (["requested", "turn-limit"].indexOf(reason) === -1) refuse("conversation-reset", reason);
     return { title: "New conversation", tone: "info", icon: "message-circle-plus",
@@ -552,9 +561,9 @@ function view(values, voice) {
     var out = stateView(values, voice);
     var detail = values.detail;
     out.meter = meter(out.state, detail?.state, values.level);
-    if (out.state === "listening" && out.meter.key !== "listening" && out.meter.key !== "hearing")
+    if (out.state === "listening" && ["listening", "hearing", "sending"].indexOf(out.meter.key) === -1)
         out.tooltip = "Jarvis: " + (out.meter.title || out.meter.name) + ", listening";
-    else if (out.meter.key === "waiting" || out.meter.key === "offline")
+    else if (["waiting", "offline", "sending"].indexOf(out.meter.key) !== -1)
         out.tooltip = "Jarvis: " + out.meter.name;
     // A restart's line follows the state's look, which a problem or a
     // closed gate replaces.
@@ -759,7 +768,7 @@ function faultStep(fault) {
 // request and a shared screen's line keep the card; a hidden orb keeps
 // a held request, a fault's step and a shared screen's line.
 var SCREEN_PHASES = ["starting", "working", "ending"];
-var STILL_NAMES = ["listening", "thinking", "acting", "speaking"];
+var STILL_NAMES = ["listening", "sending", "thinking", "acting", "speaking"];
 function screenMark(task) {
     return task !== null && SCREEN_PHASES.indexOf(task.phase) !== -1 ? task.sharedWith : "";
 }

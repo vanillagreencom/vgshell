@@ -1,0 +1,7 @@
+{
+  "finishedMs": 1200,
+  "unfinishedMs": 3000,
+  "soonMs": 700,
+  "unbrokenMs": 15000,
+  "openWords": ["and", "or", "but", "because", "the", "a", "an", "my", "your", "to", "of", "if", "what", "um", "uh"]
+}

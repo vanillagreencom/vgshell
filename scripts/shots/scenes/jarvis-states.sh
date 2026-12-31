@@ -231,6 +231,23 @@ PYPLACE
     expect "the orb takes the $1 place" ok ipc shell reloadConfig
   }
 
+  # Hold to talk on or off; a change ends the call.
+  jarvis_capture_hold_to_talk() { # true|false
+    user_config_write python3 - "$home/.config/vgshell/shell.json" "$1" <<'PYTALK'
+import json,sys
+from pathlib import Path
+value = json.loads(Path(sys.argv[1]).read_text())
+next(r for r in value["plugins"] if r["id"] == "vgs.jarvis")["holdToTalk"] = sys.argv[2] == "true"
+print(json.dumps(value))
+PYTALK
+    expect "Hold to talk is $1" ok ipc shell reloadConfig
+    expect_poll "Jarvis takes Hold to talk $1" "$1" jarvis_capture_setting holdToTalk
+  }
+  jarvis_capture_setting() { # KEY
+    ipc smoke statusValues vgs.jarvis | py_reply 'import json,sys
+print(json.dumps((json.load(sys.stdin).get("detail") or {}).get("state", {}).get("settings", {}).get(sys.argv[1])))' "$1"
+  }
+
   # The bar's tooltips, menus, hidden orb and asks count, at the bottom
   # place, between a talk's states and its fault.
   jarvis_capture_extras() { # MODE
@@ -246,20 +263,32 @@ PYPLACE
     jarvis_console_view chat || return 1
     expect "the count comparison console hides" ok ipc shell hide window vgs.jarvis
     expect_poll "the count comparison console is gone" 0 window_count Jarvis
-    jarvis_capture_listen
     # The listening orb while its capture finds no pause in the input. A
     # tree that reports it draws the report's line; an older tree draws the
-    # orb alone.
+    # orb alone. The open microphone alone can wait for a pause.
+    jarvis_capture_hold_to_talk false
+    jarvis_capture_listen
     if tree_has shell/plugins/vgs.jarvis/Session.js '"input-unbroken"'; then
       : >"$gates/input-unbroken"
       expect_poll "the scripted capture reports an input with no pause" unbroken jarvis_capture_state sound
       expect_poll "the overlay draws the report's line" 1 ipc smoke layerItemsWith vgs.jarvis LinkText visible true
     fi
     take "jarvis-states-$1-unbroken"
-    if tree_has shell/plugins/vgs.jarvis/Session.js '"input-unbroken"'; then
+    if tree_has shell/plugins/vgs.jarvis/Session.js '"input-sending"'; then
+      : >"$gates/input-sent"
+      expect_poll "the words that go end the report" none jarvis_capture_state sound
+      : >"$gates/input-soon"
+      expect_poll "the orb shows that it is about to send" sending jarvis_capture_look
+      take "jarvis-states-$1-about-to-send"
+      : >"$gates/input-sent"
+      expect_poll "the orb listens again" listening jarvis_capture_look
+    elif tree_has shell/plugins/vgs.jarvis/Session.js '"input-unbroken"'; then
       : >"$gates/input-sound"
       expect_poll "the scripted pause ends the report" none jarvis_capture_state sound
     fi
+    jarvis_capture_hold_to_talk true
+    expect_poll "the open microphone's call has ended" ended jarvis_capture_state conversation
+    jarvis_capture_listen
     if [[ $hide_show == true ]]; then
       expect_poll "the focused-output host has presented the current listening badge" '"listening"' ipc smoke readInstance service vgs.jarvis barIndicator
       jarvis_capture_menu orb "Hide Jarvis" "$1-hide-menu"

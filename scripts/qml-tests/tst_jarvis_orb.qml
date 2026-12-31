@@ -150,6 +150,7 @@ Item {
                 { tag: "muting", phase: "muting", flow: 0.03, quarterTurn: 10000, frameRate: 30 },
                 { tag: "stopping", phase: "down", flow: 0.03, quarterTurn: 10000, frameRate: 0 },
                 { tag: "listening", phase: "listening", flow: 0.08, quarterTurn: 8000, frameRate: 0 },
+                { tag: "sending", phase: "sending", flow: 0.06, quarterTurn: 4000, frameRate: 0 },
                 { tag: "thinking", phase: "thinking", flow: 0.12, quarterTurn: 1750, frameRate: 0 },
                 { tag: "acting", phase: "acting", flow: 0.2, quarterTurn: 1125, frameRate: 0 },
                 { tag: "speaking", phase: "speaking", flow: 0.3, quarterTurn: 7500, frameRate: 0 },
@@ -169,7 +170,7 @@ Item {
         // above 0 and advance the field and shader uniform, and stop at 0.
         function test_every_state_runs_its_driver_data() {
             const out = [];
-            for (const phase of ["idle", "muting", "down", "listening", "thinking", "acting", "speaking", "confirming", "error"]) {
+            for (const phase of ["idle", "muting", "down", "listening", "sending", "thinking", "acting", "speaking", "confirming", "error"]) {
                 out.push({ tag: phase, phase: phase, scale: 1, runs: true });
                 out.push({ tag: phase + " at motion scale 0", phase: phase, scale: 0, runs: false });
             }

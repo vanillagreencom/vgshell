@@ -68,6 +68,13 @@ function ports(root, engine, state, input = () => {}) {
             fs.unlinkSync(reading);
             input({ type, gen: opened.gen, op: opened.op, device: "fixture.mic" });
         }
+        // The engine's wait for a pause: about to send, then sent.
+        for (const [gate, values] of [["input-soon", { on: true }], ["input-sent", { on: false, sent: true }]]) {
+            const reading = path.join(root, gate);
+            if (opened === null || !fs.existsSync(reading)) continue;
+            fs.unlinkSync(reading);
+            input({ type: "input-sending", gen: opened.gen, op: opened.op, ...values });
+        }
         for (const [gate, done] of waiting) {
             const file = path.join(root, gate);
             if (!fs.existsSync(file)) continue;

@@ -187,6 +187,7 @@ Item {
                 ["idle", root.ready({}), "", "full", "Ready", 0],
                 ["listening", root.ready({ capture: capture }), "success", "full", "Listening", 0],
                 ["hearing", hearing, "success", "full", "Listening", 0],
+                ["sending", root.ready({ capture: capture, sending: { kind: "soon" } }), "success", "full", "About to send", 0],
                 ["thinking", root.ready({ turn: { kind: "thinking", gen: 1, op: 3, origin: 3, deadline: 70 } }), "", "full", "Thinking", 0],
                 ["acting", root.ready({ action: action }), "info", "arc", "Running a task", 0],
                 ["confirming", root.ready({ approval: held }), "warning", "full", "Waiting for confirmation", 0],
@@ -327,7 +328,7 @@ Item {
         }
 
         function test_work_stays_visible_with_the_microphone_open_or_requested() {
-            const turn = { kind: "thinking", gen: 1, op: 4, origin: "3:request", deadline: 70, capture: null };
+            const turn = { kind: "thinking", gen: 1, op: 4, origin: "3:request", deadline: 70 };
             const action = { kind: "running", gen: 1, op: 7, tool: "shell", brain: 4,
                 limit: { kind: "expired" }, cancellation: { kind: "available" } };
             const held = { kind: "held", purpose: "action", gen: 1, op: 6, id: "a1", digest: "d1",
@@ -341,7 +342,6 @@ Item {
                 ["waiting", { forwardWait: { kind: "waiting" } }, "Waiting for Jarvis main"]
             ]) {
                 for (const capture of [{ kind: "closed" }, { kind: "open", gen: 1, op: 2, mode: "conversation" }]) {
-                    turn.capture = capture.kind === "open" ? capture.op : null;
                     const values = root.ready(Object.assign({ gen: 1, nextOp: 8, engine: { kind: "duplex" },
                         speech: { kind: "open", gen: 1, op: 3, reply: { kind: "none" } },
                         visibility: { kind: "hidden" }, capture: capture, input: { kind: "conversation", heard: false },
@@ -591,7 +591,7 @@ Item {
         function test_native_captions_belong_to_the_reply_operation() {
             const state = root.ready({ gen: 1, visibility: { kind: "hidden" }, engine: { kind: "duplex" },
                 speech: { kind: "open", gen: 1, op: 3, reply: { kind: "none" } },
-                turn: { kind: "thinking", gen: 1, op: 5, origin: "3:request", deadline: 70, capture: null } }).detail.state;
+                turn: { kind: "thinking", gen: 1, op: 5, origin: "3:request", deadline: 70 } }).detail.state;
             const segment = { role: "assistant", gen: 1, text: "The answer.", stage: "partial", session: "1:0", at: 10 };
             for (const origin of ["3:reply-4", "3:reply-5"]) {
                 const message = Object.assign({ origin: origin }, segment);

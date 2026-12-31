@@ -22,6 +22,11 @@ var APPROVAL_DRAW_MS = 700;
 var VOICE_QUIET_MS = 1000;
 var CONVERSATION_QUIET_MS = 30 * 60 * 1000;
 var TOGGLE_DEBOUNCE_MS = 250;
+// How much longer sound without a pause that sends may go on once it is
+// reported. The report counts 15 s from the utterance's first speech and can
+// wait for a last pause of 3 s to end. The local voice's sidecar keeps 120 s
+// of an utterance, up to 8 s of them from before the speech, and fails past that.
+var UNBROKEN_CLOSE_MS = 90000;
 var TRANSCRIPT_CHARS = 4096;
 // The engine's cause categories (ChainedEngine's cause table), which a
 // brain-failed event names and the restart region keeps for the shell's
@@ -32,7 +37,7 @@ var EVENTS = [
     "stop", "cancel", "interrupt", "capture-opened", "capture-rebind", "capture-closed", "capture-failed", "playback-failed", "partial",
     "final", "say", "collect-heard", "collect-failed", "brain-done", "brain-failed", "cancelled", "play", "played",
     "flushed", "tool", "tool-done", "approval", "question-ready", "shown", "always", "confirm", "approval-cancel", "approval-input-failed", "deadline", "lease-ended",
-    "speak", "speech-due", "transcript", "speech-idle", "speech-failed", "feedback", "delegation", "relay", "voice-check", "voice-checked", "voice-check-failed", "input-silent", "input-sound", "input-unbroken",
+    "speak", "speech-due", "transcript", "speech-idle", "speech-failed", "feedback", "delegation", "relay", "voice-check", "voice-checked", "voice-check-failed", "input-silent", "input-sound", "input-unbroken", "input-sending", "send",
     "preview", "speech-input-ended", "speech-input-discarded", "new-conversation", "conversation-reset", "forward-wait"
 ];
 
@@ -52,7 +57,7 @@ function initial() {
         turn: { kind: "none" }, brain: { kind: "closed" }, playback: { kind: "idle" },
         action: { kind: "none" }, approval: { kind: "none" }, fault: { kind: "none" }, cue: { kind: "none" },
         conversation: { kind: "ended" }, forwardWait: { kind: "none" }, history: { kind: "current", epoch: 0 },
-        input: { kind: "released" }, quiet: { kind: "none" }, sound: { kind: "none" },
+        input: { kind: "released" }, sent: { kind: "none" }, quiet: { kind: "none" }, sound: { kind: "none" }, sending: { kind: "none" },
         indicator: { kind: "gone" }, barIndicator: { kind: "gone" }, visibility: { kind: "shown" },
         duplex: { kind: "half" }, toggleAt: null,
         engine: { kind: "chained" }, speech: { kind: "closed" }, check: { kind: "unavailable" }, checkSource: null,
@@ -77,7 +82,11 @@ function phaseOf(s) {
     // chained reply does from its play, before the voice's first audio, and
     // as one held behind a spoken line does.
     if (playbackReply(s) || s.speech.kind === "open" && s.speech.reply.kind === "due") return "speaking";
-    if (s.turn.kind === "thinking" || s.turn.kind === "cancelling" || s.input.kind === "finishing-input") return "thinking";
+    // A cloud brain starts on the words while they can still grow. Until
+    // they are sent the user is heard, not answered.
+    if (s.sending.kind === "soon") return "sending";
+    if (s.sending.kind === "held") return "listening";
+    if (s.turn.kind === "thinking" || s.turn.kind === "cancelling" || s.input.kind === "finishing-input" || s.sent.kind !== "none") return "thinking";
     if (s.capture.kind === "open") return "listening";
     return "idle";
 }
@@ -100,8 +109,20 @@ function canStop(s) {
     return s.forwardWait.kind === "waiting" || previewConversation(s) || s.turn.kind === "thinking" || s.approval.kind === "held"
         || s.action.kind === "running" && s.action.cancellation.kind === "available"
         || playbackReply(s) || s.speech.kind === "open" && s.speech.reply.kind !== "none"
-        || s.input.kind === "finishing-input"
+        || s.input.kind === "finishing-input" || s.sent.kind !== "none"
         || ["waiting", "recording", "finishing"].indexOf(s.check.kind) !== -1;
+}
+
+// Whether spoken words still wait for the pause that sends them. The view
+// keeps the words and Stop back until then; the Stop key works throughout.
+function wordsWait(s) { return s.sending.kind !== "none"; }
+function offersStop(s) { return canStop(s) && !wordsWait(s); }
+
+// Send stands beside the orb only while sound without a pause keeps the
+// words from going by themselves.
+function canSend(s) {
+    return s.conversation.kind !== "ended" && s.sound.kind === "unbroken" && s.capture.kind === "open"
+        && s.input.kind === "conversation";
 }
 
 function operation(s) { return s.nextOp++; }
@@ -119,14 +140,15 @@ function closeCapture(s, effects) {
     // still belongs to the recorder's acquired generation.
     var e = effect(s, effects, "capture-close", { gen: s.capture.gen, target: s.capture.op });
     s.capture = { kind: "closing", gen: e.gen, op: e.op };
-    finishSpokenTurn(s);
+    wordsSent(s);
     if (s.input.kind === "conversation") s.input.heard = false;
 }
 
-// A duplex recorder can span replies. Its aggregate heard flag stays with
-// the recorder, but the current turn stops taking words at output or work.
-function finishSpokenTurn(s) {
-    if (s.turn.capture !== undefined) s.turn.capture = null;
+// The words went, or nothing holds them any more. A duplex recorder can span
+// replies, so this can end the wait and the report while it stays open.
+function wordsSent(s) {
+    s.sending = { kind: "none" };
+    if (s.sound.kind === "unbroken") s.sound = { kind: "none" };
 }
 
 function cancelTurn(s, effects, at) {
@@ -198,17 +220,19 @@ function previewConversation(s) {
 
 function end(s, effects, at, reason, stopTool) {
     var soundedClose = s.conversation.kind !== "ended" && !previewConversation(s) && s.settings.sounds === true && s.fault.kind === "none"
-        && (reason === "close" || reason === "idle");
+        && (reason === "close" || reason === "idle" || reason === "unbroken");
     s.cue = soundedClose ? { kind: "pending", cue: "stop" } : { kind: "none" };
     s.forwardWait = { kind: "none" };
     s.quiet = { kind: "none" };
     s.sound = { kind: "none" };
+    s.sending = { kind: "none" };
     if (["waiting", "recording", "finishing"].indexOf(s.check.kind) !== -1) s.check = { kind: "ready" };
     if (s.conversation.kind !== "ended") {
         s.gen++;
         s.conversation = { kind: "ended" };
     }
     s.input = { kind: "released" };
+    s.sent = { kind: "none" };
     closeCapture(s, effects);
     cancelTurn(s, effects, at);
     if (s.turn.kind === "none") closeBrain(s, effects);
@@ -229,11 +253,15 @@ function closeCall(s, effects, at, reason) {
     s.failures = [];
 }
 
-// Both Talk settings commit through the recorder and provider. A pending
-// final owns the decision until the recorder proves silence or words arrive.
+// Releasing Hold to talk and the Send button commit through the recorder and
+// provider. A pending final owns the decision until the recorder proves
+// silence or words arrive.
 function finishInput(s, effects, at) {
     if (s.input.heard) {
-        s.input = releasedInput(s);
+        // An earlier request's words can be all this recorder heard. Send
+        // then has nothing to wait for.
+        if (wordsWait(s)) awaitAnswer(s, s.capture.op);
+        else s.input = releasedInput(s);
         closeCapture(s, effects);
         return;
     }
@@ -243,6 +271,13 @@ function finishInput(s, effects, at) {
     }
     s.input = { kind: "finishing-input", source: s.capture.op };
     closeCapture(s, effects);
+}
+
+// A finished recording held no words. A silent hold ends the call; Send in a
+// noisy room leaves it open.
+function emptyInput(s, effects, at) {
+    if (s.settings.holdToTalk === true) closeCall(s, effects, at, "recording-ended");
+    else s.input = releasedInput(s);
 }
 
 // The engine's answer whether a failed turn's cause may restart: { kind:
@@ -261,7 +296,7 @@ function failConversation(s, effects, e, fault) {
     var key = e.type + ":" + e.restart.category;
     var restarting = s.conversation.kind !== "ended" && s.input.kind !== "check"
         && e.restart.kind === "restart" && s.failures.indexOf(key) === -1 && !previewConversation(s) && canEngage(s);
-    var open = s.input.kind === "conversation";
+    var open = s.input.kind === "conversation" || s.input.kind === "finishing-input" && s.settings.holdToTalk !== true;
     effect(s, effects, "fault-record", { reason: e.reason, category: e.restart.category,
         action: restarting ? "restarted" : "stopped" });
     if (!restarting) {
@@ -301,6 +336,7 @@ function captureWanted(s) {
         && s.cue.kind === "none" && s.turn.kind !== "cancelling"
         && (s.engine.kind === "duplex" || s.turn.kind !== "thinking" || s.approval.kind === "held")
         && ["held", "conversation", "check"].indexOf(s.input.kind) !== -1
+        && (s.sent.kind === "none" || s.input.kind !== "conversation")
         && (s.conversation.kind !== "ended" && !previewConversation(s) || checking);
 }
 
@@ -442,6 +478,16 @@ function releasedInput(s) {
         ? { kind: "conversation", heard: false } : { kind: "released" };
 }
 
+// After Send a cloud voice's microphone waits for the answer: the noise that
+// made Send necessary would start a new request and cancel the sent one.
+// `began` says that a turn works on the sent words, or has finished them. A
+// card's answer keeps the wait, and an interrupt waits for the next turn.
+function awaitAnswer(s, source) {
+    s.input = releasedInput(s);
+    if (s.input.kind === "conversation" && s.engine.kind === "duplex")
+        s.sent = { kind: "waiting", source: source, began: s.turn.kind === "thinking" };
+}
+
 function promotePreview(s, effects, at) {
     if (!previewConversation(s)) return;
     if (s.conversation.kind !== "interrupted") interrupt(s, effects, at);
@@ -456,6 +502,7 @@ function promotePreview(s, effects, at) {
 // owner too, so a later user turn keeps the conversation's history.
 function think(s, effects, values, at) {
     activity(s, at);
+    if (s.sent.kind === "waiting") s.sent.began = true;
     var brain = effect(s, effects, "brain-send", values);
     if (s.brain.kind === "closed") s.brain = { kind: "acquired", gen: brain.gen, op: brain.op };
     brain.owner = s.brain.op;
@@ -498,6 +545,8 @@ function reconcile(s, effects, at) {
                 announceRelease(s, at);
         }
     }
+    if (s.sent.kind === "waiting" && s.sent.began && s.turn.kind === "none" && s.action.kind === "none" && s.playback.kind === "idle"
+            && (s.speech.kind !== "open" || s.speech.reply.kind === "none")) s.sent = { kind: "none" };
     // Without capture demand there is no indicator ownership to transfer.
     if (s.visibility.kind === "showing" && !captureWanted(s)) s.visibility = { kind: "shown" };
     if (previewConversation(s) && s.engine.kind !== "duplex" && s.turn.kind === "none" && s.playback.kind === "idle")
@@ -603,6 +652,7 @@ function toolDuration(e) {
 function interrupt(s, effects, at, preserveInput) {
     if (s.conversation.kind === "ended") return;
     s.conversation = { kind: "interrupted", purpose: s.conversation.purpose };
+    if (s.sent.kind === "waiting") s.sent.began = false;
     cancelTurn(s, effects, at);
     // A continuing recorder must hear the rest while the old brain cancels.
     // The engine already serializes the next send on that cancellation.
@@ -630,12 +680,6 @@ function toggle(s, effects, at) {
     if (s.conversation.kind === "ended") {
         start(s, effects, "conversation", at, true);
         return { outcome: "started" };
-    }
-    var phase = phaseOf(s);
-    var recording = phase === "thinking" && s.capture.kind === "open" && s.turn.capture === s.capture.op;
-    if (!previewConversation(s) && (phase === "listening" || recording)) {
-        finishInput(s, effects, at);
-        return { outcome: "finished" };
     }
     closeCall(s, effects, at, "close");
     return { outcome: "closed" };
@@ -677,6 +721,13 @@ function expire(s, effects, at, restartFor) {
                 || s.approval.kind === "held" || s.playback.kind !== "idle") activity(s, at);
         else end(s, effects, at, "idle", false);
     }
+    if (s.sound.kind === "unbroken" && at >= s.sound.deadline) {
+        if (["listening", "sending"].indexOf(phaseOf(s)) === -1) s.sound = { kind: "none" };
+        else {
+            effect(s, effects, "call-notice", { reason: "unbroken" });
+            closeCall(s, effects, at, "unbroken");
+        }
+    }
     if (["waiting", "recording", "finishing"].indexOf(s.check.kind) !== -1 && at >= s.check.deadline) {
         if (s.check.kind === "recording") {
             s.input = { kind: "released" };
@@ -694,7 +745,7 @@ function expire(s, effects, at, restartFor) {
                 { kind: "error", reason: "playback-timeout" });
         }
     }
-    if (s.turn.kind === "thinking" && s.approval.kind !== "held" && at >= s.turn.deadline) {
+    if (s.turn.kind === "thinking" && s.approval.kind !== "held" && s.turn.deadline !== null && at >= s.turn.deadline) {
         failConversation(s, effects, { type: "brain-failed", at: at, reason: "thinking-timeout", restart: restartFor("thinking-timeout") },
             { kind: "error", reason: "thinking-timeout" });
     } else if (s.turn.kind === "cancelling" && at >= s.turn.deadline) {
@@ -924,6 +975,7 @@ function reduce(state, e, restartFor) {
         s.cue = { kind: "none" };
         if (s.conversation.kind !== "ended") s.conversation = { kind: "active", purpose: s.conversation.purpose };
         if (!question) s.input = releasedInput(s);
+        s.sent = { kind: "none" };
         s.fault = { kind: "none" };
         activity(s, e.at);
         break;
@@ -943,6 +995,7 @@ function reduce(state, e, restartFor) {
     case "cancel":
         if (["waiting", "recording", "finishing"].indexOf(s.check.kind) !== -1) end(s, effects, e.at, "cancel", false);
         s.input = { kind: "released" };
+        s.sent = { kind: "none" };
         closeCapture(s, effects);
         cancelTurn(s, effects, e.at);
         dropApproval(s, effects, "cancel", e.at);
@@ -983,7 +1036,7 @@ function reduce(state, e, restartFor) {
         s.capture = { kind: "closed" };
         if (s.engine.kind === "duplex" && s.input.kind === "finishing-input") {
             if (typeof e.speech !== "boolean") throw new Error("jarvis: session=capture-speech");
-            if (!e.speech) closeCall(s, effects, e.at, "recording-ended");
+            if (!e.speech) emptyInput(s, effects, e.at);
         }
         break;
     case "collect-heard":
@@ -1007,15 +1060,14 @@ function reduce(state, e, restartFor) {
             if (s.conversation.kind === "interrupted") s.conversation = { kind: "active", purpose: s.conversation.purpose };
             spendRestart(s);
             think(s, effects, { text: e.text, delegation: e.id, spoken: true }, e.at);
-            // The first segment can start thinking before the provider
-            // reports its capture aggregate or the user finishes speaking.
-            s.turn.capture = e.continuing === true && s.capture.kind === "open" && s.capture.mode === "conversation"
-                && e.capture === s.capture.op && e.text.trim() !== "" ? e.capture : null;
+            if (e.continuing === true && s.capture.kind === "open" && s.capture.mode === "conversation" && s.sending.kind === "none")
+                s.sending = { kind: "held" };
         } else {
             if (!live(s, e, "turn", ["collecting"])) { stale(s); break; }
             if (String(e.text).trim() === "") {
                 s.turn = { kind: "none" };
-                if (s.input.kind === "finishing-input") closeCall(s, effects, e.at, "recording-ended");
+                if (s.input.kind === "finishing-input") emptyInput(s, effects, e.at);
+                wordsSent(s);
                 break;
             }
             commitUserText(s, effects, { text: e.text, spoken: true }, e.at, e.op);
@@ -1165,7 +1217,7 @@ function reduce(state, e, restartFor) {
         if (!live(s, e, "turn", ["thinking"])) { stale(s); break; }
         if (!canPropose(s)) break;
         toolDuration(e);
-        finishSpokenTurn(s);
+        wordsSent(s);
         var tool = effect(s, effects, "tool-start", { tool: e.tool, id: e.id });
         s.action = { kind: "running", gen: tool.gen, op: tool.op, tool: e.tool,
             brain: e.op, limit: { kind: "pending", deadline: e.at + e.timeoutMs },
@@ -1193,7 +1245,7 @@ function reduce(state, e, restartFor) {
         } else if (!live(s, e, "turn", ["thinking"])) { stale(s); break; }
         if (!canPropose(s)) break;
         toolDuration(e);
-        finishSpokenTurn(s);
+        wordsSent(s);
         var purpose = e.purpose === "release" ? "release" : "action";
         if (offer) purpose = "question";
         // A line that plays finishes: the card waits beside it, and the
@@ -1306,7 +1358,7 @@ function reduce(state, e, restartFor) {
     }
     case "speak":
         if (!live(s, e, "speech", ["open"])) { stale(s); break; }
-        finishSpokenTurn(s);
+        wordsSent(s);
         // New output after an interruption answers new input.
         if (s.conversation.kind === "interrupted") s.conversation = { kind: "active", purpose: s.conversation.purpose };
         s.speech.reply = { kind: "waiting" };
@@ -1317,7 +1369,7 @@ function reduce(state, e, restartFor) {
     case "speech-due":
         if (typeof e.due !== "boolean") throw new Error("jarvis: session=speech-due");
         if (!live(s, e, "speech", ["open"])) { stale(s); break; }
-        if (e.due) finishSpokenTurn(s);
+        if (e.due) wordsSent(s);
         if (e.retired !== undefined) {
             // Unclaimed audio was discarded. Cancel a player that was
             // admitted but has not acquired its old source; a handed source
@@ -1345,13 +1397,35 @@ function reduce(state, e, restartFor) {
     case "input-sound":
         if (!live(s, e, "capture", ["open"])) { stale(s); break; }
         if (typeof e.device !== "string" || e.device === "") throw new Error("jarvis: session=input-device");
+        // A short gap in steady noise is no pause: the report stands until
+        // the words go or the call closes, so its button never flickers. A
+        // cloud voice's words can also be none at all; a gap then ends it.
+        if (s.sound.kind === "unbroken" && (s.engine.kind !== "duplex" || wordsWait(s))) break;
         s.sound = e.type === "input-silent" ? { kind: "silent", device: e.device } : { kind: "none" };
         break;
-    // Audio's level gate has found no pause in the open input, so its turn
-    // cannot end by itself: a reading the overlay words, never a fault.
+    // Audio's level gate or the voice's owner has found no pause that sends
+    // the words: a reading the overlay words, never a fault. Sound beside
+    // words that went holds nothing back.
     case "input-unbroken":
         if (!live(s, e, "capture", ["open"])) { stale(s); break; }
-        s.sound = { kind: "unbroken" };
+        if (s.turn.kind === "thinking" && !wordsWait(s)) break;
+        if (s.sound.kind !== "unbroken") s.sound = { kind: "unbroken", deadline: e.at + UNBROKEN_CLOSE_MS };
+        break;
+    // The engine's wait for a pause: `on` shortly before the words go, off
+    // when the user speaks or speaks on, `sent` when the wait is over.
+    case "input-sending":
+        if (typeof e.on !== "boolean" || e.on && e.sent === true) throw new Error("jarvis: session=input-sending");
+        if (s.sent.kind === "waiting" && e.sent === true && e.gen === s.gen && e.op === s.sent.source) {
+            // No words came of the recording Send closed.
+            if (!s.sent.began) s.sent = { kind: "none" };
+            break;
+        }
+        if (!live(s, e, "capture", ["open"]) || s.capture.mode !== "conversation") { stale(s); break; }
+        if (e.sent === true) wordsSent(s);
+        else s.sending = { kind: e.on ? "soon" : s.engine.kind === "duplex" ? "held" : "none" };
+        break;
+    case "send":
+        if (canSend(s)) finishInput(s, effects, e.at);
         break;
     case "speech-input-ended":
         if (!live(s, e, "speech", ["open"])) { stale(s); break; }
@@ -1365,14 +1439,17 @@ function reduce(state, e, restartFor) {
             break;
         }
         if (s.input.kind !== "finishing-input" || s.input.source !== e.capture) { stale(s); break; }
-        if (e.empty) closeCall(s, effects, e.at, "recording-ended");
-        else { s.input = releasedInput(s); activity(s, e.at); }
+        if (e.empty) emptyInput(s, effects, e.at);
+        else { awaitAnswer(s, e.capture); activity(s, e.at); }
         break;
     case "speech-input-discarded":
         if (!live(s, e, "speech", ["open"])) { stale(s); break; }
         if (s.input.kind === "finishing-input" && s.input.source === e.capture) {
             s.input = releasedInput(s);
             activity(s, e.at);
+        } else if (s.sent.kind === "waiting" && s.sent.source === e.capture) {
+            // A turn on the words recognized before the loss still answers.
+            if (!s.sent.began) s.sent = { kind: "none" };
         } else if (["opening", "open"].indexOf(s.capture.kind) !== -1 && s.capture.op === e.capture) {
             // The old recorder has committed audio but cannot get its
             // result. Repeat on a fresh recorder under the same call.
@@ -1403,12 +1480,17 @@ function reduce(state, e, restartFor) {
                 || live(s, e, "check", ["waiting", "recording", "finishing"])
                 || live(s, e, "playback", ["playing", "feedback"])
                 || live(s, e, "approval", ["held"]) || live(s, e, "action", ["running"])
-                || live(s, e, "quiet", ["waiting"]))
+                || live(s, e, "quiet", ["waiting"]) || s.sound.kind === "unbroken" && live(s, e, "capture", ["open"]))
             expire(s, effects, e.at, restartFor);
         else stale(s);
         break;
     }
     reconcile(s, effects, e.at);
+    // The brain's time counts from the send, not while words wait.
+    if (s.turn.kind === "thinking") {
+        if (wordsWait(s)) s.turn.deadline = null;
+        else if (s.turn.deadline === null) s.turn.deadline = e.at + RESPONSE_TIMEOUT_MS;
+    }
     return talk === undefined ? { state: s, effects: effects } : { state: s, effects: effects, talk: talk };
 }
 
@@ -1425,8 +1507,8 @@ var REGIONS = {
     approval: { none: "", held: "purpose gen op id digest deadline shownAt physical text tool timeoutMs cancellable brain grantable always label verb details destructive pressNeeded" },
     fault: { none: "", error: "reason category", "voice-connection": "reason category" }, conversation: { ended: "", active: "purpose", interrupted: "purpose" },
     history: { current: "epoch", reset: "epoch reason" }, forwardWait: { none: "", waiting: "" },
-    input: { released: "", held: "since heard", conversation: "heard", check: "", "finishing-input": "source" },
-    quiet: { none: "", waiting: "gen op deadline" }, sound: { none: "", silent: "device", unbroken: "" },
+    input: { released: "", held: "since heard", conversation: "heard", check: "", "finishing-input": "source" }, sent: { none: "", waiting: "source began" },
+    quiet: { none: "", waiting: "gen op deadline" }, sound: { none: "", silent: "device", unbroken: "deadline" }, sending: { none: "", held: "", soon: "" },
     indicator: { gone: "", shown: "" }, barIndicator: { gone: "", present: "gen", listening: "gen" },
     visibility: { shown: "", showing: "", hidden: "" }, duplex: { half: "", full: "" },
     engine: { chained: "", dictation: "", duplex: "" }, speech: { closed: "", open: "gen op reply" },
@@ -1454,18 +1536,12 @@ function validate(s) {
         var r = s[region];
         if (r === null || !Object.prototype.hasOwnProperty.call(REGIONS[region], r.kind)) return false;
         var fields = REGIONS[region][r.kind] === "" ? [] : REGIONS[region][r.kind].split(" ");
-        // Only a native delegation has a recorder to finish while thinking.
-        if (region === "turn" && r.kind === "thinking" && typeof r.origin === "string" && r.origin !== "preview")
-            fields.push("capture");
         if (region === "approval" && r.kind === "held" && r.purpose === "question")
             fields.push("recordingClosed", "played", "playedAt", "since");
         if (!exact(r, ["kind"].concat(fields))) return false;
         for (var f of fields) {
             if (["gen", "op", "brain", "source", "epoch"].indexOf(f) !== -1) {
                 if (!Number.isSafeInteger(r[f]) || r[f] < (["op", "brain", "source"].indexOf(f) !== -1 ? 1 : 0)) return false;
-            } else if (f === "capture") {
-                if (r.capture !== null && (s.capture.kind !== "open" || s.capture.mode !== "conversation"
-                        || r.capture !== s.capture.op || r.gen !== s.capture.gen)) return false;
             } else if (f === "device") {
                 if (r[f] !== null && typeof r[f] !== "string") return false;
             } else if (f === "played") {
@@ -1474,13 +1550,13 @@ function validate(s) {
                 if (r.purpose === "question" && r[f] === null) continue;
                 if (!Number.isFinite(r[f]) || r[f] < 0) return false;
             } else if (f === "deadline" || f === "shownAt") {
-                if (f === "deadline" && r[f] === null && (region === "playback" || r.kind === "collecting")) continue;
+                if (f === "deadline" && r[f] === null && (region === "playback" || r.kind === "collecting" || r.kind === "thinking")) continue;
                 if (!(f === "shownAt" && r[f] === null) && (!Number.isFinite(r[f]) || r[f] < 0)) return false;
             } else if (f === "timeoutMs") {
                 if (!Number.isFinite(r[f]) || r[f] <= 0) return false;
             } else if (f === "origin") {
                 if (r.origin !== "preview" && !turnOrigin(r.origin)) return false;
-            } else if (["interruptible", "physical", "cancellable", "heard", "grantable", "always", "destructive", "pressNeeded", "recordingClosed"].indexOf(f) !== -1) {
+            } else if (["interruptible", "physical", "cancellable", "heard", "grantable", "always", "destructive", "pressNeeded", "recordingClosed", "began"].indexOf(f) !== -1) {
                 if (typeof r[f] !== "boolean") return false;
             } else if (f === "cancellation") {
                 if (!exact(r[f], ["kind"]) || ["available", "unavailable", "requested"].indexOf(r[f].kind) === -1) return false;

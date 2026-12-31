@@ -97,6 +97,7 @@ class SessionRunner {
         case "speech-close": this.ports.speech.close(e); break;
         case "speech-flush": this.ports.speech.flush(e); break;
         case "transcript": this.ports.transcript(e); break;
+        case "call-notice": this.ports.callNotice(e.reason); break;
         // A fault's record never holds the session: the port reports its own refusal.
         case "fault-record": this.ports.audit.fault(e); break;
         default: throw new Error("jarvis: session=effect kind=" + e.kind);
@@ -115,8 +116,11 @@ class SessionRunner {
         const review = hold.purpose === "question" && hold.shownAt !== null && !hold.played
             && hold.recordingClosed && this.state.playback.kind === "idle"
             ? { gen: hold.gen, op: hold.op, deadline: hold.shownAt + this.session.APPROVAL_DRAW_MS } : null;
+        // The report of sound without a pause belongs to its recorder.
+        const unbroken = this.state.sound.kind === "unbroken"
+            ? { gen: this.state.capture.gen, op: this.state.capture.op, deadline: this.state.sound.deadline } : null;
         const owners = [this.state.turn, this.state.playback, this.state.approval, this.state.check, this.state.quiet, toolDeadline,
-            review, this.talkDeadline].filter(owner => owner !== null && Number.isFinite(owner.deadline));
+            review, unbroken, this.talkDeadline].filter(owner => owner !== null && Number.isFinite(owner.deadline));
         if (owners.length === 0) return;
         const owner = owners.reduce((a, b) => a.deadline <= b.deadline ? a : b);
         this.timer = this.clock.set(() => {
@@ -162,6 +166,7 @@ function unavailable() {
         speech: { open: refuse, close: () => {}, flush: () => {}, release: () => {} },
         // With no audit owner a fault has nowhere to be kept, and keeping it
         // is never a condition of the session's next step.
+        callNotice: () => {},
         audit: { fault: () => {} },
         transcript: refuse
     };

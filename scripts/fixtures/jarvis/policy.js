@@ -76,7 +76,7 @@ function mutant(file, name, needle, replacement, check, consumer = path.basename
     const folder = path.join(outer, "backend");
     fs.mkdirSync(folder);
     const backend = path.join(plugin, "backend");
-    for (const sibling of fs.readdirSync(backend).filter(name => name.endsWith(".js")))
+    for (const sibling of fs.readdirSync(backend).filter(name => /\.js(on)?$/.test(name)))
         fs.copyFileSync(path.join(backend, sibling), path.join(folder, sibling));
     for (const beside of ["AccountProviders.js", "manifest.json"])
         fs.copyFileSync(path.join(plugin, beside), path.join(outer, beside));

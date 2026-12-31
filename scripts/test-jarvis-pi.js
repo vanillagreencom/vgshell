@@ -137,7 +137,7 @@ world(async () => {
         fs.mkdirSync(path.join(copy, "backend"));
         for (const name of fs.readdirSync(plugin).filter(name => name.endsWith(".js") || name === "manifest.json"))
             fs.copyFileSync(path.join(folder, name), path.join(copy, name));
-        for (const name of fs.readdirSync(path.join(folder, "backend")).filter(name => name.endsWith(".js") || name === "mcp-shim"))
+        for (const name of fs.readdirSync(path.join(folder, "backend")).filter(name => /\.js(on)?$/.test(name) || name === "mcp-shim"))
             fs.copyFileSync(path.join(folder, "backend", name), path.join(copy, "backend", name));
         fs.cpSync(path.join(folder, "backend/skills"), path.join(copy, "backend/skills"), { recursive: true });
         for (const [relative, changes] of Object.entries(edits)) {

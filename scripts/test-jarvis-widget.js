@@ -125,7 +125,7 @@ function verify(view) {
     for (const [label, sound, targets] of [
         ["no reading", { kind: "none" }, []],
         ["digital silence", { kind: "silent", device: "fixture microphone" }, [["vgs.jarvis", "Settings/microphone"]]],
-        ["no pause", { kind: "unbroken" }, [["vgs.jarvis", "Settings/holdToTalk"], ["vgs.sound", ""]]]
+        ["no pause", { kind: "unbroken", deadline: 1 }, [["vgs.jarvis", "Settings/holdToTalk"]]]
     ]) {
         const line = view.inputLine(sound);
         assert.equal(line === "", targets.length === 0, label + ": a line only for a reading");

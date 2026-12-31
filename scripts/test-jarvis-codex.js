@@ -934,7 +934,7 @@ world(async () => {
         fs.mkdirSync(path.join(folder, "backend"));
         for (const name of fs.readdirSync(plugin).filter(name => name.endsWith(".js") || name === "manifest.json"))
             fs.copyFileSync(path.join(plugin, name), path.join(folder, name));
-        for (const name of fs.readdirSync(path.join(plugin, "backend")).filter(name => name.endsWith(".js") || name === "mcp-shim"))
+        for (const name of fs.readdirSync(path.join(plugin, "backend")).filter(name => /\.js(on)?$/.test(name) || name === "mcp-shim"))
             fs.copyFileSync(path.join(plugin, "backend", name), path.join(folder, "backend", name));
         fs.cpSync(path.join(plugin, "backend/skills"), path.join(folder, "backend/skills"), { recursive: true });
         const target = path.join(folder, relative);

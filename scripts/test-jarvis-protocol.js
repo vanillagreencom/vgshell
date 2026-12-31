@@ -178,7 +178,11 @@ for (const reach of [{ kind: "main" }, mainReach.reach, { kind: "satellite", hos
     ...["package-old", "forward-confirm-invalid"].map(cause => ({ kind: "satellite", host: "cachy", reachable: true, cause, checkedAt: null })),
     ...["no-home", "package", "not-set-up", "home-link", "home-kind", "home-unreadable", "package-old", "package-unread"].map(cause => ({ kind: "unavailable", host: "", cause }))])
     assert.equal(JSON.stringify(Protocol.accept(changed(mainReach, { reach }), "daemon").reach), JSON.stringify(reach));
+const callNotice = { v: 1, type: "call-notice", gen: 0, revision: hello.revision, reason: "unbroken" };
+assert.equal(JSON.stringify(Protocol.accept(JSON.stringify(callNotice), "daemon")), JSON.stringify(callNotice));
 const cases = [
+    ["call-notice-direction", JSON.stringify(callNotice), "shell", "direction-call-notice"],
+    ["call-notice-reason", changed(callNotice, { reason: "other" }), "daemon", "call-notice"],
     ["main-reach-direction", JSON.stringify(mainReach), "shell", "direction-main-reach"],
     ["main-reach-home-missing", changed(mainReach, { home: undefined }), "daemon", "shape-main-reach"],
     ["main-reach-home", changed(mainReach, { home: "~/Jarvis\n" }), "daemon", "main-reach-home"],
@@ -1003,7 +1007,7 @@ try {
         ["key-type", 'fail("key-" + shortcut);', ';', "key-type"],
         ["intent-direction", 'if (direction !== "shell") fail("direction-intent");',
             'if (false) fail("direction-intent");', "intent-direction"],
-        ["intent-name", 'if (["talk-down", "talk-up", "voice-mute", "hide", "show", "stop", "close", "new-conversation", "voice-check", "owner-asks-refresh", "home-drift", "main-host-read", "console-shown", "console-hidden"].indexOf(message.intent) === -1) fail("intent");',
+        ["intent-name", 'if (["talk-down", "talk-up", "voice-mute", "hide", "show", "send", "stop", "close", "new-conversation", "voice-check", "owner-asks-refresh", "home-drift", "main-host-read", "console-shown", "console-hidden"].indexOf(message.intent) === -1) fail("intent");',
             'if (false) fail("intent");', "intent-name"],
         ["main-reach-checked-at", '&& (value.checkedAt === null || typeof value.checkedAt === "string" && /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$/.test(value.checkedAt));',
             ';', "main-reach-checked-at"],

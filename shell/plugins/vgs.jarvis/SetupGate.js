@@ -525,7 +525,7 @@ function voiceCheck(value, check, talk) {
 function talkHint(holdToTalk, talk) {
     if (talk === null) return "Set the [Talk key](page:vgs.jarvis/Settings/Keys) in the Keys section";
     if (Commons.PageReference.parse(talk).page !== "") return talk;
-    return holdToTalk ? "Hold " + talk + " while you speak" : "Press " + talk + " to talk, then press again to finish speaking";
+    return holdToTalk ? "Hold " + talk + " while you speak" : "Press " + talk + " to talk, then press again to close the call";
 }
 
 // Each cause a failed local voice setup records (setup-local

@@ -26,6 +26,7 @@ const { PCM_RATE } = require("./Audio.js");
 const Realtime = require("./Realtime.js");
 const GeminiLive = require("./GeminiLive.js");
 const ElevenLabs = require("./ElevenLabs.js");
+const TurnEnd = require("./TurnEnd.js");
 const TaskVoice = require("./TaskVoice.js");
 const Redact = require("./Redact.js");
 const WebSearch = require("./WebSearch.js");
@@ -100,8 +101,8 @@ const PROGRESS_AFTER_MS = 4000;
 // The one sentence a voice preview speaks.
 const PREVIEW_LINE = "This is how I sound when I answer you.";
 const HISTORY_TURNS = 40;
-// Leave the frame at the floor available for a continuation.
-const FIRST_OUTPUT_MS = 1220;
+// Leave the frame at the end of the wait available for a continuation.
+const FRAME_MS = 20;
 const VOICE_GROWTH_MS = 6000;
 const VOICE_TURN_CHARS = 65536;
 
@@ -1173,6 +1174,10 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                     if (event === null || typeof event !== "object") fail("transcript");
                     if (event.kind === "heard") {
                         utterance.collection?.done("collect-heard");
+                    } else if (event.kind === "sending" && typeof event.on === "boolean") {
+                        dispatch({ type: "input-sending", gen: e.gen, op: e.op, on: event.on });
+                    } else if (event.kind === "unbroken") {
+                        dispatch({ type: "input-unbroken", gen: e.gen, op: e.op });
                     } else if (event.kind === "partial" && typeof event.text === "string") {
                         if (!Number.isSafeInteger(event.rev) || event.rev <= rev) fail("transcript-revision");
                         rev = event.rev;
@@ -1699,11 +1704,14 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         wakeVoice(c, voice);
     }
 
+    // When a pause since the last sound sends the words.
+    function voiceEnd(voice) { return voice.last + TurnEnd.wait(voice.text) + FRAME_MS; }
+
     function wakeVoice(c, voice) {
         if (voice.timer !== null) clock.clear(voice.timer);
         voice.timer = null;
         if (voice.waiting.length === 0 || voice.parts.length > 0) return;
-        const left = voice.last + FIRST_OUTPUT_MS - clock.now();
+        const left = voiceEnd(voice) - clock.now();
         if (left > 0) {
             voice.timer = clock.set(() => wakeVoice(c, voice), left);
             return;
@@ -1716,9 +1724,40 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         }
     }
 
+    // Session's look while the pause runs: about to send for the last part
+    // of the wait, then sent, also where a sound held no words.
+    function pauseVoice(voice) {
+        if (voice.pause !== null) clock.clear(voice.pause);
+        voice.pause = null;
+        if (voice.parts.length > 0 || !voice.waits) return;
+        const end = voiceEnd(voice);
+        const at = (when, next) => { voice.pause = clock.set(() => { voice.pause = null; next(); }, Math.max(0, when - clock.now())); };
+        const sent = () => at(end, () => sentVoice(voice));
+        if (voice.soon) { sent(); return; }
+        at(end - TurnEnd.SOON_MS, () => {
+            voice.soon = true;
+            dispatch({ type: "input-sending", ...voice.capture, on: true });
+            sent();
+        });
+    }
+    function sentVoice(voice) {
+        if (voice.pause !== null) clock.clear(voice.pause);
+        voice.pause = null;
+        voice.soon = voice.waits = false;
+        dispatch({ type: "input-sending", ...voice.capture, on: false, sent: true });
+    }
+    // The user speaks, or speaks on, or this input is over.
+    function resumeVoice(voice) {
+        if (voice.pause !== null) clock.clear(voice.pause);
+        voice.pause = null;
+        voice.soon = false;
+        if (voice.waits) dispatch({ type: "input-sending", ...voice.capture, on: false });
+    }
+
     function closeVoice(c, voice) {
         if (voice.started) return;
         voice.started = true;
+        if (voice.waits) sentVoice(voice);
         if (voice.text !== "") voiceUserCaption(c, voice, "final");
     }
 
@@ -1726,6 +1765,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         const voice = c.voiceTurn;
         c.voiceTurn = null;
         if (voice === null) return;
+        resumeVoice(voice);
         if (voice.timer !== null) clock.clear(voice.timer);
         voice.timer = null;
         for (const { deliver } of voice.waiting.splice(0)) deliver(false);
@@ -1756,7 +1796,10 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         if (sink.inputSegment === undefined) {
             const previous = c.voiceTurn;
             const speaking = state().playback.kind === "playing";
-            if (previous === null || previous.started || speaking || now - previous.first >= VOICE_GROWTH_MS) {
+            // A late timer cannot let new sound join words whose wait is over.
+            if (previous !== null && previous.waits && previous.parts.length === 0 && now >= voiceEnd(previous)) sentVoice(previous);
+            // However long the words are, more join them while they wait.
+            if (previous === null || previous.started || speaking || !previous.waits && now - previous.first >= VOICE_GROWTH_MS) {
                 if (previous !== null || speaking) {
                     if (previous !== null) closeVoice(c, previous);
                     // A relayed answer can be playing without a
@@ -1764,14 +1807,33 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                     dispatch({ type: "interrupt", preserveInput: true });
                     discardVoice(c);
                 }
-                c.voiceTurn = { first: now, last: now, text: "", id: null, delegation: null, parts: [],
-                    started: false, timer: null, waiting: [] };
+                // waits: no pause has sent the words. since: the first sound
+                // after the last pause that did.
+                c.voiceTurn = { first: now, last: now, since: now, unbroken: false, text: "", id: null, delegation: null, parts: [],
+                    started: false, timer: null, waiting: [], waits: true, pause: null, soon: false, capture };
             }
             const voice = c.voiceTurn;
-            sink.inputSegment = { voice, capture, result: null, closed: false };
+            if (!voice.waits && voice.parts.length === 0) {
+                voice.since = now;
+                voice.unbroken = false;
+            }
+            voice.capture = capture;
+            resumeVoice(voice);
+            sink.inputSegment = { voice, result: null, closed: false };
             voice.parts.push(sink.inputSegment);
         }
-        sink.inputSegment.voice.last = now;
+        const voice = sink.inputSegment.voice;
+        voice.last = now;
+        // Audio's own report starts again at each short gap, as a television
+        // has them. Only a pause that sends the words ends this count.
+        if (voice.unbroken || voice.started || now - voice.since < TurnEnd.UNBROKEN_MS) return;
+        voice.unbroken = true;
+        if (!voice.waits) {
+            // Sound after the send has held the answer back as long.
+            voice.waits = true;
+            resumeVoice(voice);
+        }
+        dispatch({ type: "input-unbroken", ...voice.capture });
     }
 
     function voiceEnded(c, sink, committed) {
@@ -1793,13 +1855,10 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     function takeVoiceResults(c, voice) {
         if (conversation !== c || voice !== c.voiceTurn) return;
         const old = voice.text;
-        // A delayed result can unblock words from a later recorder.
-        let capture;
         while (voice.parts.length !== 0 && voice.parts[0].closed && voice.parts[0].result !== null) {
             const part = voice.parts.shift();
             const result = part.result;
             if (result.text === "") continue;
-            capture = part.capture;
             if (voice.text.length + result.text.length + (voice.text === "" ? 0 : 1) > VOICE_TURN_CHARS) fail("live=turn-size");
             voice.id ??= result.id;
             voice.delegation = result.id;
@@ -1807,10 +1866,12 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         }
         if (voice.text !== old) {
             if (old !== "") dispatch({ type: "interrupt", preserveInput: true });
+            voice.waits = !voice.started;
             c.live.select(voice.delegation);
             voiceUserCaption(c, voice, "partial");
-            c.liveOpen.events.delegation({ id: voice.delegation, text: voice.text, continuing: true, capture });
+            c.liveOpen.events.delegation({ id: voice.delegation, text: voice.text, continuing: true });
         }
+        if (!voice.started) pauseVoice(voice);
         wakeVoice(c, voice);
     }
 
@@ -2943,7 +3004,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                     router.turnAdmission(admitVoiceTool);
                     sink.speechFrame = (onset, confirmedOverlap) => {
                         if (conversation === c && (sink.inputSegment !== undefined || onset && state().approval.kind !== "held"))
-                            voiceFrame(c, sink, e.op, confirmedOverlap);
+                            voiceFrame(c, sink, { gen: e.gen, op: e.op }, confirmedOverlap);
                     };
                     sink.speechEnd = committed => voiceEnded(c, sink, committed);
                 }

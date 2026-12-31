@@ -3,7 +3,7 @@
 
 // Shell produces hello, intent, indicator, shown, requirements-scan, tui-state and reply. Voice confirmation
 // is daemon-internal. Daemon produces status/state/devices/echo-cancel/homes/voices/instructions/home-drift/replies/start-text/level/audio-fault,
-// request, tasks, task-answer, model-fallback, voice-renewal, allow, display and transcript. A line excludes its LF.
+// request, tasks, task-answer, model-fallback, call-notice, voice-renewal, allow, display and transcript. A line excludes its LF.
 // A transcript is one speaker's caption segment: partial text grows under
 // a rising rev; final closes the segment.
 var MAX_LINE_BYTES = 256 * 1024;
@@ -862,7 +862,7 @@ function accept(line, direction) {
             keys(message, fields, "talk-cancel");
         } else {
             keys(message, fields, "intent");
-            if (["talk-down", "talk-up", "voice-mute", "hide", "show", "stop", "close", "new-conversation", "voice-check", "owner-asks-refresh", "home-drift", "main-host-read", "console-shown", "console-hidden"].indexOf(message.intent) === -1) fail("intent");
+            if (["talk-down", "talk-up", "voice-mute", "hide", "show", "send", "stop", "close", "new-conversation", "voice-check", "owner-asks-refresh", "home-drift", "main-host-read", "console-shown", "console-hidden"].indexOf(message.intent) === -1) fail("intent");
         }
         break;
     case "shown":
@@ -1054,6 +1054,11 @@ function accept(line, direction) {
         if (direction !== "daemon") fail("direction-model-fallback");
         keys(message, ["v", "type", "gen", "revision", "saved", "used"], "model-fallback");
         if (typeof message.saved !== "string" || message.saved === "" || typeof message.used !== "string") fail("model-fallback");
+        break;
+    case "call-notice":
+        if (direction !== "daemon") fail("direction-call-notice");
+        keys(message, ["v", "type", "gen", "revision", "reason"], "call-notice");
+        if (message.reason !== "unbroken") fail("call-notice");
         break;
     case "status":
         if (direction !== "daemon") fail("direction-status");

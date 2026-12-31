@@ -2708,37 +2708,24 @@ async function cases(kit, server, only = null, mutation = false) {
             "toggle sends local turn-detection admission to each utterance");
     }, { holdToTalk: false });
 
-    for (const [name, words, delay] of [["empty", "", 0],
-        ...[0, 200, 500, 1000].map(ms => ["speech", "What time is it?", ms])]) {
+    // A press closes the call and drops the words the recorder still holds.
+    for (const [name, words] of [["empty", ""], ["speech", "What time is it?"]]) {
         await run("second-talk-" + name, async w => {
             const before = server.requests.length;
             control.utterances.push(utterance(words, words === "" ? [] : [words]));
-            if (words !== "") {
-                w.dictation.text = words;
-                control.utterances.push(utterance(""));
-            }
+            w.dictation.text = words;
             w.runner.dispatch({ type: "talk-down" });
             await until(() => w.s().capture.kind === "open", "the initial press opens the microphone");
             w.runner.dispatch({ type: "talk-up" });
             w.advanceRunner(w.Session.TOGGLE_DEBOUNCE_MS);
             if (words !== "") await until(() => w.partials.at(-1) === words, "the local voice heard the words");
-            w.advanceRunner(delay);
             w.runner.dispatch({ type: "talk-down" });
             w.runner.dispatch({ type: "talk-up" });
-            if (words === "") {
-                await until(() => w.s().conversation.kind === "ended", "the empty final closes the call");
-                assert.equal(server.requests.length, before);
-            } else {
-                const body = await requested(w, before + 1, "the second Talk press commits the recording",
-                    () => w.s().conversation.kind === "ended");
-                assert.deepEqual(user(body), [words]);
-                assert.equal(w.s().conversation.kind, "active");
-                server.replies.push(text("It is noon."));
-                await replyPlays(w, "the local voice answers after " + delay + " ms");
-                await playOut(w);
-                assert.deepEqual(control.spoken, ["It is noon."]);
-                assert.equal(server.requests.length, before + 1);
-            }
+            assert.equal(w.s().conversation.kind, "ended", "the press closes the call");
+            await until(() => w.s().capture.kind === "closed", "the recorder closes");
+            await turn();
+            assert.equal(server.requests.length, before, "the words are dropped");
+            assert.equal(w.dictation.calls.includes("dictation.stop"), false);
         }, { holdToTalk: false, fixture: { dictation: words !== "" } });
     }
 
@@ -5477,6 +5464,9 @@ const REFUSED_VOICES = [
 // deliver the recognized segment. Keep the brain and the turn gate real.
 async function groupToggleSpeech(root, server) {
     const kit = Fixture.copy(root);
+    const TurnEnd = require(path.join(kit.folder, "backend/TurnEnd.js"));
+    for (const [words, wait] of [["Turn the lights on.", 1200], ["What is this for?", 1200], ["", 1200], ["Open the browser and", 3000], ["So I need, um...", 3000]])
+        assert.equal(TurnEnd.wait(words), wait, words);
     const adapters = {
         realtime: require(path.join(kit.folder, "backend/Realtime.js")),
         gemini: require(path.join(kit.folder, "backend/GeminiLive.js"))
@@ -5484,7 +5474,7 @@ async function groupToggleSpeech(root, server) {
     for (const { setting, account: provider, base } of REFUSED_VOICES) {
         const accounts = { ...elevenAccounts, resolve: id => ({ id, provider, source: { kind: "keyring",
             reference: { provider, account: id, origin: new URL(base.replace("wss:", "https:")).origin } } }) };
-        for (const delay of [200, 0, 500, 1000]) {
+        for (const scenario of ["press", "finished", "unfinished", "joined", "long", "send-in-noise", "noise-after-the-send"]) {
             let events, sink;
             const answers = [];
             adapters[setting].create = () => ({
@@ -5502,29 +5492,98 @@ async function groupToggleSpeech(root, server) {
                     open(e, done) { sink = w.engine.captureSink(e); done(); },
                     close(e, done) { done({ speech: true }); }
                 };
+                const say = (id, words) => {
+                    sink.speechFrame(true);
+                    const segment = sink.inputSegment;
+                    sink.speechEnd(true);
+                    events.recognized(segment, id, words);
+                };
+                const sound = ms => {
+                    for (let at = 0; at < ms; at += 100) {
+                        sink.speechFrame(sink.inputSegment === undefined);
+                        w.advanceRunner(100);
+                    }
+                    sink.speechFrame(false);
+                };
+                const ended = (id, words) => {
+                    const segment = sink.inputSegment;
+                    sink.speechEnd(true);
+                    events.recognized(segment, id, words);
+                };
+                const where = setting + " " + scenario;
                 w.runner.dispatch({ type: "talk-down" });
                 w.advanceRunner(1000);
-                sink.speechFrame(true);
-                const segment = sink.inputSegment;
-                sink.speechEnd(true);
-                events.inputEnded({ capture: w.s().capture.op, empty: false });
                 const first = server.requests.length;
-                events.recognized(segment, "first", "What time is it?");
-                assert.deepEqual(user(await requested(w, first + 1, "the brain has the words")), ["What time is it?"]);
-                assert.equal(w.s().capture.kind, "open");
-                assert.equal(w.Session.phaseOf(w.s()), "thinking");
-                const capture = w.s().capture.op;
-                w.advanceRunner(delay);
-                w.runner.dispatch({ type: "talk-down" });
-                assert.equal(w.s().conversation.kind, "active", setting + " Talk after " + delay + " ms keeps the request");
-                assert.notEqual(w.s().capture.op, capture, "Talk finishes the original recording");
-                assert.equal(w.s().turn.kind, "thinking");
-                assert.deepEqual(answers, []);
-                server.replies.push(text("It is noon."));
-                w.advanceRunner(1500 - delay);
+                const words = ["press", "finished", "noise-after-the-send"].includes(scenario) ? "What time is it?" : "Tell me about the";
+                say("first", words);
+                events.inputEnded({ capture: w.s().capture.op, empty: false });
+                assert.deepEqual(user(await requested(w, first + 1, "the brain has the words")), [words]);
+                if (scenario === "press") {
+                    w.runner.dispatch({ type: "talk-down" });
+                    assert.equal(w.s().conversation.kind, "ended", where + ": the press closes the call");
+                    w.advanceRunner(4000);
+                    await turn();
+                    assert.deepEqual(answers, [], where);
+                    continue;
+                }
+                if (scenario === "joined") {
+                    w.advanceRunner(2800);
+                    say("second", "history of the moon.");
+                    const body = await requested(w, first + 2, "the joined request");
+                    assert.equal(user(body).at(-1), "Tell me about the history of the moon.", where);
+                }
+                // A request longer than any one join, still inside its wait.
+                if (scenario === "long") {
+                    w.advanceRunner(300);
+                    sound(4000);
+                    ended("second", "history of the");
+                    await requested(w, first + 2, "the longer request");
+                    w.advanceRunner(2500);
+                    say("third", "moon.");
+                    const body = await requested(w, first + 3, "the whole request");
+                    assert.equal(user(body).at(-1), "Tell me about the history of the moon.", where);
+                }
+                // A television: sound with short gaps, no pause that sends.
+                if (scenario === "send-in-noise") {
+                    for (let at = 0; at < 14300; at += 1300) {
+                        w.advanceRunner(300);
+                        sound(1000);
+                        ended("gap-" + at, "");
+                    }
+                    assert.equal(w.Session.canSend(w.s()), false, where + ": no Send before 15 s");
+                    w.advanceRunner(300);
+                    sound(1000);
+                    assert.deepEqual([w.Session.phaseOf(w.s()), w.Session.canSend(w.s())], ["listening", true], where + ": gaps do not restart the count");
+                    const noisy = sink;
+                    const segment = noisy.inputSegment;
+                    w.runner.dispatch({ type: "send" });
+                    noisy.speechEnd(true);
+                    w.advanceRunner(500);
+                    events.recognized(segment, "second", "history of the moon.");
+                    const body = await requested(w, first + 2, "the rest of the words");
+                    assert.equal(user(body).at(-1), "Tell me about the history of the moon.", where);
+                    assert.deepEqual([w.s().turn.kind, w.s().capture.kind, sink === noisy], ["thinking", "closed", true],
+                        where + ": the noise cannot reach the sent request");
+                }
+                if (scenario === "noise-after-the-send") {
+                    for (const ms of [600, 640]) w.advanceRunner(ms);
+                    const look = () => [w.Session.phaseOf(w.s()), w.Session.offersStop(w.s()), w.Session.canSend(w.s())];
+                    assert.deepEqual(look(), ["thinking", true, false], where);
+                    sound(14800);
+                    assert.deepEqual(look(), ["thinking", true, false], where + ": sound after the send changes nothing at first");
+                    sound(200);
+                    assert.deepEqual(look(), ["listening", false, true], where + ": then Send frees the answer it holds back");
+                    ended("noise", "");
+                }
+                server.replies.push(text("Done."));
+                const wait = scenario === "unfinished" ? 3000 : scenario === "send-in-noise" ? 720 : 1220;
+                w.advanceRunner(wait - 20);
+                await turn();
+                assert.deepEqual(answers, [], where + ": no answer before the wait ends");
+                w.advanceRunner(40);
                 await until(() => w.s().turn.kind === "none", "the reply finishes");
-                assert.deepEqual(answers, ["It is noon."]);
-                assert.equal(server.requests.length, first + 1);
+                assert.deepEqual(answers, ["Done."], where);
+                assert.equal(w.s().capture.kind, "open", where + ": the call listens again");
                 assert.deepEqual(w.faults, []);
             } finally {
                 await w.close();

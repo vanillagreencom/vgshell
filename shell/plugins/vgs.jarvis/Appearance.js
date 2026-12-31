@@ -124,6 +124,12 @@ var STATES = {
         palette: { top: "#40d4ff", upper: "#4a7dff", lower: "#8a4dff", bottom: "#e0409a", core: "#0f5f86", hot: "#c8f4ff" },
         amp: 0.16, flow: 0.08, quarterTurn: 8000, levelFlow: 0.7, drive: "capture", driveAmp: 0.12, driveScatter: 0.8, driveBright: 0.35
     },
+    // About to send, a pause after the user's words: the ring draws together,
+    // smooth and still, and opens again when the user speaks on.
+    sending: {
+        palette: { top: "#6fb0ff", upper: "#5262f4", lower: "#5a82e6", bottom: "#8a49bf", core: "#134578", hot: "#d0f4ff" },
+        radius: 0.6, amp: 0.05, scatter: 0.3, flow: 0.06, quarterTurn: 4000
+    },
     thinking: {
         palette: { top: "#9a8cff", upper: "#5a46e8", lower: "#2ab7c8", bottom: "#3f58d8", core: "#162a6a", hot: "#d9f3ff" },
         amp: 0.13, scatter: 0.7, flow: 0.12, quarterTurn: 1750, sparks: 0.02
@@ -399,7 +405,7 @@ var TOKENS = {
         // beside the orb, top to bottom: one padding on every side, so Stop
         // alone stands on a circle.
         pill: {
-            padding: length(9),
+            padding: length(2),
             radius: length("mul({plate.full}, {shape.round})")
         }
     },

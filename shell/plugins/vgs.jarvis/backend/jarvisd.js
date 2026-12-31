@@ -620,6 +620,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
     ports.playback = audio.playbackPort;
     ports.voiceMute = { store: storeVoiceMute };
     ports.hidden = { store: storeHidden };
+    ports.callNotice = reason => write({ v: 1, type: "call-notice", gen: runner.state.gen, revision: context.revision, reason });
     // Session's fault rows reach the audit owner the first hello creates. A
     // refused row is logged by its key and never holds the session.
     ports.audit = { fault(e) {

@@ -17,6 +17,8 @@ mono. Ids are positive integers; each new request takes a larger id.
        {type:"end", id}; {type:"abort", id};
        {type:"speak", id, speaker} + one sentence's UTF-8 text
   out: {type:"ready"} once; {type:"heard", id} at continuous VAD onset;
+       {type:"sending", id, on} shortly before a pause ends the turn, off when
+       the user speaks on; {type:"unbroken", id} once, for speech no pause has ended;
        {type:"partial", id, text, rev}; {type:"ended", id, speech};
        {type:"checked", id, result}; {type:"audio", id} + samples;
        {type:"spoken", id, rate}; {type:"failed", id?, cause}
@@ -40,6 +42,7 @@ import importlib.util
 import json
 import math
 import os
+import re
 from pathlib import Path
 import struct
 import subprocess
@@ -56,8 +59,21 @@ PAYLOAD_BYTES = 64 * 1024
 # Plan § 3.10 bounds maxUtteranceSeconds at 120; the VAD buffer holds as much.
 UTTERANCE_SAMPLES = 120 * RATE
 VAD_WINDOW = 512
-# Retry semantic completion after more silence, without a wall-clock timer.
-TURN_INTERVAL = RATE // 2
+# When a pause ends the turn, shared with the cloud voices (TurnEnd.js). Every
+# wait counts captured samples, never a wall clock.
+TURN_END = json.loads((HERE / "turn-end.json").read_text())
+FINISHED, UNFINISHED, SOON, UNBROKEN = (
+    TURN_END[key] * RATE // 1000 for key in ("finishedMs", "unfinishedMs", "soonMs", "unbrokenMs"))
+# The quiet after which the turn model judges the sentence, once a pause.
+JUDGE = RATE // 2
+# Voice activity names new speech only after a quarter second of it. Sound
+# that has just begun when a wait ends gets this long to prove itself, so a
+# pause as long as the wait still joins. Its level rule is the cloud voices'
+# (Audio.js CLOUD_SPEECH_PEAK, CLOUD_SPEECH_RATIO).
+ONSET = 3 * RATE // 10
+ONSET_FRAME = RATE // 50
+ONSET_PEAK = 512 / 32768
+ONSET_RATIO = 3
 # The role of each engine the sidecar loads. A tier holds one engine for each
 # role and no other, so setup downloads no model the sidecar leaves unloaded.
 ROLES = {"piper": "tts", "kokoro": "tts", "silero": "vad", "nemotron": "captions",
@@ -178,16 +194,24 @@ class Utterance:
         self.detect_turn = detect_turn
         self.samples = array("f")
         self.offset = 0
-        self.last_turn = 0
+        self.received = 0
         self.has_segment = False
         self.reported_speech = False
+        # The captured sample at which the last speech ended, and the turn
+        # model's answer for the pause since then, None before it is asked.
+        self.speech_end = 0
+        self.finished = None
+        self.soon = False
+        # The captured sample at which the utterance's first speech began.
+        self.speech_start = None
+        self.reported_unbroken = False
         self.text = ""
         self.rev = 0
         self.stream = speech.captions.create_stream()
         self.stream.set_option("language", "en")
         speech.vad.reset()
 
-    def push(self, received, on_speech=None):
+    def push(self, received, tell=lambda header: None):
         # Quiet listening has no utterance to retain. The turn model reads
         # only the last eight seconds, so discard older leading silence.
         if not self.has_segment and not self.speech.vad.is_speech_detected():
@@ -195,10 +219,10 @@ class Utterance:
             if discard:
                 del self.samples[:discard]
                 self.offset = max(0, self.offset - discard)
-                self.last_turn = max(0, self.last_turn - discard)
         if len(self.samples) + len(received) > UTTERANCE_SAMPLES:
             raise Failed("utterance-too-long")
         self.samples.extend(received)
+        self.received += len(received)
         speech = self.speech
         # is_speech_detected reports active speech, not a queued segment.
         # A max-duration segment must not end a turn while speech continues.
@@ -208,11 +232,14 @@ class Utterance:
             self.offset += VAD_WINDOW
             while not speech.vad.empty():
                 self.has_segment = True
+                # A closed segment leaves out the quiet that closed it, and
+                # its start counts from the VAD's reset.
+                # https://github.com/k2-fsa/sherpa-onnx/blob/v1.13.8/sherpa-onnx/csrc/voice-activity-detector.cc
+                self.speech_end = speech.vad.front.start + len(speech.vad.front.samples)
                 speech.vad.pop()
             if self.detect_turn and not self.reported_speech and (self.has_segment or speech.vad.is_speech_detected()):
                 self.reported_speech = True
-                if on_speech is not None:
-                    on_speech()
+                tell({"type": "heard"})
         # The pinned sherpa-onnx API keeps model state on this stream. Its
         # first word may follow VAD onset by several listen blocks.
         # https://github.com/k2-fsa/sherpa-onnx/blob/v1.13.8/sherpa-onnx/python/csrc/online-recognizer.cc
@@ -225,15 +252,46 @@ class Utterance:
             self.text = text
             self.rev += 1
             partial = {"type": "partial", "text": text, "rev": self.rev}
-        ended = False
-        if self.detect_turn and self.has_segment and not speech.vad.is_speech_detected() \
-                and len(self.samples) - self.last_turn >= TURN_INTERVAL:
-            self.last_turn = len(self.samples)
-            probability = speech.turn(self.samples)
+        return partial, self.detect_turn and self.turn_ended(tell)
+
+    def turn_ended(self, tell):
+        """Whether the present pause has lasted long enough to send the words."""
+        if self.speech.vad.is_speech_detected():
+            self.finished = None
+            self.near(False, tell)
+            if self.speech_start is None:
+                self.speech_start = self.received
+            # A shorter pause, as a television has them, ends nothing.
+            if not self.reported_unbroken and self.received - self.speech_start >= UNBROKEN:
+                self.reported_unbroken = True
+                tell({"type": "unbroken"})
+            return False
+        if not self.has_segment:
+            return False
+        quiet = self.received - self.speech_end
+        if self.finished is None and quiet >= JUDGE:
+            probability = self.speech.turn(self.samples)
             if not math.isfinite(probability) or not 0 <= probability <= 1:
                 raise Failed("turn-probability")
-            ended = probability >= 0.5
-        return partial, ended
+            self.finished = probability >= 0.5
+        # A caption's last word can follow the speech by a second, so the
+        # words are read again until the wait ends.
+        words = re.findall(r"[^\W\d_']+(?:'[^\W\d_]+)*", self.text.lower())
+        wait = UNFINISHED if self.finished is False or words and words[-1] in TURN_END["openWords"] else FINISHED
+        self.near(quiet >= wait - SOON, tell)
+        return quiet >= wait and (quiet >= wait + ONSET or not self.sound_begins(quiet))
+
+    def sound_begins(self, quiet):
+        """Whether the pause's last quarter second stands above its room."""
+        pause = self.samples[-quiet:]
+        peaks = [max(map(abs, pause[at:at + ONSET_FRAME])) for at in range(0, len(pause) - ONSET_FRAME + 1, ONSET_FRAME)]
+        recent = ONSET // ONSET_FRAME
+        return max(peaks[-recent:]) >= max(ONSET_PEAK, ONSET_RATIO * min(peaks))
+
+    def near(self, soon, tell):
+        if soon != self.soon:
+            self.soon = soon
+            tell({"type": "sending", "on": soon})
 
     def heard(self):
         """Whether voice activity found speech: a segment it closed, or one the
@@ -399,7 +457,7 @@ def serve(reader, writer, speech):
                     continue
                 continue
             try:
-                partial, ended = utterances[ident].push(little(received), lambda: send(writer, {"type": "heard", "id": ident}))
+                partial, ended = utterances[ident].push(little(received), lambda header: send(writer, {**header, "id": ident}))
                 if partial is not None:
                     send(writer, {**partial, "id": ident})
                 if ended:

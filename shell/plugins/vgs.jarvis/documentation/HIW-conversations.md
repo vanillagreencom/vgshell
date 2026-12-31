@@ -13,7 +13,9 @@ flowchart LR
 
 ## Closing Talk
 
-Press Talk again while listening to finish your recording. Jarvis answers any speech it heard. With Hold to talk on, release the key to finish. A silent recording closes the call, except when answering a confirmation card. Close Jarvis ends the call even while a reply or approval is pending.
+Press Talk again to close the call, whatever Jarvis is doing. Words it has not answered are dropped. While a confirmation card is showing, Talk records your answer instead. With Hold to talk on, releasing the key sends your words, and a silent recording closes the call, except when answering a confirmation card. Close Jarvis ends the call even while a reply or approval is pending.
+
+When the sound never pauses long enough, Jarvis Voice closes the call after about two minutes and sends nothing. A notice says so.
 
 After 30 quiet minutes, Jarvis Voice closes the microphone and voice connection automatically. In that case, the next call can continue the context the AI model kept in memory.
 

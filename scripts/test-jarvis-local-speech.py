@@ -14,6 +14,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 from pathlib import Path
 import struct
 import subprocess
@@ -27,6 +28,7 @@ from unittest.mock import patch
 REPO = Path(__file__).resolve().parents[1]
 PLUGIN = REPO / "shell/plugins/vgs.jarvis"
 SOURCE = PLUGIN / "backend/local-speech.py"
+TURN_END = PLUGIN / "backend/turn-end.json"
 # Loading the sidecar must leave no bytecode in the plugin tree.
 sys.dont_write_bytecode = True
 
@@ -51,6 +53,7 @@ def load(text=None):
         (folder / "backend").mkdir()
         path = folder / "backend/local-speech.py"
         path.write_text(text)
+        shutil.copy(TURN_END, path.parent)
     loader = importlib.machinery.SourceFileLoader("local_speech_" + str(abs(hash(str(path)))), str(path))
     spec = importlib.util.spec_from_loader(loader.name, loader)
     value = importlib.util.module_from_spec(spec)
@@ -299,19 +302,19 @@ class LiveVad(Vad):
 
 def streaming_cases(m):
     for mode, active in [(False, False), (True, False), (True, True)]:
-        captions = Captions(["draft", "revised draft", "revised draft"])
+        captions = Captions(["draft"] + ["revised draft"] * 4)
         turns = []
 
         def completion(samples):
             turns.append(len(samples))
-            return 0.2 if len(turns) == 1 else 0.8
+            return 0.8
 
         model = speech(m, [], captions=captions, turn=completion)
         model.vad = LiveVad(active)
         output = io.BytesIO()
         messages = [({"type": "listen", "id": 1, "detect": mode},)]
         # Complete VAD windows let the second block expose its ended segment.
-        messages += [({"type": "audio", "id": 1}, floats(8192)) for _ in range(3)]
+        messages += [({"type": "audio", "id": 1}, floats(8192)) for _ in range(5)]
         prefix = b"".join(frame(*message) for message in messages)
         # The input yields its final end frame only after observing the output
         # already drawn during capture. This proves partials precede key up.
@@ -324,7 +327,7 @@ def streaming_cases(m):
                     if mode:
                         expected.insert(0, {"type": "heard", "id": 1})
                     if mode and not active:
-                        expected.append({"type": "ended", "id": 1, "speech": True})
+                        expected += [{"type": "sending", "id": 1, "on": True}, {"type": "ended", "id": 1, "speech": True}]
                     if observed != expected:
                         raise AssertionError(f"before end {mode, active}: {observed}")
                 return super().read(size)
@@ -333,15 +336,104 @@ def streaming_cases(m):
         headers = [h for h, _ in answers(output.getvalue())]
         if headers[-1] != {"type": "ended", "id": 1, "speech": True}:
             raise AssertionError(f"end marker: {headers}")
-        if len(captions.streams) != 1 or captions.streams[0].samples != 24576:
+        if len(captions.streams) != 1 or captions.streams[0].samples != 40960:
             raise AssertionError("captions must use one cached stream with every sample once")
-        if turns != ([16384, 24576] if mode and not active else []):
+        if turns != ([24576] if mode and not active else []):
             raise AssertionError(f"semantic detector {mode, active}: {turns}")
     model = speech(m, [])
     output = serve(m, [({"type": "listen", "id": 1, "detect": True},),
                        ({"type": "audio", "id": 1}, floats(8000)), ({"type": "end", "id": 1},)], model)
     if [h for h, _ in output] != [{"type": "ended", "id": 1, "speech": False}]:
         raise AssertionError(f"silence {output}")
+
+
+class SpokenVad(Vad):
+    """Speech in the given spans of samples, each closed as one segment."""
+
+    def __init__(self, spans):
+        super().__init__([])
+        self.spans = spans
+
+    def accept_waveform(self, window):
+        before = self.offered
+        super().accept_waveform(window)
+        for start, end in self.spans:
+            if before < end <= self.offered:
+                self.queue.append(type("Segment", (), {"start": start, "samples": [0.0] * (end - start)})())
+
+    def is_speech_detected(self):
+        return any(start < self.offered < end for start, end in self.spans)
+
+
+def pause_run(m, spans, seconds, text, probability, onset=0):
+    """Each answer with the captured milliseconds at which the sidecar gave it,
+    and how often it asked the turn model."""
+    asked, given = [], []
+    model = speech(m, [], captions=Captions([text]), turn=lambda samples: asked.append(1) or probability)
+    # The voice is named ONSET samples after its sound begins.
+    model.vad = SpokenVad([(start + (onset if start else 0), end) for start, end in spans])
+    block = 320
+    listen, audio = frame({"type": "listen", "id": 1, "detect": True}), frame({"type": "audio", "id": 1}, floats(block))
+    loud = lambda at: any(start <= at < end for start, end in spans)
+    reader = io.BytesIO(listen + b"".join(frame({"type": "audio", "id": 1}, floats(block, 0.5 if loud(at) else 0.001))
+                                          for at in range(0, seconds * 16000, block)))
+
+    class Writer(io.BytesIO):
+        def write(self, data):
+            at = (reader.tell() - len(listen)) // len(audio) * block // 16
+            given.extend((at, header) for header, _ in answers(data))
+            return super().write(data)
+
+    m.serve(reader, Writer(), model)
+    return [(at, h) for at, h in given if h["type"] not in ("heard", "partial")], len(asked)
+
+
+def pause_cases(m):
+    """The waits count captured quiet from the end of the last speech."""
+    ms = 16
+    speech_end = (0, 1024 * ms)
+    for text, probability, wait in [("scroll down", 0.9, 1200), ("turn the lights on", 0.9, 1200), ("move this window", 0.1, 3000),
+                                    ("open the browser and", 0.9, 3000), ("so what I need is um", 0.9, 3000)]:
+        given, asked = pause_run(m, [speech_end], 8, text, probability)
+        ended = [at - 1024 for at, h in given if h["type"] == "ended"]
+        if len(ended) != 1 or not wait <= ended[0] <= wait + 40:
+            raise AssertionError(f"wait of {text!r} at {probability}: {ended}, not {wait}")
+        near = [at - 1024 for at, h in given if h == {"type": "sending", "id": 1, "on": True}]
+        if len(near) != 1 or not wait - 700 <= near[0] <= wait - 660:
+            raise AssertionError(f"about to send {text!r}: {near}")
+        if asked > 1:
+            raise AssertionError(f"one pause asked the turn model {asked} times")
+    # More words before the wait ends make one request.
+    for text, probability, pause, wait in [("scroll down", 0.9, 1100, 1200), ("scroll down", 0.9, 1180, 1200),
+                                          ("open the browser and", 0.9, 2800, 3000)]:
+        again = 1024 + pause
+        end = again + 1024
+        given, _ = pause_run(m, [speech_end, (again * ms, end * ms)], 9, text, probability, onset=250 * ms)
+        ended = [at - end for at, h in given if h["type"] == "ended"]
+        if len(ended) != 1 or not wait <= ended[0] <= wait + 60:
+            raise AssertionError(f"a pause of {pause} split the request: {ended}")
+        if [h["on"] for _, h in given if h["type"] == "sending"] != [True, False, True]:
+            raise AssertionError("more words must turn the look back")
+
+
+def unbroken_case(m):
+    """Speech with no pause: one report at 15 s, which later noise never repeats."""
+    given, asked = pause_run(m, [(0, 40 * 16000)], 30, "words", 0.9)
+    if [h for _, h in given] != [{"type": "unbroken", "id": 1}] or not 15000 <= given[0][0] <= 15060 or asked:
+        raise AssertionError(f"unbroken sound: {given}")
+    given, _ = pause_run(m, [(0, 20 * 16000), (21 * 16000, 40 * 16000)], 38, "words", 0.9)
+    if [h["type"] for _, h in given if h["type"] != "sending"] != ["unbroken"]:
+        raise AssertionError(f"noise that falls and rises: {given}")
+    # Speech with pauses too short to send, after the 8 s of quiet the buffer
+    # keeps: the count runs from the first word, and the call's limit, 90 s
+    # after the report (Session.UNBROKEN_CLOSE_MS), comes before the buffer fills.
+    first = 8 * 16000
+    for pause, text in [(12800, "words"), (44800, "words and")]:
+        spans = [(at, at + 160000) for at in range(first, 125 * 16000, 160000 + pause)]
+        given, _ = pause_run(m, spans, 125, text, 0.9)
+        told = [(at, h["type"]) for at, h in given if h["type"] != "sending"]
+        if [kind for _, kind in told] != ["unbroken", "failed"] or told[0][0] > 8000 + 15000 + 3000 or told[1][0] < told[0][0] + 90000:
+            raise AssertionError(f"speech with pauses of {pause // 16} ms: {told}")
 
 
 def bound_case(m):
@@ -663,7 +755,7 @@ def clone_child(text=None):
     if text is not None:
         folder = Path(tempfile.mkdtemp(prefix="clone-speech-mutant-"))
         (folder / "backend").mkdir()
-        for name in ("local-speech.py", "clone-speech.py"):
+        for name in ("local-speech.py", "turn-end.json", "clone-speech.py"):
             (folder / "backend" / name).write_bytes((PLUGIN / "backend" / name).read_bytes())
         (folder / "measure-local").write_bytes((PLUGIN / "measure-local").read_bytes())
         path = folder / "backend/clone-speech.py"
@@ -778,6 +870,7 @@ def main_cases(source):
         program = root / "backend/local-speech.py"
         program.parent.mkdir()
         program.write_text(source)
+        shutil.copy(TURN_END, program.parent)
         for file in ("setup-local", "measure-local", "artifacts.json"):
             (root / file).write_bytes((PLUGIN / file).read_bytes())
         (root / "fixtures").mkdir()
@@ -802,9 +895,15 @@ CONTROLS = [
     ("captions during capture", 'if partial is not None:', 'if False:', streaming_cases),
     ("cached captions", 'speech.captions.decode_stream(self.stream)',
      'self.stream = speech.captions.create_stream(); speech.captions.decode_stream(self.stream)', streaming_cases),
-    ("semantic end", 'ended = probability >= 0.5', 'ended = True', streaming_cases),
-    ("hold mode", 'if self.detect_turn and self.has_segment', 'if self.has_segment', streaming_cases),
-    ("active speech", 'and not speech.vad.is_speech_detected()', '', streaming_cases),
+    ("semantic end", "self.finished = probability >= 0.5", "self.finished = True", pause_cases),
+    ("hold mode", "return partial, self.detect_turn and self.turn_ended(tell)", "return partial, self.turn_ended(tell)", streaming_cases),
+    ("active speech", "        if self.speech.vad.is_speech_detected():\n            self.finished = None", "        if False:\n            self.finished = None", streaming_cases),
+    ("open last word", ' or words and words[-1] in TURN_END["openWords"]', "", pause_cases),
+    ("longest pause", "wait = UNFINISHED if", "wait = UTTERANCE_SAMPLES if", pause_cases),
+    ("onset at the end of the wait", "or not self.sound_begins(quiet)", "or True", pause_cases),
+    ("unbroken from the first word", "        if not self.has_segment:\n            return False\n        quiet",
+     "        self.speech_start = None\n        if not self.has_segment:\n            return False\n        quiet", unbroken_case),
+    ("unbroken once", "if not self.reported_unbroken and", "if", unbroken_case),
     ("turn end answers a transcript", '                    send(writer, {"type": "ended", "id": ident, "speech": True})',
      '                    send(writer, {"type": "final", "id": ident, "text": "draft"})', streaming_cases),
     ("end decodes the utterance", '            send(writer, {"type": "ended", "id": ident, "speech": utterances.pop(ident).heard()})',
@@ -893,6 +992,12 @@ def runner_case(source):
 class LocalSpeech(unittest.TestCase):
     def test_streaming(self):
         streaming_cases(load())
+
+    def test_pauses(self):
+        pause_cases(load())
+
+    def test_unbroken(self):
+        unbroken_case(load())
 
     def test_wire(self):
         m = load()

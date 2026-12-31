@@ -420,6 +420,11 @@ PY
   refused "jarvis-selftest: refused: argument=--wav value=$tmp/bad.wav reason=wav-not-pcm16" --wav "$tmp/bad.wav" --brain "$sign_in"
 }
 holds "a WAV that is not 16-bit PCM is refused" bad_wav_refused
+holds "conversations need a new folder of their own" refused "jarvis-selftest: refused: argument=--talk reason=needs-out-alone" --talk 1
+holds "conversations take no brain" refused "jarvis-selftest: refused: argument=--talk reason=needs-out-alone" --talk 1 --out "$repo/tmp/talk-new" --brain "$sign_in"
+holds "conversations write only under tmp" refused "jarvis-selftest: refused: argument=--out reason=needs-new-folder-in-tmp" --talk 1 --out /tmp/talk-new
+holds "a part belongs to conversations" refused "jarvis-selftest: refused: argument=--part reason=needs-talk" --part press --type hello --brain "$sign_in"
+holds "a conversation count is one digit" refused "jarvis-selftest: refused: argument=--talk value=12" --talk 12 --out "$repo/tmp/talk-new"
 holds "cold start mode rejects a turn input" refused "jarvis-selftest: refused: argument=--cold reason=exclusive-with-input" --cold 1 --type hello
 holds "cold start mode rejects a brain" refused "jarvis-selftest: refused: argument=--cold reason=exclusive-with-brain" --cold 1 --brain "$sign_in"
 holds "cold start mode rejects a model" refused "jarvis-selftest: refused: argument=--cold reason=exclusive-with-model" --cold 1 --model 'selftest-model:small'
