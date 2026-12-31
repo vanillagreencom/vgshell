@@ -66,19 +66,33 @@ function lastUsed(clients) {
     return clients.length === 0 ? "" : clients.reduce((a, b) => rank(b) < rank(a) ? b : a).address;
 }
 
-// The windows of one app: ENTRY's, or those of a class that has none.
-function emptyGroup(entry, name) {
-    return { entry: entry === null ? "" : entry.id, name: entry === null ? name : entry.name, open: [], away: [] };
+// CLIENTS once the window at ADDRESS takes the focus: first in the focus
+// history, the ones used after it one place back. Hyprland tells a focus
+// change as an event, so the history needs no new reading.
+function focused(clients, address) {
+    const target = clients.find(client => client.address === address);
+    if (target === undefined) return clients;
+    const place = target.focusHistoryID < 0 ? Infinity : target.focusHistoryID;
+    return clients.map(client => client.focusHistoryID < 0 && client !== target || client.focusHistoryID > place ? client
+        : Object.assign({}, client, { focusHistoryID: client === target ? 0 : client.focusHistoryID + 1 }));
+}
+
+// The windows of one app: ENTRY's, or those of CLASS, which has none.
+function emptyGroup(entry, windowClass) {
+    return { entry: entry === null ? "" : entry.id, name: entry === null ? windowClass : entry.name, open: [], away: [] };
 }
 
 function appItem(key, group, kept, active, before) {
     const inUse = group.open.some(client => client.address === active);
     const drawn = before.find(item => item.key === key);
+    const windows = group.open.length > 0 ? group.open : group.away;
+    const recent = inUse ? active : lastUsed(windows);
+    const title = group.entry === "" ? windows.find(client => client.address === recent).title : "";
     return {
-        key: key, kind: "app", entry: group.entry, name: group.name, kept: kept,
+        key: key, kind: "app", entry: group.entry, name: title || group.name, kept: kept,
         mark: inUse ? "in-use" : group.open.length + group.away.length > 0 ? "running" : "none",
         windows: steady(drawn === undefined ? [] : drawn.windows, group.open.map(client => client.address)),
-        recent: inUse ? active : lastUsed(group.open.length > 0 ? group.open : group.away)
+        recent: recent
     };
 }
 
@@ -89,7 +103,8 @@ function appItem(key, group, kept, active, before) {
 // order. The three sections are the kept apps, the other apps with an open
 // window and the minimized windows. An item is one of
 //   { key, kind: "app", entry, name, kept, mark, windows, recent }: `entry`
-//     the entry's id, "" when no entry matches; `mark` in-use, running or
+//     the entry's id, "" when no entry matches, and `name` then the title
+//     of the window used last; `mark` in-use, running or
 //     none; `windows` the open windows' addresses; `recent` the one used
 //     last, a minimized one when none is open;
 //   { key, kind: "window", entry, name, address }: a minimized window;
@@ -102,7 +117,7 @@ function items(state, before) {
         if (!client.mapped || place.indexOf(SCRATCHPAD) === 0) return;
         const entry = entryOf(state.index, client.class);
         const key = entry === null ? "class:" + client.class.toLowerCase() : "app:" + entry.id;
-        if (!groups.has(key)) groups.set(key, emptyGroup(entry, client.class || client.title));
+        if (!groups.has(key)) groups.set(key, emptyGroup(entry, client.class));
         const group = groups.get(key);
         (place === MINIMIZED ? group.away : group.open).push(client);
         if (place === MINIMIZED)
@@ -130,8 +145,7 @@ function items(state, before) {
 //   keep        Keep in dock
 //   remove      Remove from dock
 //   focus       go to the window
-//   minimize    Minimize window
-//   bring-back  Bring back
+//   bring-back  show a minimized window again
 //   close       Close window
 // click(ITEM), middleClick(ITEM) and menu(ITEM) answer them for an app or a
 // minimized window.
@@ -155,13 +169,19 @@ function middleClick(item) {
 function menu(item) {
     if (item.kind === "window") return [[{ id: "bring-back", address: item.address }, { id: "close", address: item.address }]];
     const app = item.entry === "" ? [] : [{ id: "open", entry: item.entry }, { id: item.kept ? "remove" : "keep", entry: item.entry }];
-    const windows = item.windows.length === 0 ? [] : [{ id: "minimize", address: item.recent }, { id: "close", address: item.recent }];
+    const windows = item.windows.length === 0 ? [] : [{ id: "close", address: item.recent }];
     return [app, windows].filter(group => group.length > 0);
 }
 
 // The kept apps are the setting's list of { name, app } rows, `app` an
 // entry's id and `name` the unique name the core asks of a list's row.
-// keep and remove answer the list to store.
+// keptRows leaves out what a hand edit of the settings file broke, since
+// the core judges this setting as a list alone. keep and remove answer the
+// list to store.
+function keptRows(list) {
+    return list.filter(row => row !== null && typeof row === "object" && typeof row.name === "string" && typeof row.app === "string");
+}
+
 function keep(list, app) {
     if (remove(list, app).length < list.length) return list;
     let number = 1;
@@ -180,7 +200,7 @@ function remove(list, app) {
 // would have no length, so none is asked for.
 function presence(state) {
     const always = state.when === "always";
-    if (state.when === "off" || state.empty) return { shown: false, strip: false, reserve: false };
+    if (state.empty) return { shown: false, strip: false, reserve: false };
     const free = state.when === "until-window" && !state.occupied;
     return { shown: always || free || state.atEdge || state.menuOpen, strip: !always, reserve: always };
 }

@@ -83,7 +83,7 @@ check("items: each section, an app once, a separator between", items(mixed, { ac
     { key: "app:firefox", kind: "app", entry: "firefox", name: "Firefox", kept: true, mark: "in-use", windows: ["0xb", "0xd"], recent: "0xd" },
     { key: "app:codium", kind: "app", entry: "codium", name: "VSCodium", kept: true, mark: "none", windows: [], recent: "" },
     { key: "separator:running", kind: "separator" },
-    { key: "class:acme.unlisted", kind: "app", entry: "", name: "acme.unlisted", kept: false, mark: "running", windows: ["0xa"], recent: "0xa" },
+    { key: "class:acme.unlisted", kind: "app", entry: "", name: "Title 0xa", kept: false, mark: "running", windows: ["0xa"], recent: "0xa" },
     { key: "separator:minimized", kind: "separator" },
     { key: "window:0xc", kind: "window", entry: "btop", name: "Title 0xc", address: "0xc" },
     { key: "window:0xe", kind: "window", entry: "firefox", name: "Title 0xe", address: "0xe" }
@@ -100,7 +100,9 @@ for (const [label, state, want] of [
         { kept: [{ name: "a", app: "firefox" }, { name: "b", app: "Firefox" }, { name: "c", app: "gone" }, { name: "d", app: "" }], clients: [] }, ["app:firefox"]]
 ]) check(`items: ${label}`, keys(items(state.clients, { kept: state.kept })), want);
 
-check("items: a window without a class shows its title", items([client("0xa", "", 0)], { kept: [] })[0].name, "Title 0xa");
+check("items: windows no entry matches show the title of the one used last",
+    items([client("0xa", "org.vgs.shell", 1), client("0xb", "org.vgs.shell", 0)], { kept: [] })[0].name, "Title 0xb");
+check("items: a window with neither an entry nor a title shows its class", items([client("0xa", "acme.unlisted", 0, "1", { title: "" })], { kept: [] })[0].name, "acme.unlisted");
 check("items: a minimized window without a title shows its app", items([client("0xa", "btop", 0, AWAY, { title: "" })], { kept: [] })[0].name, "btop");
 
 // The order holds while windows, focus and Hyprland's list order change.
@@ -141,14 +143,14 @@ const open = { id: "open", entry: "firefox" };
 for (const [label, clients, active, key, left, middle, menu] of [
     ["a kept app that is not open", [], "", "app:firefox", open, open, [[open, { id: "remove", entry: "firefox" }]]],
     ["a kept app with one window", one, "", "app:firefox", { id: "focus", address: "0xa" }, open,
-        [[open, { id: "remove", entry: "firefox" }], [{ id: "minimize", address: "0xa" }, { id: "close", address: "0xa" }]]],
+        [[open, { id: "remove", entry: "firefox" }], [{ id: "close", address: "0xa" }]]],
     ["several windows, the app not in use", two, "", "app:firefox", { id: "focus", address: "0xb" }, open,
-        [[open, { id: "remove", entry: "firefox" }], [{ id: "minimize", address: "0xb" }, { id: "close", address: "0xb" }]]],
+        [[open, { id: "remove", entry: "firefox" }], [{ id: "close", address: "0xb" }]]],
     ["a kept app with every window minimized", allAway, "", "app:firefox", { id: "bring-back", address: "0xb" }, open, [[open, { id: "remove", entry: "firefox" }]]],
     ["a running app that is not kept", [client("0xa", "btop", 0)], "0xa", "app:btop", { id: "focus", address: "0xa" }, { id: "open", entry: "btop" },
-        [[{ id: "open", entry: "btop" }, { id: "keep", entry: "btop" }], [{ id: "minimize", address: "0xa" }, { id: "close", address: "0xa" }]]],
+        [[{ id: "open", entry: "btop" }, { id: "keep", entry: "btop" }], [{ id: "close", address: "0xa" }]]],
     ["a window no entry matches", unlisted, "", "class:acme.unlisted", { id: "focus", address: "0xa" }, null,
-        [[{ id: "minimize", address: "0xa" }, { id: "close", address: "0xa" }]]],
+        [[{ id: "close", address: "0xa" }]]],
     ["a minimized window", allAway, "", "window:0xa", { id: "bring-back", address: "0xa" }, open,
         [[{ id: "bring-back", address: "0xa" }, { id: "close", address: "0xa" }]]],
     ["a minimized window no entry matches", [client("0xa", "acme.unlisted", 0, AWAY)], "", "window:0xa", { id: "bring-back", address: "0xa" }, null,
@@ -170,13 +172,19 @@ for (let press = 0; press < 5; press += 1) {
     visited.push(address);
     const target = ring.find(window => window.address === address);
     if (target === undefined) break;
-    ring = ring.filter(window => window !== target).concat([target]);
-    ring.slice().reverse().forEach((window, rank) => { window.focusHistoryID = rank; });
+    ring = model.focused(ring.filter(window => window !== target).concat([target]), address);
     shown = items(ring, { active: address }, shown);
 }
 check("left click: several windows in a fixed cycle", visited, ["0xb", "0xc", "0xa", "0xb", "0xc"]);
 
+check("focused: the window goes first in the history, and one never focused stays out", model.focused(
+    [client("0xa", "firefox", 0), client("0xb", "firefox", 2), client("0xc", "firefox", 1), client("0xd", "firefox", -1)], "0xb").map(window => window.focusHistoryID), [1, 0, 2, -1]);
+check("focused: no window has the focus", model.focused(two, "").map(window => window.focusHistoryID), [1, 0]);
+
 // ------------------------------------------------------- the kept apps
+
+check("kept: only whole rows of the setting count", model.keptRows([null, "firefox", { name: "a" }, { name: "b", app: 3 }, { app: "btop" }, { name: "c", app: "btop" }]),
+    [{ name: "c", app: "btop" }]);
 
 check("keep: an app goes to the end under a free name", model.keep([{ name: "app-2", app: "firefox" }], "btop"),
     [{ name: "app-2", app: "firefox" }, { name: "app-1", app: "btop" }]);
@@ -201,7 +209,6 @@ for (const [label, state, want] of [
     ["only at the edge, on an empty workspace", { when: "edge" }, WAITS],
     ["only at the edge, the pointer there", { when: "edge", atEdge: true }, PULLED],
     ["only at the edge, its menu open", { when: "edge", menuOpen: true }, PULLED],
-    ["off, whatever else", { when: "off", atEdge: true, menuOpen: true }, GONE],
     ["always, with nothing to show", { when: "always", empty: true }, GONE],
     ["at the edge, with nothing to show", { when: "edge", empty: true, atEdge: true }, GONE]
 ]) check(`out: ${label}`, model.presence(Object.assign({ empty: false, occupied: false, atEdge: false, menuOpen: false }, state)), want);
