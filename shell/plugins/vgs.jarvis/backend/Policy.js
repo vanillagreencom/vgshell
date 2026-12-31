@@ -7,7 +7,7 @@ const Redact = require("./Redact.js");
 
 /** @typedef {{kind: "clean"}|{kind: "tainted"}} Taint */
 /** @typedef {import("./Tools.js").Effect} Effect */
-/** @typedef {{kind: "allow", effect: Effect, grant?: string}|{kind: "confirm", effect: Effect, physical: boolean, scope?: string, grant?: string, line?: string}|{kind: "refuse", reason: string, safetyLevel?: "trusted", message?: string}} Decision */
+/** @typedef {{kind: "allow", effect: Effect, grant?: string, words?: string}|{kind: "confirm", effect: Effect, physical: boolean, scope?: string, grant?: string, line?: string, words?: string}|{kind: "refuse", reason: string, safetyLevel?: "trusted", message?: string, words?: string}} Decision */
 
 const PROFILES = {
     cautious: { read: "allow", reversible: "allow", input: "confirm", persistent: "confirm", exec: "confirm", external: "confirm", destructive: "physical" },
@@ -314,6 +314,11 @@ function sameChord(left, right) {
  * accepts no standing record (Satellite.js): then a forward card offers no
  * Always allow.
  *
+ * correction is {words, held}, what the user said while CALL, a confirmed
+ * screen.task, runs, and whether the Talk key was down. The decision then
+ * names in words what they are (saidDuring): allow for a choice inside the
+ * card, confirm for one that goes further, which needs a card of its own.
+ *
  * Allow is not an execution permit: J19 must also enforce held-action
  * serialization, approval and J21's pre-action audit. Rejudge fresh targets
  * and paths before execution. No digest, timer or approval matching lives here.
@@ -437,6 +442,14 @@ function decide(call, context) {
     // A confirm, unless its key is saved.
     const asked = (physical, extra = {}) => covered ? { kind: "allow", effect, grant }
         : { kind: "confirm", effect, physical, ...extra, ...(offered === undefined ? {} : { grant: offered, line: grantLine(line) }) };
+    if (context.correction !== undefined) {
+        // An external call always asks, at every Safety level. The user's Yes
+        // to the running task's card covers a choice inside it and no more.
+        const words = saidDuring(context.correction.words, refined.call.args.task, context.correction.held);
+        if (words === "inside") return { kind: "allow", effect, words };
+        if (words === "further") return { ...asked(false), words };
+        return { kind: "refuse", reason: "correction", words };
+    }
     if (rule === "physical") return asked(true);
     if (context.taint.kind === "tainted" && refined.executor === "memory-write")
         return { kind: "allow", effect };
@@ -451,6 +464,164 @@ function decide(call, context) {
     }
     if (rule === "allow") return { kind: "allow", effect };
     throw new Error("jarvis: policy=unhandled-effect");
+}
+
+// The words said while a confirmed screen task runs. A closed English word
+// rule tells them apart, never a model: what the user approved is the card's
+// text, and only a choice inside it may pass with no second Yes. Each list is
+// closed on the safe side: a word that no list names is never a choice.
+const listed = text => new Set(text.split(" "));
+// A sentence can open or end with these.
+const FILLERS = listed("jarvis hey oh okay ok wait sorry um uh well please now");
+const STOPS = new Set(["stop", "stop it", "stop that", "stop this", "stop the task", "stop skydive", "cancel", "cancel it", "cancel that",
+    "cancel the task", "abort", "abort the task", "end the task", "halt"]);
+const PROGRESS = new Set(["how far are you", "how far along are you", "how far is it", "how far is the task", "how is it going", "how is it coming along",
+    "are you done", "are you done yet", "are you finished", "are you still working", "are you still working on it", "is it done", "is it done yet",
+    "what are you doing", "what is the status", "how much longer", "how long will it take"]);
+const FUNCTION_WORDS = listed("the a an one ones of in on at to from for with by not but instead rather that this these those them it its than");
+// What each word can be in a harmless phrase: v shows, s picks, g moves, n is
+// a thing shown or picked, m several of them, 1 to 7 and k are choices, each
+// digit another kind of choice, and k a bare number. Anything else is none.
+const KINDS = new Map(Object.entries({
+    v: "open show find view search browse display look", s: "select choose pick sort filter zoom expand collapse", g: "go scroll",
+    n: "calendar day week month year date page tab list row column line item result photo picture image video movie film song album track"
+        + " playlist chapter episode folder file document note map chart table section heading title slide paragraph mail email message app"
+        + " site website shop store product shirt jacket shoe",
+    m: "ones", o: "one", d: "the a an this that", p: "in on at from", y: "by", q: "for", f: "of", t: "to", z: "not", ";": "and then but",
+    1: "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth next previous last other newest oldest latest",
+    2: "red orange yellow green blue purple violet pink brown black white grey gray",
+    3: "small smaller smallest medium large larger largest big bigger biggest",
+    4: "top bottom upper lower middle center centre above below", 5: "left right",
+    6: "january february march april may june july august september october november december",
+    7: "monday tuesday wednesday thursday friday saturday sunday",
+    k: "two three four five six seven eight nine ten eleven twelve"
+}).flatMap(([kind, words]) => words.split(" ").map(word => [word, kind])));
+const DAY = /^(?:[1-9]|[12][0-9]|3[01])(st|nd|rd|th)?$/;
+// One choice of a kind at most, in one order: two of them are a list, which
+// changes how many.
+const CHOICE = "(?=[1-7k])1?3?2?4?5?7?(?:k6|6[1k]?)?";
+const THING = `(?:d?${CHOICE}(?:n?[nm]|o)?|d?(?:n?[nm]|nk|o))`;
+// What is opened by a name ends there: "Cancellation of the first item" and
+// "Mute on the second song" name no place.
+const NAME = "u{1,2}n?";
+const PICKED = `${THING}(?:f(?:${THING}|${NAME}))?`;
+const PLACE = `(?:${PICKED}|${NAME})`;
+// What is picked "for" something is put there.
+const CLAUSE = `(?:v(?:${PICKED})?(?:;?[pq]${PLACE})*|(?:v|gt)${NAME}|(?:gt${PICKED}|s(?:${PICKED})?(?:y${PLACE})?)(?:;?p${PLACE})*)`;
+// A colour or size of no thing, as in "show the row in red", is a setting.
+const SETTING = /[vspqft]d?[23]+(?![1-7k]*[nmo])/;
+const HARMLESS = new RegExp(`^;*${CLAUSE}(?:;*t?;*${CLAUSE})*;*$`);
+const PHRASE = `[pqt]?${PICKED}(?:;?p${PLACE})*`;
+const INSIDE = new RegExp(`^;*(?:z${PHRASE};*)?(?:${CLAUSE}|${PHRASE})?(?:;*z${PHRASE})?;*$`);
+const EXTENDS = listed("all every everything each both also and too plus");
+const forms = verbs => verbs.split(" ").flatMap(verb => {
+    const stem = verb.endsWith("e") ? verb.slice(0, -1) : verb;
+    return [verb, verb + "s", verb + "es", stem + "ed", stem + "ing"];
+});
+const ACTIONS = new Set([...forms("send reply answer respond forward post publish share submit upload download invite tweet comment subscribe unsubscribe"
+    + " pay buy purchase order book reserve rent donate transfer checkout bid sell trade refund delete remove erase discard clear empty trash wipe reset"
+    + " install uninstall update upgrade run execute sign log login authorize authorise approve accept agree confirm decline reject allow grant"
+    + " call phone type write save rename move copy paste edit change set turn enable disable close quit kill restart unlock lock"
+    + " add create schedule archive notify merge block report follow star vote mark hide apply"),
+"payment", "payments", "sent", "paid", "bought", "sold", "ran", "running", "setting", "settings", "another", "password"]);
+// Nouns of a card's text that are verbs where no article or choice leads them.
+const MESSAGES = new Set(forms("mail email message text"));
+const PLACES = listed("app apps application applications program programs site sites website websites browser");
+const COMMON = listed("i i'm i'll you you're he she we they me him her us my your his our their is are was were be been am do does did have has had"
+    + " will would can can't could should what who where when why how there here or if so because yes no don't didn't very think know want need see look"
+    + " get got go going come came back said say told like good time day today tomorrow tonight then much many some any more about up out off over"
+    + " before after home new news people man thank thanks out let's that's it's right leave believe mean meant listen");
+const SAID_MAX = 300;
+
+function wordsOf(text) { return text.normalize("NFKC").toLowerCase().replace(/’/g, "'").match(/[\p{L}\p{N}]+(?:'\p{L}+)*/gu) ?? []; }
+function kindOf(word) {
+    const day = DAY.exec(word);
+    if (day !== null) return day[1] === undefined ? "k" : "1";
+    return KINDS.get(word) ?? (word.endsWith("s") && KINDS.get(word.slice(0, -1)) === "n" ? "m" : undefined);
+}
+function isChoice(word) { return /^[1-7k]$/.test(kindOf(word)); }
+function shows(word) { return /^[vsg]$/.test(kindOf(word)); }
+// TEXT as the kinds of its words, with ; for every other mark. named settles
+// one word: its text, its listed kind, how it is written, and whether a part
+// starts with it.
+function shapeOf(text, named) {
+    let shape = "";
+    for (const part of text.normalize("NFKC").replace(/’/g, "'").match(/[\p{L}\p{N}]+(?:'\p{L}+)*|[^\p{L}\p{N}\s]+/gu) ?? []) {
+        const word = part.toLowerCase();
+        shape += !/^[\p{L}\p{N}]/u.test(part) ? ";" : FILLERS.has(word) ? "" : named(word, kindOf(word), part, /^$|;$/.test(shape));
+    }
+    return shape;
+}
+// The shape of a card on which another choice sends, pays, deletes or changes
+// nothing, or null. The whole text must read as phrases that show or pick
+// listed things, so a word or an order of words that no list names is an
+// effect. Only a capital makes an unlisted word a name, and not in a text
+// that writes its small words with capitals too.
+function harmless(approved) {
+    const shape = shapeOf(approved, (word, kind, part, starts) => {
+        const capital = /^\p{Lu}/u.test(part) && !starts;
+        if (kind === undefined) return capital && !ACTIONS.has(word) ? "u" : "x";
+        return capital && /[dpyqft;]/.test(kind) ? "x" : kind;
+    });
+    return HARMLESS.test(shape) && !SETTING.test(shape) ? shape : null;
+}
+// Whether SAID only chooses among what a harmless card names: its verbs,
+// things and names are the card's own, and several only where the card has.
+function chooses(said, card, shape) {
+    const choice = shapeOf(said, (word, kind) => {
+        if (/^(?:no|correction|i|mean|meant)$/.test(word)) return ";";
+        if (word === "instead" || word === "rather") return "";
+        if (word === "ones") return shape.includes("m") ? kind : "x";
+        if (kind !== undefined && !/[vsgnm]/.test(kind)) return kind;
+        return card.has(word) || kind === "n" && card.has(word + "s") ? kind ?? "u" : "x";
+    });
+    return INSIDE.test(choice) && !SETTING.test(choice);
+}
+
+/**
+ * What SAID is to a task whose card reads APPROVED: "stop", "status",
+ * "inside", a choice the card allows, "further", a new request, "unclear",
+ * a correction Jarvis cannot tell, or "other" talk. held: the Talk key was
+ * down, so the words were for Jarvis.
+ */
+function saidDuring(said, approved, held) {
+    const all = wordsOf(said);
+    if (all.length === 0 || said.length > SAID_MAX) return "other";
+    let from = 0, to = all.length;
+    while (from < to && FILLERS.has(all[from])) from++;
+    while (to > from && FILLERS.has(all[to - 1])) to--;
+    const words = all.slice(from, to);
+    const phrase = words.join(" ").replace(/\b(how|what)'s\b/g, "$1 is");
+    if (STOPS.has(phrase.replace(/^(?:no )+/, ""))) return "stop";
+    if (PROGRESS.has(phrase)) return "status";
+    const card = new Set(wordsOf(approved));
+    const known = word => card.has(word) || FUNCTION_WORDS.has(word) || EXTENDS.has(word) || isChoice(word)
+        || card.has(word + "s") || word.endsWith("s") && (card.has(word.slice(0, -1)) || isChoice(word.slice(0, -1)));
+    const english = /^(?:correction|i mean|i meant)\b/.test(phrase);
+    // Recognition can hand over another language, which no rule here reads.
+    if (!english && words.length > 1 && words.filter(word => known(word) || COMMON.has(word) || ACTIONS.has(word)
+            || shows(word) || PLACES.has(word)).length * 3 <= words.length) return "unclear";
+    const form = /^(?:no(?: no)*|correction|i mean|i meant)(?: |$)/.exec(phrase)?.[0]
+        // "not X, Y" needs its pause: "not at all" corrects nothing.
+        ?? (words[0] === "not" && /\bnot\b[^,;]*[^,;\s][,;]\s*\S/i.test(said) ? "not " : null);
+    if (form === null) return words.length === 1 && /^[^\x00-\x7f]+$/.test(words[0]) ? "unclear" : "other";
+    const rest = phrase.slice(form.length).split(" ").filter(word => word !== "" && !FILLERS.has(word));
+    if (rest.length === 0) return "other";
+    const addressed = held || phrase.startsWith("correction");
+    const shape = harmless(approved);
+    // An action word in talk that is not for Jarvis ends no harmless task.
+    if (asksMore(rest)) return addressed || shape === null || !rest.some(word => COMMON.has(word) && !known(word)) ? "further" : "unclear";
+    if (rest.some(word => !known(word))) return addressed ? "further" : "unclear";
+    if (rest.some(word => EXTENDS.has(word))) return "further";
+    // A name of the card's own can still change who gets the mail.
+    if (shape === null) return addressed || rest.some(word => !FUNCTION_WORDS.has(word)) ? "further" : "unclear";
+    if (!rest.some(isChoice)) return addressed ? "further" : "unclear";
+    return chooses(said, card, shape) ? "inside" : "further";
+}
+// An effect, or another app or site, that the correction itself names.
+function asksMore(words) {
+    return words.some((word, at) => ACTIONS.has(word) || PLACES.has(word) || MESSAGES.has(word)
+        && !(at > 0 && (["the", "a", "an", "this", "that"].includes(words[at - 1]) || isChoice(words[at - 1]) || shows(words[at - 1]))));
 }
 
 // A key part's value, with each character that joins parts, names a part

@@ -709,5 +709,146 @@ world(() => {
     unmoved(Policy);
     control("instructions-authority", 'const TAINT_SOURCES = ["file", "screen", "web", "agent"];',
         'const TAINT_SOURCES = ["file", "screen", "web", "agent", "home"];', unmoved);
+    // The words said while a confirmed screen task runs, ten made sentences of
+    // each kind. The kinds are the user's, not the program's: an expected kind
+    // is what a person in the room would want done with the sentence.
+    const APPROVED = "Show the calendar for June and select the first Monday.";
+    const said = (logic, words, { approved = APPROVED, held = false, ...extra } = {}) =>
+        logic.decide(call("screen.task", { task: approved, name: "Select a day" }), { ...context, ...extra, correction: { words, held } });
+    const SPOKEN = {
+        inside: ["No, the second one.", "No, July.", "Not June, July.", "I mean the last Monday.", "I meant Tuesday.",
+            "Correction, the third Monday.", "No, the blue one.", "No no, the one on the left.", "Sorry, I meant August.",
+            "No, select the second Monday instead."],
+        further: ["No, send it to Bob.", "No, delete the first one.", "No, pay for the second one.", "Correction, book the train for July.",
+            "No, in another app.", "I mean install the blue one.", "No, both of the Mondays in June.", "Not June, buy July.",
+            "No, sign in first.", "No, select the second one and delete the last."],
+        status: ["How far are you?", "How far along are you?", "Jarvis, how far are you?", "Are you done?", "Are you done yet?",
+            "How's it going?", "How much longer?", "What are you doing?", "Is it done?", "How long will it take?"],
+        stop: ["Stop.", "Stop it.", "Stop that, please.", "Jarvis, stop.", "Cancel.", "Cancel that.", "Stop the task.",
+            "No, stop.", "Abort.", "Okay, stop now."],
+        other: ["Can you pass me the salt?", "The dog needs to go out.", "I think we should leave at six.", "What do you want for dinner?",
+            "She said yes on the phone.", "That meeting was too long.", "Did you see my keys?", "It is cold in here.",
+            "We can do that tomorrow.", "Thanks, I will be right back."],
+        unclear: ["Nein, die blaue bitte.", "No, la azul.", "Non, le deuxième.", "Ich meine den zweiten Montag.", "Quiero el otro color.",
+            "Je voulais dire juillet.", "Intendevo il secondo.", "Nee, de blauwe graag.", "Chodzi mi o lipiec.", "いいえ、青いほうです。"]
+    };
+    const wordsTable = logic => {
+        for (const [kind, sentences] of Object.entries(SPOKEN)) {
+            assert.equal(sentences.length, 10, kind);
+            for (const words of sentences) {
+                const decision = said(logic, words);
+                assert.equal(decision.words, kind, kind + ": " + words);
+                // Only a change inside the card goes to the task. One that goes
+                // further is a confirm, which the first Yes never answers.
+                assert.equal(decision.kind, kind === "inside" ? "allow" : kind === "further" ? "confirm" : "refuse", words);
+            }
+        }
+    };
+    wordsTable(Policy);
+    // A television in the room is the user to Jarvis. This is what ten of its
+    // sentences do to a task whose card allows a choice.
+    const TELEVISION = [["No, the other one!", "inside"], ["Not the red one, the blue one!", "inside"], ["No, I can't believe it.", "unclear"],
+        ["No, you listen to me.", "unclear"], ["I mean, he just left.", "unclear"], ["Stop right there!", "other"],
+        ["The second quarter starts right now.", "other"], ["And now the news from London.", "other"],
+        ["Call now and get two for the price of one.", "other"], ["Who did this to you?", "other"]];
+    for (const [words, kind] of TELEVISION) assert.equal(said(Policy, words).words, kind, words);
+    console.log("television-sentences-reach-the-task=" + TELEVISION.filter(([words]) => said(Policy, words).kind === "allow").length + " of " + TELEVISION.length);
+    // [approved text, words, whether the Talk key was held, the kind]
+    const bounds = logic => {
+        for (const [approved, words, held, kind] of [
+            // A choice inside a card that sends, pays or deletes changes who or what.
+            ["Reply to Dana, not to Bob.", "No, to Bob.", false, "further"],
+            ["Order the medium shirt.", "No, the large one.", false, "further"],
+            ["Open the invoice and approve it.", "No, the second one.", false, "further"],
+            ["Open the list and mail the first one to Dana.", "No, the second one.", false, "further"],
+            ["Open the app to mail the first one.", "No, the second one.", false, "further"],
+            // Several choices, or a number, change how many.
+            ["Select the first photo.", "No, the first, second, third, fourth.", false, "further"],
+            ["Select the first photo.", "No, the first second third one.", false, "further"],
+            ["Select the first photo.", "No, two photos.", false, "further"], ["Select the first photo.", "No, the red ones.", false, "further"],
+            ["Show only the red rows.", "No, the blue one.", false, "further"],
+            ["Open the mail from Ann.", "No, the second one.", false, "inside"],
+            ["Open the mail from Ann.", "No, mail the second one.", false, "further"],
+            [APPROVED, "No, all of them.", false, "further"],
+            [APPROVED, "No, every Monday.", false, "further"],
+            // Skydive can have left the card, so its own words count too.
+            [APPROVED, "No, June.", false, "inside"],
+            // An unknown word is a new request only from someone who
+            // certainly talks to Jarvis: the held key or the word correction.
+            [APPROVED, "No, the dentist.", false, "unclear"], [APPROVED, "No, the second dentist.", false, "unclear"],
+            [APPROVED, "No, that's right.", false, "unclear"],
+            [APPROVED, "Sorry, not June, July.", false, "inside"],
+            [APPROVED, "No, the dentist.", true, "further"],
+            // An action in talk that is not for Jarvis ends no harmless task.
+            [APPROVED, "No, call me tomorrow.", false, "unclear"], [APPROVED, "No, call me tomorrow.", true, "further"],
+            ["Send the photo to Dana.", "No, don't send it.", false, "further"],
+            [APPROVED, "Correction, the dentist.", false, "further"],
+            [APPROVED, "No, la azul.", true, "unclear"],
+            [APPROVED, "No.", false, "other"], [APPROVED, "", true, "other"], [APPROVED, "Not at all.", false, "other"],
+            [APPROVED, "No, the " + "second ".repeat(80) + "one", true, "other"]
+        ]) assert.equal(said(logic, words, { approved, held }).words, kind, approved + " " + words + " held=" + held);
+    };
+    bounds(Policy);
+    // Cards and corrections with an effect that no list of verbs names. The
+    // card must read whole as showing or picking listed things, and the
+    // correction as one choice among them.
+    const unnamed = logic => {
+        for (const [approved, words] of [
+            ["Frobnicate the red row.", "No, the blue one."],
+            ["Open Google Calendar to add a meeting with Anna on 3 May", "No, 4 June."],
+            ["Go to Slack to notify the second person on the list", "No, the first person."],
+            ["Open Gmail to archive the second mail", "No, the first mail."],
+            ["Open Slack - archive the second channel", "No, the first channel."],
+            ["Open the repository to merge the second pull request", "No, the first pull request."],
+            ["Go to the store page to add two tickets to the basket", "No, twelve tickets."],
+            ["Open the bank app to make the payment for the first invoice", "No, the second invoice."],
+            ["Open the bank site to schedule the second payment on 3 May", "No, on 5 May."],
+            ["Switch the billing plan to medium", "No, large."],
+            ["Open the block list and show the first person", "No, block the second person."],
+            ["Show the archive folder", "No, archive the first one."],
+            ["Open the merge request list", "No, merge the second one."],
+            ["Open the report page", "No, report the second one."],
+            // The effect stands in a bracket, behind another mark or behind none.
+            ["Open Gmail (mute the second mail)", "No, the first one."], ["Open Gmail \u2192 mute the second mail", "No, the first one."],
+            ["Open Gmail mute the second mail", "No, the first one."],
+            // It is a noun, or a listed noun used as a verb.
+            ["Go to the page for the removal of the first item", "No, the second."],
+            ["Open the shop page to list the second photo", "No, the first one."],
+            ["Open the page to file the second document", "No, the first one."],
+            ["Go to list 2 photos", "No, 3."], ["Open the album and show Anna the second photo", "No, the first one."],
+            // A number says how many, and a pick can set something.
+            ["Select two photos", "No, three."], ["Select the second photo for the page", "No, the first one."],
+            ["Open the calendar and pick red", "No, blue."], ["Open Settings and pick the second one", "No, the first one."],
+            ["Highlight the second row", "No, the third one."],
+            ["Show the second row in red", "No, in blue."], ["Show the second row", "No, in red."],
+            // Capitals make a name only where the text writes small words small.
+            ["Open Uber for Monday", "No, for Tuesday."], ["Go To Notify Anna On Monday", "No, on Tuesday."],
+            ["Select Proceed on the second page", "No, the first one."], ["Go to Mute on the second song", "No, the first one."],
+            // The words of a harmless card used as an action.
+            ["Open the file list and show the first photo", "No, file the second photo."],
+            ["Open the list and show the first photo", "No, list the second photo."]
+        ]) for (const held of [false, true]) assert.equal(said(logic, words, { approved, held }).words, "further", approved + " | " + words);
+        for (const [approved, words] of [
+            ["Open Google Calendar and show June.", "No, July."], ["Please open the shop page, and then pick the red shirt.", "No, the blue one."],
+            ["Go to page 3.", "No, page 4."], ["Open YouTube to find the second video.", "No, the first video."],
+            ["Scroll to the second photo in the album.", "No, the last photo on the left."], ["Show the calendar for 3 May.", "No, for 4 June."],
+            ["Show the photos from Anna.", "No, not the first, the second photo."], ["Sort the list by date.", "No, the second list."]
+        ]) assert.equal(said(logic, words, { approved }).words, "inside", approved + " | " + words);
+    };
+    unnamed(Policy);
+    // The change passes every step of a first request: the lock, the profile,
+    // the turn's taint, the call's shape.
+    refuse(Policy, call("screen.task", { task: APPROVED, name: "Select a day" }), { ...context, locked: true, correction: { words: "No, July.", held: false } }, "session-locked");
+    refuse(Policy, call("screen.task", { task: APPROVED, name: "Select a day" }), { ...context, profile: "none", correction: { words: "No, July.", held: false } }, "policy-profile");
+    refuse(Policy, call("screen.task", { task: APPROVED, name: "Select a day" }), { ...context, taint: null, correction: { words: "No, July.", held: false } }, "turn-taint");
+    refuse(Policy, call("screen.task", { task: "x".repeat(301), name: "Select a day" }), { ...context, correction: { words: "No, July.", held: false } }, "argument-shape");
+    for (const profile of ["cautious", "standard", "trusted"]) for (const kind of ["clean", "tainted"])
+        assert.equal(said(Policy, "No, July.", { profile, taint: { kind } }).kind, "allow", profile + " " + kind);
+    for (const [name, needle, replacement, check] of [
+        ["correction-action", "if (asksMore(rest)) return", "if (false) return", wordsTable],
+        ["correction-approved", "HARMLESS.test(shape) && !SETTING.test(shape) ? shape : null", "shape", unnamed],
+        ["correction-choice", 'chooses(said, card, shape) ? "inside" : "further"', '"inside"', bounds],
+        ["correction-unknown", "rest.some(word => !known(word))", "false", bounds]
+    ]) control(name, needle, replacement, check);
     console.log("test-jarvis-policy: ok profiles=" + profiles.length + " effects=" + Object.keys(effects).length + " controls=" + controls);
 });

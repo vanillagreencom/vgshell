@@ -634,6 +634,28 @@ world(() => {
     checkScreenTask(Audit);
     mutant(file, "screen task cause", '|| !require("./ScreenTask.js").validEnd(screenTask, outcome)', "", checkScreenTask);
 
+    // The row of a change the user spoke to a running screen task names the
+    // change and how it ended, never its words. One that came too late is no
+    // problem of the user's.
+    function checkCorrection(logic) {
+        const root = state();
+        const row = { ...event, tool: "screen.task", effect: "external", args: { task: "PRIVATE", name: "PRIVATE" },
+            decision: "allow", confirmed: "voice", outcome: "pending", correction: "sent" };
+        withWriter(logic, { state: root }, writer => {
+            for (const change of [{}, { outcome: "cancelled", correction: "late" }, { outcome: "cancelled", correction: "refused" }])
+                assert.equal(writer.record({ ...row, ...change }).kind, "recorded", JSON.stringify(change));
+            assert.deepEqual(records(root).map(record => [record.correction, record.outcome]),
+                [["sent", "pending"], ["late", "cancelled"], ["refused", "cancelled"]]);
+            assert.doesNotMatch(JSON.stringify(records(root)), /PRIVATE/);
+            assert.deepEqual(writer.failures(), []);
+            for (const change of [{ correction: "PRIVATE" }, { correction: "late" }, { outcome: "cancelled" }, { tool: "screen.show" },
+                { decision: "confirm" }, { confirmed: "none" }, { kind: "release", decision: "send" }])
+                assert.equal(writer.record({ ...row, ...change }).cause, "correction", JSON.stringify(change));
+        });
+    }
+    checkCorrection(Audit);
+    mutant(file, "correction field", '(event.correction === "sent") !== (outcome === "pending")', "false", checkCorrection);
+
     // A vision capture's facts: numbers and a digest, never image bytes.
     const capture = { box: [0, 0, 320, 200], scale: 1.25, width: 400, height: 250, bytes: 1024, sha256: "0a".repeat(32), masks: 2 };
     const vision = { ...event, tool: "vision.screen", args: {}, effect: "read", outcome: "completed", capture };

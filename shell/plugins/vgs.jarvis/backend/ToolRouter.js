@@ -5,6 +5,7 @@ const crypto = require("node:crypto");
 const path = require("node:path");
 const Tools = require("./Tools.js");
 const Policy = require("./Policy.js");
+const Redact = require("./Redact.js");
 const RESULT_BYTES = 16 * 1024;
 const GRANT_SCOPES = 64;
 const SCREEN_RETRY = Object.freeze({ reason: "turn-limit", line: "screen-retry",
@@ -117,6 +118,8 @@ function sentence(call, scope, grant) {
 function create({ session, state, dispatch, context, audit, result, routed = () => {}, release = null, forwarding = () => null, allow = () => {} }) {
     const registry = new Map();
     let pending = null;
+    // The last screen task that ended, for words said into its end.
+    let finished = null;
     let grants = new Set();
     let generation = null;
     let forwardGrant = null;
@@ -237,7 +240,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         return refusal;
     }
 
-    function decide(value, input) {
+    function decide(value, input, correction) {
         // A read for a different destination or consent mode cannot carry
         // this proposal through either the start or pre-delivery rejudge.
         if (value.forwardRoute && !sameRoute(value.forwardRoute, value.executor.forwardRoute?.()))
@@ -248,7 +251,8 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
             get denied() { return facts.denied; }, taint, grants: [...grants], allowed: facts.allowed, input,
             spoken: value.spoken,
             forwardMode: value.forwardRoute?.mode, forwardScope: value.forwardRoute?.standing ?? null,
-            forwardGranted: forwardGrant !== null && forwardGrant.binding === value.binding });
+            forwardGranted: forwardGrant !== null && forwardGrant.binding === value.binding,
+            ...(correction === undefined ? {} : { correction }) });
         if (value.refined.input === null || decision.kind === "refuse") return decision;
         return { ...decision, inputTarget: Policy.inputApprovalTarget(input.target) };
     }
@@ -283,6 +287,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
      * its own request row in the fifth argument and any accepted consent.
      * The screen executor's preflight() reads local readiness before a card.
      * It resolves to null when ready or a function that records the failure.
+     * Its correct(call, words, done) hands the running client a change.
      */
     function register(id, executor) {
         if (closed || registry.has(id) || !Object.values(Tools.TABLE).some(row => row.executor === id)
@@ -292,6 +297,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
                 || (executor.cancellable && typeof executor.cancel !== "function")
                 || (executor.observe !== undefined && typeof executor.observe !== "function")
                 || (executor.preflight !== undefined && (id !== "screen-task" || typeof executor.preflight !== "function"))
+                || (executor.correct !== undefined && (id !== "screen-task" || typeof executor.correct !== "function"))
                 || (executor.readForwardRoute !== undefined && (id !== "satellite" || typeof executor.readForwardRoute !== "function"))
                 || (executor.forwardRoute !== undefined && (id !== "satellite" || typeof executor.forwardRoute !== "function"))
                 || (executor.topics !== undefined && (id !== "guidance" || typeof executor.topics !== "function"))
@@ -655,6 +661,42 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         }
     }
 
+    /**
+     * The user's words during the running screen task SAID.gen and SAID.op
+     * name, held while the Talk key was down. The engine calls this with what
+     * the microphone gave it, and no tool, page or model output has a way
+     * here. told hears once what the words are to the task ("stop", "status",
+     * "other", "unclear" or "further", Policy's), or what became of a choice
+     * inside its card: "accepted", "refused", "late" or "secret".
+     */
+    function correct(words, said, told) {
+        dispatch({ type: "deadline", gen: said.gen, op: said.op });
+        const named = value => value?.action?.op === said.op && value.action.gen === said.gen && value.call.id === "screen.task";
+        const value = named(pending) ? pending : named(finished) ? finished : null;
+        if (closed || value === null) { told("other"); return; }
+        const decision = decide(value, undefined, { words, held: said.held });
+        const change = decision.words === "inside" || decision.words === "further";
+        const live = value === pending && session.correctable(state());
+        if (!change) {
+            // A refusal that names no words is the lock's or the profile's.
+            told(decision.words === undefined ? "refused" : live || decision.words === "stop" ? decision.words : "other");
+            return;
+        }
+        // The change goes under the Yes of the task's own card.
+        const row = (outcome, correction) => ({ kind: "action", gen: value.turn.gen, op: value.turn.op, tool: value.call.id,
+            args: value.call.args, effect: decision.effect, decision: "allow", confirmed: value.confirmed, outcome, correction });
+        const lost = how => { audit.record(row("cancelled", how)); told(how); };
+        if (!live) { lost("late"); return; }
+        if (decision.words === "further") { told("further"); return; }
+        if (Redact.secret(words)) { told("secret"); return; }
+        // The start's own checks, which take no confirm here: the first Yes
+        // answered the first card alone.
+        if (authorize(value, said, decision).kind !== "allow") { lost("refused"); return; }
+        const sent = audit.before(row("pending", "sent"), () =>
+            value.executor.correct(value.call, words, how => how === "accepted" ? told(how) : lost(how)));
+        if (sent.kind === "refuse") told("refused");
+    }
+
     function outcome(e) {
         const value = pending;
         if (value === null || value.turn.gen !== e.gen || value.turn.op !== e.target)
@@ -663,6 +705,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         const final = state().action.kind === "none";
         // The engine can route the next call of a batch during delivery.
         if (final) pending = null;
+        if (final && value.call.id === "screen.task") finished = value;
         if (value.refusal !== undefined) refuse(value, value.refusal, final);
         else {
             const uncertainScreen = value.call.id === "screen.task"
@@ -727,7 +770,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
             }
         }
     };
-    return Object.freeze({ register, offer, route, observe, interrupted, ports,
+    return Object.freeze({ register, offer, route, correct, observe, interrupted, ports,
         answerContext(context) { answerContext = context; },
         turnAdmission(admit) { turnAdmission = admit; } });
 }

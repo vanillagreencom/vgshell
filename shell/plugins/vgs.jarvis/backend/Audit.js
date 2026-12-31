@@ -172,6 +172,12 @@ function eventRecord(event, time) {
             || (decision !== "confirm" && !(decision === "refuse" && confirmed === "none"
                 && require("./ScreenTask.js").preflightEnd(screenTask)))
             || !require("./ScreenTask.js").validEnd(screenTask, outcome))) fail("screen-task");
+    // A change the user spoke to a running screen task: sent before it is
+    // written to the client, then late or refused when the task did not take
+    // it. Its words never enter the store.
+    if (event.correction !== undefined && (kind !== "action" || tool !== "screen.task" || decision !== "allow" || confirmed === "none"
+            || !["sent", "late", "refused"].includes(event.correction)
+            || (event.correction === "sent") !== (outcome === "pending") || !["pending", "cancelled"].includes(outcome))) fail("correction");
     // An action the local matcher proposed, not a brain (Tools.match).
     if (event.proposer !== undefined && (kind !== "action" || event.proposer !== "matcher")) fail("proposer");
     // The kinds of the saved Always allow keys a row's consent went under
@@ -189,6 +195,7 @@ function eventRecord(event, time) {
         ...(reason === undefined ? {} : { reason }),
         ...(screenTask === undefined ? {} : { screenTask: { end: screenTask.end, cause: screenTask.cause, exit: screenTask.exit,
             ...(screenTask.repeated === true ? { repeated: true } : {}) } }),
+        ...(event.correction === undefined ? {} : { correction: event.correction }),
         ...(event.proposer === undefined ? {} : { proposer: event.proposer }),
         ...(event.standing === undefined ? {} : { standing: event.standing.slice() }),
         ...(event.capture === undefined ? {} : { capture: captureRecord(kind, tool, event.capture) }) };

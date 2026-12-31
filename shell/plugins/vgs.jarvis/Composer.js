@@ -7,6 +7,7 @@ function refusalText(key) {
     if (key === null) return "";
     if (key === "muted") return "Jarvis is muted. Unmute Jarvis before typing.";
     if (key === "speaking") return "Jarvis is speaking. Wait for it to finish, or press Stop.";
+    if (key === "task") return "A task is running. Say what to change, or press Stop.";
     if (key === "busy") return "Jarvis is working. Wait, or press Stop.";
     if (key === "held") return "Jarvis is waiting for your answer. Confirm or cancel the request first.";
     if (key === "duplex") return "This voice provider takes speech only. Change the voice provider to type to Jarvis.";

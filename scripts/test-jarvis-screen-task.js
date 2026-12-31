@@ -18,6 +18,8 @@ const plugin = path.join(tree, "shell/plugins/vgs.jarvis");
 const backend = path.join(plugin, "backend");
 const TASK = "Open the mail from Ann and answer that Tuesday works.";
 const CALL = { task: TASK, name: "Answer Ann's mail" };
+// A card that shows and picks, so another choice of the same kind is inside it.
+const DAY = { task: "Show the calendar for June and select the first Monday.", name: "Select a day" };
 const SHOW = { task: "Where do I change the export format?", name: "the export format" };
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -31,7 +33,8 @@ suite = socket.create_connection(("127.0.0.1", port))
 def tell(**value): suite.sendall((json.dumps(value) + "\\n").encode())
 if mode.startswith("then-"):
     tell(kind="attempt")
-    mode = "blocked" if suite.recv(1) == b"1" else mode[5:]
+    first = suite.recv(1) == b"1"
+    mode = ("takes-blocked" if mode == "then-takes" else "blocked") if first else mode[5:]
 def say(line, out=sys.stdout): out.write(line + "\\n"); out.flush()
 def fail(line): say("freefall: " + line, sys.stderr); sys.exit(17)
 def standin(*args):
@@ -56,6 +59,7 @@ if mode in FAILURES: fail(FAILURES[mode])
 if mode == "never-starts": time.sleep(60)
 helper = subprocess.Popen(["/run/jarvis/programs/freefall-wayland"], stdin=subprocess.PIPE)
 say('[ 0.67s] [SKYDIVE -> CLIENT] session.created: {"type":"session.created"}')
+if mode == "takes-late-ready": tell(kind="waiting"); suite.recv(1)
 say("[READY] Enter an instruction, /allow or /deny for confirmations, /overlay off or /overlay on to hide or show overlay ink, /clear to erase drawings, or /quit to disconnect.")
 # The fixed prompt tells the model to wait for the typed request.
 for _ in range(2): tell(kind="input", line=sys.stdin.readline().rstrip("\\n"))
@@ -85,8 +89,15 @@ def capture():
     ran = standin("grim", "-c", "-t", "jpeg", "-q", "75", "-o", "FIX-1", "-s", "1", "-")
     tell(kind="frame", captured=ran[2] != "")
 while mode == "captures": capture(); time.sleep(0.05)
+def accepted(): say('[ 2.10s] [SKYDIVE -> CLIENT] input.accepted: {"type":"input.accepted"}')
+if mode.startswith("takes"): accepted()
 for line in sys.stdin:
     tell(kind="input", line=line.rstrip("\\n"))
+    if mode == "takes-report": report("DONE: Selected the first Monday."); hangup()
+    if mode.startswith("takes") and line.startswith("The user's correction: "): accepted()
+    if mode == "takes-blocked": report("BLOCKED: No such day."); hangup()
+    if mode == "takes-confirm" and line.startswith("The user's correction: "):
+        say("[CONFIRM] Type /allow (or y) to allow, or /deny (or n) to deny.")
     if mode == "confirm" and line == "/deny\\n": report("BLOCKED: No permission to send."); hangup()
 tell(kind="input", line=None)
 if mode == "late-done": report("DONE: Sent the answer to Ann."); hangup()
@@ -192,7 +203,7 @@ async function main() {
             const lines = (tail + chunk).split("\n");
             tail = lines.pop();
             suite.told.push(...lines.map(JSON.parse));
-            if (lines.some(line => JSON.parse(line).kind === "ready")) suite.client = socket;
+            if (lines.some(line => ["ready", "waiting"].includes(JSON.parse(line).kind))) suite.client = socket;
             if (lines.some(line => JSON.parse(line).kind === "attempt"))
                 socket.write(told("attempt").length === 1 ? "1" : "2");
         });
@@ -341,6 +352,13 @@ async function main() {
                 return { outcome: value.outcome, text: value.results[0].item.content, labels: [...value.results[0].item.labels] };
             },
             lock(value) { facts.locked = value; },
+            /** What the user says while the task runs, and what becomes of it. */
+            correct(words, held = false) {
+                const { gen, op } = runner.state.action.kind === "running" ? facts.task = runner.state.action : facts.task;
+                return new Promise(resolve => router.correct(words, { gen, op, held }, resolve));
+            },
+            rows: () => fs.readFileSync(path.join(auditRoot, "audit/2026-12-28.jsonl"), "utf8").trim().split("\n").map(JSON.parse)
+                .filter(row => row.correction !== undefined).map(row => [row.correction, row.outcome]),
             async close() { runner.close(); await executors.close(); audit.close(); } };
         return w;
     }
@@ -989,7 +1007,8 @@ printf 'frame %s\n' "$$"
         ["stops", async folder => {
             const lock = w => { w.lock(true); w.runner.dispatch({ type: "snapshot", locked: true, engine: "chained", configured: true, settings: { holdToTalk: true } }); };
             for (const [name, stop] of [["stop", w => w.runner.dispatch({ type: "stop" })], ["close", w => w.runner.dispatch({ type: "close" })],
-                ["lock", lock], ["talk", w => { w.runner.dispatch({ type: "talk-up" }); w.runner.dispatch({ type: "talk-down" }); }],
+                // With Hold to talk off a press closes the call, and the task with it.
+                ["lock", lock], ["talk", w => w.runner.dispatch({ type: "talk-down" })],
                 ["settings", w => w.runner.dispatch({ type: "snapshot", locked: false, engine: "duplex", configured: true, settings: { holdToTalk: true } })],
                 ["replaced-turn", w => w.runner.dispatch({ type: "interrupt" })],
                 ["brain-failure", w => w.runner.dispatch({ type: "brain-failed", gen: w.turn.gen, op: w.turn.op, reason: "fixture",
@@ -997,7 +1016,7 @@ printf 'frame %s\n' "$$"
                 // The adapter's own guard, with no cancel from Session.
                 ["authority", w => w.lock(true)]]) {
                 show([plain()]);
-                await within(folder, "works", {}, async w => {
+                await within(folder, "works", { holdToTalk: name !== "talk" }, async w => {
                     const { answered } = await w.propose(); w.yes();
                     await working(w);
                     stop(w);
@@ -1038,6 +1057,149 @@ printf 'frame %s\n' "$$"
                     assert.deepEqual(w.judged, []);
                 });
             }
+        }],
+        // The user's words change the running task: one more typed line of the
+        // same client, under the same Yes and the same time limit.
+        ["correction", async folder => {
+            show([plain()]);
+            const lines = () => told("input").slice(2).map(value => value.line);
+            const starts = async w => { await w.propose(DAY); w.yes(); await until(() => told("input").length >= 2, "the client read the request"); };
+            const { BOUNDS } = require(path.join(folder, "ScreenTask.js"));
+            const quiet = [];
+            const clock = { ...CLOCK, set: (fn, ms) => { if (ms === BOUNDS.quiet) quiet.push(ms); return CLOCK.set(fn, ms); } };
+            await within(folder, "takes", { clock }, async w => {
+                await starts(w);
+                await until(() => quiet.length === 2, "the first command and its result");
+                const deadline = w.runner.state.action.limit.deadline;
+                // Two in a row, and one with characters that end a line.
+                assert.deepEqual(await Promise.all([w.correct("No, the second one."), w.correct("No,\n the\u2028 third\r one.")]), ["accepted", "accepted"]);
+                await until(() => lines().length === 2, "the stand-in told both lines");
+                assert.deepEqual(lines(), ["The user's correction: No, the second one.", "The user's correction: No, the third one."]);
+                assert.equal(quiet.length, 4, "each acceptance gives the model its time again");
+                assert.deepEqual(w.rows(), [["sent", "pending"], ["sent", "pending"]]);
+                assert.deepEqual([w.runner.state.action.limit.deadline, w.runner.state.approval.kind, told("client").length], [deadline, "none", 1],
+                    "one Yes, one time limit, one client");
+                assert.match(told("client")[0].argv.at(-1), /typed line that starts with "The user's correction:" changes the task/);
+            });
+            await until(() => suite.live === 0, "takes");
+            // Words from before the client is ready go in right after the request.
+            await within(folder, "takes-late-ready", {}, async w => {
+                await w.propose(DAY); w.yes();
+                await until(() => suite.client !== null && told("waiting").length === 1, "the client connects");
+                const answer = w.correct("No, the second one.");
+                suite.client.write("1");
+                assert.equal(await answer, "accepted");
+                await until(() => told("input").length === 3, "the stand-in told every line");
+                assert.deepEqual(told("input").map(value => value.line), ["/overlay off", "The user's request: " + DAY.task, "The user's correction: No, the second one."]);
+            });
+            await until(() => suite.live === 0, "takes-late-ready");
+            // The client's own permission question gets its no, never the words.
+            await within(folder, "takes-confirm", {}, async w => {
+                await starts(w);
+                assert.equal(await w.correct("No, the second one."), "accepted");
+                await until(() => lines().includes("/deny"), "the client's question is declined");
+                assert.equal(await w.correct("No, the third one."), "accepted");
+                await until(() => lines().length === 3, "the stand-in told every line");
+                assert.deepEqual(lines(), ["The user's correction: No, the second one.", "/deny", "The user's correction: No, the third one."]);
+            });
+            await until(() => suite.live === 0, "takes-confirm");
+            // A text with a key in it stays here, unsent and out of the audit.
+            await within(folder, "takes", {}, async w => {
+                const key = "AKIA" + "ABCDEFGHIJKLMNOP";
+                await w.propose({ ...DAY, task: "Open " + key + " and show the first row." }); w.yes();
+                await until(() => told("input").length === 2, "the client read the request");
+                assert.equal(await w.correct("No, the second row in " + key + "."), "secret");
+                assert.deepEqual([lines(), w.rows()], [[], []]);
+            });
+            await until(() => suite.live === 0, "secret");
+        }],
+        ["correction-lost", async folder => {
+            show([plain()]);
+            const { BOUNDS } = require(path.join(folder, "ScreenTask.js"));
+            const starts = async w => { const task = await w.propose(DAY); w.yes(); await until(() => told("input").length >= 2, "the client read the request"); return task; };
+            // The report comes in place of the acceptance.
+            await within(folder, "takes-report", {}, async w => {
+                const { answered } = await starts(w);
+                assert.equal(await w.correct("No, the second one."), "late");
+                assert.deepEqual(w.rows(), [["sent", "pending"], ["late", "cancelled"]]);
+                assert.equal((await answered).outcome, "completed");
+                assert.equal(await w.correct("No, the third one."), "late", "the task has ended");
+                assert.equal(told("input").filter(value => value.line?.startsWith("The user's correction:")).length, 1);
+                assert.equal(await w.correct("Can you pass me the salt?"), "other");
+            });
+            await until(() => suite.live === 0, "takes-report");
+            await within(folder, "stays-after-report", {}, async w => {
+                await w.propose(DAY); w.yes();
+                await until(() => w.published.at(-1)?.phase === "ending", "the report");
+                assert.equal(await w.correct("No, the second one."), "late");
+                assert.equal(told("input").some(value => value.line?.startsWith("The user's correction:")), false);
+            });
+            await until(() => suite.live === 0, "stays-after-report");
+            // No answer of OpenAI within its bound.
+            const clock = { ...CLOCK, set: (fn, ms) => CLOCK.set(fn, ms === BOUNDS.accept ? 1 : ms) };
+            await within(folder, "works", { clock }, async w => {
+                await starts(w);
+                assert.equal(await w.correct("No, the second one."), "refused");
+                assert.deepEqual(w.rows(), [["sent", "pending"], ["refused", "cancelled"]]);
+                assert.equal(w.published.at(-1).phase, "working", "the task goes on");
+            });
+            await until(() => suite.live === 0, "works");
+            // Every end of the task while a change waits for its answer.
+            for (const [name, end] of [["stop", w => w.runner.dispatch({ type: "stop" })], ["lock", w => { w.lock(true);
+                w.runner.dispatch({ type: "snapshot", locked: true, engine: "chained", configured: true, settings: { holdToTalk: true } }); }],
+            ["conversation", w => w.runner.dispatch({ type: "close" })],
+            ["limit", w => w.runner.dispatch({ type: "deadline", gen: w.runner.state.gen, op: w.runner.state.action.op })]]) {
+                let limit = 0;
+                // Whole milliseconds, so the first client's time is the bound itself.
+                const clock = { ...CLOCK, now: () => Math.floor(performance.now()), set(fn, ms) { if (ms === BOUNDS.limit) { limit = fn; return null; } return CLOCK.set(fn, ms); }, clear: timer => timer && CLOCK.clear(timer) };
+                await within(folder, "works", { clock }, async w => {
+                    await starts(w);
+                    const answer = w.correct("No, the second one.");
+                    if (name === "limit") limit(); else end(w);
+                    assert.equal(await answer, "late", name);
+                    assert.equal(await w.correct("No, the third one."), name === "lock" ? "refused" : "late", name);
+                    await clean(w, name);
+                    assert.equal(told("input").filter(value => value.line?.startsWith("The user's correction:")).length, 1, name);
+                });
+            }
+        }],
+        // The one second start of a client gets what the first one took.
+        ["correction-repeat", async folder => {
+            show([plain()]);
+            await within(folder, "then-takes", { installed: programs("then-takes", [[ready("ink")]]) }, async w => {
+                await w.propose(DAY); w.yes();
+                await until(() => told("input").length === 2, "the first client read the request");
+                assert.equal(await w.correct("No, the second one."), "accepted");
+                await until(() => told("client").length === 2 && told("input").filter(value => value.line?.startsWith("The user's")).length === 4, "the second client");
+                assert.deepEqual(told("input").filter(value => value.line !== null).map(value => value.line), Array(2).fill(["/overlay off",
+                    "The user's request: " + DAY.task, "The user's correction: No, the second one."]).flat());
+                assert.deepEqual(w.rows(), [["sent", "pending"]]);
+            });
+            await until(() => suite.live === 0, "then-takes");
+        }],
+        // A change that goes further ends the task under an end of its own:
+        // the new request must not meet an order to repeat nothing.
+        ["correction-further", async folder => {
+            show([plain()]);
+            await within(folder, "works", {}, async w => {
+                const { answered } = await w.propose(DAY);
+                w.yes();
+                await working(w);
+                const old = w.runner.state.action;
+                w.runner.dispatch({ type: "task-change", gen: old.gen, op: old.op, text: "No, send it to Bob.", delegation: null });
+                assert.equal(w.runner.state.action.op, old.op, "the task still ends");
+                const early = await w.router.route({ kind: "tool-call", id: "early", tool: "screen.task", arguments: CALL }, { gen: w.runner.state.gen, op: w.runner.state.turn.op ?? 1 });
+                assert.equal(early.kind, "refuse", "no card before the task ended");
+                assert.equal(w.runner.state.approval.kind, "none");
+                await answered; // The refused early call.
+                await until(() => w.answers.length === 1, "the task's end");
+                assert.equal(w.answers[0].screenTask.end, "changed");
+                assert.doesNotMatch(w.answers[0].content, NO_REPEAT);
+                assert.deepEqual([w.runner.state.turn.kind, w.runner.state.action.kind], ["thinking", "none"]);
+                w.turn = { gen: w.runner.state.turn.gen, op: w.runner.state.turn.op };
+                assert.equal(suite.live, 0, "the old client is gone before the new card");
+                assert.equal((await w.propose(CALL)).routed.kind, "held", "the new request has its own card");
+            });
         }],
         // A client that does not leave is killed alone, so its helper still
         // releases what it holds.
@@ -1473,7 +1635,9 @@ printf 'frame %s\n' "$$"
             "", "show-long-report"],
         ["show-drops-due", '["due", "waiting"].includes(now.speech.reply.kind)', 'now.speech.reply.kind === "waiting"', "show-duplex"],
         ["show-release-bypass", "if (released(Policy.item(content, labels)))", "if (released(Policy.item(content, labels)) || value.marks)", "show-release"],
-        ["report-after-stop", 'if (task.abort.signal.aborted && value.refusal === undefined) value = { end: "stopped", text: "" };', "", "late-done"],
+        ["report-after-stop", 'if (task.abort.signal.aborted && value.refusal === undefined) value = { end: task.changed ? "changed" : "stopped", text: "" };', "", "late-done"],
+        ["correction-first-only", '["accepted", "held"].includes(entry.state)', 'entry.state === "held"', "correction-repeat"],
+        ["correction-lost-report", "text: found.text };\n                task.lose();", "text: found.text };", "correction-lost"],
         ["restart-after-action", 'end === "blocked" && !seen.mayHaveActed && seen.created', 'end === "blocked" && seen.created', "possible-input"],
         ["missed-input", "seen.mayHaveActed ||= found.mayHaveActed;", "seen.mayHaveActed = found.mayHaveActed;", "possible-input"],
         ["wait-for-audio", "The user's request always comes as typed text.", "Wait for a spoken request.", "context"],

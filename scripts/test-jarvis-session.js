@@ -11,6 +11,7 @@ const { SessionRunner, unavailable } = require("../shell/plugins/vgs.jarvis/back
 const TaskVoice = require("../shell/plugins/vgs.jarvis/backend/TaskVoice.js");
 const file = path.resolve(__dirname, "../shell/plugins/vgs.jarvis/Session.js");
 const Session = load(file);
+const Composer = load(path.resolve(__dirname, "../shell/plugins/vgs.jarvis/Composer.js"));
 const copy = value => JSON.parse(JSON.stringify(value));
 const event = (type, at = 10, extra = {}) => ({ type, at, ...(type === "indicator" ? { bar: "gone" } : {}), ...extra });
 const snapshot = (extra = {}) => ({ type: "snapshot", at: 0, locked: false, configured: true,
@@ -95,6 +96,20 @@ function duplexSpeaking(logic) {
 function duplexThinking(logic) {
     const s = duplexReleased(logic);
     return step(logic, s, callback("delegation", s.speech, 612, { id: "request", text: "context" })).state;
+}
+// The step that starts a confirmed screen task, or TOOL, in a running turn.
+function correctable(logic, holdToTalk, engine, tool = "screen.task") {
+    let s;
+    if (engine === "duplex") {
+        s = duplexListening(logic, holdToTalk);
+        if (holdToTalk) s = duplexThinking(logic);
+        else s = step(logic, s, callback("delegation", s.speech, 30, { id: "request", text: "test" })).state;
+    } else {
+        s = listening(logic, holdToTalk, engine);
+        s = step(logic, s, callback("final", s.turn, 30, { text: "test" })).state;
+        s = step(logic, s, callback("capture-closed", s.capture, 31)).state;
+    }
+    return step(logic, s, callback("tool", s.turn, engine === "duplex" && holdToTalk ? 620 : 40, { tool, id: "tool", timeoutMs: 125500, cancellable: true }));
 }
 function lineReply(logic) {
     let s = thinking(logic);
@@ -2153,6 +2168,179 @@ const table = [
             }
         }
     }],
+    // The microphone and the keys while a confirmed screen task runs.
+    ["correction-capture", logic => {
+        for (const engine of ["chained", "dictation"]) {
+            const open = correctable(logic, false, engine);
+            assert.equal(has(open, "capture-open"), true, "an open call listens for a change");
+            const s = step(logic, open.state, callback("capture-opened", open.state.capture, 46)).state;
+            assert.equal(s.turn.kind, "thinking");
+            assert.equal(has(open, "collect"), false, "the words are no request of their own");
+            // The recorder's own readings touch neither the time limit nor Stop.
+            for (const [type, extra] of [["input-sending", { on: true }], ["input-sending", { on: false }], ["input-unbroken", {}]]) {
+                const heard = step(logic, s, callback(type, s.capture, 47, extra)).state;
+                assert.equal(heard.turn.deadline, s.turn.deadline, type);
+                assert.equal(logic.offersStop(heard), true, type);
+                assert.deepEqual(heard.sound, { kind: "none" }, type);
+            }
+            // Each utterance gets a recorder of its own under the same task.
+            const again = step(logic, s, callback("capture-rebind", s.capture, 48));
+            assert.equal(has(again, "capture-close"), true);
+            const next = step(logic, again.state, callback("capture-closed", again.state.capture, 49));
+            assert.equal(has(next, "capture-open"), true);
+            assert.deepEqual([next.state.action, next.state.turn], [s.action, s.turn]);
+            // Jarvis's own line closes the microphone while it plays.
+            const line = step(logic, s, callback("feedback", s.turn, 48, { cue: "line" }));
+            assert.equal(has(line, "capture-close"), true);
+            assert.equal(has(line, "playback-start"), false);
+            const press = step(logic, s, event("talk-down", 1000));
+            assert.equal(press.state.conversation.kind, "ended", "with Hold to talk off the press closes the call");
+            assert.equal(has(press, "tool-cancel"), true);
+        }
+        for (const tool of ["screen.show", "fixture"]) {
+            const other = correctable(logic, false, "chained", tool);
+            assert.equal(has(other, "capture-open"), false, tool);
+            assert.equal(logic.correctable(other.state), false, tool);
+            assert.equal(has(step(logic, other.state, callback("task-change", other.state.action, 50, { text: "No, send it.", delegation: null })), "tool-cancel"), false, tool);
+        }
+    }],
+    ["correction-hold", logic => {
+        for (const engine of ["chained", "dictation", "duplex"]) {
+            const task = correctable(logic, true, engine).state;
+            assert.equal(task.capture.kind, "closed", "the microphone waits for the key");
+            const press = step(logic, task, event("talk-down", 1000));
+            assert.deepEqual([has(press, "tool-cancel"), has(press, "brain-cancel"), has(press, "capture-open")], [false, false, true], engine);
+            assert.equal(press.talk.outcome, "started");
+            const s = step(logic, press.state, callback("capture-opened", press.state.capture, 1001)).state;
+            assert.deepEqual([s.capture.mode, s.turn.kind, s.action.kind], ["hold", "thinking", "running"]);
+            // A silent hold, or one whose recorder never opened, ends nothing.
+            for (const held of [s, press.state]) {
+                const up = step(logic, held, event("talk-up", 1500));
+                assert.deepEqual([up.state.conversation.kind, up.state.input.kind, up.state.action.kind], ["active", "released", "running"], engine);
+                assert.equal(has(up, "tool-cancel"), false);
+                assert.equal(has(up, "capture-close"), true);
+            }
+            // A recording that failed under the key ends that hold: another one
+            // would fail and speak its line again for as long as it is down.
+            if (engine !== "duplex") {
+                const failed = step(logic, s, callback("capture-rebind", s.capture, 1200)).state;
+                const closed = step(logic, failed, callback("capture-closed", failed.capture, 1201));
+                assert.equal(has(closed, "capture-open"), false, engine);
+                const up = step(logic, closed.state, event("talk-up", 1500)).state;
+                assert.deepEqual([up.conversation.kind, up.action.kind, up.turn.kind], ["active", "running", "thinking"], engine);
+                assert.equal(has(step(logic, up, event("talk-down", 2000)), "capture-open"), true, "the next press records again");
+            }
+            // The task can end under the key. The hold was for the task, so
+            // its release closes no call and sends no request.
+            const done = step(logic, s, callback("tool-done", s.action, 1400, { outcome: "completed" }));
+            assert.equal(has(done, "capture-close"), true);
+            const closed = step(logic, done.state, callback("capture-closed", done.state.capture, 1401, { speech: false })).state;
+            const up = step(logic, closed, event("talk-up", 1500));
+            assert.deepEqual([up.state.conversation.kind, up.state.turn.kind, has(up, "brain-send")], ["active", "thinking", false], engine);
+            const stopped = step(logic, s, event("stop", 1500));
+            assert.equal(has(stopped, "tool-cancel"), true, "Stop still ends the task");
+            // The time limit can pass under the key, before the client ended.
+            const expired = step(logic, s, callback("deadline", s.action, s.action.limit.deadline)).state;
+            assert.equal(step(logic, expired, event("talk-up", s.action.limit.deadline + 1)).state.conversation.kind, "active", engine);
+        }
+    }],
+    // A microphone that is lost beside a task ends neither the task nor the
+    // call, also while words wait for the task's end. Nothing opens it again
+    // before the task has ended. The call's own microphone then reports a
+    // device that is still missing, as it does without a task.
+    ["correction-device", logic => {
+        for (const engine of ["chained", "dictation"]) for (const holdToTalk of [false, true]) for (const further of [false, true]) {
+            const where = engine + " hold=" + holdToTalk + " further=" + further;
+            let s = correctable(logic, holdToTalk, engine).state;
+            if (holdToTalk) s = step(logic, s, event("talk-down", 1000)).state;
+            s = step(logic, s, callback("capture-opened", s.capture, 1001)).state;
+            const task = s.action;
+            if (further) s = step(logic, s, callback("task-change", task, 1002, { text: "No, send it to Bob.", delegation: null })).state;
+            const lost = step(logic, s, callback("capture-failed", s.capture, 1003, { reason: LOST }));
+            assert.deepEqual([lost.state.conversation.kind, lost.state.fault.kind, lost.state.action, lost.state.turn], ["active", "none", s.action, s.turn], where);
+            assert.deepEqual([lost.state.capture.kind, has(lost, "capture-open"), has(lost, "tool-cancel"), has(lost, "fault-record")], ["closed", false, false, false], where);
+            const waits = holdToTalk ? step(logic, lost.state, event("talk-up", 1100)) : step(logic, lost.state, event("deadline", 1100));
+            assert.deepEqual([waits.state.conversation.kind, has(waits, "capture-open")], ["active", false], where);
+            const done = step(logic, waits.state, callback("tool-done", task, 1200, { outcome: "completed" }));
+            assert.equal(has(done, "brain-send"), further, where);
+            if (holdToTalk) continue;
+            const over = step(logic, done.state, callback("brain-done", done.state.turn, 1300));
+            assert.equal(has(over, "capture-open"), true, where + ": the call listens again");
+            const missing = step(logic, over.state, callback("capture-failed", over.state.capture, 1301, { reason: LOST }));
+            assert.equal(missing.state.fault.reason, LOST, where);
+        }
+        // The cloud voice's microphone is the call's own.
+        const s = correctable(logic, false, "duplex").state;
+        assert.equal(step(logic, s, callback("capture-failed", s.capture, 1003, { reason: LOST })).state.fault.reason, LOST);
+    }],
+    // A change that goes further: the task ends, and only its own end lets
+    // the words start a turn. No card can stand between the two.
+    ["correction-further", logic => {
+        for (const [engine, delegation] of [["chained", null], ["dictation", null], ["duplex", "spoken-item"]]) for (const holdToTalk of [false, true]) {
+            let s = correctable(logic, holdToTalk, engine).state;
+            if (s.capture.kind === "opening") s = step(logic, s, callback("capture-opened", s.capture, 46)).state;
+            const changed = step(logic, s, callback("task-change", s.action, 50, { text: "No, send it to Bob.", delegation }));
+            assert.deepEqual(record(changed, "tool-cancel").map(e => e.target), [s.action.op]);
+            assert.equal(changed.state.action.cancellation.kind, "changed", "the client's end names the change");
+            assert.equal(has(changed, "brain-cancel"), true);
+            assert.equal(has(changed, "brain-send"), false, "the words wait for the end of the task");
+            assert.equal(logic.captureWanted(changed.state), false);
+            assert.equal(logic.canPropose(changed.state), false, "no card before the task ended");
+            assert.equal(logic.canStop(changed.state), true);
+            assert.equal(logic.validate(changed.state), true);
+            let waiting = step(logic, changed.state, callback("cancelled", changed.state.turn, 51)).state;
+            if (waiting.capture.kind === "closing") waiting = step(logic, waiting, callback("capture-closed", waiting.capture, 52, { speech: true })).state;
+            assert.equal(waiting.capture.kind, "closed");
+            const card = step(logic, waiting, callback("approval", s.turn, 53, { id: "early", digest: "a".repeat(64), physical: false,
+                text: "Fixture", tool: "screen.task", timeoutMs: 100, cancellable: true }));
+            assert.equal(card.state.approval.kind, "none");
+            const done = step(logic, waiting, callback("tool-done", s.action, 60, { outcome: "unknown" }));
+            const order = kinds(done).filter(kind => ["tool-outcome", "brain-send"].includes(kind));
+            assert.deepEqual(order, ["tool-outcome", "brain-send"], "the brain hears the end of the task first");
+            const [send] = record(done, "brain-send");
+            assert.deepEqual([send.text, send.spoken, send.changed, send.delegation ?? null], ["No, send it to Bob.", true, true, delegation]);
+            assert.deepEqual([done.state.turn.kind, done.state.action.kind], ["thinking", "none"]);
+            assert.equal(record(done, "transcript").length, engine === "duplex" ? 0 : 1, "the user's words show once");
+            assert.equal(logic.canPropose(done.state), true);
+            // Whatever ends the wait drops the words.
+            for (const input of [event("stop", 55), event("close", 55), event("interrupt", 55), snapshot({ at: 55, engine, settings: s.settings, locked: true }),
+                event("lease-ended", 55)]) {
+                const dropped = step(logic, waiting, input).state;
+                assert.equal(has(step(logic, dropped, callback("tool-done", s.action, 60, { outcome: "unknown" })), "brain-send"), false, input.type);
+            }
+            // The words can be judged while the key is down again. Its
+            // silent release closes no call and keeps them.
+            if (holdToTalk) {
+                const held = step(logic, s, event("talk-down", 1000)).state;
+                const again = step(logic, held, callback("task-change", s.action, 1100, { text: "No, send it to Bob.", delegation })).state;
+                const up = step(logic, again, event("talk-up", 1200)).state;
+                assert.deepEqual([up.conversation.kind, up.action.cancellation.kind], ["active", "changed"], engine);
+                assert.equal(has(step(logic, up, callback("tool-done", s.action, 1300, { outcome: "unknown" })), "brain-send"), true, engine);
+            }
+            const late = step(logic, done.state, callback("task-change", s.action, 61, { text: "No, pay it.", delegation }));
+            assert.equal(has(late, "brain-cancel"), false, "words of an ended task change nothing");
+        }
+        const s = correctable(logic, false, "chained").state;
+        const expired = step(logic, s, callback("deadline", s.action, s.action.limit.deadline)).state;
+        assert.equal(logic.correctable(expired), false, "the time limit does not move");
+        assert.equal(logic.correctable(step(logic, s, event("stop", 50)).state), false);
+    }],
+    // Without a task a silent hold over a running turn closes the call.
+    ["silent-hold-over-turn", logic => {
+        const s = step(logic, duplexListening(logic, true), callback("delegation", duplexListening(logic, true).speech, 30, { id: "request", text: "test" })).state;
+        assert.deepEqual([s.input.kind, s.turn.kind], ["held", "thinking"]);
+        const up = step(logic, s, event("talk-up", 700)).state;
+        assert.equal(step(logic, up, callback("capture-closed", up.capture, 701, { speech: false })).state.conversation.kind, "ended");
+    }],
+    ["correction-typed", logic => {
+        const s = correctable(logic, true, "chained").state;
+        assert.equal(logic.sayRefusal(s), "task");
+        assert.equal(has(step(logic, s, event("say", 50, { text: "No, the blue one." })), "brain-send"), false);
+        assert.equal(logic.sayRefusal(step(logic, s, event("stop", 50)).state), "busy");
+        // The console's own words for a task, not those for other work.
+        assert.notEqual(Composer.refusalText("task"), Composer.refusalText("busy"));
+        assert.deepEqual(copy(Composer.draft("", "No, the blue one.", s)), { ok: false, reason: Composer.refusalText("task") });
+    }],
     ["duplex-owner", logic => {
         const s = duplexListening(logic);
         const first = step(logic, s, callback("delegation", s.speech, 30, { id: "old", text: "first" }));
@@ -2577,6 +2765,10 @@ try {
         ["hidden-store", 'effect(s, effects, "hidden-store", { hidden: true });', 'void effects;', "hidden-choice"],
         ["hidden-restore", 'case "hidden":\n        s.visibility = { kind: "hidden" };', 'case "hidden":\n        s.visibility = { kind: "shown" };', "hidden-choice"],
         ["play-before-close", '&& (s.capture.kind === "closed" || overlapping(s)', '&& (true || overlapping(s)', "half-duplex"],
+        ["correction-turn-order", 'cancellation = { kind: "changed", text: e.text, delegation: e.delegation };',
+            'cancellation = { kind: "requested" }; think(s, effects, { text: e.text, spoken: true, changed: true }, e.at);', "correction-further"],
+        ["correction-readings", 'if (correctable(s)) break;', '', "correction-capture"],
+        ["correction-release", 's.fault.kind === "none" && (s.input.heard || !correctable(s))', 's.fault.kind === "none"', "correction-hold"],
         ["show-reopens-capture", '&& !(s.action.kind === "running" && s.action.tool === "screen.show")', '', "show-capture"],
         ["echo-route-required", 'e.engine === "duplex" && e.echoCancel === true', 'e.engine === "duplex"', "echo-route-admission"],
         ["approval-id", 'e.id !== approval.id', '(false && e.id !== approval.id)', "approval-identity"],

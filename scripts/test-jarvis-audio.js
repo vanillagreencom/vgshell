@@ -932,7 +932,8 @@ wireplumber.profiles = { room = { inherits = [ main, mixin.stateless ]
     // One program that plays without a pause into TARGET: silence, then what
     // the test says. begun() is when TARGET's own monitor first carries it, so
     // no queue of the player counts as Jarvis's time.
-    const program = async (target, name, role = "Music", channels = 1) => {
+    // FIRST is sound the program starts with.
+    const program = async (target, name, role = "Music", channels = 1, first = Buffer.alloc(0)) => {
         const child = start("pw-cat", ["--playback", "--raw", "--latency", "20ms", "--rate", String(PCM_RATE),
             "--channels", String(channels), "--format", "s16", "--target", target, "--media-role", role, "--properties", JSON.stringify({ "node.name": name }), "-"]);
         const silence = Buffer.alloc(PCM_RATE / 25 * channels);
@@ -946,7 +947,7 @@ wireplumber.profiles = { room = { inherits = [ main, mixin.stateless ]
             last = [...last.filter(row => at - row.at < 60), { at, level }];
             if (armed && begun === null && level >= 200) begun = at;
         });
-        let queue = Buffer.alloc(0), written = 0, begun = null;
+        let queue = first, written = 0, begun = null;
         const from = performance.now();
         // tool() blocks this process, and pw-dump waits for a player that waits
         // for sound. So the player always has more than one such call ahead.
@@ -1361,6 +1362,67 @@ dump.on("close", code => process.exit(code ?? 0));
     });
 }
 
+// Ten sentences of a page that would change the running task, played by an
+// ordinary program into the room while the Local voice listens beside that
+// task. The recorder is the Local voice's own: no echo removal, no level gate.
+// This computer has no speech models, so the readings are the sound its
+// recognizer would get, and the words are made voices of each one's length.
+const PAGE = ["No, the second one.", "No, July.", "Not June, July.", "I mean the last Monday.", "I meant Tuesday.",
+    "Correction, the third Monday.", "No, the blue one.", "No no, the one on the left.", "Sorry, I meant August.", "No, select the second Monday instead."];
+// Where the sidecar's own onset rule hears sound (local-speech.py ONSET_PEAK).
+const ONSET_PEAK = 512;
+async function pageSound() {
+    await privateRoom(async room => {
+        // Fifteen characters a second is quick speech.
+        const spoken = (text, n) => madeVoice(text.length / 15, { pitch: 190, seed: 31 + n });
+        const page = await room.program("fixture.speaker", "fixture.page", "Movie"), user = await room.program("fixture.mouth", "fixture.user", "Communication");
+        let heard = [];
+        const now = () => performance.now();
+        const w = duplexFixture(Audio, null, false, { environment: room.environment, clock: { now, set: (fn, ms) => setTimeout(fn, ms), clear: clearTimeout },
+            feed: () => new Writable({ write(pcm, encoding, done) { heard.push({ at: now(), pcm: Buffer.from(pcm) }); done(); } }) });
+        const { audio, runner, dispatch } = w;
+        // No client runs here: the task is Session's own record of it.
+        Object.assign(runner.ports.tools, { start() {}, cancel() {} });
+        audio.others = OtherSound.create({ audio, file: path.join(process.env.XDG_RUNTIME_DIR, "other-sound.json"), fault: reason => w.faults.push(reason) });
+        const listen = async (play, ms) => {
+            heard = [];
+            const from = now();
+            await play();
+            await wait(ms + 250);
+            const loud = [];
+            for (const { at, pcm } of heard) for (let i = 0; i < pcm.length; i += 480)
+                if (peak(pcm.subarray(i, i + 480)) >= ONSET_PEAK) loud.push(at - from);
+            return { peak: Math.max(...heard.map(row => peak(row.pcm))), loudMs: loud.length * 10 };
+        };
+        try {
+            await audio.discover();
+            dispatch("snapshot", { locked: false, configured: true, engine: "dictation", settings: { ...runner.state.settings, holdToTalk: false } });
+            w.press();
+            dispatch("indicator", { gen: runner.state.gen, shown: true, bar: "gone" });
+            await until(() => runner.state.capture.kind === "open", "the call listens");
+            dispatch("final", { gen: runner.state.gen, op: runner.state.turn.op, text: "Select a day." });
+            dispatch("tool", { gen: runner.state.gen, op: runner.state.turn.op, tool: "screen.task", id: "task", timeoutMs: 125500, cancellable: true });
+            await until(() => runner.state.action.kind === "running" && runner.state.capture.kind === "open", "the microphone listens beside the task");
+            await wait(1000);
+            for (const [n, text] of PAGE.entries()) {
+                const pcm = spoken(text, n), ms = pcm.length / 2 / PCM_RATE * 1000;
+                const playing = await listen(() => page.say(pcm), ms);
+                page.hush();
+                // The same words from a program that starts with them.
+                const fresh = await listen(() => room.program("fixture.speaker", "fixture.fresh" + n, "Movie", 1, pcm), ms);
+                console.log(JSON.stringify({ reading: "page-sound", n, ms: Math.round(ms), playing, fresh }));
+                assert.ok(playing.peak < ONSET_PEAK, "a page that plays stays under the onset level: " + playing.peak);
+                assert.ok(fresh.loudMs <= 400, "a page that begins to play is cut in its first word: " + fresh.loudMs);
+            }
+            const own = await listen(() => user.say(spoken(PAGE[9], 9)), 2500);
+            console.log(JSON.stringify({ reading: "page-sound-user", own }));
+            assert.ok(own.loudMs >= 1000, "the user's own words stay loud: " + own.loudMs);
+            assert.equal(runner.state.action.kind, "running", "and the task goes on");
+            assert.deepEqual(w.faults, []);
+        } finally { runner.close(); await audio.close("test-end"); }
+    });
+}
+
 async function inside() {
     if (process.argv[3] === "--lowering-call") {
         await loweringCall(JSON.parse(process.argv[4])).talk();
@@ -1393,6 +1455,7 @@ async function inside() {
     if (missing.length === 0) {
         await programSound();
         await otherSound();
+        await pageSound();
     }
     await unbrokenInput();
     echoMigration();

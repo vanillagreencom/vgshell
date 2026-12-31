@@ -1082,6 +1082,63 @@ esac
                 assert.equal(w.runner.lifetime.kind, "closed", "teardown cannot depend on a writable audit");
             }
         }],
+        // What the user says during a confirmed screen task.
+        ["correction", implementation => {
+            const args = { task: "Show the calendar for June and select the first Monday.", name: "Select a day" };
+            const running = () => {
+                const w = make(implementation);
+                const sent = [], ends = [];
+                w.router.register("screen-task", { commands: [], timeoutMs: 125500, cancellable: true, cancel() { sent.push("cancel"); },
+                    start(call, done) { ends.push(done); },
+                    correct(call, words, done) { sent.push({ call, words, row: w.rows().at(-1) }); ends.push(done); } });
+                assert.equal(w.call("screen.task", args).kind, "held");
+                w.show(); w.time(700); w.confirm();
+                const { gen, op } = w.runner.state.action;
+                const say = (words, extra = {}) => {
+                    const told = [];
+                    w.router.correct(words, { gen, op, held: false, ...extra }, value => told.push(value));
+                    return told;
+                };
+                return { ...w, sent, ends, say };
+            };
+            const w = running();
+            const told = w.say("No, the second one.");
+            const [change] = w.sent;
+            assert.deepEqual([change.words, change.call.args, change.row.correction, change.row.outcome, change.row.confirmed],
+                ["No, the second one.", args, "sent", "pending", "physical"], "the row stands before the client gets the words");
+            assert.doesNotMatch(JSON.stringify(w.rows()), /second one|calendar/);
+            assert.deepEqual(told, []);
+            w.ends.at(-1)("accepted");
+            assert.deepEqual(told, ["accepted"]);
+            // The first Yes answers no confirm, and nothing asks twice.
+            assert.deepEqual([w.say("No, send it to Bob."), w.sent.length, w.runner.state.approval.kind], [["further"], 1, "none"]);
+            for (const [words, kind] of [["Stop.", "stop"], ["Are you done?", "status"], ["No, the dentist.", "unclear"], ["It is cold in here.", "other"]])
+                assert.deepEqual([w.say(words), w.sent.length], [[kind], 1], words);
+            assert.equal(w.rows().filter(row => row.correction).length, 1, "words that change nothing leave no row");
+            // No brain and no program can reach the change.
+            assert.equal(w.router.offer().some(tool => /correct/.test(JSON.stringify(tool))), false);
+            for (const tool of ["screen.correct", "correct"]) assert.equal(w.call(tool, { words: "No, the second one." }).kind, "refuse");
+            assert.equal(w.sent.length, 1);
+            for (const identity of [{ op: 9999 }, { gen: 9999 }]) assert.deepEqual([w.say("No, July.", identity), w.sent.length], [["other"], 1]);
+            w.lock(true);
+            assert.deepEqual([w.say("No, July."), w.sent.length], [["refused"], 1], "a locked session");
+            w.lock(false);
+            w.profile("none");
+            assert.deepEqual([w.say("No, July."), w.sent.length], [["refused"], 1], "an unread Safety level");
+            w.profile("cautious");
+            const { gen, op } = w.runner.state.action;
+            w.dispatch({ type: "tool-done", gen, op, outcome: "completed" });
+            assert.deepEqual([w.say("No, July."), w.say("Stop."), w.say("Are you done?"), w.sent.length], [["late"], ["stop"], ["other"], 1]);
+            assert.deepEqual(w.rows().filter(row => row.correction).map(row => row.correction), ["sent", "late"]);
+            // A stopped task takes nothing more, also before its end.
+            const stopped = running();
+            stopped.dispatch({ type: "stop" });
+            assert.deepEqual([stopped.say("No, July."), stopped.sent], [["late"], ["cancel"]]);
+            const refused = running();
+            fs.rmSync(path.join(refused.directory, "audit"), { recursive: true });
+            fs.writeFileSync(path.join(refused.directory, "audit"), "blocked");
+            assert.deepEqual([refused.say("No, July."), refused.sent], [["refused"], []], "no change without its row");
+        }],
         ["audit-refusal", implementation => {
             const w = make(implementation);
             fs.writeFileSync(path.join(w.directory, "audit"), "blocked");
@@ -1701,6 +1758,8 @@ esac
             ["audit-before", "audit.before(action, launch)", "({ before: (event, start) => ({ kind: 'started', value: start() }) }).before(action, launch)", "audit-before"],
             ["safety-level-audit", 'record(value, "refuse", "cancelled", reason)',
                 'record(value, "refuse", "cancelled")', "safety-level-refusal"],
+            ["correction-audit", 'const sent = audit.before(row("pending", "sent"), () =>', 'const sent = ((event, start) => ({ value: start() }))(null, () =>', "correction"],
+            ["correction-confirm", 'if (decision.words === "further") { told("further"); return; }', "", "correction"],
             ["audit-refusal", 'throw new Error("jarvis: audit=write cause=" + written.cause);',
                 'void written.cause;', "audit-refusal"],
             ["turn-identity", "s.gen !== turn.gen || s.turn.kind !== \"thinking\" || s.turn.gen !== turn.gen || s.turn.op !== turn.op",

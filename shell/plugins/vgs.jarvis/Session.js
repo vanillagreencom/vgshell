@@ -38,7 +38,7 @@ var EVENTS = [
     "final", "say", "collect-heard", "collect-failed", "brain-done", "brain-failed", "cancelled", "play", "played",
     "flushed", "tool", "tool-done", "approval", "question-ready", "shown", "always", "confirm", "approval-cancel", "approval-input-failed", "deadline", "lease-ended",
     "speak", "speech-due", "transcript", "speech-idle", "speech-failed", "feedback", "delegation", "relay", "voice-check", "voice-checked", "voice-check-failed", "input-silent", "input-sound", "input-unbroken", "input-sending", "send",
-    "preview", "speech-input-ended", "speech-input-discarded", "new-conversation", "conversation-reset", "forward-wait"
+    "preview", "speech-input-ended", "speech-input-discarded", "new-conversation", "conversation-reset", "forward-wait", "task-change"
 ];
 
 // The engine speaks this notice and the widget links its setting. Only a
@@ -107,10 +107,27 @@ function canClose(s) {
 function canStop(s) {
     if (!canClose(s) || s.fault.kind !== "none") return false;
     return s.forwardWait.kind === "waiting" || previewConversation(s) || s.turn.kind === "thinking" || s.approval.kind === "held"
-        || s.action.kind === "running" && s.action.cancellation.kind === "available"
+        || s.action.kind === "running" && ["available", "changed"].indexOf(s.action.cancellation.kind) !== -1
         || playbackReply(s) || s.speech.kind === "open" && s.speech.reply.kind !== "none"
         || s.input.kind === "finishing-input" || s.sent.kind !== "none"
         || ["waiting", "recording", "finishing"].indexOf(s.check.kind) !== -1;
+}
+
+// Whether words said now can still change the running action: a confirmed
+// screen task in its own live turn, before its time limit and before anything
+// asked it to stop. The microphone then listens beside it.
+function correctable(s) {
+    return s.action.kind === "running" && s.action.tool === "screen.task" && s.action.cancellation.kind === "available"
+        && s.action.limit.kind === "pending" && s.turn.kind === "thinking" && s.turn.op === s.action.brain
+        && s.approval.kind === "none" && s.conversation.kind === "active";
+}
+
+// Whether the running action is a screen task of the turn that still waits
+// for it, or one that ends because the user changed it. A recording or a
+// held key is then the task's own, and neither ends the call.
+function besideTask(s) {
+    return s.action.kind === "running" && s.action.tool === "screen.task"
+        && (s.turn.kind === "thinking" && s.turn.op === s.action.brain || s.action.cancellation.kind === "changed");
 }
 
 // Whether spoken words still wait for the pause that sends them. The view
@@ -152,6 +169,8 @@ function wordsSent(s) {
 }
 
 function cancelTurn(s, effects, at) {
+    // Whatever ends the turn drops the words that waited for the task's end.
+    if (s.action.kind === "running" && s.action.cancellation.kind === "changed") s.action.cancellation = { kind: "requested" };
     if (s.playback.kind === "flushing") s.playback.reply = { kind: "none" };
     if (s.turn.kind === "thinking") {
         var old = s.turn;
@@ -329,12 +348,14 @@ function captureWanted(s) {
     return (canEngage(s) || checking)
         // The shell can acknowledge screen.ready only after the recorder closes.
         && !(s.action.kind === "running" && s.action.tool === "screen.show")
+        // The words of a changed task go before any later ones.
+        && !(s.action.kind === "running" && s.action.cancellation.kind === "changed")
         && !(s.approval.purpose === "release" && s.speech.kind === "open"
             && (s.speech.reply.kind !== "none" || s.playback.kind === "playing"))
         && ((s.playback.kind === "idle" || overlapping(s) && s.playback.kind === "playing")
             || s.playback.kind === "flushing" && overlapping(s))
         && s.cue.kind === "none" && s.turn.kind !== "cancelling"
-        && (s.engine.kind === "duplex" || s.turn.kind !== "thinking" || s.approval.kind === "held")
+        && (s.engine.kind === "duplex" || s.turn.kind !== "thinking" || s.approval.kind === "held" || correctable(s))
         && ["held", "conversation", "check"].indexOf(s.input.kind) !== -1
         && (s.sent.kind === "none" || s.input.kind !== "conversation")
         && (s.conversation.kind !== "ended" && !previewConversation(s) || checking);
@@ -381,6 +402,9 @@ function sayRefusal(s) {
     if (previewConversation(s)) return null;
     if (s.approval.kind === "held") return "held";
     if (s.playback.kind !== "idle") return "speaking";
+    // Only a spoken change reaches a screen task: typing in the console
+    // takes the keyboard there, which ends the task.
+    if (correctable(s)) return "task";
     if (s.action.kind === "running" || s.turn.kind === "thinking" || s.turn.kind === "cancelling") return "busy";
     return null;
 }
@@ -700,7 +724,7 @@ function talkDown(s, effects, at) {
             return { outcome: "refused", reason: "held" };
         s.approval.since = at;
     }
-    if (s.approval.kind === "held") {
+    if (s.approval.kind === "held" || s.settings.holdToTalk === true && correctable(s)) {
         // A spoken answer can cut a line that holds no reply. A reply, or
         // a line it waits behind, plays out before captureWanted admits it.
         if (s.playback.kind === "feedback" && s.playback.cue === "line" && s.playback.reply.kind === "none")
@@ -763,6 +787,7 @@ function expire(s, effects, at, restartFor) {
             source: s.action.op, tool: s.action.tool, outcome: "unknown" });
         // Expiry does not prove that the tool's external effects have ended.
         s.action.limit = { kind: "expired" };
+        if (besideTask(s) && s.input.kind === "held") s.input = releasedInput(s);
     }
 }
 
@@ -901,7 +926,8 @@ function reduce(state, e, restartFor) {
         if (s.settings.holdToTalk !== true && s.approval.kind !== "held") break;
         if (s.input.kind !== "held") break;
         s.toggleAt = s.input.since;
-        if (s.approval.kind !== "held" && s.fault.kind === "none")
+        // A silent hold beside a screen task holds no request to end.
+        if (s.approval.kind !== "held" && s.fault.kind === "none" && (s.input.heard || !correctable(s)))
             finishInput(s, effects, e.at);
         else {
             s.input = { kind: "released" };
@@ -1013,10 +1039,14 @@ function reduce(state, e, restartFor) {
     case "capture-rebind":
         // A changed audio route retires the recorder alone. Its close receipt
         // must pass the current indicator and playback gates before reopening.
-        if (!live(s, e, "capture", ["opening", "open"]) || s.engine.kind !== "duplex" || s.capture.mode === "check") {
+        // Each utterance beside a screen task takes a recorder of its own.
+        if (!live(s, e, "capture", ["opening", "open"]) || s.engine.kind !== "duplex" && !correctable(s) || s.capture.mode === "check") {
             stale(s);
             break;
         }
+        // A hold beside a task has one recording. Another one under the same
+        // press would fail as the first did, for as long as the key is down.
+        if (s.engine.kind !== "duplex" && s.input.kind === "held") s.input = releasedInput(s);
         closeCapture(s, effects);
         break;
     case "capture-failed": {
@@ -1026,6 +1056,13 @@ function reduce(state, e, restartFor) {
         // Cleanup keeps its recorder identity across a conversation end.
         // Its late failure acknowledges closure, never faults the successor.
         if (retiredCapture) { stale(s); break; }
+        // The task goes on without the microphone. Its end opens the call's own
+        // again, which reports a device that is still missing.
+        if (s.engine.kind !== "duplex" && besideTask(s)) {
+            s.capture = { kind: "closed" };
+            s.input = { kind: "released" };
+            break;
+        }
         if (s.turn.kind === "collecting") s.turn = { kind: "none" };
         e = Object.assign({}, e, { restart: restartFor(e.reason) });
         failConversation(s, effects, e, { kind: "error", reason: e.reason });
@@ -1231,7 +1268,32 @@ function reduce(state, e, restartFor) {
         effect(s, effects, "tool-outcome", { gen: s.action.gen, target: s.action.brain,
             source: s.action.op, tool: s.action.tool, outcome: e.outcome });
         if (s.turn.kind === "thinking" && s.turn.op === s.action.brain) s.turn.deadline = e.at + RESPONSE_TIMEOUT_MS;
+        // A key still down was held for the task. A call that lost its
+        // microphone beside the task listens again.
+        if (besideTask(s) && ["held", "released"].indexOf(s.input.kind) !== -1) s.input = releasedInput(s);
+        var change = s.action.cancellation;
         s.action = { kind: "none" };
+        activity(s, e.at);
+        if (change.kind !== "changed" || !canEngage(s)) break;
+        var request = { text: change.text, spoken: true, changed: true };
+        if (change.delegation === null) commitUserText(s, effects, request, e.at, e.op);
+        else {
+            spendRestart(s);
+            think(s, effects, Object.assign(request, { delegation: change.delegation }), e.at);
+        }
+        break;
+    // The user changed the running task beyond its card. The task ends first,
+    // and only its own end sends the words (tool-done), so no card for them
+    // can show while the old task still runs.
+    case "task-change":
+        if (!live(s, e, "action", ["running"]) || !correctable(s)) { stale(s); break; }
+        if (typeof e.text !== "string" || e.text.trim() === "" || e.delegation !== null && typeof e.delegation !== "string")
+            throw new Error("jarvis: session=task-change");
+        cancelTurn(s, effects, e.at);
+        requestToolCancel(s, effects);
+        s.action.cancellation = { kind: "changed", text: e.text, delegation: e.delegation };
+        // The key can be down again when the words are judged.
+        if (s.input.kind === "held") s.input = releasedInput(s);
         activity(s, e.at);
         break;
     case "approval":
@@ -1421,6 +1483,8 @@ function reduce(state, e, restartFor) {
             break;
         }
         if (!live(s, e, "capture", ["open"]) || s.capture.mode !== "conversation") { stale(s); break; }
+        // Words beside a screen task hold back neither its Stop nor its limit.
+        if (correctable(s)) break;
         if (e.sent === true) wordsSent(s);
         else s.sending = { kind: e.on ? "soon" : s.engine.kind === "duplex" ? "held" : "none" };
         break;
@@ -1559,7 +1623,10 @@ function validate(s) {
             } else if (["interruptible", "physical", "cancellable", "heard", "grantable", "always", "destructive", "pressNeeded", "recordingClosed", "began"].indexOf(f) !== -1) {
                 if (typeof r[f] !== "boolean") return false;
             } else if (f === "cancellation") {
-                if (!exact(r[f], ["kind"]) || ["available", "unavailable", "requested"].indexOf(r[f].kind) === -1) return false;
+                if (r[f] !== null && r[f].kind === "changed") {
+                    if (!exact(r[f], ["kind", "text", "delegation"]) || typeof r[f].text !== "string"
+                            || r[f].delegation !== null && typeof r[f].delegation !== "string") return false;
+                } else if (!exact(r[f], ["kind"]) || ["available", "unavailable", "requested"].indexOf(r[f].kind) === -1) return false;
             } else if (f === "admission") {
                 if (!exact(r[f], ["kind"]) || ["waiting", "started"].indexOf(r[f].kind) === -1) return false;
             } else if (f === "reply") {

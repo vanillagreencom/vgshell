@@ -103,6 +103,20 @@ const PREVIEW_LINE = "This is how I sound when I answer you.";
 const HISTORY_TURNS = 40;
 // Leave the frame at the end of the wait available for a continuation.
 const FRAME_MS = 20;
+// The pause before a recording beside a screen task is tried again after a
+// failure, so a recorder that cannot start is no loop.
+const CHANGE_RETRY_MS = 1000;
+// What Jarvis says about words spoken while a screen task runs, by what
+// ToolRouter.correct tells of them.
+const TASK_LINES = Object.freeze({
+    accepted: "I passed that on.",
+    refused: "The task could not take that.",
+    late: "That came too late for the task.",
+    secret: "I kept that back, because it looks like a password or a key.",
+    running: "The task is still running.",
+    unclear: "If that was for the task, start with the word correction, in English.",
+    further: "That needs a new permission, so I stopped the task."
+});
 const VOICE_GROWTH_MS = 6000;
 const VOICE_TURN_CHARS = 65536;
 
@@ -812,7 +826,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             decisions: new Set(), releasePending: null, late: new Map(), results: [], turn: null, last: null,
             collection: null, answerUtterance: null, rev: 0, quiet: Promise.resolve(), live: null, stream: null,
             turns: 0, historyLabels: new Set(), foreign: false, failedAccounts, resume: null, selection, prior: null, closingPlayback: null,
-            voiceTurn: null, voiceCaption: null, captionFlush: null };
+            voiceTurn: null, voiceCaption: null, captionFlush: null, change: null, telling: null, explained: null };
         if (savedBrain !== null) {
             const saved = savedBrain;
             savedBrain = null;
@@ -889,6 +903,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         if (keepHistory && c.turn !== null) brain.cancel({ gen: c.gen, target: c.turn.op }, () => {});
         conversation = null;
         discardVoice(c);
+        if (c.change?.timer) clock.clear(c.change.timer);
         closeStream(c, null);
         cancelRelease(c);
         c.grants.length = 0;
@@ -1062,6 +1077,9 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     // recorder; one utterance yields partials and one final.
     function transcription(c, e) {
         const answer = answerAtStart();
+        // A recording opened beside a running screen task is for that task
+        // alone, whatever ends first.
+        const task = changeable(c);
         const held = answer !== null && answer.id === question?.identity.id;
         let output = null;
         // running: transcribing; ending: the row's final came and the
@@ -1069,9 +1087,14 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         // or failed; aborted: abandoned by the conversation or by its
         // replacement. begin starts the dictation recording once a turn takes
         // the words: a live collection, or the held request it answers.
-        const utterance = { state: "running", collection: null, sink: null, answers: answer !== null, abort() {
+        const utterance = { state: "running", collection: null, sink: null, answers: answer !== null || task !== null,
+            // Speech this recording still owes words for.
+            speaking: task !== null && e.mode === "hold",
+            // A next recording leaves words for the task on their way.
+            replace() { if (task === null || !over()) utterance.abort(); }, abort() {
             if (utterance.state !== "running" && utterance.state !== "ending") return;
             utterance.state = "aborted";
+            utterance.speaking = false;
             input.drop();
             void output?.return?.();
             record?.cancel();
@@ -1081,14 +1104,39 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         const input = captured(() => utterance.state === "running");
         const { sink, frames } = input;
         utterance.sink = sink;
+        const over = () => sink.writableEnded || sink.destroyed;
         // The final words: the answer to a held request by its phrase, else
         // the collection's final.
         function concluded(text) {
             utterance.state = "concluded";
             log("jarvis: info input-final=" + (text.trim() === "" ? "empty" : "text") + " gen=" + e.gen + " capture=" + e.op);
+            if (task !== null) {
+                utterance.speaking = false;
+                changed(c, task, text, e.mode === "hold");
+                if (e.mode !== "hold") reopen();
+                return;
+            }
             if (!answerHeld(answer, text)) utterance.collection?.done("final", text);
         }
+        // The next utterance beside the task takes a recorder of its own. One
+        // that ended by itself is Audio's to report, and none follows it.
+        function reopen() {
+            if (!over() && conversation === c && session.live(state(), e, "capture", ["opening", "open"]))
+                dispatch({ type: "capture-rebind", gen: e.gen, op: e.op });
+        }
+        // Neither the call nor the task ends with a recording that failed. A
+        // hold ends with it. In an open call its recorder stays, unread, and
+        // the next one follows after a pause.
+        function lostWords() {
+            const spoke = utterance.speaking;
+            utterance.speaking = false;
+            input.drop();
+            if (e.mode === "hold") reopen();
+            else clock.set(reopen, CHANGE_RETRY_MS);
+            if (spoke) tell(c, task, TASK_LINES.refused);
+        }
         function failedInput(reason, error = new Error("jarvis: " + reason)) {
+            if (task !== null) { lostWords(); return; }
             // Audio reduces a stream error to provider-disconnected. Report
             // the keyed producer cause while Session still owns this input.
             const collection = utterance.collection;
@@ -1173,6 +1221,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                     const event = step.value;
                     if (event === null || typeof event !== "object") fail("transcript");
                     if (event.kind === "heard") {
+                        utterance.speaking = task !== null;
                         utterance.collection?.done("collect-heard");
                     } else if (event.kind === "sending" && typeof event.on === "boolean") {
                         dispatch({ type: "input-sending", gen: e.gen, op: e.op, on: event.on });
@@ -1192,7 +1241,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                         // voxtype would still write words for silence, so an
                         // utterance with no speech is not stopped. Neither is
                         // a recording whose words no turn takes.
-                        if (!event.speech || answer === null && utterance.collection === null) {
+                        if (!event.speech || !utterance.answers && utterance.collection === null) {
                             record.cancel();
                             concluded("");
                         } else {
@@ -1211,6 +1260,57 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         }
         void run();
         return utterance;
+    }
+
+    // The running screen task that words said now can change, or null.
+    function changeable(c) {
+        const s = state();
+        return c !== null && s.gen === c.gen && session.correctable(s) ? { gen: s.action.gen, op: s.action.op, brain: s.action.brain } : null;
+    }
+
+    // WORDS the user said beside TASK. The router judges them and hands the
+    // task what its card allows; this owner says what became of them. id is
+    // the cloud voice's own name for the words, or null.
+    function changed(c, task, words, held, id = null) {
+        if (words.trim() === "") { retell(c); return; }
+        router.correct(words, { gen: task.gen, op: task.op, held }, told => {
+            if (conversation !== c) return;
+            const runs = changeable(c)?.op === task.op;
+            switch (told) {
+            case "stop": audit.cleanup("stop", () => dispatch({ type: "stop" })); break;
+            case "further":
+                if (id !== null) voiceTranscript(c, { role: "user", item: id, text: words, stage: "final" });
+                dispatch({ type: "task-change", gen: task.gen, op: task.op, text: words, delegation: id });
+                break;
+            case "status": tell(c, task, TASK_LINES.running); break;
+            case "unclear":
+                if (c.explained !== task.op) {
+                    c.explained = task.op;
+                    tell(c, task, TASK_LINES.unclear);
+                    break;
+                }
+                // fall through
+            // Other talk with an open microphone gets no answer.
+            case "other": if (held && runs) tell(c, task, TASK_LINES.running); break;
+            default: tell(c, task, TASK_LINES[told]);
+            }
+        });
+        retell(c);
+    }
+    // A line about the task's words. It waits while the user speaks, since a
+    // line closes the local voice's microphone.
+    function tell(c, task, text) {
+        c.telling = { op: task.brain, text };
+        retell(c);
+    }
+    function retell(c) {
+        const telling = c.telling;
+        if (telling === null || c.answerUtterance?.speaking || c.change !== null && c.change.parts.length !== 0) return;
+        c.telling = null;
+        const turn = c.turn;
+        if (turn === null || turn.op !== telling.op || turn.stopped) return;
+        if (turn.speaking) say(c, turn, telling.text, ["desktop"]);
+        else line(c, turn, telling.text, ["desktop"], true);
     }
 
     // The explicit setup check uses the daemon-owned keyword detector.
@@ -1349,11 +1449,13 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     // It plays in a stream of its own, which Session admits as feedback, so
     // the microphone opens again once it has played; a line asked for while
     // one plays waits, replacing an older waiting one.
-    function line(c, turn, text, labels) {
-        if (turn.stopped || turn.speaking || turn.replyStarted || Redact.secret(text)) return false;
+    // beside: a line about words said during a screen task. Each such word
+    // gets its own, also a repeated line and one after the reply began.
+    function line(c, turn, text, labels, beside = false) {
+        if (turn.stopped || turn.speaking || turn.replyStarted && !beside || Redact.secret(text)) return false;
         if (state().approval.kind === "held") return false;
         const key = normalizedLine(text);
-        if (key === "" || key === HANDOFF_KEY || key === RETRY_KEY || turn.lines.has(key)) return false;
+        if (key === "" || key === HANDOFF_KEY || key === RETRY_KEY || turn.lines.has(key) && !beside) return false;
         try {
             const speakable = Speakable.create(LANGUAGE);
             const sentences = [...speakable.push(text), ...speakable.finish()];
@@ -1362,7 +1464,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             // while an approval is held, leaves no stream and the next line
             // asks again.
             if (c.live === null && turn.lineStream !== null) {
-                turn.waitingLine = { text, labels };
+                turn.waitingLine = { text, labels, beside };
                 return true;
             }
             turn.lines.add(key);
@@ -1373,7 +1475,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             // A duplex voice captions the words it speaks, as for a reply.
             if (c.live !== null) {
                 voiceOutput(c, turn, allowed => {
-                    if (!allowed || turn.speaking || turn.replyStarted || state().approval.kind === "held") return;
+                    if (!allowed || turn.speaking || turn.replyStarted && !beside || state().approval.kind === "held") return;
                     for (const item of items) c.live.commentary(turn.delegation, item, { line: true });
                 });
                 return true;
@@ -1836,16 +1938,49 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         dispatch({ type: "input-unbroken", ...voice.capture });
     }
 
+    // A cloud voice's segment beside a screen task. It interrupts nothing and
+    // names no request: only the pause after the words has them judged.
+    function changeFrame(c, sink, task, held) {
+        if (c.change === null || c.change.task.op !== task.op) {
+            if (c.change?.timer) clock.clear(c.change.timer);
+            c.change = { task, held, text: "", id: null, last: 0, parts: [], timer: null };
+        }
+        if (c.change.timer !== null) clock.clear(c.change.timer);
+        c.change.timer = null;
+        sink.inputSegment = { change: c.change, result: null, closed: false };
+        c.change.parts.push(sink.inputSegment);
+    }
+    function takeChange(c, change) {
+        if (conversation !== c || c.change !== change) return;
+        while (change.parts.length !== 0 && change.parts[0].closed && change.parts[0].result !== null) {
+            const { id, text } = change.parts.shift().result;
+            if (text === "") continue;
+            change.text += (change.text === "" ? "" : " ") + text;
+            change.id = id;
+        }
+        if (change.parts.length !== 0 || change.timer !== null) return;
+        change.timer = clock.set(() => {
+            c.change = null;
+            changed(c, change.task, change.text, change.held, change.id);
+        }, Math.max(0, voiceEnd(change) - clock.now()));
+    }
+
     function voiceEnded(c, sink, committed) {
         const segment = sink.inputSegment;
         sink.inputSegment = undefined;
         if (segment === undefined) return;
         segment.closed = true;
         if (!committed && segment.result === null) segment.result = { id: null, text: "" };
+        if (segment.change !== undefined) { takeChange(c, segment.change); return; }
         takeVoiceResults(c, segment.voice);
     }
 
     function recognized(c, segment, id, text) {
+        if (segment.change !== undefined) {
+            segment.result ??= { id, text: text.trim() };
+            takeChange(c, segment.change);
+            return;
+        }
         const voice = segment.voice;
         if (conversation !== c || voice !== c.voiceTurn || segment.result !== null) return;
         segment.result = { id, text: text.trim() };
@@ -2371,6 +2506,8 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         send(e, done) {
             const c = current(e.gen);
             if (c.live !== null && c.last?.relay?.answer) unheard(c, c.last);
+            // The words of a changed screen task: the voice now answers them.
+            if (c.live !== null && e.changed === true) c.live.select(e.delegation);
             // A voice preview: one fixed sentence in the chosen voice, never
             // a brain request. As a relay line it leaves the brain no heard
             // prefix, and as a done one no task line to report back.
@@ -2388,7 +2525,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 void relayLine(c, turn, e.relay.text, e.relay.labels, e.relay.item);
                 return;
             }
-            if (c.relay !== null && e.text.trim() !== "") {
+            if (c.relay !== null && e.changed !== true && e.text.trim() !== "") {
                 let prompt, answer = null;
                 try {
                     prompt = relayPrompt(c);
@@ -2484,7 +2621,8 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             c.last = turn;
             const acknowledgement = Speakable.acknowledgement(e.text);
             // A location question has its own card and one spoken answer.
-            if (!acknowledgement.startsWith("Showing") || !router.offer().some(tool => tool.id === "screen.show"))
+            if (e.changed === true) line(c, turn, TASK_LINES.further, ["desktop"]);
+            else if (!acknowledgement.startsWith("Showing") || !router.offer().some(tool => tool.id === "screen.show"))
                 line(c, turn, acknowledgement, ["speech"]);
             progress(c, turn);
             // A replaced duplex delegation waits for the prior adapter's cancellation.
@@ -2938,7 +3076,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 lined.lineStream = null;
                 const waiting = lined.waitingLine;
                 lined.waitingLine = null;
-                if (waiting !== null && session.live(s, lined, "turn", ["thinking"])) line(conversation, lined, waiting.text, waiting.labels);
+                if (waiting !== null && session.live(s, lined, "turn", ["thinking"])) line(conversation, lined, waiting.text, waiting.labels, waiting.beside);
             }
             if (s.playback.kind !== "idle") idleAt = null;
             else if (idleAt === null && clock !== undefined) idleAt = clock.now();
@@ -3000,10 +3138,16 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             const c = current(e.gen);
             if (c.live !== null) {
                 const sink = c.live.captureSink(e);
-                if (sink !== null && e.mode === "conversation") {
-                    router.turnAdmission(admitVoiceTool);
+                if (sink !== null) {
+                    const open = e.mode === "conversation";
+                    if (open) router.turnAdmission(admitVoiceTool);
                     sink.speechFrame = (onset, confirmedOverlap) => {
-                        if (conversation === c && (sink.inputSegment !== undefined || onset && state().approval.kind !== "held"))
+                        if (conversation !== c) return;
+                        const task = sink.inputSegment === undefined && onset ? changeable(c) : null;
+                        if (task !== null) changeFrame(c, sink, task, !open);
+                        if (sink.inputSegment?.change !== undefined) sink.inputSegment.change.last = clock.now();
+                        // A held request is the adapter's own, with no segment.
+                        else if (open && (sink.inputSegment !== undefined || onset && state().approval.kind !== "held"))
                             voiceFrame(c, sink, { gen: e.gen, op: e.op }, confirmedOverlap);
                     };
                     sink.speechEnd = committed => voiceEnded(c, sink, committed);
@@ -3017,7 +3161,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 collection.utterance = utterance;
                 utterance.begin();
             } else {
-                c.answerUtterance?.abort();
+                c.answerUtterance?.replace();
                 c.answerUtterance = utterance;
                 if (utterance.answers && !utterance.sink.question) utterance.begin();
             }
@@ -3025,7 +3169,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         },
         collect(e, done, failed) {
             const c = current(e.gen);
-            c.answerUtterance?.abort();
+            c.answerUtterance?.replace();
             c.answerUtterance = null;
             c.collection = { op: e.op, done, failed, utterance: null };
         },
@@ -3081,6 +3225,11 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                     }, segmentDiscarded: part => {
                         // A lost continuation invalidates the speculative
                         // answer even if the recorder already reported words.
+                        if (part.change !== undefined) {
+                            part.closed = true;
+                            recognized(c, part, null, "");
+                            return;
+                        }
                         if (part.voice !== c.voiceTurn || part.result !== null) return;
                         closeVoice(c, part.voice);
                         dispatch({ type: "interrupt", preserveInput: true });

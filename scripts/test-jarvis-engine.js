@@ -192,6 +192,15 @@ function rig(kit, server, options = {}) {
             }
             done(options.screenResult);
         } });
+    // A client that works until the case ends it, and takes what it is given.
+    const task = { changes: [], cancelled: [], end: null };
+    if (options.screenTask) router.register("screen-task", { commands: [], timeoutMs: 125500, cancellable: true,
+        start(call, done) {
+            executions.push(call);
+            task.end = (outcome, content, end) => done({ outcome, content, screenTask: { end } });
+        },
+        cancel() { task.cancelled.push(runner.state.action.cancellation.kind); },
+        correct(call, words, done) { task.changes.push({ words, done }); } });
     if (options.checkWindows) router.register("windows", { commands: ["hyprctl"], timeoutMs: 30000, cancellable: false,
         start(call, done) {
             executions.push(call);
@@ -280,7 +289,7 @@ function rig(kit, server, options = {}) {
         return fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line)) : [];
     };
     return { Session, runnerNow: runnerClock.now, runner, router, audio, audioClock, engine, audit, faults, failed, auditLines, executions, held, partials, captions, rows, configure,
-        state, workspace, server, advanceRunner, writes, timers, tasks, dictation, bridge: daemon?.bridge, harnessGate: daemon?.gate, saved,
+        state, workspace, server, advanceRunner, writes, task, timers, tasks, dictation, bridge: daemon?.bridge, harnessGate: daemon?.gate, saved,
         s: () => runner.state, observed,
         async close() {
             daemon?.bridge.close();
@@ -4049,7 +4058,7 @@ async function cases(kit, server, only = null, mutation = false) {
 async function taskControls(root, server) {
     let controls = 0;
     for (const [name, needle, replacement, scenario] of [
-            ["relay-answer-to-brain", 'if (c.relay !== null && e.text.trim() !== "") {', "if (false) {", "task-relay"],
+            ["relay-answer-to-brain", 'if (c.relay !== null && e.changed !== true && e.text.trim() !== "") {', "if (false) {", "task-relay"],
             ["relay-heard-whole", "c.relay = turn.relay.ask;", "void turn;", "task-relay"],
             ["relay-held-at-done", '            }\n            turn.phase = "done";\n',
                 '            }\n            turn.phase = "done";\n            if (turn.relay.ask !== null) c.relay = turn.relay.ask;\n', "task-barge-in"],
@@ -5032,9 +5041,9 @@ async function groupPlants(root, server, mine, last) {
             "for (const step of []) {", "spoken-lines"],
         ["progress-threshold", "const PROGRESS_AFTER_MS = 4000;", "const PROGRESS_AFTER_MS = 0;", "progress-short-request"],
         ["progress-repeat", " || turn.lines.has(key)", "", "progress-repeat"],
-        ["progress-one-waits", "                turn.waitingLine = { text, labels };\n                return true;",
+        ["progress-one-waits", "                turn.waitingLine = { text, labels, beside };\n                return true;",
             "                turn.waitingLine = null;\n                return true;", "progress-one-waits"],
-        ["progress-secret", "if (turn.stopped || turn.speaking || turn.replyStarted || Redact.secret(text)) return false;",
+        ["progress-secret", "if (turn.stopped || turn.speaking || turn.replyStarted && !beside || Redact.secret(text)) return false;",
             "if (turn.stopped || turn.speaking || turn.replyStarted) return false;", "spoken-lines-secret"],
         ["progress-timer-labels", "if (turn.step !== null) line(c, turn, turn.step, [...turn.labels]);",
             'if (turn.step !== null) line(c, turn, turn.step, ["speech"]);', "progress-line-labels-timer"],
@@ -5143,7 +5152,7 @@ async function groupPlants(root, server, mine, last) {
         ...["close", "lock", "daemon-end"].map(trigger => ["dictation-abort-records-on-" + trigger,
             "            record?.cancel();\n        }, begin() {", "        }, begin() {",
             "dictation-cancel-" + trigger]),
-        ["dictation-silence-stopped", 'if (!event.speech || answer === null && utterance.collection === null) {',
+        ["dictation-silence-stopped", 'if (!event.speech || !utterance.answers && utterance.collection === null) {',
             'if (answer === null && utterance.collection === null) {', "dictation-silent"],
         ["dictation-voice-as-key", 'dispatch({ type: "confirm", ...answer, source: "voice" });',
             'dispatch({ type: "confirm", ...answer, source: "key" });', "dictation-physical-hold"],
@@ -5592,6 +5601,385 @@ async function groupToggleSpeech(root, server) {
         }
     }
     return 0;
+}
+
+// A confirmed screen task that runs, and what the user says beside it.
+const DAY = { task: "Show the calendar for June and select the first Monday.", name: "Select a day" };
+const SAYS = { accepted: "I passed that on.", late: "That came too late for the task.", refused: "The task could not take that.",
+    running: "The task is still running.", unclear: "If that was for the task, start with the word correction, in English.",
+    further: "That needs a new permission, so I stopped the task." };
+async function screenTaskRuns(w, server) {
+    server.replies.push(calls({ id: "day", name: "screen_task", arguments: DAY }));
+    await w.observed(() => w.s().approval.kind === "held", "the task waits for its card");
+    const held = w.s().approval;
+    w.runner.dispatch({ type: "shown", gen: held.gen, op: held.op, id: held.id });
+    w.advanceRunner(1000);
+    w.runner.dispatch({ type: "confirm", gen: held.gen, id: held.id, digest: held.digest, source: "button" });
+    assert.equal(w.s().action.tool, "screen.task");
+    return { ...w.s().action, requests: server.requests.length };
+}
+
+// An adapter whose own final waits for late.wait, while a case sets one.
+async function lateFinals(check) {
+    const { select } = Fixture.row, late = { wait: null };
+    Fixture.row.select = (...args) => {
+        const selected = select(...args);
+        return { ...selected, open(context) {
+            const adapter = selected.open(context);
+            return { ...adapter, transcribe(frames, options) {
+                const { wait } = late, output = adapter.transcribe(frames, options);
+                return { [Symbol.asyncIterator]() { return this; }, return: () => output.return(), async next() {
+                    const step = await output.next();
+                    if (step.value?.kind === "final") await wait;
+                    return step;
+                } };
+            } };
+        } };
+    };
+    try { await check(late); } finally { Fixture.row.select = select; }
+}
+
+// The local voice: one recording an utterance, in both Talk modes, with the
+// words from the row's own final and from the core's dictation recording.
+async function localCorrections(kit, server, only = null) {
+    // A recording in which nobody speaks, for as long as it stays open.
+    const quiet = () => utterance("");
+    const run = async (name, hold, check, fixture = {}) => {
+        if (only !== null && only !== name) return;
+        for (const dictation of [false, true]) {
+            Fixture.reset({ dictation, ...fixture });
+            server.replies.length = 0;
+            const w = rig(kit, server, { screenTask: true, holdToTalk: hold });
+            const spoken = [];
+            // With an open call the recorder opens by itself, so its script
+            // must stand before; with the key each press brings its own.
+            const says = async words => {
+                w.dictation.text = words;
+                const calls = w.dictation.calls.length;
+                control.utterances.unshift(utterance(words, [], hold ? null : [{ kind: "heard" }, dictation ? { kind: "ended", speech: true } : { kind: "final", text: words }],
+                    hold ? {} : { afterFrames: 2 }));
+                if (hold) {
+                    w.runner.dispatch({ type: "talk-down" });
+                    await until(() => w.s().capture.kind === "open", name + ": the key opens the microphone");
+                    if (dictation) await until(() => w.dictation.calls.length > calls, name + ": the recording runs");
+                    await turn();
+                    release(w);
+                } else w.runner.dispatch({ type: "capture-rebind", gen: w.s().capture.gen, op: w.s().capture.op });
+            };
+            const hears = async line => {
+                await until(() => control.spoken.length > spoken.length, name + ": Jarvis says " + line);
+                spoken.push(line);
+                assert.deepEqual(control.spoken, spoken, name);
+                await playOut(w);
+                assert.equal(w.s().playback.kind, "idle");
+            };
+            try {
+                control.utterances.push(utterance("Select a day.", [], null, hold ? {} : { afterFrames: 1 }));
+                w.dictation.text = "Select a day.";
+                w.runner.dispatch({ type: "talk-down" });
+                await until(() => w.s().capture.kind === "open" || w.s().turn.kind === "thinking", "the call listens");
+                if (dictation) await until(() => w.dictation.calls.length !== 0, "the recording runs");
+                if (hold) release(w);
+                await until(() => w.s().turn.kind === "thinking", "the request");
+                if (!hold) control.utterances.push(...Array.from({ length: 12 }, quiet));
+                const task = await screenTaskRuns(w, server);
+                if (!hold) await until(() => w.s().capture.kind === "open", name + ": the microphone listens beside the task");
+                else await until(() => w.s().capture.kind === "closed", name + ": the microphone waits for the key");
+                const unchanged = () => {
+                    assert.deepEqual([w.s().action.op, w.s().action.kind, w.s().turn.op, w.s().approval.kind, w.s().fault.kind, server.requests.length],
+                        [task.op, "running", task.brain, "none", "none", task.requests], name + ": the task goes on");
+                    assert.deepEqual(w.faults, []);
+                };
+                await check(w, { task, says, hears, unchanged, dictation });
+            } finally {
+                await w.close();
+                await dropConnections(server);
+            }
+        }
+    };
+    for (const hold of [false, true]) {
+        const mode = hold ? "-hold" : "-open";
+        await run("inside" + mode, hold, async (w, { says, hears, unchanged }) => {
+            for (const words of ["No, the second one.", "No, the third one."]) {
+                const count = w.task.changes.length;
+                await says(words);
+                await until(() => w.task.changes.length > count, "the words reach the task: " + words);
+                assert.equal(w.task.changes.at(-1).words, words);
+                assert.equal(control.spoken.length, count, "nothing is said before OpenAI has the words");
+                w.task.changes.at(-1).done("accepted");
+                await hears(SAYS.accepted);
+                unchanged();
+                if (!hold) await until(() => w.s().capture.kind === "open", "the call listens again");
+            }
+            await says("No, July.");
+            await until(() => w.task.changes.length === 3, "a third change");
+            w.task.changes.at(-1).done("refused");
+            await hears(SAYS.refused);
+            unchanged();
+            assert.deepEqual(w.task.cancelled, []);
+        });
+        await run("talk" + mode, hold, async (w, { says, hears, unchanged }) => {
+            await says("How far are you?");
+            await hears(SAYS.running);
+            unchanged();
+            // With an open microphone the next recording is what follows talk.
+            const over = async left => {
+                await until(() => control.utterances.length < left && w.s().capture.kind === "open", "the talk is over");
+                await turn();
+            };
+            let left = control.utterances.length;
+            await says("Can you pass me the salt?");
+            // Someone who held the key talked to Jarvis and gets a line.
+            if (hold) await hears(SAYS.running);
+            else await over(left);
+            unchanged();
+            await says("No, " + (hold ? "la azul." : "the dentist."));
+            await hears(SAYS.unclear);
+            unchanged();
+            // How to say it is told once in a task.
+            if (!hold) await until(() => w.s().capture.kind === "open", "the call listens again");
+            left = control.utterances.length;
+            await says("No, " + (hold ? "la verde." : "the plumber."));
+            if (hold) await hears(SAYS.running);
+            else await over(left);
+            assert.equal(control.spoken.filter(line => line === SAYS.unclear).length, 1);
+            unchanged();
+            assert.deepEqual([w.task.changes, w.task.cancelled], [[], []], "nothing of it reached the task");
+        });
+        await run("stop" + mode, hold, async (w, { says }) => {
+            const { stops } = w.s();
+            await says("Stop.");
+            await until(() => w.task.cancelled.length === 1, "the spoken Stop ends the task");
+            assert.deepEqual([w.task.cancelled, w.s().stops, w.s().conversation.kind, w.task.changes], [["requested"], stops + 1, "active", []]);
+            assert.ok(w.rows().some(row => row.kind === "cleanup" && row.tool === "stop"), "a spoken Stop leaves the row of a pressed one");
+        });
+        await run("further" + mode, hold, async (w, { task, says, hears }) => {
+            await says("No, send it to Bob.");
+            await until(() => w.task.cancelled.length === 1, "the task is ended first");
+            assert.deepEqual(w.task.cancelled, ["changed"]);
+            w.advanceRunner(500);
+            for (let i = 0; i < 20; i++) await turn();
+            assert.deepEqual([w.s().action.op, w.s().approval.kind, server.requests.length], [task.op, "none", task.requests],
+                "no request and no card before the task has ended");
+            const end = "The task on the screen was stopped, because the user asked for a change that needs a new permission.";
+            w.task.end("unknown", end, "changed");
+            const body = await requested(w, task.requests + 1, "the words are a new request");
+            assert.ok(user(body).at(-1).endsWith(end + "\n\nNo, send it to Bob."), "the end of the task, then the user's words alone");
+            await hears(SAYS.further);
+            server.replies.push(calls({ id: "send", name: "screen_task", arguments: { task: "Send the day to Bob.", name: "Send the day" } }));
+            await w.observed(() => w.s().approval.kind === "held", "the new request has a card of its own");
+            assert.deepEqual([w.s().action.kind, w.s().approval.details.endsWith("Send the day to Bob.")], ["none", true]);
+            assert.deepEqual(w.task.changes, []);
+        });
+        // A recording that fails is that recording's end alone.
+        await run("failure" + mode, hold, async (w, { says, hears, unchanged, dictation }) => {
+            const bad = utterance("", [], [{ kind: "nonsense" }], { afterFrames: 1 });
+            control.utterances.unshift(bad);
+            if (dictation) w.dictation.start = "refused: dictation=busy";
+            if (hold) {
+                w.runner.dispatch({ type: "talk-down" });
+                await hears(SAYS.refused);
+                // The key is still down, and the failed hold is over: no
+                // second recording and no second line.
+                for (let i = 0; i < 20; i++) await turn();
+                assert.deepEqual([w.s().capture.kind, w.s().input.kind, control.spoken.length], ["closed", "released", 1]);
+                release(w);
+            } else {
+                w.runner.dispatch({ type: "capture-rebind", gen: w.s().capture.gen, op: w.s().capture.op });
+                await until(() => !control.utterances.includes(bad) && w.s().capture.kind === "open", "the recording fails");
+                for (let i = 0; i < 20; i++) await turn();
+            }
+            unchanged();
+            if (dictation) w.dictation.start = "ok";
+            // The next try comes after a pause, not in a loop.
+            if (!hold) { w.advanceRunner(1000); await until(() => w.s().capture.kind === "open", "the call listens again"); }
+            await says("No, the second one.");
+            await until(() => w.task.changes.length === 1, "a later recording works");
+            unchanged();
+        });
+        // A recorder that ends by itself, as with its headset gone, leaves the
+        // task without a microphone. No other one follows before the task ends.
+        await run("recorder" + mode, hold, async (w, { task, unchanged }) => {
+            const marker = path.join(process.env.HOME, "capture-exits"), exits = w.audio.captureExited;
+            let count = 0;
+            w.audio.captureExited = function (...args) { count++; return exits.apply(this, args); };
+            fs.writeFileSync(marker, "");
+            try {
+                control.utterances.unshift(quiet());
+                if (hold) w.runner.dispatch({ type: "talk-down" });
+                else w.runner.dispatch({ type: "capture-rebind", gen: w.s().capture.gen, op: w.s().capture.op });
+                await until(() => count === 1 && w.s().input.kind === "released", "the recorder ends");
+                await new Promise(done => setTimeout(done, 300));
+                w.advanceRunner(1000);
+                await turn();
+                assert.deepEqual([count, w.s().capture.kind], [1, "closed"], "no loop of recorders");
+                if (hold) release(w);
+                unchanged();
+            } finally { fs.unlinkSync(marker); }
+            server.replies.push(text("Done."));
+            w.task.end("completed", "Skydive finished the task.", "done");
+            await requested(w, task.requests + 1, "the brain gets the end of the task");
+            await until(() => w.s().playback.kind === "playing", "the reply plays");
+            await playOut(w);
+            if (!hold) await until(() => w.s().capture.kind === "open", "the call listens again");
+            assert.deepEqual([w.s().conversation.kind, w.s().fault.kind], ["active", "none"]);
+        });
+    }
+    await run("silent-hold", true, async (w, { unchanged }) => {
+        control.utterances.push(quiet());
+        w.runner.dispatch({ type: "talk-down" });
+        await until(() => w.s().capture.kind === "open", "the key opens the microphone");
+        release(w);
+        await until(() => w.s().capture.kind === "closed", "the key is up");
+        for (let i = 0; i < 20; i++) await turn();
+        unchanged();
+        assert.equal(w.s().conversation.kind, "active");
+        assert.deepEqual(control.spoken, []);
+    });
+    // Both of two quick holds change the task: a press leaves the words of the
+    // recording before it on their way.
+    await lateFinals(late => run("two-holds", true, async (w, { says, unchanged, dictation }) => {
+        const words = gate(), send = w.dictation.send;
+        if (dictation) w.dictation.send = (kind, ...args) => {
+            if (kind === "dictation.stop") void words.wait.then(() => send(kind, ...args));
+            else send(kind, ...args);
+        };
+        else late.wait = words.wait;
+        await says("No, the second one.");
+        await until(() => w.s().capture.kind === "closed", "the first recording is over");
+        w.dictation.send = send;
+        late.wait = null;
+        control.utterances.push(utterance("No, July."));
+        w.runner.dispatch({ type: "talk-down" });
+        await until(() => w.s().capture.kind === "open", "the key opens the microphone again");
+        words.open();
+        await until(() => w.task.changes.length === 1, "the words of the first hold reach the task");
+        release(w);
+        if (dictation) w.dictation.text = "No, July.";
+        await until(() => w.task.changes.length === 2, "the words of the second hold reach the task");
+        assert.deepEqual(w.task.changes.map(change => change.words), ["No, the second one.", "No, July."]);
+        unchanged();
+    }));
+    await run("late", true, async (w, { task, hears }) => {
+        control.utterances.push(utterance("No, the second one."));
+        w.dictation.text = "No, the second one.";
+        const starts = w.dictation.calls.length;
+        w.runner.dispatch({ type: "talk-down" });
+        await until(() => w.s().capture.kind === "open", "the key opens the microphone");
+        if (control.dictation) await until(() => w.dictation.calls.length > starts, "the recording runs");
+        await turn();
+        w.task.end("completed", "Skydive finished the task.", "done");
+        await requested(w, task.requests + 1, "the brain gets the end of the task");
+        await hears(SAYS.late);
+        assert.deepEqual(w.task.changes, []);
+        release(w);
+        assert.deepEqual([w.s().conversation.kind, w.s().turn.op], ["active", task.brain]);
+    });
+}
+
+// The cloud voices: their segments beside a task interrupt nothing, and the
+// pause after them judges the words.
+async function cloudCorrections(kit, server) {
+    const adapters = { realtime: require(path.join(kit.folder, "backend/Realtime.js")), gemini: require(path.join(kit.folder, "backend/GeminiLive.js")) };
+    for (const { setting, account: provider, base } of REFUSED_VOICES) for (const hold of [false, true]) {
+        const accounts = { ...elevenAccounts, resolve: id => ({ id, provider, source: { kind: "keyring",
+            reference: { provider, account: id, origin: new URL(base.replace("wss:", "https:")).origin } } }) };
+        let events, sink;
+        const answers = [], selected = [], flushed = [];
+        adapters[setting].create = () => ({
+            port: { open(e, callbacks) { events = callbacks; }, close() {}, release() {}, flush(e) { flushed.push(e); } },
+            captureSink: () => ({}), select(id) { selected.push(id); }, heard: () => null,
+            commentary(id, item) { answers.push([id, item.content]); return true; }
+        });
+        Fixture.reset();
+        server.replies.length = 0;
+        const w = rig(kit, server, { accounts, screenTask: true, holdToTalk: hold, settings: { voiceProvider: setting, voiceAccount: "voice" } });
+        const where = setting + (hold ? " hold" : " open");
+        try {
+            w.runner.ports.speech = w.engine.speech;
+            w.runner.ports.capture = { open(e, done) { sink = w.engine.captureSink(e); done(); }, close(e, done) { done({ speech: true }); } };
+            w.runner.dispatch({ type: "talk-down" });
+            w.advanceRunner(1000);
+            if (hold) {
+                // Without a task a held key keeps the adapter's own request.
+                sink.speechFrame?.(true);
+                assert.equal(sink.inputSegment, undefined, where);
+                const capture = w.s().capture.op;
+                events.inputEnded({ capture, empty: false });
+                w.runner.dispatch({ type: "talk-up" });
+                events.delegation({ id: "request", text: "Select a day." });
+            } else {
+                sink.speechFrame(true);
+                const segment = sink.inputSegment;
+                sink.speechEnd(true);
+                events.recognized(segment, "request", "Select a day.");
+                w.advanceRunner(1300);
+            }
+            const task = await screenTaskRuns(w, server);
+            const before = selected.length;
+            const says = (id, ...parts) => {
+                if (hold) w.runner.dispatch({ type: "talk-down" });
+                assert.equal(w.s().capture.kind, "open", where);
+                for (const [index, words] of parts.entries()) {
+                    sink.speechFrame(true, true);
+                    const segment = sink.inputSegment;
+                    sink.speechEnd(true);
+                    w.advanceRunner(300);
+                    events.recognized(segment, id + index, words);
+                }
+                events.inputEnded({ capture: w.s().capture.op, empty: false });
+                if (hold) w.runner.dispatch({ type: "talk-up" });
+            };
+            const unchanged = () => assert.deepEqual([w.s().action.op, w.s().turn.op, w.s().turn.kind, w.s().conversation.kind, selected.length, flushed.length, w.task.cancelled.length, server.requests.length],
+                [task.op, task.brain, "thinking", "active", before, 0, 0, task.requests], where + ": nothing is interrupted");
+            says("change-", "No, the second", "one.");
+            unchanged();
+            assert.deepEqual(w.task.changes, [], where + ": the words wait for the pause");
+            assert.equal(w.Session.offersStop(w.s()), true);
+            w.advanceRunner(1300);
+            assert.deepEqual(w.task.changes.map(change => change.words), ["No, the second one."], where);
+            w.task.changes[0].done("accepted");
+            assert.deepEqual(answers, [["request", SAYS.accepted]], where);
+            unchanged();
+            says("talk-", "The dog needs to go out.");
+            w.advanceRunner(1300);
+            assert.equal(answers.length, hold ? 2 : 1, where);
+            // A sound with no words is nothing.
+            says("noise-", "");
+            w.advanceRunner(1300);
+            unchanged();
+            says("more-", "No, send it", "to Bob.");
+            w.advanceRunner(1300);
+            assert.deepEqual([w.task.cancelled, w.s().action.op, server.requests.length], [["changed"], task.op, task.requests], where);
+            w.task.end("unknown", "The task on the screen was stopped.", "changed");
+            const body = await requested(w, task.requests + 1, "the words are a new request");
+            assert.ok(user(body).at(-1).endsWith("\n\nNo, send it to Bob."), where);
+            assert.equal(selected.at(-1), "more-1", where + ": the voice answers the new request");
+            assert.deepEqual(answers.at(-1), ["more-1", SAYS.further], where);
+            assert.ok(w.captions.some(row => row[1] === "user" && row[4] === "No, send it to Bob."), where);
+            assert.deepEqual(w.faults, []);
+        } finally {
+            await w.close();
+            await dropConnections(server);
+        }
+    }
+}
+
+async function groupCorrections(root, server) {
+    const kit = Fixture.copy(root);
+    await localCorrections(kit, server);
+    await cloudCorrections(kit, server);
+    let controls = 0;
+    for (const [name, needle, replacement, check] of [
+        ["correction-as-request", "whatever ends first.\n        const task = changeable(c);", "whatever ends first.\n        const task = null;", kit => localCorrections(kit, server, "inside-hold")],
+        ["correction-failure-ends-call", "if (task !== null) { lostWords(); return; }", "", kit => localCorrections(kit, server, "failure-hold")],
+        ["correction-interrupts", "const task = sink.inputSegment === undefined && onset ? changeable(c) : null;", "const task = null;", kit => cloudCorrections(kit, server)]
+    ]) {
+        await assert.rejects(() => check(Fixture.copy(root, [[needle, replacement]])), assert.AssertionError, name + " must turn red");
+        console.log("control=" + name + " detected");
+        controls++;
+    }
+    return controls;
 }
 
 async function keyRefusedHold(root, handshake, engineEdits = []) {
@@ -6127,7 +6515,7 @@ const parts = (name, run, count) => Object.fromEntries(Array.from({ length: coun
 
 const GROUPS = Object.freeze({ selection: groupSelection, cases: groupCases, ...parts("daemon-speech", groupDaemonSpeech, 2),
     "daemon-loading": groupDaemonLoading, ...parts("plants", groupPlants, 5), tasks: groupTasks,
-    ...parts("elevenlabs", groupElevenLabs, 2), "toggle-speech": groupToggleSpeech, questions: groupQuestions });
+    ...parts("elevenlabs", groupElevenLabs, 2), "toggle-speech": groupToggleSpeech, corrections: groupCorrections, questions: groupQuestions });
 
 async function runGroup(name) {
     await runGroupWithServer(name, GROUPS[name]);
