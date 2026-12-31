@@ -271,13 +271,18 @@ var WRITE_WORDS = { store: "Saving\u2026", clear: "Removing\u2026" };
 // on lists them; while it could not start, why; while it is starting, that
 // it is finding them; and once it lists none, the entry's hint, which says
 // how keys come to be listed, or "None detected" for an entry without one.
+// A disabled setting with its own hint already explains the empty list.
 // An item without a hint or an info of its own reads the entry's, which
 // explain each key of a list whose head is not drawn. No published item is
 // drawn while the plugin is off.
-function keyListView(entry, plugin) {
+function keyListView(entry, plugin, hasFieldHint) {
     if (!plugin.enabled) return { items: [], note: "Turn on " + plugin.name + " to load " + entry.label };
     if (entry.report !== "reported") return { items: [], note: plugin.startState === "failed" ? plugin.failureExplanation : "Finding " + entry.label + "\u2026" };
-    if (entry.value.length === 0) return { items: [], note: entry.hint !== "" ? entry.hint : "None detected" };
+    if (entry.value.length === 0) {
+        // The setting already explains the empty list while its switch is off.
+        if (hasFieldHint) return { items: [], note: "" };
+        return { items: [], note: entry.hint !== "" ? entry.hint : "None detected" };
+    }
     return { items: itemsKeyed(entry.value).map(function (item) {
         return Object.assign({}, item, { hint: item.hint !== "" ? item.hint : entry.hint, info: item.info !== "" ? item.info : entry.info });
     }), note: "" };

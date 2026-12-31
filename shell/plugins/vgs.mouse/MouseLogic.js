@@ -17,8 +17,7 @@ function deviceRows(devices) {
             key: mouse.name,
             text: mouse.name,
             secondary: mouse.touchpad ? "Touchpad" : "Pointer",
-            icon: mouse.touchpad ? "touchpad" : "mouse",
-            badge: mouse.touchpad ? "Touchpad" : "Pointer"
+            icon: mouse.touchpad ? "touchpad" : "mouse"
         };
     });
 }

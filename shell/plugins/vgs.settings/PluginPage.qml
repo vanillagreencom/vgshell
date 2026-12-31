@@ -345,6 +345,9 @@ FocusScope {
             StatusRow {
                 entry: beside.entry
                 settingsContext: true
+                hasFieldHint: page.row !== null && beside.modelData.setting !== ""
+                    && page.row.settings[beside.modelData.setting] === false
+                    && (page.row.schema[beside.modelData.setting]?.description ?? "") !== ""
                 plugin: page.plugin
                 panel: page.panel
                 pluginId: page.row === null ? "" : page.row.id

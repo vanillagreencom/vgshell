@@ -29,6 +29,9 @@ FormRow {
     property string problem: ""
 
     label: display === null ? "" : display.label
+    warning: problem !== "" ? problem : ready || display === null ? "" : Logic.stateText(display.state)
+    warningTone: problem === "" ? "muted" : "danger"
+    controlMinimumWidth: ready ? Theme.field.minWidth : allowButton.visible ? allowButton.width : 0
 
     // Ask the service for PERCENT on this display; answers its reply.
     function setPercent(percent) {
@@ -46,11 +49,7 @@ FormRow {
         return reply;
     }
 
-    Column {
-        width: parent.width
-        spacing: Theme.row.lineGap
-
-        SavedSlider {
+    SavedSlider {
             id: saved
             visible: root.ready
             from: Logic.MIN_PERCENT
@@ -73,37 +72,12 @@ FormRow {
                     slider.value = Qt.binding(() => root.ready ? root.display.percent : Logic.MIN_PERCENT);
                 }
             }
-        }
+    }
 
-        Row {
-            width: parent.width
-            spacing: Theme.stack.inline
-            visible: !root.ready && root.display !== null
-
-            Label {
-                anchors.verticalCenter: parent.verticalCenter
-                width: parent.width - (allowButton.visible ? allowButton.width + parent.spacing : 0)
-                role: "body"
-                color: Theme.color.textMuted
-                text: root.display === null ? "" : Logic.stateText(root.display.state)
-                wrapMode: Text.Wrap
-            }
-            RowAction {
-                id: allowButton
-                anchors.verticalCenter: parent.verticalCenter
-                visible: root.action !== null
-                text: root.action === null ? "" : root.action.label
-                onClicked: root.allow()
-            }
-        }
-
-        Label {
-            width: parent.width
-            visible: text !== ""
-            role: "hint"
-            color: Theme.color.danger
-            text: root.problem
-            wrapMode: Text.Wrap
-        }
+    RowAction {
+        id: allowButton
+        visible: !root.ready && root.action !== null
+        text: root.action === null ? "" : root.action.label
+        onClicked: root.allow()
     }
 }

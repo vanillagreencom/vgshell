@@ -48,8 +48,6 @@ FocusScope {
                     text: modelData.text
                     secondary: modelData.secondary
                     iconName: modelData.icon
-                    badge: modelData.badge
-                    badgeTone: "neutral"
                 }
             }
 
