@@ -1644,7 +1644,7 @@ var APPEARANCE = {
 // The surfaces the Glass page names, as a user knows them, by the id their
 // GlassSurface hands (`surface`) and shell.json `appearance.glassSurfaces`
 // saves: `on`, whether glass is the default, which keeps the reach glass had
-// before the page (the launcher, notifications and Jarvis); `styled`, a
+// before the page (the launcher, notifications and Jarvis), and the dock; `styled`, a
 // surface whose inks follow the Glass page's style (a look on glass,
 // Theme.appearance), where every other surface draws the theme's own text
 // and so draws glass in the theme's mode; `opaque`, a surface whose text
@@ -1660,6 +1660,7 @@ var GLASS_SURFACES = {
     launcher: { on: true, styled: true },
     notifications: { on: true, styled: true },
     jarvis: { on: true, styled: true },
+    dock: { on: true },
     dialogs: { on: false },
     indicators: { on: false },
     clipboard: { on: false }
@@ -1691,8 +1692,8 @@ var GLASS_RADIUS = "radius.glass";
 
 // The surfaces whose glass shows through the compositor's blur on the
 // shell's shared layer namespaces (HyprlandLayer.SURFACE_BLUR). The
-// launcher, notifications and Jarvis ask for their own blur in their
-// manifests; windows are Hyprland's.
+// launcher, notifications, Jarvis and the dock ask for their own blur in
+// their manifests; windows are Hyprland's.
 var GLASS_SHARED_BLUR = ["flyouts", "menus", "dialogs", "indicators", "clipboard", "tooltips"];
 
 // The style glass draws in under VALUES, the accepted Appearance values, and

@@ -716,7 +716,7 @@ function motionLines(theme) {
 // scrim's 0.6 (Tokens.js `color.scrim`) and the transparent rest of a layer
 // that covers its screen, and under the lowest glass fill, 0.8 dark and
 // 0.85 light (Glass.js).
-var SURFACE_BLUR = { namespace: "^vgs:(panel|menu|overlay|layer|notice|dialog)$", popupsOnly: "^vgs:bar$", ignoreAlpha: 0.7 };
+var SURFACE_BLUR = { namespace: "^vgs:(panel|menu|overlay|layer|edge|notice|dialog)$", popupsOnly: "^vgs:bar$", ignoreAlpha: 0.7 };
 
 // Window glass, VGlass for Hyprland's own windows: the blur behind them,
 // their opacity while focused and while not, and their drop shadow, from

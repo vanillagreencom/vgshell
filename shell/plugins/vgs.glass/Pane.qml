@@ -58,6 +58,7 @@ FocusScope {
         launcher: { label: "Launcher" },
         notifications: { label: "Notifications" },
         jarvis: { label: "Jarvis", info: "Jarvis's cards take glass. The orb never does." },
+        dock: { label: "Dock" },
         dialogs: { label: "Dialogs" },
         indicators: { label: "On-screen indicators", info: "On-screen indicators include the volume and brightness levels and the display messages." },
         clipboard: { label: "Clipboard" }
