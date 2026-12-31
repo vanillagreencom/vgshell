@@ -213,6 +213,8 @@ Item {
                 widget.shell = root.shellWith(values);
                 compare(widget.meter.key, key);
                 compare(icon().name, "vgs-letter-j", key);
+                compare(button().iconTone, button().tone, key);
+                compare(icon().color, button().tone, key);
                 compare(icon().mapToItem(button(), icon().width / 2, icon().height / 2), centre, key);
                 compare(ink.mapToItem(button(), ink.width / 2, ink.height / 2), centre, key);
                 compare(tooltip().text, "Jarvis: " + title);
@@ -266,6 +268,24 @@ Item {
                     compare(paint(), still, key + " stays still with motion off");
                 }
             }
+        }
+
+        function test_empty_effect_leaves_the_letter_drawn() {
+            const values = root.ready({ turn: { kind: "thinking", gen: 1, op: 3, origin: 3, deadline: 70 } });
+            widget.shell = root.shellWith(values);
+            const ink = find(widget, n => n.objectName === "jarvis-ink");
+            const mask = find(ink, n => n instanceof Icon);
+            verify(ink.active && mask.layer.enabled);
+            mask.color = "transparent";
+            tryCompare(ink, "base", button().tone);
+            verify(renderedFrame(root));
+            const glyph = icon();
+            const image = grabImage(button());
+            const origin = glyph.mapToItem(button(), 0, 0);
+            const x = Math.floor(origin.x + glyph.painted[2] - glyph.stroke / 2);
+            const y = Math.floor(origin.y + glyph.height / 2);
+            const pixel = image.pixel(x, y);
+            verify(Theme.contrastRatio(pixel, image.pixel(0, 0)) > 1.1, "the stem survives an empty mask");
         }
 
         function test_capture_fills_the_painted_height_from_the_hook() {

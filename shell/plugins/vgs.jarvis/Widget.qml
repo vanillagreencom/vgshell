@@ -99,7 +99,7 @@ BarWidget {
             muted.a = 0.5;
             return Theme.composite(muted, color);
         }
-        iconTone: ink.active ? "transparent" : tone
+        iconTone: ink.base
         stateDot: root.meter.dot
         stateDotForm: root.meter.form
         stateDotMotion: root.meter.motion
@@ -109,8 +109,8 @@ BarWidget {
         onTooltipPageActivated: (page, tab) => root.frame.openPage(page, tab)
         onClicked: root.openConsole()
 
-        // At rest BarItem draws the glyph directly. During a change, the
-        // same Icon masks the moving ink at the same centre and size.
+        // BarItem draws the base J throughout. Only the moving colours
+        // depend on the mask, so an empty layer leaves the letter visible.
         Item {
             id: ink
             objectName: "jarvis-ink"
@@ -155,7 +155,7 @@ BarWidget {
             // excluding the empty margin in the shared icon box.
             Rectangle {
                 anchors.fill: parent
-                color: ink.base
+                color: "transparent"
                 layer.enabled: ink.active
                 layer.effect: MultiEffect {
                     maskEnabled: true
