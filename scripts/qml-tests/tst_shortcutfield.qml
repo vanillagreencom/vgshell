@@ -754,7 +754,12 @@ Item {
                 }
             };
             verify(waitForPolish(root.Window.window));
-            verify(pair.toolsBelow);
+            oneLine();
+            // At the width of the keys plus their insets the tools must
+            // move below, even when a shorter chord leaves them room at 240.
+            pair.width = Math.ceil(pair.keyMeasures.together + 2 * pair.sidePadding);
+            tryCompare(pair, "toolsBelow", true);
+            verify(waitForPolish(root.Window.window));
             compare(tools.opacity, 0);
             compare(pair.height, b.height, "hidden tools take no line");
             oneLine();

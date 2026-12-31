@@ -158,7 +158,7 @@ T.ItemDelegate {
             x: (root.iconRoom - width) / 2
             color: root.iconGround !== null ? root.iconGround.foreground : root.lit ? Theme.listItem.selectedForeground : Theme.color.textMuted
             anchors.verticalCenter: parent.verticalCenter
-            anchors.verticalCenterOffset: root.secondaryWraps ? lines.y + title.y + title.topForLeadingIcon(height, lines.y + title.y) - (parent.height - height) / 2 : parent.summaryOffset
+            anchors.verticalCenterOffset: root.secondaryWraps ? lines.y + titleLine.y + title.y + title.topForLeadingIcon(height, lines.y + titleLine.y + title.y) - (parent.height - height) / 2 : parent.summaryOffset
             // Under the glyph: a child with a negative z draws before its
             // siblings (https://doc.qt.io/qt-6/qml-qtquick-item.html#z-prop).
             Rectangle {

@@ -656,7 +656,7 @@ Item {
             window.openPlugin("acme.sourcedempty", Qt.OtherFocusReason);
             const setting = onTab(window, SettingField).find(item => item.key === "sync");
             verify(setting !== undefined);
-            compare(descendants(setting).filter(item => item.visible && item.text === description).length, 1);
+            compare(displayedTextItems(setting).filter(item => displayedText(item) === description).length, 1);
             compare(keyLines(window).length, 0);
             fakeManager.plugins = fakeManager.plugins.map(row => row.id !== "acme.sourcedempty" ? row : Object.assign({}, row, { settings: { sync: true } }));
             tryCompare(keyLines(window), "length", 1);
