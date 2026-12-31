@@ -1915,23 +1915,112 @@ open_with_open() {
   [[ $(ipc smoke invokeInstance window vgs.settings focusField '{"id":"vgs.clock","key":"openWith"}') == focused ]] || { echo unfocused; return; }
   type_keys -k space && echo ok
 }
+# settings_fit_judge FIT NATIVE SIZES: `fitted` while the window follows its
+# page. FIT is the probe's windowFitState, NATIVE the page's own box, which
+# the size Qt took fills, and SIZES the client's sizes in Hyprland. The host
+# must have handled the page's present height and confirmed the size it read
+# back, Qt must hold the height Hyprland reports, and that height is the
+# page's or one pixel more, never less, so the window cuts no line of the
+# page. Hyprland 0.57.2 resizes round the centre and rounds that box half
+# away from zero (DefaultFloatingAlgorithm.cpp resizeTarget, hyprutils
+# CBox::round): an odd growth whose centred top passes above the output
+# layout's origin ends one pixel taller, and every other one is exact.
+settings_fit_judge() {
+  python3 -c 'import json,sys
+fit, native, sizes = (json.loads(v) for v in sys.argv[1:])
+height = sizes[0][1] if len(sizes) == 1 else None
+fitted = (height is not None and fit["phase"] == "ready" and fit["confirmed"]
+          and fit["handledContent"] == fit["contentHeight"] and native[3] == height
+          and 0 <= height - fit["contentHeight"] <= 1)
+print("fitted" if fitted else json.dumps({"fit": fit, "native": native, "sizes": sizes}))' "$@"
+}
 settings_fit_acknowledged() {
-  local fit
+  local fit native sizes
   fit="$(ipc smoke windowFitState window vgs.settings)" || return
-  window_of Plugins size | py_reply 'import json,sys
-fit=json.loads(sys.argv[1])
-sizes=json.load(sys.stdin)
-if (fit["phase"] == "ready" and fit["confirmed"] and fit["handledContent"] == fit["contentHeight"]
-        and len(sizes) == 1 and sizes[0][1] == fit["contentHeight"]):
-    print("fitted")
-else:
-    print(json.dumps({"fit":fit,"sizes":sizes}))' "$fit"
+  native="$(ipc smoke instanceGeometry window vgs.settings)" || return
+  sizes="$(window_of Plugins size)" || return
+  [[ $fit == \{* && $native == \[* && $sizes == \[* ]] || { printf 'fit=%s native=%s sizes=%s\n' "$fit" "$native" "$sizes"; return; }
+  settings_fit_judge "$fit" "$native" "$sizes"
+}
+# The judge on planted readings; it prints the first it gets wrong. The
+# placing one is what the host holds when no placement reaches Hyprland.
+settings_fit_cases() {
+  local name want phase confirmed handled page native client got
+  while IFS='|' read -r name want phase confirmed handled page native client; do
+    got="$(settings_fit_judge "{\"phase\":\"$phase\",\"confirmed\":$confirmed,\"handledContent\":$handled,\"contentHeight\":$page}" "[0,0,600,$native]" "[[600,$client]]")" || got=failed
+    [[ $got == fitted ]] || got=refused
+    [[ $got == "$want" ]] || { printf '%s=%s\n' "$name" "$got"; return; }
+  done <<'CASES'
+exact|fitted|ready|true|559|559|559|559
+one-pixel-taller|fitted|ready|true|559|559|560|560
+one-pixel-shorter|refused|ready|true|559|559|558|558
+two-pixels-taller|refused|ready|true|559|559|561|561
+placing|refused|placing|false|null|559|420|420
+unconfirmed|refused|ready|false|559|559|560|560
+stale-page|refused|ready|true|420|559|560|560
+qt-behind-hyprland|refused|ready|true|559|559|559|560
+CASES
+  echo judged
 }
 choose_open_with() { ipc smoke invokeInstance window vgs.settings chooseField "{\"id\":\"vgs.clock\",\"key\":\"openWith\",\"index\":$1}"; }
 user_open_with() { python3 -c 'import json,sys; print(json.dumps(next((r.get("openWith", "absent") for r in json.load(open(sys.argv[1])).get("plugins", []) if r["id"]=="vgs.clock"), "absent")))' "$home/.config/vgshell/shell.json"; }
 plant_browsers() { cp -R -- "$repo/scripts/smoke/fixtures/browsers/." "$home/.config/"; }
 remove_browsers() { rm -rf -- "${home:?}/.config/chromium" "${home:?}/.config/BraveSoftware"; }
 open_with_profiles='[true, ["Default browser", "Chromium: Person 1", "Chromium: Work", "Brave: Home"]]'
+expect "the fit check takes a window one pixel taller than its page and refuses a shorter, a taller and an unplaced one" judged settings_fit_cases
+# The rounding above, read from the product's own fit. The plugin list is
+# longer than the window's cap, so the cap is its page's height, and a theme
+# that sets the cap moves the page by a chosen step. With the window's top
+# on its monitor's top edge the centred box of any growth starts above the
+# origin: the odd growth must end one pixel taller than the page and the
+# even one exact. The shrink between them starts below it and is exact. The
+# window is opened again after, so the rows below meet it where it maps.
+settings_fit_theme="$sandbox/settings-fit-theme.json"
+settings_fit_saved=false
+if [[ -e $theme ]]; then cp -p -- "$theme" "$settings_fit_theme"; settings_fit_saved=true; fi
+settings_fit_cap() { # HEIGHT
+  local height
+  height="$(plugins_monitor | py_reply 'import json,sys; print(json.load(sys.stdin)["height"])')" || return
+  write_theme "$(python3 -c 'import json,sys; print(json.dumps({"schemaVersion": 1, "name": "settings-fit", "tokens": {"size": {"window": {"tallHeightShare": (int(sys.argv[1]) + 0.5) / float(sys.argv[2])}}}}))' "$1" "$height")" && echo ok
+}
+# The page's height, how much taller the window is, and the check's answer.
+settings_fit_reading() {
+  local page client
+  page="$(ipc smoke windowFitState window vgs.settings | py_reply 'import json,sys; print(json.load(sys.stdin)["contentHeight"])')" || return
+  client="$(pinned_now | py_reply 'import json,sys; print(json.load(sys.stdin)[1])')" || return
+  printf 'page=%s extra=%s %s\n' "$page" "$((client - page))" "$(settings_fit_acknowledged)"
+}
+settings_fit_top() { pinned_now | py_reply 'import json,sys; print(json.load(sys.stdin)[0])'; }
+settings_fit_raise() {
+  local address box mon
+  address="$(window_address Plugins)" && box="$(one_window Plugins)" && mon="$(plugins_monitor)" || return
+  hypr dispatch "$(python3 -c 'import json,sys; print("hl.dsp.window.move({ x = %d, y = %d, relative = false, window = \"address:%s\" })" % (json.loads(sys.argv[1])[0], json.loads(sys.argv[2])["y"], sys.argv[3]))' "$box" "$mon" "$address")"
+}
+settings_fit_restore() {
+  local status=0
+  if [[ $settings_fit_saved == true ]]; then write_theme "$(<"$settings_fit_theme")" || status=1; else rm -f -- "${theme:?}" || status=1; fi
+  return "$status"
+}
+smoke_row_abandon=(settings_fit_restore)
+expect "the plugin list shows for the fit's rounding" ok ipc shell summon window vgs.settings '{}'
+expect_poll "the plugin list is the shown page" '""' ipc smoke readInstance window vgs.settings page
+expect "the cap takes the list to 600 pixels" ok settings_fit_cap 600
+geometry expect_poll "the window follows the list to 600 pixels exactly" "page=600 extra=0 fitted" settings_fit_reading
+expect "the window's top goes to the monitor's top edge" ok settings_fit_raise
+geometry expect_poll "the window's top is on the monitor's top edge" 0 settings_fit_top
+expect "the cap takes the list to 701 pixels" ok settings_fit_cap 701
+geometry expect_poll "an odd growth past the origin ends one pixel taller than the page" "page=701 extra=1 fitted" settings_fit_reading
+expect "the cap takes the list back to 600 pixels" ok settings_fit_cap 600
+geometry expect_poll "an odd shrink ends exact" "page=600 extra=0 fitted" settings_fit_reading
+expect "the cap takes the list to 700 pixels" ok settings_fit_cap 700
+geometry expect_poll "an even growth past the origin ends exact" "page=700 extra=0 fitted" settings_fit_reading
+settings_fit_restore || fail "the theme is put back after the fit's rounding"
+expect_poll "the cap is the theme's own again" "$pinned_list" pinned_box
+smoke_row_abandon=()
+expect "the window closes after the fit's rounding" ok ipc shell hide window vgs.settings
+expect_poll "the window is gone after the fit's rounding" 0 window_count Plugins
+expect "the window opens again after the fit's rounding" ok ipc shell summon window vgs.settings '{}'
+expect_poll "the window maps again at the pinned top" pinned pinned_match
 settings_abandon_open_with() {
   local status=0
   [[ $(ipc shell hide window vgs.settings) == ok ]] || status=1
