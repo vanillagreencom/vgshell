@@ -5,8 +5,8 @@
 // does. Policy, approval, audit and release stay with the router and the
 // engine. Contract: docs/architecture/jarvis-outbound.md § Screen tasks.
 //
-// What the client prints and reads is that of freefall v0.27.0, commit
-// 59fddf6 (src/session.rs, src/protocol.rs, src/auth.rs). artifacts.json
+// What the client prints and reads is that of freefall v0.27.1, commit
+// 9a9f327 (src/session.rs, src/protocol.rs, src/auth.rs). artifacts.json
 // pins that version, so a new one is read again here first.
 "use strict";
 const crypto = require("node:crypto");
