@@ -22,7 +22,13 @@
 # earbuds and excluding their advertisements. Closing the last lease
 # releases the sender even before confirmation. Power loss, adapter
 # replacement and shell exit also end the search. A pidfd holds the
-# helper's identity across the last flyout close and shell exit. Three pairings
+# helper's identity across the last flyout close and shell exit. Connected
+# AirPods Pro 3 show their block in the flyout, over the AirPods stand-in
+# (airpods_up): no link starts with no view open or for the other maker's
+# headphones; a mode chosen with the keyboard reaches them and shows, and
+# one they refuse goes back; a lost link is not opened again before the next
+# connect; and a pidfd holds the link's helper across a disconnect, the last
+# flyout close and shell exit. Three pairings
 # through the System window's Bluetooth section each call Device1.Pair once
 # with the agent's lease taken and released: a confirm prompt answered yes
 # from the keyboard, a code to type dismissed once paired, and a PIN typed
@@ -74,12 +80,14 @@
 # loads: scripts/smoke/fixtures/child-lifetime.py -- a load past a process the row runs, or a copy
 # loads: scripts/qml_controls.py scripts/qml_source.py bin/vgshell-scan shell/Core/Compositor.qml -- loads past the mutation process the row runs
 set -euo pipefail
+source "$repo/scripts/smoke/fixtures/devices/airpods.sh"
 
 bt_keyboard=00:1B:66:AA:BB:02
 bt_mouse=00:1B:66:AA:BB:03
 bt_headphones=00:1B:66:AA:BB:01
 bt_speaker=00:1B:66:AA:BB:05
 bt_pad=00:1B:66:AA:BB:06
+bt_airpods=02:00:00:00:00:A1
 bt_default='"                 default-agent"'
 bt_off='"                 agent off"'
 
@@ -331,6 +339,99 @@ bt_search_case() {
   bt_stop_with_search flyout || return 1
   expect_poll "the last release ends the search" ended bt_search_ended
   expect "the earbuds leave the mock" cleared bluez jbl-clear
+}
+# How many times the AirPods were connected to, and the last thing that
+# reached them.
+bt_links() { airpods record | py_reply 'import json,sys; print(sum(r.startswith("link ") for r in json.load(sys.stdin)))'; }
+bt_airpods_last() { airpods record | py_reply 'import json,sys; print((json.load(sys.stdin) or ["nothing"])[-1])'; }
+bt_airpods_connected() { bluez update "$(bt_path "$bt_airpods")" org.bluez.Device1 "{\"Connected\": $1}"; }
+# The texts of the flyout's AirPods block, or `absent`.
+bt_airpods_block() {
+  ipc smoke itemTexts panel vgs.bluetooth Section | py_reply 'import json,sys
+print(json.dumps(next((t for t in json.load(sys.stdin) if "Listening mode" in t), "absent")))'
+}
+bt_airpods_select() { ipc smoke readMatchingDescendant panel vgs.bluetooth Select objectName listeningMode "$1"; }
+# Whether the search's facts hold device MAC.
+bt_facts() { bt_status bluetooth | py_reply 'import json,sys; print(sys.argv[1] in json.load(sys.stdin)["facts"])' "$1"; }
+# The next mode after LABEL, the one shown, chosen with the keyboard.
+bt_airpods_next() { # LABEL
+  click_scoped_in vgs:panel panel vgs.bluetooth Section "Listening mode" Select "$1" || { fail "the click on the listening mode $1 failed"; return 1; }
+  expect_poll "the listening mode $1 opens its list" true bt_airpods_select listOpen
+  type_keys -k Down -k Return || { fail "choosing the mode after $1 failed"; return 1; }
+}
+# COMMAND... ends the link's helper, a child of the shell held by its pidfd.
+bt_link_ends() { # CAUSE COMMAND...
+  local cause="$1" observer status=0 ready="$sandbox/bt-link-held-$1"
+  shift
+  "${shell_env[@]}" python3 -I -B - "$repo/scripts/smoke/fixtures/child-lifetime.py" "$shell_qs_pid" "$ready" <<'PY' &
+import pathlib, runpy, select, sys
+
+fixture, parent, ready = sys.argv[1:]
+lifetime = runpy.run_path(fixture)
+held = [item for pid in lifetime["children"](int(parent)) if (item := lifetime["hold"](pid, int(parent)))
+        and any(arg.endswith("/airpods.py") for arg in item[1]["argv"])]
+if len(held) != 1:
+    raise SystemExit(f"AirPods helpers={len(held)} want=1")
+poll = select.poll()
+poll.register(held[0][0], select.POLLIN)
+pathlib.Path(ready).touch()
+if not poll.poll(30000):
+    raise SystemExit("the AirPods helper survived")
+PY
+  observer=$!
+  expect_poll "the AirPods helper is the shell's child before the $cause" held bt_search_held "$ready"
+  "$@" || status=$?
+  wait "$observer" || { fail "the AirPods helper did not end with the $cause"; return 1; }
+  [[ $status == 0 ]] || return 1
+  ok "the held AirPods helper exited with the $cause"
+}
+bt_airpods_case() {
+  local before pro3='["Smoke AirPods", "Listening mode", "Noise cancellation", "Left", "77%", "Right", "72%", "Case", "100%"]'
+  before="$(bt_links)" || { fail "bluetooth: the AirPods stand-in is unreadable"; return 0; }
+  expect "the flyout opens over the other maker's headphones" ok ipc shell summon panel vgs.bluetooth '{}'
+  expect_poll "the search reports the connected headphones" True bt_facts "$bt_headphones"
+  expect "no link starts for the headphones" "$before" bt_links
+  expect "the flyout closes before the AirPods join" ok ipc shell hide panel vgs.bluetooth
+  expect_poll "no search is left" ended bt_search_ended
+  expect "the AirPods take a state" set airpods set '{"mode": "anc", "battery": {"left": 77, "right": 72, "case": 100}, "refuse": false}'
+  expect "connected AirPods join" updated airpods_add "$bt_airpods" "Smoke AirPods" 2027
+  expect_poll "the shell lists the connected AirPods" '"Bluetooth: 2 connected"' bt_widget_view tooltip
+  expect "no link starts with no view open" "$before" bt_links
+
+  expect "the flyout opens for the AirPods" ok ipc shell summon panel vgs.bluetooth '{}'
+  expect_poll "the flyout shows the AirPods' mode and battery" "$pro3" bt_airpods_block
+  expect "one link goes out from the searching adapter" "link $(bt_adapter Address) $bt_airpods" bt_airpods_last
+  expect "the block takes one link" "$((before + 1))" bt_links
+  bt_airpods_next "Noise cancellation" || return 0
+  expect_poll "the chosen mode reaches the AirPods" transparency bt_airpods_last
+  expect_poll "the chosen mode shows" '"Transparency"' bt_airpods_select currentText
+  expect "the AirPods refuse the next mode" set airpods set '{"refuse": true}'
+  bt_airpods_next Transparency || return 0
+  expect_poll "the refused mode shows first" '"Adaptive"' bt_airpods_select currentText
+  expect "the refused mode reached the AirPods" adaptive bt_airpods_last
+  expect_poll "the refused mode goes back to the AirPods' own" '"Transparency"' bt_airpods_select currentText
+
+  # A device the search finds after the loss proves that the open view had
+  # facts to start a second link from.
+  expect "the AirPods drop the link" lost airpods lose
+  expect_poll "a lost link removes the block" '"absent"' bt_airpods_block
+  expect "a pad joins the mock" "$(bt_path "$bt_pad")" bluez add-device "$bt_pad" "Smoke Pad" held
+  expect_poll "the search goes on after the loss" True bt_facts "$bt_pad"
+  expect "the open view starts no second link" "$((before + 1))" bt_links
+  expect "the pad leaves the mock" removed bluez remove-device "$bt_pad"
+  expect "the AirPods disconnect" updated bt_airpods_connected false
+  expect_poll "the shell sees the AirPods leave" '"Bluetooth: 1 connected"' bt_widget_view tooltip
+  expect "the AirPods connect again" updated bt_airpods_connected true
+  expect_poll "a new connection starts one link" "$((before + 2))" bt_links
+  expect_poll "the block is back" "${pro3/Noise cancellation/Transparency}" bt_airpods_block
+
+  bt_link_ends disconnect expect "the AirPods disconnect with the block open" updated bt_airpods_connected false || return 0
+  expect_poll "a disconnect removes the block" '"absent"' bt_airpods_block
+  expect "the AirPods connect for the last close" updated bt_airpods_connected true
+  expect_poll "their block shows before the last close" "${pro3/Noise cancellation/Transparency}" bt_airpods_block
+  bt_link_ends close expect "the flyout closes over the AirPods" ok ipc shell hide panel vgs.bluetooth || return 0
+  expect "the closed flyout left no other link" "$((before + 3))" bt_links
+  expect "the AirPods leave the mock" removed bluez remove-device "$bt_airpods"
 }
 bt_observation_rule() {
   ipc smoke bluetoothObservation | py_reply 'import json,sys
@@ -866,8 +967,12 @@ bt_popup_native() {
   bt_search_lifetime || return
   # Slow only the normal flyout animation so IPC can acknowledge a pending
   # target before release. This is not a sleep or a copied activation model.
-  bt_stop_with_search shell || return
+  # The same exit ends the link to AirPods, with the flyout still open.
+  expect "AirPods connect before the shell exits" updated airpods_add "$bt_airpods" "Smoke AirPods" 2027
+  expect_poll "the open flyout links to them" 1 bt_links
+  bt_link_ends exit bt_stop_with_search shell || return
   expect_poll "shell exit releases the search" ended bt_search_ended
+  expect "the AirPods leave the mock after the exit" removed bluez remove-device "$bt_airpods"
   : >"$sandbox/bt-popup-dispatch.jsonl" || return
   python3 - "$bt_popup_keep/trace" "$shim/hyprctl.real" "$sandbox/bt-popup-dispatch.jsonl" <<'PY' || return
 import pathlib, sys
@@ -961,6 +1066,8 @@ bt_main() {
   bt_was_bluetooth="$(plugin_enabled vgs.bluetooth)" || { fail "bluetooth: vgs.bluetooth's enabled state is unreadable"; bt_was_bluetooth=""; return 0; }
   bt_powered_sets >/dev/null || { fail "bluetooth: the BlueZ mock's log is unreadable"; return 0; }
 
+  airpods_up || { fail "bluetooth: the AirPods stand-in did not start"; return 0; }
+  rescan "rescan after the AirPods stand-in took the helper's place answers ok"
   expect "enabling vgs.bluetooth is allowed" ok ipc shell setPluginEnabled vgs.bluetooth true
   expect_poll "the Bluetooth service is built" True record_exists vgs.bluetooth
   expect_poll "the service reads rfkill unblocked and hci0 powered: on" on bt_view
@@ -1034,6 +1141,7 @@ bt_main() {
   expect_poll "lifting the hardware switch reads on" on bt_view
 
   bt_search_case
+  bt_airpods_case
 
   # The sender leaves before BlueZ confirms the pending start.
   local starts_before

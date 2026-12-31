@@ -15,6 +15,7 @@ import sys
 import time
 
 sys.path.insert(0, sys.argv[1])
+# loads: bin/lib/dbus_wire.py -- the folder the first argument names
 import dbus_wire as wire
 
 PSM = 0x1001
