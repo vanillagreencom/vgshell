@@ -317,6 +317,7 @@ if clip_window "$sandbox/clipboard-terminal.log" smoke.clipboard-terminal "Clipb
   expect_poll "Enter closes the history" 0 layer_count vgs:overlay
   expect_poll "a terminal has the keyboard back, then receives V with Ctrl and Shift" '["enter", 5]' clip_keys_of "$sandbox/clipboard-terminal.log" "$clip_from"
   expect "the pasted entry is on the clipboard" "Smoke Alpha one" clip_holds
+  expect_poll "the pasted text moves to the front of the history" "Smoke Alpha one" clip_first
   expect "a paste shows no notice" quiet clip_no_card_past 0
 
   # Shift+Enter puts the entry on the clipboard and sends no key.
@@ -343,6 +344,7 @@ if clip_window "$sandbox/clipboard-app.log" smoke.clipboard-app "Clipboard appli
   expect_poll "Enter closes the history over an application" 0 layer_count vgs:overlay
   expect_poll "an application has the keyboard back, then receives V with Ctrl alone" '["enter", 4]' clip_keys_of "$sandbox/clipboard-app.log" "$clip_from"
   expect "the pasted image is on the clipboard under its type" same clip_holds_image
+  expect_poll "the pasted image moves to the front of the history" "PNG image" clip_first
   close_toplevel "$clip_app_pid" "the application helper exits 0 on SIGTERM"
 fi
 
@@ -439,9 +441,9 @@ expect_poll "control: the copy records the image" True clip_has "PNG image"
 clip_copy "smoke control one"
 expect_poll "control: the copy records again" True clip_has "smoke control one"
 clip_copy_secret "smoke control secret"
+expect_poll "control: a helper without the secret checks records the secret" True clip_has "smoke control secret"
 clip_copy "smoke control two"
 expect_poll "control: the copy records the copy after the secret" True clip_has "smoke control two"
-expect "control: a helper without the secret checks records the secret" True clip_has "smoke control secret"
 if clip_window "$sandbox/clipboard-control.log" smoke.clipboard-terminal "Clipboard terminal"; then
   clip_control_pid="$toplevel_pid"
   expect "control: the copy's history is summoned" ok clip_invoke toggle
