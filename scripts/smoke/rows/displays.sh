@@ -176,7 +176,7 @@ if len(headers) != 1:
     print("headers=%d" % len(headers)); sys.exit()
 lines = []
 for row in mine:
-    if items[row].get("name") != "fieldRow" or items[row]["parent"] != items[headers[0]]["parent"] or not items[row]["visible"]: continue
+    if items[row].get("name") != "fieldRow" or not under(row, items[headers[0]]["parent"]) or not items[row]["visible"]: continue
     parts = [items[n] for n in mine if items[n]["visible"] and under(n, row)]
     line = lambda role: next((p["words"] for p in parts if (p["semanticLabel"] if role == "label" else p["displayedOwner"]) and p.get("role") == role and p["parent"] == row), None)
     lines.append([line("label"), line("hint"), next((p.get("text") for p in parts if p["type"] == "RowAction"), None)])

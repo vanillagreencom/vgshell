@@ -121,6 +121,11 @@ them composes, transitively:
                      inner controls belong to its layout, and an input
                      outside a row, such as a panel's tile group or a
                      standalone search, keeps the width its layout gives it
+  settings-row-layout
+                     a settings row puts a Badge in its control slot, wraps
+                     settings in a Card or binds the old GroupList frame
+                     or side padding. Tags belong by the label and settings
+                     dividers span the content width
 Appearance rules, on a plugin whose manifest declares `appearance` (each
 directory under shell/plugins, or each directory given): a file of it that
 binds `Theme.appearance(`, or reads a `look.<path>` its owner hands it, draws
@@ -410,6 +415,20 @@ def settings_surfaces(root, looks, host):
                 if os.path.isfile(own):
                     todo.append(own)
     return surfaces
+
+
+def settings_row_layout(surfaces):
+    """Check the settings surface closure for page-owned row decoration."""
+    for path, (parsed, _code) in surfaces.items():
+        for block in parsed:
+            kind = base_type(block.type, None)
+            if kind == "GroupList":
+                for match in re.finditer(r"(?:^|[;\n])\s*(boxed|padsRows|sidePadding|frame)\s*:", block.own_text()):
+                    yield path, block.own_lines[match.start(1)], match.group(1)
+            if kind in SETTINGS_ROW_TYPES and any(child.type == "Badge" for child in block.children):
+                yield path, block.line, "use the row's tag"
+            if kind == "Card" and any(child.type in SETTINGS_ROW_TYPES or child.type == "SettingField" for child in block.children):
+                yield path, block.line, "use a settings GroupList"
 
 
 def settings_input_widths(surfaces):
@@ -762,6 +781,8 @@ def main(argv):
             looks = plugin_looks(repo, root, plugins)
             settings = set() if plugins is None else settings_surfaces(root, looks, os.path.join(root, SETTINGS_PAGE_HOST) if plugins == "children" else None)
             if plugins is not None:
+                for path, number, reason in settings_row_layout(settings):
+                    (findings if literal == "finding" else notices).append(f"settings-row-layout {path}:{number} {reason}")
                 for path, number, property_name in settings_input_widths(settings):
                     (findings if literal == "finding" else notices).append(f"settings-input-width {path}:{number} {property_name}")
             files += check_tree(root, table, literal, looks, surfaces, settings, findings, notices,

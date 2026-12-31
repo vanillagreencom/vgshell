@@ -135,7 +135,9 @@ Item {
             for (const group of groups()) {
                 const remove = removes(group)[0];
                 compare(box(remove).right, box(group).right, "Remove ends the item");
-                fuzzyCompare(box(remove).centre, box(group).y + Theme.row.height / 2, 1, "on its first line");
+                fuzzyCompare(box(remove).centre, box(group).y + Theme.groupList.paddingY + Theme.row.height / 2, 1, "on its first line");
+                const rows = descendants(group).find(item => item instanceof GroupList && item.rowStyle === "settings");
+                compare(rows.hairlines.length, fields(group).length - 1);
                 for (const field of fields(group)) compare(box(field).right, box(remove).x - Theme.stack.inline, "a field ends before it");
             }
         }
