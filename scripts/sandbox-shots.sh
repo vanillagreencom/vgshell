@@ -2245,18 +2245,28 @@ tailscale_shot_prepare() {
   tree_rescan "the Tailscale shot reads the running daemon"
 }
 
+# The spinner keeps the bar's own foreground while the item's tone, which
+# BarItem.foreground reads, can be a warning. A theme colour reads as
+# "#aarrggbb" and an item's as its rgba number.
 tailscale_starting_ink() {
-  local spinner foreground
+  local spinner asked foreground
   spinner="$(ipc smoke readDescendant "$(bar_key)" vgs.tailscale Spinner color)" || return 1
-  foreground="$(ipc smoke readDescendant "$(bar_key)" vgs.tailscale BarItem foreground)" || return 1
-  printf 'tailscale-starting-ink: spinner=%s foreground=%s\n' "$spinner" "$foreground" >&2
+  asked="$(ipc smoke readDescendant "$(bar_key)" vgs.tailscale BarItem spinnerColor)" || return 1
+  foreground="$(ipc smoke themeValue bar.foreground)" || return 1
+  printf 'tailscale-starting-ink: spinner=%s asked=%s foreground=%s\n' "$spinner" "$asked" "$foreground" >&2
   python3 -c 'import json,sys
+def argb(value):
+    color = json.loads(value)
+    if isinstance(color, str):
+        digits = color.removeprefix("#")
+        return int(digits if len(digits) == 8 else "ff" + digits, 16)
+    if color["valid"] is not True:
+        raise ValueError(value)
+    return int(color["rgba"])
 try:
-    colors = [json.loads(value) for value in sys.argv[1:]]
-    valid = all(isinstance(color, dict) and color.get("valid") is True and isinstance(color.get("rgba"), int) for color in colors)
-    print("matched" if valid and colors[0]["rgba"] == colors[1]["rgba"] else "different")
-except (ValueError, TypeError):
-    print("unreadable")' "$spinner" "$foreground"
+    print("matched" if len({argb(value) for value in sys.argv[1:]}) == 1 else "different")
+except (KeyError, TypeError, ValueError):
+    print("unreadable")' "$spinner" "$asked" "$foreground"
 }
 
 tailscale_starting_shot() { # MODE

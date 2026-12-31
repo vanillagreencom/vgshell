@@ -5,6 +5,10 @@
 var TIME_UNITS = ["seconds", "minutes", "hours", "days"];
 var UNITS = TIME_UNITS.concat(["%", "×", "/s", "ms"]);
 var FORMATS = ["datetime"];
+// Why a field shows no usable stored choice: its plugin is off and publishes
+// no choices, or the choices it publishes do not hold the stored one.
+var CHOICE_UNREAD = "Turn on this plugin to see this choice";
+var CHOICE_MISSING = "Not found. Open the list to check again.";
 var PROBLEM_TEXT = {
     empty: "Enter a date or time format.",
     multiline: "Use one line.",

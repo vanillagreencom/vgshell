@@ -387,7 +387,7 @@ Item {
                     Field { label: "Text"; inline: true; width: parent.width; Label { role: "value"; text: "Inline value"; width: parent.width; elide: Text.ElideRight } }
                     Field { label: "Badge"; inline: true; width: parent.width; tag: "Failed"; tagTone: "danger" }
                     Field { label: "Action"; inline: true; width: parent.width; RowAction { text: "Open" } }
-                    Field { label: "Select"; inline: true; hint: "Hints start under the value column."; width: parent.width; Select { width: parent.width; model: ["Default", "Ocean", "Forest"] } }
+                    Field { label: "Select"; inline: true; hint: "Help stands under the label"; width: parent.width; Select { width: parent.width; model: ["Default", "Ocean", "Forest"] } }
                 }
                 Column {
                     width: parent.width

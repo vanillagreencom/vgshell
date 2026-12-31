@@ -1022,7 +1022,7 @@ power_sleep_after_idle() {
     expect "Never stops the unsupported $action period" ok power_idle_set vgs.power sleepAfterSeconds 0
     if [[ $action == hibernate ]]; then
       expect "the pane opens to repair the unsupported $action" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
-      power_pane_pick "Sleep action" Select "Sleep action (unavailable)" || fail "the unsupported $action chooser does not open in the pane"
+      power_pane_pick "Sleep action" Select "Saved choice" || fail "the unsupported $action chooser does not open in the pane"
       expect_poll "the pane's existing sleep chooser opens" True power_pane_list_open
     else
       expect "Settings hides before mapping its repair above the pane" ok ipc shell hide window vgs.settings
@@ -1031,8 +1031,8 @@ power_sleep_after_idle() {
       expect_poll "the pane maps before the new Settings window" 1 window_count "System Settings"
       expect "Settings opens to repair the unsupported $action" ok ipc shell summon window vgs.settings '{"plugin":"vgs.power","tab":"Settings"}'
       expect_poll "the new Settings window maps above the pane" 1 window_count Plugins
-      settings_press --type Select "Sleep action (unavailable)" Field "Sleep action" || fail "the unsupported $action chooser does not open in Settings"
-      expect_poll "Settings' existing sleep chooser opens" true ipc smoke readMatchingDescendant window vgs.settings Select currentText "Sleep action (unavailable)" listOpen
+      settings_press --type Select "Saved choice" Field "Sleep action" || fail "the unsupported $action chooser does not open in Settings"
+      expect_poll "Settings' existing sleep chooser opens" true ipc smoke readMatchingDescendant window vgs.settings Select currentText "Saved choice" listOpen
     fi
     type_keys -k Home -k Return || fail "the explicit supported sleep choice failed"
     expect_poll "the explicit choice replaces $action with Suspend" '"suspend"' power_setting sleepAction
