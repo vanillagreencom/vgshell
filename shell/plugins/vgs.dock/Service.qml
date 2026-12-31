@@ -1,0 +1,140 @@
+import QtQuick
+import Quickshell
+import Quickshell.Hyprland
+import qs.Commons
+import "DockModel.js" as Model
+
+// The dock's one owner of what every screen's Dock shows: the desktop
+// entries, Hyprland's windows, the kept apps and the actions. DockModel.js
+// decides, this file reads and runs.
+//
+// The windows are read when Hyprland tells that a window or a workspace
+// came, went or moved, never on a timer. A focus or a title change is in its
+// event, so it starts no process.
+Item {
+    id: root
+
+    property var shell: null
+    property bool registered: false
+    readonly property var settings: shell === null ? null : shell.settings
+    readonly property var kept: settings === null ? [] : Model.keptRows(settings.kept)
+
+    // The last reading of Hyprland's windows and monitors.
+    property var clients: []
+    property var monitors: []
+    // The address of the window with the focus, "" for none, and null until
+    // an event or the first reading tells it.
+    property var active: null
+    property var items: []
+
+    readonly property var facts: ({ kept: kept, clients: clients, active: active || "", index: index })
+    onFactsChanged: items = Model.items(facts, items)
+
+    // DesktopEntries.applications leaves out the NoDisplay entries. An app
+    // that runs or is kept can have one, and byId and heuristicLookup read
+    // the whole index
+    // (https://quickshell.org/docs/v0.3.1/types/Quickshell/DesktopEntries/).
+    // The classes are one text, so a reading that brings no new class builds
+    // no new index.
+    readonly property var applications: Array.from(DesktopEntries.applications.values)
+    readonly property string classes: Array.from(new Set(clients.map(client => client.class))).filter(name => name !== "").sort().join("\n")
+    readonly property var index: {
+        const found = (classes === "" ? [] : classes.split("\n")).map(name => DesktopEntries.heuristicLookup(name)).concat(kept.map(row => DesktopEntries.byId(row.app)));
+        return Model.index(Array.from(new Set(applications.concat(found.filter(entry => entry !== null)))).map(entry => ({
+            id: entry.id, name: entry.name, startupClass: entry.startupClass, comment: entry.comment, icon: entry.icon, command: Array.from(entry.command)
+        })));
+    }
+
+    function iconOf(id) {
+        const entry = index.ids.get(id.toLowerCase());
+        return entry === undefined || entry.icon === "" ? "" : Quickshell.iconPath(entry.icon, true);
+    }
+
+    // Whether a window is on the workspace OUTPUT shows; true for an output
+    // no reading names yet, so the dock never comes out over a window it has
+    // not heard of.
+    function occupied(output) {
+        const monitor = monitors.find(monitor => monitor.name === output);
+        return monitor === undefined || clients.some(client => client.mapped && client.monitor === monitor.id && shell.compositor.onScreen(client, monitors));
+    }
+
+    function read() {
+        shell.compositor.readWindows(state => {
+            if (!state.ok) {
+                console.warn("dock: " + state.error);
+                return;
+            }
+            monitors = state.monitors;
+            if (active === null) {
+                const last = state.clients.find(client => client.focusHistoryID === 0 && shell.compositor.onScreen(client, state.monitors));
+                active = last === undefined ? "" : last.address;
+            }
+            // A focus event can overtake the reading it follows.
+            clients = Model.focused(state.clients, active);
+        });
+    }
+
+    function run(action) {
+        const reply = perform(action);
+        if (reply !== "ok") console.warn("dock: " + action.id + " " + reply);
+    }
+
+    function perform(action) {
+        switch (action.id) {
+        case "open": {
+            const entry = DesktopEntries.byId(action.entry);
+            return entry === null ? "refused: entry=" + action.entry + " gone" : shell.run.detached(DesktopLaunch.entry(entry));
+        }
+        case "focus": return shell.compositor.reveal([action.address], false);
+        case "close": return shell.compositor.closeWindow(action.address);
+        case "keep": return shell.configure.set("kept", Model.keep(kept, action.entry));
+        case "remove": return shell.configure.set("kept", Model.remove(kept, action.entry));
+        }
+        throw new Error("dock: action " + JSON.stringify(action.id) + " unknown");
+    }
+
+    onShellChanged: {
+        if (shell === null || registered) return;
+        registered = true;
+        shell.layers.showEdge(dock);
+        read();
+    }
+
+    Component {
+        id: dock
+        Dock { service: root }
+    }
+
+    // https://wiki.hypr.land/ipc/#events-list. Several events of one change
+    // ask for one reading.
+    Connections {
+        target: Hyprland
+        function onRawEvent(event) {
+            if (root.shell === null) return;
+            const data = String(event.data);
+            switch (event.name) {
+            case "openwindow":
+            case "closewindow":
+            case "movewindowv2":
+            case "workspacev2":
+            case "moveworkspacev2":
+            case "activespecialv2":
+            case "monitoraddedv2":
+            case "monitorremovedv2":
+                Qt.callLater(root.read);
+                break;
+            case "activewindowv2":
+                root.active = /^[0-9a-f]+$/i.test(data) ? "0x" + data.toLowerCase() : "";
+                root.clients = Model.focused(root.clients, root.active);
+                break;
+            case "windowtitlev2": {
+                const address = "0x" + data.slice(0, data.indexOf(",")).toLowerCase();
+                const title = data.slice(data.indexOf(",") + 1);
+                if (root.clients.some(client => client.address === address && Model.entryOf(root.index, client.class) === null))
+                    root.clients = root.clients.map(client => client.address === address ? Object.assign({}, client, { title: title }) : client);
+                break;
+            }
+            }
+        }
+    }
+}
