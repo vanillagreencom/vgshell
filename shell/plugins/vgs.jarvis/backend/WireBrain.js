@@ -134,7 +134,7 @@ function create({ provider, model, net, recipients, key, usage = () => {} }, pro
         const labels = [...new Set(sent.flatMap(item => item.labels))];
         const body = JSON.stringify({ ...protocol.request(model, context.instructions, messages),
             ...(provider.id === "openai" ? { stream_options: { include_usage: true } } : {}),
-            ...(context.tools.length === 0 ? {} : { tools: context.tools }), ...provider.noStore });
+            ...(context.tools.length === 0 ? {} : { tools: context.tools }), ...provider.noStore, ...provider.fixed });
         if (Buffer.byteLength(body) > REQUEST_BYTES) fail("request-limit");
         return { item: labels.length === 0 ? null : Policy.item(body, labels), sent,
             release: Object.freeze({ withheld: Object.freeze([...withheld]), needed: Object.freeze([...needed]),

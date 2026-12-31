@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# The core presents this script from a private copy of the whole plugin. It
+# sets up the AI model on this computer: setup-local's checks, one question,
+# Ollama's package, its service through the core's closed step, then the
+# download and the test. setup-local decides each step and words each refusal,
+# and nothing is downloaded before all of them passed. Every keyed line goes to
+# the setup log.
+set -euo pipefail
+umask 077
+source "$VGS_TUI_LIB"
+source "$VGS_PLUGIN_DIR/tui/setup-tools.sh"
+log="${XDG_STATE_HOME:-$HOME/.local/state}/vgshell/jarvis/setup-model.log"
+vgshell="${VGS_TUI_LIB%/bin/lib/tui.sh}/bin/vgshell"
+[[ $# == 0 ]] || vgs_tui_refuse "$log" 2 "jarvis-setup: arguments=none" \
+  "Open Set up local model from the Jarvis page in Settings." || exit
+answer=()
+declined() {
+  vgs_tui_cancelled "Nothing was downloaded."
+  exit 130
+}
+vgs_tui_header "Set up local model"
+setup_answer model plan "$vgshell"
+for fact in "${answer[@]:2}"; do vgs_tui_text "$fact"; done
+vgs_tui_confirm "${answer[1]}" || declined
+action="${answer[0]}"
+if [[ $action == install* ]]; then
+  vgs_tui_step "Installing Ollama"
+  install_tool ollama "jarvis-setup: model"
+  # Ollama looks for its NVIDIA part once, at its start, and VGS never stops a
+  # server the user started himself.
+  [[ $action != install-own ]] || vgs_tui_refuse "$log" 69 "jarvis-setup: model=restart-own-ollama" \
+    "Your Ollama must restart to find the graphics card. Restart it, then set up the local model again." \
+    "Nothing was downloaded." || exit
+  setup_answer model plan "$vgshell"
+  action="${answer[0]}"
+fi
+started=""
+case "$action" in
+  ready) ;;
+  start|restart|restart-loaded)
+    [[ $action != restart-loaded ]] || vgs_tui_confirm \
+      "Ollama must restart to find the graphics card. This unloads the AI model it has loaded now. Restart Ollama?" || declined
+    "$vgshell" system apply service-ollama || vgs_tui_refuse "$log" 1 "jarvis-setup: model=service-failed action=$action" \
+      "Ollama did not start." "Nothing was downloaded." || exit
+    [[ $action != start ]] || started=1 ;;
+  *) vgs_tui_refuse "$log" 1 "jarvis-setup: model=action value=$action" \
+    "Ollama is still not complete on this computer." "Nothing was downloaded." || exit ;;
+esac
+vgs_tui_step "Setting up the model"
+status=0
+# Ctrl-C reaches setup-local, which ends the download and says how far it
+# came. The window ignores it, so that line still reaches the screen.
+trap '' INT
+vgs_tui_split "$log" jarvis-setup python3 -I "$VGS_PLUGIN_DIR/setup-local" model install || status=$?
+trap - INT
+case "$status" in
+  0) exit 0 ;;
+  130) vgs_tui_cancelled "Setup stopped."; exit 130 ;;
+  70)
+    if [[ -n $started ]]; then
+      vgs_tui_text "VGS turned Ollama on for this setup and can turn it off again."
+      "$vgshell" system undo service-ollama || :
+    fi ;;
+esac
+vgs_tui_failed "$log"
+exit "$status"

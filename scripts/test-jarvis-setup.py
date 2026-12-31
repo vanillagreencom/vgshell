@@ -5,8 +5,10 @@ Controls keep each rule's matched source text while removing its behavior.
 They modify only disposable plugin copies. No real package, model, audio,
 account, authentication or desktop service is used.
 """
+import contextlib
 import fcntl
 import hashlib
+import http.server
 import importlib.machinery
 import importlib.util
 import io
@@ -24,8 +26,10 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import unittest
+import unittest.mock
 import wave
 
 REPO = Path(__file__).resolve().parents[1]
@@ -2338,6 +2342,664 @@ Path(sys.argv[2]).unlink()
         self.assertIn("sherpa-onnx-core", pins)
         # This data test has no production behavior to mutate. The install
         # fixture separately refuses removing require-hashes from its argv.
+
+
+class Library(http.server.ThreadingHTTPServer):
+    """A stand-in for Ollama's API on a free loopback port. It never touches
+    port 11434. `script` holds what a case changes; `requests` what it got."""
+    daemon_threads = True
+
+    def __init__(self, row):
+        super().__init__(("127.0.0.1", 0), LibraryHandler)
+        self.row, self.names, self.loaded, self.requests = row, {}, [], []
+        self.script = {"version": "0.40.26", "pull": "whole", "pulled": row["version"], "calls": [("timer_set", '{"minutes": 5}')],
+                       "vram": 1.0, "context": None, "load_delay": 0, "chat_status": 200, "create_status": 200, "on_test": lambda: None}
+        self.pulling, self.dropped = threading.Event(), threading.Event()
+
+    def handle_error(self, *_):
+        """A client that hung up, as a stopped download does, is no fault."""
+
+    def sent(self, method, path):
+        return [body for item, where, body in self.requests if (item, where) == (method, path)]
+
+
+class LibraryHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def answer(self, value, status=200):
+        data = json.dumps(value).encode()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def handle_one(self):
+        server, script = self.server, self.server.script
+        length = int(self.headers.get("Content-Length") or 0)
+        body = json.loads(self.rfile.read(length)) if length else None
+        server.requests.append((self.command, self.path, body))
+        match self.command, self.path:
+            case "GET", "/api/version":
+                self.answer({"version": script["version"]} if script["version"] else {"name": "another program"})
+            case "GET", "/api/tags":
+                self.answer({"models": [{"name": name, "digest": digest, "size": 6 * 10**9} for name, digest in server.names.items()] or None})
+            case "GET", "/api/ps":
+                self.answer({"models": server.loaded})
+            case "POST", "/api/pull":
+                self.pull(script, body["model"])
+            case "POST", "/api/create" if script["create_status"] != 200:
+                self.answer({"error": "fixture"}, script["create_status"])
+            case "POST", "/api/create":
+                server.names[body["model"]] = "c" * 64
+                server.context = body["parameters"]["num_ctx"]
+                self.answer({"status": "success"})
+            case "DELETE", "/api/delete":
+                self.answer({} if server.names.pop(body["model"], None) else {"error": "not found"}, 200)
+            case "POST", "/api/generate":
+                if body.get("keep_alive") == 0:
+                    server.loaded = [model for model in server.loaded if model["name"] != body["model"]]
+                else:
+                    time.sleep(script["load_delay"])
+                    size = 7 * 2**20
+                    server.loaded = [{"name": body["model"], "size": size, "size_vram": int(size * script["vram"]),
+                                      "context_length": script["context"] or getattr(server, "context", 32768)}]
+                    script["on_test"]()
+                self.answer({"done": True})
+            case "POST", "/v1/chat/completions":
+                self.chat(script)
+
+    do_GET = do_POST = do_DELETE = handle_one
+
+    def pull(self, script, name):
+        self.send_response(200)
+        self.end_headers()
+        row = self.server.row
+
+        def event(**fields):
+            self.wfile.write(json.dumps(fields).encode() + b"\n")
+
+        event(status="pulling manifest")
+        for digest, length in row["layers"].items():
+            digest = "f" * 64 if script["pull"] == "moved" else digest
+            event(status="pulling", digest="sha256:" + digest, total=length, completed=length // 2)
+            if script["pull"] == "cut":
+                return
+            if script["pull"] == "full":
+                event(error="write /var/lib/ollama/blobs/x: no space left on device")
+                return
+            if script["pull"] in ("held", "moved"):
+                self.server.pulling.set()
+                try:
+                    # Bounded, so a client that does not stop fails its case.
+                    for _ in range(250):
+                        event(status="pulling", digest="sha256:" + digest, total=length, completed=length // 2)
+                        time.sleep(0.02)
+                except OSError:
+                    self.server.dropped.set()
+                return
+            event(status="pulling", digest="sha256:" + digest, total=length, completed=length)
+        self.server.names[name] = script["pulled"]
+        event(status="success")
+
+    def chat(self, script):
+        if script["chat_status"] != 200:
+            self.answer({"error": {"message": "runner stopped"}}, script["chat_status"])
+            return
+        self.send_response(200)
+        self.end_headers()
+        for index, (name, arguments) in enumerate(script["calls"]):
+            frame = {"choices": [{"delta": {"tool_calls": [{"index": index, "id": "call", "function": {"name": name, "arguments": arguments}}]}}]}
+            self.wfile.write(b"data: " + json.dumps(frame).encode() + b"\n\n")
+        self.wfile.write(b'data: {"choices":[{"delta":{"content":"Done."}}]}\n\ndata: [DONE]\n\n')
+
+
+class Model(unittest.TestCase):
+    """setup-local's `model` verbs and their windows. The graphics card, the
+    port table, the Ollama server, bin/vgshell and gum are stand-ins, and the
+    list of models is this suite's own."""
+
+    ROWS = [{"id": "big", "name": "Big", "tag": "big:q4", "version": "a" * 64, "bytes": 6_000_000_000, "need": 21435, "requires": "0.40.18",
+             "license": "Apache 2.0", "layers": {"1" * 64: 5_000_000_000, "2" * 64: 900_000_000}},
+            {"id": "mid", "name": "Mid", "tag": "mid:q4", "version": "b" * 64, "bytes": 3_000_000_000, "need": 14418, "requires": "0.30.0",
+             "license": "Apache 2.0", "layers": {"3" * 64: 2_900_000_000}},
+            {"id": "low", "name": "Low", "tag": "low:q4", "version": "c" * 64, "bytes": 2_000_000_000, "need": 7598, "requires": "0.30.0",
+             "license": "Apache 2.0", "layers": {"4" * 64: 1_900_000_000}},
+            {"id": "tiny", "name": "Tiny", "tag": "tiny:q4", "version": "d" * 64, "bytes": 1_000_000_000, "need": 2670, "requires": "0.30.0",
+             "license": "Apache 2.0", "layers": {"5" * 64: 900_000_000}}]
+    BIG = "vgs-jarvis:big-" + "a" * 12
+    # Each need is 300 MiB, the spare room, under what this suite's cards
+    # leave a model. So with 1 MiB less room the next one is the pick.
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory(prefix="model-", dir=Path(os.environ["XDG_RUNTIME_DIR"]).parent)
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name).resolve()
+        self.plugin, self.commands = self.root / "plugin", self.root / "commands"
+        shutil.copytree(PLUGIN, self.plugin)
+        for folder in ("commands", "home/.config/vgshell", "net", "libraries/cuda_v13", "models"):
+            (self.root / folder).mkdir(parents=True)
+        spec = json.loads((PLUGIN / "artifacts.json").read_text())
+        self.packages = spec["localModels"]["packages"]
+        spec["localModels"]["models"] = self.ROWS
+        (self.plugin / "artifacts.json").write_text(json.dumps(spec))
+        for tool in ("setpriv", "node", "bash", "dirname", "mkdir", "cat", "sh", "python3", "stty"):
+            found = shutil.which(tool)
+            if found is not None:
+                (self.commands / tool).symlink_to(os.path.realpath(found) if tool == "python3" else found)
+        self.program("nvidia-smi", 'case "$1" in --query-gpu=memory.total) cat "$ROOT/total" ;; --query-gpu=memory.free) cat "$ROOT/free" ;; *) exit 2 ;; esac')
+        self.program("gum", """[ "$1" = style ] || exit 2
+while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done
+shift
+printf '%s\\n' "$@\"""")
+        self.program("ollama", "exit 9")
+        self.program("pacman", "exit 9")
+        # The core's bin/vgshell. An install brings the command and the NVIDIA
+        # part, a start or a restart makes the server listen.
+        (self.root / "bin/lib").mkdir(parents=True)
+        (self.root / "bin/lib/tui.sh").write_text('source "' + str(REPO / "bin/lib/tui.sh") + """"
+vgs_tui_confirm() { local -a asked given; printf '%s\\n' "$1" >>"$ROOT/questions"; mapfile -t asked <"$ROOT/questions"; mapfile -t given <"$ROOT/answers"; return "${given[${#asked[@]} - 1]}"; }
+vgs_tui_cancelled() { vgs_tui_text "$1"; }
+""")
+        self.program("vgshell", """printf '%s\\n' "$*" >>"$ROOT/calls"
+case "$*" in
+  "system status --json") cat "$ROOT/service" ;;
+  "system apply service-ollama") [ ! -e "$ROOT/apply-fails" ] || exit 1; cat "$ROOT/listening" >"$ROOT/net/tcp"; printf '{"steps":{"service-ollama":{"state":"ready","reason":"active"}}}' >"$ROOT/service" ;;
+  "system undo service-ollama") ;;
+  "plugin requirements --json vgs.jarvis") printf '[{"name":"ollama","package":{"manager":"pacman","name":"ollama-cuda"}}]' ;;
+  "pkg run install --manager pacman ollama-cuda") mkdir -p "$ROOT/libraries/cuda_v13"; printf '#!/bin/sh\\nexit 9\\n' >"$ROOT/commands/ollama"; chmod 700 "$ROOT/commands/ollama" ;;
+  *) exit 2 ;;
+esac""", self.root / "bin")
+        (self.commands / "chmod").symlink_to(shutil.which("chmod"))
+        self.vgshell = str(self.root / "bin/vgshell")
+        self.state = self.root / "state/vgshell/jarvis"
+        self.settings = self.root / "home/.config/vgshell/shell.json"
+        self.settings.write_text('{"plugins": {"vgs.jarvis": {"brain": "claude-code"}}}')
+        self.env = {"PATH": str(self.commands), "HOME": str(self.root / "home"), "XDG_STATE_HOME": str(self.root / "state"),
+                    "XDG_DATA_HOME": str(self.root / "data"), "ROOT": str(self.root), "LC_ALL": "C.UTF-8", "TERM": "dumb"}
+        patched = unittest.mock.patch.dict(os.environ, self.env, clear=True)
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.server = Library(self.ROWS[0])
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        # The same places the shipped constants name, moved into this world.
+        self.places = {"OLLAMA_PORT = 11434": f"OLLAMA_PORT = {self.server.server_address[1]}",
+                       'SOCKETS = Path("/proc/net")': f"SOCKETS = Path({str(self.root / 'net')!r})",
+                       'OLLAMA_LIBRARIES = Path("/usr/lib/ollama")': f"OLLAMA_LIBRARIES = Path({str(self.root / 'libraries')!r})",
+                       'OLLAMA_MODELS = Path("/var/lib/ollama")': f"OLLAMA_MODELS = Path({str(self.root / 'models')!r})",
+                       "UNLOAD_WAIT = 30, 60, 600, 10": "UNLOAD_WAIT = 0.3, 60, 600, 1"}
+        text = (self.plugin / "setup-local").read_text()
+        for needle, replacement in self.places.items():
+            self.assertEqual(text.count(needle), 1, needle)
+            text = text.replace(needle, replacement)
+        (self.plugin / "setup-local").write_text(text)
+        loader = importlib.machinery.SourceFileLoader("model_case", str(self.plugin / "setup-local"))
+        self.module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(self.module)
+        self.judge = self.module.measurement()
+        self.value = self.judge.manifest(self.plugin / "artifacts.json")
+        self.data = self.root / "data/vgshell/jarvis/local"
+        self.card(32607)
+        self.service("ready", "active")
+        self.listen("0100007F")
+        (self.root / "answers").write_text("0\n")
+
+    def program(self, name, body, folder=None):
+        path = (folder or self.commands) / name
+        # A child of setup-local gets PATH and HOME alone, so the root is spelled out.
+        path.write_text(f"#!/bin/sh\nROOT={shlex.quote(str(self.root))}\n{body}\n")
+        path.chmod(0o700)
+
+    def card(self, total, free=None):
+        (self.root / "total").write_text("" if total is None else f"{total}\n")
+        (self.root / "free").write_text(f"{total if free is None else free}\n")
+
+    def service(self, state, reason):
+        (self.root / "service").write_text(json.dumps({"steps": {"service-ollama": {"state": state, "reason": reason}}}))
+
+    def listen(self, *addresses, uid=960, now=True):
+        """Plant the kernel's table: a listener for each hex address, beside
+        one on another port that every address may reach. Without NOW they
+        listen only once the window starts the service."""
+        port = f"{self.server.server_address[1]:04X}"
+        rows = {"tcp": ["00000000:0016 00000000:0000 0A 0:0 0:0 0 0"], "tcp6": []}
+        for address in addresses:
+            rows["tcp6" if len(address) == 32 else "tcp"].append(f"{address}:{port} 00000000:0000 0A 0:0 0:0 0 {uid}")
+        for name, lines in rows.items():
+            text = "  sl  local_address rem_address st\n" + "".join(f"   {at}: {line} 0 1 1 0 100 0 0 10 0\n" for at, line in enumerate(lines))
+            (self.root / "net" / name).write_text(text)
+        (self.root / "listening").write_text((self.root / "net/tcp").read_text())
+        if not now:
+            (self.root / "net/tcp").write_text("  sl  local_address rem_address st\n")
+
+    def verb(self, name, *args):
+        """One verb in this process: its answer or its error, and its words."""
+        words = io.StringIO()
+        with contextlib.redirect_stdout(words), contextlib.redirect_stderr(words):
+            try:
+                answer = getattr(self.module, name)(*args)
+            except (Exception, SystemExit) as error:
+                answer = error
+        return answer, words.getvalue()
+
+    def plan(self):
+        return self.verb("model_plan", self.judge, self.value, self.state, self.data, self.vgshell)[0]
+
+    def install(self):
+        return self.verb("model_install", self.judge, self.value, self.state, self.data)
+
+    def ready(self):
+        return self.module.passed_copy(self.state) if self.state.exists() else None
+
+    def owned(self, name, version):
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "local-model-download.json").write_text(json.dumps({"name": name, "version": version}))
+
+    def refused(self, error, key, kind="Unmet"):
+        self.assertIsInstance(error, getattr(self.module, kind) if hasattr(self.module, kind) else ValueError, repr(error))
+        first, _, plain = str(error).partition("\n")
+        self.assertTrue(first.startswith(key), str(error))
+        self.assertTrue(plain, "the refusal has a sentence for the user")
+
+    def untouched(self, before, ready=None):
+        """No fault changes a setting, names a copy ready or deletes a model
+        of the user's own."""
+        self.assertEqual(self.settings.read_text(), '{"plugins": {"vgs.jarvis": {"brain": "claude-code"}}}')
+        self.assertEqual(self.ready(), ready)
+        self.assertEqual({name: self.server.names.get(name) for name in before}, before)
+
+    def test_the_card_decides_the_model(self):
+        marker = self.state / "local-ready.json"
+        for total, tier, want in ((32607, None, "big"), (32606, None, "mid"), (24564, None, "mid"), (24562, None, "low"),
+                                  (16380, None, "low"), (16378, None, "tiny"), (8188, None, "tiny"),
+                                  (8187, None, "model=no-fit"), (8188, "large", "model=no-fit"), (8188, "small", "tiny"), (None, None, "model=no-card")):
+            with self.subTest(total=total, tier=tier):
+                self.card(total)
+                self.state.mkdir(parents=True, exist_ok=True)
+                marker.write_text(json.dumps({"tier": tier}))
+                row, _ = self.verb("model_row", self.judge, self.value, self.state, self.data)
+                if "=" in want:
+                    self.refused(row, want)
+                else:
+                    self.assertEqual(row["id"], want)
+
+    def test_plan_refuses_before_the_question(self):
+        mine = {"big:q4": "9" * 64}
+        cases = (
+            ("open-ipv4", "ollama=open", lambda: self.listen("0100007F", "00000000"), "Exposed", {}),
+            ("open-ipv6", "ollama=open", lambda: self.listen("0" * 32), "Exposed", {}),
+            ("open-mapped", "ollama=open", lambda: self.listen("0000000000000000FFFF00000A01A8C0"), "Exposed", {}),
+            ("table-unreadable", "ollama=sockets-unreadable", lambda: (self.root / "net/tcp").unlink(), "Unmet", {}),
+            ("table-malformed", "ollama=sockets-unreadable", lambda: (self.root / "net/tcp").write_text("head\nx\n"), "Unmet", {}),
+            ("busy", "model=card-busy", lambda: self.card(32607, 3100), "Unmet", {}),
+            ("disk", "disk=insufficient", lambda: setattr(self.module.shutil, "disk_usage", lambda _: shutil._ntuple_diskusage(1, 1, 6_900_000_000)), "ValueError", {}),
+            ("too-old", "ollama=too-old", lambda: self.server.script.update(version="0.40.17"), "Unmet", {}),
+            ("another-program", "ollama=another-program", lambda: self.server.script.update(version=None), "Unmet", {}),
+            ("another-version", "model=another-version", lambda: None, "Unmet", mine),
+            ("not-arch", "ollama=missing", lambda: [(self.commands / name).unlink() for name in ("ollama", "pacman")], "Unmet", {}),
+            ("service-masked", "ollama=stopped", lambda: (self.listen(), self.service("denied", "unit-masked")), "Unmet", {}),
+            ("service-unread", "ollama=service-unread", lambda: (self.root / "service").write_text("x"), "Unmet", {}))
+        usage = shutil.disk_usage
+        self.addCleanup(setattr, shutil, "disk_usage", usage)
+        for name, key, plant, kind, names in cases:
+            with self.subTest(case=name):
+                plant()
+                self.server.names = dict(names)
+                self.refused(self.plan(), key, kind)
+                self.untouched(names)
+                self.assertFalse([item for item in self.server.requests if item[0] != "GET"])
+                # The neutral world again.
+                shutil.disk_usage = usage
+                self.program("ollama", "exit 9")
+                self.program("pacman", "exit 9")
+                self.server.script["version"] = "0.40.26"
+                self.card(32607)
+                self.service("ready", "active")
+                self.listen("0100007F")
+
+    def test_plan_names_what_the_window_does_first(self):
+        def world(command=True, card=True, uid=960, listening=True, service=("ready", "active"), loaded=False):
+            shutil.rmtree(self.root / "libraries")
+            (self.root / "libraries" / ("cuda_v13" if card else "cpu")).mkdir(parents=True)
+            self.program("ollama", "exit 9") if command else (self.commands / "ollama").unlink(missing_ok=True)
+            self.listen(*(["0100007F"] if listening else []), uid=uid)
+            self.service(*service)
+            self.server.loaded = [{"name": "his:latest", "size": 1, "size_vram": 1}] if loaded else []
+        cases = (
+            ("ready", {}), ("ready", {"uid": os.getuid(), "service": ("absent", "unit-missing")}),
+            ("start", {"listening": False, "service": ("needed", "inactive")}),
+            ("install", {"command": False, "listening": False, "service": ("absent", "unit-missing")}),
+            ("install", {"card": False}), ("install-own", {"card": False, "uid": os.getuid()}),
+            ("restart", {"service": ("needed", "restart-needed")}),
+            ("restart-loaded", {"service": ("needed", "restart-needed"), "loaded": True}))
+        for want, facts in cases:
+            with self.subTest(want=want, facts=facts):
+                world(**facts)
+                answer = self.plan()
+                self.assertIsInstance(answer, list, repr(answer))
+                self.assertEqual(answer[0], want)
+        # What Ollama holds is free for the model: it unloads one for another.
+        world()
+        self.card(32607, 21000)
+        self.server.loaded = [{"name": "his:latest", "size": 2**30, "size_vram": 2**30}]
+        self.assertEqual(self.plan()[0], "ready")
+
+    def test_disk_counts_what_a_stopped_download_left(self):
+        blobs = self.root / "models/blobs"
+        blobs.mkdir()
+        seen = []
+        self.module.room = lambda folder, need, advice: seen.append((folder, need))
+        self.plan()
+        # Ollama makes a partial file at its full length: the holes are free.
+        with (blobs / ("sha256-" + "1" * 64 + "-partial")).open("wb") as partial:
+            partial.write(b"x" * 2**20)
+            partial.truncate(5_000_000_000)
+        self.plan()
+        self.assertEqual({folder for folder, _ in seen}, {self.root / "models"})
+        self.assertEqual(seen[0][1], 6_000_000_000 + 2**30)
+        self.assertTrue(2**20 <= seen[0][1] - seen[1][1] < 2**22, seen)
+
+    def test_install_downloads_copies_and_tests(self):
+        self.server.names = {"his:latest": "7" * 64}
+        error, words = self.install()
+        self.assertIsNone(error, repr(error))
+        self.assertEqual(self.ready(), self.BIG)
+        # The copy keeps the files, so the library name goes at once.
+        self.assertEqual(self.server.names, {"his:latest": "7" * 64, self.BIG: "c" * 64})
+        self.assertFalse((self.state / "local-model-download.json").exists())
+        self.assertEqual(self.server.sent("POST", "/api/create"),
+                         [{"model": self.BIG, "from": "big:q4", "parameters": {"num_ctx": 32768}, "stream": False}])
+        turn, = self.server.sent("POST", "/v1/chat/completions")
+        self.assertEqual((turn["model"], turn["stream"], turn["reasoning_effort"], len(turn["tools"])), (self.BIG, True, "none", 1))
+        self.assertIn("5.9 GB of 6.0 GB", words)
+        # A second run downloads nothing.
+        self.assertIsNone(self.install()[0])
+        self.assertEqual(len(self.server.sent("POST", "/api/pull")), 1)
+
+    def test_the_users_own_pinned_model_is_used_and_kept(self):
+        self.server.names = {"big:q4": "a" * 64}
+        self.assertIsNone(self.install()[0])
+        self.assertEqual(self.server.names, {"big:q4": "a" * 64, self.BIG: "c" * 64})
+        self.assertFalse(self.server.sent("POST", "/api/pull"))
+
+    def test_a_fault_before_the_test_leaves_nothing_ready(self):
+        mine = {"his:latest": "7" * 64}
+        cases = (
+            ("stopped", "ollama=stopped", "Unmet", self.listen, {}, mine),
+            ("open-after-start", "ollama=open", "Exposed", lambda: self.listen("00000000"), {}, mine),
+            ("too-old", "ollama=too-old", "Unmet", None, {"version": "0.30.0"}, mine),
+            ("another-version", "model=another-version", "Unmet", None, {}, mine | {"big:q4": "9" * 64}),
+            ("download-cut", "model=download-stopped", "ValueError", None, {"pull": "cut"}, mine),
+            ("disk-full", "disk=full", "ValueError", None, {"pull": "full"}, mine),
+            ("moved-tag", "model=version-changed", "ValueError", None, {"pull": "moved"}, mine),
+            ("wrong-version", "model=version-changed", "ValueError", None, {"pulled": "8" * 64}, mine))
+        shipped = dict(self.server.script)
+        for name, key, kind, plant, script, names in cases:
+            with self.subTest(case=name):
+                self.listen("0100007F")
+                if plant:
+                    plant()
+                self.server.script = shipped | script
+                self.server.names = dict(names)
+                error, _ = self.install()
+                self.refused(error, key, kind)
+                self.untouched(names)
+                self.assertEqual(self.server.names, names, "a wrong version is deleted, and no copy is made")
+                self.assertFalse((self.state / "local-model-download.json").exists())
+                if name == "download-cut":
+                    self.assertIn("2.5 GB", str(error))
+
+    def test_disk_is_checked_again_before_the_download(self):
+        usage = shutil.disk_usage
+        self.addCleanup(setattr, shutil, "disk_usage", usage)
+        shutil.disk_usage = lambda _: shutil._ntuple_diskusage(1, 1, 100)
+        self.refused(self.install()[0], "disk=insufficient", "ValueError")
+        self.assertFalse(self.server.sent("POST", "/api/pull"))
+
+    def test_only_a_failed_test_on_a_free_card_deletes_the_copy(self):
+        fill = lambda: self.card(32607, 100)
+        cases = (
+            ("no-tool-call", "model=test-failed", {"calls": []}, False),
+            ("wrong-tool", "model=test-failed", {"calls": [("timer_stop", '{"minutes": 5}')]}, False),
+            ("broken-arguments", "model=test-failed", {"calls": [("timer_set", '{"minutes": ')]}, False),
+            ("partly-on-processor", "model=test-failed", {"vram": 0.8}, False),
+            ("context", "model=test-failed", {"context": 4096}, False),
+            ("on-processor", "model=on-processor", {"vram": 0}, True),
+            ("card-filled-meanwhile", "model=card-busy", {"vram": 0.8, "on_test": fill}, True),
+            ("server-error", "model=not-tested", {"chat_status": 500}, True))
+        shipped = dict(self.server.script)
+        for name, key, script, stays in cases:
+            with self.subTest(case=name):
+                self.card(32607)
+                self.server.script = shipped | script
+                self.server.names, self.server.loaded = {"big:q4": "a" * 64}, []
+                self.refused(self.install()[0], key, "ValueError")
+                self.untouched({"big:q4": "a" * 64})
+                self.assertEqual(self.BIG in self.server.names, stays)
+
+    def test_a_busy_card_keeps_the_download_for_the_next_run(self):
+        self.card(32607, 100)
+        error, words = self.install()
+        self.refused(error, "model=card-busy")
+        self.assertIn("not tested yet", words)
+        self.untouched({self.BIG: "c" * 64})
+        self.card(32607)
+        self.assertIsNone(self.install()[0])
+        self.assertEqual(len(self.server.sent("POST", "/api/pull")), 1)
+
+    def test_a_slow_load_fails_and_a_silent_server_proves_nothing(self):
+        # Half of a turn's limit is the bound of a load, the limit that of an answer.
+        for wait, delay, key, stays in ((1.0, 0.6, "model=test-failed", False), (0.2, 0.5, "model=not-tested", True)):
+            with self.subTest(key=key):
+                self.module.ANSWER_WAIT, self.server.script["load_delay"] = wait, delay
+                self.server.names, self.server.loaded = {"big:q4": "a" * 64}, []
+                self.refused(self.install()[0], key, "ValueError")
+                self.assertEqual(self.BIG in self.server.names, stays)
+                self.untouched({"big:q4": "a" * 64})
+
+    def test_a_copy_that_passed_outlives_a_failed_test(self):
+        old = "vgs-jarvis:big-" + "e" * 12
+        self.server.script["calls"] = []
+        for passed in (old, self.BIG):
+            with self.subTest(passed=passed):
+                self.server.names = {passed: "c" * 64}
+                self.state.mkdir(parents=True, exist_ok=True)
+                (self.state / "local-model.json").write_text(json.dumps({"model": passed}))
+                self.refused(self.install()[0], "model=test-failed", "ValueError")
+                self.untouched({passed: "c" * 64}, ready=passed)
+                self.assertEqual(list(self.server.names), [passed])
+
+    def test_the_address_is_checked_again_before_the_result(self):
+        self.server.script["on_test"] = lambda: self.listen("00000000")
+        self.refused(self.install()[0], "ollama=open", "Exposed")
+        self.untouched({self.BIG: "c" * 64})
+
+    def test_the_right_to_delete_follows_the_download(self):
+        # A killed download leaves no entry: the user's later pull is his.
+        self.server.script["pull"] = "cut"
+        self.install()
+        self.server.script["pull"] = "whole"
+        self.server.names = {"big:q4": "a" * 64}
+        self.assertIsNone(self.install()[0])
+        self.assertIn("big:q4", self.server.names)
+        # A run killed after the download: the next one makes the copy from it.
+        pulls = len(self.server.sent("POST", "/api/pull"))
+        self.server.names = {"big:q4": "a" * 64}
+        self.owned("big:q4", "a" * 64)
+        self.assertEqual(self.plan()[0], "ready")
+        self.assertIsNone(self.install()[0])
+        self.assertEqual(list(self.server.names), [self.BIG])
+        self.assertEqual(len(self.server.sent("POST", "/api/pull")), pulls)
+        # What a killed run left goes first: another pick's original, a wrong
+        # version of this one, or the original beside its finished copy.
+        for name, version, copies in (("mid:q4", "b" * 64, {}), ("big:q4", "8" * 64, {}), ("big:q4", "a" * 64, {self.BIG: "c" * 64})):
+            with self.subTest(left=name, version=version[0], copies=len(copies)):
+                self.server.names = {name: version, **copies}
+                self.owned(name, version)
+                self.assertEqual(self.plan()[0], "ready")
+                self.assertIsNone(self.install()[0])
+                self.assertEqual(list(self.server.names), [self.BIG])
+        # The name holds another version now, so it is the user's.
+        self.server.names = {"mid:q4": "9" * 64, "big:q4": "a" * 64}
+        self.owned("mid:q4", "b" * 64)
+        self.assertIsNone(self.install()[0])
+        self.assertIn("mid:q4", self.server.names)
+        self.assertFalse((self.state / "local-model-download.json").exists())
+
+    def test_remove_deletes_only_what_vgs_made(self):
+        old = "vgs-jarvis:mid-" + "e" * 12
+        self.server.names = {self.BIG: "c" * 64, old: "c" * 64, "his:latest": "7" * 64, "big:q4": "a" * 64}
+        self.server.loaded = [{"name": self.BIG, "size": 1, "size_vram": 1}]
+        self.owned("big:q4", "a" * 64)
+        (self.state / "local-model.json").write_text(json.dumps({"model": self.BIG}))
+        self.assertIn("12.0 GB", self.verb("model_removal")[0])
+        self.assertIsNone(self.verb("model_remove", self.state)[0])
+        self.assertEqual(self.server.names, {"his:latest": "7" * 64})
+        self.assertEqual((self.ready(), self.server.loaded), (None, []))
+        self.assertFalse((self.state / "local-model-download.json").exists())
+        self.refused(self.verb("model_removal")[0], "model=none")
+        # With no server nothing can be removed, and the result stays.
+        (self.state / "local-model.json").write_text(json.dumps({"model": self.BIG}))
+        self.module.OLLAMA_PORT = 1
+        self.refused(self.verb("model_remove", self.state)[0], "ollama=stopped")
+        self.assertEqual(self.ready(), self.BIG)
+
+    def test_one_run_changes_the_model_at_a_time(self):
+        self.state.mkdir(parents=True)
+        with (self.state / "local-model.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.refused(self.install()[0], "model=busy")
+            self.refused(self.verb("model_remove", self.state)[0], "model=busy")
+            self.assertEqual(self.status()["text"], "Setting up")
+        self.assertFalse(self.server.sent("POST", "/api/pull"))
+
+    def status(self):
+        return self.verb("model_status", self.judge, self.value, self.state, self.data)[0]
+
+    def test_status_reads_each_state(self):
+        self.assertEqual((self.status()["tone"], self.status()["action"]), ("info", "setup"))
+        self.server.names = {self.BIG: "c" * 64}
+        self.assertEqual((self.status()["tone"], self.status()["action"]), ("warning", "setup"))
+        self.assertIsNone(self.install()[0])
+        self.assertEqual(self.status(), {"tone": "ok", "text": "Big is ready", "action": "remove", "model": self.BIG})
+        # A model deleted outside VGS is not ready.
+        self.server.names = {}
+        self.assertEqual((self.status()["tone"], self.status()["action"]), ("info", "setup"))
+        self.listen("00000000")
+        self.assertEqual((self.status()["tone"], self.status()["action"]), ("warning", False))
+        self.listen()
+        self.assertEqual((self.status()["tone"], self.status()["action"]), ("info", "setup"))
+        self.card(None)
+        self.assertEqual((self.status()["tone"], self.status()["action"]), ("info", False))
+
+    def test_a_server_that_breaks_off_leaves_the_next_run_its_work(self):
+        self.server.script["create_status"] = 500
+        child = subprocess.run([sys.executable, "-I", str(self.plugin / "setup-local"), "model", "install"],
+                               env=self.env, capture_output=True, text=True, check=False, timeout=20)
+        self.assertEqual(child.returncode, 1)
+        keyed, plain = child.stderr.splitlines()[-2:]
+        self.assertTrue(keyed.startswith("jarvis-setup: failed=ollama=/api/create status=500"), keyed)
+        self.assertTrue(plain and "=" not in plain, plain)
+        self.untouched({})
+        # The download is VGS's own and stays for the next run.
+        self.assertEqual(self.server.names, {"big:q4": "a" * 64})
+        self.server.script["create_status"] = 200
+        self.assertIsNone(self.install()[0])
+        self.assertEqual(list(self.server.names), [self.BIG])
+
+    def test_a_stop_during_the_download_ends_it(self):
+        self.server.script["pull"] = "held"
+        for sent, code in ((signal.SIGINT, 130), (signal.SIGTERM, 143)):
+            with self.subTest(signal=sent):
+                self.server.pulling.clear()
+                self.server.dropped.clear()
+                child = subprocess.Popen([sys.executable, "-I", str(self.plugin / "setup-local"), "model", "install"],
+                                         env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                self.assertTrue(self.server.pulling.wait(20))
+                child.send_signal(sent)
+                _, errors = child.communicate(timeout=20)
+                self.assertEqual(child.returncode, code, errors)
+                self.assertIn("The download stopped at ", errors)
+                self.assertTrue(self.server.dropped.wait(20), "the closed connection ends the download")
+                self.untouched({})
+
+    def window(self, script, *answers):
+        (self.root / "answers").write_text("".join(f"{answer}\n" for answer in answers or [0]))
+        for name in ("questions", "calls"):
+            (self.root / name).unlink(missing_ok=True)
+        env = dict(self.env, VGS_TUI_LIB=str(self.root / "bin/lib/tui.sh"), VGS_PLUGIN_DIR=str(self.plugin), VGS_PLUGIN_ID="vgs.jarvis")
+        result = subprocess.run([str(self.commands / "bash"), str(self.plugin / "tui" / script)], env=env, capture_output=True,
+                                text=True, check=False, timeout=60)
+        calls = (self.root / "calls").read_text().splitlines() if (self.root / "calls").exists() else []
+        return result, [call for call in calls if call != "system status --json"]
+
+    def test_the_window_asks_installs_starts_and_downloads(self):
+        apply, undo = "system apply service-ollama", "system undo service-ollama"
+        install = ["plugin requirements --json vgs.jarvis", "pkg run install --manager pacman ollama-cuda"]
+        restart = ("needed", "restart-needed")
+        #   name            service              listener  answers  exit  calls             downloads
+        cases = (
+            ("ready", ("ready", "active"), {}, (0,), 0, [], 1),
+            ("declined", ("ready", "active"), {}, (1,), 130, [], 0),
+            ("start", ("needed", "inactive"), {"now": False}, (0,), 0, [apply], 1),
+            ("start-fails", ("needed", "inactive"), {"now": False}, (0,), 1, [apply], 0),
+            ("start-open", ("needed", "inactive"), {"now": False}, (0,), 70, [apply, undo], 0),
+            ("install", ("needed", "inactive"), {"now": False}, (0,), 0, [*install, apply], 1),
+            ("install-own", ("absent", "unit-missing"), {"uid": os.getuid()}, (0,), 69, install, 0),
+            ("restart", restart, {}, (0,), 0, [apply], 1),
+            ("restart-loaded-yes", restart, {}, (0, 0), 0, [apply], 1),
+            ("restart-loaded-no", restart, {}, (0, 1), 130, [], 0),
+            ("busy", ("ready", "active"), {}, (0,), 69, [], 0))
+        for name, service, listener, answers, code, calls, downloads in cases:
+            with self.subTest(case=name):
+                self.server.requests.clear()
+                self.server.names = {}
+                (self.state / "local-model.json").unlink(missing_ok=True)
+                (self.root / "apply-fails").unlink(missing_ok=True)
+                (self.root / "libraries/cuda_v13").mkdir(exist_ok=True)
+                self.program("ollama", "exit 9")
+                self.server.loaded = [{"name": "his:latest", "size": 1, "size_vram": 1}] if "loaded" in name else []
+                self.card(32607, 100 if name == "busy" else None)
+                self.service(*service)
+                self.listen("00000000" if name == "start-open" else "0100007F", **listener)
+                if name.startswith("install"):
+                    (self.root / "libraries/cuda_v13").rmdir()
+                if name == "start-fails":
+                    (self.root / "apply-fails").touch()
+                result, seen = self.window("setup-model.sh", *answers)
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                self.assertEqual(seen, calls)
+                self.assertEqual(len(self.server.sent("POST", "/api/pull")), downloads)
+                self.untouched({}, ready=self.BIG if code == 0 else None)
+                self.assertNotIn("jarvis-setup:", result.stdout + result.stderr, "keyed lines go to the log")
+
+    def test_the_remove_window_offers_the_undo_of_the_service(self):
+        self.server.names = {self.BIG: "c" * 64, "his:latest": "7" * 64}
+        for answer, code, calls in ((1, 130, []), (0, 0, ["system undo service-ollama"])):
+            with self.subTest(answer=answer):
+                result, seen = self.window("remove-model.sh", answer)
+                self.assertEqual((result.returncode, seen), (code, calls), result.stdout + result.stderr)
+                self.assertEqual(self.BIG in self.server.names, answer == 1)
+        self.assertIn("his:latest", self.server.names)
+
+    def test_the_shipped_list_is_whole(self):
+        """The list itself, no value of a need: names Ollama takes, the order
+        model_row relies on, and files no larger than the download."""
+        shipped = json.loads((PLUGIN / "artifacts.json").read_text())["localModels"]
+        rows = shipped["models"]
+        self.assertTrue(rows)
+        self.assertEqual([row["need"] for row in rows], sorted((row["need"] for row in rows), reverse=True))
+        self.assertEqual(len({row["id"] for row in rows}), len(rows))
+        for row in rows:
+            with self.subTest(row=row["id"]):
+                self.assertRegex(self.module.copy_name(row), r"^vgs-jarvis:[a-z0-9][a-z0-9._-]{0,79}$")
+                self.assertRegex(row["requires"], r"^\d+\.\d+\.\d+$")
+                for digest in (row["version"], *row["layers"]):
+                    self.assertRegex(digest, r"^[0-9a-f]{64}$")
+                self.assertTrue(0.9 * row["bytes"] < sum(row["layers"].values()) < row["bytes"])
+                self.assertTrue(all(length >= self.module.LARGE_FILE for length in row["layers"].values()))
 
 
 if __name__ == "__main__":

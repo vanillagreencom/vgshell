@@ -156,7 +156,9 @@ exit 0
 EOF
 # systemctl answers from $tmp/units/<unit>.{active,enabled,failed,masked,missing},
 # and enable --now leaves a unit with <unit>.no-start inactive;
-# reload fails for a unit with <unit>.no-reload;
+# reload fails for a unit with <unit>.no-reload; ollama.service started at the
+# time $tmp/units/ollama-start holds, and a restart puts the one of
+# $tmp/units/ollama-restart there;
 # display-manager.service is an alias of the unit $tmp/units/display-manager
 # names, else of an enabled greetd.service, else of no unit; the default
 # target is the one $tmp/units/default-target names, else graphical.target.
@@ -176,12 +178,15 @@ case "\$1 \$2" in
   "is-failed --quiet") [ -e "\$u/\$3.failed" ] ;;
   "show --property=LoadState")
     if [ -e "\$u/\$4.missing" ]; then echo not-found; elif [ -e "\$u/\$4.masked" ]; then echo masked; else echo loaded; fi ;;
+  "show --property=ExecMainStartTimestamp")
+    [ "\$3 \$4 \$5" = "--value --timestamp=unix ollama.service" ] || exit 64
+    cat "\$u/ollama-start" ;;
   "show --property=Id")
     [ "\$4" = display-manager.service ] || exit 64
     if [ -e "\$u/display-manager" ]; then cat "\$u/display-manager"; elif [ -e "\$u/greetd.service.enabled" ]; then echo greetd.service; else echo display-manager.service; fi ;;
   "enable --now") touch "\$u/\$3.enabled"; [ -e "\$u/\$3.no-start" ] || touch "\$u/\$3.active" ;;
   "disable --now") rm -f "\$u/\$3.enabled" "\$u/\$3.active" ;;
-  "restart "*) touch "\$u/\$2.active" ;;
+  "restart "*) touch "\$u/\$2.active"; [ ! -e "\$u/ollama-restart" ] || cat "\$u/ollama-restart" >"\$u/ollama-start" ;;
   "reset-failed "*) rm -f "\$u/\$2.failed" ;;
   "enable "*) touch "\$u/\$2.enabled" ;;
   "disable "*) rm -f "\$u/\$2.enabled" ;;
@@ -500,6 +505,7 @@ fresh() {
   printf '0\n' >"$tmp/gum-answer"
   rm -f -- "${bin:?}/hdparm"
   rm -f -- "${root:?}/usr/sbin/hdparm"
+  rm -rf -- "${root:?}/usr/lib/ollama"
   rm -f -- "$bin/bandwhich" "$tmp/capture-caps" "$tmp/wrapper-caps" "$tmp/capture-probes" "$tmp/getcap-fail" "$tmp/setcap-fail" "$tmp/setcap.log"
   rm -f -- "$tmp/wake-expected"
   rm -f -- "$tmp/logind-values" "$tmp/logind-stale"
@@ -622,7 +628,7 @@ last_out_is() { test "$(tail -n 1 "$tmp/out")" == "$1"; }
 sudo_calls() { cat -- "$tmp/sudo.log" 2>/dev/null; }
 no_sudo() { test ! -e "$tmp/sudo.log"; }
 state_json() { # STATE-REASON per step, table order
-  printf '{"steps":{"apple-displays":{"state":"%s","reason":"%s"},"disk-sleep":{"state":"absent","reason":"no-disk"},"i2c-dev":{"state":"%s","reason":"%s"},"service-bluetooth":{"state":"%s","reason":"%s"},"service-avahi":{"state":"%s","reason":"%s"},"service-tailscaled":{"state":"%s","reason":"%s"},"service-cups":{"state":"%s","reason":"%s"},"service-sshd":{"state":"%s","reason":"%s"},"tailscale-operator":{"state":"%s","reason":"%s"},"tailscale-account-add":{"state":"needed","reason":"account-add"},"greeter":{"state":"%s","reason":"%s"},"bandwhich-capture":{"state":"absent","reason":"bandwhich-missing"},"reboot-notice":{"state":"absent","reason":"hook-missing"},"vgs-quickshell-repository":{"state":"absent","reason":"command-missing"},"wake-sources":{"state":"absent","reason":"no-device"},"dns-cloudflare":{"state":"absent","reason":"networkmanager-missing"},"dns-google":{"state":"absent","reason":"networkmanager-missing"},"dns-custom":{"state":"absent","reason":"networkmanager-missing"},"vpn-kill-switch":{"state":"%s","reason":"%s"},"power-key":{"state":"unknown","reason":"logind-unavailable","values":["poweroff","suspend","hibernate","ignore"],"value":null,"present":true},"lid-switch":{"state":"unknown","reason":"logind-unavailable","values":["suspend","hibernate","ignore"],"value":null,"present":false},"wifi-hotspot":{"state":"absent","reason":"wifi-missing"},"airplay-send-ports":{"state":"ready","reason":"firewall-off"},"airplay-ports":{"state":"ready","reason":"firewall-off"},"unattended-restart":{"state":"absent","reason":"boot-setup-unsupported"}}}' "$@"
+  printf '{"steps":{"apple-displays":{"state":"%s","reason":"%s"},"disk-sleep":{"state":"absent","reason":"no-disk"},"i2c-dev":{"state":"%s","reason":"%s"},"service-bluetooth":{"state":"%s","reason":"%s"},"service-avahi":{"state":"%s","reason":"%s"},"service-tailscaled":{"state":"%s","reason":"%s"},"service-cups":{"state":"%s","reason":"%s"},"service-sshd":{"state":"%s","reason":"%s"},"service-ollama":{"state":"%s","reason":"%s"},"tailscale-operator":{"state":"%s","reason":"%s"},"tailscale-account-add":{"state":"needed","reason":"account-add"},"greeter":{"state":"%s","reason":"%s"},"bandwhich-capture":{"state":"absent","reason":"bandwhich-missing"},"reboot-notice":{"state":"absent","reason":"hook-missing"},"vgs-quickshell-repository":{"state":"absent","reason":"command-missing"},"wake-sources":{"state":"absent","reason":"no-device"},"dns-cloudflare":{"state":"absent","reason":"networkmanager-missing"},"dns-google":{"state":"absent","reason":"networkmanager-missing"},"dns-custom":{"state":"absent","reason":"networkmanager-missing"},"vpn-kill-switch":{"state":"%s","reason":"%s"},"power-key":{"state":"unknown","reason":"logind-unavailable","values":["poweroff","suspend","hibernate","ignore"],"value":null,"present":true},"lid-switch":{"state":"unknown","reason":"logind-unavailable","values":["suspend","hibernate","ignore"],"value":null,"present":false},"wifi-hotspot":{"state":"absent","reason":"wifi-missing"},"airplay-send-ports":{"state":"ready","reason":"firewall-off"},"airplay-ports":{"state":"ready","reason":"firewall-off"},"unattended-restart":{"state":"absent","reason":"boot-setup-unsupported"}}}' "$@"
 }
 step_state() { # STEP: the state status --json reads for it
   "${row_env[@]}" "$vgs/bin/vgshell" system status --json </dev/null 2>/dev/null |
@@ -1328,7 +1334,7 @@ fresh
 
 # status: each probe reads real access, in table order.
 run "status reads every step" 0 "" status --json
-check "status names each step's state and reason" out_is "$(state_json needed hidraw-denied needed module-not-loaded needed inactive needed inactive absent unit-missing needed inactive needed inactive needed operator-unset needed not-set-up needed not-set-up)"
+check "status names each step's state and reason" out_is "$(state_json needed hidraw-denied needed module-not-loaded needed inactive needed inactive absent unit-missing needed inactive needed inactive needed inactive needed operator-unset needed not-set-up needed not-set-up)"
 # The manifest judge names steps from PluginLogic.SYSTEM_STEPS; the
 # script's own table must be that list, in that order.
 table_keys() { python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["steps"]))' "$tmp/out"; }
@@ -1365,6 +1371,26 @@ touch "$tmp/units/cups.service.masked"
 check "a masked cups.service stays denied beside an active socket" test "$(step_state service-cups)" == "denied unit-masked"
 fresh; touch "$tmp/units/cups.service.active"
 check "an active cups.service reads ready" test "$(step_state service-cups)" == "ready active"
+# Ollama finds its NVIDIA libraries at its start alone, so a running
+# server older than they are is not ready. Their change time decides: a
+# package keeps the old modification time this file has.
+ollama_library="$root/usr/lib/ollama/cuda_v13/libggml-cuda.so"
+ollama_world() { # OFFSET: a server started OFFSET seconds from its libraries' install
+  local changed
+  fresh; touch "$tmp/units/ollama.service.active"
+  mkdir -p "${ollama_library%/*}"; : >"$ollama_library"; touch -d 2020-01-01 "$ollama_library"
+  changed="$("$stat_bin" -c %Z "$ollama_library")"
+  printf '@%s\n' "$((changed + $1))" >"$tmp/units/ollama-start"
+  printf '@%s\n' "$((changed + 60))" >"$tmp/units/ollama-restart"
+}
+fresh; touch "$tmp/units/ollama.service.active"
+check "a running Ollama with no NVIDIA libraries reads ready" test "$(step_state service-ollama)" == "ready active"
+ollama_world 60
+check "an Ollama started after its NVIDIA libraries came reads ready" test "$(step_state service-ollama)" == "ready active"
+ollama_world -60
+check "an Ollama started before its NVIDIA libraries came needs a restart" test "$(step_state service-ollama)" == "needed restart-needed"
+rm -f -- "${tmp:?}/units/ollama-start"
+check "an Ollama whose start cannot be read reads unknown, never ready" test "$(step_state service-ollama)" == "unknown start-time-unreadable"
 fresh; printf 'someone' >"$tmp/operator"
 check "another user's operator reads denied" test "$(step_state tailscale-operator)" == "denied operator-other"
 printf '%s' "$user" >"$tmp/operator"
@@ -1850,6 +1876,25 @@ check "the refusal names sshd still stopped" out_has "vgs-system: refused: state
 fresh; touch "$tmp/units/sshd.service.missing"
 run "apply refuses a missing sshd" 1 "vgs-system: refused: state=absent reason=unit-missing step=service-sshd" apply service-sshd
 check "the sshd refusal adds a line for the user" test -n "$(sed -n 2p "$tmp/err")"
+fresh
+run_tty "apply service-ollama succeeds" 0 apply service-ollama
+check "service-ollama enables ollama.service now" grep -qxF -- "-- $(p systemctl) enable --now ollama.service" "$tmp/sudo.log"
+printf '%s\n' "$boot_b" >"$root/proc/sys/kernel/random/boot_id"; rm -f -- "${tmp:?}/sudo.log"
+run_tty "undo of service-ollama after a reboot" 0 undo service-ollama
+check "it stops the start at boot and not the running service" test "$(sudo_calls | grep systemctl)" == "-- $(p systemctl) disable ollama.service"
+check "it says that the service keeps running" out_has "keeps running until the computer restarts"
+ollama_world 60
+run "apply over an Ollama that has its libraries runs nothing" 0 "" apply service-ollama
+check "an Ollama that needs no restart runs no sudo" no_sudo
+ollama_world -60
+run_tty "apply restarts an Ollama older than its libraries" 0 apply service-ollama
+check "the restart is the one root command" test "$(sudo_calls | grep systemctl)" == "-- $(p systemctl) restart ollama.service"
+check "a restart leaves no record" test ! -e "$records/service-ollama"
+run "undo after a restart alone changes nothing" 0 "" undo service-ollama
+check "undo after a restart reports it untouched" out_is "ok system=service-ollama state=untouched"
+ollama_world -60; printf '1\n' >"$tmp/gum-answer"
+run_tty "a declined restart changes nothing" 1 apply service-ollama
+check "a declined restart runs no sudo" no_sudo
 
 tailscale_rows
 
@@ -2633,7 +2678,7 @@ check "root is refused" caller_root
 # written and no sudo runs.
 fresh
 run_nixos "nixos status" 0 "" "$nixos_path:$caller:/usr/bin:/bin" status --json
-check "nixos reads each needed step and the missing tailscaled.service as nixos" out_is "$(state_json nixos hidraw-denied nixos module-not-loaded nixos inactive nixos inactive nixos unit-missing nixos inactive nixos inactive nixos operator-unset nixos not-set-up denied nixos-unsupported)"
+check "nixos reads each needed step and the missing tailscaled.service as nixos" out_is "$(state_json nixos hidraw-denied nixos module-not-loaded nixos inactive nixos inactive nixos unit-missing nixos inactive nixos inactive nixos inactive nixos operator-unset nixos not-set-up denied nixos-unsupported)"
 check "nixos status writes nothing" untouched
 run_nixos "nixos apply prints the configuration" 0 "" "$nixos_path:$caller:/usr/bin:/bin" apply apple-displays
 check "nixos apply reports the skip first" test "$(head -n 1 "$tmp/out")" == "ok system=apple-displays skipped=nixos-config"
@@ -2680,6 +2725,7 @@ service-avahi|avahi-daemon.service|services.avahi.enable = true;
 service-tailscaled|tailscaled.service|services.tailscale.enable = true;
 service-cups|cups.service|services.printing.enable = true;
 service-sshd|sshd.service|services.openssh.enable = true;
+service-ollama|ollama.service|services.ollama.enable = true;
 ROWS
 fresh
 run_nixos "nixos undo" 0 "" "$nixos_path:$caller:/usr/bin:/bin" undo service-bluetooth
@@ -2689,7 +2735,7 @@ check "nixos undo runs no sudo" no_sudo
 run_nixos "a failed detection fails apply" 1 "vgs-system: refused: system=undetected exit=127" "$nixos_path:$no_node_path" apply apple-displays
 check "a failed detection writes nothing" untouched
 run_nixos "a failed detection reads needed steps unknown" 0 "" "$nixos_path:$no_node_path" status --json
-check "an undetected system never reads needed as ready" out_is "$(state_json unknown system-undetected unknown system-undetected unknown system-undetected unknown system-undetected absent unit-missing unknown system-undetected unknown system-undetected unknown system-undetected unknown system-undetected unknown system-undetected)"
+check "an undetected system never reads needed as ready" out_is "$(state_json unknown system-undetected unknown system-undetected unknown system-undetected unknown system-undetected absent unit-missing unknown system-undetected unknown system-undetected unknown system-undetected unknown system-undetected unknown system-undetected unknown system-undetected)"
 check "an undetected system runs no sudo" no_sudo
 
 # DNS steps: NetworkManager's profiles and devices are $tmp/nm.json behind
@@ -3072,6 +3118,9 @@ control nixos-unit-blind '    "service-"*" absent unit-missing") return 0 ;;' ' 
 touch "$tmp/units/bluetooth.service.missing"
 run_nixos "the nixos-unit-blind mutant's status" 0 "" "$nixos_path:$caller:/usr/bin:/bin" status --json
 check "the nixos-unit-blind mutant reads a missing bluetooth.service absent" test "$(nixos_step_state service-bluetooth)" == "absent unit-missing"
+control ollama-start-blind '    ((changed < ${started#@})) || return 0' '    ((changed < ${started#@})) || return 1'
+ollama_world -60
+check "the ollama-start-blind mutant reads an old server ready" test "$(step_state service-ollama)" == "ready active"
 control verify-blind '  [[ $probe_state == ready ]] ||
     refuse 1 "state=$probe_state reason=$probe_reason step=$step"' '  true ||
     refuse 1 "state=$probe_state reason=$probe_reason step=$step"'

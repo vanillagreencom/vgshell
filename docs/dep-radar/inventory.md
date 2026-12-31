@@ -4,7 +4,7 @@ The dep-radar sweep reads this file: one row per pinned surface, as the dep-rada
 
 The overseer starts the reading: once a day it runs each row's upstream check, by the dependency pin check in the orch package's project instructions, whose source is `kendex.toml` `[skill-instructions].orch`.
 
-This inventory holds the kendex release pin, the Quickshell engine pin, the screen task client and the two screen mirroring helpers. A later sweep adds the repository's other pinned surfaces under Phase 0's every-run rule, each with its upstream check.
+This inventory holds the kendex release pin, the Quickshell engine pin, the screen task client, the two screen mirroring helpers and the local AI models. A later sweep adds the repository's other pinned surfaces under Phase 0's every-run rule, each with its upstream check.
 
 ## Surfaces
 
@@ -15,8 +15,17 @@ This inventory holds the kendex release pin, the Quickshell engine pin, the scre
 | Google Cast | [cast-helper v0.5.0](https://github.com/Conava/cast-helper/tree/v0.5.0), protocol 9 | `gh release view --repo Conava/cast-helper --json tagName`. A newer stable tag means behind. A failed read is unreadable. | [§ Screen mirroring helpers](#screen-mirroring-helpers) | Read the helper's `check` response offline, then test Google Cast with a TV. | report, owner-decided | `report-never-auto` because the helper captures the screen and sound. While the TV list is open, [discovery](https://github.com/Conava/cast-helper/blob/v0.5.0/upnp.go) sends SSDP to the home network and reads the descriptions of the devices that answer. `one-pr-per-surface`. |
 | AirPlay | [doubletake v0.7.0](https://github.com/omarroth/doubletake/tree/v0.7.0) | `gh release view --repo omarroth/doubletake --json tagName`. A newer stable tag means behind. A failed read is unreadable. | [§ Screen mirroring helpers](#screen-mirroring-helpers) | Check the prompts and session messages, then test AirPlay with a TV. | report, owner-decided | `report-never-auto` because the helper captures the screen and sound and saves pairing credentials. `one-pr-per-surface`. |
 | Screen task client for Jarvis | `shell/plugins/vgs.jarvis/artifacts.json` `screenTask`: the version, its commit, the archive's URL and SHA-256, and each program's SHA-256 | `gh release view --repo colonelpanic8/freefall --json tagName`: the pin is behind when the tag is newer than `v` and `screenTask.version`. A read that fails is unreadable, which is never a pass. | [§ Screen task client pin](#screen-task-client-pin) | `node scripts/test-jarvis-screen-task.js`, then the [live scenario set](#screen-task-client-pin) with `scripts/jarvis-selftest.sh --skydive INPUT --brain ID --out DIR` | auto-with-fixes; Pinned runtime binary with SHA constants | The vgshell overseer decides each move by the [VGS-2968 checks](https://linear.app/vanillagreen/issue/VGS-2968/jarviss-skydive-client-moves-from-0200-to-the-newest-stable-release). The overseer reports to Jarvis only a finding that stops the move or a new right the client asks for on the owner's computer. `one-pr-per-surface`: one PR per surface. |
+| Local AI models for Jarvis | `shell/plugins/vgs.jarvis/artifacts.json` `localModels`: each row's library tag, the SHA-256 of its manifest, its files, its memory need and the oldest Ollama it runs on | For each row, `curl -sSf -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' https://registry.ollama.ai/v2/library/NAME/manifests/TAG \| sha256sum`, with NAME and TAG from `tag`: the pin is behind when the sum is not `version`. A read that fails is unreadable, which is never a pass. | [§ Local AI model pins](#local-ai-model-pins) | `python3 scripts/test-jarvis-setup.py`, then a measurement on a graphics card of each size. | report, owner-decided | `report-never-auto` because a new version needs a new memory and tool reading. `one-pr-per-surface`. |
 
 ## Refresh procedures
+
+### Local AI model pins
+
+A moved tag stops the setup of that model until its row changes: `setup-local` downloads only the files the row names.
+
+1. Read the new manifest from the upstream check's address. Compare its license, its files and the `requires` value of its config with the row.
+2. Measure the model with 32,768 tokens of context and one picture in the request: the highest card memory, the load time and ten requests with the Jarvis tools.
+3. Update the row from the manifest and the measurement. Keep the rows in order of `need`, largest first.
 
 ### Screen mirroring helpers
 

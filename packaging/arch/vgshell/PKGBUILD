@@ -77,6 +77,7 @@ optdepends=(
   'gcc: install layer glass in the Windows plugin'
   'chromium: browser features in the bar and Jarvis'
   'uv: Jarvis local voice model setup'
+  'ollama-cuda: a local AI model for Jarvis'
   'agent-browser-bin: Jarvis browser actions'
   'wlrctl: Jarvis desktop input'
   'ttfx: animates the Screensaver text art'

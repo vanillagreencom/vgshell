@@ -26,6 +26,13 @@ publishes after a probe, `probe` runs only inside a network namespace,
 `screen` holds the verbs of the screen task client, under a lock of its own:
 `plan` prints the window's header line and question, `install` fetches the one
 pinned release and publishes its programs, and `status` prints one state value.
+
+`model` holds the verbs of the local AI model, under a lock of its own: `plan
+VGSHELL` prints what the setup window does first, its question and its facts,
+`install` downloads, copies and tests the model, `removal` prints the question
+of the Remove window, `remove` deletes what VGS made and `status` prints one
+state value for the page. Exit 70 is a refusal because other computers can
+reach Ollama.
 """
 import argparse
 from array import array
@@ -34,8 +41,10 @@ import errno
 import fcntl
 from functools import cache
 import hashlib
+import http.client
 import importlib.machinery
 import importlib.util
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -129,6 +138,34 @@ CLONE_V1_LOCKS = (
 SCREEN = "screen"
 SCREEN_LOCK = "screen-setup.lock"
 SCREEN_AGAIN = "Skydive setup did not finish: {}. Then set up Skydive again on the Jarvis page."
+# The local AI model, which Ollama serves: the lock of its verbs, the record of
+# the copy that passed its test, and the entry that names the one library model
+# VGS downloaded and may delete, all in the state root. backend/Providers.js
+# names the same port.
+MODEL_LOCK = "local-model.lock"
+MODEL_READY = "local-model.json"
+MODEL_OWNED = "local-model-download.json"
+MODEL_PREFIX = "vgs-jarvis:"
+OLLAMA_PORT = 11434
+SOCKETS = Path("/proc/net")
+# The folders of the Arch package: its NVIDIA part, and the service's models.
+OLLAMA_LIBRARIES = Path("/usr/lib/ollama")
+OLLAMA_MODELS = Path("/var/lib/ollama")
+# The tokens of the copy's context: Jarvis's tools alone pass the 4096 Ollama
+# gives a smaller card.
+CONTEXT = 32768
+# The desktop's part of the card: a sixth, at most 5120 MiB. Chosen, not
+# measured, from one Omarchy note of about 5 GiB on a 32 GB card.
+DESKTOP_SHARE, DESKTOP_GPU = 6, 5120
+# The room a model leaves of what the others leave it, in MiB: its need is one
+# computer's reading. Chosen, not measured.
+MODEL_SPARE = 300
+# Seconds. ANSWER_WAIT is Session.js RESPONSE_TIMEOUT_MS, a turn's own limit.
+# The others are chosen: a service start, the silence while Ollama checks a
+# 20 GB file on a slow disk, and an unload.
+LISTEN_WAIT, ANSWER_WAIT, PULL_WAIT, UNLOAD_WAIT = 30, 60, 600, 10
+# A file from this size on is a model's weights, which the list names.
+LARGE_FILE = 10**8
 # The reference: mono s16 at the speech encoder's 24000 Hz. VGS-1384's
 # reference was 8.54 s; the TUI records 10 s. Shorter than 5 s leaves the
 # encoder little of the voice, longer than 15 s is not what the TUI records.
@@ -1002,6 +1039,9 @@ class Unmet(ValueError):
     """A precondition the user meets on the Jarvis page; nothing ran."""
 
 
+MODEL_BUSY = Unmet("model=busy\nAnother window is changing the local model. Wait until it is done.")
+
+
 def require_clone_tier(judge, value, state, data):
     """Refuse clone setup until the verified Local voice tier can host it."""
     if not clone_tier(judge, value, state, data):
@@ -1311,12 +1351,508 @@ def screen_install(judge, row, state, root):
     print("Skydive is ready.", flush=True)
 
 
+class Exposed(Unmet):
+    """Ollama answers other computers; the setup window offers the undo of a
+    start it made (exit 70)."""
+
+
+class Answered(ValueError):
+    """An error the Ollama server answered a request with."""
+
+
+class Silent(OSError):
+    """No whole answer from the Ollama server."""
+
+
+def listener():
+    """The uid of the server on OLLAMA_PORT, None when nothing listens.
+    Raises Exposed for an address another computer can reach, and Unmet for a
+    table that does not say."""
+    servers = []
+    try:
+        for name in ("tcp", "tcp6"):
+            table = SOCKETS / name
+            if name == "tcp6" and not table.exists():
+                continue  # a kernel without IPv6 has no such table
+            for row in table.read_text().splitlines()[1:]:
+                # Linux Documentation/networking/proc_net_tcp.rst: the local
+                # address and port in hex, the state, 0A for listening, and
+                # the uid. Each 32-bit word of the address is in host order.
+                fields = row.split()
+                address, port = fields[1].split(":")
+                if fields[3] == "0A" and int(port, 16) == OLLAMA_PORT:
+                    host = ipaddress.ip_address(b"".join(int(address[at:at + 8], 16).to_bytes(4, sys.byteorder)
+                                                         for at in range(0, len(address), 8)))
+                    servers.append((host, int(fields[7])))
+    except (OSError, ValueError, IndexError) as error:
+        raise Unmet(f"ollama=sockets-unreadable error={type(error).__name__}\n"
+                    "Jarvis could not check whether other computers can reach Ollama. Try again.") from None
+    for host, _ in servers:
+        if not host.is_loopback:
+            raise Exposed(f"ollama=open address={host}\n"
+                          "Ollama on this computer is open to the network, so other computers can use it. "
+                          "VGS sets up a model only when Ollama answers this computer alone.")
+    return servers[0][1] if servers else None
+
+
+def wait_listener():
+    """Wait LISTEN_WAIT for a server that was just started to listen."""
+    deadline = time.monotonic() + LISTEN_WAIT
+    while listener() is None:
+        if time.monotonic() >= deadline:
+            raise Unmet("ollama=stopped\nOllama is not running. Try again.")
+        time.sleep(0.2)
+
+
+@contextmanager
+def ollama(method, path, body=None, timeout=None):
+    """The response to one request to the server on this computer, through no
+    proxy. A 200 alone passes; TIMEOUT, ANSWER_WAIT without one, bounds each
+    wait for bytes."""
+    connection = http.client.HTTPConnection("127.0.0.1", OLLAMA_PORT, timeout=timeout or ANSWER_WAIT)
+    try:
+        connection.request(method, path, None if body is None else json.dumps(body), {"Content-Type": "application/json"})
+        # The response holds the socket too, so both end with the block.
+        with connection.getresponse() as response:
+            if response.status != 200:
+                raise Answered(f"ollama={path} status={response.status} error={json.dumps(response.read(4096).decode(errors='replace'))}")
+            yield response
+    except (OSError, http.client.HTTPException) as error:
+        raise Silent(f"ollama={path} error={type(error).__name__}") from error
+    finally:
+        connection.close()
+
+
+def ask(method, path, body=None):
+    with ollama(method, path, body) as response:
+        data = response.read()
+    return json.loads(data) if data else {}
+
+
+def library():
+    """Each model name Ollama holds, with the digest of its manifest."""
+    return {model["name"]: model["digest"] for model in ask("GET", "/api/tags")["models"] or []}
+
+
+def loaded_models():
+    return ask("GET", "/api/ps")["models"] or []
+
+
+def require_version(row):
+    """Refuse another program on the port, and an Ollama older than ROW needs."""
+    try:
+        version = re.match(r"(\d+)\.(\d+)\.(\d+)", ask("GET", "/api/version")["version"])
+    except (ValueError, KeyError, TypeError):
+        version = None
+    if version is None:
+        raise Unmet("ollama=another-program\nAnother program uses the network port of Ollama. Close it, then try again.")
+    if tuple(map(int, version.groups())) < tuple(map(int, row["requires"].split("."))):
+        raise Unmet(f"ollama=too-old version={version[0]} need={row['requires']}\n"
+                    f"Ollama is too old for {row['name']}. Update it, then try again.")
+
+
+def require_pinned(row, names, entry=None):
+    """Refuse where the user holds another version under ROW's library name:
+    a download would replace it. ENTRY, owned's, marks a name that is VGS's."""
+    found = names.get(row["tag"], row["version"])
+    if found != row["version"] and entry != {"name": row["tag"], "version": found}:
+        raise Unmet(f"model=another-version name={row['tag']} found={found}\n"
+                    f"You already have another version of {row['name']} in Ollama, and VGS does not replace it.")
+
+
+def model_row(judge, value, state, data):
+    """The largest listed model this computer's graphics card holds beside
+    dictation, the Large local voice where it runs or is the pick, and the
+    desktop, with MODEL_SPARE left. The needs are in artifacts.json, largest
+    first."""
+    reading = machine(judge, data)
+    total = reading["gpu"]
+    if total is None:
+        raise Unmet("model=no-card\nA local model needs an NVIDIA graphics card, which this computer does not have.")
+    voice = NEED["large"]["gpu"] if pick(reading) == "large" or marked_tier(value, state) else 0
+    free = total - DICTATION_GPU - voice - min(total // DESKTOP_SHARE, DESKTOP_GPU)
+    for row in value["localModels"]["models"]:
+        if row["need"] + MODEL_SPARE <= free:
+            return row
+    raise Unmet(f"model=no-fit room={free}\nNo model on the list fits this computer.")
+
+
+def require_card(judge, row):
+    """Refuse while other programs hold the memory ROW needs. What Ollama
+    holds counts as free: it unloads a model to load another."""
+    held = sum(model["size_vram"] for model in loaded_models()) if listener() is not None else 0
+    try:
+        free = judge.available("gpu") + held
+    except judge.Unavailable as error:
+        raise Unmet(f"model=card-unread {error}\nJarvis could not read the memory of the graphics card. Try again.") from None
+    if free < row["need"] * 2**20:
+        raise Unmet(f"model=card-busy need={row['need']} free={free // 2**20}\n"
+                    f"The graphics card is busy: {row['name']} needs {size(row['need'] * 2**20)}, and {size(free)} is free. "
+                    "Close a game or another AI app, then try again.")
+
+
+def copy_name(row):
+    """The name of the copy Jarvis uses. It holds the version, so a new
+    version never replaces a copy that works."""
+    return f"{MODEL_PREFIX}{row['id']}-{row['version'][:12]}"
+
+
+def passed_copy(state):
+    """The copy that passed its test last, or None."""
+    try:
+        return json.loads((state / MODEL_READY).read_text())["model"]
+    except FileNotFoundError:
+        return None
+
+
+def model_folder(owner):
+    """Where the server of uid OWNER keeps its models: a server the user
+    started himself uses the home folder, the system service OLLAMA_MODELS."""
+    return Path(os.environ["HOME"]) / ".ollama/models" if owner == os.getuid() else OLLAMA_MODELS
+
+
+def model_room(row, folder, extra=0):
+    """Refuse a download FOLDER's disk cannot hold, less what an earlier
+    download left. EXTRA is the size of the packages to install."""
+    def kept(digest, length):
+        for name in (f"sha256-{digest}", f"sha256-{digest}-partial"):
+            try:
+                # Ollama creates a partial file at its full length, with holes.
+                return min(length, (folder / "blobs" / name).stat().st_blocks * 512)
+            except OSError:
+                continue
+        return 0
+
+    need = row["bytes"] - sum(kept(*layer) for layer in row["layers"].items())
+    while not folder.exists():
+        folder = folder.parent
+    room(folder, need + extra + 2**30, "Free some space, then try again.")
+
+
+def ollama_action(vgshell, owner):
+    """What the window does before the download: `install` Ollama or its NVIDIA
+    part, `install-own` beside a server the user started himself, `start` or
+    `restart` the service, or nothing for `ready`. bin/vgshell-system alone
+    judges the service."""
+    # Arch splits the NVIDIA part into its own package.
+    pacman = shutil.which("pacman") is not None
+    if shutil.which("ollama") is None or pacman and not any(OLLAMA_LIBRARIES.glob("cuda_*")):
+        if not pacman:
+            raise Unmet("ollama=missing\nVGS can install Ollama on Arch Linux alone. Install Ollama, then try again.")
+        return "install-own" if owner == os.getuid() else "install"
+    if owner == os.getuid():
+        return "ready"
+    try:
+        child = subprocess.run([vgshell, "system", "status", "--json"], capture_output=True, text=True, timeout=60, check=True)
+        step = json.loads(child.stdout)["steps"]["service-ollama"]
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        raise Unmet(f"ollama=service-unread error={type(error).__name__}\n"
+                    "Jarvis could not check the Ollama service. Try again.") from None
+    if step["reason"] == "restart-needed":
+        return "restart"
+    if owner is not None or step["state"] == "ready":
+        return "ready"
+    if step["state"] == "needed":
+        return "start"
+    raise Unmet(f"ollama=stopped state={step['state']} reason={step['reason']}\nOllama is not running. Start it, then try again.")
+
+
+def model_plan(judge, value, state, data, vgshell):
+    """The setup window's lines: the action, the question, then the facts.
+    Every refusal comes before the question."""
+    row = model_row(judge, value, state, data)
+    copy = copy_name(row)
+    owner = listener()
+    action = ollama_action(vgshell, owner)
+    names = library() if owner is not None else {}
+    require_pinned(row, names, owned(state))
+    if action == "ready" and owner is not None:
+        require_version(row)
+    require_card(judge, row)
+    if action == "restart" and owner is not None and loaded_models():
+        action = "restart-loaded"
+    facts = [f"{row['name']} runs on this computer, so what you say to it stays here."]
+    memory = f"It uses {size(row['need'] * 2**20)} of the graphics card."
+    packages = value["localModels"]["packages"]
+    extra = packages["installedBytes"] if action.startswith("install") else 0
+    if copy in names or names.get(row["tag"]) == row["version"]:
+        question = f"{row['name']} is already downloaded. Test it now?"
+        facts.append(memory)
+    else:
+        question = f"Download {row['name']}?"
+        model_room(row, model_folder(owner), extra)
+        facts.append(f"The download is {size(row['bytes'])}. {memory}")
+    facts.append(f"License: {row['license']}")
+    if extra:
+        facts.append(f"Ollama, which runs the model, is also needed: {size(packages['downloadBytes'])} to download, "
+                     f"{size(extra)} on the disk.")
+    return [action, question, *facts]
+
+
+def owned(state):
+    """The library name and version VGS downloaded and may delete, or None."""
+    try:
+        return json.loads((state / MODEL_OWNED).read_text())
+    except FileNotFoundError:
+        return None
+
+
+def drop_owned(state, names):
+    """Delete the owned library name while it still holds its version, then
+    drop the entry."""
+    entry = owned(state)
+    if entry is None:
+        return
+    if names.get(entry["name"]) == entry["version"]:
+        ask("DELETE", "/api/delete", {"model": entry["name"]})
+    (state / MODEL_OWNED).unlink()
+
+
+def changed_version(row):
+    return ValueError(f"model=version-changed name={row['tag']}\n"
+                      f"{row['name']} changed at its source, so VGS did not set it up. Update VGS, then try again.")
+
+
+def pull_events(row, done):
+    """Follow one download until Ollama reports success, with the bytes of
+    each file in DONE and one redrawn line on the screen."""
+    line = ""
+    try:
+        with ollama("POST", "/api/pull", {"model": row["tag"]}, PULL_WAIT) as response:
+            for event in map(json.loads, response):
+                if "error" in event:
+                    raise Answered("ollama=/api/pull error=" + json.dumps(event["error"]))
+                if event["status"] == "success":
+                    return
+                if "digest" not in event:
+                    continue
+                digest = event["digest"].removeprefix("sha256:")
+                # A tag can move. Stop at the first large file the list does
+                # not name, not after the whole download.
+                if event.get("total", 0) >= LARGE_FILE and digest not in row["layers"]:
+                    raise changed_version(row)
+                done[digest] = event.get("completed", 0)
+                text = f"{size(sum(done.values()))} of {size(row['bytes'])}"
+                if text != line:
+                    line = text
+                    print("\r" + line, end="", file=sys.stderr, flush=True)
+        raise OSError("ollama=/api/pull ended")
+    finally:
+        if line:
+            print(file=sys.stderr, flush=True)
+
+
+def pull(row):
+    """Download ROW through Ollama, which continues a stopped download and
+    checks every file. Closing the connection stops it."""
+    done = {}
+    try:
+        pull_events(row, done)
+    except (OSError, SystemExit, Answered, json.JSONDecodeError) as error:
+        if "no space left" in str(error):
+            raise ValueError(f"disk=full {error}\nThe disk is full, so the download stopped. Free some space, then try again.") from None
+        stopped = f"The download stopped at {size(sum(done.values()))}. Set up local model continues it."
+        if isinstance(error, SystemExit):
+            print(stopped, file=sys.stderr)
+            raise
+        raise ValueError(f"model=download-stopped error={error}\n{stopped}") from error
+
+
+def fetch(row, state, names):
+    """Make ROW's copy. The library name is VGS's to delete only after VGS
+    downloaded it: the entry is written once the download succeeded, never
+    before, so a name with no entry is the user's."""
+    if row["tag"] not in names:
+        model_room(row, model_folder(listener()))
+        print("jarvis-setup: step=model-download", flush=True)
+        print(f"Downloading {row['name']}", flush=True)
+        pull(row)
+        names = library()
+        publish(state / MODEL_OWNED, {"name": row["tag"], "version": names[row["tag"]]})
+        if names[row["tag"]] != row["version"]:
+            drop_owned(state, names)
+            raise changed_version(row)
+    print("jarvis-setup: step=model-copy", flush=True)
+    # A request cannot set the context length, and below 23 GiB of card
+    # memory Ollama's own is 4096 tokens. A model made from another shares its
+    # files (docs/api/openai-compatibility.mdx at v0.40.26).
+    ask("POST", "/api/create", {"model": copy_name(row), "from": row["tag"], "parameters": {"num_ctx": CONTEXT}, "stream": False})
+    drop_owned(state, names)
+
+
+def tool_call(copy):
+    """The first tool call of one streamed request, sent as backend/WireBrain.js
+    sends a turn: its name and its argument text."""
+    name, arguments, deadline = "", "", time.monotonic() + ANSWER_WAIT
+    tool = {"type": "function", "function": {"name": "timer_set", "description": "Set a timer.", "parameters": {
+        "type": "object", "properties": {"minutes": {"type": "integer"}}, "required": ["minutes"]}}}
+    with ollama("POST", "/v1/chat/completions", {"model": copy, "stream": True, "reasoning_effort": "none", "tools": [tool],
+                                                 "messages": [{"role": "user", "content": "Set a timer for five minutes."}]}) as response:
+        for line in response:
+            if time.monotonic() > deadline:
+                raise TimeoutError("ollama=/v1/chat/completions timeout")
+            if not line.startswith(b"data:") or line[5:].strip() == b"[DONE]":
+                continue
+            frame = json.loads(line[5:])
+            if "error" in frame:
+                raise Answered("ollama=/v1/chat/completions error=" + json.dumps(frame["error"]))
+            for choice in frame.get("choices") or []:
+                for call in choice["delta"].get("tool_calls") or []:
+                    if call.get("index", 0) == 0:
+                        name += call["function"].get("name") or ""
+                        arguments += call["function"].get("arguments") or ""
+    return name, arguments
+
+
+def model_fault(row, copy):
+    """Why COPY fails, None when it passes: it calls the tool, lies whole on
+    the card with its context, and loads in half of a turn's limit."""
+    started = time.monotonic()
+    ask("POST", "/api/generate", {"model": copy, "stream": False})  # no prompt: it loads the model
+    load = time.monotonic() - started
+    name, arguments = tool_call(copy)
+    held = next(model for model in loaded_models() if model["name"] == copy)
+    if held["size_vram"] == 0:
+        raise Unmet(f"model=on-processor name={copy}\nOllama runs {row['name']} without the graphics card. "
+                    "Restart Ollama, then set up the local model again.")
+    if held["size_vram"] < held["size"]:
+        return "partly-on-processor"
+    if held["context_length"] != CONTEXT:
+        return f"context={held['context_length']}"
+    if load > ANSWER_WAIT / 2:
+        return f"load-seconds={load:.0f}"
+    try:
+        right = name == "timer_set" and json.loads(arguments) == {"minutes": 5}
+    except ValueError:
+        right = False
+    return None if right else "tool-call"
+
+
+def model_install(judge, value, state, data):
+    """Download, copy and test the model for this computer, then name the copy
+    in MODEL_READY. A stop at any step keeps what is there for the next run;
+    only a failed test on a free card deletes a copy, one that never passed."""
+    row = model_row(judge, value, state, data)
+    copy = copy_name(row)
+    state.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with exclusive(state / MODEL_LOCK, wait=0, busy=MODEL_BUSY):
+        wait_listener()
+        require_version(row)
+        names = library()
+        # A killed run can leave the entry: keep it only for the copy it lacks.
+        if copy in names or owned(state) != {"name": row["tag"], "version": row["version"]}:
+            drop_owned(state, names)
+            names = library()
+        require_pinned(row, names)
+        if copy not in names:
+            fetch(row, state, names)
+        later = f"{row['name']} is downloaded, but not tested yet. Set up local model tests it."
+        try:
+            require_card(judge, row)
+            print("jarvis-setup: step=model-test", flush=True)
+            print(f"Testing {row['name']}", flush=True)
+            fault = model_fault(row, copy)
+            if fault is not None:
+                require_card(judge, row)  # a card that filled up meanwhile proves nothing about the model
+        except (Unmet, SystemExit):
+            print(later, file=sys.stderr)
+            raise
+        except (OSError, ValueError, KeyError, TypeError, StopIteration) as error:
+            raise ValueError(f"model=not-tested error={type(error).__name__}: {error}\n{later}") from error
+        if fault is not None:
+            keep = passed_copy(state) == copy
+            if not keep:
+                ask("DELETE", "/api/delete", {"model": copy})
+            raise ValueError(f"model=test-failed name={copy} reason={fault}\n{row['name']} did not pass its test."
+                             + (" It stays, because it passed before." if keep else " VGS removed its copy."))
+        listener()
+        publish(state / MODEL_READY, {"model": copy})
+    print("jarvis-setup: model=" + copy, flush=True)
+    print(f"{row['name']} is ready.", flush=True)
+
+
+def model_copies():
+    """The size of each copy VGS made, by name."""
+    try:
+        models = ask("GET", "/api/tags")["models"] or []
+    except OSError:
+        raise Unmet("ollama=stopped\nOllama is not running, so its models cannot be removed. Start it, then try again.") from None
+    return {model["name"]: model["size"] for model in models if model["name"].startswith(MODEL_PREFIX)}
+
+
+def model_removal():
+    """The question of the Remove window. A copy shares its files with a model
+    the user made from the same ones, so the size is a bound."""
+    copies = model_copies()
+    if not copies:
+        raise Unmet("model=none\nThere is no local model to remove.")
+    return f"Remove the local model? This frees up to {size(sum(copies.values()))}."
+
+
+def model_remove(state):
+    """Delete every copy VGS made, and a library name only under its entry."""
+    state.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with exclusive(state / MODEL_LOCK, wait=0, busy=MODEL_BUSY):
+        copies = model_copies()
+        try:
+            folder = model_folder(listener())
+        except Exposed:
+            folder = OLLAMA_MODELS  # an open server is no reason to keep the files
+        while not folder.exists():
+            folder = folder.parent
+        before = shutil.disk_usage(folder).free
+        (state / MODEL_READY).unlink(missing_ok=True)
+        drop_owned(state, library())
+        for copy in copies:
+            # A loaded model keeps its files on the disk until it is unloaded.
+            if copy in [model["name"] for model in loaded_models()]:
+                ask("POST", "/api/generate", {"model": copy, "keep_alive": 0, "stream": False})
+            ask("DELETE", "/api/delete", {"model": copy})
+        deadline = time.monotonic() + UNLOAD_WAIT
+        while any(model["name"] in copies for model in loaded_models()) and time.monotonic() < deadline:
+            time.sleep(0.2)
+        freed = max(0, shutil.disk_usage(folder).free - before)
+    print(f"jarvis-setup: model=removed copies={len(copies)} freed={freed}", flush=True)
+    print(f"The local model is removed. This freed {size(freed)}.", flush=True)
+
+
+def model_status(judge, value, state, data):
+    """The local model row of the Jarvis page: one state and its action."""
+    def report(tone, text, action=False):
+        return {"tone": tone, "text": text, "action": action}
+
+    if (state / MODEL_LOCK).exists():
+        with shared(state / MODEL_LOCK) as held:
+            if not held:
+                return report("info", "Setting up")
+    try:
+        row = model_row(judge, value, state, data)
+    except Unmet as error:
+        return report("info", str(error).partition("\n")[2])
+    try:
+        if listener() is None:
+            return report("info", "Ollama is not running", "setup")
+        names = library()
+    except Unmet as error:
+        return report("warning", str(error).partition("\n")[2])
+    except (OSError, ValueError, KeyError, TypeError):
+        return report("warning", "Jarvis could not read the models in Ollama", "setup")
+    copy, passed = copy_name(row), passed_copy(state)
+    if passed in names:
+        titles = {copy_name(item): item["name"] for item in value["localModels"]["models"]}
+        return dict(report("ok", titles.get(passed, "The local model") + " is ready", "remove"), model=passed)
+    if copy in names:
+        return report("warning", f"{row['name']} is downloaded, but not tested yet", "setup")
+    return report("info", f"{row['name']} fits this computer, {size(row['bytes'])}", "setup")
+
+
 def main():
     """Keep chosen tiers within the producer's current declaration."""
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("verb", choices=("choices", "plan", "release", "install", "status", "update", "probe", "clone", "screen"))
-    parser.add_argument("tier", nargs="?", help="the tier; after clone or screen, its verb; after release, bin/vgshell")
+    parser.add_argument("verb", choices=("choices", "plan", "release", "install", "status", "update", "probe", "clone", "screen", "model"))
+    parser.add_argument("tier", nargs="?", help="the tier; after clone, screen or model, its verb; after release, bin/vgshell")
+    parser.add_argument("vgshell", nargs="?", help="after model plan, bin/vgshell")
     args = parser.parse_args()
     judge = measurement()
     state, data = roots()
@@ -1348,6 +1884,26 @@ def main():
             print(json.dumps(screen_status(judge, row, state, root)))
         else:
             parser.error("screen takes plan, install or status")
+        return
+    if args.verb == "model":
+        # Ctrl-C ends a download as a closed window does.
+        signal.signal(signal.SIGINT, lambda *_: sys.exit(130))
+        value = judge.manifest(HERE / "artifacts.json")
+        try:
+            if args.tier == "plan" and args.vgshell is not None:
+                print("\n".join(model_plan(judge, value, state, data, args.vgshell)))
+            elif args.tier == "install":
+                model_install(judge, value, state, data)
+            elif args.tier == "removal":
+                print(model_removal())
+            elif args.tier == "remove":
+                model_remove(state)
+            elif args.tier == "status":
+                print(json.dumps(model_status(judge, value, state, data)))
+            else:
+                parser.error("model takes plan VGSHELL, install, removal, remove or status")
+        except (Answered, Silent) as error:
+            raise ValueError(f"{error}\nOllama did not finish the request. Try again.") from error
         return
     if args.verb in ("choices", "status", "update") and args.tier is not None:
         parser.error(f"{args.verb} takes no tier")
@@ -1435,7 +1991,7 @@ if __name__ == "__main__":
         sys.exit(77)
     except Unmet as error:
         print(f"jarvis-setup: refused={error}", file=sys.stderr)
-        sys.exit(69)
+        sys.exit(70 if isinstance(error, Exposed) else 69)
     except (ValueError, KeyError, TypeError, OSError, tarfile.TarError) as error:
         print(f"jarvis-setup: failed={error}", file=sys.stderr)
         for note in getattr(error, "__notes__", ()):

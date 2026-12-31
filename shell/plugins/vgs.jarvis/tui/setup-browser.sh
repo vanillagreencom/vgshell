@@ -15,36 +15,12 @@ vgs_tui_lock jarvis-browser-setup
 vgs_tui_header "Set up Jarvis browser" "Jarvis uses a separate browser and tests it on a blank page." \
   "Jarvis does not use your own browser or its sign-ins."
 
-# The driver is an optional requirement, so it may be absent. Its package
-# for this system comes from the core's requirement judge, and the core's
-# package runner installs it and rescans, as the requirement notice does.
+source "$VGS_PLUGIN_DIR/tui/setup-tools.sh"
 install_driver() {
   vgs_tui_note "$log" "jarvis: browser-setup=missing command=agent-browser" || :
   vgs_tui_warn "Jarvis needs agent-browser to drive its private browser. It is not installed."
   vgs_tui_confirm "Install agent-browser now?" || exit 130
-  local lib="$VGS_TUI_LIB" tree rows package manager name
-  tree="${lib%/bin/lib/tui.sh}"
-  [[ $tree != "$lib" && -n ${VGS_PLUGIN_ID:-} ]] ||
-    vgs_tui_refuse "$log" 2 "jarvis: browser-setup=tui=missing" \
-      "Open this setup from Jarvis in Plugins or the launcher." || exit
-  rows="$(vgs_tui_logged "$log" "$tree/bin/vgshell" plugin requirements --json "$VGS_PLUGIN_ID")" ||
-    vgs_tui_refuse "$log" 1 "jarvis: browser-setup=requirements-unreadable" \
-      "VGS could not read the Jarvis requirements." "Close this window and try again." || exit
-  package="$(vgs_tui_logged "$log" node -e '
-const row = JSON.parse(process.argv[1]).find(entry => entry.name === "agent-browser");
-if (row === undefined) { process.stderr.write("jarvis: browser-setup=undeclared command=agent-browser\n"); process.exit(1); }
-process.stdout.write(row.package === null ? "" : row.package.manager + " " + row.package.name);
-' "$rows")" || { vgs_tui_failed "$log" "VGS could not find agent-browser for this system."; exit 1; }
-  [[ -n $package ]] || vgs_tui_refuse "$log" 1 "jarvis: browser-setup=no-package command=agent-browser" \
-    "VGS has no agent-browser package for this system." || exit
-  read -r manager name <<<"$package"
-  "$tree/bin/vgshell" pkg run install --manager "$manager" "$name" ||
-    vgs_tui_refuse "$log" 1 "jarvis: browser-setup=install-failed command=agent-browser" \
-      "agent-browser is not installed." "Read the messages above, then try again." || exit
-  command -v agent-browser >/dev/null ||
-    vgs_tui_refuse "$log" 1 "jarvis: browser-setup=still-missing command=agent-browser" \
-      "agent-browser is installed, but this terminal cannot find it." "Close this window and try again." || exit
-  vgs_tui_step "agent-browser installed"
+  install_tool agent-browser "jarvis: browser-setup"
 }
 command -v agent-browser >/dev/null || install_driver
 

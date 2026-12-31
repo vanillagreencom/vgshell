@@ -56,6 +56,16 @@
       "freefall-wayland": "03e39510cc7438ecc9bf984ba836ec94956ef98cc09be0268ba48c364614e7d5"
     }
   },
+  "localModels": {
+    "source": "https://ollama.com/library",
+    "packages": {"downloadBytes": 3329860846, "installedBytes": 7143435550},
+    "models": [
+      {"id": "qwen3.8-27b", "name": "Qwen3.8 27B", "tag": "qwen3.8:27b-q4_K_M", "version": "25b843619e944cd0ae6069f94ff4e5e26a16e109ccbc0a66a0f05979ed70098e", "bytes": 17741872132, "need": 19970, "requires": "0.32.12", "license": "Apache 2.0", "layers": {"f5f1dd8920d417aac2718b0bda3403da274301efdd6760b4f0f4b864ff2ad57d": 16810714464, "ac3714bfdddeca31351f2752bf1a63f266f4df87c0b68c895e44945ca704448e": 931146016}},
+      {"id": "bonsai-2-27b", "name": "Bonsai 2 27B", "tag": "bonsai-2:27b-q2_0", "version": "f3c4f42086593225d8be9bb4270658d0e05f5232fb2b5e8faa49ef74d2cc843a", "bytes": 8255266275, "need": 10920, "requires": "0.40.6", "license": "Apache 2.0", "layers": {"4f99aed01b8a877e153f9aa6569a4440fe17c59701cc0953e36d7f460549e70e": 7626008928, "6807ede61d570bb86ba34b756a0fa109edc33668604de867c6ea6d8f1d631903": 629246976}},
+      {"id": "qwen3.5-9b", "name": "Qwen3.5 9B", "tag": "qwen3.5:9b-q4_K_M", "version": "56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90", "bytes": 6550825550, "need": 7870, "requires": "0.30.0", "license": "Apache 2.0", "layers": {"02d45dc1cf451ba2475ac33b301c2dd8f985abe4c182ce04a1f2f5bf0260278d": 5629109120, "f836f08f921193f4d6b6a6952dba0a6fb116759d26a757bcb395d570d73976ca": 921704832}},
+      {"id": "qwen3.5-2b", "name": "Qwen3.5 2B", "tag": "qwen3.5:2b-q4_K_M", "version": "1e2d21a4f03ab9e4a9c1976a4b7e88f21de61d65f2c5485d8fde8942be73f1e7", "bytes": 1945781358, "need": 2640, "requires": "0.30.0", "license": "Apache 2.0", "layers": {"20cb277f0967ace47b0b5d5658e5e494a88937f7378b74b5a266496400938f4c": 1274396992, "5ddf560e34046fd958b2576324f2a9b57d70f297afe6526958d60a23f3bfc20b": 671372768}}
+    ]
+  },
   "fixture": {
     "audio": "fixtures/probe.wav",
     "transcript": "fixtures/probe.txt",

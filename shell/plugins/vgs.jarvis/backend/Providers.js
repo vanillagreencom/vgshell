@@ -13,7 +13,8 @@ const GEMINI_TERMS = Object.freeze({ text: "Paid tier: logged for a limited peri
 // key: "required" for a cloud account, "optional" where the server's operator
 // may switch authentication on, "none" for a harness program that owns its
 // login. noStore: request fields that keep the
-// provider from storing the exchange, merged into every request body.
+// provider from storing the exchange, merged into every request body. fixed:
+// request fields no setting changes, merged the same way.
 // images: the endpoint documents image content parts with base64 data.
 const ROWS = Object.freeze({
     anthropic: { driver: "anthropic-messages", base: "https://api.anthropic.com/v1", key: "required", images: true,
@@ -71,8 +72,12 @@ const ROWS = Object.freeze({
         model: "eleven_flash_v2_5", noStore: null,
         retention: { text: "ElevenLabs keeps request history, and may use it to improve its models unless the account turns that off under Terms and privacy, Data use.",
             source: "https://elevenlabs.io/docs/help-center/legal/is-my-data-used-to-improve-eleven-labs-ai-models" } },
+    // Ollama lets a model think at its own level, for some the highest, when a
+    // request names none, and the first spoken word waits for the end of it
+    // (openai/openai.go, ThinkingFromReasoningEffort, and model/renderers at
+    // v0.40.26).
     ollama: { driver: "openai-chat", base: "http://127.0.0.1:11434/v1", key: "optional", images: true,
-        noStore: null, retention: LOCAL },
+        fixed: { reasoning_effort: "none" }, noStore: null, retention: LOCAL },
     "llama-server": { driver: "openai-chat", base: "http://127.0.0.1:8080/v1", key: "optional", images: true,
         noStore: null, retention: LOCAL },
     "lm-studio": { driver: "openai-chat", base: "http://127.0.0.1:1234/v1", key: "optional", images: true,
