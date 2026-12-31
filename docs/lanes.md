@@ -21,6 +21,10 @@
 - Never use the host's keyrings, PAM, polkit, sudo, authentication, power controls or real devices in tests.
 - Never suspend, hibernate, shut down or end the sessions of the owner's other computers.
 - No worker or helper lists or prints `tmp/lane-mail/` or its credential files. Name one file per read.
+- This repository and its recovery branches are public. Never commit or push a file from `tmp/`.
+- Report a security fault that is not repaired on `main` by lane mail only. Push no branch of that item, and put no word of the fault in a commit, a pull request or an issue.
+- For that item, save the commits with `git bundle create tmp/save.bundle origin/main..HEAD` after each commit and send the overseer its sha256. Push after the overseer releases the landing.
+- State in a commit message what the code does, never how a fault can be used.
 - Never install, refresh or apply from a lane.
 - Signal only a PID you started yourself and recorded at its start.
 - Never signal a PID found by name or command-line search, or any agent session or its sandbox.
