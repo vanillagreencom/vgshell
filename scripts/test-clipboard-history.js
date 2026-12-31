@@ -1,17 +1,22 @@
 #!/usr/bin/env node
 // Table-driven checks for vgs.clipboard's pure decisions,
-// ClipboardHistory.js: what a helper line records, how a copy joins the
-// history, the limit, what a pin, a removal and a clear leave, the stored
+// ClipboardHistory.js: what a helper line reports, which copies stay out, how
+// a copy joins the history, the limit, what a pin, a removal and a clear leave, the stored
 // form, the image files no entry names, the overlay's rows for a filter
 // and the chord of each action per target. Expected values are written
-// here by hand.
+// here by hand. The last part reads which copies Service.qml records as the
+// clipboard changes hands around a dictation.
 // Controls edit one rule at a time in a copy of the logic and require this
 // suite to fail on each copy.
+// loads: shell/plugins/vgs.clipboard/Service.qml shell/plugins/vgs.clipboard/helper/clipboard.py -- the sequences read the service and run the helper
 "use strict";
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const vm = require("node:vm");
+const { spawnSync } = require("node:child_process");
+const { createHash } = require("node:crypto");
 const { load } = require("../bin/lib/qml-library.js");
 
 const file = path.join(__dirname, "..", "shell", "plugins", "vgs.clipboard", "ClipboardHistory.js");
@@ -42,7 +47,56 @@ function verify(logic) {
         ["an image without its type", JSON.stringify({ type: "image", id: id(2), time: 9 }), null],
         ["a type that is no image", JSON.stringify({ type: "image", id: id(2), time: 9, mime: "text/plain" }), null]
     ];
-    for (const [label, line, want] of lines) same(logic.captured(line), want, "captured: " + label);
+    for (const [label, line, want] of lines) {
+        same(logic.captured(line), want, "captured: " + label);
+        same(logic.reported(line), want === null ? null : { kind: "copy", entry: want }, "reported: " + label);
+    }
+    for (const kind of ["marked", "empty"]) {
+        same(logic.reported(JSON.stringify({ type: kind })), { kind: kind, entry: null }, "reported: " + kind);
+        assert.equal(logic.captured(JSON.stringify({ type: kind })), null, "captured: " + kind + " is no entry");
+    }
+
+    // ---- which copies stay out: [state before, report, known, state after,
+    // taken] at the time 5000. A state is `holds`, or `return` with the end
+    // of its window.
+    const now = 5000, open = now, over = now - 1, anew = now + 10000;
+    const state = (holds, until) => ({ holds: holds, until: until || 0 });
+    for (const [before, kind, known, after, taken] of [
+        [state("unread"), "marked", false, state("return", anew), false],
+        [state("unread"), "empty", false, state("open"), false],
+        [state("unread"), "copy", false, state("held"), false],
+        [state("unread"), "copy", true, state("held"), true],
+        [state("open"), "marked", false, state("marked"), false],
+        [state("open"), "empty", false, state("open"), false],
+        [state("open"), "copy", false, state("open"), true],
+        [state("open"), "copy", true, state("open"), true],
+        [state("held"), "marked", false, state("return", anew), false],
+        [state("held"), "empty", false, state("open"), false],
+        [state("held"), "copy", false, state("open"), true],
+        [state("held"), "copy", true, state("open"), true],
+        [state("marked"), "marked", false, state("return", anew), false],
+        [state("marked"), "empty", false, state("open"), false],
+        [state("marked"), "copy", false, state("open"), true],
+        [state("marked"), "copy", true, state("open"), true],
+        [state("return", open), "marked", false, state("return", anew), false],
+        [state("return", open), "empty", false, state("return", open), false],
+        [state("return", open), "copy", false, state("held"), false],
+        [state("return", open), "copy", true, state("held"), true],
+        [state("return", over), "marked", false, state("return", anew), false],
+        [state("return", over), "empty", false, state("open"), false],
+        [state("return", over), "copy", false, state("open"), true],
+        [state("return", over), "copy", true, state("open"), true]
+    ]) same(logic.followed(before, kind, known, now), { clipboard: after, taken: taken },
+        `followed: ${kind}${known ? " known" : ""} after ${before.holds}${before.until === 0 ? "" : before.until < now ? " ended" : " running"}`);
+    for (const [before, after] of [
+        [state("unread"), state("unread")],
+        [state("open"), state("held")],
+        [state("held"), state("held")],
+        [state("marked"), state("return", anew)],
+        [state("return", open), state("return", open)],
+        [state("return", over), state("return", over)]
+    ]) same(logic.deleted(before, now), after, `deleted: after ${before.holds} ${before.until}`);
+    same(logic.clipboard("unread"), state("unread"), "clipboard: nothing is known before the first report");
 
     // ---- a copy joins the history
     const three = [text(3, "three"), text(2, "two", true), text(1, "one")];
@@ -200,6 +254,20 @@ const CONTROLS = [
     ["an image entry names an image type", "if (typeof value.mime !== \"string\" || !MIME.test(value.mime)) return null;", "if (typeof value.mime !== \"string\") return null;"],
     ["an image file is named by its entry's id", "if (entries[i].type === \"image\") out.push(entries[i].id);", "if (entries[i].type === \"image\") out.push(entries[i].mime);"],
     ["a stored id counts once", "if (entry === null || seen[entry.id] === true) continue;", "if (entry === null) continue;"],
+    ["a marked copy in the place of one that stays out opens the window", 'before.holds === "open" ? clipboard("marked") : clipboard("return", now + RETURN_MS)', 'clipboard("marked")'],
+    ["a marked copy on a clipboard not read yet opens the window", 'before.holds === "open" ? clipboard("marked")', 'before.holds === "open" || before.holds === "unread" ? clipboard("marked")'],
+    ["a marked copy alone opens no window", 'before.holds === "open" ? clipboard("marked") : clipboard("return"', 'false ? clipboard("marked") : clipboard("return"'],
+    ["the window lasts ten seconds", "var RETURN_MS = 10000;", "var RETURN_MS = 1000;"],
+    ["a later marked copy opens the window anew", 'clipboard("return", now + RETURN_MS), taken', 'returning ? before : clipboard("return", now + RETURN_MS), taken'],
+    ["the window ends", 'before.holds === "return" && now <= before.until', 'before.holds === "return"'],
+    ["an empty clipboard ends no window", 'returning ? before : clipboard("open")', 'clipboard("open")'],
+    ["an empty clipboard ends a held copy", 'returning ? before : clipboard("open")', 'before'],
+    ["the first copy a watcher finds stays out", 'before.holds === "unread" || returning', "returning"],
+    ["a copy in the window stays out", 'before.holds === "unread" || returning', 'before.holds === "unread"'],
+    ["a copy the history holds is taken", "taken: known || !doubtful", "taken: !doubtful"],
+    ["the window takes one copy", 'clipboard(doubtful ? "held" : "open")', 'doubtful ? before : clipboard("open")'],
+    ["a copy in doubt is held on the clipboard", 'clipboard(doubtful ? "held" : "open")', 'clipboard("open")'],
+    ["a copy in doubt is held also when the history has it", 'clipboard(doubtful ? "held" : "open")', 'clipboard(doubtful && !known ? "held" : "open")'],
     ["a file an entry names is in use", "return kept[name] !== true && names.indexOf(name) === at;", "return names.indexOf(name) === at;"],
     // The paste-only rule the plugin had: a terminal takes Ctrl+Shift+V,
     // any other target Ctrl+V, whatever the action.
@@ -238,4 +306,209 @@ try {
 } finally {
     fs.rmSync(temp, { recursive: true, force: true });
 }
-console.log(`test-clipboard-history: ok controls=${CONTROLS.length}`);
+// ---- which copies the history records as the clipboard changes hands:
+// Service.qml's own functions over the real helper, its store included, for
+// each state wl-paste hands it. A dictation offers its words with the secret
+// mark, drops that offer, which leaves the clipboard empty, and puts the
+// copy it found there back with no mark.
+const PLUGIN = path.join(__dirname, "..", "shell", "plugins", "vgs.clipboard");
+const SERVICE = fs.readFileSync(path.join(PLUGIN, "Service.qml"), "utf8");
+const SECRET_TYPE = "x-kde-passwordManagerHint";
+const marked = name => ({ state: "sensitive", types: ["text/plain", SECRET_TYPE], data: "text " + name });
+const copy = name => ({ state: "data", types: ["text/plain"], data: "text " + name });
+const picture = name => ({ state: "data", types: ["image/png"], data: "image " + name });
+const empty = { state: "nil", types: [], data: "" };
+// A copy the helper reports nothing of: text that is not UTF-8.
+const unreported = { state: "data", types: ["text/plain"], data: Buffer.from([0xff, 0xfe]) };
+// A copy another one replaced before its data was read: the offer still
+// names its types, and no data comes. The helper reports nothing of it.
+const overtaken = { state: "data", types: ["text/plain"], data: "" };
+const wait = ms => ({ wait: ms });
+// The words of a finished dictation, as its hook hands them over.
+const dictated = name => ({ dictated: name });
+const restart = { restart: true };
+// The user deletes or pins the entry of a copy, or clears the history.
+const idOf = name => createHash("sha256").update("text " + name).digest("hex");
+const remove = name => ({ remove: idOf(name) });
+const pin = name => ({ pin: idOf(name) });
+const clear = { clear: true };
+
+// One run of the real helper over ROOT's store. The stand-in answers the
+// offered types alone, and the copy's data arrives on stdin.
+function helper(root, args, step) {
+    const run = spawnSync("python3", [path.join(PLUGIN, "helper", "clipboard.py"), path.join(root, "store")].concat(args), {
+        env: Object.assign({ PATH: path.join(root, "bin") + ":" + process.env.PATH, HOME: root, VGS_TEST_RUN: "1" }, step === null ? {} : { CLIPBOARD_STATE: step.state }),
+        input: step === null ? "" : step.data, encoding: "utf8"
+    });
+    assert.equal(run.status, 0, "the helper ends well: " + args[0]);
+    return run.stdout;
+}
+
+const SECRET_FORMS = ["text secret", "image secret"].flatMap(data => [data, createHash("sha256").update(data).digest("hex")]);
+function held(world) {
+    const seen = JSON.stringify(Object.keys(world).filter(key => key !== "root" && typeof world[key] !== "function" && key !== "History").map(key => [key, world[key]]));
+    return SECRET_FORMS.some(form => seen.includes(form));
+}
+
+// The lines the helper prints for a clipboard event. Those of a step that
+// writes no file depend on the step alone, so each is read once.
+const printed = {};
+function reports(root, step) {
+    const key = step.state + "\n" + step.types.join("\n") + "\n" + step.data.toString("latin1");
+    if (printed[key] !== undefined) return printed[key];
+    fs.writeFileSync(path.join(root, "types"), step.types.join("\n"));
+    const lines = helper(root, ["capture"], step).split("\n").filter(line => line !== "");
+    if (!step.types.includes("image/png")) printed[key] = lines;
+    return lines;
+}
+
+// What SERVICE leaves after STEPS: the names of the copies in the history,
+// newest first, how many image files the store holds, whether a property
+// still holds the text or the id of the copy named `secret`, and whether the
+// service refused a delete or a clear, which no sequence wants. A copy is
+// named, never quoted. The service's own queue starts the helper; a save
+// alone is not run, since no sequence reads the history file.
+function left(root, service, logic, steps) {
+    fs.rmSync(path.join(root, "store"), { recursive: true, force: true });
+    fs.mkdirSync(path.join(root, "store", "images"), { recursive: true });
+    let clock = 1000000, turn = 0, refused = false;
+    const world = {
+        History: logic, entries: [], store: "ready", unusedFiles: [], jobs: [], clipboard: logic.clipboard("unread"),
+        lastClipboardCopy: "", expectedRestore: null, newestDictationTurn: 0, running: false, watching: true,
+        retry: { interval: 5000, restart: () => {} },
+        Date: { now: () => clock }, console: { warn: line => { if (!/watcher ended/.test(line)) throw new Error("the service logs a line about a copy"); } },
+        unknownEntry: () => "refused: entry=unknown", job: null, helperPath: "helper", storeDir: "store", helperErrors: { text: "" },
+        helper: { stdinEnabled: false, command: [], set running(value) {
+            if (world.job.name === "drop") helper(root, this.command.slice(3), null);
+            world.job.code = 0;
+            world.helperEnded.call(this);
+        } }
+    };
+    world.root = vm.createContext(world);
+    for (const name of ["keep", "release", "change", "captured", "dictated", "run", "next"]) {
+        const found = [...service.matchAll(new RegExp("^    function " + name + "\\([^\\n]*\\) \\{\\n[\\s\\S]*?^    \\}", "gm"))];
+        assert.equal(found.length, 1, "Service.qml holds one " + name);
+        vm.runInContext(found[0][0], world.root);
+    }
+    for (const id of ["watcher", "helper"]) {
+        const ended = [...service.matchAll(new RegExp("^        id: " + id + "\\n[\\s\\S]*?^        onRunningChanged: (\\{\\n[\\s\\S]*?^        \\})", "gm"))];
+        assert.equal(ended.length, 1, "Service.qml holds one " + id);
+        // A handler's bare names are its own process's properties first.
+        vm.runInContext("function " + id + "Ended() { with (this) " + ended[0][1] + " }", world.root);
+    }
+    for (const step of steps) {
+        if (step.wait !== undefined) clock += step.wait;
+        else if (step.restart) world.watcherEnded.call({ running: false });
+        else if (step.remove !== undefined) refused = world.change(step.remove, logic.removed(world.entries, step.remove)) !== "ok" || refused;
+        else if (step.pin !== undefined) refused = world.change(step.pin, logic.repinned(world.entries, step.pin)) !== "ok" || refused;
+        else if (step.clear) refused = world.keep(logic.cleared(world.entries)) !== "ok" || refused;
+        else if (step.dictated !== undefined) {
+            const words = "text " + step.dictated;
+            world.dictated(JSON.stringify({ type: "text", id: createHash("sha256").update(words).digest("hex"), time: 7, text: words, dictationTurn: ++turn, restoreMs: 30000 }));
+        } else for (const line of reports(root, step)) world.captured(line);
+    }
+    return [Array.from(world.entries, entry => entry.type === "image" ? "image" : entry.text.replace(/^text /, "")),
+        fs.readdirSync(path.join(root, "store", "images")).length, held(world), refused];
+}
+
+// [rule, steps, the names left in the history, the image files left]. Each
+// starts on an empty clipboard the watcher has reported. A property may hold
+// the copy named `secret` only where the history does.
+const SEQUENCES = [
+    ["an ordinary copy is recorded", [copy("a")], ["a"]],
+    ["a marked copy is left out", [marked("secret"), copy("a")], ["a"]],
+    ["a marked copy put back after a dictation is left out", [marked("secret"), marked("words"), empty, copy("secret")], []],
+    ["also with no empty clipboard between", [marked("secret"), marked("words"), copy("secret")], []],
+    ["also after a second dictation", [marked("secret"), marked("words"), empty, copy("secret"), marked("more"), empty, copy("secret")], []],
+    ["also when the second dictation comes before the first restore", [marked("secret"), marked("words"), empty, marked("more"), empty, copy("secret")], []],
+    ["also nine seconds after the later of two dictations", [marked("secret"), marked("words"), wait(9000), marked("more"), wait(9000), copy("secret")], []],
+    ["a dictation whose paste fails leaves nothing", [marked("secret"), marked("words"), empty, marked("words")], []],
+    ["also when both dictations reach the history", [marked("secret"), dictated("words"), marked("words"), empty, copy("secret"), dictated("more"), marked("more"), empty, copy("secret")], ["more", "words"]],
+    ["the next ordinary copy is recorded", [marked("secret"), marked("words"), empty, copy("secret"), copy("a")], ["a"]],
+    ["the same words copied later are recorded", [marked("secret"), marked("words"), empty, copy("secret"), copy("secret")], ["secret"]],
+    ["an ordinary copy put back after a dictation is recorded once", [copy("a"), marked("words"), empty, copy("a")], ["a"]],
+    ["the dictation stays first when the earlier copy is put back", [copy("a"), dictated("words"), marked("words"), empty, copy("a")], ["words", "a"]],
+    ["a repeat goes first once a marked copy was put back", [copy("a"), marked("secret"), dictated("words"), marked("words"), empty, copy("secret"), copy("a")], ["a", "words"]],
+    ["ten seconds after two marked copies an ordinary copy is recorded", [marked("secret"), marked("other"), wait(10001), copy("a")], ["a"]],
+    ["a cleared clipboard before the dictation leaves nothing to put back", [marked("secret"), empty, marked("words"), empty, copy("a")], ["a"]],
+    ["a picture put back after a dictation leaves no file", [marked("secret"), marked("words"), empty, picture("secret")], [], 0],
+    ["an ordinary picture is recorded with its file", [picture("a")], ["image"], 1],
+    ["the copy a new watcher finds is left out", [marked("secret"), marked("words"), empty, copy("secret"), restart, copy("secret"), copy("a")], ["a"]],
+    ["a recorded copy a new watcher finds stays", [copy("a"), restart, copy("a")], ["a"]],
+    ["a watcher that starts between a paste and its restore leaves the copy out", [marked("secret"), restart, marked("words"), empty, copy("secret")], []],
+    ["a watcher that finds an empty clipboard takes the next copy", [restart, empty, copy("a")], ["a"]],
+    ["a deleted entry a new watcher found stays deleted after a dictation", [copy("secret"), restart, copy("secret"), remove("secret"), marked("words"), empty, copy("secret")], []],
+    ["a cleared entry a new watcher found stays cleared after a dictation", [copy("secret"), restart, copy("secret"), clear, marked("words"), empty, copy("secret")], []],
+    ["a deleted entry a new watcher found stays deleted after two dictations", [copy("secret"), restart, copy("secret"), remove("secret"), marked("words"), empty, copy("secret"), marked("more"), empty, copy("secret")], []],
+    ["a deleted entry of a marked copy stays deleted after a dictation", [copy("secret"), marked("secret"), marked("words"), empty, copy("secret"), remove("secret"), marked("more"), empty, copy("secret")], []],
+    ["an entry deleted in the moment before its restore stays deleted, found by a new watcher", [copy("secret"), restart, copy("secret"), marked("words"), empty, remove("secret"), copy("secret")], []],
+    ["an entry deleted in the moment before its restore stays deleted, put back once before", [copy("secret"), marked("secret"), marked("words"), empty, copy("secret"), marked("more"), empty, remove("secret"), copy("secret")], []],
+    ["an entry copied over a marked copy and deleted stays deleted", [copy("secret"), marked("other"), copy("secret"), remove("secret"), marked("words"), empty, copy("secret")], []],
+    ["an entry copied over an ordinary copy and deleted stays deleted", [copy("secret"), copy("b"), copy("secret"), remove("secret"), marked("words"), empty, copy("secret")], ["b"]],
+    ["an entry copied after a new watcher found it and deleted stays deleted", [copy("secret"), restart, copy("secret"), copy("secret"), remove("secret"), marked("words"), empty, copy("secret")], []],
+    ["an entry copied after the window and deleted stays deleted", [copy("secret"), marked("other"), marked("more"), wait(10001), copy("secret"), remove("secret"), marked("words"), empty, copy("secret")], []],
+    ["an entry deleted between the words and the restore stays deleted", [copy("secret"), marked("words"), remove("secret"), empty, copy("secret")], []],
+    ["an entry cleared between the words and the restore stays cleared", [copy("secret"), marked("words"), clear, empty, copy("secret")], []],
+    ["a delete closes no window that runs", [copy("secret"), marked("secret"), marked("words"), remove("secret"), empty, copy("secret")], []],
+    ["a delete before a new watcher's first report leaves the copy it finds out", [copy("secret"), restart, remove("secret"), copy("secret")], []],
+    ["nothing is kept of a copy whose entry is deleted", [copy("secret"), dictated("words"), remove("secret")], ["words"]],
+    ["the next copy after a delete is recorded", [copy("a"), remove("a"), copy("b")], ["b"]],
+    ["the same words copied after a delete are recorded", [copy("secret"), remove("secret"), copy("secret")], ["secret"]],
+    ["the next copy after a delete of a held copy is recorded", [copy("a"), restart, copy("a"), remove("a"), copy("b")], ["b"]],
+    ["a delete of another entry changes nothing", [copy("b"), copy("a"), remove("b"), marked("words"), copy("c")], ["c", "a"]],
+    ["a clear that keeps the entry changes nothing", [copy("a"), pin("a"), clear, marked("words"), copy("b")], ["b", "a"]],
+    ["a new copy after a recorded one a new watcher finds is recorded", [copy("a"), restart, copy("a"), copy("b")], ["b", "a"]],
+    ["a copy put back and overtaken leaves its window open for the next copies", [copy("known"), marked("secret"), marked("words"), empty, overtaken, copy("known"), marked("other"), copy("a")], ["known"]],
+    ["the same copy put back and read closes its window", [copy("known"), marked("secret"), marked("words"), empty, copy("secret"), copy("known"), marked("other"), copy("a")], ["a", "known"]],
+    ["a copy with no report leaves the clipboard not read", [restart, unreported, copy("a"), copy("b")], ["b"]]
+];
+const wrong = (root, service, logic) => SEQUENCES.filter(([, steps, names, files]) =>
+    JSON.stringify(left(root, service, logic, [empty].concat(steps))) !== JSON.stringify([names, files || 0, names.includes("secret"), false])).map(([label]) => label);
+
+// Each rule of the service, without which a sequence must go wrong.
+const SERVICE_CONTROLS = [
+    ["a copy that stays out is not kept", "if (!step.taken) release(History.files([entry]));\n        else if (!restored)", "if (!restored)"],
+    ["its image file goes at once", "if (!step.taken) release(History.files([entry]));", "if (!step.taken) return;"],
+    ["the state follows each report", "        clipboard = step.clipboard;\n", ""],
+    ["a new watcher starts with nothing known", 'if (!running) root.clipboard = History.clipboard("unread");', ""],
+    ["the id of a copy that stays out is not kept", 'lastClipboardCopy = step.taken ? entry.id : "";', "lastClipboardCopy = entry.id;"],
+    ["the helper's last command names no file it deleted", "            command = [];\n", ""],
+    ["a deleted entry makes its copy stay out", "            clipboard = History.deleted(clipboard, Date.now());\n", ""],
+    ["only a lost entry makes its copy stay out", " && History.find(next, lastClipboardCopy) === null) {", ") {"],
+    ["the id of a deleted copy is not kept", '            lastClipboardCopy = "";\n', ""],
+    ["the allowance for a deleted copy ends", "            if (expectedRestore !== null && expectedRestore.id === lastClipboardCopy) expectedRestore = null;\n", ""],
+    ["the allowance for a restore ends with any copy", "        expectedRestore = null;\n        lastClipboardCopy", "        lastClipboardCopy"]
+];
+
+// Each part of the rule for a copy the history has: the text, its
+// replacement and the sequences that must go wrong without it.
+const HELD = 'clipboard(doubtful ? "held" : "open")';
+const LOGIC_CONTROLS = [
+    ["the first copy a watcher finds is held also when the history has it", HELD, 'clipboard(returning || doubtful && !known ? "held" : "open")', /found by a new watcher$/, 1],
+    ["a copy in the window is held also when the history has it", HELD, 'clipboard(doubtful && (!returning || !known) ? "held" : "open")', /put back once before$/, 1],
+    ["a delete holds the copy on the clipboard", 'if (before.holds === "open") return clipboard("held");', "", /^an entry copied .* deleted stays deleted$/, 4],
+    ["a delete under a marked copy opens the window", 'return before.holds === "marked" ? clipboard("return", now + RETURN_MS) : before;', "return before;", /between the words and the restore/, 2],
+    ["a delete under a marked copy does not hold alone", 'return before.holds === "marked" ? clipboard("return", now + RETURN_MS) : before;', 'return clipboard("held");', /between the words and the restore|closes no window/, 3],
+    ["a delete of a held copy opens no window", 'return before.holds === "marked" ? ', 'return before.holds === "marked" || before.holds === "held" ? ', /^the next copy after a delete of a held copy/, 1]
+];
+
+const world = fs.mkdtempSync(path.join(os.tmpdir(), "clipboard-history-sequence-"));
+try {
+    fs.mkdirSync(path.join(world, "bin"));
+    fs.writeFileSync(path.join(world, "bin", "wl-paste"), "#!/bin/sh\nexec cat -- '" + path.join(world, "types") + "'\n", { mode: 0o755 });
+    same(wrong(world, SERVICE, load(file)), [], "the sequences whose history is not the stated one");
+    for (const [label, needle, replacement] of SERVICE_CONTROLS) {
+        assert.equal(SERVICE.split(needle).length, 2, `control "${label}": the text to replace must occur once`);
+        assert.notDeepEqual(wrong(world, SERVICE.replace(needle, () => replacement), load(file)), [], `control "${label}": every sequence passed without the rule`);
+    }
+    const mutant = path.join(world, "ClipboardHistory.js");
+    const logic = fs.readFileSync(file, "utf8");
+    for (const [label, needle, replacement, sequences, count] of LOGIC_CONTROLS) {
+        assert.equal(logic.split(needle).length, 2, `control "${label}": the text to replace must occur once`);
+        fs.writeFileSync(mutant, logic.replace(needle, () => replacement));
+        assert.equal(wrong(world, SERVICE, load(mutant)).filter(name => sequences.test(name)).length, count, `control "${label}": its sequences must go wrong without the rule`);
+    }
+} finally {
+    fs.rmSync(world, { recursive: true, force: true });
+}
+console.log(`test-clipboard-history: ok controls=${CONTROLS.length + SERVICE_CONTROLS.length + LOGIC_CONTROLS.length}`);

@@ -227,8 +227,20 @@ def nothing_recorded(root, helper, world, state, stdin=b"", reads=None):
     return code == 0 and out == "" and image_files(root) == [] and payload_reads(root) == (reads or [])
 
 
-def sensitive_state_is_skipped(root, helper):
-    return nothing_recorded(root, helper, {"types": ["text/plain"]}, "sensitive", b"hunter2")
+def reported_by_kind(root, helper, state, kind, stdin):
+    """The helper prints the kind alone, keeps no file and asks wl-paste nothing."""
+    plant(root, {"types": ["text/plain"]})
+    ready(root, helper)
+    code, out, err = run(root, helper, ["capture"], state, stdin)
+    return (code, err) == (0, "") and out == json.dumps({"type": kind}) + "\n" and image_files(root) == [] and calls(root) == []
+
+
+def marked_state_is_reported(root, helper):
+    return reported_by_kind(root, helper, "sensitive", "marked", b"hunter2")
+
+
+def empty_state_is_reported(root, helper):
+    return reported_by_kind(root, helper, "nil", "empty", b"")
 
 
 def secret_type_is_skipped(root, helper):
@@ -342,7 +354,6 @@ def copy_reaches_wl_copy(root, helper):
 
 # Copies that record nothing, each { label: (world, state, stdin, payload reads) }.
 SKIPPED = {
-    "an empty clipboard": ({"types": []}, "nil", b"", None),
     "a cleared clipboard": ({"types": []}, "clear", b"", None),
     "a state the helper does not know": ({"types": ["text/plain"]}, "later", b"text", None),
     "types that cannot be read": ({"empty": True}, "data", b"text", None),
@@ -358,7 +369,8 @@ SKIPPED = {
 CASES = [
     ("the handed type and recorded type select the data read", input_types_are_recorded),
     ("first and oversize transfers complete before an image request", image_behind_a_blocked_transfer_is_recorded),
-    ("a sensitive copy is skipped", sensitive_state_is_skipped),
+    ("a sensitive copy is reported by its kind alone", marked_state_is_reported),
+    ("an empty clipboard is reported by its kind alone", empty_state_is_reported),
     ("a copy with the secret type is skipped", secret_type_is_skipped),
     ("a copy without a state is refused", absent_state_is_refused),
     ("the text ceiling holds", text_limit_holds),
@@ -372,7 +384,10 @@ CASES = [
 
 # Each control: the case it must fail, the text removed and what replaces it.
 CONTROLS = [
-    ("secret-state", sensitive_state_is_skipped, '    if state != "data":\n        return\n', '    if state not in ("data", "sensitive"):\n        return\n'),
+    ("secret-state", marked_state_is_reported, '    if state != "data":\n', '    if state not in ("data", "sensitive"):\n'),
+    ("unreported-mark", marked_state_is_reported, '"sensitive": "marked", ', ""),
+    ("unreported-empty", empty_state_is_reported, ', "nil": "empty"', ""),
+    ("more-than-the-kind", marked_state_is_reported, '    print(json.dumps({"type": kind}), flush=True)\n', '    print(json.dumps({"type": kind, "length": len(sys.stdin.buffer.read())}), flush=True)\n'),
     ("secret-type", secret_type_is_skipped, "    if SECRET_TYPE in types:\n        return\n", "    if False:\n        return\n"),
     ("absent-state", absent_state_is_refused, "    if state is None:\n", "    if False:\n"),
     ("image-before-text", input_types_are_recorded, "    if offers_text(types):\n", "    if offers_text(types) and not any(IMAGE_TYPE.fullmatch(kind) for kind in types):\n"),

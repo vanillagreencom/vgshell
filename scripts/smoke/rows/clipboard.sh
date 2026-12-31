@@ -7,7 +7,10 @@
 # through the plugin's IPC and the drawn rows through the probe. A first
 # copy, a text copy and an image copy are recorded, a repeat moves to the
 # front, and a copy made with `wl-copy --sensitive` is not recorded, read
-# after a later copy is. The
+# after a later copy is. An ordinary copy that takes the place of the second
+# of two marked ones stays out, also for a new watcher that finds it, and an
+# image's file goes with it. A burst of marked and ordinary copies with no
+# pause reaches a watcher of the row's own once each and in order. The
 # image is larger than the largest pipe the host allows, so its capture and
 # its paste go through the real wl-copy while the copy's first transfer
 # waits on the helper's stdin. A watcher ended by its PID is started again,
@@ -99,6 +102,8 @@ expect "the row's image is larger than the largest pipe" True python3 -c 'import
 # stream of the row's, so no reader waits on it.
 clip_copy() { nested_input_check wl-copy || return 1; "${shell_env[@]}" wl-copy "$@" >/dev/null 2>&1 </dev/null; }
 clip_copy_file() { nested_input_check wl-copy || return 1; "${shell_env[@]}" wl-copy --type "$1" >/dev/null 2>&1 <"$2"; }
+# clip_copy_text TEXT: an ordinary copy handed over on stdin.
+clip_copy_text() { nested_input_check wl-copy || return 1; printf '%s' "$1" | "${shell_env[@]}" wl-copy >/dev/null 2>&1; }
 clip_copy_secret() { nested_input_check wl-copy || return 1; printf '%s' "$1" | "${shell_env[@]}" wl-copy --sensitive >/dev/null 2>&1; }
 # clip_holds: the nested clipboard's text. clip_holds_image: `same` when its
 # PNG bytes are the fixture's.
@@ -122,6 +127,11 @@ clip_selected() { ipc smoke itemValues overlay vgs.clipboard ContentRow text,hig
 # image entry is selected.
 clip_thumbs() { ipc smoke images overlay vgs.clipboard | py_reply 'import json,sys; print(json.dumps(sorted({(r[0], r[1]) for r in json.load(sys.stdin) if r[0] != ""})))'; }
 clip_read() { ipc smoke readInstance "$1" vgs.clipboard "$2"; }
+# clip_state: what the service says the clipboard holds: unread, open, held,
+# marked or return. clip_watcher_read: `read` once the watcher has reported the
+# clipboard it found, which the next copy is judged against.
+clip_state() { clip_read service clipboard | py_reply 'import json,sys; print(json.load(sys.stdin)["holds"])'; }
+clip_watcher_read() { clip_read service clipboard | py_reply 'import json,sys; print("unread" if json.load(sys.stdin)["holds"] == "unread" else "read")'; }
 clip_lent() { ipc shell lent | py_reply 'import json,sys; d=json.load(sys.stdin); print(json.dumps([sorted(s for s in d["shortcuts"] if s.startswith("vgs.clipboard")), [t for t in d["ipcTargets"] if t == "vgs.clipboard"]]))'; }
 # clip_listed: whether the user file's disabledPlugins and its plugins name
 # the plugin, as a JSON pair.
@@ -261,6 +271,7 @@ expect_poll "the clipboard service is built" True record_exists vgs.clipboard
 expect_poll "the service registered its shortcuts and IPC target" '[["vgs.clipboard:copy", "vgs.clipboard:cut", "vgs.clipboard:paste", "vgs.clipboard:toggle"], ["vgs.clipboard"]]' clip_lent
 expect_poll "the store is ready" '"ready"' clip_read service store
 expect_poll "the service runs one watcher" 1 clip_watchers
+expect_poll "the watcher has reported the clipboard it found" read clip_watcher_read
 clip_copy "smoke first copy"
 expect_poll "the first copy is recorded" '[["text", "smoke first copy"]]' clip_labels
 
@@ -270,6 +281,7 @@ expected_errors+=('clipboard: watcher ended, started again in 5000 ms')
 if clip_end_watcher "restart"; then
   expect "the service starts the watcher again" 1 clip_watcher_returns
   expect "the new watcher is another process" True python3 -c 'import sys; print(sys.argv[1] != sys.argv[2] and sys.argv[2].isdigit())' "$clip_ended" "$(clip_watcher_pids)"
+  expect_poll "the new watcher has reported the clipboard it found" read clip_watcher_read
 fi
 
 # Text, an image, a repeat and a secret.
@@ -291,6 +303,61 @@ clip_png="$(python3 -c 'import os,sys; print(os.path.join(sys.argv[1], "images",
 expect_poll "the saved history names the last copy" True python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["entries"][0]["text"] == "smoke after secret")' "$clip_store/history.json"
 expect "the store's directories and files are owner-only" "700 700 600 600" clip_modes "$clip_store" "$clip_store/images" "$clip_store/history.json" "$clip_png"
 expect "the image file holds the copied bytes" same bash -c 'cmp -s -- "$1" "$2" && echo same' _ "$clip_png" "$clip_image"
+
+# Copies that stay out. clip_put_back LABEL CMD...: CMD makes an ordinary
+# copy in the place of the second of two marked ones, as an application that
+# puts an earlier copy back does. The entry already first in the history is
+# copied before and after, so the entries and their order stay as they are.
+clip_settle() { clip_copy "smoke after secret"; expect_poll "$1: a recorded copy is on the clipboard" open clip_state; }
+clip_put_back() {
+  local label="$1"; shift
+  clip_settle "$label"
+  clip_copy_secret "smoke marked one"
+  expect_poll "$label: a marked copy stays out" marked clip_state
+  clip_copy_secret "smoke marked two"
+  expect_poll "$label: a marked copy in its place opens the window" return clip_state
+  "$@"
+  expect_poll "$label: the copy put back stays out" held clip_state
+}
+clip_put_back "put back text" clip_copy_text "smoke put back"
+expect "the copy put back is not recorded" False clip_has "smoke put back"
+if clip_end_watcher "put back text"; then
+  expect "the service starts the watcher again over the copy put back" 1 clip_watcher_returns
+  expect_poll "the new watcher leaves the copy it finds out" held clip_state
+  expect "the copy the new watcher found is not recorded" False clip_has "smoke put back"
+fi
+clip_copy "smoke next"
+expect_poll "the next ordinary copy is recorded" True clip_has "smoke next"
+expect "the next copy's entry is deleted" ok clip_invoke delete "$(clip_id "smoke next")"
+printf '\211PNG\r\n\032\nheld' >"$sandbox/clipboard-held.png"
+clip_put_back "put back image" clip_copy_file image/png "$sandbox/clipboard-held.png"
+expect_poll "the image put back leaves no file" 1 clip_image_files
+clip_settle "burst"
+clip_burst="$sandbox/clipboard-burst.log"
+clip_burst_states() { python3 -c 'import sys; print(" ".join(line.strip() for line in open(sys.argv[1]) if line.strip() != "nil"))' "$clip_burst"; }
+if spawn_display "$clip_burst" "${shell_env[@]}" -- wl-paste --watch sh -c 'cat >/dev/null; printf "%s\n" "$CLIPBOARD_STATE"'; then
+  clip_burst_pid="$spawn_pid"
+  clip_burst_want=data
+  expect_poll "the burst's watcher reports the copy it finds" "$clip_burst_want" clip_burst_states
+  for _ in $(seq 1 20); do
+    clip_copy_secret "smoke burst secret"
+    clip_copy "smoke after secret"
+    clip_burst_want+=" sensitive data"
+  done
+  expect_poll "each copy of the burst is reported once and in order" "$clip_burst_want" clip_burst_states
+  kill -TERM "$clip_burst_pid" || fail "ending the burst's watcher, PID $clip_burst_pid, failed"
+  wait "$clip_burst_pid" 2>/dev/null || true
+else
+  fail "the burst's watcher starts"
+fi
+# Two entries copied in turn show that the service has handled the burst and
+# leave the entries in the order they had.
+clip_copy "Smoke Alpha one"
+expect_poll "the service took a copy after the burst" "Smoke Alpha one" clip_first
+clip_copy "smoke after secret"
+expect_poll "the entries are in the order they had" "smoke after secret" clip_first
+expect "no marked copy of the burst is recorded" False clip_has "smoke burst secret"
+expect "the history holds its five entries" 5 clip_count
 
 # The key shows in the Key Hints window.
 clip_hints_before="$(plugin_enabled vgs.keyhints)" || clip_hints_before=unread
@@ -433,6 +500,8 @@ clip_composite_control clipboard-control ||
   { fail "the clipboard control could not be prepared"; return 1; }
 rescan "a rescan gives the copy its watcher's lines back"
 expect_poll "control: the second copy's store is ready" '"ready"' clip_read service store
+expect_poll "control: the second copy's watcher has reported the clipboard it found" read clip_watcher_read
+expect_poll "control: the image it found leaves no file" 0 clip_image_files
 clip_cards_before="$(clip_cards)" || clip_cards_before=unread
 expect "control: the copy refuses a change of an entry the history does not hold" "refused: entry=unknown" clip_invoke pin "$clip_no_id"
 expect "control: a refusal without its notice shows none" quiet clip_no_card_past "$clip_cards_before"

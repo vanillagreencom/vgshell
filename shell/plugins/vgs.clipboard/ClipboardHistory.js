@@ -1,11 +1,11 @@
 .pragma library
 
 // Pure decisions for vgs.clipboard: what a line of the capture helper
-// records, how a copy joins the history, what a pin, a removal and a clear
-// leave, which image files the history still names, the rows the overlay
-// draws for a filter and the key chord each action sends. QML owns the
-// processes and the store; scripts/test-clipboard-history.js runs this file
-// under node.
+// reports, which copies stay out, how a copy joins the history, what a pin,
+// a removal and a clear leave, which image files the history still names,
+// the rows the overlay draws for a filter and the key chord each action
+// sends. QML owns the processes and the store;
+// scripts/test-clipboard-history.js runs this file under node.
 //
 // An entry is { id, type, pinned, time } with `id` the SHA-256 of the
 // copied bytes as 64 hex digits and `time` the copy's Unix time in seconds.
@@ -22,6 +22,12 @@ var ROWS = 50;
 var SHOWN = 8192;
 // The type a text entry goes back on the clipboard as.
 var TEXT_MIME = "text/plain;charset=utf-8";
+
+// How long an ordinary copy stays out after a marked copy took the place of
+// one that stays out, in milliseconds. voxtype 2.0.0 puts the earlier copy
+// back `restore_clipboard_delay_ms` after its paste, 300 in the shipped
+// settings (src/output/clipboard_restore.rs, schedule_restore).
+var RETURN_MS = 10000;
 
 var ID = /^[0-9a-f]{64}$/;
 var MIME = /^image\/[a-z0-9][a-z0-9.+-]*$/;
@@ -57,6 +63,58 @@ function captured(line) {
     var value;
     try { value = JSON.parse(String(line)); } catch (e) { return null; }
     return entryOf(value);
+}
+
+// What one line of the watcher's helper reports: { kind, entry }, or null
+// for a line that states none of them. `kind` is `marked` for a copy its
+// source marks as secret, `empty` for a clipboard that holds nothing, both
+// with no entry, and `copy` for a copy with its entry.
+function reported(line) {
+    var value;
+    try { value = JSON.parse(String(line)); } catch (e) { return null; }
+    if (hasOwn(value, "type") && (value.type === "marked" || value.type === "empty")) return { kind: value.type, entry: null };
+    var entry = entryOf(value);
+    return entry === null ? null : { kind: "copy", entry: entry };
+}
+
+// What the clipboard holds, as the watcher's reports leave it: { holds,
+// until }. `holds` is
+//   unread   nothing is known: the watcher has reported nothing yet
+//   open     nothing, or a copy its source gave no mark
+//   held     an ordinary copy that stays out once it is put back: it can be
+//            a marked copy put back, which the history can have an entry of
+//            all the same, or the user deleted its entry
+//   marked   a marked copy in the place of an open one
+//   return   a marked copy in the place of one that stays out, which an
+//            application can put back with no mark up to the time `until`
+// `until` is 0 in every other state.
+function clipboard(holds, until) { return { holds: holds, until: until || 0 }; }
+
+// The clipboard after a report of KIND at NOW, and whether the history
+// takes that copy: { clipboard, taken }. A marked copy opens the return
+// window anew each time, on a clipboard not read yet too. An empty clipboard
+// ends no window: an application empties it before it puts the earlier copy
+// back. An ordinary copy is in doubt when it is the first report or comes in
+// a window: it can be a marked copy put back. Such a copy is held and closes
+// the window, and the history takes it only when KNOWN says it has the entry
+// already. After any other report, and once a window has ended, the copy is
+// a new one its source gave no mark.
+function followed(before, kind, known, now) {
+    var returning = before.holds === "return" && now <= before.until;
+    if (kind === "marked") return { clipboard: before.holds === "open" ? clipboard("marked") : clipboard("return", now + RETURN_MS), taken: false };
+    if (kind === "empty") return { clipboard: returning ? before : clipboard("open"), taken: false };
+    var doubtful = before.holds === "unread" || returning;
+    return { clipboard: clipboard(doubtful ? "held" : "open"), taken: known || !doubtful };
+}
+
+// The clipboard once the user deleted, at NOW, the entry of the last copy the
+// history took. That copy stays out from then on. While it is on the
+// clipboard it is held. Where a marked copy took its place it can still be
+// put back, so the return window opens. A copy that is held already, a
+// window and a clipboard not read yet stay as they are.
+function deleted(before, now) {
+    if (before.holds === "open") return clipboard("held");
+    return before.holds === "marked" ? clipboard("return", now + RETURN_MS) : before;
 }
 
 // The history a stored file holds: every entry it states, the first of

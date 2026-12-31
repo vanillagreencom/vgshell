@@ -24,6 +24,16 @@
 # - an ordinary dictation joins the clipboard history and stays first
 #   through voxtype's restore of the earlier copy, which follows a slow
 #   command before the paste. A private recording never joins it;
+# - a copy its source marks as secret is on the clipboard before a
+#   dictation with the shipped settings: after a dictation, a cancelled one,
+#   one with no words, one whose paste fails, two in a row and two where the
+#   second comes before the first restore, that copy is in no history row,
+#   no file under the state directory, no log and no argument. A shell that
+#   starts with it on the clipboard leaves it out too. The same words copied
+#   again without the mark are recorded, and so is an ordinary copy once ten
+#   seconds have passed since two marked ones. An entry of that copy deleted
+#   after one dictation stays deleted after the next, and so does one the
+#   user puts on the clipboard from the history and then deletes;
 # - disabling a holder cancels its recording and keeps the daemon for the
 #   other;
 # - with the stand-in's cap at 3 s, a `text` recording never stopped is
@@ -114,6 +124,111 @@ dictation_private_absent() {
   ipc vgs.clipboard invoke rows "" | py_reply 'import json,sys; private={"the stand-in heard this", "first turn", "second turn"}; print(not any(row["label"] in private for row in json.load(sys.stdin)["rows"]))'
 }
 dictation_clipboard() { nested_input_check wl-paste && "${shell_env[@]}" wl-paste --no-newline; }
+# The marked copy of the rows below, made anew for each case and handed
+# over on stdin alone. Every reader answers True or False, so no line of
+# the run prints it.
+dictation_secret=""
+dictation_copy() { nested_input_check wl-copy || return 1; printf '%s' "$1" | "${shell_env[@]}" wl-copy >/dev/null 2>&1; }
+dictation_copy_marked() { nested_input_check wl-copy || return 1; printf '%s' "$dictation_secret" | "${shell_env[@]}" wl-copy --sensitive >/dev/null 2>&1; }
+dictation_holds_secret() { local held; held="$(dictation_clipboard 2>/dev/null)" || held=""; if [[ $held == "$dictation_secret" ]]; then echo True; else echo False; fi; }
+dictation_secret_listed() {
+  ipc vgs.clipboard invoke rows "" | py_reply 'import json,sys; secret=open(3).read(); print(any(secret in row["text"] or secret in row["label"] for row in json.load(sys.stdin)["rows"]))' 3< <(printf '%s' "$dictation_secret")
+}
+# dictation_secret_kept: whether a file under the state directory, a log of
+# the sandbox or an argument of a process of this sandbox holds the copy.
+# The history file is among them, and an absent one is an error.
+dictation_secret_kept() {
+  python3 - "$home/.local/state" "$sandbox" "$instance_log" 3< <(printf '%s' "$dictation_secret") <<'PY'
+import os, sys
+from pathlib import Path
+secret = open(3, "rb").read()
+state, sandbox, log = map(Path, sys.argv[1:])
+assert len(secret) > 20
+files = [path for path in state.rglob("*") if path.is_file()]
+assert state / "vgshell/clipboard/history.json" in files
+files += [log, *sandbox.glob("*.log")]
+arguments = [entry / "cmdline" for entry in Path("/proc").iterdir() if entry.name.isdigit()]
+def holds(path):
+    try:
+        return secret in path.read_bytes()
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+print(any(holds(path) for path in files + arguments))
+PY
+}
+dictation_saved_first() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["entries"][0].get("text", "image"))' "$home/.local/state/vgshell/clipboard/history.json"; }
+# dictation_forget_secret: the marked copy's entry deleted by its id.
+dictation_secret_id() { printf '%s' "$dictation_secret" | sha256sum | cut -d' ' -f1; }
+dictation_forget_secret() { ipc vgs.clipboard invoke delete "$(dictation_secret_id)"; }
+dictation_secret_first() {
+  ipc vgs.clipboard invoke rows "" | py_reply 'import json,sys; secret=open(3).read(); rows=json.load(sys.stdin)["rows"]; print(bool(rows) and rows[0]["text"] == secret)' 3< <(printf '%s' "$dictation_secret")
+}
+# What the history's service says the clipboard holds: unread until its
+# watcher has reported the clipboard it found, then open, held, marked or
+# return.
+dictation_history_state() { ipc smoke readInstance service vgs.clipboard clipboard | py_reply 'import json,sys; print(json.load(sys.stdin)["holds"])'; }
+dictation_history_reads() { ipc smoke readInstance service vgs.clipboard clipboard | py_reply 'import json,sys; print("unread" if json.load(sys.stdin)["holds"] == "unread" else "read")'; }
+# What the stand-in's output did to the clipboard, in order.
+dictation_clip_log="$sandbox/voxtype-clipboard.log"
+dictation_clip_words() { if [[ -s $dictation_clip_log ]]; then tr '\n' ' ' <"$dictation_clip_log" | sed 's/ $//'; echo; else echo none; fi; }
+dictation_restore_settings() { python3 -c 'import sys,tomllib; o=tomllib.load(open(sys.argv[1],"rb"))["output"]; print(o["mode"], o["restore_clipboard"], o["restore_clipboard_delay_ms"])' "$home/.config/voxtype/config.toml"; }
+dictation_wtype_last() { if [[ -s $dictation_typed ]]; then tail -n 1 -- "$dictation_typed"; else echo none; fi; }
+# dictation_record LABEL WORDS: an ordinary recording that runs.
+# dictation_say LABEL WORDS: one whole dictation, up to its paste key.
+dictation_record() {
+  printf '%s' "$2" >"$dictation_words"
+  expect_poll "$1: the daemon is idle" "ready idle -" dictation_state acme.dictation
+  expect "$1: the recording starts" ok dictate acme.dictation start type
+  expect_poll "$1: the recording runs" "ready recording acme.dictation" dictation_state acme.dictation
+}
+dictation_say() {
+  dictation_record "$1" "$2"
+  expect "$1: the recording stops" ok dictate acme.dictation stop
+  expect_poll "$1: the words reach the paste key" "-d 10 -- $2" dictation_wtype_last
+}
+# dictation_put_back LABEL WORDS OUTPUT: one dictation over a copy that
+# stays out, until the service holds the copy put back. OUTPUT is what the
+# outputs since the case began did to the clipboard. The watcher reads a copy
+# from its source, so a copy overtaken before that leaves nothing to report:
+# no case copies on before the service has the last one. The restore waits
+# for the service to report the words, so `held` after it is the copy put
+# back and never the state from before the dictation.
+dictation_put_back() {
+  : >"$sandbox/voxtype-restore-hold"
+  dictation_say "$1" "$2"
+  expect_poll "$1: the words took the place of the earlier copy" return dictation_history_state
+  rm -f -- "${sandbox:?}/voxtype-restore-hold"
+  expect_poll "$1: the output put the earlier copy back" "$3" dictation_clip_words
+  expect_poll "$1: the earlier copy is on the clipboard again" True dictation_holds_secret
+  expect_poll "$1: the copy put back stays out" held dictation_history_state
+}
+# dictation_marked LABEL: a new marked copy on an open clipboard, and
+# nothing noted of an earlier output.
+dictation_marked() {
+  expect_poll "$1: the case starts on an open clipboard" open dictation_history_state
+  rm -f -- "${dictation_clip_log:?}" "${dictation_typed:?}"
+  dictation_secret="$(python3 -c 'import secrets; print("smoke", secrets.token_hex(16))')"
+  dictation_copy_marked
+  expect_poll "$1: the marked copy is on the clipboard" True dictation_holds_secret
+  expect_poll "$1: the marked copy stays out" marked dictation_history_state
+}
+# dictation_left_out LABEL: the history without the marked copy, and an open
+# clipboard for the next case. The watcher hands its copies over in order, so
+# a copy of an entry the history holds shows once every copy before it was
+# handled. The first of the two closes a window that still runs and is held
+# then. The second takes its place and leaves the clipboard open.
+dictation_known="known one"
+dictation_left_out() {
+  local copy
+  for copy in "known two" "known one"; do
+    dictation_copy "$copy"
+    expect_poll "$1: $copy is first in the history" "$copy" dictation_history_first
+  done
+  expect_poll "$1: the clipboard is open for the next case" open dictation_history_state
+  expect_poll "$1: the saved history holds the last copy first" "$dictation_known" dictation_saved_first
+  expect "$1: no history row holds the marked copy" False dictation_secret_listed
+  expect "$1: no file, log or argument holds the marked copy" False dictation_secret_kept
+}
 # The dictation directory's mode and how many files it holds.
 dictation_files() {
   [[ -d $dictation_dir ]] || { echo absent; return 0; }
@@ -432,10 +547,12 @@ expect "the fixture reads the paste output setting" ok dictate acme.dictation re
 expect_poll "the daemon is ready for the dictation history check" "ready idle -" dictation_state acme.dictation
 expect "clipboard history enables for the dictation check" ok ipc shell setPluginEnabled vgs.clipboard true
 expect_poll "the clipboard service is built" True record_exists vgs.clipboard
+expect_poll "the watcher has reported the clipboard it found" read dictation_history_reads
 nested_input_check wl-copy || return 1
 printf '%s' 'before dictation' | "${shell_env[@]}" wl-copy >/dev/null
 expect_poll "clipboard history captured the prior copy" 'before dictation' dictation_history_first
 : >"$sandbox/voxtype-check-clipboard"
+: >"$sandbox/voxtype-slow-output"
 
 expect "a text recording starts" ok dictate acme.dictation start text
 expect_poll "the state names the recording's holder" "ready recording acme.dictation" dictation_state acme.dictation
@@ -492,8 +609,135 @@ expect "the private turn stops" ok dictate acme.dictation stop
 expect_poll "the following private turn returns its text" '{"kind": "text", "text": "private after dictation"}' dictation_last acme.dictation
 expect "the following private turn does not replace the clipboard" 'before dictation' dictation_clipboard
 expect "the following private turn does not replace the history" 'before dictation' dictation_history_first
+
+# A marked copy on the clipboard before a dictation.
+rm -f -- "${sandbox:?}/voxtype-slow-output"
+expect "the stand-in answers as voxtype 2.0.0" "voxtype 2.0.0" "$shim/voxtype" --version
+expect "the shipped settings paste and restore the clipboard" "paste True 300" dictation_restore_settings
+dictation_copy "known two"
+expect_poll "the first known copy is recorded" "known two" dictation_history_first
+dictation_copy "known one"
+expect_poll "the second known copy is recorded" "known one" dictation_history_first
+
+dictation_marked "marked"
+dictation_put_back "marked" "words over a marked copy" "offered restored"
+dictation_left_out "marked"
+
+dictation_marked "copied again"
+dictation_put_back "copied again" "words before the same copy" "offered restored"
+expect "copied again: no history row holds it" False dictation_secret_listed
+dictation_copy "$dictation_secret"
+expect_poll "copied again: the same words without the mark are recorded" True dictation_secret_listed
+expect "copied again: their entry is deleted" ok dictation_forget_secret
+dictation_left_out "copied again"
+
+# The history has an entry of the copy, made without the mark. The user
+# deletes it while the copy a dictation put back is on the clipboard.
+dictation_marked "deleted entry"
+dictation_copy "$dictation_secret"
+expect_poll "deleted entry: the copy without the mark is recorded" True dictation_secret_listed
+dictation_copy_marked
+expect_poll "deleted entry: the marked copy took its place" marked dictation_history_state
+dictation_put_back "deleted entry, first" "words before the delete" "offered restored"
+expect "deleted entry: the entry is deleted" ok dictation_forget_secret
+expect "deleted entry: no history row holds it" False dictation_secret_listed
+dictation_put_back "deleted entry, second" "words after the delete" "offered restored offered restored"
+dictation_left_out "deleted entry"
+
+# The user takes the entry from the history himself and then deletes it.
+dictation_marked "entry taken again"
+dictation_copy "$dictation_secret"
+expect_poll "entry taken again: the copy without the mark is recorded" True dictation_secret_listed
+dictation_copy "$dictation_known"
+expect_poll "entry taken again: another copy is on the clipboard" "$dictation_known" dictation_history_first
+expect "entry taken again: the history puts the entry on the clipboard" ok ipc vgs.clipboard invoke copy "$(dictation_secret_id)"
+expect_poll "entry taken again: the entry is on the clipboard" True dictation_holds_secret
+expect_poll "entry taken again: the entry is first in the history" True dictation_secret_first
+expect "entry taken again: the entry is deleted" ok dictation_forget_secret
+expect "entry taken again: its copy stays out from then on" held dictation_history_state
+dictation_put_back "entry taken again" "words after the second delete" "offered restored"
+dictation_left_out "entry taken again"
+
+dictation_marked "cancelled"
+dictation_record "cancelled" "cancelled words"
+expect "cancelled: the recording is cancelled" ok dictate acme.dictation cancel
+expect_poll "cancelled: the daemon is idle again" "ready idle -" dictation_state acme.dictation
+expect "cancelled: the output left the clipboard alone" none dictation_clip_words
+expect "cancelled: the marked copy is still on the clipboard" True dictation_holds_secret
+dictation_left_out "cancelled"
+
+dictation_marked "no words"
+dictation_record "no words" ""
+expect "no words: the recording stops" ok dictate acme.dictation stop
+expect_poll "no words: the daemon is idle again" "ready idle -" dictation_state acme.dictation
+expect "no words: the output left the clipboard alone" none dictation_clip_words
+expect "no words: the marked copy is still on the clipboard" True dictation_holds_secret
+dictation_left_out "no words"
+
+dictation_marked "failed paste"
+: >"$sandbox/voxtype-paste-fail"
+dictation_say "failed paste" "words whose paste fails"
+expect_poll "failed paste: the words are copied instead" "offered copied" dictation_clip_words
+expect_poll "failed paste: the words are on the clipboard" "words whose paste fails" dictation_clipboard
+rm -f -- "${sandbox:?}/voxtype-paste-fail"
+dictation_left_out "failed paste"
+
+dictation_marked "in a row"
+dictation_put_back "in a row, first" "first of two" "offered restored"
+dictation_put_back "in a row, second" "second of two" "offered restored offered restored"
+dictation_left_out "in a row"
+
+# The restore hold keeps the first delay from running out, so the second
+# paste always comes first. With no offer of the daemon's own the first
+# words are still on the clipboard then, and the second paste takes the
+# saved copy over. With its own offer dropped the clipboard reads empty, so
+# the second paste saves nothing and nothing is put back.
+for dictation_overlap in "overlap" "overlap with its own offer"; do
+  dictation_marked "$dictation_overlap"
+  : >"$sandbox/voxtype-restore-hold"
+  if [[ $dictation_overlap == overlap ]]; then : >"$sandbox/voxtype-no-data-control"; fi
+  dictation_say "$dictation_overlap, first" "first, $dictation_overlap"
+  expect_poll "$dictation_overlap: the first words took the place of the earlier copy" return dictation_history_state
+  dictation_say "$dictation_overlap, second" "second, $dictation_overlap"
+  rm -f -- "${sandbox:?}/voxtype-restore-hold"
+  if [[ $dictation_overlap == overlap ]]; then
+    expect_poll "$dictation_overlap: one restore follows both outputs" "offered superseded offered restored" dictation_clip_words
+    expect_poll "$dictation_overlap: the earlier copy is on the clipboard again" True dictation_holds_secret
+    expect_poll "$dictation_overlap: the copy put back stays out" held dictation_history_state
+    rm -f -- "${sandbox:?}/voxtype-no-data-control"
+  else
+    expect_poll "$dictation_overlap: the second output has nothing to put back" "offered superseded offered unsaved" dictation_clip_words
+    expect_poll "$dictation_overlap: the second words stay on the clipboard" "second, $dictation_overlap" dictation_clipboard
+  fi
+  dictation_left_out "$dictation_overlap"
+done
+
+# A real wait: the service's own window of ten seconds ends in the running
+# shell.
+dictation_marked "after the window"
+dictation_copy_marked
+expect_poll "after the window: two marked copies open it" return dictation_history_state
+sleep 10.5
+dictation_copy "words after the window"
+expect_poll "after the window: an ordinary copy is recorded" "words after the window" dictation_history_first
+dictation_left_out "after the window"
+
+# The copy put back is the row's own here, so it outlives the shell.
+dictation_marked "new shell"
+dictation_copy_marked
+expect_poll "new shell: a second marked copy opens the window" return dictation_history_state
+dictation_copy "$dictation_secret"
+expect_poll "new shell: the copy put back stays out" held dictation_history_state
+stop_shell || :
+expect_poll "new shell: the stand-ins of the last shell are gone" "$dictation_none" dictation_processes all
+start_shell "$repo" "$sandbox/dictation-marked-copy.log"
+expect_poll "new shell: the clipboard service is built" True record_exists vgs.clipboard
+expect_poll "new shell: the copy its watcher finds stays out" held dictation_history_state
+expect "new shell: the copy is still on the clipboard" True dictation_holds_secret
+dictation_left_out "new shell"
+expect_poll "new shell: the daemon is ready" "ready idle -" dictation_state acme.dictation
 printf '%s' 'second turn' >"$dictation_words"
-rm -f -- "${sandbox:?}/voxtype-check-clipboard" "$sandbox/voxtype-clipboard-types" "$sandbox/voxtype-history-paste"
+rm -f -- "${sandbox:?}/voxtype-check-clipboard" "$sandbox/voxtype-clipboard-types" "$sandbox/voxtype-history-paste" "${dictation_clip_log:?}"
 expect "the fixture restores the type output setting" ok dictate acme.dictation restart
 expect_poll "the daemon is ready after the dictation history check" "ready idle -" dictation_state acme.dictation
 expect "clipboard history disables after the dictation check" ok ipc shell setPluginEnabled vgs.clipboard false

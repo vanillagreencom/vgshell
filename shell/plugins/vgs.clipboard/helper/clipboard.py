@@ -15,18 +15,24 @@ image copy's id, which is its file's name under images/.
 `wl-paste --watch` runs `capture` once for each copy, the first for the copy
 on the clipboard as the watcher starts, with the copy's state in
 CLIPBOARD_STATE and its data on stdin. Service.qml reads one JSON line from
-stdout for each copy recorded:
+stdout for each copy reported:
 
     {"type": "text", "id": SHA256, "time": SECONDS, "text": TEXT}
     {"type": "image", "id": SHA256, "time": SECONDS, "mime": MIME}
+    {"type": "marked"}
+    {"type": "empty"}
+
+`marked` is a copy its source marks as secret and `empty` a clipboard that
+holds nothing. Their lines name the kind alone, and no data is read.
 
 The non-secret data transfer is read to its end, used directly when its type is
 the recorded type, otherwise requesting that type after the first ends.
 Over-size data is drained without keeping it, within the capture deadline.
 An image's bytes are whole in images/<SHA256> before its line is printed. A
-copy that is not recorded prints nothing and exits 0: a secret, an empty or
-over-size copy, text that is not UTF-8 and a copy that offers neither plain
-text nor an image.
+copy that is not reported prints nothing and exits 0: an empty or over-size
+copy, text that is not UTF-8, a copy that offers neither plain text nor an
+image, and a copy whose place a marked one has taken by the time its types
+are read.
 
 `drop` deletes the named image files. `sweep` makes the directories, sets
 the modes and deletes every file under images/ that is not named, a file a
@@ -53,6 +59,9 @@ import time
 # A password manager adds this type to a copy it wants no history to keep,
 # and wl-paste states such a copy as CLIPBOARD_STATE=sensitive.
 SECRET_TYPE = "x-kde-passwordManagerHint"
+# The states of wl-paste 2.3.0 that come with no data to record, each with
+# the kind its line names (src/wl-paste.c, selection_callback).
+REPORTED = {"sensitive": "marked", "nil": "empty"}
 # The largest text copy and the largest image copy recorded, in bytes.
 TEXT_LIMIT = 1024 * 1024
 IMAGE_LIMIT = 16 * 1024 * 1024
@@ -118,6 +127,10 @@ def bounded(source, limit):
     while source.read(1024 * 1024):
         pass
     return None
+
+
+def report(kind):
+    print(json.dumps({"type": kind}), flush=True)
 
 
 def emit(kind, digest, **fields):
@@ -209,7 +222,10 @@ def capture(store):
     # The secret check comes before any read of the copy's data: the copy's
     # own state first, then the types the clipboard offers now.
     if state != "data":
+        if state in REPORTED:
+            report(REPORTED[state])
         return
+    # A mark among those types is a later copy's, which has its own run.
     types = offered()
     if SECRET_TYPE in types:
         return

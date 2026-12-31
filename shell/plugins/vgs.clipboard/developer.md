@@ -1,6 +1,6 @@
 # Clipboard developer reference
 
-Read when changing capture, history storage or key dispatch. [Service.qml](Service.qml) owns the history and IPC handlers. [ClipboardHistory.js](ClipboardHistory.js) owns entry validation, retention, row filtering and chord selection. The [manifest](manifest.json) owns shortcuts and entry points.
+Read when changing capture, history storage or key dispatch. [Service.qml](Service.qml) owns the history and IPC handlers. [ClipboardHistory.js](ClipboardHistory.js) owns entry validation, which copies stay out, retention, row filtering and chord selection. The [manifest](manifest.json) owns shortcuts and entry points.
 
 ## Capture and dispatch
 

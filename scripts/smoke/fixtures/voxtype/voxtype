@@ -41,6 +41,15 @@
 # start, stop, complete and cancel cues when feedback is on, except during
 # a recording started with --no-feedback. No sound is played.
 #
+# voxtype-check-clipboard makes each output go over the nested clipboard as
+# paste mode does, with the [output] settings of the user's own file:
+# deliver_paste below. voxtype-slow-output holds that output for 2 s before
+# its paste. voxtype-paste-fail fails the paste key once the words are on the
+# clipboard. voxtype-no-data-control leaves the daemon without an offer of
+# its own, so wl-copy holds the words. While voxtype-restore-hold exists the
+# restore delay does not run out. voxtype-clipboard.log lists what the output
+# did to the clipboard, one word a line and never copied text.
+#
 # rows/voice.sh's copy is a stub that sets the row's own files as the
 # voice_* variables and sources this file: the config and info verbs then
 # answer from the row's files.
@@ -124,10 +133,124 @@ cue() {
 }
 no_daemon() { printf '%s\n' 'Error: Voxtype daemon is not running.' >&2; exit 1; }
 
+# Paste mode's clipboard, in the order of v2.0.0's PasteOutput::output
+# (src/output/paste.rs) and src/output/clipboard_restore.rs. The daemon
+# saves the clipboard, offers the words with the secret mark, presses the
+# paste key and goes idle. The restore runs beside the daemon: after its
+# delay it reads that the clipboard still holds the words, drops the
+# daemon's own offer and only then puts the saved copy back through a plain
+# wl-copy, with no mark. A paste that starts before that ends the wait and
+# takes the saved copy over. Copied data stays in shell variables, as
+# base64 since a variable holds no NUL, and no argument or file names it.
+offer_pid="" restore_pid="" saved_mime="" saved_data="" pasted=""
+clip() { "$control/display-client" "$@"; }
+clip_event() { printf '%s\n' "$1" >>"$control/voxtype-clipboard.log"; }
+clip_text() { clip wl-paste --no-newline --type 'text/plain;charset=utf-8' 2>/dev/null | base64 -w0; }
+# snapshot and preferred_mime: the most specific text type, else the first.
+# An empty clipboard saves nothing.
+clip_save() {
+  local types kind
+  saved_mime="" saved_data=""
+  types="$(clip wl-paste --list-types 2>/dev/null)" || return 0
+  saved_mime="${types%%$'\n'*}"
+  for kind in 'text/plain;charset=utf-8' text/plain UTF8_STRING STRING TEXT; do
+    if [[ $'\n'$types$'\n' == *$'\n'"$kind"$'\n'* ]]; then saved_mime=$kind; break; fi
+  done
+  saved_data="$(clip wl-paste --no-newline --type "$saved_mime" 2>/dev/null | base64 -w0)"
+  [[ -n $saved_data ]] || saved_mime=""
+}
+clip_copy_words() { # copy_text_wl_copy, src/output/clipboard.rs
+  printf '%s' "$1" | clip wl-copy --type 'text/plain;charset=utf-8' --sensitive >/dev/null 2>&1
+}
+# clip_child PID: PID is a running child of the daemon, so it is not a
+# number another process has taken since.
+clip_child() { [[ -n $1 && $'\n'$(jobs -pr)$'\n' == *$'\n'"$1"$'\n'* ]]; }
+# WaylandPasteOffer: the daemon's own offer ends with its process, and the
+# compositor then holds no selection. The caller goes on once the words are
+# off the clipboard, so a second paste always finds it empty, as the real
+# output does.
+# A newer copy ends the offer by itself, so a caller proves it still runs:
+# the daemon by clip_child, the restore by the words it has just read.
+clip_drop_offer() {
+  kill -TERM "$offer_pid" 2>/dev/null
+  for _ in {1..100}; do
+    if [[ $(clip_text) != "$pasted" ]]; then offer_pid=""; return; fi
+    sleep 0.02
+  done
+  offer_pid=""
+  clip_event offer-stuck
+}
+clip_offer() {
+  offer_pid=""
+  if [[ -z $saved_mime || -e $control/voxtype-no-data-control ]]; then clip_copy_words "$1"; return; fi
+  # Called by its path, not through clip: a function in the background is
+  # one more shell, and the pid kept here would be that shell's.
+  "$control/display-client" wl-copy --foreground --type 'text/plain;charset=utf-8' --sensitive < <(printf '%s' "$1") >/dev/null 2>&1 &
+  offer_pid=$!
+  for _ in {1..100}; do [[ $(clip_text) != "$pasted" ]] || return 0; sleep 0.02; done
+  clip_event offer-failed
+}
+# schedule_restore's task. TERM ends it while the delay runs, which is how a
+# later paste takes the saved copy over; past the delay it runs to its end.
+clip_restore() { # DELAY_MS
+  sleep "$(($1 / 1000)).$(printf '%03d' $(($1 % 1000)))"
+  while [[ -e $control/voxtype-restore-hold ]]; do sleep "$POLL"; done
+  trap : TERM
+  if [[ $(clip_text) != "$pasted" ]]; then clip_event kept-newer; return; fi
+  [[ -z $offer_pid ]] || clip_drop_offer
+  printf '%s' "$saved_data" | base64 -d | clip wl-copy --type "$saved_mime" >/dev/null 2>&1
+  clip_event restored
+}
+# take_pending: true when the last paste's restore had not run yet.
+clip_take_pending() {
+  local status=0
+  [[ -n $restore_pid ]] || return 1
+  if clip_child "$restore_pid"; then kill -TERM "$restore_pid" 2>/dev/null; fi
+  wait "$restore_pid" 2>/dev/null || status=$?
+  restore_pid=""
+  if ((status == 143)); then
+    if clip_child "$offer_pid"; then clip_drop_offer; fi
+    clip_event superseded
+    return 0
+  fi
+  offer_pid=""
+  return 1
+}
+deliver_paste() { # WORDS
+  local settings restore delay last_mime="" last_data="" last_pasted=""
+  settings="$(python3 -c 'import sys,tomllib; o=tomllib.load(open(sys.argv[1],"rb"))["output"]; print(str(o.get("restore_clipboard", False)).lower(), o.get("restore_clipboard_delay_ms", 200))' "${XDG_CONFIG_HOME:?}/voxtype/config.toml")" || exit 1
+  read -r restore delay <<<"$settings"
+  if [[ $restore == true ]]; then
+    if clip_take_pending; then last_mime=$saved_mime last_data=$saved_data last_pasted=$pasted; fi
+    clip_save
+    # merge_pending: the last paste's words are not the user's copy.
+    if [[ -n $last_mime && $saved_data == "$last_pasted" ]]; then saved_mime=$last_mime saved_data=$last_data; fi
+  else
+    saved_mime="" saved_data=""
+  fi
+  pasted="$(printf '%s' "$1" | base64 -w0)"
+  clip_offer "$1"
+  clip_event offered
+  clip wl-paste --list-types >"$control/voxtype-clipboard-types" 2>/dev/null
+  "$(dirname -- "$0")/wtype" -d 10 -- "$1"
+  if [[ -e $control/voxtype-paste-fail ]]; then
+    # The error drops the offer, and the chain's clipboard method copies
+    # the words again. Nothing is restored (src/output/mod.rs, run_chain).
+    if clip_child "$offer_pid"; then clip_drop_offer; fi
+    clip_copy_words "$1"
+    clip_event copied
+  elif [[ -n $saved_mime ]]; then
+    clip_restore "$delay" >/dev/null 2>&1 &
+    restore_pid=$!
+  else
+    clip_event unsaved
+  fi
+}
+
 # The recording's words go to the override's file with its sidecar, or
 # through the wtype stand-in with no override; no words write nothing.
 deliver() {
-  local words hook prior target=""
+  local words hook target=""
   words="$(cat -- "$control/voxtype-words" 2>/dev/null)" || words=""
   [[ -e $override ]] && target="$(cat -- "$override")"
   # v2.0.0 runs post-processing before consuming the output override,
@@ -146,21 +269,13 @@ deliver() {
     printf '{"status":"ok","chars":%s}\n' "${#words}" >"${target#file:}.done"
     if [[ ${1:-} == cap ]]; then printf 'file\n' >"$control/voxtype-cap-delivery"; fi
   else
-    # In the dictation row, model v2.0.0's paste/clipboard offer
-    # (src/output/clipboard.rs, copy_text_wl_copy). Keep it available
-    # for the row to verify the MIME mark even without a paste target.
     if [[ -e $control/voxtype-check-clipboard ]]; then
       # A user's pre_output_command runs after post-processing and before
       # the paste, for as long as it takes (src/output/mod.rs:1036-1042).
-      sleep 2
-      prior="$("$control/display-client" wl-paste --no-newline)"
-      printf '%s' "$words" | "$control/display-client" wl-copy --type 'text/plain;charset=utf-8' --sensitive >/dev/null
-      "$control/display-client" wl-paste --list-types >"$control/voxtype-clipboard-types"
-    fi
-    "$(dirname -- "$0")/wtype" -d 10 -- "$words"
-    if [[ -e $control/voxtype-check-clipboard ]]; then
-      sleep 0.3
-      printf '%s' "$prior" | "$control/display-client" wl-copy --type 'text/plain;charset=utf-8' >/dev/null
+      [[ ! -e $control/voxtype-slow-output ]] || sleep 2
+      deliver_paste "$words"
+    else
+      "$(dirname -- "$0")/wtype" -d 10 -- "$words"
     fi
   fi
   cue complete
@@ -221,7 +336,7 @@ run_daemon() {
   printf '%s\n' "$$" >"$lock"
   trap on_start USR1
   trap on_stop USR2
-  trap 'rm -f -- "${run:?}/state"; note stopped; exit 0' TERM INT
+  trap 'clip_take_pending; rm -f -- "${run:?}/state"; note stopped; exit 0' TERM INT
   note started
   while [[ -e $control/voxtype-loading ]]; do
     sleep "$POLL" &

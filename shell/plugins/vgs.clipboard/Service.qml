@@ -24,6 +24,12 @@ import "ClipboardHistory.js" as History
 // helper goes through one queue, one at a time and in order: a file is
 // deleted only while no entry names it.
 //
+// A copy marked as secret stays out of the history, and so does a copy that
+// can be such a one put back with no mark: History.followed decides it from
+// the reports alone. A copy that stays out is not logged, its length
+// included, no property keeps its text or id, and an image's file goes at
+// once.
+//
 // A paste puts the entry on the clipboard, hides the overlay, asks the core
 // which window has the keyboard and sends that window the paste key. No key
 // goes out unless the core names a terminal or an application; the entry
@@ -44,6 +50,9 @@ Item {
     property var registeredWith: null
     // The history, newest first.
     property var entries: []
+    // What the clipboard holds, History.followed's.
+    property var clipboard: History.clipboard("unread")
+    // The id of the last ordinary copy, "" for one that stays out.
     property string lastClipboardCopy: ""
     property var expectedRestore: null
     property double newestDictationTurn: 0
@@ -106,39 +115,59 @@ Item {
     }
 
     // Make NEXT the history, write it and delete the image files it left.
+    // An entry of the last copy that goes with it makes that copy one that
+    // stays out, and its id goes too.
     function keep(next) {
         if (store !== "ready") return refused("store=" + store, "Clipboard history did not change", store === "failed" ? "The history folder cannot be used." : "The history is still loading.");
-        unusedFiles = History.unused(unusedFiles.concat(History.files(entries)), next);
+        const files = History.files(entries);
+        if (History.find(entries, lastClipboardCopy) !== null && History.find(next, lastClipboardCopy) === null) {
+            clipboard = History.deleted(clipboard, Date.now());
+            if (expectedRestore !== null && expectedRestore.id === lastClipboardCopy) expectedRestore = null;
+            lastClipboardCopy = "";
+        }
         entries = next;
         if (!jobs.some(waiting => waiting.name === "save"))
             run("save", () => ({ args: ["save"], input: History.serialize(root.entries) }), code => {
                 if (code !== 0) root.notice("Clipboard history is not saved", "The history file cannot be written.", false);
             });
+        release(files);
+        return "ok";
+    }
+
+    // Delete the image files of NAMES that no entry names.
+    function release(names) {
+        unusedFiles = History.unused(unusedFiles.concat(names), entries);
         if (unusedFiles.length > 0 && !jobs.some(waiting => waiting.name === "drop"))
             run("drop", () => {
                 const names = History.unused(root.unusedFiles, root.entries);
                 root.unusedFiles = [];
                 return names.length === 0 ? null : { args: ["drop"].concat(names), input: null };
             }, null);
-        return "ok";
     }
 
     function change(id, next) {
         return History.find(entries, id) === null ? unknownEntry() : keep(next);
     }
 
-    // One line of the watcher: a copy to record. A line the judge refuses
-    // is counted, never printed, since it may hold copied data.
+    // One line of the watcher: what the clipboard holds now. A line the
+    // judge refuses is counted, never printed, since it may hold copied data.
     function captured(line) {
-        const entry = History.captured(line);
-        if (entry === null) console.warn("clipboard: capture line refused length=" + line.length);
-        else {
-            const restored = expectedRestore !== null && expectedRestore.id === entry.id &&
-                Date.now() <= expectedRestore.expires && History.find(entries, entry.id) !== null;
-            expectedRestore = null;
-            lastClipboardCopy = entry.id;
-            if (!restored) keep(History.record(entries, entry));
+        const report = History.reported(line);
+        if (report === null) {
+            console.warn("clipboard: capture line refused length=" + line.length);
+            return;
         }
+        const entry = report.entry;
+        const known = entry !== null && History.find(entries, entry.id) !== null;
+        const step = History.followed(clipboard, report.kind, known, Date.now());
+        clipboard = step.clipboard;
+        if (entry === null) return;
+        const restored = known && expectedRestore !== null && expectedRestore.id === entry.id &&
+            Date.now() <= expectedRestore.expires;
+        expectedRestore = null;
+        lastClipboardCopy = step.taken ? entry.id : "";
+        if (!step.taken) release(History.files([entry]));
+        else if (!restored) keep(History.record(entries, entry));
     }
 
     function dictated(line) {
@@ -333,6 +362,9 @@ Item {
         // only this signal, and `exited` fires with the process already
         // cleared.
         onRunningChanged: {
+            // The next watcher first reports the copy it finds, which can
+            // be any copy, so nothing is known until then.
+            if (!running) root.clipboard = History.clipboard("unread");
             if (running || !root.watching) return;
             console.warn("clipboard: watcher ended, started again in " + retry.interval + " ms");
             retry.restart();
@@ -367,6 +399,10 @@ Item {
             if (running || root.job === null) return;
             const ended = root.job;
             root.job = null;
+            // A drop names the image files it deleted, and a Process keeps its
+            // last command:
+            // https://quickshell.org/docs/v0.3.1/types/Quickshell.Io/Process/
+            command = [];
             if (ended.code !== 0) console.warn("clipboard: " + ended.name + " failed exit=" + (ended.code === null ? "not-started" : ended.code) + " " + helperErrors.text.trim());
             if (ended.done !== null) ended.done(ended.code);
             root.next();
