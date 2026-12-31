@@ -432,8 +432,7 @@ FocusScope {
         onAddWanted: if (page !== null && page.row !== null) page.panel.addChoice(pluginId, key)
         onPreviewWanted: value => { if (page !== null && page.row !== null) page.panel.previewChoice(pluginId, key, value); }
         width: parent === null ? 0 : parent.width
-        boxed: true
-        padsRows: true
+        rowStyle: "settings"
         // The editor and each extra have the section's row dividers.
         Loader {
             id: editor
@@ -868,8 +867,7 @@ FocusScope {
 
                     // The fields of no group, in one list.
                     GroupList {
-                        boxed: true
-                        padsRows: true
+                        rowStyle: "settings"
                         width: parent.width
                         visible: page.fields.length > 0
 
@@ -913,8 +911,7 @@ FocusScope {
                             title: section.modelData.group
 
                             GroupList {
-                                boxed: true
-                                padsRows: true
+                                rowStyle: "settings"
                                 width: section.width
 
                                 Repeater {
@@ -1067,8 +1064,7 @@ FocusScope {
                                 : "Other shortcuts stop working while this field listens.\nIt stops after " + Math.round(page.panel.capture.timeoutMs / 1000) + " seconds so your shortcuts work again."
 
                             GroupList {
-                                boxed: true
-                                padsRows: true
+                                rowStyle: "settings"
                                 width: keysSection.width
 
                                 FirstView.Rows {
@@ -1117,8 +1113,7 @@ FocusScope {
                             width: parent.width
                             title: Steps.EXTRAS_TITLE
                             GroupList {
-                                boxed: true
-                                padsRows: true
+                                rowStyle: "settings"
                                 width: extrasSection.width
                                 FirstView.Rows {
                                     id: extrasPart
@@ -1136,8 +1131,7 @@ FocusScope {
                     FirstView.Block {
                         visible: page.paneHolder !== null || page.moreSettings.length > 0
                         GroupList {
-                            boxed: true
-                            padsRows: true
+                            rowStyle: "settings"
                             width: parent.width
 
                             Field {
@@ -1205,8 +1199,7 @@ FocusScope {
                             // Each entry is one group, divided from the next.
                             GroupList {
                                 id: statusRows
-                                boxed: true
-                                padsRows: true
+                                rowStyle: "settings"
                                 width: statusSection.width
 
                                 Repeater {
@@ -1264,7 +1257,7 @@ FocusScope {
                     GroupList {
                         id: toolsRow
                         readonly property var view: Steps.toolsView(page.row === null ? [] : page.row.requirements)
-                        boxed: true
+                        rowStyle: "entries"
                         width: parent.width
                         visible: view.tools.length > 0
                         Disclosure {
@@ -1294,8 +1287,7 @@ FocusScope {
                         GroupList {
                             id: about
                             readonly property bool added: page.row !== null && page.row.source === "installed"
-                            boxed: true
-                            padsRows: true
+                            rowStyle: "settings"
                             width: parent.width
 
                             Repeater {

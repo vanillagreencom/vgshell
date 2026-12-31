@@ -510,11 +510,10 @@ var TOKENS = {
     // A list of groups, such as a Status section's entries: the lines of
     // one group sit `row.lineGap` apart, groups sit `gap` apart, and a
     // hairline in `divider`, a tenth of the foreground over whatever it
-    // sits on, is centred in each gap. A box that pads its rows leaves
-    // `paddingX` at each side of a row and `paddingY` above and below it.
+    // sits on, is centred in each gap. Settings rows leave `paddingY`
+    // above and below each row.
     groupList: {
         gap: length("{stack.group}"),
-        paddingX: length("{row.paddingX}"),
         paddingY: length("{space.sm}"),
         divider: color("alpha({palette.foreground}, 0.1)")
     },

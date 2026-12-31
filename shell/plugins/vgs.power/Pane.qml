@@ -207,8 +207,7 @@ FocusScope {
             title: "Idle prevention"
 
             GroupList {
-                boxed: true
-                padsRows: true
+                rowStyle: "settings"
                 StayAwake {
                     id: stayAwake
                     width: parent.width
@@ -238,8 +237,7 @@ FocusScope {
             description: stayAwake.active ? "Displays and locking follow your Stay awake settings." : "Each time counts from your last input."
 
             GroupList {
-                boxed: true
-                padsRows: true
+                rowStyle: "settings"
                 // Rows keyed by stage name (a ScriptModel) keep each row while the record
                 // and the editors are replaced whole on every change.
                 FirstView.Rows {
@@ -305,8 +303,7 @@ FocusScope {
                 title: modelData.name
 
                 GroupList {
-                    boxed: true
-                    padsRows: true
+                    rowStyle: "settings"
                     FirstView.Rows {
                         values: group.keys
 
@@ -393,8 +390,7 @@ FocusScope {
             title: "Hard disks"
 
             GroupList {
-                boxed: true
-                padsRows: true
+                rowStyle: "settings"
                 Field {
                     width: parent.width
                     inline: true
@@ -439,8 +435,7 @@ FocusScope {
             title: "Wake"
 
             GroupList {
-                boxed: true
-                padsRows: true
+                rowStyle: "settings"
                 Field {
                     width: parent.width
                     inline: true

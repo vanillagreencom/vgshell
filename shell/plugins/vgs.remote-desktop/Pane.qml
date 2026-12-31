@@ -53,8 +53,7 @@ FocusScope {
             title: "This computer"
 
             GroupList {
-                boxed: true
-                padsRows: true
+                rowStyle: "settings"
                 Field {
                     width: parent.width
                     inline: true

@@ -452,8 +452,7 @@ FocusScope {
             width: parent.width
             title: "Updates"
             GroupList {
-                boxed: true
-                padsRows: true
+                rowStyle: "settings"
                 Field {
                     width: parent.width
                     label: "Check every"

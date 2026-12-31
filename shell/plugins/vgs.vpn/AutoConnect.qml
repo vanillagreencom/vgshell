@@ -48,8 +48,7 @@ Column {
         title: root.schema.autoConnect === undefined ? "" : root.schema.autoConnect.group
 
         GroupList {
-            boxed: true
-            padsRows: true
+            rowStyle: "settings"
             Field {
                 width: parent.width
                 inline: true

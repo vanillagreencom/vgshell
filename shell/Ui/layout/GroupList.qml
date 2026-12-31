@@ -23,25 +23,24 @@ import qs.Ui
 // divided alike whatever holds it. `inkAbove` and `inkBelow` are where
 // the first shown group's drawn content starts and the last one's ends, so
 // an outer list and a section after the list measure from that ink.
-// `boxed` puts the groups in one full-width row list: the hairline
-// between two runs from side to side on the upper row's own bottom edge,
-// after its padding. Each row pads itself, as an entry with a plate of
-// its own does, or takes `groupList.paddingY` above and below it while
-// `padsRows` holds. The sides align with the section title.
+// `rowStyle` selects the default ink-spaced groups, self-padded entries,
+// or settings rows. A row divider spans the list on the upper row's
+// bottom edge after its padding. Settings rows take `groupList.paddingY`
+// above and below and align with the section title.
 Item {
     id: root
 
     default property alias groups: column.data
 
-    property bool boxed: false
-    property bool padsRows: false
-    readonly property real rowPadding: boxed && padsRows ? Theme.groupList.paddingY : 0
+    property string rowStyle: "groups"
+    readonly property bool dividedRows: rowStyle !== "groups"
+    readonly property real rowPadding: rowStyle === "settings" ? Theme.groupList.paddingY : 0
     // A nested list shares its outer edges with its parent's row. Only the
     // parent pads those edges, so a setting and its extras have one pitch.
     readonly property real edgePadding: parent !== null && parent.parent instanceof GroupList && parent.parent.rowPadding > 0 ? 0 : rowPadding
 
-    readonly property real inkAbove: boxed ? 0 : column.shown.length === 0 ? 0 : Theme.inkAbove(column.shown[0])
-    readonly property real inkBelow: boxed ? 0 : height - column.height + (column.shown.length === 0 ? 0 : Theme.inkBelow(column.shown[column.shown.length - 1]))
+    readonly property real inkAbove: dividedRows || column.shown.length === 0 ? 0 : Theme.inkAbove(column.shown[0])
+    readonly property real inkBelow: dividedRows ? 0 : height - column.height + (column.shown.length === 0 ? 0 : Theme.inkBelow(column.shown[column.shown.length - 1]))
     // How far a heading over a group list of its own starts its ink below
     // where its rows start theirs, in whole pixels; 0 for any other group.
     function headingLift(group) {
@@ -51,7 +50,7 @@ Item {
     }
     // The y of each hairline, one per gap between two shown groups.
     readonly property var hairlines: column.shown.slice(1).map((child, i) => {
-        if (boxed) return column.y + column.tops[i + 1] - rowPadding - Theme.divider.thickness;
+        if (dividedRows) return column.y + column.tops[i + 1] - rowPadding - Theme.divider.thickness;
         const above = column.tops[i] + column.shown[i].height - Theme.inkBelow(column.shown[i]);
         return Math.round((above + column.tops[i + 1] + Theme.inkAbove(child) - Theme.divider.thickness) / 2);
     })
@@ -76,7 +75,7 @@ Item {
             const out = [];
             let y = root.edgePadding;
             shown.forEach((child, i) => {
-                if (i > 0) y += root.boxed ? 2 * root.rowPadding + Theme.divider.thickness : Theme.groupList.gap - root.headingLift(child);
+                if (i > 0) y += root.dividedRows ? 2 * root.rowPadding + Theme.divider.thickness : Theme.groupList.gap - root.headingLift(child);
                 out.push(y);
                 y += child.height;
             });
