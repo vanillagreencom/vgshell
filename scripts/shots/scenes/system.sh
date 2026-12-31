@@ -237,8 +237,14 @@ PYKEYBOARD
     take "system-$1-keyboard-widget-menu"
     type_keys -k Home -k Down -k Return || fail "opening Keyboard Controls from its widget menu failed"
     expect_poll "the widget action opens the typed Keyboard panel" '[["us", ""], ["de", "nodeadkeys"]]' keyboard_shot_panel_sources
-    expect "the panel takes source-list focus" '["DeviceRow","English (US)"]' ipc smoke activeFocusItem panel vgs.keyboard
-    type_keys -M shift -k F10 -m shift || fail "opening the Keyboard input source menu failed"
+    # A before tree's list is a DeviceList, whose row opens its menu.
+    if tree_has shell/plugins/vgs.keyboard/KeyboardControls.qml "DeviceList {"; then
+      expect "the panel takes source-list focus" '["DeviceRow","English (US)"]' ipc smoke activeFocusItem panel vgs.keyboard
+      type_keys -M shift -k F10 -m shift || fail "opening the Keyboard input source menu failed"
+    else
+      expect "the panel takes the first source's menu button" '["IconButton","More actions for English (US)"]' ipc smoke activeFocusItem panel vgs.keyboard
+      type_keys -k Return || fail "opening the Keyboard input source menu failed"
+    fi
     expect_poll "the source menu opens with the Remove entry" True keyboard_shot_source_menu
     take "system-$1-keyboard-panel-menu"
     type_keys -k Escape || fail "closing the Keyboard input source menu failed"

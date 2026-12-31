@@ -215,8 +215,8 @@ Item {
         }
     }
 
-    // A section ending in a row action, as a list setting's Add row and
-    // Jarvis's key rows draw, then the next section. `holder` "flow" sets
+    // A section ending in a row action, as Jarvis's key rows draw, then the
+    // next section. `holder` "flow" sets
     // it in a Flow, as a plugin page's More setup row does; "boxed" wraps
     // it in a plain Item, whose ink the spacing reads as its box.
     Component {
@@ -224,7 +224,7 @@ Item {
         Column {
             id: actionPage
             property string tone: "accent"
-            property string label: "Add"
+            property string label: "Sign in"
             // "plain", "flow", as a plugin page's More setup row holds its
             // actions, or "boxed".
             property string holder: "plain"
@@ -233,7 +233,7 @@ Item {
             Section {
                 title: "Sources"
                 Field {
-                    label: "None yet"
+                    label: "Account"
                     inline: true
                     width: parent.width
                     RowAction { visible: actionPage.holder === "plain"; text: actionPage.label; tone: actionPage.tone }
@@ -415,6 +415,30 @@ Item {
                 verify(Math.abs(gap - Theme.stack.heading) <= root.tolerance,
                     data.id + ": \"" + label.text + "\" sits " + gap + " px under the ink above, not " + Theme.stack.heading);
             }
+        }
+
+        // The first title of a page stands at one distance from the tabs,
+        // whichever group it heads: with a missing required tool that is
+        // Needs attention, and without one the page's own first group.
+        function test_the_first_title_stands_at_one_distance_from_the_tabs_data() {
+            return root.pages.concat(["vgs.jarvis"]).map(id => ({ tag: id, id: id }));
+        }
+        function test_the_first_title_stands_at_one_distance_from_the_tabs(data) {
+            const tops = [];
+            for (const missing of [false, true]) {
+                const row = rowOf(data.id);
+                if (missing) row.requirements = PluginLogic.requirementRows({ requirements: PluginLogic.normalRequirements([{ command: "node", purpose: "Reads your usage" }]) }, ["node"], {});
+                const page = createTemporaryObject(pageComponent, root, { row: row });
+                verify(page !== null);
+                tryVerify(() => headings(page).length > 0, 2000);
+                verify(renderedFrame(page));
+                const tabs = descendants(page).find(item => item instanceof TabPages);
+                const first = headings(page).reduce((a, b) => a.mapToItem(tabs, 0, 0).y <= b.mapToItem(tabs, 0, 0).y ? a : b);
+                compare(displayedText(first) === "Needs attention", missing, "the group stands first only while something needs the user");
+                tops.push(first.mapToItem(tabs, 0, first.capTop()).y);
+                page.visible = false;
+            }
+            compare(tops[1], tops[0]);
         }
 
         function test_the_token_moves_the_space() {

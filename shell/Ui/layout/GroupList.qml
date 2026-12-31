@@ -36,8 +36,8 @@ Item {
     readonly property bool dividedRows: rowStyle !== "groups"
     readonly property real rowPadding: rowStyle === "settings" ? Theme.groupList.paddingY : 0
     // A nested list shares its outer edges with its parent's row. Only the
-    // parent pads those edges, so a setting and its extras have one pitch.
-    readonly property real edgePadding: parent !== null && parent.parent instanceof GroupList && parent.parent.rowPadding > 0 ? 0 : rowPadding
+    // parent spaces those edges, so a setting and its extras have one pitch.
+    readonly property real edgePadding: parent !== null && parent.parent instanceof GroupList ? 0 : rowPadding
 
     // A settings list has no plate. The surrounding heading measures
     // from the last control's ink, including the list's unused padding.

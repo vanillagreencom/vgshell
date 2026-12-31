@@ -28,18 +28,32 @@ function isPlainObject(value) {
 // draws every field, no `addChoice` or `preview`, since an
 // item draws a plain control (ListField), and no field named `name`, which
 // every item holds as its unique NAME_PATTERN name. `defaults` names no
-// other field.
-// Any other entry carries neither key.
+// other field. `noun`, optional, is what one item is called inside a
+// sentence, such as "backup model": the page's Add backup model reads it.
+// `summary`, optional, names the item fields a closed item reads, in order.
+// Any other entry carries none of these keys.
 // The schema keys of a field the page draws beyond a plain control, which
 // an item's field cannot declare.
 var ITEM_PLAIN_KEYS = ["addChoice", "preview"];
+// A short phrase of printable characters, as it stands after Add.
+var NOUN = /^[^\s\u0000-\u001f\u007f-\u009f\u2028\u2029](?:[^\u0000-\u001f\u007f-\u009f\u2028\u2029]{0,30}[^\s.\u0000-\u001f\u007f-\u009f\u2028\u2029])?$/;
 function listEntryError(entry, at, status, schemaError) {
     if (entry.type !== "list")
-        return entry.items !== undefined || entry.defaults !== undefined ? at + ".items and .defaults need type list" : "";
+        return entry.items !== undefined || entry.defaults !== undefined || entry.noun !== undefined || entry.summary !== undefined
+            ? at + ".items, .defaults, .noun and .summary need type list" : "";
+    if (entry.noun !== undefined && (typeof entry.noun !== "string" || !NOUN.test(entry.noun)))
+        return at + ".noun must be a printable phrase of at most 32 characters with no full stop";
     if (!isPlainObject(entry.items) || Object.keys(entry.items).length === 0)
         return at + ".items must be a non-empty object";
     if (!isPlainObject(entry.defaults))
         return at + ".defaults must be an object";
+    if (entry.summary !== undefined && (!Array.isArray(entry.summary) || entry.summary.length === 0))
+        return at + ".summary must be a non-empty array of item fields";
+    var stray = (entry.summary || []).find(function (field, index) {
+        return typeof field !== "string" || !hasOwn(entry.items, field) || entry.summary.indexOf(field) !== index;
+    });
+    if (stray !== undefined)
+        return at + ".summary must name declared item fields once each, got " + JSON.stringify(stray);
     var fields = Object.keys(entry.items);
     for (var i = 0; i < fields.length; i++) {
         if (fields[i] === "name")

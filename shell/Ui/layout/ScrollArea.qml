@@ -178,7 +178,7 @@ Flickable {
         // focus enters it from outside, including a retained flyout whose
         // close was canceled. Focus that falls back to it from an item
         // inside, as when the row that held it leaves, keeps the place
-        // (tst_listfield_remove.qml), and so does a shrink.
+        // (tst_entrylist.qml), and so does a shrink.
         // TextArea is a TextEdit, not a FocusScope, and still needs reveal
         // when its text grows past the viewport (tst_scroll.qml).
         if (item instanceof FocusScope && item.height > contentClip.height) {

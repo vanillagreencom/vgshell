@@ -30,6 +30,8 @@
     "pads": {
       "type": "list",
       "label": "Pads",
+      "noun": "pad",
+      "summary": ["command"],
       "description": "Each pad's shortcut is under [Keys](page:vgs.scratchpads/Settings)",
       "items": {
         "command": {

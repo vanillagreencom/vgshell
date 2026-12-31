@@ -15,10 +15,10 @@ import "../../shell/plugins/vgs.settings"
 // state, with its tone's mark, the secondary line and a small button per
 // row action, `space.md` apart ink to ink, inside `listItem.paddingX` of
 // box above and below; a row without a state or a secondary line leaves
-// no room for it. Remove stands in the row's menu, named for its row, and
-// the dots' ink ends on the list's edge. Each button and menu entry hands
+// no room for it. Remove is the cross at the row's end, named for its row,
+// its ink on the row's side padding. Each button and cross hands
 // the manager the entry, the row's id and the row action, and opens no
-// folder. Add stands under the list and acts on the entry alone. The reply
+// folder. Add is the list's last row and acts on the entry alone. The reply
 // of the list's last press reads under it. While the plugin is off,
 // Settings omits the list and a list on Details says the plugin is off.
 // The window's capabilities record each act.
@@ -33,9 +33,10 @@ Item {
         hint: "Each pair keeps one Google Drive folder and one folder on this computer the same",
         action: { label: "Add a folder pair", tui: "add" },
         rowActions: { initialize: { label: "Set up two-way sync", tui: "initialize" }, remove: { label: "Remove", tui: "remove", tone: "danger" } } })
-    // acme.muted's entry: rows with a name and one action that removes nothing.
+    // acme.muted's entry: rows with a name and one action, which takes the
+    // row off the list.
     readonly property var mutedEntry: ({ type: "rows", label: "Muted programs", settings: true, icon: "bell-off", hint: "You get no crash notifications for these programs",
-        rowActions: { unmute: { label: "Unmute", tui: "unmute" } } })
+        rowActions: { unmute: { label: "Unmute", tui: "unmute", tone: "danger" } } })
     readonly property var factsEntry: ({ type: "rows", label: "Folder pairs", icon: "folder-sync" })
     // acme.rows's entry with its actions, placed on Details.
     readonly property var detailsEntry: ({ type: "rows", label: "Folder pairs", icon: "folder-sync",
@@ -61,6 +62,7 @@ Item {
             pluginRow("acme.rows", pairsEntry, { pairs: pairs }, {}),
             pluginRow("acme.muted", mutedEntry, { pairs: [{ id: "crashy", label: "crashy", actions: ["unmute"] }] }, {}),
             pluginRow("acme.empty", pairsEntry, { pairs: [] }, {}),
+            pluginRow("acme.none", mutedEntry, { pairs: [] }, {}),
             pluginRow("acme.waiting", pairsEntry, {}, {}),
             pluginRow("acme.off", pairsEntry, {}, { enabled: false }),
             pluginRow("acme.cached", pairsEntry, { pairs: pairs }, { enabled: false }),
@@ -97,9 +99,6 @@ Item {
         readonly property var tui: fakeTui
     }
     Component { id: windowComponent; Window { shell: fakeShell } }
-    // A plain row of the same name and mark, for where a passive stacked
-    // row draws its name's line.
-    Component { id: plainRowComponent; ContentRow { width: 300; text: "crashy"; iconName: "bell-off" } }
     UnitCase {
         name: "settingsRows"
         when: windowShown
@@ -128,13 +127,11 @@ Item {
         function lines(window) { return descendants(listOf(window)).filter(item => item instanceof ContentRow && item.visible); }
         function actionsOf(line) { return descendants(line).filter(item => item instanceof Button && !(item instanceof IconButton) && item.visible); }
         function moreOf(line) { return descendants(line).find(item => item instanceof IconButton && item.visible); }
-        function menuOf(line) { return descendants(line).find(item => item instanceof Menu); }
-        function menuTexts(line) { return menuOf(line).items().map(entry => [entry.text, entry.iconName]); }
         // Where a line's drawn ink starts and ends, in the row's frame.
         function inkTop(line, item) { return item.mapToItem(line, 0, 0).y + Theme.inkAbove(item); }
         function inkBottom(line, item) { return item.mapToItem(line, 0, item.height).y - Theme.inkBelow(item); }
         function labelOf(line, text) { return displayedTextItems(line).find(item => displayedText(item) === text); }
-        function addOf(window) { return descendants(listOf(window)).find(item => item instanceof Button && item.visible && item.text === "Add a folder pair"); }
+        function addOf(window) { return descendants(listOf(window)).find(item => item instanceof NavigationRow && item.visible && item.text === "Add a folder pair"); }
         // Qt takes the cursor over an item from a handler of the item that
         // sets a cursor shape and is hovered; with none, the arrow shows.
         function showsHand(item, x) {
@@ -159,22 +156,18 @@ Item {
             compare(descendants(listOf(window)).filter(item => item instanceof Badge && item.visible).length, 0, "no state is a chip");
             verify(Qt.colorEqual(labelOf(drawn[0], "1 to review").color, Theme.color.warning), "a state that needs the user reads in its tone");
             verify(Qt.colorEqual(labelOf(drawn[1], "Up to date").color, Theme.text.itemHint.color), "a calm state reads in the hint colour");
-            // A needed step is a small secondary button; Remove stands in the
-            // row's menu, named Remove alone, led by the trash mark.
+            // A needed step is a small secondary button; Remove is the cross
+            // at the row's end, so a screen reader hears which row it removes.
             compare(drawn.map(line => actionsOf(line).map(action => [action.text, action.size, action.variant])), [[["Set up two-way sync", "sm", "secondary"]], [], []]);
-            compare(drawn.map(line => menuTexts(line)), root.pairs.map(pair => [["Remove", "trash"]]));
-            compare(drawn.map(line => moreOf(line).label), root.pairs.map(pair => "More actions for " + pair.label));
-            compare(drawn.map(line => menuOf(line).items().map(entry => entry.Accessible.name)), root.pairs.map(pair => ["Remove " + pair.label]), "a screen reader hears which row Remove removes");
-            verify(addOf(window) !== undefined, "Add stands under the list");
-            compare(addOf(window).variant, "secondary");
-            // The dots' ink, not their square, ends on the list's edge, or a
-            // plated row's side padding inside it.
+            compare(drawn.map(line => [moreOf(line).iconName, moreOf(line).label]), root.pairs.map(pair => ["x", "Remove " + pair.label]));
+            verify(addOf(window) !== undefined, "Add is a row of the list");
+            // The cross's ink, not its square, ends at the row's side padding.
             compare(drawn.map(line => Math.round(moreOf(line).mapToItem(listOf(window), moreOf(line).width - moreOf(line).glyphEnd, 0).x)),
-                drawn.map(line => Math.round(listOf(window).width - inset(line))), "each menu's dots end its row's side padding inside the list's edge");
+                drawn.map(line => Math.round(listOf(window).width - inset(line))), "each cross ends its row's side padding inside the list's edge");
             const last = drawn[drawn.length - 1];
             const groups = descendants(listOf(window)).find(item => item instanceof GroupList);
             verify(Number.isInteger(groups.height) && Number.isInteger(groups.implicitHeight), "the list keeps a whole-pixel height: " + groups.height);
-            compare(addOf(window).mapToItem(null, 0, 0).y - (last.mapToItem(null, 0, last.height).y - Math.floor(last.inkBelow)), Theme.stack.page, "Add stands stack.page below the list's last drawn ink, floored");
+            compare(addOf(window).mapToItem(null, 0, 0).y - last.mapToItem(null, 0, last.height).y, Theme.divider.thickness, "Add stands under the last row's hairline");
             compare(displayedTextItems(tabsOf(window).currentPage).filter(item => displayedText(item) === root.pairsEntry.hint).length, 1, "the hint reads under the list");
         }
 
@@ -220,52 +213,44 @@ Item {
             compare(Math.floor(calm.height - inkBottom(calm, labelOf(calm, root.pairs[1].secondary))), Theme.listItem.paddingX);
         }
 
-        // A row with neither a state nor a secondary line puts its button
-        // straight under its name, and a row with nothing to remove has no
-        // menu. Without a folder it takes no plate.
-        function test_a_row_without_state_or_secondary_leaves_no_room_for_them() {
+        // A row with neither a state nor a secondary line and no button is
+        // its name with the cross beside it, on one line. Without a folder it
+        // takes no plate.
+        function test_a_row_without_state_or_secondary_is_one_line() {
             const window = opened("acme.muted", "Settings");
             compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
             const line = lines(window)[0];
             compare([line.text, line.status, line.detail, line.clickable, line.cursor], ["crashy", "", "", false, null]);
-            const unmute = actionsOf(line);
-            compare(unmute.map(action => [action.text, action.size, action.variant]), [["Unmute", "sm", "secondary"]]);
-            compare(moreOf(line), undefined, "Unmute removes nothing, so the row has no menu");
+            compare(actionsOf(line), []);
+            const unmute = moreOf(line);
+            compare([unmute.iconName, unmute.label], ["x", "Unmute crashy"]);
             const icon = descendants(line).find(item => item instanceof Icon && item.visible && item.name === "bell-off");
-            const headBottom = Math.max(inkBottom(line, labelOf(line, "crashy")), icon.mapToItem(line, 0, 0).y + icon.painted[3]);
-            fuzzyCompare(inkTop(line, unmute[0]) - headBottom, Theme.space.md, 0.5, "the button stands space.md under the name's line");
+            fuzzyCompare(unmute.mapToItem(line, 0, unmute.height / 2).y, labelOf(line, "crashy").mapToItem(line, 0, labelOf(line, "crashy").height / 2).y, 1, "the cross stands on the name's line");
             // A heading over the passive list measures from the row's drawn ink:
             // the higher of the name's and the icon's painted shape.
             const headTop = Math.min(inkTop(line, labelOf(line, "crashy")), icon.mapToItem(line, 0, 0).y + icon.painted[1]);
             fuzzyCompare(Theme.inkAbove(line), headTop, 0.01, "the row reads its first ink as its drawn ink");
-            // A passive row draws its name's line where a plain row does, so
-            // its heading keeps the gap it keeps over plain rows, and its last
-            // ink stands 2 * listItem.paddingX less that offset above its bottom.
-            const plain = createTemporaryObject(plainRowComponent, root);
-            const plainIcon = descendants(plain).find(item => item instanceof Icon && item.visible && item.name === "bell-off");
-            compare([icon.mapToItem(line, 0, 0).y, labelOf(line, "crashy").mapToItem(line, 0, 0).y],
-                [plainIcon.mapToItem(plain, 0, 0).y, labelOf(plain, "crashy").mapToItem(plain, 0, 0).y], "the name's line stands where a plain row's does");
-            fuzzyCompare(line.height - inkBottom(line, unmute[0]), 2 * Theme.listItem.paddingX - headTop, 0.5, "the last ink keeps the rows' ink spacing");
+            fuzzyCompare(line.inkAbove, line.inkBelow, 1, "the row holds the same room above and below its ink");
             const plate = descendants(listOf(window)).find(item => item instanceof ListCursor);
             mouseMove(line, line.textStart + 1, 4);
             tryCompare(line, "hovered", true);
             compare(plate.shown, false, "a passive row takes no plate");
-            // With no action under the list, its hint stands stack.page
-            // below the last row's drawn ink.
+            // With no add row, the hint stands stack.page below the last
+            // row's drawn ink.
             const hint = displayedTextItems(tabsOf(window).currentPage).find(item => displayedText(item) === root.mutedEntry.hint);
             fuzzyCompare(hint.mapToItem(null, 0, 0).y - (line.mapToItem(null, 0, line.height).y - line.drawnInkBelow), Theme.stack.page, 1, "the hint stands stack.page below the list's last drawn ink");
             verify(Number.isInteger(descendants(listOf(window)).find(item => item instanceof GroupList).height), "the passive list keeps a whole-pixel height");
-            mouseClick(unmute[0]);
+            mouseClick(unmute);
             compare(fakeManager.acts, [["acme.muted", "pairs", "crashy", "unmute"]]);
         }
 
         // A status write hands the page new row objects with the same keys,
-        // here with new words for both row actions: each button and menu
-        // entry stays, with the focus it holds, and reads the new words.
+        // here with new words for both row actions: each button and cross
+        // stays, with the focus it holds, and reads the new words.
         function test_a_status_write_keeps_a_rows_button_and_its_focus() {
             const window = opened("acme.rows", "Settings");
             const setUp = actionsOf(lines(window)[0])[0];
-            const entry = menuOf(lines(window)[1]).items()[0];
+            const cross = moreOf(lines(window)[1]);
             setUp.forceActiveFocus(Qt.TabFocusReason);
             tryCompare(setUp, "activeFocus", true);
             const renamed = Object.assign({}, root.pairsEntry, { rowActions: { initialize: { label: "Set up two-way sync now", tui: "initialize" }, remove: { label: "Stop", tui: "remove", tone: "danger" } } });
@@ -274,17 +259,14 @@ Item {
             compare(actionsOf(lines(window)[0]).map(action => action.text), ["Set up two-way sync now"], "the write reaches the row");
             verify(actionsOf(lines(window)[0])[0] === setUp, "the write keeps the button");
             compare(setUp.activeFocus, true, "the button keeps keyboard focus");
-            verify(menuOf(lines(window)[1]).items()[0] === entry, "the write keeps the menu entry");
-            compare(entry.text, "Stop");
+            verify(moreOf(lines(window)[1]) === cross, "the write keeps the cross");
+            compare(cross.label, "Stop Agent uploads");
         }
 
         function test_a_rows_remove_hands_the_manager_its_row_and_add_the_entry() {
             const window = opened("acme.rows", "Settings");
             const line = lines(window)[1];
             mouseClick(moreOf(line));
-            tryCompare(menuOf(line), "opened", true);
-            menuOf(line).items()[0].triggered();
-            menuOf(line).close();
             compare(fakeManager.acts, [["acme.rows", "pairs", "uploads", "remove"]], "Remove acts on its own row");
             compare(fakeTui.opens, [], "Remove never opens the folder");
             const setUp = actionsOf(lines(window)[0])[0];
@@ -314,15 +296,11 @@ Item {
             mouseRelease(line, at, line.height / 2);
             compare(fakeManager.acts, [], "a press on a row runs nothing");
             const more = moreOf(line);
-            verify(showsHand(more, more.width / 2), "the menu button shows the hand");
+            verify(showsHand(more, more.width / 2), "the cross shows the hand");
             more.forceActiveFocus(Qt.TabFocusReason);
-            compare(more.activeFocus, true, "the menu button takes keyboard focus");
+            compare(more.activeFocus, true, "the cross takes keyboard focus");
             keyClick(Qt.Key_Space);
-            tryCompare(menuOf(line), "opened", true);
-            compare(menuOf(line).currentIndex, 0, "a key opening highlights Remove");
-            menuOf(line).items()[0].triggered();
-            menuOf(line).close();
-            compare(fakeManager.acts, [["acme.rows", "pairs", "taxes", "remove"]], "the menu runs Remove on its row");
+            compare(fakeManager.acts, [["acme.rows", "pairs", "taxes", "remove"]], "the cross runs Remove on its row");
             compare(fakeTui.opens, []);
         }
 
@@ -371,17 +349,18 @@ Item {
             const changed = Reply.line(fakeManager.actionReply);
             verify(changed !== Reply.line("refused: action=pairs reason=not-offered"), "a changed row reads its own words, not a setup step's");
             ignoreWarning("settings: acme.rows/pairs/taxes " + fakeManager.actionReply);
-            menuOf(lines(window)[2]).items()[0].triggered();
+            mouseClick(moreOf(lines(window)[2]));
             tryCompare(listOf(window), "reply", changed);
             compare(shown(), [changed], "the row's words read alone, in the error colour");
             fakeManager.actionReply = "ok";
-            menuOf(lines(window)[1]).items()[0].triggered();
+            mouseClick(moreOf(lines(window)[1]));
             tryCompare(listOf(window), "reply", "");
             compare(shown(), [], "an opened window leaves no refusal");
         }
 
         function test_an_empty_unreported_or_off_list_says_so_data() {
-            return [{ tag: "empty", id: "acme.empty", tab: "Settings", text: "None yet", action: "Add a folder pair" },
+            return [{ tag: "empty", id: "acme.empty", tab: "Settings", text: "Add a folder pair", action: "Add a folder pair" },
+                { tag: "empty with nothing to add", id: "acme.none", tab: "Settings", text: "None yet", action: "" },
                 { tag: "unreported", id: "acme.waiting", tab: "Settings", text: "Not reported", action: "" },
                 { tag: "off on Details", id: "acme.detailsoff", tab: "Details", text: "acme.detailsoff is off", action: "" }];
         }
@@ -390,7 +369,7 @@ Item {
             compare(pageOf(window).tab, data.tab);
             compare(lines(window).length, 0);
             verify(displayedTextItems(listOf(window)).some(item => displayedText(item) === data.text), "the list reads " + data.text);
-            const under = descendants(listOf(window)).filter(item => item instanceof Button && item.visible).map(action => action.text);
+            const under = descendants(listOf(window)).filter(item => item instanceof NavigationRow && item.visible).map(action => action.text);
             compare(under, data.action === "" ? [] : [data.action]);
         }
 

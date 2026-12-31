@@ -289,6 +289,8 @@ Item {
     // A titled Pane removes only the label's centring room from its first
     // row. The label then starts where an unboxed SectionHeader starts.
     readonly property real titleLabelInset: labelColumn && label !== "" ? shift + labelTop : 0
+    // The middle of the capitals of the label's first line.
+    readonly property real labelCentre: titleLabelInset - labelText.topForCapCenter(0)
     function lineBelow() { return drawnBelow(true); }
     function lineAbove() { return shift + drawnAbove(true); }
 

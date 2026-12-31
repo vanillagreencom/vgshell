@@ -65,6 +65,8 @@
     "profiles": {
       "type": "list",
       "label": "Computers",
+      "noun": "computer",
+      "summary": ["host", "screen", "window"],
       "description": "Each computer gets a Connect entry in the launcher",
       "items": {
         "host": {

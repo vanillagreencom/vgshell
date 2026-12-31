@@ -19,9 +19,9 @@ import qs.Ui
 // it names none; or, for
 // a line that is the presence of a secret, by `access`: `connect`, an Add
 // key action beside the empty value, and `disconnect`, a Replace action
-// before a Remove action in the danger tone that emits `clearSecret`, both
 // on the line under the key's state, so the state reads alone and never
-// runs into the actions' words. Add key and Replace open a masked field
+// runs into the action's words; the list the line stands in removes the key
+// (StatusRow). Add key and Replace open a masked field
 // in the value slot whose Save, or Enter, emits `storeSecret` with what was typed and closes
 // it; while Replace's field is open, the hint says the stored key stays
 // until a replacement is saved. A line with no
@@ -68,12 +68,14 @@ Column {
     property string secretLabel: ""
     // Whether the masked field is open.
     property bool entering: false
-    // What the line offers for its secret: Add key, or Replace and Remove.
+    // What the line offers for its secret: Add key or Replace.
     readonly property bool adds: access === "connect"
     readonly property bool stored: access === "disconnect"
     readonly property bool stepShown: action !== null || asideAction !== null || adds || stored
     readonly property bool sourceShown: sourceLabel !== ""
     readonly property bool subText: field.subText && !sourceShown
+    // Where a list's cross stands (EntryList).
+    readonly property alias nameCentre: field.labelCentre
 
     signal act()
     signal aside()
@@ -81,7 +83,6 @@ Column {
     signal hintPageActivated(string page, string tab)
     signal infoPageActivated(string page, string tab)
     signal storeSecret(string value)
-    signal clearSecret()
     signal source()
 
     // The secret's presence changed under an open field, so what the
@@ -134,11 +135,16 @@ Column {
     function saveSecret(value) {
         if (!canSave(value)) return;
         entering = false;
-        // While the action is disabled, this row holds the save interaction's
-        // focus. Moving to another control ends that ownership naturally;
-        // completion restores an action only if the user stayed here.
+        write(() => storeSecret(value));
+    }
+
+    // Run START, which starts a write of this line's key. While the
+    // actions are disabled, this row holds the write's focus. Moving to
+    // another control ends that ownership naturally; completion restores an
+    // action only if the user stayed here.
+    function write(start) {
         KeyNavLogic.returnFocus(line);
-        storeSecret(value);
+        start();
         if (!busy && activeFocus) restoreActionFocus();
     }
 
@@ -262,13 +268,6 @@ Column {
                             enabled: !line.busy
                             text: "Replace"
                             onClicked: line.entering = true
-                        }
-                        RowAction {
-                            visible: line.stored
-                            enabled: !line.busy
-                            text: "Remove"
-                            tone: "danger"
-                            onClicked: line.clearSecret()
                         }
                     }
                 }

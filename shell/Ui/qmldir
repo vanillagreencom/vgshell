@@ -81,6 +81,7 @@ SectionHeader 1.0 layout/SectionHeader.qml
 Section 1.0 layout/Section.qml
 NeedsAttention 1.0 layout/NeedsAttention.qml
 GroupList 1.0 layout/GroupList.qml
+EntryList 1.0 layout/EntryList.qml
 Card 1.0 layout/Card.qml
 AngledCard 1.0 layout/AngledCard.qml
 CardCarousel 1.0 layout/CardCarousel.qml

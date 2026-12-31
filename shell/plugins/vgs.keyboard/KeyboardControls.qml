@@ -13,9 +13,16 @@ Column {
     property var catalogStatus: ({ state: "pending", layouts: [] })
     property string catalogKey: ""
     readonly property var catalog: catalogStatus.layouts
-    readonly property var sources: shell === null ? [] : Logic.sources(layoutSource.shownValue || "", variantSource.shownValue || "", shell.hyprland.devices)
+    // The sources while saveSources() writes them, or null. Its two writes
+    // come back one by one, and between them the layouts would stand beside
+    // another list's variants, which names every changed source anew.
+    property var held: null
+    readonly property var sources: held !== null ? held : shell === null ? [] : Logic.sources(layoutSource.shownValue || "", variantSource.shownValue || "", shell.hyprland.devices)
     readonly property var variants: catalog.length === 0 ? [] : [{ code: "", name: "Default" }].concat(catalog[Math.min(layoutChoice, catalog.length - 1)].variants)
-    readonly property Item firstFocus: sourceList.count > 0 ? sourceList : layoutPicker
+    // The first source's menu while there is one to move or remove.
+    readonly property Item firstFocus: sourceList.firstControl !== null ? sourceList.firstControl : layoutPicker
+    // The question a source's Remove asks, shown until it is answered.
+    property var question: null
     readonly property Item footer: SaveBar {
         width: parent === null ? root.width : parent.width
         dirty: modifierEditor.edited
@@ -29,10 +36,12 @@ Column {
     onStatusRevisionChanged: refreshStatus()
     onShellChanged: refreshStatus()
     Keys.onPressed: event => {
-        if (sourceList.activeFocus && (event.modifiers & Qt.ControlModifier) && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
-            root.editSource(sourceList.currentKey, event.key === Qt.Key_Up ? "up" : "down");
-            event.accepted = true;
-        }
+        const key = sourceList.keyOf(root.Window.activeFocusItem);
+        if (key === "") return;
+        if (event.key === Qt.Key_Delete) sourceList.remove(key);
+        else if ((event.modifiers & Qt.ControlModifier) && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) moveSource(key, event.key === Qt.Key_Up ? -1 : 1);
+        else return;
+        event.accepted = true;
     }
 
     function refreshStatus() {
@@ -60,23 +69,21 @@ Column {
 
     function saveSources(rows) {
         const values = Logic.serialize(rows);
-        if (setValue("variants", values.variants) !== "ok") return;
-        setValue("layouts", values.layouts);
+        held = sources;
+        if (setValue("variants", values.variants) === "ok") setValue("layouts", values.layouts);
+        held = null;
     }
 
-    function editSource(key, action) {
-        const index = Number(key);
-        if (action === "remove") saveSources(Logic.removeSource(sources, index));
-        else {
-            const delta = action === "up" ? -1 : 1;
-            saveSources(Logic.moveSource(sources, index, delta));
-            sourceList.current = Math.max(0, Math.min(sources.length - 1, index + delta));
-        }
+    function moveSource(key, delta) { saveSources(Logic.moveSource(sources, sourceList.placeOf(key), delta)); }
+    function answer(accepted) {
+        const asked = question;
+        question = null;
+        if (asked !== null) asked.answer(accepted);
     }
 
     function useHyprlandValue(key) {
         // Variants share the source-list editor, outside this read-only row.
-        if (key === "variants") sourceList.forceActiveFocus();
+        if (key === "variants") firstFocus.forceActiveFocus(Qt.TabFocusReason);
         const reply = shell.configure.unset(key);
         problem = reply === "ok" ? "" : "VGS could not save this setting.";
         if (reply !== "ok") console.warn("keyboard: configure " + reply);
@@ -108,21 +115,17 @@ Column {
             setting: "layouts"
             label: "Input sources"
             labelColumn: false
-            DeviceList {
+            EntryList {
                 id: sourceList
                 objectName: "inputSources"
-                width: parent.width
+                // The row's, past the column it keeps for one control.
+                width: layoutSource.width
                 rows: Logic.sourceRows(root.sources, root.catalog)
-                removable: root.sources.length > 1
-                menuOf: row => [
-                    { key: "up", text: "Move up", iconName: "arrow-up" },
-                    { key: "down", text: "Move down", iconName: "arrow-down" },
-                    { key: "remove", text: "Remove", iconName: "trash" }
-                ].filter(entry => (entry.key !== "up" || Number(row.key) > 0)
-                    && (entry.key !== "down" || Number(row.key) < root.sources.length - 1)
-                    && (entry.key !== "remove" || root.sources.length > 1))
-                onChose: (key, entry) => root.editSource(key, entry)
-                onRemoved: key => root.editSource(key, "remove")
+                onActed: (key, action) => {
+                    if (action.key === "remove") root.saveSources(Logic.removeSource(root.sources, placeOf(key)));
+                    else root.moveSource(key, action.key === "up" ? -1 : 1);
+                }
+                onAsked: question => root.question = question
             }
         }
         KeyboardRow {
@@ -187,6 +190,17 @@ Column {
                 else root.problem = "VGS could not save this setting.";
             }
         }
+    }
+
+    // The page scrolls inside its window, so the question stands on its own
+    // surface.
+    ModalDialog {
+        shown: root.question !== null
+        title: root.question === null ? "" : root.question.title
+        message: root.question === null ? "" : root.question.message
+        actions: root.question === null ? [] : root.question.actions
+        onAccepted: root.answer(true)
+        onRejected: root.answer(false)
     }
 
     // Reserve the widest supported value so both slider tracks stay aligned.

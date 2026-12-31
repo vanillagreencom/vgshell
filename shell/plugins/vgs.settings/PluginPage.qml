@@ -306,7 +306,7 @@ FocusScope {
         case "show": return panel.openPlugin(row.id, Qt.OtherFocusReason, button.tab);
         case "tui": return panel.openTui(row.id, button.name);
         case "status": return panel.act(row.id, entry.key);
-        case "row": return panel.act(row.id, entry.key, button.row, button.name);
+        case "row": return panel.act(row.id, entry.key, button.row, button.action);
         }
         throw new Error("settings: action kind " + JSON.stringify(button.kind) + " has no route");
     }
@@ -354,6 +354,7 @@ FocusScope {
                 secretLabel: page.row === null ? "" : page.row.secretLabel
                 onOpenLink: link => page.panel.openLink(page.row.id, link)
                 onOpenPage: (id, tab) => page.panel.openPage(id, tab)
+                onAsked: question => page.panel.confirmAction(question)
             }
         }
         Component {
@@ -974,6 +975,7 @@ FocusScope {
                                         editable: page.editable
                                         edits: unsaved
                                         onApply: v => { if (page !== null && page.row !== null) page.panel.writeSetting(pluginId, key, v); }
+                                        onAsked: question => page.panel.confirmAction(question)
                                         onOpenLink: link => { if (page !== null && page.row !== null) page.panel.openLink(pluginId, link); }
                                         onOpenPage: (id, tab) => { if (page !== null && page.panel !== null) page.panel.openPage(id, tab); }
                                     }
@@ -1011,6 +1013,7 @@ FocusScope {
                                 editable: page.editable
                                 edits: unsaved
                                 onApply: v => { if (page !== null && page.row !== null) page.panel.writeSetting(pluginId, key, v); }
+                                onAsked: question => page.panel.confirmAction(question)
                                 onOpenLink: link => { if (page !== null && page.row !== null) page.panel.openLink(pluginId, link); }
                                 onOpenPage: (id, tab) => { if (page !== null && page.panel !== null) page.panel.openPage(id, tab); }
                             }
@@ -1034,7 +1037,7 @@ FocusScope {
                             plugin: page.plugin
                             reply: lastPress === null ? "" : page.replyFor(lastPress, entry)
                             onPressed: button => page.press(button, entry)
-                            onConfirm: button => page.panel.confirmAction(settingsList, button)
+                            onAsked: question => page.panel.confirmAction(question)
                             referenced: page.revealedRow === settingsList
                             editing: page.editing !== null && page.editing.key === modelData ? page.editing.form : null
                             choices: entry === null || entry.editor === null ? [] : entry.editor.offers
@@ -1227,6 +1230,7 @@ FocusScope {
                                         panel: page.panel
                                         onOpenLink: link => { if (page !== null && page.row !== null) page.panel.openLink(page.row.id, link); }
                                         onOpenPage: (id, tab) => { if (page !== null && page.panel !== null) page.panel.openPage(id, tab); }
+                                        onAsked: question => page.panel.confirmAction(question)
                                         pluginId: page.row === null ? "" : page.row.id
                                         secretLabel: page.row === null ? "" : page.row.secretLabel
                                     }
@@ -1249,7 +1253,7 @@ FocusScope {
                             plugin: page.plugin
                             reply: lastPress === null ? "" : page.replyFor(lastPress, entry)
                             onPressed: button => page.press(button, entry)
-                            onConfirm: button => page.panel.confirmAction(detailList, button)
+                            onAsked: question => page.panel.confirmAction(question)
                             onOpenLink: link => { if (page !== null && page.row !== null) page.panel.openLink(page.row.id, link); }
                             onPageActivated: (id, tab) => { if (page !== null && page.panel !== null) page.panel.openPage(id, tab); }
                         }

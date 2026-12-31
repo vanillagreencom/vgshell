@@ -677,7 +677,7 @@ print(rows[0]["text"] if rows else "none")')" && [[ $row != none ]]; then
   # written through the window, so the shot shows the list field; the pad
   # starts no app, since it is never pressed. The pads and the enablement
   # are put back after the shot.
-  local pads_found=unread
+  local pads_found=unread list_add
   if "$has_scratchpads"; then
     pads_found="$(plugin_enabled vgs.scratchpads)" || pads_found=unread
     [[ $pads_found == True || $pads_found == False ]] || fail "vgs.scratchpads' enablement is unreadable: $pads_found"
@@ -689,10 +689,14 @@ print(rows[0]["text"] if rows else "none")')" && [[ $row != none ]]; then
     fi
     expect "the window opens the Scratchpads page as a click does" ok ipc smoke invokeInstance "$settings_kind" vgs.settings openPluginByPointer vgs.scratchpads
     expect_poll "the Scratchpads page is shown" '"vgs.scratchpads"' settings_page
-    expect "the Pads field's Add is clicked" clicked ipc smoke invokeInstance "$settings_kind" vgs.settings listAdd '{"id":"vgs.scratchpads","key":"pads"}'
+    expect "a pad of the item defaults is written" ok ipc smoke invokeInstance "$settings_kind" vgs.settings applySetting "$(python3 -c 'import json,sys
+pads = json.load(open(sys.argv[1]))["schema"]["pads"]
+print(json.dumps({"id": "vgs.scratchpads", "key": "pads", "value": [dict(pads["defaults"], name="1")]}))' "$repo/shell/plugins/vgs.scratchpads/manifest.json")"
     # The section's heading three margins under the top, clear of the
-    # header, with the Add button its last line.
-    if section="$(settings_section Pads RowAction Add)"; then
+    # header, with the list's Add its last line.
+    list_add=(RowAction Add)
+    [[ ! -f $tree/shell/Ui/layout/EntryList.qml ]] || list_add=(NavigationRow "Add pad")
+    if section="$(settings_section Pads "${list_add[@]}")"; then
       read -r start _ _ <<<"$section"
       settings_scroll_to "$((start - 3 * margin))" || fail "the scroll to the Pads section failed"
     else
@@ -732,9 +736,10 @@ print(rows[0]["text"] if rows else "none")')" && [[ $row != none ]]; then
     fi
     expect "the window opens the Web Apps page as a click does" ok ipc smoke invokeInstance "$settings_kind" vgs.settings openPluginByPointer vgs.webapps
     expect_poll "the Web Apps page is shown" '"vgs.webapps"' settings_page
-    expect "the Web apps field's Add is clicked" clicked ipc smoke invokeInstance "$settings_kind" vgs.settings listAdd '{"id":"vgs.webapps","key":"apps"}'
     expect "the web app's address and name are written" ok ipc smoke invokeInstance "$settings_kind" vgs.settings applySetting '{"id":"vgs.webapps","key":"apps","value":[{"name":"1","url":"http://127.0.0.1:9/","title":"Mail","icon":""}]}'
-    if section="$(settings_section "Web apps" RowAction Add)"; then
+    list_add=(RowAction Add)
+    [[ ! -f $tree/shell/Ui/layout/EntryList.qml ]] || list_add=(NavigationRow "Add web app")
+    if section="$(settings_section "Web apps" "${list_add[@]}")"; then
       read -r start _ _ <<<"$section"
       settings_scroll_to "$((start - 3 * margin))" || fail "the scroll to the Web apps section failed"
     else

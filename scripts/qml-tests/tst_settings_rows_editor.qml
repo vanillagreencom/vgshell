@@ -227,23 +227,29 @@ Item {
             const window = opened("Settings");
             const list = onTab(window, RowsList)[0];
             const line = descendants(list).find(item => item instanceof ContentRow && item.visible);
-            const menu = descendants(line).find(item => item instanceof Menu);
-            mouseClick(descendants(line).find(item => item instanceof IconButton && item.visible));
-            tryCompare(menu, "opened", true);
-            menu.items()[0].triggered();
-            menu.close();
+            const cross = descendants(line).find(item => item instanceof IconButton && item.visible);
+            compare(cross.label, "Remove Alpha");
+            cross.forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Return);
             compare(fakeManager.acts, [], "nothing acts before the answer");
             const prompt = descendants(window).find(item => item instanceof Dialog && item.visible);
             verify(prompt !== undefined, "the prompt asks");
             compare([prompt.title, prompt.message], ["Remove Alpha?", "The key is deleted from your keyring."]);
-            prompt.rejected();
-            compare(fakeManager.acts, [], "Cancel acts on nothing");
-            mouseClick(descendants(line).find(item => item instanceof IconButton && item.visible));
-            tryCompare(menu, "opened", true);
-            menu.items()[0].triggered();
-            menu.close();
+            keyClick(Qt.Key_Return);
+            compare([prompt.visible, fakeManager.acts], [false, []], "Enter lands on Cancel, which acts on nothing");
+            verify(cross.activeFocus, "the keyboard returns to the control that asked");
+            mouseClick(cross);
             descendants(window).find(item => item instanceof Dialog && item.visible).accepted();
             compare(fakeManager.acts, [["acme.keys", "keys", "key-a", "remove"]], "yes acts on its row");
+        }
+        // A link or a notification can turn the page while a question
+        // stands, and the list that asked goes with its page.
+        function test_a_question_goes_with_its_page() {
+            const window = opened("Settings");
+            onTab(window, EntryList)[0].remove("key-a");
+            compare(window.question.title, "Remove Alpha?");
+            window.showList(Qt.OtherFocusReason);
+            compare([window.question, fakeManager.acts], [null, []]);
         }
     }
 }

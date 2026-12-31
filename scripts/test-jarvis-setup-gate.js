@@ -854,21 +854,21 @@ const providersFile = path.join(path.dirname(file), "AccountProviders.js");
 const { cloudVoice } = require(providersFile);
 const words = require(path.join(path.dirname(file), "AccountStatus.js"));
 // A key row of Providers and keys draws Edit and Check as small buttons and
-// Remove in the row's menu, led by the trash mark; Check and Remove each
-// ask in place first, the question naming the key (Jarvis decision,
-// VGS-2335). [buttons, menu] for MANIFEST, a judged manifest, each action
-// as [text, asks, question title].
+// Remove as the row's removing action; Check and Remove each ask first,
+// the question naming the key (Jarvis decision, VGS-2335). [buttons,
+// removing] for MANIFEST, a judged manifest, each action as [text, asks,
+// what it does to the key].
 function keyRowControls(judged) {
     const row = { id: "keyring:a", label: "OpenAI", secondary: "Used by AI model", state: { tone: "info", text: "Not checked yet" },
         actions: ["edit", "check", "remove"], choice: "openai",
         confirm: { check: "Jarvis asks OpenAI for its model list, then sends one short request. It can cost a small amount.", remove: "The key is deleted from your keyring." } };
     const entry = Array.from(judge.statusRows(judged, { providerKeys: [row] })).find(item => item.key === "providerKeys");
     const view = settings.rowsView(entry, jarvisOn).rows[0];
-    const shape = button => [button.text, button.confirm, button.confirm ? button.title : ""];
-    return plain([view.buttons.map(shape), view.menu.map(shape)]);
+    const shape = button => [button.text, button.confirm, button.confirm ? button.name : ""];
+    return plain([view.actions.map(shape), view.menu.concat(view.remove === null ? [] : [view.remove]).map(shape)]);
 }
 {
-    assert.deepEqual(keyRowControls(manifest), [[["Edit", false, ""], ["Check", true, "Check OpenAI?"]], [["Remove", true, "Remove OpenAI?"]]],
+    assert.deepEqual(keyRowControls(manifest), [[["Edit", false, ""], ["Check", true, "Check OpenAI"]], [["Remove", true, "Remove OpenAI"]]],
         "a key row's controls");
     // Its control: Remove without its danger tone draws as a button, out of
     // the row's menu, and without confirm it asks nothing.

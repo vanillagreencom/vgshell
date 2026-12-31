@@ -1915,43 +1915,19 @@ open_with_open() {
   [[ $(ipc smoke invokeInstance window vgs.settings focusField '{"id":"vgs.clock","key":"openWith"}') == focused ]] || { echo unfocused; return; }
   type_keys -k space && echo ok
 }
-# settings_fit_judge FIT NATIVE SIZES: `fitted` while the window follows its
-# page. FIT is the probe's windowFitState, NATIVE the page's own box, which
-# the size Qt took fills, and SIZES the client's sizes in Hyprland. The host
-# must have handled the page's present height and confirmed the size it read
-# back, Qt must hold the height Hyprland reports, and that height is the
-# page's or one pixel more, never less, so the window cuts no line of the
-# page. Hyprland 0.57.2 resizes round the centre and rounds that box half
-# away from zero (DefaultFloatingAlgorithm.cpp resizeTarget, hyprutils
-# CBox::round): an odd growth whose centred top passes above the output
-# layout's origin ends one pixel taller, and every other one is exact.
-settings_fit_judge() {
-  python3 -c 'import json,sys
-fit, native, sizes = (json.loads(v) for v in sys.argv[1:])
-height = sizes[0][1] if len(sizes) == 1 else None
-fitted = (height is not None and fit["phase"] == "ready" and fit["confirmed"]
-          and fit["handledContent"] == fit["contentHeight"] and native[3] == height
-          and 0 <= height - fit["contentHeight"] <= 1)
-print("fitted" if fitted else json.dumps({"fit": fit, "native": native, "sizes": sizes}))' "$@"
-}
-settings_fit_acknowledged() {
-  local fit native sizes
-  fit="$(ipc smoke windowFitState window vgs.settings)" || return
-  native="$(ipc smoke instanceGeometry window vgs.settings)" || return
-  sizes="$(window_of Plugins size)" || return
-  [[ $fit == \{* && $native == \[* && $sizes == \[* ]] || { printf 'fit=%s native=%s sizes=%s\n' "$fit" "$native" "$sizes"; return; }
-  settings_fit_judge "$fit" "$native" "$sizes"
-}
-# The judge on planted readings; it prints the first it gets wrong. The
+settings_fit_acknowledged() { window_fit vgs.settings Plugins; }
+# window_fit_judge (scripts/smoke/app-window.sh) on planted readings; it prints the first it gets wrong. The
 # placing one is what the host holds when no placement reaches Hyprland.
 settings_fit_cases() {
   local name want phase confirmed handled page native client got
   while IFS='|' read -r name want phase confirmed handled page native client; do
-    got="$(settings_fit_judge "{\"phase\":\"$phase\",\"confirmed\":$confirmed,\"handledContent\":$handled,\"contentHeight\":$page}" "[0,0,600,$native]" "[[600,$client]]")" || got=failed
+    got="$(window_fit_judge "{\"phase\":\"$phase\",\"confirmed\":$confirmed,\"handledContent\":$handled,\"contentHeight\":$page}" "[0,0,600,$native]" "[[600,$client]]")" || got=failed
     [[ $got == fitted ]] || got=refused
     [[ $got == "$want" ]] || { printf '%s=%s\n' "$name" "$got"; return; }
   done <<'CASES'
 exact|fitted|ready|true|559|559|559|559
+mapped-at-its-height|fitted|initial|false|null|559|559|559
+mapped-one-pixel-taller|refused|initial|false|null|559|560|560
 one-pixel-taller|fitted|ready|true|559|559|560|560
 one-pixel-shorter|refused|ready|true|559|559|558|558
 two-pixels-taller|refused|ready|true|559|559|561|561

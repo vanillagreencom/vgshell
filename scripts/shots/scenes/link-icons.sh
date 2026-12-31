@@ -111,7 +111,8 @@ LINKKEYS
       plugin_page_shots "$mode" "$id" "$image" "$tab"
     fi
     if [[ $tab == "$keys_tab" ]]; then
-      link_icons_geometry "$mode" google-remove "$settings_kind" vgs.settings RowAction Remove
+      # Only a before tree draws a key's Remove as a link with its mark.
+      [[ -f $tree/shell/Ui/layout/EntryList.qml ]] || link_icons_geometry "$mode" google-remove "$settings_kind" vgs.settings RowAction Remove
       link_icons_geometry "$mode" google-signout "$settings_kind" vgs.settings "$sign_out_type" 'Sign out'
     fi
   done

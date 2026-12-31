@@ -102,10 +102,10 @@ FocusScope {
     // The Keys row whose user line waits on the removal prompt, and that
     // line, as { field, row }, or null.
     property var removal: null
-    // A rows list's question before a row action, { list, button }
-    // (confirmAction), or null.
+    // A list's question before it runs an action on one of its entries
+    // (EntryList `asked`), or null.
     property var question: null
-    property Item initialFocus: pending !== null || removal !== null ? prompt : page === "" ? list.initialFocus : detail.initialFocus
+    property Item initialFocus: pending !== null || removal !== null || question !== null ? prompt : page === "" ? list.initialFocus : detail.initialFocus
 
     implicitWidth: Math.floor(Math.min(Theme.size.window.width, OverlayState.room(screen).width))
     // The tallest the window opens, which each page takes as its
@@ -117,6 +117,8 @@ FocusScope {
 
     function rowOf(id) { return plugins.find(p => p.id === id) || null; }
 
+    // The list that asked goes with its page.
+    onPageChanged: question = null
     onShownPageChanged: Qt.callLater(reportPage)
     // The core tells each plugin while its page is the one shown, and the
     // tab it shows (shell.status.viewed and viewedTab), once both settle:
@@ -130,7 +132,14 @@ FocusScope {
     }
 
     onPluginsChanged: {
-        if (page === "" || rowOf(page) !== null) return;
+        const row = page === "" ? null : rowOf(page);
+        // A plugin turned off elsewhere takes the lists off its page, and
+        // the one that asked with them.
+        if (row !== null && !row.enabled && question !== null) {
+            question = null;
+            detail.initialFocus.forceActiveFocus(Qt.TabFocusReason);
+        }
+        if (page === "" || row !== null) return;
         const gone = page;
         // Its fields went with its row, so nothing is left to ask about.
         cancelLeave();
@@ -193,19 +202,16 @@ FocusScope {
         removal = { field: field, row: row };
     }
 
-    // LIST, a rows list, asks before it hands on BUTTON, a row action that
-    // declares `confirm` (Steps.rowsView): the window's prompt asks its
-    // `title` with its `question`, Cancel first in focus.
-    function confirmAction(list, button) {
-        question = { list: list, button: button };
+    // Show QUESTION, one an entry's action asks first, in the window's
+    // prompt, Cancel first in focus.
+    function confirmAction(asked) {
+        question = asked;
     }
 
     function answerQuestion(accepted) {
         const asked = question;
         question = null;
-        if (asked === null) return;
-        asked.list.forceActiveFocus(Qt.OtherFocusReason);
-        if (accepted) asked.list.press(asked.button, true);
+        if (asked !== null) asked.answer(accepted);
     }
 
     // The rows editor plugin ID asked its page to open last, its save
@@ -275,6 +281,9 @@ FocusScope {
         shell.manager.rescan();
         const place = () => {
             sliding = false;
+            // The summoned page takes the keyboard, so a question that
+            // stands over it goes unanswered.
+            question = null;
             notice = "";
             if (payload.plugin === undefined) showList(Qt.OtherFocusReason);
             else if (rowOf(payload.plugin) === null) {
@@ -628,7 +637,7 @@ FocusScope {
     }
 
     // The window's one prompt: the unsaved edit's, else a Keys row's
-    // removal, else a rows list's question before a row action.
+    // removal, else an entry's question before its action.
     Dialog {
         id: prompt
         readonly property var asked: root.removal
@@ -637,17 +646,14 @@ FocusScope {
         anchors.centerIn: parent
         visible: root.pending !== null || root.removal !== null || root.question !== null
         availableHeight: root.height
-        title: removing ? "Remove your Hyprland shortcut?" : asking ? root.question.button.title : "Save your changes?"
+        title: removing ? "Remove your Hyprland shortcut?" : asking ? root.question.title : "Save your changes?"
         message: removing && asked !== null ? "VGS deletes line " + asked.row.line + " of " + asked.row.place + " and reloads Hyprland, so " + asked.field.bind.key + " runs only " + asked.field.label + ". Undo puts the line back."
-            : asking ? root.question.button.question
+            : asking ? root.question.message
             : root.current === null ? "" : root.current.name + " has unsaved changes."
         actions: removing ? [
             { label: "Remove line", role: "accept" },
             { label: "Cancel", role: "cancel", focused: true }
-        ] : asking ? [
-            { label: root.question.button.label, role: "accept" },
-            { label: "Cancel", role: "cancel", focused: true }
-        ] : [
+        ] : asking ? root.question.actions : [
             { label: "Discard", role: "discard" },
             { label: "Save", role: "accept" }
         ]

@@ -1,5 +1,4 @@
 import QtQuick
-import Quickshell
 import qs.Commons
 import qs.Ui
 import "Steps.js" as Steps
@@ -23,8 +22,9 @@ import "Steps.js" as Steps
 // empty, then one line per item: the item's label, with the help of
 // its own `info` when it carries one, beside its presence, its
 // hint, and, for an item that is a secret's presence, Add key
-// in the value's place while nothing is stored, or Replace and Remove after
-// it (Steps.itemView). On Settings (`settingsContext`), a stored key list
+// in the value's place while nothing is stored, or Replace after it
+// (Steps.itemView). The items are an EntryList, where a stored key's cross
+// removes it once the page's window has asked (`asked`). On Settings (`settingsContext`), a stored key list
 // draws no head, since its field or its group names what its keys are for:
 // each key reads as plain text, and while the list has no key to draw, its one
 // sentence (Steps.keyListView) stands in their place unless the setting
@@ -32,8 +32,7 @@ import "Steps.js" as Steps
 // that declares a `sourceAction` offers it under its hint while the
 // plugin is on, which the manager opens for that key's account
 // (`panel.actSource`); its refusal reads under the key apart from the
-// key's own write. Each line is one group of the row's GroupList, divided from the
-// next as the rows of a section are. No row takes an edit
+// key's own write. No row takes an edit
 // of a value: a key's step goes to the manager through `panel` (D061).
 GroupList {
     id: row
@@ -62,6 +61,7 @@ GroupList {
     signal openLink(var link)
     signal actionPressed(var button)
     signal openPage(string page, string tab)
+    signal asked(var question)
 
     // The panel's last refusal or failure of this row's entry, or of
     // ACCOUNT's secret in it, "" for none and while the page is torn down,
@@ -89,7 +89,7 @@ GroupList {
 
     // Whether the row's last line ends in sub-text (StatusLine.subText), so
     // a row that holds it takes the room under it a Field takes.
-    readonly property bool subText: itemLines.count > 0 ? itemLines.itemAt(itemLines.count - 1) !== null && itemLines.itemAt(itemLines.count - 1).subText : head.subText
+    readonly property bool subText: itemLines.rows.length === 0 ? head.subText : itemLines.lastBuilt !== null && itemLines.lastBuilt.subText
 
     visible: entry !== null
 
@@ -116,36 +116,44 @@ GroupList {
         onAside: row.actionPressed(row.asideAction)
     }
 
-    Repeater {
+    EntryList {
         id: itemLines
-        model: ScriptModel {
-            values: row.keys === null ? row.view.items : row.keys.items
-            objectProp: "key"
+        width: row.width
+        attached: true
+        rows: (row.keys === null ? row.view.items : row.keys.items).map(item => ({ key: item.key, text: item.label, item: item,
+            remove: item.access !== "disconnect" ? null : { key: "remove", text: "Remove", name: "Remove " + item.label, confirm: true,
+                question: "VGS deletes the saved key." } }))
+        editable: row.panel !== null && row.panel.writing === null
+        onAsked: question => row.asked(question)
+        onActed: key => {
+            const secret = rows.find(entry => entry.key === key).item.secret;
+            builtOf(key).write(() => row.panel.clearSecret(row.pluginId, row.entry.key, secret));
         }
-        StatusLine {
-            required property var modelData
-            readonly property var presence: row.settingsContext ? Steps.keyView(modelData, row.plugin) : Steps.itemView(modelData)
-            width: row.width
-            label: modelData.label
-            info: modelData.info
-            hint: SetupState.hintOf([modelData.hint, row.settingsContext ? presence.note : ""])
-            onHintPageActivated: (page, tab) => row.openPage(page, tab)
-            onInfoPageActivated: (page, tab) => row.openPage(page, tab)
-            // The key's own write reads in its value's place while it runs.
-            tone: writing !== "" ? "" : presence.tone
-            text: writing !== "" ? Steps.WRITE_WORDS[writing] : presence.text
-            danger: writing === "" && row.settingsContext && presence.danger
-            access: modelData.access
-            secretLabel: row.secretLabel
-            busy: row.panel !== null && row.panel.writing !== null
-            writing: row.writingOf(modelData.secret)
-            // A key's write and its source action each keep their own
-            // reply, so a later success of one never clears the other's.
-            error: [row.replyOf(modelData.secret), row.sourceReplyOf(modelData.secret)].filter(reply => reply !== "").join(" ")
-            sourceLabel: modelData.secret === "" ? "" : row.sourceLabel
-            onStoreSecret: value => row.panel.storeSecret(row.pluginId, row.entry.key, modelData.secret, value)
-            onClearSecret: row.panel.clearSecret(row.pluginId, row.entry.key, modelData.secret)
-            onSource: row.panel.actSource(row.pluginId, row.entry.key, modelData.secret)
+        field: Component {
+            StatusLine {
+                readonly property var item: entry.item
+                readonly property var presence: row.settingsContext ? Steps.keyView(item, row.plugin) : Steps.itemView(item)
+                width: parent.width
+                label: item.label
+                info: item.info
+                hint: SetupState.hintOf([item.hint, row.settingsContext ? presence.note : ""])
+                onHintPageActivated: (page, tab) => row.openPage(page, tab)
+                onInfoPageActivated: (page, tab) => row.openPage(page, tab)
+                // The key's own write reads in its value's place while it runs.
+                tone: writing !== "" ? "" : presence.tone
+                text: writing !== "" ? Steps.WRITE_WORDS[writing] : presence.text
+                danger: writing === "" && row.settingsContext && presence.danger
+                access: item.access
+                secretLabel: row.secretLabel
+                busy: row.panel !== null && row.panel.writing !== null
+                writing: row.writingOf(item.secret)
+                // A key's write and its source action each keep their own
+                // reply, so a later success of one never clears the other's.
+                error: [row.replyOf(item.secret), row.sourceReplyOf(item.secret)].filter(reply => reply !== "").join(" ")
+                sourceLabel: item.secret === "" ? "" : row.sourceLabel
+                onStoreSecret: value => row.panel.storeSecret(row.pluginId, row.entry.key, item.secret, value)
+                onSource: row.panel.actSource(row.pluginId, row.entry.key, item.secret)
+            }
         }
     }
 }

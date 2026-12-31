@@ -119,7 +119,7 @@ Item {
 
         // The link of CARD whose action is ACTION, as the panel words it.
         function link(cardItem, action) {
-            const found = find(cardItem, item => "removesItem" in item && item.text === panel.linkText(action));
+            const found = find(cardItem, item => item instanceof RowAction && item.text === panel.linkText(action));
             verify(found !== null, "the card offers " + action);
             return found;
         }

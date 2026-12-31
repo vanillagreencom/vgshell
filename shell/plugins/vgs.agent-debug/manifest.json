@@ -39,7 +39,7 @@
   },
   "status": {
     "agents": {"type": "choices", "label": "Agents", "hidden": true},
-    "muted": {"type": "rows", "label": "Muted programs", "settings": true, "icon": "bell-off", "hint": "You get no crash notifications for these programs", "rowActions": {"unmute": {"label": "Unmute", "tui": "unmute"}}},
+    "muted": {"type": "rows", "label": "Muted programs", "settings": true, "icon": "bell-off", "hint": "You get no crash notifications for these programs", "rowActions": {"unmute": {"label": "Unmute", "tui": "unmute", "tone": "danger"}}},
     "watch": {"type": "state", "label": "Crash watch"}
   }
 }

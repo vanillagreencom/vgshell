@@ -1476,7 +1476,7 @@ Scope {
                 chips: badges.map(badge => [badge.text, badge.tone]),
                 buttons: buttons.map(button => {
                     const line = button.modelData ?? button.button ?? null;
-                    return { text: button.text, tui: line === null ? "" : line.name, tone: line === null ? "" : line.tone, enabled: button.enabled, filled: button.variant === "primary" };
+                    return { text: button.text || button.label || "", tui: line === null ? "" : line.name, tone: line === null ? "" : line.tone, enabled: button.enabled, filled: button.variant === "primary" };
                 }),
                 lines: root.displayedTextItems(field).filter(child => !inside(child)).map(child => root.displayedText(child))
                     .filter(text => text !== "" && text !== field.label && text !== field.text)
@@ -2162,38 +2162,34 @@ Scope {
             return item.activeFocus ? "focused" : "unfocused";
         }
         if (name === "listItems" || name === "listAdd" || name === "listRemove" || name === "listApply") {
-            // A drawn `list` field of the Settings page (ListField):
-            // `listItems` reads each drawn item's name and its fields'
-            // shown values, `listAdd` and `listRemove` click its Add and an
-            // item's Remove action, and `listApply` sends one item field's
-            // drawn editor a value as the editor does.
+            // A drawn `list` field of the Settings page (ListField over
+            // EntryList): `listItems` reads each drawn item's name and its
+            // fields' values, `listAdd` and `listRemove` press its add row
+            // and an item's removing control, whose question the row then
+            // answers, and `listApply` opens an item and sends one of its
+            // fields' drawn editor a value as the editor does.
             const a = JSON.parse(arg);
-            const list = descendants(item).find(child => child.pluginId === a.id && child.key === a.key && typeof child.add === "function");
+            const list = descendants(item).find(child => child.pluginId === a.id && child.key === a.key && Array.isArray(child.items));
             if (list === undefined) return "absent";
-            const groups = descendants(list).filter(child => child.modelData !== undefined && child.modelData !== null && typeof child.modelData === "object" && typeof child.modelData.name === "string" && child.index !== undefined);
-            const editors = group => descendants(group).filter(child => typeName(child) === "SettingField");
-            const button = (within, text) => descendants(within).find(child => typeName(child) === "RowAction" && child.text === text);
-            if (name === "listItems")
-                return root.json(groups.map(group => {
-                    const out = { name: group.modelData.name };
-                    for (const editor of editors(group)) out[editor.key] = editor.value;
-                    return out;
-                }));
+            // A before picture's tree draws its items without EntryList.
+            if (list.rows === undefined) return name === "listItems" ? root.json(list.items) : "no-entry-list";
+            const units = descendants(list).filter(child => child.modelData !== undefined && child.removal !== undefined && child.control !== undefined && child.row !== undefined);
+            if (name === "listItems") return root.json(units.map(unit => unit.row.item));
             if (name === "listAdd") {
-                const add = button(list, "Add");
-                if (add === undefined || !add.enabled) return "no-add";
+                const add = descendants(list).find(child => child.objectName === "entryAdd");
+                if (add === undefined || !add.visible || !add.enabled) return "no-add";
                 add.clicked();
                 return "clicked";
             }
-            const group = groups.find(g => g.modelData.name === a.name);
-            if (group === undefined) return "no-item";
+            const unit = units.find(unit => unit.modelData === a.name);
+            if (unit === undefined) return "no-item";
             if (name === "listRemove") {
-                const remove = button(group, "Remove");
-                if (remove === undefined || !remove.enabled) return "no-remove";
-                remove.clicked();
+                if (unit.control === null || !unit.control.enabled) return "no-remove";
+                unit.control.clicked();
                 return "clicked";
             }
-            const editor = editors(group).find(e => e.key === a.field);
+            unit.start();
+            const editor = descendants(unit).find(child => child instanceof Ui.SettingField && child.key === a.field);
             if (editor === undefined) return "no-field";
             editor.apply(a.value);
             return "applied";

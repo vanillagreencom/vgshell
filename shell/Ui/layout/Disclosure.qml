@@ -33,6 +33,7 @@ Column {
     // A shared corner count over the icon, "" for none; it takes no row room.
     property string iconCount: ""
     property alias trailing: row.accessories
+    property alias trailingOnTitle: row.trailingOnTitle
     property bool expanded: false
     property bool expandable: true
     property bool chevron: true

@@ -3919,7 +3919,7 @@ function suite(ctx, configLogic, check) {
     check("validateManifest: a list setting and pads naming it pass", padsManifest.ok ? null : padsManifest.error, null);
     const listRows = [
         ["a list entry's items are judged", { schema: { pads: { type: "list", label: "Pads", items: {}, defaults: {} } }, hyprland: undefined }, "schema.pads.items must be a non-empty object"],
-        ["items on a flat entry are refused", { settings: { pads: [], on: true }, schema: Object.assign({ on: { type: "boolean", label: "On", items: {} } }, padSchema) }, "schema.on.items and .defaults need type list"],
+        ["items on a flat entry are refused", { settings: { pads: [], on: true }, schema: Object.assign({ on: { type: "boolean", label: "On", items: {} } }, padSchema) }, "schema.on.items, .defaults, .noun and .summary need type list"],
         ["a list's default is judged as a list", { settings: { pads: {} } }, "settings.pads does not fit its schema: want=list"],
         ["pads naming no list entry are refused", { hyprland: { pads: "missing" } }, "hyprland.pads must name a list schema entry, got \"missing\""],
         ["pads alone declare something", { hyprland: { pads: "pads", binds: [] } }, null]
@@ -4681,8 +4681,8 @@ const CONTROLS = [
     ["a list entry's keys are judged", "var listBad = Pads.listEntryError(entry, at, status, schemaError);", "var listBad = \"\";"],
     ["a list value is judged", "if (entry.type === \"list\") return Pads.listValueError(entry, value, settingError, ConfigLogic.NAME_PATTERN);", "if (entry.type === \"list\") return \"\";"],
     ["list is a setting type", "\"color\", \"list\"];", "\"color\"];"],
-    ["items and defaults are schema entry keys", ", \"items\", \"defaults\", \"placeholder\", \"hideEmpty\",", ", \"placeholder\", \"hideEmpty\","],
-    ["placeholder is a schema entry key", ", \"defaults\", \"placeholder\", \"hideEmpty\",", ", \"defaults\", \"hideEmpty\","],
+    ["items and defaults are schema entry keys", ", \"items\", \"defaults\", \"noun\", \"summary\", \"placeholder\", \"hideEmpty\",", ", \"placeholder\", \"hideEmpty\","],
+    ["placeholder is a schema entry key", ", \"summary\", \"placeholder\", \"hideEmpty\",", ", \"defaults\", \"hideEmpty\","],
     ["tooltip is a schema entry key", "\"info\", \"tooltip\", \"link\"", "\"info\", \"link\""],
     ["a tooltip needs a flat setting", "if (entry.type === \"list\")\n                return at + \".tooltip needs a flat setting\";", "if (false)\n                return at + \".tooltip needs a flat setting\";"],
     ["a tooltip is a printable line", "if (!isPrintableLine(entry.tooltip, TOOLTIP_MAX))", "if (false)"],

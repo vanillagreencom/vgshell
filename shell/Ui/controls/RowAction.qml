@@ -37,31 +37,12 @@ import "../foundation/KeyNavLogic.js" as KeyNavLogic
 // a sign-out; an accent action draws no mark, whatever `markName` holds. The
 // mark sits on the control's edge, centred where the text's leading icon
 // centres between the link's highest ink and baseline (Label.topForLeadingIcon).
-// `removesItem` is for an action that removes the one item its row
-// shows, where the row names what goes: it draws the trash mark alone, in
-// the danger colour whatever `tone` holds, with no underline. Its mark
-// keeps the control's edge, as a leading mark does, so it stands on the
-// value column the other actions share, and the control is a square as
-// tall as the text's box, so its hit target is no smaller than a text
-// action's. The focus ring draws around the mark's column, as tall as that
-// box, so it stands as clear of the mark on its right as on its left; a
-// ring on the square would leave its right part empty. The hit target
-// cannot be a `containmentMask` centred on the mark: on Qt 6.11.2 a press,
-// click or hover inside a mask but outside the item's bounds reaches
-// nothing.
-// `glyphEnd` is, as IconButton's is, the distance from the control's right
-// edge to the lone mark's painted ink: a row that puts the ink, not the
-// square, on its control edge shifts the action by it. An action with
-// text reports 0.
-// Its text stays its accessible name and shows in the shared tooltip on
-// hover and keyboard focus, as an IconButton's label does, and a set
-// `disabledReason` shows in the tooltip's place.
 // The control's box is centred on the text's capital centre, so a row that
 // centres it beside a chip sets the text level with the chip's; the box
 // holds the underline, so a hover moves nothing.
 // `inkAbove` is where its text's ink, or the danger mark, starts below
 // that box's top, and `inkBelow` how far above the box's bottom its
-// text's ink ends, or the mark's where it ends lower or draws alone, so a
+// text's ink ends, or the mark's where it ends lower, so a
 // heading under the action stands `stack.heading` under what it draws at
 // rest, and the hover underline draws in that space and moves nothing.
 T.Button {
@@ -75,12 +56,10 @@ T.Button {
     // is not `icon`: AbstractButton's is FINAL, and a RowAction declaring
     // one fails to load.
     property string markName: ""
-    property bool removesItem: false
     readonly property DisabledReason lock: lockState
-    property var tokens: toneOf(removesItem ? "danger" : tone)
+    property var tokens: toneOf(tone)
     readonly property color foreground: down ? tokens.pressed : hovered ? tokens.hover : tokens.foreground
-    readonly property bool marked: removesItem || tone === "danger"
-    readonly property real glyphEnd: removesItem ? width - contentItem.x - mark.x - mark.painted[2] : 0
+    readonly property bool marked: tone === "danger"
 
     function toneOf(name) {
         const found = Theme.rowAction.tone[name];
@@ -91,14 +70,14 @@ T.Button {
 
     readonly property real inkAbove: {
         const text = label.y + label.inkAbove;
-        const top = !mark.visible ? text : label.visible ? Math.min(mark.y, text) : mark.y;
+        const top = mark.visible ? Math.min(mark.y, text) : text;
         return contentItem.y + top;
     }
 
     readonly property real inkBelow: {
         const foot = label.y + label.height - label.inkBelow;
         const markFoot = mark.y + mark.height - Theme.inkBelow(mark);
-        const lowest = !mark.visible ? foot : label.visible ? Math.max(markFoot, foot) : markFoot;
+        const lowest = mark.visible ? Math.max(markFoot, foot) : foot;
         return height - contentItem.y - lowest;
     }
 
@@ -118,25 +97,20 @@ T.Button {
         // Half the box: from the capital centre up to the label's top, or
         // down to the underline's foot, whichever is further.
         readonly property real half: Math.max(label.capCentre, label.baselineOffset + drop + Theme.rowAction.underline - label.capCentre)
-        // Alone, the mark takes a square as tall as the text's box.
-        implicitWidth: root.removesItem ? implicitHeight : label.x + label.implicitWidth
+        implicitWidth: label.x + label.implicitWidth
         implicitHeight: 2 * half
         opacity: lockState.fade
 
         Icon {
             id: mark
             visible: root.marked
-            name: root.removesItem || root.markName === "" ? "trash" : root.markName
+            name: root.markName === "" ? "trash" : root.markName
             size: Theme.rowAction.icon
             color: root.foreground
-            // Alone, it centres where it would lead the text, so it stands
-            // level with the danger marks of the rows beside it; the label
-            // stays laid out, unseen, to give that centre.
             y: label.y + label.topForLeadingIcon(height, label.y, true)
         }
         Label {
             id: label
-            visible: !root.removesItem
             x: root.marked ? mark.width + Theme.rowAction.iconGap : 0
             y: parent.half - capCentre
             role: root.size === "sm" ? "calloutDismiss" : "body"
@@ -147,7 +121,7 @@ T.Button {
         }
         Rectangle {
             id: underline
-            visible: label.visible && root.hovered
+            visible: root.hovered
             x: label.x
             y: label.y + label.baselineOffset + parent.drop
             width: label.width
@@ -164,24 +138,12 @@ T.Button {
         // capitals, and a ring round the whole box would cross a control
         // above it, such as a FormRow's beside its message.
         Item {
-            x: root.removesItem ? root.contentItem.x + mark.x : 0
-            y: root.removesItem ? 0 : Math.floor(root.inkAbove)
-            width: root.removesItem ? mark.width : parent.width
+            y: Math.floor(root.inkAbove)
+            width: parent.width
             height: parent.height - y
             FocusRing { target: root; outside: true }
         }
     }
 
     DisabledReason { id: lockState; control: root }
-
-    // The shared tooltip, wired as IconButton's is, built only for a mark
-    // drawn alone, since every other action shows its text.
-    Loader {
-        active: root.removesItem
-        sourceComponent: Tooltip {
-            objectName: "removesItemTip"
-            anchorItem: root
-            text: lockState.locked ? "" : root.text
-        }
-    }
 }

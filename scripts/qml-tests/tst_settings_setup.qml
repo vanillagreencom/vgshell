@@ -206,6 +206,9 @@ Item {
         property string installReply: "ok"
         property var installFailures: ({})
         property var retries: []
+        // Each clear asked for, with the callback its write ends through.
+        property var clears: []
+        function clearSecret(id, key, account, done) { clears = clears.concat([{ step: [id, key, account], done: done }]); return "ok"; }
         function retryInstall(id) { retries = retries.concat([id]); return "ok"; }
         function rescan() { return "ok"; }
         function setEnabled(id, enabled) { enables = enables.concat([[id, enabled]]); return enableReply; }
@@ -241,7 +244,7 @@ Item {
             for (let i = 0; i < found.length; i++) for (const child of found[i].children || []) found.push(child);
             return found;
         }
-        function init() { fakeManager.plugins = root.rows(); fakeManager.installs = []; fakeManager.updates = []; fakeManager.opens = []; fakeManager.enables = []; fakeManager.acts = []; fakeManager.chosen = []; fakeManager.actionReply = "ok"; fakeManager.enableReply = "ok"; fakeManager.installReply = "ok"; fakeManager.installFailures = {}; fakeManager.retries = []; }
+        function init() { fakeManager.plugins = root.rows(); fakeManager.installs = []; fakeManager.updates = []; fakeManager.opens = []; fakeManager.enables = []; fakeManager.acts = []; fakeManager.chosen = []; fakeManager.actionReply = "ok"; fakeManager.enableReply = "ok"; fakeManager.installReply = "ok"; fakeManager.installFailures = {}; fakeManager.retries = []; fakeManager.clears = []; }
         function opened() {
             const window = createTemporaryObject(windowComponent, root);
             verify(window !== null, "the window builds");
@@ -618,6 +621,52 @@ Item {
             const wiring = onTab(window, StatusRow).find(item => item.entry !== null && item.entry.key === "wiring");
             verify(wiring !== undefined, "Details draws its key list");
             compare(descendants(wiring).filter(item => item instanceof StatusLine && item.visible).map(line => semanticLabelText(line)), ["Wiring", "Bar"], "a Details key list keeps its head");
+        }
+        // A stored key's cross asks in the window's prompt and clears after
+        // yes; the keyboard stays with the key while the write runs and ends
+        // on the action the key then offers. A key nothing is stored for has
+        // no cross.
+        function test_a_stored_keys_cross_asks_then_clears() {
+            const window = opened(); window.openPlugin("acme.sourced", Qt.OtherFocusReason);
+            const [acme, globex] = keyLines(window);
+            const crosses = () => onTab(window, IconButton).filter(item => item.iconName === "x");
+            compare(crosses().map(item => item.label), ["Remove Acme"]);
+            settled(window, acme);
+            const cross = crosses()[0], list = descendants(window).find(item => item instanceof EntryList && KeyNavLogic.contains(item, cross));
+            compare(cross.mapToItem(list, cross.width - cross.glyphEnd, 0).x, list.width - Theme.listItem.paddingX, "the cross stands in every list's column");
+            const name = displayedTextItems(acme).find(item => displayedText(item) === "Acme");
+            fuzzyCompare(cross.mapToItem(acme, 0, cross.height / 2).y, name.mapToItem(acme, 0, name.height / 2).y, 3, "the cross stands on the key's name");
+            mouseClick(cross);
+            const prompt = descendants(window).find(item => item instanceof Dialog && item.visible);
+            verify(prompt !== undefined && prompt.message !== "", "the prompt says what goes");
+            compare([prompt.title, fakeManager.clears.length], ["Remove Acme?", 0]);
+            prompt.accepted();
+            compare(fakeManager.clears.map(clear => clear.step), [["acme.sourced", "keys", "acme:a"]]);
+            compare(acme.text, Steps.WRITE_WORDS.clear);
+            verify(acme.activeFocus, "the key's line holds the keyboard while its write runs");
+            fakeManager.clears[0].done({ ok: true, reason: "" });
+            const action = descendants(acme).find(item => item instanceof RowAction && item.visible && item.text === "Replace");
+            verify(action.activeFocus, "the keyboard lands on the key's own action");
+        }
+        // A question goes with the page's list and never stands over a page
+        // that was summoned again: the keyboard is on the page.
+        function test_a_question_goes_with_its_list_data() {
+            return [
+                { tag: "the plugin goes off elsewhere", act: window => fakeManager.plugins = fakeManager.plugins.map(row => row.id === "acme.sourced"
+                    ? root.pluginRow("acme.sourced", root.sourced, {}, [], Object.assign({ enabled: false }, root.syncField)) : row) },
+                { tag: "the shown page is summoned", act: window => window.open('{"plugin":"acme.sourced"}') }
+            ];
+        }
+        function test_a_question_goes_with_its_list(data) {
+            const window = opened(); window.openPlugin("acme.sourced", Qt.OtherFocusReason);
+            settled(window, keyLines(window)[0]);
+            mouseClick(onTab(window, IconButton).find(item => item.iconName === "x"));
+            const prompt = descendants(window).find(item => item instanceof Dialog);
+            verify(prompt.visible);
+            data.act(window);
+            wait(0);
+            const held = root.Window.activeFocusItem;
+            compare([prompt.visible, window.question, KeyNavLogic.contains(pageOf(window), held), fakeManager.clears.length], [false, null, true, 0]);
         }
         // expected-log: settings: acme.sourced/keys/source acme:g refused: tui=make reason=busy-other -- the refused source the case plants
         // expected-log: settings: acme.sourced/keys/acme:g refused: secret write failed locked -- the failed write the case plants

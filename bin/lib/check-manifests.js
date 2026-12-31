@@ -31,6 +31,8 @@
 // its label does not (docs/architecture/design-system.md § Copy): a hint
 // whose every word, bar the small words of a sentence, stands in its label
 // is refused.
+// A `list` setting of a plugin VGS ships declares `noun`, so its page's Add
+// says what it adds (docs/architecture/design-system.md § Components).
 // No status entry the plugin page draws on Details offers an action
 // (PluginLogic.detailSteps): a step stands on Settings
 // (docs/architecture/design-system.md § Settings pages).
@@ -285,6 +287,12 @@ for (const { dir, text } of manifests()) {
     const orderDefect = readingsOrderDefect(r.manifest);
     if (orderDefect !== "") {
         console.log("refused  " + dir + ": settings order " + orderDefect);
+        refused += 1;
+        missing = true;
+    }
+    const unnamed = r.manifest.id.startsWith("vgs.") ? Object.keys(r.manifest.schema).find(key => r.manifest.schema[key].type === "list" && r.manifest.schema[key].noun === undefined) : undefined;
+    if (unnamed !== undefined) {
+        console.log("refused  " + dir + ": schema." + unnamed + " has no noun, which its Add row reads");
         refused += 1;
         missing = true;
     }

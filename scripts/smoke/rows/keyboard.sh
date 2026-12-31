@@ -217,7 +217,7 @@ keyboard_variant_hidden_check
 if [[ -n ${keyboard_timeout_mode:-} ]]; then
   expect "the timeout-row control opens its panel" ok ipc shell summon panel vgs.keyboard '{}'
   expect_poll "the timeout-row control maps its panel" 1 layer_count vgs:panel
-  click_in vgs:panel panel vgs.keyboard DeviceRow 'English (US)' || { fail "the timeout-row control focuses its panel"; keyboard_restore; return 0; }
+  click_in vgs:panel panel vgs.keyboard ContentRow 'English (US)' || { fail "the timeout-row control focuses its panel"; keyboard_restore; return 0; }
   expect_poll "the timeout-row control gives the panel the keyboard" true ipc smoke windowFocused panel vgs.keyboard
   expect_poll "the timeout-row control reads the System keyboard leave" false window_keyboard vgs.system
 fi
@@ -237,7 +237,7 @@ ok "the System window holds the keyboard before editor input"
 # before sending a key; omitting its wait must turn that assertion red.
 expect "the keyboard-holder control opens the panel" ok ipc shell summon panel vgs.keyboard '{}'
 expect_poll "the keyboard-holder control maps the panel" 1 layer_count vgs:panel
-click_in vgs:panel panel vgs.keyboard DeviceRow 'English (US)' || { fail "the keyboard-holder control focuses the panel"; keyboard_restore; return 0; }
+click_in vgs:panel panel vgs.keyboard ContentRow 'English (US)' || { fail "the keyboard-holder control focuses the panel"; keyboard_restore; return 0; }
 expect_poll "the keyboard-holder control gives the panel the keyboard" true ipc smoke windowFocused panel vgs.keyboard
 expect_poll "the System window reads the keyboard leave before the control" false window_keyboard vgs.system
 keyboard_reject_panel() {
@@ -262,16 +262,21 @@ expect "the keyboard-holder control closes its System window" ok ipc shell hide 
 expect_poll "the keyboard-holder control unmaps its System window" 0 window_count 'System Settings'
 expect "the Keyboard pane reopens after the keyboard-holder control" ok ipc shell summon window vgs.system '{"pane":"vgs.keyboard"}'
 expect_poll "the reopened Keyboard pane mounts" '["vgs.keyboard"]' window_panes
-keyboard_editor_keys -k End || { keyboard_restore; return 0; }
+keyboard_editor_keys -k Tab || { keyboard_restore; return 0; }
+expect_poll "Tab goes from the first source's menu to the second's" '["IconButton","More actions for German"]' ipc smoke activeFocusItem window vgs.keyboard
 keyboard_editor_keys -M ctrl -k Up -m ctrl || { keyboard_restore; return 0; }
 expect_poll "keyboard move keeps the source and variant together" '[["de", "nodeadkeys"], ["us", ""]]' keyboard_sources
 expect_poll "keyboard move reaches Hyprland" '"de,us"' keyboard_option input:kb_layout str
 keyboard_editor_keys -k Delete || { keyboard_restore; return 0; }
+expect_poll "Delete asks on a surface of its own" 1 layer_count vgs:dialog
+expect "no source goes before the answer" '[["de", "nodeadkeys"], ["us", ""]]' keyboard_sources
+# The question opens with Cancel in focus; Shift+Tab reaches Remove.
+type_keys -M shift -k Tab -m shift || { fail "Shift+Tab in the source's question failed"; keyboard_restore; return 0; }
+type_keys -k Return || { fail "Return in the source's question failed"; keyboard_restore; return 0; }
 expect_poll "keyboard removal keeps the remaining source" '[["us", ""]]' keyboard_sources
-keyboard_editor_keys -k Delete || { keyboard_restore; return 0; }
-expect "the editor keeps the last source" '[["us", ""]]' keyboard_sources
-# DeviceRow includes a focusable overflow button. Traverse the actual
-# controls until the first repeat slider, rather than assume a Tab count.
+expect_poll "the answered question leaves the screen" 0 layer_count vgs:dialog
+# Traverse the actual controls until the first repeat slider, rather than
+# assume a Tab count.
 for _ in $(seq 1 12); do
   [[ $(ipc smoke activeFocusItem window vgs.keyboard) == '["Slider",null]' ]] && break
   keyboard_editor_keys -k Tab || { keyboard_restore; return 0; }
@@ -390,8 +395,10 @@ expect_poll "the configured repeat rate applies after the action" 31 keyboard_op
 expect_poll "the mapped slider shows Hyprland's repeat rate" 31 ipc smoke readMatchingDescendant window vgs.keyboard Slider objectName repeatRate value
 expect_poll "the action returns focus to the repeat slider" true ipc smoke readMatchingDescendant window vgs.keyboard Slider objectName repeatRate activeFocus
 expect_poll "the mapped row hides its Hyprland action after the edit" false keyboard_source_row offersHyprlandValue
-keyboard_variant_focus() { ipc smoke readMatchingDescendant window vgs.keyboard DeviceList objectName inputSources activeFocus; }
-keyboard_variant_check() { expect "the variants action returns focus to the source-list editor" true keyboard_variant_focus; }
+# One source has nothing to move or remove, so the editor's first control is
+# the layout to add.
+keyboard_variant_focus() { ipc smoke readMatchingDescendant window vgs.keyboard Select objectName layoutPicker activeFocus; }
+keyboard_variant_check() { expect "the variants action returns focus to the source editor" true keyboard_variant_focus; }
 keyboard_set_sources us intl
 expect "the variant focus fixture reloads" ok ipc shell reloadConfig
 printf '%s\n' 'hl.config({ input = { kb_variant = "dvorak" } })' >>"$home/.config/hypr/hyprland.lua"
@@ -449,11 +456,26 @@ rescan "rescan removes the Keyboard source control"
 publish_plugin_control keyboard-variant-focus vgs.keyboard keyboard_control_source ||
   { fail "could not publish the keyboard-variant-focus control"; return 1; }
 keyboard_set_sources us intl
+# Clear the source control's repeat rate so only Variants offers this link.
+python3 - "$keyboard_file" <<'PYVARIANT'
+import json, os, sys
+
+path = sys.argv[1]
+with open(path) as source:
+    doc = json.load(source)
+for row in doc.get("plugins", []):
+    if row.get("id") == "vgs.keyboard":
+        row.pop("repeatRate", None)
+with open(path + ".tmp", "w") as output:
+    json.dump(doc, output)
+os.replace(path + ".tmp", path)
+PYVARIANT
 rescan "rescan discovers the variants focus control"
 expect "the variants focus control values reload" ok ipc shell reloadConfig
 expect "Keyboard enables for its variants focus control" ok ipc shell setPluginEnabled vgs.keyboard true
 expect "the variants focus control pane opens" ok ipc shell summon window vgs.system '{"pane":"vgs.keyboard"}'
 expect_poll "the variants focus control offers the configured value" '"dvorak"' keyboard_variant_row hyprlandConfigValue
+expect "the variants focus control repeat rate offers no Hyprland value" false keyboard_source_row offersHyprlandValue
 keyboard_source_focus || { keyboard_restore; return 0; }
 keyboard_editor_keys -k space || { keyboard_restore; return 0; }
 expect_poll "the focus control still clears the saved variant" '["absent"]' keyboard_saved_value variants

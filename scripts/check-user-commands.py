@@ -133,7 +133,7 @@ REQUIRED_HEADS = ("vgshell", "sudo")
 # table or index of a list.
 FIELDS = (
     ("name",), ("description",), ("author",),
-    ("schema", "*", "label"), ("schema", "*", "description"), ("schema", "*", "placeholder"), ("schema", "*", "info"), ("schema", "*", "tooltip"), ("schema", "*", "link", "text"), ("schema", "*", "group"), ("schema", "*", "addChoice", "label"), ("schema", "*", "options", "*", "label"), ("schema", "*", "presets", "*", "label"),
+    ("schema", "*", "label"), ("schema", "*", "noun"), ("schema", "*", "description"), ("schema", "*", "placeholder"), ("schema", "*", "info"), ("schema", "*", "tooltip"), ("schema", "*", "link", "text"), ("schema", "*", "group"), ("schema", "*", "addChoice", "label"), ("schema", "*", "options", "*", "label"), ("schema", "*", "presets", "*", "label"),
     ("schema", "*", "items", "*", "label"), ("schema", "*", "items", "*", "description"), ("schema", "*", "items", "*", "tooltip"), ("schema", "*", "items", "*", "placeholder"), ("schema", "*", "items", "*", "group"),
     ("schema", "*", "items", "*", "options", "*", "label"), ("schema", "*", "items", "*", "presets", "*", "label"),
     ("status", "*", "label"), ("status", "*", "group"), ("status", "*", "hint"), ("status", "*", "info"), ("status", "*", "link", "text"), ("status", "*", "action", "label"), ("status", "*", "actions", "*", "label"), ("status", "*", "aside", "label"), ("status", "*", "rowActions", "*", "label"), ("status", "*", "sourceAction", "label"),
@@ -153,6 +153,7 @@ FIELDS = (
 EXEMPT = (
     ("schema", "*", "blockedBySetup"),
     ("schema", "*", "searchable"),  # A choice field's search flag.
+    ("schema", "*", "summary"),  # Names of item fields, never prose.
     ("status", "*", "folderProperty"),  # A row property identifier, never prose.
     ("glassMaterial",),  # A boolean compositor layer flag, not prose.
     ("windowMode",),  # Window placement enum: tiled or floating.

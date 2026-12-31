@@ -36,6 +36,7 @@
     "pinned": {
       "type": "list",
       "label": "Pinned icons",
+      "noun": "pinned icon",
       "description": "The other icons wait behind the arrow",
       "items": {
         "item": { "type": "string", "label": "Icon", "optionsFrom": "items", "placeholder": "No app" }
@@ -45,6 +46,7 @@
     "hidden": {
       "type": "list",
       "label": "Hidden icons",
+      "noun": "hidden icon",
       "items": {
         "item": { "type": "string", "label": "Icon", "optionsFrom": "items", "placeholder": "No app" }
       },

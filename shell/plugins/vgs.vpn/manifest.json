@@ -56,6 +56,7 @@
     "trustedNetworks": {
       "type": "list",
       "label": "Trusted networks",
+      "noun": "trusted network",
       "description": "On these networks the VPN does not connect by itself",
       "info": "Trusting saved Wi-Fi trusts every network with the same name and password. Without a password, the name alone matches.\nTrusting the current wired network saves its router and address range.\nAnother router is not trusted, but a network that copies both values is trusted.\nWired networks with an unreadable router, Bluetooth networks and mobile networks are never trusted.",
       "group": "Connect automatically",

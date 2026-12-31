@@ -106,12 +106,48 @@ Item {
             ];
             for (const [layouts, offered] of cases) {
                 setSources(layouts, "");
-                compare(list.rows.length, offered.length);
-                compare(list.menuOf(list.rows[0]).map(entry => entry.key), offered[0]);
-                for (let index = 1; index < list.rows.length; index++)
-                    compare(list.menuOf(list.rows[index]).map(entry => entry.key), offered[index]);
-                compare(list.removable, list.rows.length > 1);
+                const rows = descendants(list, item => item instanceof Ui.ContentRow).sort((a, b) => a.mapToItem(list, 0, 0).y - b.mapToItem(list, 0, 0).y);
+                compare(rows.map(row => row.endActions.map(action => action.key)), offered, layouts + " offers what its places allow");
             }
+        }
+        function descendants(item, wanted) {
+            const found = [item];
+            for (let i = 0; i < found.length; i++) for (const child of found[i].children || []) found.push(child);
+            return found.filter(wanted);
+        }
+        function test_the_sources_fill_the_page() {
+            editor = root.component("KeyboardControls").createObject(root, { shell: Qt.binding(() => root.fixtureShell), width: 1700 });
+            compare(root.descendant(editor, "inputSources").width, 1700);
+        }
+        function test_remove_asks_before_the_source_goes() {
+            setSources("us,de", ",nodeadkeys");
+            buildEditor();
+            const list = root.descendant(editor, "inputSources");
+            list.remove(list.rows[1].key);
+            compare([root.changes, editor.question.title], [[], "Remove German?"]);
+            editor.answer(false);
+            compare([root.changes, editor.question], [[], null]);
+            list.remove(list.rows[1].key);
+            editor.answer(true);
+            compare(root.changes, [["set", "variants", ""], ["set", "layouts", "us"]]);
+        }
+        // Layouts and variants are two settings, and each write comes back
+        // before the next: the source under the keyboard stays the same one.
+        function test_a_moved_source_keeps_its_key() {
+            setSources("us,de,it", ",nodeadkeys,");
+            buildEditor();
+            const list = root.descendant(editor, "inputSources");
+            const [us, de, it] = list.rows.map(row => row.key);
+            const held = () => list.keyOf(root.Window.activeFocusItem);
+            descendants(list, item => item.modelData === de && item.control !== undefined)[0].control.forceActiveFocus(Qt.TabFocusReason);
+            editor.moveSource(de, -1);
+            compare([list.rows.map(row => row.key), held()], [[de, us, it], de]);
+            editor.moveSource(de, 1);
+            compare([list.rows.map(row => row.key), held()], [[us, de, it], de]);
+            list.remove(de);
+            compare(editor.question.title, "Remove German?");
+            editor.answer(true);
+            compare([list.rows.map(row => row.key), held()], [[us, it], it]);
         }
         function test_add_keeps_selected_variant() {
             buildEditor();

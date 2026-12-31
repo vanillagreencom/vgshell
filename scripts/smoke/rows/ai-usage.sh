@@ -948,10 +948,10 @@ import json, re, sys
 entry = json.load(open(sys.argv[1]))["status"]["gatewayKey"]
 hint = re.search(r'^var GATEWAY_KEY_HINT = "([^"]*)";$', open(sys.argv[2]).read(), re.M).group(1)
 if sys.argv[4] == "details":
-    steps = {"absent": ["Add key"], "present": ["Present", "Replace", "Remove"]}
+    steps = {"absent": ["Add key"], "present": ["Present", "Replace"]}
     print(json.dumps([entry["label"], entry["hint"], "AI Gateway"] + steps[sys.argv[3]] + [hint]))
 else:
-    steps = {"absent": ["Add key"], "present": ["Saved", "Replace", "Remove"]}
+    steps = {"absent": ["Add key"], "present": ["Saved", "Replace"]}
     print(json.dumps(["AI Gateway"] + steps[sys.argv[3]] + [hint]))
 PY
 }
@@ -990,7 +990,7 @@ type_keys "$usage_typed_key" || fail "typing the key failed"
 type_keys -k Return || fail "sending Enter to the key's field failed"
 expect_poll "Add key stores the key through secret-tool store, naming the account" "store --label=VGS AI Usage AI Gateway key ai-gateway service vgs-ai-usage account ai-gateway" usage_key_last_call
 expect "the key reached secret-tool on stdin alone, whole, with no newline" "b'$usage_typed_key'" usage_key_bytes
-expect_poll "the write's end probes again: the line reads Saved with Replace and Remove" "$(usage_key_want present)" usage_key_drawn
+expect_poll "the write's end probes again: the line reads Saved with Replace" "$(usage_key_want present)" usage_key_drawn
 expect "the stored key's line draws Replace and holds no input" 'true []' usage_key_line
 expect_poll "the check after the store asks the gateway with the stored key" "$(usage_key_hash "$usage_typed_key")" usage_gateway_token
 settings_press --type RowAction "Replace" StatusLine "AI Gateway" || fail "the click on the key's Replace failed"
@@ -1001,7 +1001,7 @@ expect_poll "Replace stores over the same account" 2 usage_key_call_count
 expect "the second store names the same account" "store --label=VGS AI Usage AI Gateway key ai-gateway service vgs-ai-usage account ai-gateway" usage_key_last_call
 expect "the second key replaced the first on stdin, whole, with no newline" "b'$usage_changed_key'" usage_key_bytes
 expect_poll "the check after the change asks the gateway with the changed key" "$(usage_key_hash "$usage_changed_key")" usage_gateway_token
-expect_poll "the changed key's line still reads Saved with Replace and Remove" "$(usage_key_want present)" usage_key_drawn
+expect_poll "the changed key's line still reads Saved with Replace" "$(usage_key_want present)" usage_key_drawn
 # Both typed keys start with the first, so one search finds either.
 usage_key_leaks() {
   local text
@@ -1011,7 +1011,10 @@ usage_key_leaks() {
 }
 expect "no secret-tool argv, status record, manager row or reply holds a typed key" 0 usage_key_leaks
 expect "the shell's log holds no typed key" 0 log_lines "$usage_typed_key"
-settings_press --type RowAction "Remove" StatusLine "AI Gateway" || fail "the click on the key's Remove failed"
+settings_press --type Cross "Remove AI Gateway" || fail "the click on the key's Remove failed"
+expect_poll "Remove asks in the window's prompt" true ipc smoke activeFocusWithin window vgs.settings Dialog
+expect "no key is cleared before the answer" 2 usage_key_call_count
+settings_press Remove || fail "the click on the question's Remove failed"
 expect_poll "Remove clears the account through secret-tool clear" "clear service vgs-ai-usage account ai-gateway" usage_key_last_call
 expect_poll "the write's end probes again: the line offers Add key" "$(usage_key_want absent)" usage_key_drawn
 expect "the cleared key is gone from the stand-in" "b''" usage_key_bytes

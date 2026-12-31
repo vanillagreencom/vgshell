@@ -523,8 +523,8 @@ MUTATIONS = {
             'instance && typeof instance.holdsHide === "function" && false', "host",
         ),
         Binding(
-            "shell/plugins/vgs.settings/ListField.qml", "ScriptModel", "objectProp",
-            None, parent_id="itemRows",
+            "shell/plugins/vgs.settings/ListField.qml", "EntryList", "rows",
+            "items.map((item, index) => Object.assign(Steps.listItem(spec, item, choices[index] || {}), { key: JSON.stringify(item) }))", "root",
         ),
         Initializer(
             "shell/plugins/vgs.settings/Window.qml", "FocusScope", "answer", "left",

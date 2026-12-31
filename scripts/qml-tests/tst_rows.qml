@@ -118,6 +118,20 @@ Item {
             compare([content.stacked, content.stackItem, content.menuButton], [false, null, null], "a plain content row builds no stacked lines");
         }
 
+        // A stacked row's name stands level with a plain row's. Between
+        // hairlines the row keeps the same room above and below its ink.
+        function test_only_a_divided_stacked_row_leaves_a_plain_rows_line_data() {
+            return [{ tag: "undivided", divided: false }, { tag: "divided", divided: true }];
+        }
+        function test_only_a_divided_stacked_row_leaves_a_plain_rows_line(data) {
+            const make = more => createTemporaryQmlObject("import qs.Ui\nContentRow { width: 300; text: \"Backup\"; iconName: \"clock\"; " + more + " }", root);
+            const plain = make(""), stacked = make("detail: \"Next Mon 09:00\"; divided: " + data.divided);
+            tryVerify(() => stacked.headInkAbove > 0 && !stacked.settlePending, 1000);
+            const nameTop = row => row.contentItem.children[1].children[0].mapToItem(row, 0, 0).y;
+            compare(nameTop(stacked) === nameTop(plain), !data.divided, "the names stand at " + nameTop(stacked) + " and " + nameTop(plain));
+            compare(Math.abs(stacked.inkAbove - stacked.inkBelow) <= 1, data.divided, "the room is " + stacked.inkAbove + " above and " + stacked.inkBelow + " below");
+        }
+
         function test_a_row_stacked_while_hidden_lays_out_once_shown() {
             hider.visible = false;
             stackedHidden.status = "Done";

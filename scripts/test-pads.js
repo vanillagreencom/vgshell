@@ -52,8 +52,18 @@ function suite(pads, check) {
     const entryRows = [
         ["a list entry passes", entry, ""],
         ["a flat entry without list keys passes", { type: "boolean", label: "On" }, ""],
-        ["items on a flat entry are refused", { type: "boolean", label: "On", items: {} }, "schema.pads.items and .defaults need type list"],
-        ["defaults on a flat entry are refused", { type: "boolean", label: "On", defaults: {} }, "schema.pads.items and .defaults need type list"],
+        ["items on a flat entry are refused", { type: "boolean", label: "On", items: {} }, "schema.pads.items, .defaults, .noun and .summary need type list"],
+        ["defaults on a flat entry are refused", { type: "boolean", label: "On", defaults: {} }, "schema.pads.items, .defaults, .noun and .summary need type list"],
+        ["a noun on a flat entry is refused", { type: "boolean", label: "On", noun: "pad" }, "schema.pads.items, .defaults, .noun and .summary need type list"],
+        ["a list names its item", Object.assign({}, entry, { noun: "backup model" }), ""],
+        ["a noun that ends a sentence is refused", Object.assign({}, entry, { noun: "pad." }), "schema.pads.noun must be a printable phrase of at most 32 characters with no full stop"],
+        ["an empty noun is refused", Object.assign({}, entry, { noun: "" }), "schema.pads.noun must be a printable phrase of at most 32 characters with no full stop"],
+        ["a summary on a flat entry is refused", { type: "boolean", label: "On", summary: ["on"] }, "schema.pads.items, .defaults, .noun and .summary need type list"],
+        ["a summary names the fields a closed item reads", Object.assign({}, entry, { summary: ["screen", "command"] }), ""],
+        ["a summary that is no array is refused", Object.assign({}, entry, { summary: "command" }), "schema.pads.summary must be a non-empty array of item fields"],
+        ["an empty summary is refused", Object.assign({}, entry, { summary: [] }), "schema.pads.summary must be a non-empty array of item fields"],
+        ["a summary of an undeclared field is refused", Object.assign({}, entry, { summary: ["command", "title"] }), "schema.pads.summary must name declared item fields once each, got \"title\""],
+        ["a field named twice in a summary is refused", Object.assign({}, entry, { summary: ["command", "command"] }), "schema.pads.summary must name declared item fields once each, got \"command\""],
         ["a list without items is refused", { type: "list", label: "Pads", defaults: {} }, "schema.pads.items must be a non-empty object"],
         ["a list with empty items is refused", { type: "list", label: "Pads", items: {}, defaults: {} }, "schema.pads.items must be a non-empty object"],
         ["a list without defaults is refused", { type: "list", label: "Pads", items: items }, "schema.pads.defaults must be an object"],
@@ -168,7 +178,8 @@ suite(load(PADS), report);
 // Each control removes one rule from a copy of Pads.js and keeps the text
 // around it. The suite must fail on every copy.
 const CONTROLS = [
-    ["list keys need type list", "return entry.items !== undefined || entry.defaults !== undefined ? at + \".items and .defaults need type list\" : \"\";", "return \"\";"],
+    ["list keys need type list", "return entry.items !== undefined || entry.defaults !== undefined || entry.noun !== undefined || entry.summary !== undefined\n            ? at + \".items, .defaults, .noun and .summary need type list\" : \"\";", "return \"\";"],
+    ["a summary is judged", "if (stray !== undefined)", "if (false)"],
     ["a list needs items", "if (!isPlainObject(entry.items) || Object.keys(entry.items).length === 0)", "if (!isPlainObject(entry.items))"],
     ["a list needs defaults", "if (!isPlainObject(entry.defaults))\n        return at + \".defaults must be an object\";", "if (entry.defaults === undefined)\n        entry.defaults = {};"],
     ["no item field is named name", "if (fields[i] === \"name\")", "if (false)"],

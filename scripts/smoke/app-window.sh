@@ -4,6 +4,37 @@
 # `activewindow -j`, a pixel of its output and the toplevel helper's
 # keyboard log.
 
+# window_fit ID TITLE: `fitted` while the window TITLE of plugin ID is as
+# tall as its page, else the readings. window_fit_judge FIT NATIVE SIZES
+# judges them: FIT the probe's windowFitState, NATIVE the plugin's own box,
+# which the size Qt took fills, and SIZES the clients' sizes in Hyprland.
+# Qt must hold the height Hyprland reports. A window the host has not
+# resized since it mapped, phase `initial`, as one that keeps its own
+# height, is exactly the page's height. One the host placed must have
+# handled the page's present height and confirmed the size it read back, and
+# is that height or one pixel more, never less, so it cuts no line of the
+# page. Hyprland 0.57.2 resizes round the centre and rounds that box half
+# away from zero (DefaultFloatingAlgorithm.cpp resizeTarget, hyprutils
+# CBox::round): an odd growth whose centred top passes above the output
+# layout's origin ends one pixel taller, and every other one is exact.
+window_fit() { # ID TITLE
+  local fit native sizes
+  fit="$(ipc smoke windowFitState window "$1")" || return
+  native="$(ipc smoke instanceGeometry window "$1")" || return
+  sizes="$(window_of "$2" size)" || return
+  [[ $fit == \{* && $native == \[* && $sizes == \[* ]] || { printf 'fit=%s native=%s sizes=%s\n' "$fit" "$native" "$sizes"; return; }
+  window_fit_judge "$fit" "$native" "$sizes"
+}
+window_fit_judge() { # FIT NATIVE SIZES
+  python3 -c 'import json,sys
+fit, native, sizes = (json.loads(v) for v in sys.argv[1:])
+height = sizes[0][1] if len(sizes) == 1 else None
+extra = None if height is None or native[3] != height else height - fit["contentHeight"]
+placed = fit["phase"] == "ready" and fit["confirmed"] and fit["handledContent"] == fit["contentHeight"]
+fitted = extra == 0 if fit["phase"] == "initial" else placed and extra in (0, 1)
+print("fitted" if fitted else json.dumps({"fit": fit, "native": native, "sizes": sizes}))' "$@"
+}
+
 # open_toplevel LOG APP_ID TITLE [MODE]: the toplevel helper mapped as a window
 # of class APP_ID, its pid left in toplevel_pid; 1, with its log on
 # stderr, when it does not map within 5 s. Its log holds `mapped`, then

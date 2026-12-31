@@ -3460,11 +3460,12 @@ source = entry["sourceAction"]["label"]
 labels = {"slack:T0ACME": "Acme Corp", "slack:T0GLOBEX": "Globex"}
 tones = {"present": "success", "absent": "warning", "locked": "info"}
 # A line offers Add key in the value's place while its token is absent, and
-# Replace and Remove under the value while one is stored. On Settings the
+# Replace under the value while one is stored, beside the cross that removes
+# it, which draws no text. On Settings the
 # value is plain text of what the keyring holds; Details draws the chip.
 steps = {
-    "drawn": {"present": ["Saved", "Replace", "Remove"], "absent": ["Add key"], "locked": ["Keyring locked", "Replace", "Remove"]},
-    "details": {"present": ["Present", "Replace", "Remove"], "absent": ["Add key"], "locked": ["Locked", "Replace", "Remove"]},
+    "drawn": {"present": ["Saved", "Replace"], "absent": ["Add key"], "locked": ["Keyring locked", "Replace"]},
+    "details": {"present": ["Present", "Replace"], "absent": ["Add key"], "locked": ["Locked", "Replace"]},
 }
 # A locked key's line adds a sentence under its hint on Settings, which
 # drawn_token_row reads as `<note>`.
@@ -3502,6 +3503,13 @@ for flip in "${flips[@]}"; do
   expect_poll "the page draws the tokens $label with their steps" "$(want_rows drawn "$items")" drawn_token_row
 done
 
+# press_remove_acme: Acme's cross, then Remove in the question it asks, once
+# that holds the keyboard. A click that fails fails the helper.
+press_remove_acme() {
+  settings_press --type Cross "Remove Acme Corp" || return 1
+  expect_poll "Acme's Remove asks in the window's prompt" true ipc smoke activeFocusWithin window vgs.settings Dialog
+  settings_press Remove
+}
 # Add key, Replace and Remove, D061: an absent token's Add key opens
 # one masked field on its line, and Enter hands what was typed to the core,
 # which runs `secret-tool store` with the account on its argv and the token
@@ -3562,7 +3570,7 @@ expect "the token reached secret-tool on stdin alone, whole, with no newline" "b
 # refuses.
 expected_errors+=('notifications-slack-photos: account=slack:T0ACME api=team\.info curl=failed status=19' 'notifications-slack-photos: emoji team=T0ACME api=emoji\.list curl=failed status=19' 'notifications-slack-photos: recovered')
 expect_log "the stored token runs the photo helper at once" 1 'notifications-slack-photos: account=slack:T0ACME api=team\.info curl=failed'
-expect_poll "the write's end probes again: Acme reads Saved with Replace and Remove" "$(want_rows drawn "slack:T0ACME,present;slack:T0GLOBEX,absent")" drawn_token_row
+expect_poll "the write's end probes again: Acme reads Saved with Replace" "$(want_rows drawn "slack:T0ACME,present;slack:T0GLOBEX,absent")" drawn_token_row
 expect "the closed field leaves no input on the line" '[[]]' row_inputs
 expect "the manager refuses an account the plugin does not list" "refused: secret=slack:T0NOPE reason=unlisted" ipc smoke invokeInstance window vgs.settings storeSecret '{"id":"vgs.notifications","key":"slackTokens","account":"slack:T0NOPE","secret":"xoxp-smoke-refused"}'
 expect "of the steps so far only Add key reached secret-tool" "$((calls_before + 1))" secret_calls
@@ -3574,9 +3582,9 @@ type_keys -k Return || fail "sending Enter to the field of Replace failed"
 expect_poll "Replace stores over the account through secret-tool store" "$((calls_before + 2))" secret_calls
 expect "the second store names the same account" "store --label=VGS notifications Slack token slack:T0ACME service vgs-notifications account slack:T0ACME" last_secret_call
 expect "the second token replaced the first on stdin, whole, with no newline" "b'$changed_token'" acme_stdin
-expect_poll "the changed token's line still reads Saved with Replace and Remove" "$(want_rows drawn "slack:T0ACME,present;slack:T0GLOBEX,absent")" drawn_token_row
+expect_poll "the changed token's line still reads Saved with Replace" "$(want_rows drawn "slack:T0ACME,present;slack:T0GLOBEX,absent")" drawn_token_row
 expect_poll "the closed field of Replace leaves no input on the line" '[[]]' row_inputs
-settings_press --type RowAction "Remove" StatusLine "Acme Corp" || fail "the click on Acme's Remove failed"
+press_remove_acme || fail "the click on Acme's Remove failed"
 expect_poll "Remove clears the account through secret-tool clear" "clear service vgs-notifications account slack:T0ACME" last_secret_call
 expect_poll "the write's end probes again: Acme reads Absent with Add key" "$(want_rows drawn "slack:T0ACME,absent;slack:T0GLOBEX,absent")" drawn_token_row
 # Create Slack app, the list's source action: a press on Globex's line
@@ -3628,7 +3636,7 @@ expect_poll "the opened source clears Acme's refusal" "$(want_rows drawn "slack:
 # Remove on a locked key store: `secret-tool clear` deletes unlocked items
 # only and still exits 0, so the core searches for the account again and
 # ends the write as `locked`. The stand-in keeps the entry, the line names
-# the lock under the key and still reads Keyring locked with Replace and Remove.
+# the lock under the key and still reads Keyring locked with Replace.
 # Once the store is unlocked the same Remove deletes the key and the lock
 # line goes. The control is `scripts/test-settings-reply.js`, where a
 # writer that trusts the clear's exit code fails the same case.
@@ -3640,14 +3648,14 @@ acme_state() { awk '$1 == "slack:T0ACME" { print $2 }' "$shim/secret-tool.states
 drawn_less_lock() { ipc smoke itemTexts window vgs.settings StatusRow | py_reply 'import json,sys; rows=json.load(sys.stdin); line=sys.argv[1]; print(json.dumps([[[t for t in r if t != line] for r in rows], sum(r.count(line) for r in rows)]))' "$lock_line"; }
 slack_states "slack:T0ACME locked;slack:T0GLOBEX absent"
 restart_notes "locked before Remove"
-expect_poll "the locked Acme line draws Keyring locked with Replace and Remove" "$(want_rows drawn "$locked_items")" drawn_token_row
-settings_press --type RowAction "Remove" StatusLine "Acme Corp" || fail "the click on the locked Acme's Remove failed"
+expect_poll "the locked Acme line draws Keyring locked with Replace" "$(want_rows drawn "$locked_items")" drawn_token_row
+press_remove_acme || fail "the click on the locked Acme's Remove failed"
 expect_poll "Remove on the locked store runs secret-tool clear" "$((calls_before + 4))" secret_calls
 expect_log "the core ends the clear of a kept key as locked" 1 'secrets: clear=vgs\.notifications/slack:T0ACME failed locked'
 expect "the locked store keeps the key" locked acme_state
-expect_poll "the line names the lock and still reads Keyring locked with Replace and Remove" "[$(want_rows drawn "$locked_items" slack:T0ACME), 1]" drawn_less_lock
+expect_poll "the line names the lock and still reads Keyring locked with Replace" "[$(want_rows drawn "$locked_items" slack:T0ACME), 1]" drawn_less_lock
 slack_states "slack:T0ACME present;slack:T0GLOBEX absent"
-settings_press --type RowAction "Remove" StatusLine "Acme Corp" || fail "the click on Acme's Remove after the unlock failed"
+press_remove_acme || fail "the click on Acme's Remove after the unlock failed"
 expect_poll "Remove on the unlocked store runs secret-tool clear again" "$((calls_before + 5))" secret_calls
 expect_poll "the unlocked Remove deletes the key and the lock line goes" "[$(want_rows drawn "slack:T0ACME,absent;slack:T0GLOBEX,absent"), 0]" drawn_less_lock
 settings_details

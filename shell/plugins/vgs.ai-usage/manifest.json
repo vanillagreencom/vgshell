@@ -32,7 +32,7 @@
     "showCodex": {"type": "boolean", "label": "Codex", "group": "Providers"},
     "showCopilot": {"type": "boolean", "label": "Copilot", "group": "Providers"},
     "aiGateway": {"type": "boolean", "label": "AI Gateway credits", "group": "Providers", "description": "Needs a key from the Vercel dashboard", "link": {"text": "Vercel dashboard", "url": "https://vercel.com/dashboard"}, "info": "In the Vercel dashboard, open AI Gateway, then API keys, and press Create key.\nTurn on AI Gateway credits in AI Usage settings.\nUnder AI Gateway key, press Add key and paste the key into the masked field."},
-    "hidden": {"type": "list", "label": "Hidden accounts", "items": {"account": {"type": "string", "label": "Account", "optionsFrom": "accounts", "placeholder": "No account"}}, "defaults": {"account": ""}}
+    "hidden": {"type": "list", "label": "Hidden accounts", "noun": "hidden account", "items": {"account": {"type": "string", "label": "Account", "optionsFrom": "accounts", "placeholder": "No account"}}, "defaults": {"account": ""}}
   },
   "tui": {
     "sign-in-claude": {"script": "tui/sign-in-claude.sh", "title": "Sign in to Claude Code", "requires": ["claude", "gum"]},

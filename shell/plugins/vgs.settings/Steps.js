@@ -2,6 +2,7 @@
 .import qs.Commons 1.0 as Commons
 
 var Setup = Commons.SetupState;
+var SettingValues = Commons.SettingValues;
 // The line an unreported step draws while its plugin is on and starting.
 var CHECKING_LINE = Setup.CHECKING_LINE;
 // The group of the extras that serve no setting and name no group, last on
@@ -140,52 +141,97 @@ function problemChip(tone) { return tone === "warning" || tone === "danger" ? to
 // The words a `presence` value reads as on the page.
 var PRESENCE_WORDS = { present: "Present", absent: "Absent", locked: "Locked", unavailable: "Unavailable", unsafe: "Unsafe", "signed-out": "Signed out" };
 
-// The title of the in-page question a row action that declares `confirm`
-// asks: the action's verb, its first word, then the row's label, then the
-// rest of the action's label, "Remove Work from Jarvis?" for Remove from
-// Jarvis on the row Work.
-function confirmTitle(label, row) {
+// What a row action does to its row: the action's verb, its first word,
+// then the row's label, then the rest of the action's label, "Remove Work
+// from Jarvis" for Remove from Jarvis on the row Work. It names the row's
+// cross and, with a question mark, is the question the action asks.
+function actionName(label, row) {
     var space = label.indexOf(" ");
-    return space === -1 ? label + " " + row + "?" : label.slice(0, space) + " " + row + label.slice(space) + "?";
+    return space === -1 ? label + " " + row : label.slice(0, space) + " " + row + label.slice(space);
 }
 
 // What a page draws of ENTRY, a `rows` entry of PluginLogic.statusRows, for
-// PLUGIN, { enabled, name }: { rows, add, text }. ROWS are its published
-// rows, each with the `key` its line keeps across writes, its id, and
-// its row actions as line actions { kind, key, name, row, label, text,
-// iconName } (KIND `row`, ROW the row's id), in its own order, split
-// as ContentRow stacks them: `menu` holds each danger action with no mark
-// of its own, which removes the row it stands on, its TEXT its label
-// alone, such as Remove, led by the trash mark;
-// `buttons` holds every other action, TEXT its label and ICON_NAME its
-// mark, each a small button under the row. An action that declares
-// `confirm` carries CONFIRM true, TITLE the question (confirmTitle) and
-// QUESTION the row's sentence for it, which the window asks in place
-// before the list hands the press on.
+// PLUGIN, { enabled, name }: { rows, add, addIcon, text }. ROWS are its published
+// rows as EntryList takes them: the row's id as KEY, its label, state,
+// secondary line and folder, and its row actions, each { kind, key, name,
+// text, iconName, confirm, question, row, action } (KIND `row`, ROW the
+// row's id, ACTION the action's own name, NAME what it does to the row,
+// actionName), in its own order. A danger action with no mark of its own
+// removes the row it stands on: the last is the row's `remove`, any other
+// stands in its `menu`. Every other action is in `actions`. One that
+// declares `confirm` carries the row's sentence for it as QUESTION. An
+// action that opens a terminal asks its question there.
 // ADD is the entry's action on the whole list, such as Add, once the list
-// is reported and while the plugin is on; the title row's switch turns a
-// plugin on. TEXT is "<name> is off" while the plugin is off, "Not
-// reported" while the list is not reported, "None yet" while it is empty,
-// else "".
+// is reported and while the plugin is on, with ADD_ICON the mark of its row:
+// a plus for one that adds and a glass for one that looks for its rows. The
+// title row's switch turns a plugin on. TEXT is "<name> is off" while the plugin is off, "Not
+// reported" while the list is not reported, "None yet" while it is empty
+// and nothing can be added here, else "": an add row says so by itself.
 function rowsView(entry, plugin) {
     var add = plugin.enabled ? Setup.stepButton(entry, []) : null;
-    if (!plugin.enabled) return { rows: [], add: null, text: plugin.name + " is off" };
-    if (entry.report !== "reported") return { rows: [], add: add, text: "Not reported" };
+    var addIcon = add !== null && /^Add /.test(add.label) ? "plus" : "search";
+    if (!plugin.enabled) return { rows: [], add: null, addIcon: addIcon, text: plugin.name + " is off" };
+    if (entry.report !== "reported") return { rows: [], add: add, addIcon: addIcon, text: "Not reported" };
     return {
         rows: entry.value.map(function (row) {
             var buttons = [];
-            var menu = [];
+            var removing = [];
             row.actions.forEach(function (action) {
                 var removes = action.tone === "danger" && action.icon === "";
-                (removes ? menu : buttons).push({ kind: "row", key: entry.key + " " + row.id + " " + action.name, name: action.name, row: row.id, label: action.label,
-                    text: action.label, iconName: removes ? "trash" : action.icon, confirm: action.confirm, question: action.question, tone: action.tone,
-                    title: confirmTitle(action.label, row.label) });
+                (removes ? removing : buttons).push({ kind: "row", key: action.name, action: action.name, row: row.id, name: actionName(action.label, row.label),
+                    text: action.label, iconName: removes ? "trash" : action.icon, confirm: action.confirm, question: action.question });
             });
-            return Object.assign({ key: row.id, buttons: buttons, menu: menu }, row);
+            return { key: row.id, text: row.label, iconName: entry.icon, status: row.state, statusTone: row.tone, detail: row.secondary, folder: row.folder,
+                opens: row.folder !== "", actions: buttons, menu: removing.slice(0, -1), remove: removing.length === 0 ? null : removing[removing.length - 1] };
         }),
         add: add,
-        text: entry.value.length === 0 ? "None yet" : ""
+        addIcon: addIcon,
+        text: entry.value.length === 0 && add === null ? "None yet" : ""
     };
+}
+
+// VALUE of a list item's field SPEC as its editor reads it, with CHOICES
+// its select's model: "" for an unset value and for an off switch, whose
+// label alone says that it is on. A stored id is never the text: a value no
+// choice holds reads only where the user can type it.
+function fieldText(spec, value, choices) {
+    if (spec.type === "boolean") return value === true ? spec.label : "";
+    if (value === "" || value === undefined) return "";
+    var held = (choices || spec.options || []).find(function (choice) { return choice.value === value; });
+    if (held !== undefined) return held.label;
+    var preset = SettingValues.presetIndex(spec, value);
+    if (preset !== -1) return SettingValues.presetText(spec, spec.presets[preset], String);
+    if (spec.type === "number") return spec.label + " " + (spec.unit === undefined ? value : SettingValues.quantityText(value, spec.unit));
+    return spec.optionsFrom === undefined || spec.allowCustom === true ? String(value) : "";
+}
+// The text the field SPEC of a list item declares for its own unset value,
+// its placeholder or its preset, "" for none.
+function unsetText(spec) {
+    if (spec.placeholder !== undefined) return spec.placeholder;
+    var preset = SettingValues.presetIndex(spec, "");
+    return preset === -1 ? "" : SettingValues.presetText(spec, spec.presets[preset], String);
+}
+// ITEM of the `list` schema entry SPEC as an EntryList entry, CHOICES its
+// { field: select model }, with the item itself as `item`. The entry's
+// `summary` names the fields a closed item reads, in order, its first field
+// alone without one. The first text field of them with a value names the
+// item, since an enum always holds one, and `secondary` holds those after
+// it, each its value or its own text for none. An item with no such value
+// is named by its first field's text for none. One that still holds a new
+// item's values goes with no question, since nothing of the user's goes
+// with it.
+function listItem(spec, item, choices) {
+    var fields = Object.keys(spec.items);
+    var text = function (field) { return fieldText(spec.items[field], item[field], choices[field]); };
+    var read = spec.summary || [fields[0]];
+    var filled = read.find(function (field) { return spec.items[field].type === "string" && text(field) !== ""; });
+    var named = filled || fields[0];
+    var name = text(named);
+    var blank = fields.every(function (field) { return item[field] === spec.defaults[field]; });
+    return { key: item.name, item: item, text: name || unsetText(spec.items[named]) || "Not set",
+        secondary: read.slice(read.indexOf(named) + 1)
+            .map(function (field) { return text(field) || unsetText(spec.items[field]); }).filter(function (part) { return part !== ""; }).join(", "),
+        remove: { key: "remove", text: "Remove", name: "Remove " + (name || "this " + (spec.noun || "entry")), confirm: !blank, question: "" } };
 }
 
 // What a page draws of ENTRY, one row of PluginLogic.statusRows, or null

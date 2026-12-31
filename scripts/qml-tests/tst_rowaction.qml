@@ -15,11 +15,7 @@ import qs.Unit
 // tone is logged and drawn as accent; a narrow action elides its text; a
 // danger action leads with its trash mark in every theme, centred on the
 // text's glyph ink, or with the mark its `markName` names, and an accent action
-// never does; an action that removes its row's item draws the trash mark
-// alone in the danger colour, in a box no smaller than a text action's,
-// under a ring as clear of the mark on its right as on its left, its text
-// its accessible name and its tooltip, a set reason shown in the
-// tooltip's place; RowActions sets side-by-side actions `rowAction.gap`
+// never does; RowActions sets side-by-side actions `rowAction.gap`
 // apart, centred on one line as tall as the tallest, and gives no room
 // to a hidden action or to the Repeater that makes its actions; given less
 // width than its actions, it continues them on a new line once the next
@@ -79,8 +75,6 @@ Item {
     RowAction { id: locked; x: 40; y: 310; text: "Add account"; disabledReason: root.reason }
     RowAction { id: signOut; x: 200; y: 120; text: "Sign out"; tone: "danger"; markName: "log-out" }
     RowAction { id: small; x: 280; y: 120; text: "Review"; size: "sm" }
-    RowAction { id: alone; x: 200; y: 170; text: "Remove Documents"; removesItem: true }
-    SignalSpy { id: aloneClicks; target: alone; signalName: "clicked" }
     SignalSpy { id: clicks; target: action; signalName: "clicked" }
     SignalSpy { id: lockedClicks; target: locked; signalName: "clicked" }
     FontMetrics { id: body; font: action.contentItem.children[1].font }
@@ -104,9 +98,6 @@ Item {
             UnitTheme.reset();
             clicks.clear();
             lockedClicks.clear();
-            aloneClicks.clear();
-            alone.disabledReason = "";
-            alone.focus = false;
             locked.disabledReason = Qt.binding(() => root.reason);
             locked.focus = false;
             action.focus = false;
@@ -121,7 +112,6 @@ Item {
         function ring(control) { return control.background.children[0].children[0]; }
         function colour(value) { return String(Qt.color(value)); }
         function reasonTip(control) { return control.lock.children.map(child => child.item).find(item => item && item.objectName === "disabledReasonTip") || null; }
-        function markTip(control) { return control.children.map(child => child.item).find(item => item && item.objectName === "removesItemTip") || null; }
 
         function test_small_action_draws_one_pixel_smaller_at_the_default_size() {
             compare(label(small).font.pixelSize, label(action).font.pixelSize - 1);
@@ -399,100 +389,6 @@ Item {
             compare(underline(signOut).visible, true, "a marked action underlines its text on hover");
             mouseMove(root, 0, root.height - 1);
             tryCompare(signOut, "hovered", false);
-        }
-
-        // The mark alone: the trash mark in the danger colour with no text
-        // or underline, in a square as tall as a text action's box, its
-        // ink on the control's edge and level with the mark a text action
-        // leads with, so it keeps the value column the other actions share.
-        function test_an_action_that_removes_its_item_draws_the_trash_mark_alone() {
-            compare(mark(alone).visible, true);
-            compare(mark(alone).name, "trash");
-            compare(label(alone).visible, false, "the text does not draw");
-            mouseMove(alone, alone.width / 2, alone.height / 2);
-            tryCompare(alone, "hovered", true);
-            compare(underline(alone).visible, false, "the underline does not draw, even on hover");
-            mouseMove(root, 0, root.height - 1);
-            tryCompare(alone, "hovered", false);
-            compare(colour(mark(alone).color), colour(Theme.rowAction.tone.danger.foreground));
-            compare(alone.height, danger.height, "as tall as a text action's box");
-            compare(alone.width, alone.height, "as wide as it is tall");
-            verify(alone.width < label(alone).implicitWidth, "the box holds the mark, not the text");
-            compare(mark(alone).mapToItem(alone, 0, 0).x, mark(danger).mapToItem(danger, 0, 0).x, "the mark starts where a leading mark does");
-            compare(mark(alone).x, 0, "on the control's edge");
-            compare(mark(alone).y, mark(danger).y, "level with a text action's mark");
-            compare(alone.Accessible.name, alone.text);
-            compare(alone.inkAbove, mark(alone).y);
-            compare(alone.inkBelow, alone.height - mark(alone).y - mark(alone).height);
-            const inkEnd = mark(alone).mapToItem(alone, 0, 0).x + mark(alone).painted[2];
-            compare(alone.glyphEnd, alone.width - inkEnd, "glyphEnd reaches the lone mark's ink from the right edge");
-            verify(alone.glyphEnd > 0, "the square reaches past the mark's ink");
-            compare(danger.glyphEnd, 0, "an action with text reports 0");
-        }
-
-        function test_the_mark_alone_takes_the_danger_hover_and_press() {
-            mouseMove(alone, alone.width / 2, alone.height / 2);
-            tryCompare(alone, "hovered", true);
-            compare(colour(mark(alone).color), colour(Theme.rowAction.tone.danger.hover));
-            mousePress(alone, alone.width / 2, alone.height / 2);
-            tryCompare(mark(alone), "color", Qt.color(Theme.rowAction.tone.danger.pressed));
-            mouseRelease(alone, alone.width / 2, alone.height / 2);
-            compare(aloneClicks.count, 1);
-            // The box's corner, off the mark's ink, takes the click too.
-            mouseClick(alone, 1, 1);
-            compare(aloneClicks.count, 2);
-        }
-
-        // The ring holds the mark's column, as tall as the box, so it
-        // stands as far from the trash's ink on the right as on the left;
-        // a ring on the square box stands further on the right.
-        function test_the_mark_alone_rings_its_mark() {
-            KeyNavLogic.noteNavigation();
-            alone.forceActiveFocus(Qt.TabFocusReason);
-            tryCompare(ring(alone), "visible", true);
-            const out = Theme.focusRing.offset + Theme.focusRing.width;
-            const box = ring(alone).mapToItem(alone, 0, 0);
-            const at = mark(alone).mapToItem(alone, 0, 0);
-            compare([box.x, box.y, ring(alone).width, ring(alone).height], [at.x - out, -out, mark(alone).width + 2 * out, alone.height + 2 * out]);
-            const left = at.x + mark(alone).painted[0] - box.x;
-            const right = box.x + ring(alone).width - (at.x + mark(alone).painted[2]);
-            verify(left > out, "the ring stands clear of the ink");
-            fuzzyCompare(left, right, 0.01, "the ring stands " + left + " px from the ink on the left and " + right + " px on the right");
-            verify(alone.width > ring(alone).width - 2 * out, "the hit target stays the square, wider than the ring");
-        }
-
-        // Its text shows in the shared tooltip on hover and on keyboard
-        // focus; a text action builds none.
-        function test_the_mark_alone_names_itself_in_the_tooltip() {
-            compare(UnitTheme.override({ tooltip: { delay: 200 } }), "ok");
-            compare(markTip(danger), null, "a text action shows its text");
-            const tip = markTip(alone);
-            verify(tip !== null, "the mark alone holds its tooltip");
-            compare(tip.text, alone.text);
-            mouseMove(alone, alone.width / 2, alone.height / 2);
-            tryCompare(tip, "opened", true);
-            mouseMove(root, 0, root.height - 1);
-            tryCompare(tip, "opened", false);
-            alone.forceActiveFocus(Qt.TabFocusReason);
-            tryCompare(tip, "opened", true);
-            alone.focus = false;
-            tryCompare(tip, "opened", false);
-        }
-
-        function test_a_locked_mark_alone_shows_its_reason_in_the_tooltips_place() {
-            compare(UnitTheme.override({ tooltip: { delay: 200 } }), "ok");
-            alone.disabledReason = root.reason;
-            compare(markTip(alone).text, "", "the text's tooltip stands down");
-            const tip = reasonTip(alone);
-            verify(tip !== null);
-            mouseMove(alone, alone.width / 2, alone.height / 2);
-            tryCompare(tip, "opened", true);
-            compare(tip.text, root.reason);
-            compare(markTip(alone).opened, false, "one tooltip shows");
-            mouseClick(alone);
-            compare(aloneClicks.count, 0, "a locked mark takes no click");
-            mouseMove(root, 0, root.height - 1);
-            tryCompare(tip, "opened", false);
         }
 
         function test_side_by_side_actions_stand_a_gap_apart() {

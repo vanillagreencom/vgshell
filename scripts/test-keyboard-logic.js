@@ -64,7 +64,8 @@ function verify(logic) {
             same(logic.activeValue({ keyboards: [{ ...keyboard, activeLayoutIndex: index, activeKeymap: name }] }, resolved), { code, name, count: 3 });
     }
     same(logic.activeValue(null, null), { code: "", name: "", count: 0 });
-    same(logic.sourceRows(rows, catalog).map(row => [row.key, row.text, row.secondary]), [["0", "English (US)", "Default"], ["1", "German", "German (no dead keys)"]]);
+    same(logic.sourceRows(rows, catalog).map(row => [row.key, row.text, row.secondary]), [["us:", "English (US)", "Default"], ["de:nodeadkeys", "German", "German (no dead keys)"]]);
+    same(logic.sourceRows([rows[0], rows[0]], catalog).map(row => row.key), ["us:", "us::2"]);
 }
 verify(load(file));
 const controls = [

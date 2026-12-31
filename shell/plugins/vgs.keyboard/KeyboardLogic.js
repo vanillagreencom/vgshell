@@ -81,12 +81,25 @@ function removeSource(rows, index) {
     return rows.filter(function (_, i) { return i !== index; });
 }
 
+// The sources as EntryList entries, each with the moves its place allows,
+// and Remove while another source stays. A key names the source, not its
+// place, so a moved source keeps its entry and the keyboard on it; a saved
+// list can hold a source twice, whose second key carries its count.
 function sourceRows(rows, catalog) {
+    var seen = Object.create(null);
     return rows.map(function (row, index) {
+        var id = row.code + ":" + row.variant;
+        seen[id] = (seen[id] || 0) + 1;
         var layout = catalog.find(function (entry) { return entry.code === row.code; });
         var variant = layout === undefined ? undefined : layout.variants.find(function (entry) { return entry.code === row.variant; });
-        return { key: String(index), text: layout === undefined ? row.code : layout.name,
-            secondary: row.variant === "" ? "Default" : variant === undefined ? row.variant : variant.name, iconName: "keyboard" };
+        var name = layout === undefined ? row.code : layout.name;
+        return { key: seen[id] === 1 ? id : id + ":" + seen[id], text: name,
+            secondary: row.variant === "" ? "Default" : variant === undefined ? row.variant : variant.name, iconName: "keyboard",
+            menu: [{ key: "up", text: "Move up", name: "Move " + name + " up", iconName: "arrow-up" },
+                { key: "down", text: "Move down", name: "Move " + name + " down", iconName: "arrow-down" }].filter(function (action) {
+                return action.key === "up" ? index > 0 : index < rows.length - 1;
+            }),
+            remove: rows.length < 2 ? null : { key: "remove", text: "Remove", name: "Remove " + name, iconName: "trash", confirm: true } };
     });
 }
 

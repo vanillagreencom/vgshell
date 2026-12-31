@@ -141,6 +141,7 @@ Column {
     spacing: Theme.field.gap
 
     readonly property real titleLabelInset: inline ? topPadding + controlRow.titleLabelInset : 0
+    readonly property real labelCentre: inline ? topPadding + controlRow.labelCentre : 0
 
     // No child's `y` is read, since a positioner sets it on a later polish
     // than a page's height is read for a resize (Theme.inkBelow).

@@ -21,7 +21,8 @@ const root = path.join(__dirname, "..");
 const file = path.join(root, "shell/plugins/vgs.settings/Steps.js");
 const setupFile = path.join(root, "shell/Commons/SetupState.js");
 const setup = load(setupFile);
-const loadSteps = (from, readiness = setup) => load(from, { "qs.Commons 1.0": { SetupState: readiness } });
+const values = load(path.join(root, "shell/Commons/SettingValues.js"));
+const loadSteps = (from, readiness = setup) => load(from, { "qs.Commons 1.0": { SetupState: readiness, SettingValues: values } });
 const producerFile = path.join(root, "shell/Core/PluginLogic.js");
 const same = (got, want, message) => assert.deepEqual(JSON.parse(JSON.stringify(got)), want, message);
 const entry = (label, more) => Object.assign({ label: label, icon: "wrench", group: "Fixture" }, more);
@@ -131,7 +132,41 @@ function verifyPlaces(logic, producer, readiness) {
         "Clock's five browsers are choices of a list: no page names one as missing");
 }
 
+// What a closed entry of each shipped list with several fields reads, by its
+// manifest: [plugin, list, its published choices, the fields that differ
+// from a new entry's, the name, the second line]. A choice's id is never
+// read, and the list with no such field here fails.
+const ENTRY_LINES = [
+    ["vgs.webapps", "apps", {}, { url: "https://news.example/", title: "News" }, "News", "https://news.example/"],
+    ["vgs.webapps", "apps", {}, { url: "https://mail.google.com/" }, "Gmail", ""],
+    ["vgs.webapps", "apps", {}, {}, "No address", ""],
+    ["vgs.scratchpads", "pads", {}, { command: "kitty --class notes", class: "notes", position: "bottom", preload: true }, "kitty --class notes", ""],
+    ["vgs.scratchpads", "pads", {}, {}, "Terminal", ""],
+    ["vgs.scratchpads", "pads", {}, { command: "", class: "" }, "Not set", ""],
+    ["vgs.remote-desktop", "profiles", {}, { host: "studio", screen: "private", window: "fullscreen", clipboard: false }, "studio", "Private screen, Full screen"],
+    ["vgs.remote-desktop", "profiles", {}, { host: "studio" }, "studio", "Its active screen, In a window"],
+    ["vgs.remote-desktop", "profiles", {}, {}, "No computer", "Its active screen, In a window"],
+    ["vgs.jarvis", "fallbacks", { brains: [{ value: "acct-1", label: "OpenAI, Work" }] }, { brain: "acct-1", model: "gpt-fast" }, "OpenAI, Work", "gpt-fast"],
+    ["vgs.jarvis", "fallbacks", { brains: [{ value: "acct-1", label: "OpenAI, Work" }] }, { brain: "acct-1" }, "OpenAI, Work", "Jarvis default"],
+    ["vgs.jarvis", "fallbacks", { brains: [] }, { brain: "acct-1" }, "Saved choice", "Jarvis default"],
+    ["vgs.jarvis", "fallbacks", { brains: [] }, {}, "No provider", "Jarvis default"]
+];
+function verifyEntries(logic, producer) {
+    const several = [];
+    for (const id of fs.readdirSync(path.join(root, "shell/plugins")).filter(name => fs.existsSync(path.join(root, "shell/plugins", name, "manifest.json")))) {
+        const schema = JSON.parse(fs.readFileSync(path.join(root, "shell/plugins", id, "manifest.json"), "utf8")).schema || {};
+        for (const key of Object.keys(schema)) if (schema[key].type === "list" && Object.keys(schema[key].items).length > 1) several.push(id + "/" + key);
+    }
+    same(several.sort(), [...new Set(ENTRY_LINES.map(row => row[0] + "/" + row[1]))].sort(), "entries: every shipped list with several fields");
+    for (const [id, key, values, fields, name, line] of ENTRY_LINES) {
+        const manifest = JSON.parse(fs.readFileSync(path.join(root, "shell/plugins", id, "manifest.json"), "utf8"));
+        const spec = manifest.schema[key], item = Object.assign({ name: "7" }, spec.defaults, fields);
+        const read = logic.listItem(spec, item, producer.settingChoices({ schema: { [key]: spec } }, values, { [key]: [item] })[key][0]);
+        same([read.text, read.secondary], [name, line], `entries: ${id} reads ${JSON.stringify(fields)}`);
+    }
+}
 function verify(logic, producer, readiness = setup) {
+    verifyEntries(logic, producer);
     const manifest = {
         status: status, tui: tui,
         requirements: producer.normalRequirements([

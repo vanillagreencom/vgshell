@@ -209,7 +209,6 @@ Item {
             const remove = named("vpn-remove:" + root.office);
             verify(remove !== null);
             compare(remove.tone, "danger");
-            verify(!remove.removesItem, "Remove profile leads its text with the trash mark");
         }
 
         // A missing core requirement disables the switch before a connect.
@@ -241,7 +240,7 @@ Item {
             const actions = [];
             (function collect(item) {
                 for (const child of item.children) {
-                    if (child.visible && "removesItem" in child) actions.push(child.objectName);
+                    if (child.visible && child instanceof RowAction) actions.push(child.objectName);
                     collect(child);
                 }
             })(shown);

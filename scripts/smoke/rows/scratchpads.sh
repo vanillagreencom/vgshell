@@ -350,11 +350,14 @@ rescan "the shipped Scratchpads service returns after the page control"
 smoke_row_abandon=()
 expect_poll "the shipped Scratchpads service is built after the page control" True record_exists "$sp_id"
 settings_page_open "$sp_id"
+# Pad 1 still holds what a new pad holds, so it goes with no question.
 expect "pad 1's Remove button is clicked" clicked sp_remove 1
 expect_poll "Remove leaves pad 2 alone" '["2"]' sp_drawn
 expect "the page's Add button is clicked after Remove" clicked sp_add
 expect_poll "Add takes the lowest free name again, after pad 2" '["2", "1"]' sp_drawn
 expect "pad 2's Remove button is clicked" clicked sp_remove 2
+expect "a pad that was filled stays until its question is answered" '["2", "1"]' sp_drawn
+settings_press Remove || fail "the click on the question's Remove failed for pad 2"
 expect_poll "Remove leaves pad 1 alone" '["1"]' sp_drawn
 expect_poll "no pad is reported once one pad is left" '[]' sp_problems
 for pair in "command \"$sp_app\"" "class \"$sp_class\"" "width 50" "height 40" "position \"top\"" "margin 2" "motion \"none\"" "screen \"$sp_monitor_name\""; do
@@ -771,6 +774,7 @@ settings_page_open "$sp_id"
 expect "the pad's Keys row is reset" applied ipc smoke invokeInstance window vgs.settings applyKey "{\"id\":\"$sp_id\",\"shortcut\":\"pad-1\"}"
 expect_poll "the reset removes the pad's key from shell.json" '"absent"' sp_key 1
 expect "the pad's Remove button is clicked" clicked sp_remove 1
+settings_press Remove || fail "the click on the question's Remove failed for the pad"
 expect_poll "Remove writes no pad to shell.json" '[]' sp_pads
 expect_poll "the page draws no pad after Remove" '[]' sp_drawn
 expect "the Settings window is hidden after Remove" ok ipc shell hide window vgs.settings

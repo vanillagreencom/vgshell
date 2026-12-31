@@ -277,6 +277,7 @@ f share/vgshell/shell/Ui/layout/ContentRow.qml
 f share/vgshell/shell/Ui/layout/DeviceList.qml
 f share/vgshell/shell/Ui/layout/DeviceRow.qml
 f share/vgshell/shell/Ui/layout/Disclosure.qml
+f share/vgshell/shell/Ui/layout/EntryList.qml
 f share/vgshell/shell/Ui/layout/FirstView.qml
 f share/vgshell/shell/Ui/layout/FirstViewLogic.js
 f share/vgshell/shell/Ui/layout/FrameLatch.qml

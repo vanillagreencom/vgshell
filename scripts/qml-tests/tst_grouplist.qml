@@ -22,8 +22,8 @@ import "../../shell/plugins/vgs.settings"
 // a line's own lines, its value and its hint sit `field.gap` apart, less
 // than the gap between groups. A state too long for the value column
 // elides inside its chip, and its sentence wraps under it, both inside
-// the line. A line that is a secret's presence draws Replace and Remove,
-// in the danger tone, after its chip, or Add key on the value column while
+// the line. A line that is a secret's presence draws Replace after its
+// chip, or Add key on the value column while
 // nothing is stored, and Replace or Add key opens the masked field, whose
 // Save hands on what was typed. A step declared danger leads with its mark.
 // A line with no value draws its hint in the value column with its
@@ -752,25 +752,23 @@ Item {
         }
 
         // A stored secret's state is a tag by the label or a plain value.
-        // Replace and Remove stand together, with `rowAction.gap` between them,
-        // with no icon button, both ending on the row's right edge. A secret
-        // nothing is stored for draws no state, and Add key alone ends there.
+        // Replace ends on the row's right edge; the list the line stands in
+        // removes the key (EntryList). A secret nothing is stored for draws no
+        // state, and Add key alone ends there.
         function test_a_secret_line_draws_its_steps() {
             const stateOf = line => line.tone !== "" ? chipOf(line) : displayedTextItems(line).find(item => displayedText(item) === line.text);
             for (const line of [storedKey, savedKey]) {
                 const state = box(stateOf(line), line);
                 const actions = actionsOf(line);
-                compare(actions.map(action => [action.text, action.tone]), [["Replace", "accent"], ["Remove", "danger"]], line.label + " offers Replace and Remove");
+                compare(actions.map(action => [action.text, action.tone]), [["Replace", "accent"]], line.label + " offers Replace");
                 compare(findChild(line, IconButton), null, "a stored secret's line draws no icon button");
-                const replaceBox = box(actions[0], line), removeBox = box(actions[1], line);
-                compare(removeBox.right, line.width, line.label + "'s steps end on the right edge");
+                const replaceBox = box(actions[0], line);
+                compare(replaceBox.right, line.width, line.label + "'s steps end on the right edge");
                 if (line.tone !== "") verify(replaceBox.x >= state.right + Theme.field.labelGap, "Replace stands clear of the tag");
                 else {
                     compare(state.right, line.width);
                     verify(replaceBox.y >= state.bottom, "Replace stands under the plain value");
                 }
-                compare(removeBox.x, replaceBox.right + Theme.rowAction.gap, "Remove stands right after Replace");
-                fuzzyCompare(removeBox.y + (removeBox.bottom - removeBox.y) / 2, replaceBox.y + (replaceBox.bottom - replaceBox.y) / 2, 1);
             }
             compare(chipOf(absentKey), null, "a secret nothing is stored for draws no chip");
             compare(actionsOf(absentKey).map(action => action.text), ["Add key"], "it draws Add key alone");

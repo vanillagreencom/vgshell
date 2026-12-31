@@ -67,7 +67,7 @@ var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "panes", "auto
 var SETTING_TYPES = ["string", "number", "boolean", "enum", "color", "list"];
 // The stored form of a `color` setting, the code the colour field writes.
 var COLOR_CODE = /^#[0-9a-fA-F]{6}$/;
-var SCHEMA_ENTRY_KEYS = ["type", "label", "description", "info", "tooltip", "link", "options", "optionsFrom", "presets", "separator", "allowCustom", "format", "unit", "min", "max", "step", "group", "shownWhen", "problem", "items", "defaults", "placeholder", "hideEmpty", "addChoice", "preview", "blockedBySetup", "searchable"];
+var SCHEMA_ENTRY_KEYS = ["type", "label", "description", "info", "tooltip", "link", "options", "optionsFrom", "presets", "separator", "allowCustom", "format", "unit", "min", "max", "step", "group", "shownWhen", "problem", "items", "defaults", "noun", "summary", "placeholder", "hideEmpty", "addChoice", "preview", "blockedBySetup", "searchable"];
 // A status-fed select's last entry, which opens the plugin's own screen
 // that adds an offer, such as a key, and stores nothing itself.
 var ADD_CHOICE_KEYS = ["label", "tui", "handler"];

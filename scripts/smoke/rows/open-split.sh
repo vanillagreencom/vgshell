@@ -255,12 +255,6 @@ else:
     print("unread" if gone is None or frame is None else "after" if gone > frame else "before")
 PY
 }
-open_split_system_height_ready() {
-  local requested native
-  requested="$(ipc smoke windowFitState window vgs.system | py_reply 'import json,sys; print(json.load(sys.stdin).get("contentHeight", ""))')" || return
-  native="$(one_window "System Settings" | py_reply 'import json,sys; print(json.load(sys.stdin)[3])')" || return
-  [[ $requested =~ ^[1-9][0-9]*$ && $requested == "$native" ]] && echo true || echo false
-}
 # open_split_measure PLACE OPEN KIND ID OPEN_FN HOST_KEY: judge this
 # place's first-frame content and, for System on Displays, its deferral;
 # a pane, always opened by a switch from a holder pane, also its
@@ -268,7 +262,7 @@ open_split_system_height_ready() {
 open_split_measure() { # PLACE OPEN KIND ID OPEN_FN HOST_KEY
   local holder_height=""
   if [[ $1 == pane-power && $2 == first ]]; then
-    expect_poll "open-split: VPN's native viewport has its requested height" true open_split_system_height_ready
+    expect_poll "open-split: VPN's native viewport has its requested height" fitted window_fit vgs.system "System Settings"
     holder_height="$(ipc smoke windowFitState window vgs.system | py_reply 'import json,sys; print(json.load(sys.stdin)["contentHeight"])')" || return 1
   fi
   local place="$1" open="$2"

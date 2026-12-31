@@ -20,11 +20,15 @@ import "../foundation/KeyNavLogic.js" as KeyNavLogic
 // "success", "info", "warning" or "danger"; `detail`, a line that wraps;
 // and `actions`, each a small secondary Button. `menuActions` go in a row
 // menu, a "⋯" button at the end of the name's line, named "More actions
-// for" the row, with the tooltip "More actions"; it holds the removing action, so Remove never stands
-// beside a needed step; an entry there is led by its `iconName`, the trash
-// mark for a removing action, in the menu's own ink. An entry reads its
+// for" the row, with the tooltip "More actions"; an entry there is led by its
+// `iconName`, the trash mark for a removing action, in the menu's own ink. An entry reads its
 // action's text alone, and its accessible name adds the row's name, as
 // the button's does, so a screen reader hears which row Remove removes.
+// `removeAction`, the row's one removing action, stands in the button's
+// place as a cross while the menu holds nothing, muted at rest, its tooltip
+// and accessible name the action's `name`, such as "Remove Documents";
+// beside other menu actions it is the menu's last entry. So Remove never
+// stands beside a needed step.
 // Each action is
 // { key, text, iconName, disabledReason }, the last two optional, and comes
 // back through `actionTriggered` or `menuActionTriggered`. `key` keeps
@@ -40,8 +44,8 @@ import "../foundation/KeyNavLogic.js" as KeyNavLogic
 // bottom, and the row keeps ListItem's own side padding inside the plate,
 // as a NavigationRow does. A passive row draws no plate: it keeps the
 // same side padding and draws its name's line where a plain row
-// does (`passiveTop`). The dots' ink ends where that side padding ends,
-// as a trailing mark's does, and the name
+// does (`passiveTop`), unless it is `divided`. The dots' ink ends where that
+// side padding ends, as a trailing mark's does, and the name
 // stops `listItem.gap` before the button. A `secondary` line stands under
 // the name, above the stacked lines; the dots and, on a stacked row, the
 // trailing controls centre on the name's line, not on the name and its
@@ -55,11 +59,18 @@ ListItem {
     property string detail: ""
     property var actions: []
     property var menuActions: []
+    property var removeAction: null
+    // Set it for a row between hairlines on its own edges, as an EntryList
+    // draws them: it then keeps a plated row's even room, so no hairline
+    // stands closer to one row's ink than to the other's.
+    property bool divided: false
 
     signal actionTriggered(var action)
     signal menuActionTriggered(var action)
 
-    readonly property bool stacked: status !== "" || detail !== "" || actions.length > 0 || menuActions.length > 0
+    readonly property bool stacked: status !== "" || detail !== "" || actions.length > 0 || endActions.length > 0
+    // What the control at the row's end offers.
+    readonly property var endActions: removeAction === null ? menuActions : menuActions.concat([removeAction])
     readonly property real stackPad: Theme.listItem.paddingX
 
     // The ink of the name's line inside the content item: how far below
@@ -129,8 +140,8 @@ ListItem {
     readonly property real passiveBottom: 2 * stackPad - passiveTop - headInkAbove
     // undefined resets a padding to the control's own, as on a plain row:
     // https://doc.qt.io/qt-6/qml-qtquick-controls-control.html#topPadding-prop
-    topPadding: !stacked ? undefined : plated ? stackPad - Math.floor(headInkAbove) : passiveTop
-    bottomPadding: !stacked ? undefined : plated ? stackSpan + stackPad - Math.floor(endInkBelow) : Math.round(stackSpan + passiveBottom - endInkBelow)
+    topPadding: !stacked ? undefined : plated || divided ? stackPad - Math.floor(headInkAbove) : passiveTop
+    bottomPadding: !stacked ? undefined : plated || divided ? stackSpan + stackPad - Math.floor(endInkBelow) : Math.round(stackSpan + passiveBottom - endInkBelow)
 
     onStatusToneChanged: if (["", "success", "info", "warning", "danger"].indexOf(statusTone) === -1) console.error("ContentRow: statusTone " + JSON.stringify(statusTone) + " is not one of \"\", success, info, warning, danger")
 
@@ -261,14 +272,30 @@ ListItem {
 
     }
 
-    // The row menu: its dots centre on the name's line, and their ink ends
-    // where the row's side padding ends.
+    // The row menu, or the cross of a row whose one such action removes it:
+    // its glyph centres on the name's line, and its ink ends where the
+    // row's side padding ends.
     Loader {
         id: moreLoader
-        active: root.menuActions.length > 0
+        active: root.endActions.length > 0
         x: root.width - root.leftPadding - (item === null ? 0 : item.width - item.glyphEnd)
         y: Math.round(root.topPadding + root.titleCentre - (item === null ? 0 : item.height) / 2)
-        sourceComponent: IconButton {
+        sourceComponent: root.menuActions.length > 0 ? dots : cross
+    }
+    Component {
+        id: cross
+        IconButton {
+            size: "sm"
+            iconName: "x"
+            // The action leaves the row before this control does.
+            label: root.removeAction === null ? root.text : root.removeAction.name
+            disabledReason: root.removeAction === null ? "" : root.removeAction.disabledReason || ""
+            onClicked: root.menuActionTriggered(root.removeAction)
+        }
+    }
+    Component {
+        id: dots
+        IconButton {
             id: more
             size: "sm"
             iconName: "ellipsis"
@@ -278,7 +305,7 @@ ListItem {
             Menu {
                 id: menu
                 Repeater {
-                    model: ScriptModel { values: root.menuActions; objectProp: "key" }
+                    model: ScriptModel { values: root.endActions; objectProp: "key" }
                     MenuItem {
                         required property var modelData
                         text: modelData.text

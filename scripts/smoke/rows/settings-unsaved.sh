@@ -40,7 +40,7 @@
 # before it leaves: the same readers read a write after Tab, a bar that
 # stays after Save, a typed value that outlives Discard, no write on Ctrl+S
 # and a page left at once with no prompt. A copy of the tree whose list
-# hands its item fields no set and keys its items by nothing, whose page
+# hands its item fields no set and keys its items by what they hold, whose page
 # moves no keyboard when its last edit goes, whose key field
 # reads its text entry's visibility, whose window host asks no instance
 # before it hides, whose window leaves after a refused save and whose
@@ -216,6 +216,7 @@ expect "Escape wrote nothing" '"gamma"' us_value label
 # A list item's typed value waits, outlives a write of the list by the
 # item's switch and is written by the bar's Save, which the keyboard
 # presses here.
+us_press NavigationRow "Size 33" || fail "the click that opens the list item failed"
 us_edit "the list item's edit" 33 34
 expect_poll "a list item's typed value shows the save bar" unsaved us_bar
 us_wide_press || fail "the click on the list item's switch failed"
@@ -546,7 +547,7 @@ us_release_settings_control || return
 smoke_row_abandon=()
 
 # Control of the rules the page's own copy cannot break alone: a tree whose
-# list hands its item fields no set and keys its items by nothing, whose
+# list hands its item fields no set and keys its items by what they hold, whose
 # page moves no keyboard when its last edit goes, whose key field reads
 # its entry's visibility, whose window host asks no instance and whose
 # window leaves after a refused save.
@@ -565,11 +566,12 @@ if copy_tree unsaved-host \
   settings_page_close "$uo_id"
   settings_page_open "$us_id"
   expect_poll "control: the page draws its Gap field" drawn us_line Gap
+  us_press NavigationRow "Size 34" || fail "control: the click that opens the list item failed"
   us_edit "control: the list item's edit" 34 35
   expect "control: a list that hands its fields no set shows no bar" hidden us_bar
   us_wide_press || fail "control: the click on the list item's switch failed"
   expect_poll "control: the item's switch writes the list" '[{"name": "1", "size": 34, "wide": false}]' us_value notes
-  expect "control: a list that keys its items by nothing drops the item's typed value" absent us_drawn 35
+  expect "control: a list that keys its items by what they hold drops the item's typed value" absent us_drawn 35
   us_held="$(us_value gap)" || fail "control: the fixture's saved value is unreadable"
   us_edit "control: the Gap edit for the keyboard's Save" "$us_held" 75
   us_tab_to '["Button","Save"]' || fail "control: tabbing to the bar's Save failed"

@@ -1603,7 +1603,8 @@ Item {
                             statusTone: "warning"
                             detail: "Drive/Documents ⇄ ~/Drive/Documents"
                             actions: [{ key: "setup", text: "Set up two-way sync" }]
-                            menuActions: [{ key: "remove", text: "Remove", iconName: "trash" }]
+                            menuActions: [{ key: "rename", text: "Rename", iconName: "pencil" }]
+                            removeAction: ({ key: "remove", text: "Remove", name: "Remove Documents", iconName: "trash" })
                             clickable: true
                             cursor: listRowsCursor
                             focusPolicy: Qt.StrongFocus
@@ -1760,6 +1761,68 @@ Item {
                         { key: "Keyboard", text: "Keyboard", secondary: "Connected", iconName: "keyboard" }
                     ]
                 }
+                }
+                Section {
+                    title: "Entry lists"
+                    description: "Lists the user adds to and removes from"
+                    rowSpacing: Theme.stack.group
+                    // One field an entry; the second is new and still unset.
+                    EntryList {
+                        width: parent.width
+                        addText: "Add trusted network"
+                        rows: [
+                            { key: "home", text: "Home Wi-Fi", remove: { key: "remove", text: "Remove", name: "Remove Home Wi-Fi", confirm: true } },
+                            { key: "new", text: "", remove: { key: "remove", text: "Remove", name: "Remove this trusted network" } }
+                        ]
+                        field: Component {
+                            SettingField {
+                                key: "network"
+                                spec: ({ type: "string", label: "Network", optionsFrom: "networks", placeholder: "Not set" })
+                                value: entry.text
+                                choices: [{ label: "Home Wi-Fi", value: "Home Wi-Fi" }, { label: "Office Wi-Fi", value: "Office Wi-Fi" }]
+                            }
+                        }
+                    }
+                    // Several fields, opened by a click.
+                    EntryList {
+                        width: parent.width
+                        addText: "Add backup model"
+                        rows: [
+                            { key: "first", text: "Claude Code", secondary: "Jarvis default", remove: { key: "remove", text: "Remove", name: "Remove Claude Code", confirm: true } },
+                            { key: "second", text: "Ollama", secondary: "qwen3", remove: { key: "remove", text: "Remove", name: "Remove Ollama", confirm: true } }
+                        ]
+                        fields: Component {
+                            Column {
+                                id: entryFields
+                                readonly property var held: entry
+                                spacing: Theme.stack.row
+                                SettingField { key: "provider"; spec: ({ type: "string", label: "Provider", presets: [{ value: entryFields.held.text }] }); value: entryFields.held.text }
+                                SettingField { key: "model"; spec: ({ type: "string", label: "Model", presets: [{ value: entryFields.held.secondary }] }); value: entryFields.held.secondary }
+                            }
+                        }
+                    }
+                    // Rows of text: one that opens, one with more actions, one
+                    // that stays.
+                    EntryList {
+                        width: parent.width
+                        addText: "Add folder pair"
+                        rows: [
+                            { key: "documents", text: "Documents", iconName: "folder-sync", status: "Up to date", statusTone: "success", detail: "Drive/Documents ⇄ ~/Drive/Documents", opens: true,
+                                remove: { key: "remove", text: "Remove", name: "Remove Documents", confirm: true } },
+                            { key: "photos", text: "Photos", iconName: "folder-sync", status: "Needs setup", statusTone: "warning", detail: "Drive/Photos ⇄ ~/Pictures",
+                                actions: [{ key: "setup", text: "Set up two-way sync", name: "Set up two-way sync for Photos" }],
+                                menu: [{ key: "up", text: "Move up", name: "Move Photos up", iconName: "arrow-up" }],
+                                remove: { key: "remove", text: "Remove", name: "Remove Photos", iconName: "trash", confirm: true } },
+                            { key: "music", text: "Music", iconName: "folder-sync", detail: "This computer adds this pair" }
+                        ]
+                    }
+                    EntryList { width: parent.width; addText: "Add web app" }
+                    EntryList {
+                        width: parent.width
+                        editable: false
+                        addText: "Add muted program"
+                        rows: [{ key: "crashy", text: "crashy", iconName: "bell-off", remove: { key: "remove", text: "Unmute", name: "Unmute crashy" } }]
+                    }
                 }
                 Section {
                     title: "List motion"

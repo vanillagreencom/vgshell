@@ -1,27 +1,22 @@
 import QtQuick
-import Quickshell
 import qs.Commons
 import qs.Ui
+import "Steps.js" as Steps
 
-// The editor of one `list` schema entry (Pads.js): one group per item, each
-// of its fields drawn by SettingField as the page draws a flat entry, with
-// its Remove, the trash mark alone (RowAction's `removesItem`), inside the
-// item at its right end, on the first field's line,
-// and an Add action, which appends an item of the
-// entry's `defaults` under the lowest whole number no item names. That
-// number is the item's storage key and names nothing the user chose, so no
-// row draws it.
-// Removing an item whose Remove holds the keyboard first hands the
-// keyboard, with the same reason, to the Remove of the item that takes its
-// place, else of the one above it, else to Add, so the focus does not fall
-// back to the page's scope as the item leaves.
+// The editor of one `list` schema entry (Pads.js) as an EntryList: an item
+// with one field is that field on one line, and one with several reads what
+// the entry's `summary` names (Steps.listItem), with the fields under it
+// once it is opened, each drawn by SettingField as the page draws a flat
+// entry. Add appends an item of the entry's `defaults` under the
+// lowest whole number no item names. That number is the item's storage key
+// and names nothing the user chose, so no row draws it.
 // Every edit sends the whole list through `apply`, which the page writes
 // through the manager's set-setting path, so the configuration's judge
 // sees each change and a refused one leaves the drawn list as it was.
 // `edits` is the page's set of unsaved edits, which each item field joins
 // while its text editor holds one. A field's description link reaches
 // the page through `openLink`, and its page reference through `openPage`.
-Column {
+EntryList {
     id: root
 
     property string pluginId: ""
@@ -31,16 +26,21 @@ Column {
     // One { field: Select model } per item, in order: the manager row's
     // `settingChoices` for this key.
     property var choices: []
-    property bool editable: true
     property var edits: null
     signal apply(var value)
     signal openLink(var link)
     signal openPage(string page, string tab)
 
     readonly property var items: Array.isArray(value) ? value : []
-    readonly property var fields: spec.items === undefined ? [] : Object.keys(spec.items)
+    readonly property var itemFields: spec.items === undefined ? [] : Object.keys(spec.items)
+
     width: parent === null ? implicitWidth : parent.width
-    spacing: Theme.stack.row
+    rows: items.map((item, index) => Steps.listItem(spec, item, choices[index] || {}))
+    field: itemFields.length === 1 ? itemEditor : null
+    fields: itemFields.length > 1 ? itemEditor : null
+    addText: spec.noun === undefined ? "Add" : "Add " + spec.noun
+    onAdded: apply(items.concat([Object.assign({ name: freshName() }, JSON.parse(JSON.stringify(spec.defaults)))]))
+    onActed: key => apply(items.filter(item => item.name !== key))
 
     // The lowest whole number, as text, that no item names.
     function freshName() {
@@ -48,17 +48,10 @@ Column {
         while (items.some(item => item.name === String(n))) n += 1;
         return String(n);
     }
-    function add() {
-        apply(items.concat([Object.assign({ name: freshName() }, JSON.parse(JSON.stringify(spec.defaults)))]));
-    }
-    function remove(name) {
-        const index = items.findIndex(item => item.name === name);
-        const leaving = index < 0 ? null : itemRows.itemAt(index);
-        if (leaving !== null && leaving.removeAction.activeFocus) {
-            const next = itemRows.itemAt(index + 1 < itemRows.count ? index + 1 : index - 1);
-            (next === null ? addAction : next.removeAction).forceActiveFocus(leaving.removeAction.focusReason);
-        }
-        apply(items.filter(item => item.name !== name));
+    // The select model of the item at PLACE for its field, [] for none.
+    function offers(place, field) {
+        const own = choices[place];
+        return own === undefined || own[field] === undefined ? [] : own[field];
     }
     function setField(name, field, fieldValue) {
         apply(items.map(item => {
@@ -69,75 +62,35 @@ Column {
         }));
     }
 
-    GroupList {
-        id: groups
-        width: root.width
-        visible: root.items.length > 0
-
-        Repeater {
+    // `entry` and `place` are the EntryList's, of the item it is built for.
+    Component {
+        id: itemEditor
+        Column {
             id: itemRows
-            model: ScriptModel {
-                values: root.items
-                objectProp: "name"
+            readonly property var item: entry.item
+            readonly property int index: place
+            spacing: Theme.stack.row
+            // Whether a field holds typed text it has not saved (EntryList).
+            function unsaved() {
+                for (let i = 0; i < editors.count; i++) if (editors.itemAt(i).edited) return true;
+                return false;
             }
-            // Every field ends before Remove, so an item's controls share
-            // one edge.
-            Item {
-                id: itemGroup
-                required property var modelData
-                required property int index
-                width: groups.width
-                implicitHeight: Math.max(itemFields.height, remove.y + remove.height)
-
-                readonly property alias removeAction: remove
-                readonly property real inkAbove: Theme.inkAbove(itemFields)
-                readonly property real inkBelow: height - Math.max(itemFields.height - Theme.inkBelow(itemFields), remove.y + remove.height - remove.inkBelow)
-
-                GroupList {
-                    id: itemFields
-                    rowStyle: "settings"
-                    width: Math.max(0, itemGroup.width - remove.width - Theme.stack.inline)
-
-                    Repeater {
-                        model: root.fields
-                        SettingField {
-                            required property string modelData
-                            width: itemFields.width
-                            key: modelData
-                            spec: root.spec.items[modelData]
-                            value: itemGroup.modelData[modelData]
-                            choices: root.choices[itemGroup.index] === undefined || root.choices[itemGroup.index][modelData] === undefined ? [] : root.choices[itemGroup.index][modelData]
-                            editable: root.editable
-                            edits: root.edits
-                            onApply: v => root.setField(itemGroup.modelData.name, modelData, v)
-                            onOpenLink: link => root.openLink(link)
-                            onOpenPage: (page, tab) => root.openPage(page, tab)
-                        }
-                    }
-                }
-
-                RowAction {
-                    id: remove
-                    x: itemGroup.width - width
-                    y: itemFields.rowPadding + Math.round((Theme.row.height - height) / 2)
-                    text: "Remove"
-                    removesItem: true
-                    enabled: root.editable
-                    onClicked: root.remove(itemGroup.modelData.name)
+            Repeater {
+                id: editors
+                model: root.itemFields
+                SettingField {
+                    required property string modelData
+                    key: modelData
+                    spec: root.spec.items[modelData]
+                    value: itemRows.item[modelData]
+                    choices: root.offers(itemRows.index, modelData)
+                    editable: root.editable
+                    edits: root.edits
+                    onApply: v => root.setField(itemRows.item.name, modelData, v)
+                    onOpenLink: link => root.openLink(link)
+                    onOpenPage: (page, tab) => root.openPage(page, tab)
                 }
             }
-        }
-    }
-
-    Field {
-        width: root.width
-        label: root.items.length === 0 ? "None yet" : ""
-        inline: true
-        RowAction {
-            id: addAction
-            text: "Add"
-            enabled: root.editable
-            onClicked: root.add()
         }
     }
 }

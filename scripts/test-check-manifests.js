@@ -198,6 +198,13 @@ function hintRow(name, label, hint, wantStatus, wantLine) {
 hintRow("a hint that adds a word to its label passes", "Show seconds", "Show the seconds in the clock", 0, "ok       acme.one");
 hintRow("a hint that repeats its label is refused", "Show seconds", "Show the seconds", 1, "schema.show.description: repeats its label");
 hintRow("a hint that repeats its label in the plural is refused", "Show seconds", "Show second", 1, "schema.show.description: repeats its label");
+// A list a shipped plugin draws names its item for the Add row; another
+// plugin's Add stands alone without it.
+const listed = (id, noun) => Object.assign({}, good, { id: id, settings: { pairs: [] },
+    schema: { pairs: Object.assign({ type: "list", label: "Pairs", items: { on: { type: "boolean", label: "On" } }, defaults: { on: false } }, noun) } });
+row("a shipped list with no noun is refused", tmp => { const d = path.join(tmp, "a"); plugin(d, listed("vgs.one", {}), true); return ["--", d]; }, 1, "schema.pairs has no noun", "ok       vgs.one");
+row("a shipped list with a noun passes", tmp => { const d = path.join(tmp, "a"); plugin(d, listed("vgs.one", { noun: "pair" }), true); return ["--", d]; }, 0, "ok       vgs.one");
+row("another plugin's list needs no noun", tmp => { const d = path.join(tmp, "a"); plugin(d, listed("acme.one", {}), true); return ["--", d]; }, 0, "ok       acme.one");
 row("a status hint that repeats its label is refused", tmp => { const d = path.join(tmp, "a"); plugin(d, Object.assign({}, hinted("Show seconds", "Needed to sync"), { schema: {}, settings: {}, status: { fact: { type: "text", label: "Clock seconds", hint: "The clock seconds" } } }), true); return ["--", d]; }, 1, "status.fact.hint: repeats its label", "ok       acme.one");
 // Permission bits bind only a non-root uid.
 if (process.getuid() !== 0) {

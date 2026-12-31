@@ -45,7 +45,7 @@
     "codec": {"type": "enum", "label": "Video codec", "options": [{"value": "auto", "label": "Auto"}, {"value": "h264", "label": "H.264"}, {"value": "hevc", "label": "HEVC"}, {"value": "av1", "label": "AV1"}, {"value": "vp9", "label": "VP9"}], "group": "Recording"},
     "constantFrameRate": {"type": "boolean", "label": "Constant frame rate", "tooltip": "Records at fixed intervals, even when nothing moves.", "description": "Some video editors need it", "group": "Recording"},
     "recordCursor": {"type": "boolean", "label": "Include pointer", "group": "Recording"},
-    "audioSources": {"type": "list", "label": "Extra audio sources", "description": "Each source records as its own audio track", "group": "Recording", "items": {"source": {"type": "string", "label": "Source", "optionsFrom": "audioSources"}}, "defaults": {"source": ""}},
+    "audioSources": {"type": "list", "label": "Extra audio sources", "noun": "audio source", "description": "Each source records as its own audio track", "group": "Recording", "items": {"source": {"type": "string", "label": "Source", "optionsFrom": "audioSources"}}, "defaults": {"source": ""}},
     "webcam": {"type": "boolean", "label": "Include camera", "group": "Recording"},
     "webcamDevice": {"type": "string", "label": "Camera", "optionsFrom": "cameras", "group": "Recording"},
     "postProcess": {"type": "boolean", "label": "Clean up recordings", "description": "Removes the first tenth of a second and evens out the volume", "group": "Recording"},

@@ -1,29 +1,21 @@
 import QtQuick
-import Quickshell
 import qs.Commons
 import qs.Ui
 import "Steps.js" as Steps
 
 // A `rows` status entry of a plugin's page (PluginLogic.statusRows) as a
-// section of its own, the list full width under its label: one ContentRow
-// per published row, led by the entry's `icon`, with the row's label and,
-// stacked under it, its state with its tone's mark, its secondary line and
-// a small button for each row action, and its removing action in the row's
-// menu, whose entry is the action's label alone (Steps.rowsView, ContentRow). A row with
-// a declared folder opens it through the page's file-reference route;
-// ListCursor owns its hover and keyboard-focus plate. Other rows stay
-// passive and draw no plate. Each row action keeps its own focus and click,
-// which opens no folder. The rows are the groups of one GroupList, divided
-// as a section's groups are. Under the list stand "None yet" or "Not
-// reported" while it shows no row, the entry's action on the whole list,
-// such as Add, its hint, whose `link` words open an address through
-// `openLink` and whose page reference opens a page through the section's
-// `pageActivated`, and `reply`, the refusal of the last press on the list,
-// in the error colour. While the plugin is off the list reads so, with Turn
-// on under it (Steps.rowsView). A press records its line action in
-// `lastPress` and emits `pressed` with it, which the page routes and whose
-// reply it hands back; an action that declares `confirm` emits `confirm`
-// first, and the page presses it once the user answers yes. While
+// section of its own, its published rows an EntryList (Steps.rowsView). A
+// row with a declared folder opens it through the page's file-reference
+// route. The entry's action on the whole list, such as Add, is the list's
+// last row. Under the list stand "None yet" or "Not reported" while it has
+// neither a row nor that action, its hint, whose `link` words open an
+// address through `openLink` and whose page reference opens a page through
+// the section's `pageActivated`, and `reply`, the refusal of the last press
+// on the list, in the error colour. While the plugin is off the list reads
+// so. A press records its action in `lastPress` and
+// emits `pressed` with it, which the page routes and whose reply it hands
+// back; an action that declares `confirm` emits `asked` first, whose
+// question the page's window shows. While
 // `editing` holds the plugin's judged open of the entry's editor, the
 // form (RowsEditor) stands under the rows in place of the list's action,
 // with `choices` its offers; its save and cancel go to the page as
@@ -37,7 +29,7 @@ Section {
     required property var entry
     // The plugin the page shows, { enabled, name } (PluginPage.plugin).
     required property var plugin
-    // The line action of the last press on the list, null before one, and
+    // The action of the last press on the list, null before one, and
     // the page's reply to it, "" for none.
     property var lastPress: null
     property string reply: ""
@@ -50,73 +42,33 @@ Section {
     readonly property string statusKey: entry === null ? "" : entry.key
 
     signal pressed(var button)
-    signal confirm(var button)
+    signal asked(var question)
     signal openLink(var link)
     signal saveWanted(var form, string secret)
     signal cancelWanted(var form)
 
-    function press(button, confirmed) {
-        if (button.confirm === true && confirmed !== true) {
-            confirm(button);
-            return;
-        }
+    function press(button) {
         lastPress = button;
         pressed(button);
     }
 
-    readonly property var view: entry === null ? ({ rows: [], add: null, text: "" }) : Steps.rowsView(entry, plugin)
+    readonly property var view: entry === null ? ({ rows: [], add: null, addIcon: "", text: "" }) : Steps.rowsView(entry, plugin)
 
     visible: entry !== null
     title: entry === null ? "" : entry.label
     info: entry === null ? "" : entry.info
     rowSpacing: Theme.stack.page
 
-    GroupList {
-        id: list
-        // A hoverable list keeps its plate box; a passive list ends at
-        // its last row's drawn ink, so what stands under
-        // it, its action or its hint, stands `stack.page` below that ink, as
-        // one row under another, whatever box or plate the row draws. The
-        // ink is floored, as ClearingInset floors it, so the list keeps a
-        // whole-pixel height and the page under it scrolls in whole pixels.
-        readonly property Item lastRow: rows.count > 0 ? rows.itemAt(rows.count - 1) : null
+    EntryList {
         width: root.width
-        visible: root.view.rows.length > 0
-        height: implicitHeight - (lastRow === null ? 0 : Math.floor(lastRow.inkBelow))
-
-        Repeater {
-            id: rows
-            model: ScriptModel {
-                values: root.view.rows
-                objectProp: "key"
-            }
-            ContentRow {
-                id: line
-                required property var modelData
-                width: list.width
-                clickable: modelData.folder !== ""
-                cursor: clickable ? plate : null
-                focusPolicy: clickable ? Qt.StrongFocus : Qt.NoFocus
-                highlighted: clickable && visualFocus
-                onActiveFocusChanged: if (activeFocus) plate.disarm()
-                Keys.onReturnPressed: if (clickable) clicked()
-                Keys.onEnterPressed: if (clickable) clicked()
-                onClicked: if (clickable) root.pageActivated("file:" + encodeURIComponent(modelData.folder + "/"), "")
-                iconName: root.entry === null ? "" : root.entry.icon
-                text: modelData.label
-                status: modelData.state
-                statusTone: modelData.tone
-                detail: modelData.secondary
-                actions: modelData.buttons
-                menuActions: modelData.menu
-                onActionTriggered: action => root.press(action)
-                onMenuActionTriggered: action => root.press(action)
-            }
-        }
+        rows: root.view.rows
+        addText: root.view.add === null || root.editing !== null ? "" : root.view.add.label
+        addIcon: root.view.addIcon
+        onActed: (key, action) => root.press(action)
+        onAdded: root.press(root.view.add)
+        onAsked: question => root.asked(question)
+        onOpened: key => root.pageActivated("file:" + encodeURIComponent(root.view.rows.find(row => row.key === key).folder + "/"), "")
     }
-
-    ListCursor { id: plate; parent: list }
-    onViewChanged: plate.rebuilt()
 
     Label {
         width: root.width
@@ -146,13 +98,6 @@ Section {
     Column {
         width: root.width
         spacing: Theme.stack.row
-        Button {
-            visible: root.view.add !== null && root.editing === null
-            variant: "secondary"
-            text: root.view.add === null ? "" : root.view.add.label
-            iconName: root.view.add === null ? "" : root.view.add.icon
-            onClicked: root.press(root.view.add)
-        }
         LinkText {
             width: root.width
             visible: root.entry !== null && root.entry.hint !== ""
