@@ -46,8 +46,8 @@ function verify(logic) {
         { name: "elan-touchpad", touchpad: true }
     ], "mice: normalized list");
     same(logic.deviceRows(DEVICES), [
-        { key: "logitech-usb-mouse", text: "logitech-usb-mouse", secondary: "Pointer", icon: "mouse", badge: "Pointer" },
-        { key: "elan-touchpad", text: "elan-touchpad", secondary: "Touchpad", icon: "touchpad", badge: "Touchpad" }
+        { key: "logitech-usb-mouse", text: "logitech-usb-mouse", secondary: "Pointer", icon: "mouse" },
+        { key: "elan-touchpad", text: "elan-touchpad", secondary: "Touchpad", icon: "touchpad" }
     ], "deviceRows: rows");
     same(logic.statusValue(DEVICES), { hasTouchpad: true, devices: logic.deviceRows(DEVICES) }, "statusValue: data entry");
     same([logic.valueText("sensitivity", 0.25), logic.valueText("scrollFactor", 0.25)], ["+0.25×", "0.25×"], "valueText: pointer speed and a factor read as their rows do");

@@ -1281,13 +1281,9 @@ compare(following.y - customDescribed.y - customDescribed.height, settingRows.sp
             return to - from + 1;
         }
 
-        // The rows of a Settings page stand in one box per group: each row
-        // is padded alike whatever control it holds, the divider is on the
-        // upper row's own bottom edge, after its padding, and every control
-        // ends on one edge. The one-line sentence a stored key list with no
-        // key reads stands under its field, `stack.page` under its ink,
-        // inside that field's row.
-        function test_rows_of_a_group_stand_in_one_box_data() {
+        // Every row ends on the same edge. A key list's empty message
+        // takes the same padding and divider as a setting.
+        function test_rows_of_a_group_share_one_edge_data() {
             const all = ["Interval", "View", "Sort", "Colour", "Number", "After", "Last"];
             return [
                 { tag: "no group", group: "", labels: all, padding: 0 },
@@ -1296,7 +1292,7 @@ compare(following.y - customDescribed.y - customDescribed.height, settingRows.sp
             ];
         }
 
-        function test_rows_of_a_group_stand_in_one_box(data) {
+        function test_rows_of_a_group_share_one_edge(data) {
             if (data.padding > 0) compare(UnitTheme.override({ groupList: { paddingY: data.padding } }), "ok");
             const cover = createTemporaryObject(coveredPage, root);
             verify(cover !== null);
@@ -1307,16 +1303,16 @@ compare(following.y - customDescribed.y - customDescribed.height, settingRows.sp
             verify(renderedFrame(cover));
             const list = descendants(cover.page).find(item => item instanceof GroupList && descendants(item).includes(byLabel(data.labels[1])));
             const groups = () => Array.from(list.groups).filter(item => item.visible && item.height > 0);
-            verify(list.boxed && list.padsRows);
-            compare(groups().length, data.labels.length, "one box holds the group's rows");
+            compare(list.rowStyle, "settings");
+            compare(groups().length, data.labels.length, "one list holds the group's rows");
             groups().forEach((group, i) => {
                 const label = data.labels[i];
                 verify(descendants(group).includes(byLabel(label)), label + " keeps its place");
-                compare(group.mapToItem(list, 0, 0).x, list.frame + Theme.groupList.paddingX);
-                compare(group.width, list.width - 2 * (list.frame + Theme.groupList.paddingX));
+                compare(group.mapToItem(list, 0, 0).x, 0);
+                compare(group.width, list.width);
                 const row = byLabel(label);
-                compare(row.mapToItem(list, row.valueX + row.valueExtent, 0).x, list.width - list.frame - Theme.groupList.paddingX, label + "'s control ends on the one edge");
-                if (i === 0) compare(group.mapToItem(list, 0, 0).y, list.frame + Theme.groupList.paddingY);
+                compare(row.mapToItem(list, row.valueX + row.valueExtent, 0).x, list.width, label + "'s control ends on the one edge");
+                if (i === 0) compare(group.mapToItem(list, 0, 0).y, Theme.groupList.paddingY);
                 else {
                     const above = groups()[i - 1];
                     const bottom = above.mapToItem(list, 0, above.height).y + Theme.groupList.paddingY;
@@ -1324,11 +1320,17 @@ compare(following.y - customDescribed.y - customDescribed.height, settingRows.sp
                     compare(group.mapToItem(list, 0, 0).y, bottom + Theme.divider.thickness + Theme.groupList.paddingY);
                 }
             });
-            const img = grabImage(root);
             const notes = rows().filter(item => item.label === "").sort((a, b) => a.mapToItem(root, 0, 0).y - b.mapToItem(root, 0, 0).y);
             compare(notes.length, 2, "the page draws the sentence of each key list with no key");
-            const gaps = notes.map(note => gapOver(img, note));
-            for (const gap of gaps) verify(gap >= Theme.stack.page - 1 && gap <= Theme.stack.page + 1 + descent, "the sentence stands under its field by ink: " + gaps);
+            for (const note of notes) {
+                const group = groups().find(item => descendants(item).includes(note));
+                compare(group.rowStyle, "settings");
+                const parts = Array.from(group.groups).filter(item => item.visible && item.height > 0);
+                compare(parts.length, 2);
+                const line = parts[0].y + parts[0].height + Theme.groupList.paddingY;
+                compare(group.hairlines, [line]);
+                compare(parts[1].y, line + Theme.divider.thickness + Theme.groupList.paddingY);
+            }
         }
 
         // A column of bare FormRows leaves the same drawn space between its

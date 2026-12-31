@@ -381,30 +381,27 @@ print(sum(1 for i,r in enumerate(rows) if r["type"] == "Slider" and shown(i)))';
 expect "the two bounded numbers draw sliders" 2 sliders
 # page_alignment SETTINGS KEYS: [] when the shown page draws SETTINGS
 # setting fields and KEYS key rows and every inline field it shows
-# leaves equal insets around the content box, pads each
-# field alike inside its group's box, `card.borderWidth` and
-# `groupList.paddingX` in, starts a field label on the left of it, ends its
+# leaves equal insets around the content box, starts a field label on its
+# left edge, ends its
 # control on the right, gives each list and text field the one column
 # `field.maxWidth` wide, puts
 # section headers on the content edge and leaves the scroll bar inside
 # the whole column's right inset. Unit mutations in tst_pane, tst_scroll
 # and tst_spacing are the controls for these geometry rules. `[]` is the pass.
 page_alignment() {
-  local rows box_border box_padding label_gap inset ring_width ring_offset max_width
+  local rows label_gap inset ring_width ring_offset max_width
   rows="$(settings_geometry)" || return
-  box_border="$(ipc smoke themeValue card.borderWidth)" || return
-  box_padding="$(ipc smoke themeValue groupList.paddingX)" || return
   label_gap="$(ipc smoke themeValue field.labelGap)" || return
   inset="$(ipc smoke themeValue inset.window)" || return
   ring_width="$(ipc smoke themeValue focusRing.width)" || return
   ring_offset="$(ipc smoke themeValue focusRing.offset)" || return
   max_width="$(ipc smoke themeValue field.maxWidth)" || return
   ring=$((ring_width + ring_offset))
-  python3 - "$rows" "$((box_border + box_padding))" "$label_gap" "$inset" "$1" "$2" "$ring" "$max_width" "${3:-}" <<'PY'
+  python3 - "$rows" "$label_gap" "$inset" "$1" "$2" "$ring" "$max_width" "${3:-}" <<'PY'
 import json, sys
 sys.argv[1] = open(sys.argv[1]).read()
-rows, box_pad, label_gap, inset, want_settings, want_keys, ring, max_width = (json.loads(a) for a in sys.argv[1:9])
-plant = sys.argv[9] == "plant"
+rows, label_gap, inset, want_settings, want_keys, ring, max_width = (json.loads(a) for a in sys.argv[1:8])
+plant = sys.argv[8] == "plant"
 out = []
 def inside(j, i):
     while j != -1:
@@ -454,7 +451,7 @@ area = rows[areas[0]]
 column_right = right(area) - inset
 # Pane's viewport starts a focus ring's room left of the content edge.
 content_left = area["box"][0] + ring
-row_left, row_right = content_left + box_pad, column_right - box_pad
+row_left, row_right = content_left, column_right
 check("content.leftInset", content_left - rows[page[0]]["box"][0], inset)
 check("content.rightInset", right(rows[page[0]]) - column_right, inset)
 headers = [i for i, r in enumerate(rows) if r["type"] == "SectionHeader" and inside(i, page[0])]
@@ -941,9 +938,9 @@ expect_poll "the current manager row holds both required unreported steps" '[["f
 settings_show acme.bare
 settings_settings
 expect_poll "Needs attention holds the required tool and both steps VGS still checks" '[["vgs-smoke-absent", "todo", ["Install"], ["A command no sandbox has"]], ["First step", "waiting", [], ["Checking\u2026"]], ["Second step", "waiting", [], ["Checking\u2026"]]]' manager_work
-# Its rows are the groups of one box (GroupList): two shown groups
+# Its rows are the groups of one list (GroupList): two shown groups
 # sit `groupList.paddingY` on each side of one Divider apart, within a
-# pixel. tst_grouplist.qml reads the drawn box from an image. One control plants a copy of the
+# pixel. tst_grouplist.qml reads the drawn divider from an image. One control plants a copy of the
 # same reading with the second group 8 px lower, one with the first
 # hairline gone and one with it 20 px low, inside the next group, which
 # the check refuses on each rule. `[]` is the pass.

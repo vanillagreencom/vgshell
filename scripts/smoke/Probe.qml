@@ -4439,7 +4439,7 @@ Scope {
                 inputs.push({ type: root.typeName(input), label: row.label, box: box(actual),
                     allocation: row.valueWidth, start: row.valueX,
                     shortcut: shortcut, editable: shortcut && input.editable, toolsBelow: shortcut && input.toolsBelow === true,
-                    tools: !shortcut ? [] : root.descendants(input).filter(child => child.inUse !== undefined && child.iconName !== undefined && root.visibleInTree(child)).map(box),
+                    tools: !shortcut || (input.toolsBelow && !input.toolsShown) ? [] : root.descendants(input).filter(child => child.inUse !== undefined && child.iconName !== undefined && root.visibleInTree(child)).map(box),
                     caps: !shortcut ? [] : root.descendants(input).filter(child => root.matchesType(child, "Kbd") && root.visibleInTree(child)).map(box) });
             }
             return root.json(inputs);

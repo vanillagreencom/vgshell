@@ -307,8 +307,8 @@ Item {
             verify(tabs !== undefined && first !== undefined);
             const row = descendants(first).find(item => item instanceof FormRow);
             const label = semanticLabelItems(row).find(item => item.objectName === "fieldLabel");
-            // The row stands inside its box's frame and padding.
-            const inset = Theme.card.borderWidth + Theme.groupList.paddingY;
+            // The row takes the list's padding above and below.
+            const inset = Theme.groupList.paddingY;
             compare(row.mapToItem(tabs, 0, 0).y - tabs.tabs.height, tabs.topInset + Theme.stack.section + inset);
             compare(label.mapToItem(tabs, 0, label.capTop()).y - tabs.tabs.height,
                 tabs.topInset + Theme.stack.section + inset + row.labelTop + label.capTop());
@@ -377,7 +377,7 @@ Item {
             return -1;
         }
 
-        // Ungrouped settings stand in one box above every section.
+        // Ungrouped settings stand in one list above every section.
         function test_ungrouped_settings_stand_above_the_sections() {
             // Set after creation, as a JS object, the row keeps its
             // schema's key order; a creation property goes through a
@@ -392,9 +392,9 @@ Item {
             tryVerify(() => duration.height > 0, 2000);
             verify(renderedFrame(page));
             const list = fields.find(item => item instanceof GroupList && descendants(item).includes(duration));
-            verify(descendants(list).includes(position), "one box holds both");
+            verify(descendants(list).includes(position), "one list holds both");
             const head = headings(page)[0];
-            verify(list.mapToItem(page, 0, list.height).y <= head.mapToItem(page, 0, 0).y, "the box stands above the first section");
+            verify(list.mapToItem(page, 0, list.height).y <= head.mapToItem(page, 0, 0).y, "the list stands above the first section");
         }
 
         function test_heading_space_on_plugin_pages_data() {

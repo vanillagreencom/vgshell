@@ -654,7 +654,7 @@ Item {
             compare(pairLabel(shown[0]).font.pixelSize, pairLabel(shown[1]).font.pixelSize);
             compare(hotspot.control.width, wifi.control.width);
             compare(hotspot.control.height, wifi.control.height);
-            compare(left(hotspot.control) + hotspot.control.width + Theme.stack.inline, left(pairLabel(shown[1])));
+            compare(left(hotspot.control) + hotspot.control.width + Theme.stack.page, left(pairLabel(shown[1])));
             compare(left(wifi.control) + wifi.control.width, made.contentWidth);
             verify(titleLabel(made).width <= left(pairLabel(shown[0])) - Theme.stack.inline, "the title leaves both pairs room");
             mouseClick(hotspot.control);
@@ -677,7 +677,7 @@ Item {
             compare(pairs(made).length, 1);
             compare(hotspot.control, null);
             verify(made.switchRoom < room, "the hidden pair gives its room back");
-            compare(made.switchRoom, pairs(made)[0].width + Theme.stack.inline);
+            compare(made.switchRoom, pairs(made)[0].width + Theme.stack.page);
             compare(wifi.control, toggle, "the shown pair is not rebuilt");
             verify(toggle.activeFocus, "the shown switch keeps the keyboard");
             compare(toggle.mapToItem(titleRow(made), 0, 0).x, end);

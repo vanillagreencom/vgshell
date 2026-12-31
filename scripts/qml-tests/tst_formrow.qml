@@ -329,7 +329,7 @@ Item {
             row.width = least;
             compare([row.stacked, xIn(input, row), input.width], [false, least - Theme.field.minWidth, Theme.field.minWidth]);
             row.width = least - 1;
-            compare([row.stacked, xIn(input, row), input.width], [true, 0, least - 1]);
+            compare([row.stacked, xIn(input, row), input.width], [true, 0, Theme.field.maxWidth]);
             compare(input.mapToItem(row, 0, 0).y, labelOf(row).height + Theme.field.gap);
             const message = messageOf(row);
             compare(message.y, Math.ceil(input.mapToItem(row, 0, input.height).y - Theme.inkBelow(input)) + Theme.field.gap);
