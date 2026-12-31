@@ -2247,13 +2247,12 @@ tailscale_shot_prepare() {
 
 # The spinner keeps the bar's own foreground while the item's tone, which
 # BarItem.foreground reads, can be a warning. A theme colour reads as
-# "#aarrggbb" and an item's as its rgba number.
+# "#aarrggbb" and an item's as its rgba number, which is signed.
 tailscale_starting_ink() {
   local spinner asked foreground
   spinner="$(ipc smoke readDescendant "$(bar_key)" vgs.tailscale Spinner color)" || return 1
   asked="$(ipc smoke readDescendant "$(bar_key)" vgs.tailscale BarItem spinnerColor)" || return 1
   foreground="$(ipc smoke themeValue bar.foreground)" || return 1
-  printf 'tailscale-starting-ink: spinner=%s asked=%s foreground=%s\n' "$spinner" "$asked" "$foreground" >&2
   python3 -c 'import json,sys
 def argb(value):
     color = json.loads(value)
@@ -2262,11 +2261,12 @@ def argb(value):
         return int(digits if len(digits) == 8 else "ff" + digits, 16)
     if color["valid"] is not True:
         raise ValueError(value)
-    return int(color["rgba"])
+    return int(color["rgba"]) & 0xffffffff
 try:
-    print("matched" if len({argb(value) for value in sys.argv[1:]}) == 1 else "different")
+    spinner, asked, foreground = map(argb, sys.argv[1:])
+    print("matched" if spinner == asked == foreground else f"different spinner=#{spinner:08x} asked=#{asked:08x} foreground=#{foreground:08x}")
 except (KeyError, TypeError, ValueError):
-    print("unreadable")' "$spinner" "$asked" "$foreground"
+    print("unreadable", *sys.argv[1:])' "$spinner" "$asked" "$foreground"
 }
 
 tailscale_starting_shot() { # MODE
