@@ -30,11 +30,11 @@ Item {
     readonly property var step: steps === null ? null : steps.greeter
     readonly property bool ready: step !== null && step !== undefined && step.state === "ready"
     readonly property var unattendedRestart: steps === null ? null : steps["unattended-restart"]
-    readonly property var restartChoices: Logic.unattendedRestartChoices(unattendedRestart)
+    readonly property var restart: Logic.unattendedRestartState(unattendedRestart)
     readonly property var values: ({
         greeter: Logic.stepState(step),
-        unattendedRestartChoices: restartChoices,
-        unattendedRestart: Logic.unattendedRestartState(unattendedRestart, restartChoices, shell === null ? "" : shell.settings.unattendedRestartMode),
+        unattendedRestart: restart.unattendedRestart,
+        restartRecovery: restart.restartRecovery,
         theme: Logic.themeState(ready, copied)
     })
     readonly property string helperPath: String(Qt.resolvedUrl("bin/copy-theme")).replace(/^file:\/\//, "")

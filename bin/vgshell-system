@@ -117,7 +117,8 @@
 #                        and whose `[general] service` names /etc/pam.d/vgs-greeter,
 #                        installed from config/system/greeter/vgs-greeter.pam; write
 #                        the drop-in /etc/systemd/system/greetd.service.d/vgs.conf,
-#                        whose ExecStart runs greetd with that configuration; make
+#                        whose ExecStart runs the first-start check before greetd;
+#                        reserve this boot's login before installing it; make
 #                        /var/lib/vgshell/greeter/theme, root's, 0755, with its `vgs`
 #                        directory the caller's, 0755, and /var/lib/vgshell/greeter/state,
 #                        the greeter account's, 0700; then `systemctl daemon-reload`
@@ -126,29 +127,19 @@
 #                        session, and `systemctl set-default graphical.target` while
 #                        another target is the default, since only graphical.target
 #                        starts a display manager
-#   unattended-restart   `next` or `always`: lib/unattended-restart.py, root's
-#                        own transaction, enrolls a TPM 2 key bound to SHA-256
-#                        PCR 7 in a new LUKS2 slot of the root disk, adds an
-#                        initramfs hook that tries only that token before
-#                        the passphrase prompt, and wraps greetd so it signs
-#                        the caller in once after this boot's managed unlock.
-#                        `next` wipes the slot in the initramfs before root
-#                        mounts. It runs under a fresh sudo authorization and
-#                        asks for the disk passphrase, and never edits the
-#                        passphrase slot. Undo removes only the slot, token
-#                        and files its journal,
-#                        /var/lib/vgshell/system/unattended-restart.json,
-#                        names. The JSON reading adds `value`, the armed
-#                        choice or null, `values` and `present`, whether the
-#                        boot setup has UEFI, a TPM 2 and mkinitcpio. Its
-#                        reason `reconcile` means an interrupted apply or
-#                        undo that undo repairs, and `spent` a used next
-#                        restart whose files undo removes. Each boot image
-#                        build and each boot judge the boot menu and boot
-#                        partition again; a refusal wipes the VGS slot and
-#                        reads as its cause, such as `boot-entry-unmanaged`,
-#                        whose files undo removes. Undo of the
-#                        greeter refuses while this step's journal exists
+#   unattended-restart   lib/unattended-restart.py enrolls a TPM 2 key bound
+#                        to SHA-256 PCR 7 in a new LUKS2 slot of the mapped
+#                        root disk. The boot system tries its own tokens.
+#                        Only the first greetd start of a boot can sign in
+#                        the caller, after a matching journal and header
+#                        and a successful token-only test. Apply and undo
+#                        require fresh authorization and the disk passphrase.
+#                        Undo verifies the live mark and recovery slot even
+#                        after a snapshot restore. The greeter writes the
+#                        header reading under /run. A missing reading is
+#                        unknown, and an interrupted change reads reconcile.
+#                        A snapshot menu's overlay refuses both operations.
+#                        Undo of greeter refuses while the journal exists.
 #   vgs-quickshell-repository  enable vanillagreen/vgshell in Fedora COPR;
 #                        keep errornointernet/quickshell for cpptrace
 #   reboot-notice        link /etc/pacman.d/hooks/cachyos-reboot-required.hook to
@@ -461,7 +452,7 @@ declare -A dns_ipv6=([cloudflare]='2606:4700:4700::1111#cloudflare-dns.com,2606:
 steps=(apple-displays disk-sleep i2c-dev service-bluetooth service-avahi service-tailscaled service-cups service-sshd tailscale-operator tailscale-account-add greeter bandwhich-capture reboot-notice vgs-quickshell-repository wake-sources dns-cloudflare dns-google dns-custom vpn-kill-switch power-key lid-switch wifi-hotspot airplay-send-ports airplay-ports unattended-restart)
 # Only this table owns accepted action values. Shell consumers read it from
 # status --json; neither a manifest nor plugin text supplies root commands.
-declare -A step_values=([power-key]='poweroff suspend hibernate ignore' [lid-switch]='suspend hibernate ignore' [unattended-restart]='next always')
+declare -A step_values=([power-key]='poweroff suspend hibernate ignore' [lid-switch]='suspend hibernate ignore')
 declare -A logind_property=([power-key]=HandlePowerKey [lid-switch]=HandleLidSwitch)
 declare -A logind_default=([power-key]=poweroff [lid-switch]=suspend)
 action_value=
@@ -512,8 +503,7 @@ declare -A step_description=(
   [undo:airplay-send-ports]='Remove the AirPlay firewall rules that VGS added.'
   [apply:airplay-ports]='Let devices on private networks send AirPlay to this computer. These firewall rules stay after you turn off AirPlay.'
   [undo:airplay-ports]='Remove the firewall rules VGS added for receiving AirPlay.'
-  [apply:unattended-restart]='Unlock the disk with the security chip in this computer and sign you in at the next restart only. That start removes the chip key before the disk is used, so later restarts ask for both passwords again. Until then, another system started from a USB stick or other disk with the same firmware settings can unlock the disk. Your disk passphrase keeps working.'
-  [apply:unattended-restart:always]='Unlock the disk with the security chip in this computer and sign you in at every restart until you turn this off. While this is on, someone with the whole computer can start their own system and read the disk, for example from a USB stick or other disk with the same firmware settings. Your disk passphrase keeps working.'
+  [apply:unattended-restart]='At every start, this computer can unlock the disk and sign you in. Anyone with the computer or access at boot can read your files. They can also start another system with the same firmware settings. Your disk passphrase keeps working.'
   [undo:unattended-restart]='Turn off unattended restart. This removes the security chip key and the automatic sign-in VGS added, so the disk passphrase and login prompts return. Your disk passphrase keeps working.'
   [apply:wifi-hotspot]='Set up a separate Wi-Fi interface for the hotspot. If UFW is active, allow hotspot clients to get an address, look up names and reach the network.'
   [undo:wifi-hotspot]='Remove the separate hotspot interface and the UFW rules VGS added for it. This stops the hotspot.'
@@ -1006,7 +996,7 @@ install_trusted() {
     dir="${dir%/*}"
   done
   for path in "$install_root/shell" "$install_root/config/system/greeter" "$greeter_plugin" "$greeter_lua" "$greeter_host" "$greeter_view" \
-    "$bin_dir/vgshell-greeter-layout" "$lib_dir/greeter-layout.js" "$lib_dir/qml-library.js" "$lib_dir/judge-files.js" "$install_root/shell/Core/MonitorLogic.js"; do
+    "$bin_dir/vgshell-greeter-layout" "$lib_dir/unattended-restart.py" "$lib_dir/greeter-layout.js" "$lib_dir/qml-library.js" "$lib_dir/judge-files.js" "$install_root/shell/Core/MonitorLogic.js"; do
     # Every parent matters: a root-owned file in an account-writable directory
     # can be replaced just as easily as an account-owned executable.
     while [[ $path != "$install_root" ]]; do
@@ -1081,7 +1071,7 @@ command = \"$greeter_command\""
   greeter_unit="# Written by vgshell system apply greeter; vgshell system undo greeter removes it.
 [Service]
 ExecStart=
-ExecStart=$greetd_bin --config /etc/greetd/vgshell.toml"
+ExecStart=/usr/bin/python3 -I $lib_dir/unattended-restart.py greetd $greetd_bin"
   text_sum "$greeter_toml"; config_sum="$sum"
   text_sum "$greeter_unit"; dropin_sum="$sum"
   sha256_of "$greeter_pam_source"; pam_sum="$sum"
@@ -1706,25 +1696,19 @@ probe_hotspot() {
   esac
 }
 
-# The step's journal and boot setup belong to lib/unattended-restart.py,
-# whose one-line reading is `<state> <reason> <value|-> <present>`. Each
-# word is checked against the table, so no reading becomes a command.
+# The root transaction owns its journal. Its two-word reading is data.
 unattended_journal="$record_dir/unattended-restart.json"
 probe_unattended_restart() {
-  local python reading state reason value present extra
-  probe_value= probe_present=null
+  local python reading state reason extra
   python="$(command -v python3)" || { set_probe absent python-missing; return; }
   reading="$("$python" -I "$lib_dir/unattended-restart.py" status "$prefix" "$uid" 2>/dev/null)" ||
     { set_probe unknown probe-failed; return; }
-  read -r state reason value present extra <<<"$reading"
-  case "$state" in ready|needed|denied|absent|unknown) ;; *) set_probe unknown probe-malformed; return ;; esac
-  if [[ ! $reason =~ ^$lower($lower|-){0,39}$ || -n $extra || ($present != true && $present != false) ]] ||
-    ! { [[ $value == - ]] || value_valid unattended-restart "$value"; }; then
+  read -r state reason extra <<<"$reading"
+  case "$state" in needed|ready|denied|absent|unknown) ;; *) set_probe unknown probe-malformed; return ;; esac
+  if [[ ! $reason =~ ^$lower($lower|-){0,39}$ || -n $extra || $reading != "$state $reason" ]]; then
     set_probe unknown probe-malformed
     return
   fi
-  [[ $value == - ]] || probe_value="$value"
-  probe_present="$present"
   set_probe "$state" "$reason"
 }
 
@@ -2219,7 +2203,16 @@ apply_greeter() {
   [[ $config_state == keep ]] || put_text "$greeter_config" "$greeter_toml"
   [[ $pam_state == keep ]] || cmd "$install" -m 0644 -o root -g root -T -- "$greeter_pam_source" "$greeter_pam"
   [[ -e $dropin_dir ]] || cmd "$install" -d -m 0755 -o root -g root -- "$dropin_dir"
-  [[ $dropin_state == keep ]] || put_text "$greeter_dropin" "$greeter_unit"
+  # Installing the wrapper mid-boot must never grant that boot a login.
+  if [[ $dropin_state == write ]]; then
+    local consumed="$prefix/run/vgs-unattended-restart-consumed" mkdir
+    owned_dir "$consumed"
+    if [[ ! -d $consumed ]]; then
+      program mkdir mkdir
+      cmd "$mkdir" -m 0700 -- "$consumed"
+    fi
+    put_text "$greeter_dropin" "$greeter_unit"
+  fi
   [[ -e $greeter_dir ]] || cmd "$install" -d -m 0755 -o root -g root -- "$greeter_dir"
   # The theme directory is root's, so the owner, who writes the copy in its
   # `vgs` directory, controls nothing else the greeter reads under it.
@@ -2245,7 +2238,7 @@ greeter_deferred_text="greetd still runs the VGS login screen, so /etc/pam.d/vgs
 
 undo_greeter() {
   local rm rmdir systemctl file dir entry key keep="" reload="" text
-  # unattended-restart's greetd drop-in names the greeter's configuration.
+  # The armed disk key also depends on this login screen.
   [[ ! -e $unattended_journal && ! -L $unattended_journal ]] ||
     refuse 1 "dependent=unattended-restart step=greeter" "Turn off unattended restart first"
   program rm rm
@@ -3064,22 +3057,29 @@ tailscale_transaction() { # apply|undo STEP
 # reads the disk passphrase itself, so it needs this terminal. The sudo
 # authorization is always fresh, never joined to an outer session's, since
 # Apply and Off change how the computer unlocks.
-unattended_transaction() { # apply|undo [MODE]
-  local verb="$1" choice="${2-}" python lib answer=0 result=0 lock key commands=()
+unattended_transaction() { # apply|undo
+  local verb="$1" python lib answer=0 result=0 key commands=()
   program python python3
   lib="$lib_dir/unattended-restart.py"
   key="$verb:unattended-restart"
-  [[ $choice != always ]] || key+=":always"
+  # A restored root can lack the greeter and its files. Check the
+  # executable and its ancestors independently before either sudo call.
+  local path="$lib"
+  while :; do
+    trusted "${path:-/}" || refuse 1 "untrusted=$path"
+    [[ -n $path ]] || break
+    path="${path%/*}"
+  done
+  detect_or_refuse
+  [[ $detected_system != nix ]] || refuse 1 "state=nixos step=unattended-restart"
+  commands=("sudo$(printf ' %q' "$python" -I "$lib" "$verb" "$uid")"
+    "Read the root mapping with findmnt and cryptsetup luksUUID, then cryptsetup luksDump.")
   if [[ $verb == apply ]]; then
-    commands=("sudo$(printf ' %q' "$python" -I "$lib" apply "$uid" "$choice")"
-      "It asks for the disk passphrase, then runs: cryptsetup open --test-passphrase on the passphrase slot,"
-      "mkinitcpio --generate of a staged boot image, kept beside a copy of the one it replaces,"
-      "systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs=7:sha256 on the root disk, cryptsetup token import, systemctl daemon-reload."
-      "On failure it removes the key it added and restores the boot image.")
+    commands+=("Ask once with systemd-ask-password and pass the answer to systemd-cryptenroll --unlock-key-file=/dev/stdin --tpm2-device=auto --tpm2-pcrs=7:sha256."
+      "Test the new key with cryptsetup open --test-passphrase --token-only. Mark the key with cryptsetup token import and sync the disk.")
   else
-    commands=("sudo$(printf ' %q' "$python" -I "$lib" undo "$uid")"
-      "It asks for the disk passphrase, then runs: cryptsetup open --test-passphrase on the passphrase slot,"
-      "systemd-cryptenroll --wipe-slot=<the slot its journal names>, and removes only the files its journal names, then systemctl daemon-reload.")
+    commands+=("Check the disk passphrase with cryptsetup open --test-passphrase on the recovery slot."
+      "Remove only the verified VGS key with systemd-cryptenroll --wipe-slot=<verified slot> and sync the disk.")
   fi
   source "$lib_dir/tui.sh" || refuse 1 "library=missing path=$lib_dir/tui.sh"
   vgs_tui_step "${step_description[$key]}"
@@ -3096,46 +3096,42 @@ unattended_transaction() { # apply|undo [MODE]
   # A terminal signal reaches the transaction too, which rolls back or
   # leaves its journal for undo; keep the sudo session until it ends.
   trap ':' HUP INT TERM
-  if [[ $verb == apply ]]; then
-    sudo -- "$python" -I "$lib" apply "$uid" "$choice" </dev/tty || result=$?
-  else
-    sudo -- "$python" -I "$lib" undo "$uid" </dev/tty || result=$?
-  fi
+  sudo -- "$python" -I "$lib" "$verb" "$uid" </dev/tty || result=$?
   trap - HUP INT TERM
   vgs_tui_sudo_session end
   ((result == 0)) || refuse 1 "transaction=failed step=unattended-restart verb=$verb exit=$result"
 }
 
-verb_apply_unattended() { # MODE
+verb_unattended() { # apply|undo
   probe unattended-restart
-  case "$probe_state" in
-    needed) ;;
-    ready)
-      [[ $probe_reason == armed && $probe_value == "$1" ]] ||
-        refuse 1 "state=ready reason=$probe_reason step=unattended-restart" "turn unattended restart off before choosing again"
-      printf 'ok system=unattended-restart state=ready\n'
-      return ;;
+  case "$1:$probe_state:$probe_reason" in
+    *:denied:overlay-root)
+      refuse 1 "state=denied reason=overlay-root step=unattended-restart" "Start the normal system to turn this off." ;;
+    apply:ready:armed|apply:ready:leftover)
+      # A restored journal can outlive the key it recorded.
+      refuse 1 "state=ready reason=$probe_reason step=unattended-restart" "Turn off unattended restart first." ;;
+    apply:needed:off|apply:unknown:status-unavailable|undo:ready:armed|undo:ready:leftover|undo:unknown:status-unavailable|undo:unknown:reconcile) ;;
     *) refuse 1 "state=$probe_state reason=$probe_reason step=unattended-restart" ;;
   esac
-  unattended_transaction apply "$1"
-  probe unattended-restart
-  [[ $probe_state == ready && $probe_reason == armed && $probe_value == "$1" ]] ||
-    refuse 1 "state=$probe_state reason=$probe_reason step=unattended-restart"
-  printf 'ok system=unattended-restart state=ready\n'
-}
-
-verb_undo_unattended() {
-  if [[ ! -e $unattended_journal && ! -L $unattended_journal ]]; then
-    printf 'ok system=unattended-restart state=untouched\n'
-    return
+  unattended_transaction "$1"
+  if [[ $1 == apply ]]; then
+    probe unattended-restart
+    if [[ $probe_state == unknown && $probe_reason == status-unavailable ]]; then
+      # The transaction verified the key and committed the journal before
+      # publishing the advisory reading for Settings.
+      printf 'ok system=unattended-restart state=unknown reason=status-unavailable enrollment=committed\n'
+      printf 'Unattended restart is on. VGS could not read its status for Settings.\n'
+      return
+    fi
+    [[ $probe_state == ready && $probe_reason == armed ]] ||
+      refuse 1 "state=$probe_state reason=$probe_reason step=unattended-restart"
+    printf 'ok system=unattended-restart state=ready\n'
+  else
+    [[ ! -e $unattended_journal && ! -L $unattended_journal ]] ||
+      refuse 1 "state=unknown reason=reconcile step=unattended-restart"
+    printf 'ok system=unattended-restart state=undone\n'
   fi
-  unattended_transaction undo
-  [[ ! -e $unattended_journal && ! -L $unattended_journal ]] ||
-    refuse 1 "state=reconcile reason=journal-kept step=unattended-restart"
-  printf 'ok system=unattended-restart state=undone\n'
 }
-
-# ---------------------------------------------------------------- verbs
 
 json_status() {
   local step out="" sep="" extra values value value_sep
@@ -3206,7 +3202,7 @@ verb_status() { # [--json]
 
 verb_apply() { # STEP [VALUE]
   local step="$1" airplay_id=
-  if [[ $step == unattended-restart ]]; then verb_apply_unattended "$2"; return; fi
+  if [[ $step == unattended-restart ]]; then verb_unattended apply; return; fi
   if [[ -n ${step_values[$step]-} ]]; then verb_apply_value "$step" "$2"; return; fi
   probe "$step"
   case "$probe_state" in
@@ -3288,7 +3284,7 @@ verb_apply_value() { # STEP VALUE
 
 verb_undo() { # STEP
   local step="$1"
-  if [[ $step == unattended-restart ]]; then verb_undo_unattended; return; fi
+  if [[ $step == unattended-restart ]]; then verb_unattended undo; return; fi
   detect_or_refuse
   if [[ $detected_system == nix ]]; then
     printf 'ok system=%s skipped=nixos-config\n' "$step"

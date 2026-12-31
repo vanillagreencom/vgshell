@@ -239,14 +239,11 @@ function verify(logic) {
             assert.ok(manifest.requirements.some(row => row.name === command && !row.optional), "tools names a required tool of the manifest: " + label);
         }
     }
-    // The recovery link names the switch, and the duration's link names
-    // the action beside it.
+    // The recovery link names the switch.
     for (const [label, step] of STEPS) {
         const links = pageReference.references(logic.stepState(step).hint || "").links;
         for (const link of links) same([link.page, link.tab], ["vgs.greeter", "Settings"], label + ": the link opens Enabled");
     }
-    const restart = pageReference.parse(manifest.schema.unattendedRestartMode.description);
-    same([restart.page, restart.tab], ["vgs.greeter", "Settings/unattendedRestart"], "the choice links to its action");
     const named = STEPS.filter(([label, step]) => step.state !== "unknown" && step.reason !== "other");
     const hints = named.map(([label, step]) => logic.stepState(step).hint).filter(hint => hint !== undefined);
     assert.equal(new Set(hints).size, hints.length, "each reason names its own why");

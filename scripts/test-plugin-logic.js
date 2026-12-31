@@ -559,32 +559,42 @@ function unattendedRestartActions(ctx, check) {
     check("the login screen declares its unattended restart step", result.ok, true);
     if (!result.ok) return;
     const manifest = result.manifest;
-    const values = ["next", "always"];
-    const off = { state: "needed", reason: "off", value: null, present: true, values };
-    const armed = { state: "ready", reason: "armed", value: "next", present: true, values };
-    for (const [name, step, saved, want] of [
-        ["the default is one restart", off, manifest.settings.unattendedRestartMode, ["apply", "unattended-restart", "next"]],
-        ["always needs a saved choice and an apply", off, "always", ["apply", "unattended-restart", "always"]],
-        ["an active grant offers Off", armed, "always", ["undo", "unattended-restart"]],
-        ["an interrupted transaction offers Off", { ...armed, reason: "reconcile", value: null }, "", ["undo", "unattended-restart"]],
-        ["a used grant offers Off", { ...armed, reason: "spent" }, "", ["undo", "unattended-restart"]],
-        ["a grant a boot change stopped offers Off", { ...armed, reason: "boot-entry-unmanaged" }, "", ["undo", "unattended-restart"]],
-        ["an unlisted choice opens nothing", off, "three", null],
-        ["an unsupported boot opens nothing", { ...off, state: "absent", reason: "unsupported" }, "", null],
-        ["always never becomes the implicit default", { ...off, values: ["always"] }, "", null]
+    const apply = ["apply", "unattended-restart"];
+    const undo = ["undo", "unattended-restart"];
+    for (const [state, reason, want] of [
+        ["needed", "off", [apply]],
+        ["ready", "leftover", [undo]],
+        ["unknown", "status-unavailable", [apply, undo]],
+        ["ready", "armed", [undo]],
+        ["unknown", "reconcile", [undo]],
+        ["denied", "overlay-root", []],
+        ["denied", "other-account", []],
+        ["absent", "boot-setup-unsupported", []],
+        ["unknown", "probe-failed", []]
     ]) {
-        const choices = GREETER.unattendedRestartChoices(step);
-        const status = GREETER.unattendedRestartState(step, choices, saved);
-        const write = ctx.statusWrite(manifest, {}, "unattendedRestart", status);
-        check("unattended restart publishes a usable state: " + name, write.ok, true);
-        if (!write.ok) continue;
-        const request = ctx.statusActionRequest(manifest, manifest.id, true, write.values, "unattendedRestart");
-        const accepted = request.ok && ctx.systemActionRequest(request.args, { "unattended-restart": step }).ok;
-        check("unattended restart action: " + name, accepted ? request.args : null, want);
+        const name = state + " " + reason;
+        const steps = { ...ctx.systemUnknown("unreported"), "unattended-restart": { state, reason } };
+        const report = ctx.systemReport({ code: 0, status: 0 }, JSON.stringify({ steps }), "");
+        const published = GREETER.unattendedRestartState(report.steps["unattended-restart"]);
+        let values = {};
+        for (const [key, status] of Object.entries(published)) {
+            const write = ctx.statusWrite(manifest, values, key, status);
+            check("unattended restart publishes " + key + " for " + name, write.ok, true);
+            if (write.ok) values = write.values;
+        }
+        const rows = ctx.statusRows(manifest, values).filter(row => row.key in published);
+        check("unattended restart shows a recovery row only without a boot reading: " + name,
+            rows.map(row => row.key), reason === "status-unavailable" ? ["unattendedRestart", "restartRecovery"] : ["unattendedRestart"]);
+        // The status itself tells the user whether the disk can still unlock.
+        if (reason === "leftover")
+            check("a leftover disk key reads Still on", rows[0].value.text, "Still on");
+        const actions = [];
+        for (const row of rows) {
+            const request = ctx.statusActionRequest(manifest, manifest.id, true, values, row.key);
+            if (request.ok) actions.push(ctx.systemActionRequest(request.args, report.steps).args);
+        }
+        check("unattended restart actions: " + name, actions, want);
     }
-    const choices = { unattendedRestartChoices: GREETER.unattendedRestartChoices(off) };
-    const settings = ctx.settingChoices(manifest, choices, manifest.settings);
-    check("unattended restart shows a deliberate Always choice beside the default", settings.unattendedRestartMode.map(row => row.value), ["", "always"]);
 }
 
 function suite(ctx, configLogic, check) {

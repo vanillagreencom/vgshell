@@ -487,65 +487,49 @@ function stepState(step) {
     throw new Error("greeter: step state " + JSON.stringify(state) + " is not one of " + STEP_STATES.join(", "));
 }
 
-var RESTART_LABELS = { next: "Next restart only", always: "Always" };
-var RESTART_RISK = "While this is on, someone with the whole computer can start their own system and read the disk";
-// lib/unattended-restart.py's causes: a boot image build or a boot found
-// a boot setup that Enable refuses, and removed the security chip key. A
-// cause this table lacks still reads as stopped and offers Off.
-var RESTART_STOPPED = {
-    "boot-entry-unmanaged": "The boot menu has an entry that VGS does not manage",
-    "boot-entry-hashed": "The boot menu uses Limine path checksums",
-    "boot-menu-editor-enabled": "The boot menu editor is on",
-    "boot-menu-unsupported": "VGS cannot find the one boot menu that Limine reads",
-    "boot-entry-ambiguous": "The boot menu has no single main entry for the kernel",
-    "passphrase-boot-entry-missing": "The boot menu has no fallback entry for the kernel",
-    "boot-file-unmanaged": "The boot partition has a file that VGS does not manage",
-    "boot-file-unreadable": "VGS could not read a folder on the boot partition",
-    "boot-loader-differs": "The boot loader on the boot partition differs from the installed Limine",
-    "boot-volume-mismatch": "The computer started from a different boot partition",
-    "boot-mount-unsupported": "The boot partition is not a FAT partition",
-    "boot-setup-unreadable": "VGS could not read the boot setup"
-};
+var RESTART_RISK = "At every start, the computer can unlock the disk and sign you in. Anyone who takes the whole computer or stands at it during startup can read your files.";
 
-// Settings reads the first offer as its default. A report without "next"
-// must not make "always" the implicit choice.
-function unattendedRestartChoices(step) {
-    if (!step || !step.values || step.values.indexOf("next") === -1
-        || (step.reason !== "off" && step.reason !== "armed")) return [];
-    return Object.keys(RESTART_LABELS)
-        .filter(function (mode) { return step.values.indexOf(mode) !== -1; })
-        .map(function (mode) { return { value: mode, label: RESTART_LABELS[mode] }; });
-}
-
-function unattendedRestartState(step, choices, saved) {
-    if (!step) return null;
-    if (step.reason === "reconcile")
-        return { tone: "danger", text: "Setup interrupted", hint: "Turn this off to restore both password prompts", action: "off" };
-    if (step.state === "ready" && step.reason === "spent")
-        return { tone: "info", text: "Used at a restart", hint: "Turn this off before choosing it again", action: "off" };
-    if (step.state === "ready" && step.reason !== "armed") {
-        var cause = Object.prototype.hasOwnProperty.call(RESTART_STOPPED, step.reason) ? step.reason : "boot-setup-unreadable";
-        return { tone: "warning", text: "Stopped by a boot change",
-            hint: RESTART_STOPPED[cause] + ". Turn this off to finish the cleanup.", action: "off" };
+// Without a boot reading, only the attended check can tell whether a
+// restored system still has the disk key. Settings allows one system
+// action per step, so only this case needs a separate recovery row.
+function unattendedRestartState(step) {
+    var rows = { unattendedRestart: null, restartRecovery: { hidden: true } };
+    if (!step) return rows;
+    var unavailable = null;
+    switch (step.state + ":" + step.reason) {
+    case "needed:off":
+        rows.unattendedRestart = { tone: "info", text: "Off", hint: RESTART_RISK, action: "on" };
+        break;
+    case "ready:leftover":
+        rows.unattendedRestart = { tone: "warning", text: "Still on", action: "off",
+            hint: "This computer still starts without the disk password." };
+        break;
+    case "unknown:status-unavailable":
+        rows.unattendedRestart = { tone: "info", text: "Unknown", hint: RESTART_RISK, action: "on" };
+        rows.restartRecovery = { tone: "info", text: "Unknown", action: true,
+            hint: "VGS could not read the disk unlock status. Turn off checks the disk and removes only a key VGS can verify as its own." };
+        break;
+    case "ready:armed":
+        rows.unattendedRestart = { tone: "ok", text: "On", hint: RESTART_RISK, action: "off" };
+        break;
+    case "unknown:reconcile":
+        rows.unattendedRestart = { tone: "warning", text: "Setup interrupted", action: "off",
+            hint: "The disk may still unlock on its own. Turn off checks the disk and restores both password prompts." };
+        break;
+    case "denied:overlay-root":
+        unavailable = ["Unavailable", "Start the normal system to turn this off."];
+        break;
+    case "denied:other-account":
+        unavailable = ["Set up by another account", "Sign in to that account to turn this off"];
+        break;
+    case "absent:boot-setup-unsupported":
+        unavailable = ["Boot setup unsupported", "This needs a supported encrypted disk, security chip and VGS login screen"];
+        break;
+    default:
+        unavailable = ["Unknown", "VGS could not check the disk and login setup"];
     }
-    if (step.state === "ready" && step.reason === "armed" && Object.prototype.hasOwnProperty.call(RESTART_LABELS, step.value))
-        return { tone: "ok", text: step.value === "next" ? "Set for next restart" : "Set for every restart",
-            hint: RESTART_RISK, action: "off" };
-    var reading = ["Not checked", "VGS could not check the disk and login setup"];
-    if (step.state === "needed" && step.reason === "off") {
-        var mode = saved === "" ? "next" : saved;
-        if (choices.some(function (choice) { return choice.value === mode; })) {
-            return { tone: "info", text: "Off",
-                hint: mode === "always" ? RESTART_RISK : "The next restart can skip both password prompts",
-                action: mode, actionValue: mode };
-        }
-        reading = ["Choice unavailable", "Pick a [different duration](page:vgs.greeter/Settings/unattendedRestartMode)"];
-    } else if (step.state === "absent" || step.state === "nixos") {
-        reading = ["Boot setup unsupported", "This needs a supported encrypted disk, security chip and VGS login screen"];
-    } else if (step.state === "denied") {
-        reading = ["Setup blocked", "VGS leaves the existing disk or login setup unchanged"];
-    }
-    return { tone: "info", text: reading[0], hint: reading[1], available: false };
+    if (unavailable) rows.unattendedRestart = { tone: "info", text: unavailable[0], hint: unavailable[1], available: false };
+    return rows;
 }
 
 // bin/copy-theme's arguments for a copy now: the theme file under

@@ -63,7 +63,7 @@ greeter_unlink_python() { rm -f -- "${devices_system_root:?}/usr/bin/python3"; }
 greeter_record() { ipc shell lent | py_reply 'import json,sys; r=json.load(sys.stdin)["status"].get("vgs.greeter"); print(json.dumps(r if r is None else sorted(r["keys"])))'; }
 
 if devices_ready greeter; then
-  greeter_restart_lent='"unattended-restart": {"present": false, "reason": "boot-setup-unsupported", "state": "absent", "value": null, "values": ["next", "always"]}'
+  greeter_restart_lent='"unattended-restart": {"reason": "boot-setup-unsupported", "state": "absent"}'
   device_reply systemctl 0 not-found show --property=LoadState --value greetd.service
   greeter_python="$(type -P python3)"
   # No -f: an entry another owner left there ends the row before the
@@ -78,7 +78,7 @@ if devices_ready greeter; then
   expect_poll "the capability lends only the greeter plugin's declared steps" \
     '{"greeter": {"reason": "greetd-missing", "state": "absent"}, '"$greeter_restart_lent"'}' greeter_lent
   expect_poll "the service publishes the step's reading" '["warning", "tools", null]' greeter_status
-  expect_poll "the lending record holds the plugin's status keys" '["greeter", "theme", "unattendedRestart", "unattendedRestartChoices"]' greeter_record
+  expect_poll "the lending record holds the plugin's status keys" '["greeter", "restartRecovery", "theme", "unattendedRestart"]' greeter_record
   # Control: the status follows the step's reading.
   device_reply systemctl 0 masked show --property=LoadState --value greetd.service
   rescan "a rescan with greetd masked answers ok"
