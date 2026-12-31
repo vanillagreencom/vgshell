@@ -60,6 +60,21 @@ Singleton {
         return Object.freeze(allRows(barCoverRows).map(row => Object.freeze(Object.assign({}, row))));
     }
 
+    // What the shown edge windows that reserve no space cover, written only
+    // by EdgeHost: host key -> [{ output, edge, depth }]. `depth` counts from
+    // the edge of the area the passive layers fill.
+    property var edgeCoverRows: ({})
+
+    function setEdgeCovers(host, rows) { edgeCoverRows = withHostRows(edgeCoverRows, host, rows); }
+
+    // How far a passive layer on SCREEN stands clear of each edge.
+    function edgeClear(screen) {
+        const clear = { bottom: 0, left: 0, right: 0, top: 0 };
+        for (const row of allRows(edgeCoverRows))
+            if (screen !== null && row.output === screen.name) clear[row.edge] = Math.max(clear[row.edge], row.depth);
+        return clear;
+    }
+
     function barIndicators(ctx) {
         if (!ctx.active) return Object.freeze([]);
         return Object.freeze(allRows(barFrames).filter(row =>

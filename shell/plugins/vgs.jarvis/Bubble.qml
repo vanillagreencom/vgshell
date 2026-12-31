@@ -74,7 +74,10 @@ Item {
     readonly property real rise: Math.min(look.orb.rise, edgeGap)
     // The console shows on this output: it shows the conversation then, so
     // the card keeps only a held request and a shared screen's line.
-    readonly property var consoleBox: service === null ? null : service.consoleBox
+    // Counted from this layer, which an edge window can push off the
+    // reserved left and top the service counts from (LayerHost `clear`).
+    readonly property var consoleBox: service === null || service.consoleBox === null ? null
+        : Object.assign({}, service.consoleBox, { x: service.consoleBox.x - x, y: service.consoleBox.y - y })
     readonly property bool consoleOpen: consoleBox !== null && screen !== null && consoleBox.output === screen.name
     // The console covers the orb's place: the orb's drawn square at
     // rest meets the console's box. Both are in this layer's coordinates
@@ -182,7 +185,7 @@ Item {
         if (screen.width !== task.size[0] || screen.height !== task.size[1]
                 || !visible || !stop.visible || !textCard.visible || consoleOpen) return;
         const boxes = task.marks.map(box => ({
-            x: box.x - task.inset[0], y: box.y - task.inset[1], w: box.w, h: box.h
+            x: box.x - task.inset[0] - x, y: box.y - task.inset[1] - y, w: box.w, h: box.h
         }));
         if (boxes.some(box => box.x < 0 || box.y < 0 || box.x + box.w > width || box.y + box.h > height)) return;
         // Project the same orb, pill and screen line at both existing

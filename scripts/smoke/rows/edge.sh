@@ -4,13 +4,21 @@
 # strip a hidden window leaves draws one frame when it maps and none while it
 # stands idle, at each display scale; its two logical pixels catch the
 # pointer at each edge and scale, over an application window, and the pixel
-# beside them does not. State polls run every 200 ms and an idle window lasts
-# 5 s, or 2 s at each further scale; frame counts are judged, never a time.
-# loads: shell/Hosts/EdgeHost.qml -- a startup file the row observes
+# beside them does not. A pointer that rests on the strip brings the window
+# out and passes to it. The layers fixture's content stands clear of a shown
+# window at each edge, once, whether or not the window reserves its space. A
+# fullscreen window leaves nothing mapped, a maximized one does. Both windows
+# stay mapped, undrawn, while the bar's calendar holds the keyboard grab, so
+# the calendar's keys stay in it. State polls run every 200 ms and an idle
+# window lasts 5 s, or 2 s at each further scale; frame counts are judged,
+# never a time.
+# loads: shell/Hosts/EdgeHost.qml shell/Hosts/LayerHost.qml -- a startup file the row observes
 set -euo pipefail
 edge_dir="$home/.config/vgshell/plugins/acme.edge"
 mkdir -p "$edge_dir"
 cp -R "$repo/scripts/smoke/fixtures/plugins/acme.edge/." "$edge_dir/"
+mkdir -p "$home/.config/vgshell/plugins/acme.layers"
+cp -R "$repo/scripts/smoke/fixtures/plugins/acme.layers/." "$home/.config/vgshell/plugins/acme.layers/"
 edged() { ipc acme.edge invoke "$1" "${2:-}"; }
 at_edge() { ipc smoke readInstance service acme.edge atEdge; }
 # The strip on the first screen, and the frames its window has swapped since
@@ -41,10 +49,15 @@ QtObject {
         strip = content === undefined ? null
             : Array.from(content.parent.data).find(child => child.objectName === "strip") || null;
     }
+    // The box a passive layer's content takes in its window.
+    property Item layer: null
+    readonly property string layerBox: layer === null ? "absent" : [layer.x, layer.y, layer.width, layer.height].join(" ")
+    function watchLayer(id) { layer = reader.layerContents(id)[0] || null; }
     // The control: one frame asked for on the watched strip.
     function draw(unused) { if (window !== null) window.update(); }
 }
 QML
+edge_registrations() { ipc shell lent | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["layers"]))'; }
 strip_frames() { ipc smoke popupRead edge-strip reading | py_reply 'import json,sys; print(json.load(sys.stdin))'; }
 strip_drawn() { local n; n="$(strip_frames)" || return 1; if [[ $n =~ ^[1-9][0-9]*$ ]]; then echo drawn; else echo "$n"; fi; }
 # strip_idle SECONDS: the frames the strip draws in a window of SECONDS,
@@ -100,6 +113,7 @@ expect "enabling the edge fixture is allowed" ok ipc shell setPluginEnabled acme
 expect_poll "the edge fixture's service is built" True record_exists acme.edge
 if ! open_other "$sandbox/toplevel-edge.log"; then fail "the client below the edge windows maps"; exit 1; fi
 expect "no edge window exists before a registration" 0 layer_count vgs:edge
+expect "no registration is recorded before the fixture draws" '[]' edge_registrations
 expect "the fixture registers its content" ok edged draw
 expect "content that is neither shown nor leaves a strip maps no window" 0 layer_count vgs:edge
 expect "the strip observer loads" ok ipc smoke popupLoad edge-strip "$strip_observer" service acme.edge '{"reader":"@reader"}'
@@ -171,8 +185,124 @@ for edge_scale in 1 1.25 1.5 2; do
 done
 geometry read_bar_settled "the bar has settled at the monitor's own mode"
 
+
+# A resting pointer brings the window out, passes to it as the strip goes, and
+# takes it back in by leaving. One box in the list proves the strip is gone.
+client_focused='["smoke.other", "Other window"]'
+expect "the client below has the keyboard" "$client_focused" active_window
+expect "the fixture follows the pointer" ok edged follow 1
+for edge in bottom left right top; do
+  expect "the fixture takes the $edge edge for the pointer" ok edged edge "$edge"
+  expect "the strip stands at the $edge edge for the pointer" ok edged strip 1
+  geometry expect_poll "the $edge strip stands before the pointer comes" ok edge_box "$edge" 2
+  read -r _ edge_x edge_y < <(edge_points "$edge")
+  hover "$edge_x" "$edge_y" || fail "moving the pointer onto the $edge strip failed"
+  geometry expect_poll "the $edge window comes out alone under the pointer" ok edge_box "$edge" 60
+  sleep 1
+  geometry expect "the $edge window stays out under a resting pointer" ok edge_box "$edge" 60
+  expect "the content still reads the pointer at the $edge edge" 1 at_edge
+  expect "the $edge window leaves the keyboard on the client" "$client_focused" active_window
+  park || fail "moving the pointer off the $edge window failed"
+  geometry expect_poll "the $edge window goes in once the pointer leaves" ok edge_box "$edge" 2
+  expect "the content reads no pointer after the $edge edge" 0 at_edge
+  expect "the strip goes after the $edge edge" ok edged strip 0
+  expect_poll "no $edge strip is mapped" 0 layer_count vgs:edge
+done
+expect "the fixture stops following the pointer" ok edged follow 0
+
+# The passive layers keep clear, once.
+layer_box() { ipc smoke popupRead edge-strip layerBox | py_reply 'import json,sys; print(json.load(sys.stdin))'; }
+reserved_edges() { hypr -j monitors | py_reply 'import json,sys; print(json.load(sys.stdin)[0]["reserved"])'; }
+edge_level() { hypr -j layers | py_reply 'import json,sys; print(sorted({k for m in json.load(sys.stdin).values() for k, v in m["levels"].items() for l in v if l["namespace"] == "vgs:edge" and l["pid"] != -1}))'; }
+expect "enabling the layers fixture beside the edge is allowed" ok ipc shell setPluginEnabled acme.layers true
+expect_poll "the layers fixture's service is built beside the edge" True record_exists acme.layers
+expect "the layers fixture draws beside the edge" ok layered draw
+free_h=$((mon_h - bar_reserved))
+expect_poll "the passive layer maps beside the edge" "[[0, $bar_reserved, $mon_w, $free_h]]" layers_of vgs:layer
+expect "the observer finds the passive layer" ok ipc smoke popupCallWith edge-strip watchLayer acme.layers
+expect "the passive layer fills its surface with no edge window" "0 0 $mon_w $free_h" layer_box
+for clearance in "bottom 0 0 $mon_w $((free_h - 60))" "left 60 0 $((mon_w - 60)) $free_h" "right 0 0 $((mon_w - 60)) $free_h" "top 0 60 $mon_w $((free_h - 60))"; do
+  read -r edge want <<<"$clearance"
+  expect "the fixture takes the $edge edge for the clearance" ok edged edge "$edge"
+  expect "the $edge window comes out for the clearance" ok edged shown 1
+  geometry expect_poll "the $edge window is out for the clearance" ok edge_box "$edge" 60
+  expect "the $edge window stands above the applications and below the overlay" "['2']" edge_level
+  expect "the passive layer keeps clear of the $edge window" "$want" layer_box
+  expect "the passive surface keeps its box beside the $edge window" "[[0, $bar_reserved, $mon_w, $free_h]]" layers_of vgs:layer
+  expect "the $edge window goes in after the clearance" ok edged shown 0
+  expect "the passive layer comes back from the $edge edge" "0 0 $mon_w $free_h" layer_box
+  expect_poll "no $edge window is mapped after the clearance" 0 layer_count vgs:edge
+done
+
+# Reserved space moves the passive surface itself, so the content adds no
+# clearance of its own. A window at the top reserves none and is stood clear of.
+expect "the fixture reserves its space" ok edged reserve 1
+expect "the fixture takes the bottom edge to reserve" ok edged edge bottom
+expect "the reserving window comes out" ok edged shown 1
+expect_poll "the bottom window reserves its depth" "[0, $bar_reserved, 0, 60]" reserved_edges
+expect_poll "the passive surface ends above the reserving window" "[[0, $bar_reserved, $mon_w, $((free_h - 60))]]" layers_of vgs:layer
+expect_poll "the passive layer moves clear of the reserving window once" "0 0 $mon_w $((free_h - 60))" layer_box
+expect "the reserving window goes in" ok edged shown 0
+expect_poll "the hidden window reserves nothing" "[0, $bar_reserved, 0, 0]" reserved_edges
+expect "the fixture takes the top edge to reserve" ok edged edge top
+expect "the top window comes out" ok edged shown 1
+geometry expect_poll "the top window stands under the bar" ok edge_box top 60
+expect "a window at the top reserves nothing" "[0, $bar_reserved, 0, 0]" reserved_edges
+expect "the passive layer keeps clear of the top window" "0 60 $mon_w $((free_h - 60))" layer_box
+expect "the top window goes in" ok edged shown 0
+expect "the fixture stops reserving" ok edged reserve 0
+
+# A fullscreen window takes the whole screen; a maximized one leaves the edge.
+edge_client="$(other_address)"
+expect "the fixture takes the bottom edge under the client" ok edged edge bottom
+expect "the strip stands under the client" ok edged strip 1
+expect_poll "the strip is mapped before the fullscreen" 1 layer_count vgs:edge
+expect "the client has the focus before the fullscreen" ok hypr dispatch "hl.dsp.focus({ window = \"address:$edge_client\" })"
+expect "the client goes fullscreen" ok hypr dispatch "hl.dsp.window.fullscreen({ mode = \"fullscreen\", action = \"set\", window = \"address:$edge_client\" })"
+expect_poll "no strip is mapped with a fullscreen window" 0 layer_count vgs:edge
+expect "the content asks for its window under the fullscreen one" ok edged shown 1
+expect "the passive layer keeps its place with a fullscreen window" "0 0 $mon_w $free_h" layer_box
+expect "no window is mapped with a fullscreen window" 0 layer_count vgs:edge
+expect "the client leaves the fullscreen" ok hypr dispatch "hl.dsp.window.fullscreen({ mode = \"fullscreen\", action = \"unset\", window = \"address:$edge_client\" })"
+geometry expect_poll "the window is out after the fullscreen" ok edge_box bottom 60
+expect "the client is maximized" ok hypr dispatch "hl.dsp.window.fullscreen({ mode = \"maximized\", action = \"set\", window = \"address:$edge_client\" })"
+client_fullscreen() { hypr -j clients | py_reply 'import json,sys; print(next(c["fullscreen"] for c in json.load(sys.stdin) if c["address"] == sys.argv[1]))' "$edge_client"; }
+expect_poll "the client reads maximized" 1 client_fullscreen
+geometry expect "the window stays out over a maximized window" ok edge_box bottom 60
+expect "the client is restored" ok hypr dispatch "hl.dsp.window.fullscreen({ mode = \"maximized\", action = \"unset\", window = \"address:$edge_client\" })"
+
+# An unmap under the calendar's grab would send its keys to the main window
+# (LayerHost's header). The window is out as the grab begins; the strip maps
+# during it.
+edge_calendar() { ipc smoke readMatchingDescendant panel vgs.clock DisplayedText objectName calendarTitle text; }
+edge_calendar_open() { local title; title="$(edge_calendar)" || return 1; [[ $title == \"* ]] && echo open || echo "$title"; }
+edge_calendar_moved() { local title; title="$(edge_calendar)" || return 1; [[ $title != "$edge_month" && $title != absent ]] && echo moved || echo "still $title"; }
+edge_clock_point() { ipc smoke descendantGeometry "$(bar_key)" vgs.clock | py_reply 'import json,sys; x,y,w,h=next(r["box"] for r in json.load(sys.stdin) if r["type"] == "BarItem"); print(int(x + w / 2), int(y + h / 2))'; }
+if read -r edge_x edge_y < <(edge_clock_point); then
+  click "$edge_x" "$edge_y" || fail "clicking the bar's clock beside the edge failed"
+else
+  fail "the bar's clock has no box beside the edge"
+fi
+expect_poll "the calendar opens beside the edge" open edge_calendar_open
+edge_month="$(edge_calendar)"
+expect "the window goes in while the calendar grabs" ok edged strip 0
+expect "the content hides while the calendar grabs" ok edged shown 0
+expect "the passive layer comes back while the window is held" "0 0 $mon_w $free_h" layer_box
+expect "the strip stands during the grab" ok edged strip 1
+expect_poll "the held window and the strip are both mapped" 2 layer_count vgs:edge
+expect "the strip goes during the grab" ok edged strip 0
+sleep 1
+expect "both windows stay mapped while the calendar grabs" 2 layer_count vgs:edge
+type_keys -k Right || fail "Right in the calendar beside the edge failed"
+expect_poll "Right reaches the calendar after both windows went" moved edge_calendar_moved
+type_keys -k Escape || fail "Escape in the calendar beside the edge failed"
+expect_poll "Escape closes the calendar beside the edge" absent edge_calendar
+expect_poll "both windows unmap once the calendar closes" 0 layer_count vgs:edge
+park || fail "parking the pointer after the calendar failed"
+
+expect "the layers fixture releases its layer" ok layered undraw
+expect "disabling the layers fixture beside the edge is allowed" ok ipc shell setPluginEnabled acme.layers false
 expect "the strip observer detaches" ok ipc smoke popupDrop edge-strip
-expect "the fixture takes the bottom edge again" ok edged edge bottom
 expect "the fixture shows its window before the release" ok edged shown 1
 expect_poll "the window is out before the release" 1 layer_count vgs:edge
 expect "the disposer is accepted" ok edged undraw

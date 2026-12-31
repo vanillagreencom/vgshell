@@ -1,11 +1,13 @@
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Wayland
 import qs.Core
+import qs.Ui
 
 // The small windows at a screen edge, one per `showEdge` registration and
 // screen, above the applications and below LayerHost's overlay layer. They
-// never take the keyboard.
+// never take the keyboard (D164).
 //
 // The content declares:
 //   edge       "bottom", "left", "right" or "top"
@@ -13,22 +15,43 @@ import qs.Core
 //   length     its size along the edge, centred on it
 //   shown      whether the window is out
 //   strip      whether a strip at the edge reports the pointer meanwhile
+//   reserve    whether applications keep clear of the window while it is out
 // and reads `atEdge`: the pointer has rested on the strip, or is on the
 // window.
 //
 // This is no mode of LayerHost: Dispatch.passiveGap needs exactly one input
 // record per `vgs:layer` window, and OverlaySurface.readInputMask answers
 // only for a window anchored left and top.
+//
+// With no registration the inner Variants builds nothing, so no window, no
+// timer and no reading of Hyprland exists.
 Scope {
     id: host
 
     // One edge anchored alone, so Hyprland centres the window on it, clear
     // of the space other layers reserve.
     component EdgeWindow: PanelWindow {
+        id: surface
+
+        property var output: null
+        property bool wanted: false
         property string edge: "bottom"
         property int along: 1
         property int depth: 1
+        // Mapped past `wanted` while a popup holds the keyboard grab, drawing
+        // nothing and with an empty mask: LayerHost's header states why an
+        // unmap then takes the popup's keys away.
+        property bool held: false
+        readonly property bool hiding: held && !wanted
         readonly property bool horizontal: edge === "bottom" || edge === "top"
+
+        screen: output
+        // `visible` reads `output`, not the window's own screen: Quickshell
+        // 0.3.1 emits the window's screenChanged as it maps
+        // (ProxyWindowBase::completeWindow), which would re-enter the binding.
+        visible: output !== null && (wanted || held)
+        contentItem.visible: !hiding
+        mask: hiding ? nothing : null
         anchors {
             bottom: edge === "bottom"
             left: edge === "left"
@@ -45,6 +68,21 @@ Scope {
         WlrLayershell.layer: WlrLayer.Top
         WlrLayershell.namespace: "vgs:edge"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+
+        onVisibleChanged: if (visible && OverlayState.grabs > 0) held = true
+
+        Region { id: nothing }
+
+        Connections {
+            target: OverlayState
+            // The release waits a turn, as LayerHost's does, so the popup's
+            // destroy reaches Hyprland before this unmap.
+            function onGrabsChanged() {
+                if (OverlayState.grabs === 0) Qt.callLater(surface.release);
+                else if (surface.visible) surface.held = true;
+            }
+        }
+        function release() { if (OverlayState.grabs === 0) held = false; }
     }
 
     // Every screen keeps its scope, as in LayerHost.
@@ -68,22 +106,38 @@ Scope {
                     property var entry: null
                     property Item content: null
                     property string builtOn: ""
-                    readonly property bool shown: content !== null && content.shown === true
+                    // A fullscreen window on this screen's workspace. The
+                    // workspace's own hasFullscreen is true for a maximized
+                    // window too, which leaves the edge free.
+                    readonly property bool fullscreen: {
+                        const monitor = onScreen.modelData === null ? null : Hyprland.monitorFor(onScreen.modelData);
+                        const workspace = monitor === null ? null : monitor.activeWorkspace;
+                        return workspace !== null && workspace.toplevels.values.some(t => t.wayland !== null && t.wayland.fullscreen);
+                    }
+                    readonly property bool usable: content !== null && !fullscreen
+                    // Never at the top: Hyprland places the layers that
+                    // reserve space in the order they were made
+                    // (0.57.2 arrangeLayerArray), and the bar gets a new
+                    // surface each time it shows, so it would then stand
+                    // below this window.
+                    readonly property bool reserving: wanted && content.reserve === true && edge !== "top"
+                    // What the passive layers keep clear of. They already
+                    // stand clear of reserved space.
+                    readonly property var covers: wanted && !reserving && output !== null
+                        ? [{ output: output.name, edge: edge, depth: Math.ceil(depth) }] : []
                     property bool atEdge: false
                     readonly property bool pointed: stripHover.hovered || hover.hovered
 
-                    // `visible` reads the model's screen, not the window's:
-                    // Quickshell 0.3.1 emits the window's screenChanged as it
-                    // maps (ProxyWindowBase::completeWindow), which would
-                    // re-enter this binding.
-                    screen: onScreen.modelData
-                    visible: onScreen.modelData !== null && shown
+                    output: onScreen.modelData
+                    wanted: usable && content.shown === true
                     edge: content === null ? "bottom" : content.edge
                     along: content === null ? 1 : content.length
                     depth: content === null ? 1 : content.thickness
+                    exclusiveZone: reserving ? depth : 0
 
                     Component.onCompleted: build()
                     Component.onDestruction: drop()
+                    onCoversChanged: if (builtOn !== "") Layers.setEdgeCovers(coversKey(), covers)
 
                     // A pointer passing from the strip to the window leaves
                     // the one before it enters the other, so a drop counts
@@ -96,12 +150,18 @@ Scope {
                     // (Qt 6.12 QQuickHoverHandlerPrivate::onEnabledChanged).
                     HoverHandler {
                         id: hover
-                        enabled: win.visible
+                        enabled: win.wanted
                         onHoveredChanged: if (hovered) win.atEdge = true
                     }
 
                     // The one timer, and it runs only while the pointer is
-                    // on the strip.
+                    // on the strip. As the shell's last running Timer ends,
+                    // Qt 6.12 starts its animation driver for a moment
+                    // (QQmlAnimationTimer::stopTimer) and the render loop
+                    // draws one frame in every window
+                    // (QSGThreadedRenderLoop::animationStarted), so each
+                    // visit costs the strip one frame. QML has no other wait
+                    // that starts without a process.
                     Timer {
                         interval: 150
                         running: stripHover.hovered && !win.atEdge
@@ -116,16 +176,15 @@ Scope {
                     EdgeWindow {
                         id: strip
                         objectName: "strip"
-                        screen: onScreen.modelData
-                        visible: onScreen.modelData !== null && win.content !== null && win.content.strip === true
-                            && (!win.shown || stripHover.hovered)
+                        output: win.output
+                        wanted: win.usable && win.content.strip === true && (!win.wanted || stripHover.hovered)
                         edge: win.edge
                         along: win.along
                         depth: 2
 
                         HoverHandler {
                             id: stripHover
-                            enabled: strip.visible
+                            enabled: strip.wanted
                         }
                     }
 
@@ -134,13 +193,15 @@ Scope {
                         function onReleased(serial) { if (serial === win.modelData) win.drop(); }
                     }
 
+                    function coversKey() { return "edge:" + modelData + ":" + builtOn; }
+
                     function build() {
                         entry = Layers.entryOf(modelData);
                         if (entry === null) {
                             console.error("layers: no registration for serial " + modelData + ": the host's model ran ahead of Layers.entries");
                             return;
                         }
-                        const name = screen ? screen.name : "";
+                        const name = output ? output.name : "";
                         const item = Layers.build(entry, name, win.contentItem, made => {
                             if (["bottom", "left", "right", "top"].indexOf(made.edge) === -1)
                                 throw new Error("edge=" + JSON.stringify(made.edge) + " is not bottom, left, right or top");
@@ -148,8 +209,8 @@ Scope {
                             made.anchors.fill = win.contentItem;
                         });
                         if (item === null) return;
-                        content = item;
                         builtOn = name;
+                        content = item;
                     }
 
                     function drop() {
@@ -157,6 +218,7 @@ Scope {
                         const item = content;
                         const name = builtOn;
                         content = null;
+                        Layers.setEdgeCovers(coversKey(), []);
                         builtOn = "";
                         Layers.unbuild(entry, name, item);
                     }

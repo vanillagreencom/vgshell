@@ -60,6 +60,11 @@ Scope {
                     property var synchronizedFrame: null
                     property var submittedFrames: new Map()
                     readonly property var frameWindow: contentItem.Window.window
+                    // The content keeps clear of the edge windows (EdgeHost)
+                    // by its own margins, so the surface and its input
+                    // record keep their box, and every plugin's layer moves
+                    // without knowing why.
+                    readonly property var clear: Layers.edgeClear(targetScreen)
                     readonly property bool captureIndicatorDrawn: content !== null && content.captureIndicatorDrawn === true
                     readonly property bool framePending: mapped && presentationAvailable && !presented
                     readonly property bool shown: content !== null && (content.shown === undefined || content.shown === true)
@@ -259,10 +264,12 @@ Scope {
                         // window use the same available area. Opposite
                         // anchors stretch PanelWindow, so only anchor this
                         // window's origin and request the plate dimensions.
+                        // The bounds count from the content, which the edge
+                        // windows can push off this window's origin.
                         // https://quickshell.org/docs/v0.3.1/types/Quickshell/PanelWindow/
                         placement: "top-left"
                         inset: 0
-                        cornerOffset: Qt.point(viewport.x, viewport.y)
+                        cornerOffset: Qt.point(viewport.x + win.clear.left, viewport.y + win.clear.top)
                         implicitWidth: Math.max(1, viewport.width)
                         implicitHeight: Math.max(1, viewport.height)
                         screen: win.targetScreen
@@ -302,6 +309,10 @@ Scope {
                         const item = Layers.build(entry, name, win.contentItem, made => {
                             made.screen = Qt.binding(() => win.targetScreen);
                             made.anchors.fill = win.contentItem;
+                            made.anchors.bottomMargin = Qt.binding(() => win.clear.bottom);
+                            made.anchors.leftMargin = Qt.binding(() => win.clear.left);
+                            made.anchors.rightMargin = Qt.binding(() => win.clear.right);
+                            made.anchors.topMargin = Qt.binding(() => win.clear.top);
                         });
                         if (item === null) return;
                         content = item;
