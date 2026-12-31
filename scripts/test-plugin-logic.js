@@ -1272,6 +1272,11 @@ function suite(ctx, configLogic, check) {
         ["alwaysOn on a third-party service", { id: "acme.always", kinds: ["service"], entryPoints: { service: "S.qml" }, alwaysOn: true }, "alwaysOn needs the first-party rule"],
         ["alwaysOn on a bar", { alwaysOn: true }, "alwaysOn needs the first-party rule"],
         ["alwaysOn on a widget-only plugin", { kinds: ["bar-widget"], entryPoints: { "bar-widget": "W.qml" }, alwaysOn: true }, "alwaysOn needs the first-party rule"],
+        ["startsOff on a first-party service", { id: "vgs.asked", kinds: ["service"], entryPoints: { service: "S.qml" }, startsOff: true }, null],
+        ["startsOff not a boolean", { id: "vgs.asked", kinds: ["service"], entryPoints: { service: "S.qml" }, startsOff: "yes" }, "startsOff must be a boolean"],
+        ["startsOff on a third-party service", { id: "acme.asked", kinds: ["service"], entryPoints: { service: "S.qml" }, startsOff: true }, "startsOff needs a vgs. id"],
+        ["startsOff on a bar", { id: "vgs.asked", startsOff: true }, "startsOff needs a vgs. id"],
+        ["startsOff on an alwaysOn plugin", { id: "vgs.asked", kinds: ["service"], entryPoints: { service: "S.qml" }, startsOff: true, alwaysOn: true }, "alwaysOn needs the first-party rule"],
         ["defaultSection unknown", { kinds: ["bar-widget"], entryPoints: { "bar-widget": "W.qml" }, defaultSection: "top" }, "defaultSection must be one of"],
         ["known capability", { capabilities: ["compositor"] }, null],
         ["a tap bind", { capabilities: ["shortcut"], hyprland: { binds: [{ shortcut: "tap", key: "code:108", tap: true }] } }, null],
@@ -3202,6 +3207,14 @@ function suite(ctx, configLogic, check) {
     const alwaysWidget = ctx.validateManifest(Object.assign({}, svc, { id: "vgs.alwayswidget", kinds: ["service", "bar-widget"], entryPoints: { service: "S.qml", "bar-widget": "W.qml" }, alwaysOn: true }), "/p").manifest;
     const alwaysPlaced = configLogic.effectiveConfig(shipped, { disabledPlugins: ["vgs.alwayswidget"], bar: { id: "vgs.bar", layout: { left: [], center: [], right: [{ id: "vgs.alwayswidget" }] } } });
     check("moveRefusal: an alwaysOn widget a disabledPlugins row names still moves", ctx.moveRefusal(alwaysPlaced, alwaysWidget, "left", 0, "vgs.bar"), "");
+    // A first-party plugin that starts off waits for the user: on once
+    // enabling wrote its row, off again when disabled, the row kept.
+    const startsOff = ctx.validateManifest(Object.assign({}, svc, { id: "vgs.asked", startsOff: true }), "/p").manifest;
+    const asked = user => ctx.isEnabled(configLogic.effectiveConfig(shipped, user), startsOff, "vgs.bar");
+    const turnedOn = ctx.withEnabled(null, startsOff, true, shipped);
+    const turnedOff = ctx.withEnabled(turnedOn, startsOff, false, configLogic.effectiveConfig(shipped, turnedOn));
+    check("startsOff: off until enabled, then on, then off with its row", [asked(null), asked(turnedOn), turnedOn.plugins, asked(turnedOff), turnedOff.plugins],
+        [false, true, [{ id: "vgs.asked" }], false, [{ id: "vgs.asked" }]]);
     // Plugins, the manager, is the plugin the owner made always on.
     const shippedSettings = ctx.validateManifest(JSON.parse(fs.readFileSync(path.join(__dirname, "..", "shell", "plugins", "vgs.settings", "manifest.json"), "utf8")), "/p");
     check("enabledRefusal: the shipped Plugins manifest refuses a disable", shippedSettings.ok ? ctx.enabledRefusal(shippedSettings.manifest, false) : shippedSettings.error, "refused: enabled=vgs.settings reason=always-on");
@@ -4634,11 +4647,11 @@ const CONTROLS = [
     ["a former built-in no section places stays hidden", "if (!landsShown(m) || disabled.indexOf(id) !== -1 || leftBuiltin(m))", "if (!landsShown(m) || disabled.indexOf(id) !== -1)"],
     ["a plugin with no widget lands disabled", "return manifest.kinds.indexOf(\"bar-widget\") !== -1;", "return true;"],
     ["the first presence places each widget", "forEach(function (id) { placeWidget(out, manifests[id], effective); });", "forEach(function (id) {});"],
-    ["a third-party plugin of another kind is enabled by its row", "return manifest.id.indexOf(FIRST_PARTY_PREFIX) === 0 ? \"first-party\" : \"row\";", "return \"first-party\";"],
-    ["a first-party plugin of another kind is enabled unlisted", "return manifest.id.indexOf(FIRST_PARTY_PREFIX) === 0 ? \"first-party\" : \"row\";", "return \"row\";"],
+    ["a third-party plugin of another kind is enabled by its row", "return manifest.id.indexOf(FIRST_PARTY_PREFIX) === 0 && manifest.startsOff !== true ? \"first-party\" : \"row\";", "return \"first-party\";"],
+    ["a first-party plugin of another kind is enabled unlisted", "return manifest.id.indexOf(FIRST_PARTY_PREFIX) === 0 && manifest.startsOff !== true ? \"first-party\" : \"row\";", "return \"row\";"],
     ["moving reads enablement from isEnabled", "placed && !isEnabled(config, manifest, defaultBarId)", "placed && (Array.isArray(config.disabledPlugins) ? config.disabledPlugins : []).indexOf(manifest.id) !== -1"],
-    ["alwaysOn is a manifest key", "\"sounds\", \"alwaysOn\", \"setupGuide\",", "\"sounds\", \"setupGuide\","],
-    ["setupGuide is a manifest key", "\"alwaysOn\", \"setupGuide\",", "\"alwaysOn\","],
+    ["alwaysOn is a manifest key", "\"sounds\", \"alwaysOn\", \"startsOff\",", "\"sounds\", \"startsOff\","],
+    ["setupGuide is a manifest key", "\"startsOff\", \"setupGuide\",", "\"startsOff\","],
     ["a guide anchor is a README heading's", "|| !README_ANCHOR.test(guide.readme))", ")"],
     ["a guide heads its named required step", "if (typeof guide.step !== \"string\" || !hasOwn(status, guide.step) || status[guide.step].setup !== true)", "if (false)"],
     ["a guide links its README section", "url: readme === \"\" ? \"\" : readme + \"#\" + guide.readme", "url: readme"],

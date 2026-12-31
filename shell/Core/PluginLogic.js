@@ -129,7 +129,7 @@ var SOUNDS = [
 
 // Every key a manifest may carry. An unknown key is refused, so a misspelt
 // key fails loudly instead of being carried and ignored.
-var MANIFEST_KEYS = ["schemaVersion", "id", "formerIds", "splitFrom", "name", "version", "author", "description", "license", "icon", "kinds", "windowMode", "entryPoints", "capabilities", "capabilityKinds", "systemSteps", "settings", "schema", "idleStages", "idleSettingRows", "defaultSection", "pane", "appearance", "hyprland", "requirements", "status", "tui", "menu", "secrets", "sounds", "alwaysOn", "setupGuide", "unplacedSection", "handoffs", "glassMaterial"];
+var MANIFEST_KEYS = ["schemaVersion", "id", "formerIds", "splitFrom", "name", "version", "author", "description", "license", "icon", "kinds", "windowMode", "entryPoints", "capabilities", "capabilityKinds", "systemSteps", "settings", "schema", "idleStages", "idleSettingRows", "defaultSection", "pane", "appearance", "hyprland", "requirements", "status", "tui", "menu", "secrets", "sounds", "alwaysOn", "startsOff", "setupGuide", "unplacedSection", "handoffs", "glassMaterial"];
 
 // The stages of the idle path in the order they are meant to fire
 // (docs/architecture/power.md). A manifest's `idleStages` names each one the
@@ -403,8 +403,9 @@ function hasOwn(obj, key) {
     return obj !== null && typeof obj === "object" && Object.prototype.hasOwnProperty.call(obj, key);
 }
 
-// First-party plugins carry this prefix. They are enabled unless disabled;
-// every other plugin is enabled only when the configuration names it.
+// First-party plugins carry this prefix. They are enabled unless disabled
+// or set to start off (D165); every other plugin is enabled only when the
+// configuration names it.
 var FIRST_PARTY_PREFIX = "vgs.";
 
 function isPlainObject(value) {
@@ -5722,6 +5723,14 @@ function validateManifest(raw, sourceDir) {
         if (raw.alwaysOn && enablementRule(raw) !== "first-party")
             return { ok: false, error: "alwaysOn needs the first-party rule: a vgs. id, no kind bar, and a kind beside bar-widget" };
     }
+    // `startsOff` takes a plugin the "first-party" rule would turn on, so
+    // it means nothing on any other.
+    if (raw.startsOff !== undefined) {
+        if (typeof raw.startsOff !== "boolean")
+            return { ok: false, error: "startsOff must be a boolean when present" };
+        if (raw.startsOff && enablementRule(Object.assign({}, raw, { startsOff: false })) !== "first-party")
+            return { ok: false, error: "startsOff needs a vgs. id, no kind bar, and a kind beside bar-widget" };
+    }
     // `glassMaterial` says the plugin's layers and summoned layers hold only
     // glass cards, so its hosts map them under a material namespace the
     // compositor's layer glass reaches at Clear's faint body
@@ -6094,12 +6103,13 @@ function isPlaced(config, manifest) {
 //   enables it.
 // - "first-party": it declares another kind, its id is under the `vgs.`
 //   prefix, so it is enabled whether placed or not.
-// - "row": a third-party plugin of another kind, enabled by its plugins[]
-//   row or by a placed widget.
+// - "row": any other plugin of another kind, enabled by its plugins[] row
+//   or by a placed widget: a third-party one, or a first-party one whose
+//   manifest sets `startsOff`.
 function enablementRule(manifest) {
     if (manifest.kinds.indexOf("bar") !== -1) return "bar";
     if (manifest.kinds.every(function (k) { return k === "bar-widget"; })) return "widget";
-    return manifest.id.indexOf(FIRST_PARTY_PREFIX) === 0 ? "first-party" : "row";
+    return manifest.id.indexOf(FIRST_PARTY_PREFIX) === 0 && manifest.startsOff !== true ? "first-party" : "row";
 }
 
 // Whether a plugin is enabled under this configuration, by its
@@ -6112,7 +6122,7 @@ function enablementRule(manifest) {
 // - A bar widget is enabled when placed in a bar section.
 // - A plugin declaring a kind other than bar and bar-widget is enabled when
 //   listed in plugins[], and unlisted when it is first-party (id under the
-//   `vgs.` prefix). A bar's settings row in plugins[]
+//   `vgs.` prefix) and does not start off. A bar's settings row in plugins[]
 //   enables nothing.
 function isEnabled(config, manifest, defaultBarId) {
     if (manifest.alwaysOn === true)
