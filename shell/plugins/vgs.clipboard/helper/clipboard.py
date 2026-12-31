@@ -2,6 +2,7 @@
 """The clipboard programs and the store's files for Service.qml, one verb a run.
 
     clipboard.py STORE capture
+    clipboard.py STORE dictations
     clipboard.py STORE drop IMAGE...
     clipboard.py STORE sweep IMAGE...
     clipboard.py STORE save
@@ -42,6 +43,8 @@ import os
 from pathlib import Path
 import re
 import signal
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -125,12 +128,48 @@ def capture_text(source, reader):
     data = bounded(source, TEXT_LIMIT)
     if data is None or (reader is not None and reader.wait() != 0):
         return
+    store_text(data)
+
+
+def store_text(data, **fields):
     try:
         text = data.decode()
     except UnicodeDecodeError:
         return
     if text.strip() != "":
-        emit("text", hashlib.sha256(data).hexdigest(), text=text)
+        emit("text", hashlib.sha256(data).hexdigest(), text=text, **fields)
+
+
+def dictations():
+    """Accept finished text from the VGS dictation hook while history is ready."""
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if not runtime:
+        raise Refusal("dictation-runtime=absent")
+    address = "\0vgs-clipboard-" + hashlib.sha256(os.fsencode(Path(runtime))).hexdigest()
+    header = struct.Struct("!QI")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+        listener.bind(address)
+        listener.listen(4)
+        while True:
+            peer, _ = listener.accept()
+            with peer:
+                credentials = peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+                if struct.unpack("3i", credentials)[1] != os.getuid():
+                    continue
+                deadline = time.monotonic() + 1
+                try:
+                    data = bytearray()
+                    while len(data) <= TEXT_LIMIT + header.size:
+                        peer.settimeout(max(0.001, deadline - time.monotonic()))
+                        chunk = peer.recv(65536)
+                        if not chunk:
+                            if header.size < len(data) <= TEXT_LIMIT + header.size:
+                                turn, delay = header.unpack_from(data)
+                                store_text(data[header.size:], dictationTurn=turn, restoreMs=min(delay, 30000))
+                            break
+                        data.extend(chunk)
+                except (TimeoutError, ConnectionError):
+                    continue
 
 
 def capture_image(store, mime, source, reader):
@@ -254,6 +293,8 @@ def main(argv):
     match verb, len(args):
         case "capture", 0:
             capture(store)
+        case "dictations", 0:
+            dictations()
         case "drop", _:
             drop(store, args)
         case "sweep", _:

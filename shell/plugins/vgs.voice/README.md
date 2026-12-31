@@ -22,6 +22,32 @@ Open Plugin settings from the launcher and choose Voice. Needs attention, at the
 
 Set up beside Dictation prepares voxtype and downloads the speech model. A step that needs your password says so before it asks. VGS then runs voxtype itself; Voice needs no voxtype service of your own. If another voxtype is already running, Other dictation service in the same group offers Stop the other voxtype, and asks before it turns that service off.
 
-If voxtype can no longer use your old Parakeet model, Update speech model can download about 740 MB and changes one setting to use the new model. Your old model stays on disk. For another retired model, use Choose model.
+If voxtype can no longer use your old Parakeet model, Update speech model can download about 740 MB. It changes the model setting and adds one so that each dictation goes into [Clipboard History](../vgs.clipboard/README.md). Your old model stays on disk. For another retired model, use Choose model.
+
+Set up and Update speech model never replace your own command for finished text. If you already use voxtype 2.0.0 or later with your own settings file and it has no `[output.post_process]` section, add these lines to `~/.config/voxtype/config.toml` to get each dictation into Clipboard History.
+
+<details>
+<summary>Show lines</summary>
+
+```toml
+[output.post_process]
+command = 'if [ -n "${VGS_DICTATION_TRANSPORT:-}" ]; then exec "$VGS_DICTATION_TRANSPORT" history --identity-edits; fi; cat >/dev/null; printf "[]"'
+edit_list = true
+```
+
+</details>
+
+If your `[output.post_process]` section already has a command that returns the finished text, change only its `command`. Put your command in place of `my-command`.
+
+<details>
+<summary>Show line</summary>
+
+```toml
+command = '''text="$(my-command)" && if [ -n "${VGS_DICTATION_TRANSPORT:-}" ]; then printf "%s" "$text" | "$VGS_DICTATION_TRANSPORT" history; else printf "%s" "$text"; fi'''
+```
+
+</details>
+
+voxtype skips this step while `streaming` is on, so those dictations do not go into Clipboard History.
 
 On Settings, On-screen display chooses the Plasma orb, the Ring or Off. Use Configure to change voxtype's settings. Details shows the speech backend in use and offers Choose model.

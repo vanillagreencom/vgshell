@@ -51,18 +51,43 @@ model=parakeet-tdt-0.6b-v3-Q8_0.gguf
 cat >"$commands/voxtype" <<EOF2
 #!/bin/sh
 printf '%s\n' "\$*" >>"$tmp/voxtype.calls"
+staged=
 if [ "\${1:-}" = --config ]; then
   [ -f "\$2" ] || exit 65
+  staged="\$2"
   shift 2
 fi
 case "\$*" in
   '--version') cat "$tmp/version" ;;
   'config get engine --json') echo '{"value":"parakeet"}' ;;
   'config get parakeet.model --json') printf '{"value":"%s"}\n' "\$(cat "$tmp/model")" ;;
+  'config set output.post_process.'*)
+    [ -n "\$staged" ] || exit 64
+    if [ -e "$tmp/hook-refused" ]; then
+      printf 'fixture-voxtype: operation=set-refused\n' >&2
+      exit 1
+    fi
+    python3 - "\$staged" "\$3" "\$4" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+key = sys.argv[2].split(".")[-1]
+value = json.dumps(sys.argv[3]) if key == "command" else sys.argv[3]
+text = path.read_text()
+if key == "command":
+    text += "\n[output.post_process]\n"
+path.write_text(text + f"{key} = {value}\n")
+PY
+    ;;
   'setup migrate --json') cat "$tmp/report" ;;
   'info variants --json') cat "$tmp/variants" ;;
   'setup migrate --accept format-gguf'|'setup migrate --accept format-gguf --yes')
     [ ! -e "$tmp/migration-failed" ] || exit 5
+    if [ -e "$tmp/migration-edit" ]; then
+      sed -i 's/"parakeet-tdt-0.6b-v3"/"$model"/' "\$XDG_CONFIG_HOME/voxtype/config.toml"
+    fi
     ;;
   'info engines --json') cat "$tmp/engines.json" ;;
   'info models --json') cat "$tmp/models.json" ;;
@@ -104,6 +129,22 @@ setup_run() { # EXPECTED_EXIT [ANSWER_STATUS [ACTION]]
 }
 config_dir="$tmp/home/config & # \"quoted\"/voxtype"
 setup_log="$tmp/home/.local/state/vgshell/dictation/setup.log"
+# What the press says about the history: nothing with `none`, else one line
+# with its cause in the log alone. A refusal still ends the press with 0.
+history_line() { # ACTION none|REASON
+  local said
+  rm -f -- "${setup_log:?}"
+  setup_run 0 0 "$1" || return 1
+  said="$(tr -s '\r\n ' ' ' <"$tmp/setup.out" | grep -o 'Dictations do not go into Clipboard History because [^.]*\.' || true)"
+  if [[ $2 == none ]]; then
+    [[ -z $said ]] && ! grep -qs 'history=' "$setup_log"
+    return
+  fi
+  [[ -n $said && $said != *$'\n'* ]] || return 1
+  printf '%s\n' "$said" >>"$tmp/history-lines"
+  [[ $(grep -c '^vgs-dictation: history=' "$setup_log") == 1 ]] && grep -q "^vgs-dictation: history=$2 " "$setup_log" &&
+    ! grep -E 'Traceback|history=|fixture-voxtype' "$tmp/setup.out"
+}
 no_changes() {
   [[ ! -e $config_dir && ! -e $tmp/system.calls ]] || return 1
   [[ -f $tmp/voxtype.calls ]] || return 1
@@ -155,7 +196,7 @@ check "setup copies the core defaults and expands the sound path" python3 -c 'im
 check "setup downloads the configured model without a user unit" grep -qxF -- "setup --download --model $model --no-post-install" "$tmp/voxtype.calls"
 check "a compiled engine calls no system step" test ! -e "$tmp/system.calls"
 printf 'custom config\n' >"$config_dir/config.toml"
-check "existing config permits setup" setup_run
+check "existing config permits setup and says why it takes no history setting" history_line setup unreadable
 check "setup preserves existing config bytes" test "$(cat -- "$config_dir/config.toml")" == 'custom config'
 printf '[{"name":"parakeet","compiled":false}]\n' >"$tmp/engines.json"
 check "an uncompiled engine refuses setup" probe_refusal setup engine-unsupported
@@ -339,6 +380,65 @@ cp -- "$copy" "$tree/bin/vgshell-dictation"
 check "control: the active unit reading detects an unsafe switch" test "$(accepts migrate 1; echo $?)" != 0
 cp -- "$tmp/setup-source" "$tree/bin/vgshell-dictation"
 
+cat >"$tmp/migration-custom.toml" <<'TOML'
+engine = "parakeet"
+[output]
+mode = "paste"
+restore_clipboard = false
+[parakeet]
+model = "parakeet-tdt-0.6b-v3"
+[text.replacements]
+"vox type" = "Voxtype"
+TOML
+printf 'ActiveState=inactive\n' >"$tmp/unit"
+touch "$tmp/migration-edit"
+# The migration itself edits the model, so the file it leaves is the copy
+# that a refused history edit must keep.
+sed 's/"parakeet-tdt-0.6b-v3"/"parakeet-tdt-0.6b-v3-Q8_0.gguf"/' "$tmp/migration-custom.toml" >"$tmp/migration-kept.toml"
+touch "$tmp/hook-refused"
+cp -- "$tmp/migration-custom.toml" "$config_dir/config.toml"
+check "a migration succeeds and says why when voxtype refuses the history setting" history_line migrate unwritten
+check "a migration keeps its file when voxtype refuses the history setting" cmp "$tmp/migration-kept.toml" "$config_dir/config.toml"
+rm -f -- "${tmp:?}/hook-refused" "${setup_log:?}"
+mkdir -- "$setup_log"
+cp -- "$tmp/migration-custom.toml" "$config_dir/config.toml"
+check "a migration succeeds when the setup log cannot be written" setup_run 0 0 migrate
+rmdir -- "$setup_log"
+cp -- "$tmp/migration-custom.toml" "$config_dir/config.toml"
+check "one migration press updates a custom file and adds history" history_line migrate none
+cp -- "$config_dir/config.toml" "$tmp/migration-hooked.toml"
+check "a later press says nothing about its own hook" history_line migrate none
+check "a later press keeps the file with its own hook" cmp "$tmp/migration-hooked.toml" "$config_dir/config.toml"
+check "migration keeps the custom file choices and adds the shipped hook" \
+  python3 - "$tmp/migration-custom.toml" "$config_dir/config.toml" "$repo/config/voxtype/config.toml" <<'PY'
+import pathlib
+import sys
+import tomllib
+before, after, defaults = [tomllib.loads(pathlib.Path(p).read_text()) for p in sys.argv[1:]]
+before["parakeet"]["model"] = defaults["parakeet"]["model"]
+before["output"]["post_process"] = defaults["output"]["post_process"]
+assert after == before
+PY
+cat >>"$tmp/migration-custom.toml" <<'TOML'
+[output.post_process]
+command = "tr a-z A-Z"
+trim = true
+TOML
+cp -- "$tmp/migration-custom.toml" "$config_dir/config.toml"
+check "one migration press leaves the user's processor alone and says so" history_line migrate own-step
+sed -i 's/"parakeet-tdt-0.6b-v3"/"parakeet-tdt-0.6b-v3-Q8_0.gguf"/' "$tmp/migration-custom.toml"
+check "migration changes no custom processor bytes" cmp "$tmp/migration-custom.toml" "$config_dir/config.toml"
+sed 's/^command = .*/command = '\''text="$(tr a-z A-Z)" \&\& printf "%s" "$text" | "$VGS_DICTATION_TRANSPORT" history'\''/' "$tmp/migration-custom.toml" >"$tmp/migration-guided.toml"
+cp -- "$tmp/migration-guided.toml" "$config_dir/config.toml"
+check "a press says nothing about the user's processor that reaches the history" history_line migrate none
+check "a press keeps the user's processor that reaches the history" cmp "$tmp/migration-guided.toml" "$config_dir/config.toml"
+sed -i 's/^\[output\.post_process\]$/[profiles.custom]/;s/^command = /post_process_command = /;/^trim = /d;s/-Q8_0\.gguf"/"/' "$tmp/migration-custom.toml"
+cp -- "$tmp/migration-custom.toml" "$config_dir/config.toml"
+check "one migration press leaves the profile processor alone and says so" history_line migrate own-step
+sed -i 's/"parakeet-tdt-0.6b-v3"/"parakeet-tdt-0.6b-v3-Q8_0.gguf"/' "$tmp/migration-custom.toml"
+check "migration adds no global edit-list setting over a profile command" cmp "$tmp/migration-custom.toml" "$config_dir/config.toml"
+check "each reason has its own line" test "$(sort -u "$tmp/history-lines" | wc -l)" == 3
+
 # All three transports own both raw pipes. A finite hostile child makes
 # the same failure reproducible without relying on a timeout or a device.
 cat >"$commands/voxtype" <<'STUB'
@@ -459,5 +559,109 @@ print("transport readings: bounded daemon/follow/run stdout and stderr; control 
 TEST
 }
 check "private dictation transports bound all child streams and retain finite results" transport_readings
+
+history_readings() {
+  "${base_env[@]}" python3 - "$tree/bin/lib/voxtype.py" "$tmp" <<'TEST'
+import hashlib
+import os
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import sys
+
+module, scratch = sys.argv[1:]
+runtime = Path(scratch) / "history-runtime"
+(runtime / "voxtype").mkdir(parents=True)
+(runtime / "vgshell").mkdir()
+env = {**os.environ, "XDG_RUNTIME_DIR": str(runtime)}
+address = "\0vgs-clipboard-" + hashlib.sha256(os.fsencode(runtime)).hexdigest()
+driver = """
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+
+module, case = sys.argv[1:]
+transport = runpy.run_path(module)
+runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+native = runtime / "voxtype"
+(native / "voxtype.lock").write_text(str(os.getpid()))
+ordinary = ["voxtype", "record", "start", "--no-auto-submit", "--no-smart-auto-submit", "--type"]
+transport["mark_turn"](ordinary, runtime)
+(native / "output_mode_override").write_text("type")
+(native / "recording.json").write_text("{}")
+
+hook = '''
+import os
+from pathlib import Path
+import runpy
+import socket
+import sys
+transport = runpy.run_path(sys.argv[1])
+class Store:
+    def __init__(self, *args): pass
+    def __enter__(self): return self
+    def __exit__(self, *args): pass
+    def settimeout(self, seconds): pass
+    def connect(self, address):
+        if sys.argv[2] == "failure":
+            raise ConnectionRefusedError()
+        # The fake store remains stalled unless a separate process opens
+        # this FIFO for writing. Nobody opens it until the hook exits.
+        with open(Path(os.environ["XDG_RUNTIME_DIR"]) / "stalled") as fifo:
+            fifo.read()
+socket.socket = Store
+transport["history_forward"]()
+'''
+if case in ("stall", "failure"):
+    if case == "stall":
+        os.mkfifo(runtime / "stalled")
+    command = [sys.executable, "-c", hook, module, case]
+else:
+    if case == "private":
+        # The flags of DictationModel's private start. An override that
+        # still reads as the dictation's leaves the mark alone to refuse.
+        transport["mark_turn"](["voxtype", "record", "start", "--file=private", "--no-auto-submit", "--no-smart-auto-submit", "--no-osd", "--no-feedback"], runtime)
+    elif case == "cancelled":
+        transport["mark_turn"](["voxtype", "record", "cancel"], runtime)
+    command = [sys.executable, module, "history", "--identity-edits"]
+text = f"  An immediate {case} dictation.  \\n".encode()
+result = subprocess.run(command, input=text, capture_output=True, timeout=4)
+expected = text if case in ("stall", "failure") else b"[]"
+assert (result.returncode, result.stdout, result.stderr) == (0, expected, b""), result
+if case == "stall":
+    with open(runtime / "stalled", "w"):
+        pass
+"""
+def exercise(case):
+    subprocess.run([sys.executable, "-c", driver, module, case], env=env, timeout=8, check=True)
+
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+    listener.bind(address)
+    listener.listen()
+    listener.settimeout(3)
+    # The hook sends after it ends, so nothing at the listener right after a
+    # skipped turn proves little. The dictation that follows must be first.
+    for skipped in ("private", "cancelled"):
+        exercise(skipped)
+        exercise("ordinary")
+        with listener.accept()[0] as channel:
+            payload = channel.makefile("rb").read()
+        turn, delay = struct.unpack("!QI", payload[:12])
+        assert turn > 0 and delay == 0 and payload[12:] == b"  An immediate ordinary dictation.  \n", (skipped, payload)
+    # The sender has closed its socket, so what it leaves is on disk.
+    kept = [path for path in runtime.rglob("*") if path.is_file()]
+    assert runtime / "vgshell/dictation-history-turn" in kept, kept
+    for path in kept:
+        assert b"dictation" not in path.read_bytes(), path
+
+exercise("failure")
+exercise("stall")
+print("dictation history: short turn kept alone and in no file, private and cancelled turns skipped, and store failure or stall preserved output")
+TEST
+}
+check "history never delays output or retains a private turn" history_readings
 [[ ! -f $tmp/route-proof.jsonl ]] || sed 's/^/package-route-proof: /' "$tmp/route-proof.jsonl"
 rows_done "$suite"

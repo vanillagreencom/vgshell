@@ -127,9 +127,18 @@ no_daemon() { printf '%s\n' 'Error: Voxtype daemon is not running.' >&2; exit 1;
 # The recording's words go to the override's file with its sidecar, or
 # through the wtype stand-in with no override; no words write nothing.
 deliver() {
-  local words target=""
+  local words hook prior target=""
   words="$(cat -- "$control/voxtype-words" 2>/dev/null)" || words=""
   [[ -e $override ]] && target="$(cat -- "$override")"
+  # v2.0.0 runs post-processing before consuming the output override,
+  # even when it will write a private file (src/daemon.rs:7797–7915).
+  if [[ -e $control/voxtype-check-clipboard && -n $words ]]; then
+    hook="$(python3 -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["output"].get("post_process",{}).get("command",""))' "${XDG_CONFIG_HOME:?}/voxtype/config.toml")"
+    if [[ -n $hook ]]; then
+      local processed
+      if processed="$(printf '%s' "$words" | sh -c "$hook")" && [[ $processed != '[]' ]]; then words=$processed; fi
+    fi
+  fi
   rm -f -- "${override:?}"
   [[ -n $words ]] || return 0
   if [[ $target == file:* ]]; then
@@ -137,7 +146,22 @@ deliver() {
     printf '{"status":"ok","chars":%s}\n' "${#words}" >"${target#file:}.done"
     if [[ ${1:-} == cap ]]; then printf 'file\n' >"$control/voxtype-cap-delivery"; fi
   else
+    # In the dictation row, model v2.0.0's paste/clipboard offer
+    # (src/output/clipboard.rs, copy_text_wl_copy). Keep it available
+    # for the row to verify the MIME mark even without a paste target.
+    if [[ -e $control/voxtype-check-clipboard ]]; then
+      # A user's pre_output_command runs after post-processing and before
+      # the paste, for as long as it takes (src/output/mod.rs:1036-1042).
+      sleep 2
+      prior="$("$control/display-client" wl-paste --no-newline)"
+      printf '%s' "$words" | "$control/display-client" wl-copy --type 'text/plain;charset=utf-8' --sensitive >/dev/null
+      "$control/display-client" wl-paste --list-types >"$control/voxtype-clipboard-types"
+    fi
     "$(dirname -- "$0")/wtype" -d 10 -- "$words"
+    if [[ -e $control/voxtype-check-clipboard ]]; then
+      sleep 0.3
+      printf '%s' "$prior" | "$control/display-client" wl-copy --type 'text/plain;charset=utf-8' >/dev/null
+    fi
   fi
   cue complete
 }
@@ -162,6 +186,8 @@ on_start() {
     return 0
   fi
   recording_since="$(date +%s%3N)"
+  printf '{"mode":"recording","started_at_ms":%s}\n' "$recording_since" >"$run/recording.json.next"
+  mv -f -- "$run/recording.json.next" "$run/recording.json"
   cue start
   set_state recording
   note start
@@ -390,7 +416,8 @@ case "$*" in
   'config get audio.feedback.enabled') feedback ;;
   'config get engine') printf '%s\n' parakeet ;;
   'config get parakeet.model') printf '%s\n' "$model" ;;
-  'config get output.mode') printf '%s\n' type ;;
+  'config get output.mode')
+    if [[ -e $control/voxtype-history-paste ]]; then echo paste; else echo type; fi ;;
   'config get output.auto_submit') printf '%s\n' false ;;
   'config get text.smart_auto_submit') printf '%s\n' false ;;
   'config get engine --json') printf '%s\n' '{"value":"parakeet"}' ;;
@@ -404,6 +431,22 @@ case "$*" in
     printf '%s\n' "$*" >>"$voice_feedback_sets"
     [[ -e $voice_feedback_refused ]] && { printf '%s\n' 'error: config editor: write: Permission denied (os error 13)' >&2; exit 1; }
     [[ -e $voice_feedback_dropped ]] || printf '%s\n' "$4" >"$voice_feedback"
+    ;;
+  'config set output.post_process.'*)
+    [[ -n $config ]] || exit 2
+    python3 - "$config" "${3##*.}" "$4" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+key, value = sys.argv[2:]
+with path.open("a") as output:
+    if key == "command":
+        output.write("\n[output.post_process]\n")
+        value = json.dumps(value)
+    output.write(f"{key} = {value}\n")
+PY
     ;;
   'info models --json')
     if [[ -e $installed_file ]]; then installed=true; else installed=false; fi

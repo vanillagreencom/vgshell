@@ -44,6 +44,9 @@ Item {
     property var registeredWith: null
     // The history, newest first.
     property var entries: []
+    property string lastClipboardCopy: ""
+    property var expectedRestore: null
+    property double newestDictationTurn: 0
     // `reading` until the store file is read, `sweeping` while the store's
     // directories are made and its unused images deleted, then `ready`, or
     // `failed` when the store could not be prepared: nothing is recorded.
@@ -129,7 +132,35 @@ Item {
     function captured(line) {
         const entry = History.captured(line);
         if (entry === null) console.warn("clipboard: capture line refused length=" + line.length);
-        else keep(History.record(entries, entry));
+        else {
+            const restored = expectedRestore !== null && expectedRestore.id === entry.id &&
+                Date.now() <= expectedRestore.expires && History.find(entries, entry.id) !== null;
+            expectedRestore = null;
+            lastClipboardCopy = entry.id;
+            if (!restored) keep(History.record(entries, entry));
+        }
+    }
+
+    function dictated(line) {
+        if (store !== "ready") return;
+        const entry = History.captured(line);
+        if (entry === null) return;
+        const copy = JSON.parse(line);
+        if (!Number.isSafeInteger(copy.dictationTurn) || copy.dictationTurn <= 0) return;
+        if (copy.dictationTurn < newestDictationTurn && entries.length > 0) {
+            // Detached sends can arrive out of order. Keep the older words
+            // without taking first place from the current newest copy.
+            if (History.find(entries, entry.id) === null)
+                keep(History.record(History.record(entries, entry), entries[0]));
+            return;
+        }
+        newestDictationTurn = copy.dictationTurn;
+        const delay = copy.restoreMs;
+        // Voxtype restores the earlier selection without a source marker.
+        // Ignore only one repeat of the prior selection in its restore window.
+        expectedRestore = delay > 0 && lastClipboardCopy !== "" ?
+            { id: lastClipboardCopy, expires: Date.now() + delay } : null;
+        keep(History.record(entries, entry));
     }
 
     // ------------------------------------------------------------ helper runs
@@ -306,6 +337,12 @@ Item {
             console.warn("clipboard: watcher ended, started again in " + retry.interval + " ms");
             retry.restart();
         }
+    }
+
+    Process {
+        running: root.shell !== null && root.store === "ready"
+        command: ["python3", root.helperPath, root.storeDir, "dictations"]
+        stdout: SplitParser { onRead: line => root.dictated(line) }
     }
 
     // A watcher that ends at once, as under a compositor without the

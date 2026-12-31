@@ -3,16 +3,26 @@
 set -euo pipefail
 root="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd -P)"
 source "$root/bin/lib/voxtype.sh"
+
 # Private transports for Core/Dictation.qml. The helper owns raw child
 # pipes so no unbounded voxtype stream reaches the shell's main thread.
 case "${1:-}" in
-  daemon) [[ $# == 1 ]] || exit 2; vgs_voxtype_supervise daemon voxtype --audio-device default daemon ;;
+  daemon)
+    [[ $# == 1 ]] || exit 2
+    if [[ -n ${XDG_RUNTIME_DIR:-} ]]; then
+      rm -f -- "$XDG_RUNTIME_DIR/vgshell/dictation-history-turn" || :
+    fi
+    export VGS_DICTATION_TRANSPORT="$root/bin/vgshell-dictation"
+    vgs_voxtype_supervise daemon voxtype --audio-device default daemon ;;
   # voxtype 2.0.0 refreshes tray guidance after reading the state in
   # --extended (src/app/status.rs:165-211, status_json.rs:376-384).
   # The VGS-2988 Home comparison saw that stale transcribing word
   # arrive after the post-stop idle read and block the next recording.
   follow) [[ $# == 1 ]] || exit 2; vgs_voxtype_supervise follow voxtype status --follow --format json ;;
   run) [[ $# -gt 2 && $2 == -- ]] || exit 2; shift 2; vgs_voxtype_supervise run "$@" ;;
+  history)
+    [[ $# == 1 || ( $# == 2 && $2 == --identity-edits ) ]] || exit 2
+    exec python3 "$root/bin/lib/voxtype.py" "$@" ;;
 esac
 if [[ $# != 1 || ( $1 != setup && $1 != migrate ) ]]; then
   printf 'vgs-dictation: refused: invocation=setup-required\n' >&2
@@ -63,6 +73,85 @@ report() {
     *) refuse "VGS could not check the speech model." migration-unread ;;
   esac
 }
+# Prints why the user's settings file cannot take the hook, or nothing once
+# it holds it. The cause goes to stderr, which add_history_hook logs.
+edit_history_hook() {
+  python3 - "$root/config/voxtype/config.toml" "$config_file" <<'PY'
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+defaults, requested = (Path(word) for word in sys.argv[1:])
+history = tomllib.loads(defaults.read_text())["output"]["post_process"]
+
+
+def refuse(reason, cause):
+    print(f"vgs-dictation: history={reason} {cause}", file=sys.stderr)
+    print(reason)
+    raise SystemExit(0)
+
+
+try:
+    target = requested.resolve(strict=True)
+    before = target.read_bytes()
+    settings = tomllib.loads(before.decode())
+except (OSError, ValueError) as error:
+    # A user's unreadable settings are never a candidate for this edit.
+    refuse("unreadable", error)
+output = settings.get("output", {})
+profiles = settings.get("profiles", {})
+if (not isinstance(output, dict) or not isinstance(profiles, dict)
+        or not all(isinstance(profile, dict) for profile in profiles.values())):
+    refuse("unreadable", "output or profiles is no table")
+present = output.get("post_process")
+# Both the shipped hook and the user's own command from the Voice README
+# reach the history through this variable.
+if isinstance(present, dict) and "VGS_DICTATION_TRANSPORT" in str(present.get("command")):
+    raise SystemExit(0)
+if present is not None or any("post_process_command" in profile for profile in profiles.values()):
+    refuse("own-step", "the settings hold output.post_process or a profile's post_process_command")
+try:
+    with tempfile.TemporaryDirectory(dir=target.parent) as directory:
+        pending = Path(directory) / "config.toml"
+        pending.write_bytes(before)
+        # Use voxtype's TOML editor for both standard and inline tables. Keep
+        # its staged config backups and privacy state inside this edit's directory.
+        environment = dict(os.environ, XDG_DATA_HOME=directory, XDG_STATE_HOME=directory)
+        for key, value in history.items():
+            argument = value if isinstance(value, str) else json.dumps(value)
+            subprocess.run(["voxtype", "--config", str(pending), "config", "set",
+                            f"output.post_process.{key}", argument],
+                           env=environment, check=True, stdout=subprocess.DEVNULL)
+        output["post_process"] = history
+        settings["output"] = output
+        if tomllib.loads(pending.read_text()) != settings:
+            refuse("unwritten", "the edit changed unrelated settings")
+        pending.chmod(stat.S_IMODE(target.stat().st_mode))
+        if requested.resolve(strict=True) != target or target.read_bytes() != before:
+            refuse("unwritten", "the settings changed during the edit")
+        os.replace(pending, target)
+except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    refuse("unwritten", error)
+PY
+}
+# Dictation works without the history, so a hook that cannot be added is
+# one line on the screen and never the status of the press.
+add_history_hook() {
+  local reason
+  reason="$(vgs_tui_logged "$log" edit_history_hook)" || reason=unwritten
+  case "$reason" in
+    "") return 0 ;;
+    own-step) reason="your voxtype settings already have their own step for dictated text" ;;
+    unreadable) reason="VGS could not read your voxtype settings" ;;
+    *) reason="VGS could not change your voxtype settings" ;;
+  esac
+  vgs_tui_warn "Dictations do not go into Clipboard History because $reason."
+}
 reading=
 if [[ $1 == setup ]]; then
   report
@@ -88,7 +177,9 @@ if [[ $1 == migrate || $reading == migration ]]; then
   if [[ $1 == migrate ]]; then accept+=(--yes); fi
   report
   [[ $reading == migration ]] || refuse "The speech model offer changed, so reopen Voice settings." offer-changed
-  exec voxtype "${accept[@]}"
+  voxtype "${accept[@]}"
+  add_history_hook
+  exit
 fi
 
 compiled="$(vgs_voxtype_compiled "$engine" 2>/dev/null)" ||
@@ -163,5 +254,7 @@ with tempfile.TemporaryDirectory(dir=target.parent) as folder:
     staged.write_text(text.replace(token, json.dumps(sys.argv[3], ensure_ascii=False)))
     target.hardlink_to(staged)
 PY
+else
+  add_history_hook
 fi
 vgs_tui_success "Dictation setup finished."

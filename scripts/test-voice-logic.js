@@ -278,32 +278,34 @@ function verify(logic) {
   for (const [name, state, own, want] of ownRows) same(logic.ownDictation(state, own), want, `ownDictation: ${name}`);
 
   // setupState: [name, reads, the capability's daemon word, tone, action,
-  // line count, a fragment the first line holds or null]. Ready's line
-  // carries the version and the model; each missing thing is one line.
+  // line count, the fragments its lines hold]. Ready's line carries the
+  // version and the model; each missing thing is one line. The migration's
+  // lines are all a user reads before the press that downloads the model and
+  // edits the voxtype settings, so they hold both facts.
   const stateRows = [
-    ["a pending setup read is not ready", null, "starting", "info", "", 0, null],
-    ["a failed setup read offers recovery", null, "failed", "warning", "setup", 1, null],
-    ["ready reads the version and the model", readsReady, "ready", "ok", "", 1, "2.0.0"],
-    ["a migration takes precedence over missing files", readsLegacy, "absent", "warning", "migrate", 2, null],
-    ["another retired model offers the picker", readsRetired, "absent", "warning", "model", 0, null],
-    ["an installed model that failed to load offers the picker", { ...readsReady, loadFailed: true }, "failed", "warning", "model", 1, readsReady.model],
-    ["another daemon takes precedence over migration", readsLegacy, "elsewhere", "warning", "stop", 2, null],
-    ["old voxtype needs a package update", readsOld, "absent", "info", "update", 0, null],
-    ["ready names the configured model", readsReady, "ready", "ok", "", 1, "parakeet-tdt-0.6b-v3"],
-    ["completed setup stays pending until the child is ready", readsReady, "starting", "info", "", 0, null],
-    ["real missing prerequisites keep their warning while starting", readsMissing, "starting", "warning", "setup", 2, null],
-    ["every missing thing is a line", readsMissing, "failed", "warning", "setup", 3, null],
-    ["no daemon is not ready", readsReady, "absent", "warning", "setup", 1, null],
-    ["a daemon the shell did not start offers to stop it", readsReady, "elsewhere", "warning", "stop", 1, null],
-    ["a daemon the shell did not start offers to stop it before the setup", readsMissing, "elsewhere", "warning", "stop", 3, null],
-    ["a daemon that failed is not ready", readsReady, "failed", "warning", "setup", 1, null],
-    ["a missing model is not ready", Object.assign({}, readsReady, { installed: false }), "ready", "warning", "setup", 1, null],
-    ["no version still reads ready", Object.assign({}, readsReady, { version: "" }), "ready", "ok", "", 1, "parakeet-tdt-0.6b-v3"],
+    ["a pending setup read is not ready", null, "starting", "info", "", 0, []],
+    ["a failed setup read offers recovery", null, "failed", "warning", "setup", 1, []],
+    ["ready reads the version and the model", readsReady, "ready", "ok", "", 1, ["2.0.0"]],
+    ["a migration takes precedence over missing files", readsLegacy, "absent", "warning", "migrate", 2, ["740 MB", "setting", "Clipboard History"]],
+    ["another retired model offers the picker", readsRetired, "absent", "warning", "model", 0, []],
+    ["an installed model that failed to load offers the picker", { ...readsReady, loadFailed: true }, "failed", "warning", "model", 1, [readsReady.model]],
+    ["another daemon takes precedence over migration", readsLegacy, "elsewhere", "warning", "stop", 2, []],
+    ["old voxtype needs a package update", readsOld, "absent", "info", "update", 0, []],
+    ["ready names the configured model", readsReady, "ready", "ok", "", 1, ["parakeet-tdt-0.6b-v3"]],
+    ["completed setup stays pending until the child is ready", readsReady, "starting", "info", "", 0, []],
+    ["real missing prerequisites keep their warning while starting", readsMissing, "starting", "warning", "setup", 2, []],
+    ["every missing thing is a line", readsMissing, "failed", "warning", "setup", 3, []],
+    ["no daemon is not ready", readsReady, "absent", "warning", "setup", 1, []],
+    ["a daemon the shell did not start offers to stop it", readsReady, "elsewhere", "warning", "stop", 1, []],
+    ["a daemon the shell did not start offers to stop it before the setup", readsMissing, "elsewhere", "warning", "stop", 3, []],
+    ["a daemon that failed is not ready", readsReady, "failed", "warning", "setup", 1, []],
+    ["a missing model is not ready", Object.assign({}, readsReady, { installed: false }), "ready", "warning", "setup", 1, []],
+    ["no version still reads ready", Object.assign({}, readsReady, { version: "" }), "ready", "ok", "", 1, ["parakeet-tdt-0.6b-v3"]],
   ];
-  for (const [name, reads, daemon, tone, action, count, fragment] of stateRows) {
+  for (const [name, reads, daemon, tone, action, count, fragments] of stateRows) {
     const state = logic.setupState(reads, daemon);
     same([state.tone, state.action, state.lines.length], [tone, action, count], `setupState: ${name}`);
-    if (fragment !== null) assert.ok(state.lines[0].includes(fragment), `setupState: ${name}: the first line holds ${fragment}`);
+    for (const fragment of fragments) assert.ok(state.lines.join("\n").includes(fragment), `setupState: ${name}: the lines hold ${fragment}`);
   }
   for (const missing of [{ compiled: false }, { installed: false }, { compiled: false, installed: false }]) {
     const state = logic.setupState(Object.assign({}, readsReady, missing), "absent");

@@ -41,6 +41,10 @@ shift_enter_newlines = true
 pre_type_delay_ms = 0
 append_text = " "
 
+[output.post_process]
+command = 'if [ -n "${VGS_DICTATION_TRANSPORT:-}" ]; then exec "$VGS_DICTATION_TRANSPORT" history --identity-edits; fi; cat >/dev/null; printf "[]"'
+edit_list = true
+
 [output.notification]
 on_recording_start = false
 on_recording_stop = false

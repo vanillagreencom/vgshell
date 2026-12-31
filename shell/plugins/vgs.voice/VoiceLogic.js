@@ -77,8 +77,8 @@ function setupState(reads, daemon) {
         return { tone: "warning", text: "To do", engine: engine, model: model,
             hint: "voxtype 2 cannot use your old speech model",
             action: reads.migration ? "migrate" : "model",
-            lines: reads.migration ? ["The update can download about 740 MB and changes one setting to use the new model.",
-                "Your old model stays on disk."] : [] };
+            lines: reads.migration ? ["The update can download about 740 MB. Your old model stays on disk.",
+                "VGS changes the model setting and adds one so that each dictation goes into Clipboard History."] : [] };
     }
     var lines = [];
     if (!reads.compiled) lines.push("The installed dictation tool cannot use this speech engine." + (daemon === "elsewhere" ? "" : " Press Set up."));

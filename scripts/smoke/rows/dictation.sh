@@ -21,6 +21,9 @@
 #   names the holder, and the second records once the first is done;
 # - a `type` recording goes to the stand-in's own output, the wtype
 #   stand-in;
+# - an ordinary dictation joins the clipboard history and stays first
+#   through voxtype's restore of the earlier copy, which follows a slow
+#   command before the paste. A private recording never joins it;
 # - disabling a holder cancels its recording and keeps the daemon for the
 #   other;
 # - with the stand-in's cap at 3 s, a `text` recording never stopped is
@@ -90,6 +93,27 @@ dictate() { ipc "$1" invoke "$2" "${3:-}"; } # ID VERB [ARG]
 # recording's holder, `-` for none.
 dictation_state() { ipc smoke readInstance service "$1" state | py_reply 'import json,sys; d=json.load(sys.stdin); print(d["daemon"], d["phase"], d["holder"] or "-")'; }
 dictation_last() { ipc smoke readInstance service "$1" last | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin), sort_keys=True))'; }
+dictation_history_first() {
+  ipc vgs.clipboard invoke rows "" | py_reply 'import json,sys; rows=json.load(sys.stdin)["rows"]; print(rows[0]["label"] if rows else "empty")'
+}
+dictation_history_top_two() {
+  ipc vgs.clipboard invoke rows "" | py_reply 'import json,sys; print(" | ".join(row["label"] for row in json.load(sys.stdin)["rows"][:2]))'
+}
+# Hands the shell's dictation listener the words of the oldest turn there
+# is, as a delayed hook of an earlier dictation would (bin/lib/voxtype.py,
+# history_forward).
+dictation_late_turn() { # WORDS
+  "${shell_env[@]}" python3 -c 'import hashlib,os,socket,struct,sys
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+    peer.settimeout(5)
+    peer.connect("\0vgs-clipboard-" + hashlib.sha256(os.fsencode(os.environ["XDG_RUNTIME_DIR"])).hexdigest())
+    peer.sendall(struct.pack("!QI", 1, 0) + os.fsencode(sys.argv[1]))
+print("sent")' "$1"
+}
+dictation_private_absent() {
+  ipc vgs.clipboard invoke rows "" | py_reply 'import json,sys; private={"the stand-in heard this", "first turn", "second turn"}; print(not any(row["label"] in private for row in json.load(sys.stdin)["rows"]))'
+}
+dictation_clipboard() { nested_input_check wl-paste && "${shell_env[@]}" wl-paste --no-newline; }
 # The dictation directory's mode and how many files it holds.
 dictation_files() {
   [[ -d $dictation_dir ]] || { echo absent; return 0; }
@@ -403,12 +427,24 @@ rm -f -- "${dictation_loading:?}"
 expect_poll "the repaired tool reaches ready with no deferred recording" "ready idle -" dictation_state acme.dictation
 expect "repair keeps one owned daemon and follower" "$dictation_one" dictation_processes owned
 
+: >"$sandbox/voxtype-history-paste"
+expect "the fixture reads the paste output setting" ok dictate acme.dictation restart
+expect_poll "the daemon is ready for the dictation history check" "ready idle -" dictation_state acme.dictation
+expect "clipboard history enables for the dictation check" ok ipc shell setPluginEnabled vgs.clipboard true
+expect_poll "the clipboard service is built" True record_exists vgs.clipboard
+nested_input_check wl-copy || return 1
+printf '%s' 'before dictation' | "${shell_env[@]}" wl-copy >/dev/null
+expect_poll "clipboard history captured the prior copy" 'before dictation' dictation_history_first
+: >"$sandbox/voxtype-check-clipboard"
+
 expect "a text recording starts" ok dictate acme.dictation start text
 expect_poll "the state names the recording's holder" "ready recording acme.dictation" dictation_state acme.dictation
 expect "the text recording stops" ok dictate acme.dictation stop
 expect_poll "a text request returns the stand-in's words" '{"kind": "text", "text": "the stand-in heard this"}' dictation_last acme.dictation
 expect_poll "the text request leaves no file under the dictation directory" "700 0" dictation_files
 expect "the text request typed nothing" none dictation_wtype
+expect "the private text request leaves the clipboard alone" 'before dictation' dictation_clipboard
+expect "the private text request leaves history alone" 'before dictation' dictation_history_first
 
 expect "enabling the second dictation fixture is allowed" ok ipc shell setPluginEnabled acme.dictation-other true
 expect_poll "the second holder reads the same daemon" "ready idle -" dictation_state acme.dictation-other
@@ -431,11 +467,36 @@ expect "the first holder's result is still its own" '{"kind": "text", "text": "f
 expect_poll "two turns leave no file under the dictation directory" "700 0" dictation_files
 
 expect_poll "the daemon is idle before the type recording" "ready idle -" dictation_state acme.dictation
+printf '%s' 'ordinary dictation' >"$dictation_words"
 expect "a type recording starts" ok dictate acme.dictation start type
 expect_poll "the type recording runs" "ready recording acme.dictation" dictation_state acme.dictation
 expect "the type recording stops" ok dictate acme.dictation stop
-expect_poll "a type recording goes to the stand-in's own output" "-d 10 -- second turn" dictation_wtype
+expect_poll "a type recording goes to the stand-in's own output" "-d 10 -- ordinary dictation" dictation_wtype
 expect_poll "the type stop hands over typed" '{"kind": "typed"}' dictation_last acme.dictation
+expect "voxtype marked its offer as sensitive" x-kde-passwordManagerHint grep -Fx x-kde-passwordManagerHint "$sandbox/voxtype-clipboard-types"
+expect_poll "the dictation is the newest clipboard history entry" 'ordinary dictation' dictation_history_first
+expect "the private recordings are absent from the clipboard history" True dictation_private_absent
+expect_poll "the daemon finished the checked recording" "ready idle -" dictation_state acme.dictation
+expect_poll "voxtype restores the prior clipboard selection" 'before dictation' dictation_clipboard
+expect_poll "the restore allowance is consumed by the restored offer" null ipc smoke readInstance service vgs.clipboard expectedRestore
+expect "the restored copy leaves the dictation newest" 'ordinary dictation' dictation_history_first
+expect "an earlier dictation reaches the listener late" sent dictation_late_turn 'earlier dictation'
+expect_poll "the late dictation is kept below the newer one" 'ordinary dictation | earlier dictation' dictation_history_top_two
+nested_input_check wl-copy || return 1
+printf '%s' 'before dictation' | "${shell_env[@]}" wl-copy >/dev/null
+expect_poll "copying the restored text again makes it newest" 'before dictation' dictation_history_first
+printf '%s' 'private after dictation' >"$dictation_words"
+expect "a private turn starts immediately after dictation" ok dictate acme.dictation start text
+expect_poll "the private turn records" "ready recording acme.dictation" dictation_state acme.dictation
+expect "the private turn stops" ok dictate acme.dictation stop
+expect_poll "the following private turn returns its text" '{"kind": "text", "text": "private after dictation"}' dictation_last acme.dictation
+expect "the following private turn does not replace the clipboard" 'before dictation' dictation_clipboard
+expect "the following private turn does not replace the history" 'before dictation' dictation_history_first
+printf '%s' 'second turn' >"$dictation_words"
+rm -f -- "${sandbox:?}/voxtype-check-clipboard" "$sandbox/voxtype-clipboard-types" "$sandbox/voxtype-history-paste"
+expect "the fixture restores the type output setting" ok dictate acme.dictation restart
+expect_poll "the daemon is ready after the dictation history check" "ready idle -" dictation_state acme.dictation
+expect "clipboard history disables after the dictation check" ok ipc shell setPluginEnabled vgs.clipboard false
 
 expect_poll "the daemon is idle before the release" "ready idle -" dictation_state acme.dictation-other
 dictation_forget
