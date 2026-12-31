@@ -312,241 +312,237 @@ FocusScope {
                 onClicked: root.identifyAll()
             }
 
-            FormRow {
-                width: parent.width
-                label: "Primary display"
-                info: root.shell === null ? "" : root.shell.manifest.schema.primaryOutput.info
-                warning: root.primaryProblem
-                warningTone: "danger"
-
-                Select {
-                    model: root.primaryChoices
-                    textRole: "label"
-                    currentIndex: root.primaryIndex
-                    placeholderText: root.primaryOutput === "" ? "Automatic" : root.primaryOutput + " (unavailable)"
-                    disabledReason: root.trialState.phase !== "idle" || root.outputDirty ? "Keep or discard the display changes first." : ""
-                    Accessible.name: "Primary display"
-                    onActivated: index => root.setPrimaryOutput(index === 0 ? "" : root.primaryChoices[index].value)
-                }
-            }
-
-            // The canvas leaves out a display that mirrors, so this picks it.
-            DisplayOption {
-                shown: arrangement.items.length < root.displayChoices.length
-                sourceComponent: FormRow {
-                    label: "Display"
+            GroupList {
+                rowStyle: "settings"
+                FormRow {
+                    width: parent.width
+                    label: "Primary display"
+                    info: root.shell === null ? "" : root.shell.manifest.schema.primaryOutput.info
+                    warning: root.primaryProblem
+                    warningTone: "danger"
 
                     Select {
-                        enabled: !root.trialHolding
-                        model: root.displayChoices
+                        model: root.primaryChoices
                         textRole: "label"
-                        currentIndex: Logic.indexByValue(root.displayChoices, root.selectedOutput)
-                        Accessible.name: "Display"
-                        onActivated: index => root.selectedOutput = root.displayChoices[index].value
+                        currentIndex: root.primaryIndex
+                        placeholderText: root.primaryOutput === "" ? "Automatic" : root.primaryOutput + " (unavailable)"
+                        disabledReason: root.trialState.phase !== "idle" || root.outputDirty ? "Keep or discard the display changes first." : ""
+                        Accessible.name: "Primary display"
+                        onActivated: index => root.setPrimaryOutput(index === 0 ? "" : root.primaryChoices[index].value)
                     }
                 }
-            }
 
-            Label {
-                width: parent.width
-                visible: root.selected !== null
-                role: "hint"
-                text: root.selected === null ? "" : Logic.outputSummary(root.selected)
-                wrapMode: Text.Wrap
-            }
+                // The canvas leaves out a display that mirrors, so this picks it.
+                DisplayOption {
+                    shown: arrangement.items.length < root.displayChoices.length
+                    sourceComponent: FormRow {
+                        label: "Display"
 
-            FormRow {
-                width: parent.width
-                visible: root.selected !== null
-                label: "Use this display"
-                warning: root.selectedOn ? root.offBlockText(root.offBlock) : ""
-                warningTone: "muted"
-
-                Switch {
-                    size: "sm"
-                    enabled: !root.trialHolding && (!root.selectedOn || root.offBlock === "")
-                    checked: root.selectedOn
-                    Accessible.name: "Use this display"
-                    // The binding comes back after a toggle, so the draft
-                    // is what shows.
-                    onToggled: {
-                        const wanted = checked;
-                        checked = Qt.binding(() => root.selectedOn);
-                        root.setOutputDraft(wanted ? { disabled: false } : { disabled: true, mirror: "" });
-                    }
-                }
-            }
-
-            DisplayOption {
-                // Shown while it offers a display to mirror or one is chosen.
-                shown: root.selected !== null && root.selectedOn && (root.mirrorChoices.length > 1 || root.selectedMirrors)
-                sourceComponent: FormRow {
-                    label: "Mirror"
-
-                    Select {
-                        enabled: !root.trialHolding
-                        model: root.mirrorChoices
-                        textRole: "label"
-                        currentIndex: root.selectedRule === null ? 0 : Logic.mirrorIndex(root.mirrorChoices, root.selectedRule.mirror)
-                        Accessible.name: "Mirror"
-                        onActivated: index => {
-                            root.setOutputDraft({ mirror: root.mirrorChoices[index].value });
+                        Select {
+                            enabled: !root.trialHolding
+                            model: root.displayChoices
+                            textRole: "label"
+                            currentIndex: Logic.indexByValue(root.displayChoices, root.selectedOutput)
+                            Accessible.name: "Display"
+                            onActivated: index => root.selectedOutput = root.displayChoices[index].value
                         }
                     }
                 }
-            }
 
-            FormRow {
-                width: parent.width
-                enabled: !root.trialHolding
-                visible: root.selected !== null && root.selectedOn
-                label: "Resolution"
+                FormRow {
+                    width: parent.width
+                    visible: root.selected !== null
+                    label: "Use this display"
+                    warning: root.selected === null ? "" : SetupState.hintOf([Logic.outputSummary(root.selected),
+                        root.selectedOn ? root.offBlockText(root.offBlock) : ""])
+                    warningTone: "muted"
 
-                Select {
-                    id: modeSelect
-                    readonly property var choices: root.selected === null ? [] : Logic.modeChoices(root.selected)
+                    Switch {
+                        size: "sm"
+                        enabled: !root.trialHolding && (!root.selectedOn || root.offBlock === "")
+                        checked: root.selectedOn
+                        Accessible.name: "Use this display"
+                        // The binding comes back after a toggle, so the draft
+                        // is what shows.
+                        onToggled: {
+                            const wanted = checked;
+                            checked = Qt.binding(() => root.selectedOn);
+                            root.setOutputDraft(wanted ? { disabled: false } : { disabled: true, mirror: "" });
+                        }
+                    }
+                }
+
+                DisplayOption {
+                    // Shown while it offers a display to mirror or one is chosen.
+                    shown: root.selected !== null && root.selectedOn && (root.mirrorChoices.length > 1 || root.selectedMirrors)
+                    sourceComponent: FormRow {
+                        label: "Mirror"
+
+                        Select {
+                            enabled: !root.trialHolding
+                            model: root.mirrorChoices
+                            textRole: "label"
+                            currentIndex: root.selectedRule === null ? 0 : Logic.mirrorIndex(root.mirrorChoices, root.selectedRule.mirror)
+                            Accessible.name: "Mirror"
+                            onActivated: index => {
+                                root.setOutputDraft({ mirror: root.mirrorChoices[index].value });
+                            }
+                        }
+                    }
+                }
+
+                FormRow {
+                    width: parent.width
                     enabled: !root.trialHolding
-                    model: choices
-                    textRole: "label"
-                    currentIndex: root.selectedRule === null ? 0 : Logic.indexByValue(choices, Logic.modeKey(root.selectedRule.mode))
-                    Accessible.name: "Resolution"
-                    onActivated: index => {
-                        root.setOutputDraft({ mode: choices[index].mode });
-                    }
-                }
-            }
-
-            FormRow {
-                id: refreshRow
-                width: parent.width
-                enabled: !root.trialHolding
-                visible: root.selected !== null && root.selectedOn
-                label: "Refresh rate"
-
-                Select {
-                    id: refreshSelect
-                    readonly property var choices: root.selectedRule === null ? [] : Logic.refreshChoices(root.selected, root.selectedRule.mode)
-                    enabled: !root.trialHolding
-                    model: choices
-                    textRole: "label"
-                    currentIndex: root.selectedRule === null ? 0 : Logic.indexByValue(choices, root.selectedRule.mode.refresh)
-                    Accessible.name: "Refresh rate"
-                    onActivated: index => {
-                        root.setOutputDraft({ mode: choices[index].mode });
-                    }
-                }
-            }
-
-            FormRow {
-                id: vrrRow
-                width: parent.width
-                visible: root.vrrShown
-                label: "Variable refresh rate"
-                warning: root.vrrProblem === "" ? "Applies to all capable displays." : root.vrrProblem
-                warningTone: root.vrrProblem === "" ? "muted" : "warning"
-
-                Select {
-                    model: root.vrrChoices
-                    textRole: "label"
-                    currentIndex: Logic.indexByValue(root.vrrChoices, root.vrr)
-                    Accessible.name: "Variable refresh rate"
-                    onActivated: index => root.setVrr(root.vrrChoices[index].value)
-                }
-            }
-
-            FormRow {
-                width: parent.width
-                visible: root.selected !== null && root.selectedOn && !root.selectedMirrors
-                label: "Scale"
-
-                Select {
-                    id: scaleSelect
-                    readonly property var choices: root.selectedRule === null ? [] : Logic.scaleChoices(root.selectedRule.mode, root.selectedRule.scale)
-                    model: choices
-                    textRole: "label"
-                    currentIndex: root.selectedRule === null ? 0 : Logic.indexByValue(choices, root.selectedRule.scale)
-                    Accessible.name: "Scale"
-                    onActivated: index => {
-                        root.setOutputDraft({ scale: choices[index].value });
-                    }
-                }
-            }
-
-            FormRow {
-                width: parent.width
-                visible: root.selected !== null && root.selectedOn && !root.selectedMirrors
-                label: "Orientation"
-
-                Select {
-                    model: Logic.TRANSFORMS
-                    textRole: "label"
-                    currentIndex: root.selectedRule === null ? 0 : Logic.indexByValue(model, root.selectedRule.transform)
-                    Accessible.name: "Orientation"
-                    onActivated: index => {
-                        root.setOutputDraft({ transform: model[index].value });
-                    }
-                }
-            }
-
-            DisplayOption {
-                shown: root.colourRows.mode
-                sourceComponent: FormRow {
-                    label: "Colour mode"
+                    visible: root.selected !== null && root.selectedOn
+                    label: "Resolution"
 
                     Select {
-                        readonly property var choices: root.selectedColour === null ? [] : Logic.colourModeChoices(root.selectedPanel, root.selectedColour.cm)
+                        id: modeSelect
+                        readonly property var choices: root.selected === null ? [] : Logic.modeChoices(root.selected)
                         enabled: !root.trialHolding
                         model: choices
                         textRole: "label"
-                        currentIndex: root.selectedColour === null ? 0 : Logic.indexByValue(choices, root.selectedColour.cm)
-                        Accessible.name: "Colour mode"
+                        currentIndex: root.selectedRule === null ? 0 : Logic.indexByValue(choices, Logic.modeKey(root.selectedRule.mode))
+                        Accessible.name: "Resolution"
                         onActivated: index => {
-                            root.setOutputDraft({ cm: choices[index].value });
+                            root.setOutputDraft({ mode: choices[index].mode });
                         }
                     }
                 }
-            }
-
-            Repeater {
-                model: root.colourRows.hdr ? Logic.SDR_LEVELS : []
 
                 FormRow {
-                    id: levelRow
-                    required property var modelData
-                    readonly property real level: root.selectedColour === null ? 1 : root.selectedColour[modelData.key]
+                    id: refreshRow
                     width: parent.width
-                    label: modelData.label
-
-                    // The draft is what shows once the change lands; a press
-                    // that moved the level less than the float error of a
-                    // snapped step saves no draft.
-                    SavedSlider {
-                        enabled: !root.trialHolding
-                        from: Logic.SDR_FROM
-                        to: Logic.SDR_TO
-                        stepSize: Logic.SDR_STEP
-                        shown: levelRow.level
-                        tolerance: 0.0001
-                        accessibleName: levelRow.modelData.label
-                        formatValue: value => Logic.levelText(value)
-                        onSaved: value => root.setOutputDraft({ [levelRow.modelData.key]: value })
-                    }
-                }
-            }
-
-            DisplayOption {
-                shown: root.colourRows.depth
-                sourceComponent: FormRow {
-                    label: "Colour depth"
+                    enabled: !root.trialHolding
+                    visible: root.selected !== null && root.selectedOn
+                    label: "Refresh rate"
 
                     Select {
+                        id: refreshSelect
+                        readonly property var choices: root.selectedRule === null ? [] : Logic.refreshChoices(root.selected, root.selectedRule.mode)
                         enabled: !root.trialHolding
-                        model: Logic.DEPTH_CHOICES
+                        model: choices
                         textRole: "label"
-                        currentIndex: root.selectedColour === null ? 0 : Logic.indexByValue(model, root.selectedColour.bitdepth)
-                        Accessible.name: "Colour depth"
+                        currentIndex: root.selectedRule === null ? 0 : Logic.indexByValue(choices, root.selectedRule.mode.refresh)
+                        Accessible.name: "Refresh rate"
                         onActivated: index => {
-                            root.setOutputDraft({ bitdepth: model[index].value });
+                            root.setOutputDraft({ mode: choices[index].mode });
+                        }
+                    }
+                }
+
+                FormRow {
+                    id: vrrRow
+                    width: parent.width
+                    visible: root.vrrShown
+                    label: "Variable refresh rate"
+                    warning: root.vrrProblem === "" ? "Applies to all capable displays." : root.vrrProblem
+                    warningTone: root.vrrProblem === "" ? "muted" : "warning"
+
+                    Select {
+                        model: root.vrrChoices
+                        textRole: "label"
+                        currentIndex: Logic.indexByValue(root.vrrChoices, root.vrr)
+                        Accessible.name: "Variable refresh rate"
+                        onActivated: index => root.setVrr(root.vrrChoices[index].value)
+                    }
+                }
+
+                FormRow {
+                    width: parent.width
+                    visible: root.selected !== null && root.selectedOn && !root.selectedMirrors
+                    label: "Scale"
+
+                    Select {
+                        id: scaleSelect
+                        readonly property var choices: root.selectedRule === null ? [] : Logic.scaleChoices(root.selectedRule.mode, root.selectedRule.scale)
+                        model: choices
+                        textRole: "label"
+                        currentIndex: root.selectedRule === null ? 0 : Logic.indexByValue(choices, root.selectedRule.scale)
+                        Accessible.name: "Scale"
+                        onActivated: index => {
+                            root.setOutputDraft({ scale: choices[index].value });
+                        }
+                    }
+                }
+
+                FormRow {
+                    width: parent.width
+                    visible: root.selected !== null && root.selectedOn && !root.selectedMirrors
+                    label: "Orientation"
+
+                    Select {
+                        model: Logic.TRANSFORMS
+                        textRole: "label"
+                        currentIndex: root.selectedRule === null ? 0 : Logic.indexByValue(model, root.selectedRule.transform)
+                        Accessible.name: "Orientation"
+                        onActivated: index => {
+                            root.setOutputDraft({ transform: model[index].value });
+                        }
+                    }
+                }
+
+                DisplayOption {
+                    shown: root.colourRows.mode
+                    sourceComponent: FormRow {
+                        label: "Colour mode"
+
+                        Select {
+                            readonly property var choices: root.selectedColour === null ? [] : Logic.colourModeChoices(root.selectedPanel, root.selectedColour.cm)
+                            enabled: !root.trialHolding
+                            model: choices
+                            textRole: "label"
+                            currentIndex: root.selectedColour === null ? 0 : Logic.indexByValue(choices, root.selectedColour.cm)
+                            Accessible.name: "Colour mode"
+                            onActivated: index => {
+                                root.setOutputDraft({ cm: choices[index].value });
+                            }
+                        }
+                    }
+                }
+
+                Repeater {
+                    model: root.colourRows.hdr ? Logic.SDR_LEVELS : []
+
+                    FormRow {
+                        id: levelRow
+                        required property var modelData
+                        readonly property real level: root.selectedColour === null ? 1 : root.selectedColour[modelData.key]
+                        width: parent.width
+                        label: modelData.label
+
+                        // The draft is what shows once the change lands; a press
+                        // that moved the level less than the float error of a
+                        // snapped step saves no draft.
+                        SavedSlider {
+                            enabled: !root.trialHolding
+                            from: Logic.SDR_FROM
+                            to: Logic.SDR_TO
+                            stepSize: Logic.SDR_STEP
+                            shown: levelRow.level
+                            tolerance: 0.0001
+                            accessibleName: levelRow.modelData.label
+                            formatValue: value => Logic.levelText(value)
+                            onSaved: value => root.setOutputDraft({ [levelRow.modelData.key]: value })
+                        }
+                    }
+                }
+
+                DisplayOption {
+                    shown: root.colourRows.depth
+                    sourceComponent: FormRow {
+                        label: "Colour depth"
+
+                        Select {
+                            enabled: !root.trialHolding
+                            model: Logic.DEPTH_CHOICES
+                            textRole: "label"
+                            currentIndex: root.selectedColour === null ? 0 : Logic.indexByValue(model, root.selectedColour.bitdepth)
+                            Accessible.name: "Colour depth"
+                            onActivated: index => {
+                                root.setOutputDraft({ bitdepth: model[index].value });
+                            }
                         }
                     }
                 }
@@ -580,22 +576,22 @@ FocusScope {
                 description: "Each display keeps its own level."
             }
 
-            Column {
+            GroupList {
                 id: displaysColumn
+                rowStyle: "settings"
                 width: parent.width
-                spacing: Theme.stack.row
 
                 FirstView.Rows {
                     values: root.list.items
                     objectProp: "id"
 
-                    Column {
+                    GroupList {
                         id: entry
+                        rowStyle: "settings"
                         required property var modelData
                         required property int index
                         readonly property bool placeable: Logic.placeable(modelData)
                         width: displaysColumn.width
-                        spacing: Theme.stack.row
 
                         // A display's level row and its screen choice each
                         // build as one part, so a row built behind the
@@ -705,35 +701,38 @@ FocusScope {
                 description: "Any input brings each display back to its level."
             }
 
-            FormRow {
-                width: parent.width
-                label: dimColumn.schema.dimAfterSeconds === undefined ? "" : dimColumn.schema.dimAfterSeconds.label
+            GroupList {
+                rowStyle: "settings"
+                FormRow {
+                    width: parent.width
+                    label: dimColumn.schema.dimAfterSeconds === undefined ? "" : dimColumn.schema.dimAfterSeconds.label
 
-                Select {
-                    model: dimColumn.afterChoices
-                    textRole: "label"
-                    currentIndex: dimColumn.indexOf(dimColumn.afterChoices, dimColumn.after)
-                    Accessible.name: dimColumn.schema.dimAfterSeconds === undefined ? "" : dimColumn.schema.dimAfterSeconds.label
-                    onActivated: index => {
-                        const value = dimColumn.afterChoices[index].value;
-                        if (value !== dimColumn.after) root.configure("dimAfterSeconds", value);
+                    Select {
+                        model: dimColumn.afterChoices
+                        textRole: "label"
+                        currentIndex: dimColumn.indexOf(dimColumn.afterChoices, dimColumn.after)
+                        Accessible.name: dimColumn.schema.dimAfterSeconds === undefined ? "" : dimColumn.schema.dimAfterSeconds.label
+                        onActivated: index => {
+                            const value = dimColumn.afterChoices[index].value;
+                            if (value !== dimColumn.after) root.configure("dimAfterSeconds", value);
+                        }
                     }
                 }
-            }
 
-            FormRow {
-                width: parent.width
-                label: dimColumn.schema.dimPercent === undefined ? "" : dimColumn.schema.dimPercent.label
+                FormRow {
+                    width: parent.width
+                    label: dimColumn.schema.dimPercent === undefined ? "" : dimColumn.schema.dimPercent.label
 
-                Select {
-                    enabled: dimColumn.after > 0
-                    model: dimColumn.percentChoices
-                    textRole: "label"
-                    currentIndex: dimColumn.indexOf(dimColumn.percentChoices, dimColumn.percent)
-                    Accessible.name: dimColumn.schema.dimPercent === undefined ? "" : dimColumn.schema.dimPercent.label
-                    onActivated: index => {
-                        const value = dimColumn.percentChoices[index].value;
-                        if (value !== dimColumn.percent) root.configure("dimPercent", value);
+                    Select {
+                        enabled: dimColumn.after > 0
+                        model: dimColumn.percentChoices
+                        textRole: "label"
+                        currentIndex: dimColumn.indexOf(dimColumn.percentChoices, dimColumn.percent)
+                        Accessible.name: dimColumn.schema.dimPercent === undefined ? "" : dimColumn.schema.dimPercent.label
+                        onActivated: index => {
+                            const value = dimColumn.percentChoices[index].value;
+                            if (value !== dimColumn.percent) root.configure("dimPercent", value);
+                        }
                     }
                 }
             }
@@ -762,37 +761,41 @@ FocusScope {
                 description: Logic.savedChoicesText(root.assignments.error)
             }
 
-            Repeater {
-                model: ScriptModel {
-                    values: root.stale
-                    objectProp: "device"
-                }
+            GroupList {
+                rowStyle: "settings"
+                Repeater {
+                    model: ScriptModel {
+                        values: root.stale
+                        objectProp: "device"
+                    }
 
-                FormRow {
-                    required property var modelData
-                    width: staleColumn.width
-                    label: modelData.label
+                    FormRow {
+                        required property var modelData
+                        width: staleColumn.width
+                        label: modelData.label
 
-                    Row {
-                        width: parent.width
-                        spacing: Theme.stack.inline
+                        Row {
+                            width: parent.width
+                            spacing: Theme.stack.inline
 
-                        Label {
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width - forgetButton.width - parent.spacing
-                            role: "body"
-                            text: modelData.output
-                            elide: Text.ElideRight
-                        }
-                        RowAction {
-                            id: forgetButton
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "Forget"
-                            onClicked: root.assign(modelData.device, "")
+                            Label {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width - forgetButton.width - parent.spacing
+                                role: "body"
+                                text: modelData.output
+                                elide: Text.ElideRight
+                            }
+                            RowAction {
+                                id: forgetButton
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "Forget"
+                                onClicked: root.assign(modelData.device, "")
+                            }
                         }
                     }
                 }
             }
+
         }
         }
 
@@ -808,28 +811,32 @@ FocusScope {
                 text: "Access"
             }
 
-            Repeater {
-                model: ScriptModel {
-                    values: root.accessRows
-                    objectProp: "key"
-                }
+            GroupList {
+                rowStyle: "settings"
+                Repeater {
+                    model: ScriptModel {
+                        values: root.accessRows
+                        objectProp: "key"
+                    }
 
-                FormRow {
-                    id: accessRow
-                    required property var modelData
-                    width: accessColumn.width
-                    label: modelData.label
-                    warning: modelData.value.text
-                    warningTone: Logic.formWarningTone(modelData.tone)
+                    FormRow {
+                        id: accessRow
+                        required property var modelData
+                        width: accessColumn.width
+                        label: modelData.label
+                        warning: modelData.value.text
+                        warningTone: Logic.formWarningTone(modelData.tone)
 
-                    RowAction {
-                        readonly property var step: root.accessStep(accessRow.modelData)
-                        visible: step !== null
-                        text: step === null ? "" : step.label
-                        onClicked: root.runAction(accessRow.modelData.key)
+                        RowAction {
+                            readonly property var step: root.accessStep(accessRow.modelData)
+                            visible: step !== null
+                            text: step === null ? "" : step.label
+                            onClicked: root.runAction(accessRow.modelData.key)
+                        }
                     }
                 }
             }
+
         }
         }
     }

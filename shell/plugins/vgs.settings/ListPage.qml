@@ -185,7 +185,7 @@ FocusScope {
                 highlighted: index === page.current
                 cursor: plate
                 onClicked: page.panel.openRow(modelData.id, Qt.MouseFocusReason)
-                accessories: [
+                titleTags: [
                     // The loaders build only badges the row shows. A Loader
                     // takes its item's size and loads local components
                     // synchronously by default; the badge keeps its Tab stop.
@@ -222,7 +222,9 @@ FocusScope {
                             tooltip: SetupState.ATTENTION_TITLE
                             tooltipDetails: entry.problems.filter(problem => problem.kind !== "waiting").map(problem => problem.label)
                         }
-                    },
+                    }
+                ]
+                accessories: [
                     // keyboard-path: open the row and use the plugin page's Enabled switch
                     Switch {
                         size: "sm"
