@@ -9,6 +9,7 @@
 // the module, one rule each, and require this suite to fail.
 "use strict";
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -16,14 +17,17 @@ const { load } = require("../bin/lib/qml-library.js");
 
 const file = path.join(__dirname, "..", "shell", "Core", "DictationModel.js");
 const DIR = "/run/user/1000/vgshell/dictation";
-const STATE_PATH = "/run/user/1000/voxtype/state";
-// What `voxtype status --format json` prints, src/status_json.rs.
-const line = (alt, model) => JSON.stringify({ text: "", alt: alt, class: alt, tooltip: "", model: model || "parakeet-tdt-0.6b-v3", device: "default", backend: "ONNX CPU" });
+const MODEL_NAME = "parakeet-tdt-0.6b-v3-Q8_0.gguf";
+const VERSION = ["ran", "probe", 0, "voxtype 2.0.0\n"];
+// Only the startup read includes model and backend.
+const line = alt => JSON.stringify({ alt });
+const extended = changes => ["ran", "readiness", 0, JSON.stringify({ alt: "idle", model: MODEL_NAME, backend: "Native CPU (AVX2)", dictation: { ready: true }, ...changes })];
+const LIVE = [["status", line("idle")], extended({})];
 // Inventory.daemon_pid is independent of the readiness word and variant.
 const inventory = pid => JSON.stringify({ daemon_pid: pid, running_variant: null }) + "\n";
-const PROBE = ["ran", "probe", 0, inventory(null)];
-const FOREIGN = ["ran", "probe", 0, inventory(42)];
-const PROBE_RUN = "run:voxtype info variants --json";
+const PROBE = [VERSION, ["ran", "inventory", 0, inventory(null)]];
+const FOREIGN = [VERSION, ["ran", "inventory", 0, inventory(42)]];
+const PROBE_RUN = "run:voxtype --version";
 const CONFIG = [
     ["ran", "audio.max_duration_secs", 0, "210\n"],
     ["ran", "engine", 0, "parakeet\n"],
@@ -32,18 +36,37 @@ const CONFIG = [
     ["ran", "text.smart_auto_submit", 0, "false\n"],
     ["ran", "audio.feedback.enabled", 0, "true\n"]
 ];
-const MODEL = ["ran", "model", 0, "parakeet-tdt-0.6b-v3\n"];
-const MODELS = '{"engines":{"parakeet":{"models":[{"name":"parakeet-tdt-0.6b-v3","installed":true}]}}}';
+const MODEL = ["ran", "model", 0, MODEL_NAME + "\n"];
+const MODELS = JSON.stringify({ engines: { parakeet: { models: [{ name: MODEL_NAME, installed: true }] } } });
 const ENGINES = '[{"name":"parakeet","compiled":true}]';
-const SETUP = [["ran", "version", 0, "voxtype 1.1.0\n"], MODEL, ["ran", "models", 0, MODELS], ["ran", "engines", 0, ENGINES]];
+const REPORT = {
+    schema: 1, current: { engine: "parakeet", model: MODEL_NAME, format: "gguf" },
+    offers: [{ id: "parakeet-ultra", kind: "model", engine: "parakeet", model: "parakeet-ultra-Q8_0.gguf" }],
+    removal_notice: null,
+    profile_offers: [{ profile: "old", removal_notice: { version: "2.0" } }]
+};
+const migrate = report => ["ran", "migrate", 0, JSON.stringify(report)];
+const SETUP = [MODEL, migrate(REPORT), ["ran", "models", 0, MODELS], ["ran", "engines", 0, ENGINES]];
+const DIRECTORY = ["ran", "directory", 0, ""];
+const OLD_NAME = "parakeet-tdt-0.6b-v3";
+const FORMAT = { id: "format-gguf", kind: "format", engine: "parakeet", model: MODEL_NAME, download_bytes: 739508576 };
+const REMOVED = {
+    schema: 1, current: { engine: "parakeet", model: OLD_NAME, format: "onnx" },
+    offers: [REPORT.offers[0], FORMAT],
+    removal_notice: { version: "2.0", message: "removed", pin_command: "hold" }
+};
+const blocked = report => [
+    ["lease", "a"], ...PROBE, ...CONFIG, ["ran", "model", 0, report.current.model], migrate(report),
+    ["ran", "models", 0, JSON.stringify({ engines: { parakeet: { models: [{ name: report.current.model, installed: true }] } } })]
+];
 // The start steps pass and the follower prints idle; holder `a` leases
 // first for READY.
-const STARTED = [PROBE, ...CONFIG, ...SETUP, ["ran", "directory", 0, ""], ["ran", "clean", 0, ""], ["status", line("idle")]];
+const STARTED = [...PROBE, ...CONFIG, ...SETUP, DIRECTORY, ...LIVE];
 const READY = [["lease", "a"], ...STARTED];
 // A ready daemon that ends on its own, waits out its retry and reads ready.
 const CRASH = [["exited", 1], ["deadline"], ...STARTED];
 const BOTH = [...READY, ["lease", "b"]];
-const TEXT_START = "run:voxtype record start --file=" + DIR + "/1.txt --no-auto-submit --no-smart-auto-submit --no-osd";
+const TEXT_START = "run:voxtype record start --file=" + DIR + "/1.txt --no-auto-submit --no-smart-auto-submit --no-osd --no-feedback";
 const TYPE_START = "run:voxtype record start --auto-submit --no-smart-auto-submit --paste";
 const REMOVE = "run:rm -f -- " + DIR + "/1.txt " + DIR + "/1.txt.done";
 const WAIT = "run:voxtype record stop --wait --json --timeout 60";
@@ -62,19 +85,19 @@ const TRANSCRIBING = [...READY, ["start", "a", "type", "ok"], ["ran", "start", 0
 const CASES = [
     ...[["server", false, false], ["sink", false, true], ["source", true, false]].map(([part, output, input]) =>
         ["a missing PipeWire " + part + " delays daemon launch",
-            [["audio", output, input], ...READY.slice(0, -1)],
+            [["audio", output, input], ...READY.slice(0, -2)],
             { daemon: "starting", child: "none", timer: "audio" }, null]),
     ["PipeWire readiness resumes the waiting startup once",
-        [["audio", false, false], ...READY.slice(0, -1), "|", ["audio", true, true], ["audio", true, true]],
+        [["audio", false, false], ...READY.slice(0, -2), "|", ["audio", true, true], ["audio", true, true]],
         { daemon: "starting", child: "running", timer: "none" }, ["timer=0", "daemon", "follow"]],
     ["a missing audio server fails at the startup deadline without a child",
-        [["audio", false, false], ...READY.slice(0, -1), "|", ["deadline"], ["audio", true, true]],
+        [["audio", false, false], ...READY.slice(0, -2), "|", ["deadline"], ["audio", true, true]],
         { daemon: "failed", child: "none", timer: "none" }, ["log", "abort"]],
     ["the last holder release disarms the audio startup deadline",
-        [["audio", false, false], ...READY.slice(0, -1), "|", ["release", "a"], ["audio", true, true]],
+        [["audio", false, false], ...READY.slice(0, -2), "|", ["release", "a"], ["audio", true, true]],
         { daemon: "absent", child: "none", timer: "none" }, ["abort", "timer=0"]],
     ["restart while waiting disarms that deadline before probing again",
-        [["audio", false, false], ...READY.slice(0, -1), "|", ["restart", "ok"]],
+        [["audio", false, false], ...READY.slice(0, -2), "|", ["restart", "ok"]],
         { daemon: "starting", child: "none", timer: "none" }, ["abort", "timer=0", PROBE_RUN]],
     ["a sink change during shutdown cannot overwrite the stop grace",
         [...READY, ["restart", "ok"], "|", ["audio", false, false], ["exited", 0]],
@@ -86,7 +109,7 @@ const CASES = [
         [...READY, ["audio", true, false], "|", ["start", "a", "type", "refused: dictation=audio-unavailable"]],
         { daemon: "ready", holder: "" }, []],
     ["a capture-only setup starts without a sink when feedback is off",
-        [["audio", false, true], ["lease", "a"], PROBE, ...CONFIG.slice(0, -1), ["ran", "audio.feedback.enabled", 0, "false\n"], ...SETUP, ["ran", "directory", 0, ""], "|", ["ran", "clean", 0, ""]],
+        [["audio", false, true], ["lease", "a"], ...PROBE, ...CONFIG.slice(0, -1), ["ran", "audio.feedback.enabled", 0, "false\n"], ...SETUP, "|", DIRECTORY],
         { daemon: "starting", child: "running" }, ["daemon", "follow"]],
     ["a daemon flood leaves one failed state without retrying",
         [...READY, "|", ["exited", 74], ["unfollowed", 74]],
@@ -133,23 +156,83 @@ const CASES = [
             ["start", "b", "text", "refused: dictation=engine-busy state=unread"], ["ran", "stop", 0, answer("ok", "cancelled words")],
             ["ran", "cancel", 0, ""], ["ran", "remove", 0, ""], read("idle"), ["start", "b", "text", "ok"]],
         { holder: "b", mode: "text" }, [READ, "timer=209000", TEXT_START.replace("/1.txt", "/2.txt")]],
-    ["a lease probes for a daemon before it starts one",
+    ["a lease checks the version before any other command",
         ["|", ["lease", "a"]],
         { daemon: "starting", child: "none" }, [PROBE_RUN]],
+    ["an outdated tool offers Update before inventory or config",
+        [["lease", "a"], "|", ["ran", "probe", 0, "voxtype 1.4.5\n"], ["start", "a", "type", "refused: dictation=daemon-absent"]],
+        { daemon: "absent", child: "none", setup: { engine: "", model: "", version: "voxtype 1.4.5", compiled: false, installed: false, update: true } }, []],
+    ["an unreadable version admits no child",
+        [["lease", "a"], "|", ["ran", "probe", 0, "voxtype\n"]],
+        { daemon: "failed", child: "none", setup: null }, ["log", "abort"]],
+    ...[
+        ["exact format offer", REMOVED, "migration"],
+        ["cached target", { ...REMOVED, offers: [{ ...FORMAT, download_bytes: 0 }] }, "migration"],
+        ["other source", { ...REMOVED, current: { ...REMOVED.current, model: "parakeet-tdt-0.6b-v2" } }, "retired"],
+        ["other target", { ...REMOVED, offers: [{ ...FORMAT, model: "parakeet-ultra-Q8_0.gguf" }] }, "retired"],
+        ["larger download", { ...REMOVED, offers: [{ ...FORMAT, download_bytes: 740363168 }] }, "retired"],
+        ["ordinary offer only", { ...REMOVED, offers: REPORT.offers }, "retired"]
+    ].map(([label, report, flag]) => [
+        label + " blocks even an installed model",
+        [...blocked(report), "|", SETUP[3], ["start", "a", "text", "refused: dictation=daemon-absent"]],
+        { daemon: "absent", child: "none", setup: { engine: "parakeet", model: report.current.model, version: "voxtype 2.0.0", compiled: true, installed: true, [flag]: true } }, []
+    ]),
+    ["a successful migration rereads setup and starts the new model",
+        [...blocked(REMOVED), SETUP[3], ["restart", "ok"], ...STARTED],
+        { daemon: "ready", child: "running", model: MODEL_NAME, setup: { engine: "parakeet", model: MODEL_NAME, version: "voxtype 2.0.0", compiled: true, installed: true } }, null],
+    ["an edit while blocked retires the old offer",
+        [...blocked(REMOVED), SETUP[3], "|", ["changed"]],
+        { daemon: "starting", child: "none", setup: null }, ["abort", PROBE_RUN]],
+    ...[
+        ["ran", "migrate", 1, ""], ["ran", "migrate", 0, "bad-json"], migrate({}),
+        migrate({ ...REPORT, removal_notice: undefined }), migrate({ ...REPORT, removal_notice: {} }),
+        migrate({ ...REPORT, offers: [null] }), migrate(REMOVED)
+    ].map(event => [
+        "unreadable or stale migration report blocks startup",
+        [["lease", "a"], ...PROBE, ...CONFIG, MODEL, "|", event],
+        { daemon: "failed", child: "none", setup: null }, ["log", "abort"]
+    ]),
+    ["an edit during the migration read restarts before publishing the old result",
+        [["lease", "a"], ...PROBE, ...CONFIG, MODEL, ["changed"], "|", migrate(REMOVED)],
+        { daemon: "starting", child: "none", setup: null }, [PROBE_RUN]],
     ["the probe's explicit null reads the config, one key at a time",
-        [["lease", "a"], "|", PROBE, CONFIG[0]],
+        [["lease", "a"], VERSION, "|", PROBE[1], CONFIG[0]],
         { daemon: "starting", child: "none" }, ["run:voxtype config get audio.max_duration_secs", "run:voxtype config get engine"]],
-    ["the last start step removes the killed daemon's state file before the child starts",
-        [["lease", "a"], PROBE, ...CONFIG, ...SETUP, "|", ["ran", "directory", 0, ""]],
-        { daemon: "starting", child: "none" }, ["run:rm -f -- " + STATE_PATH]],
-    ["the clean step starts the daemon and its follower",
-        [["lease", "a"], PROBE, ...CONFIG, ...SETUP, ["ran", "directory", 0, ""], "|", ["ran", "clean", 0, ""]],
+    ["the directory step starts the daemon and its follower",
+        [["lease", "a"], ...PROBE, ...CONFIG, ...SETUP, "|", DIRECTORY],
         { daemon: "starting", child: "running" }, ["daemon", "follow"]],
-    ["the follower's idle reads the daemon ready, with what the config and the line name",
+    ["the follower alone cannot admit a recording",
+        [...READY.slice(0, -2), "|", ["status", line("idle")], ["start", "a", "type", "refused: dictation=daemon-starting"]],
+        { daemon: "starting", backend: "" }, ["run:voxtype status --extended --format json"]],
+    ...[
+        ["not ready", extended({ dictation: { ready: false } }), true],
+        ["missing readiness", extended({ dictation: undefined }), true],
+        ["failed preload", extended({ tooltip: "Voxtype is running, but the model failed to load. Run: voxtype doctor" }), true],
+        ["stopped", extended({ alt: "stopped" }), false],
+        ["different model", extended({ model: OLD_NAME }), false],
+        ["failed status command", ["ran", "readiness", 1, ""], false]
+    ].map(([label, event, loadFailed]) => [
+        label + " after idle stops the child",
+        [...READY.slice(0, -1), "|", event],
+        { daemon: "failed", child: "stopping", backend: "", setup: {
+            engine: "parakeet", model: MODEL_NAME, version: "voxtype 2.0.0", compiled: true, installed: true,
+            ...(loadFailed ? { loadFailed: true } : {})
+        } }, ["log", ...END]
+    ]),
+    ["retry clears the failed load before reading the new model",
+        [...READY.slice(0, -1), extended({ dictation: { ready: false } }), ["exited", 0], "|", ["start", "a", "type", "refused: dictation=daemon-starting"]],
+        { daemon: "starting", setup: null, holder: "" }, ["abort", PROBE_RUN]],
+    ["a newer follower word survives the startup read",
+        [...READY.slice(0, -1), "|", ["status", line("transcribing")], extended({})],
+        { daemon: "ready", phase: "transcribing", backend: "Native CPU (AVX2)" }, []],
+    ["an edit during preload restarts on the child's exit even if the old model failed",
+        [...READY.slice(0, -1), ["changed"], "|", extended({ dictation: { ready: false } }), ["exited", 0]],
+        { daemon: "starting", child: "none", setup: null }, [...END, "timer=0", PROBE_RUN]],
+    ["the extended read supplies the backend after the follower reports idle",
         [...READY],
-        { daemon: "ready", phase: "idle", holder: "", engine: "parakeet", model: "parakeet-tdt-0.6b-v3", device: "default" }, null],
+        { daemon: "ready", phase: "idle", holder: "", engine: "parakeet", model: MODEL_NAME, device: "default", backend: "Native CPU (AVX2)" }, null],
     ["the follower's stopped, printed before the daemon holds its lock, is not ready",
-        [["lease", "a"], PROBE, ...CONFIG, ...SETUP, ["ran", "directory", 0, ""], ["ran", "clean", 0, ""], ["status", line("stopped")]],
+        [["lease", "a"], ...PROBE, ...CONFIG, ...SETUP, DIRECTORY, ["status", line("stopped")]],
         { daemon: "starting" }, null],
     ["a second lease starts nothing",
         [...READY, "|", ["lease", "b"]],
@@ -170,35 +253,35 @@ const CASES = [
         [...READY, ["release", "a"], ["lease", "b"], "|", ["exited", 0]],
         { daemon: "starting", child: "none" }, ["timer=0", PROBE_RUN]],
     ["a daemon that answers the probe reads elsewhere and starts nothing",
-        [["lease", "a"], FOREIGN, ...CONFIG, ...SETUP.slice(0, -1), "|", SETUP[3], ["start", "a", "type", "refused: dictation=daemon-elsewhere"]],
+        [["lease", "a"], ...FOREIGN, ...CONFIG, ...SETUP.slice(0, -1), "|", SETUP[3], ["start", "a", "type", "refused: dictation=daemon-elsewhere"]],
         { daemon: "elsewhere", child: "none" }, []],
     ["foreign liveness survives stopped readiness and prevents cleanup and launch",
-        [["lease", "a"], FOREIGN, ["status", line("stopped")], ...CONFIG, ...SETUP.slice(0, -1), "|", SETUP[3]],
-        { daemon: "elsewhere", child: "none", setup: { engine: "parakeet", model: "parakeet-tdt-0.6b-v3", version: "voxtype 1.1.0", compiled: true, installed: true } }, []],
+        [["lease", "a"], ...FOREIGN, ["status", line("stopped")], ...CONFIG, ...SETUP.slice(0, -1), "|", SETUP[3]],
+        { daemon: "elsewhere", child: "none", setup: { engine: "parakeet", model: MODEL_NAME, version: "voxtype 2.0.0", compiled: true, installed: true } }, []],
     ["a foreign daemon followed by unreadable setup returns failure without cleanup or launch",
-        [["lease", "a"], FOREIGN, "|", ["ran", "audio.max_duration_secs", 1, ""]],
+        [["lease", "a"], ...FOREIGN, "|", ["ran", "audio.max_duration_secs", 1, ""]],
         { daemon: "failed", child: "none" }, ["log", "abort"]],
     ...["", "bad-json", "null", "[]", "{}", '{"daemon_pid":"42"}', '{"daemon_pid":false}', '{"daemon_pid":0}', '{"daemon_pid":1}', '{"daemon_pid":-2}', '{"daemon_pid":2.5}', '{"daemon_pid":2147483648}'].map(out =>
         ["unreadable public liveness fails without cleanup or launch: " + out,
-            [["lease", "a"], "|", ["ran", "probe", 0, out]],
+            [["lease", "a"], VERSION, "|", ["ran", "inventory", 0, out]],
             { daemon: "failed", child: "none" }, ["log", "abort"]]),
     ["a liveness process that did not start fails without cleanup or launch",
-        [["lease", "a"], "|", ["ran", "probe", null, ""]],
+        [["lease", "a"], VERSION, "|", ["ran", "inventory", null, ""]],
         { daemon: "failed", child: "none" }, ["log", "abort"]],
     ["a probe that fails reads failed and starts nothing",
         [["lease", "a"], "|", ["ran", "probe", 1, ""]],
         { daemon: "failed", child: "none" }, ["log", "abort"]],
     ["a cap the config does not state fails the start",
-        [["lease", "a"], PROBE, ["ran", "audio.max_duration_secs", 0, "null\n"], CONFIG[1], CONFIG[2], CONFIG[3], CONFIG[4], "|", CONFIG[5]],
+        [["lease", "a"], ...PROBE, ["ran", "audio.max_duration_secs", 0, "null\n"], CONFIG[1], CONFIG[2], CONFIG[3], CONFIG[4], "|", CONFIG[5]],
         { daemon: "failed", child: "none" }, ["log", "abort"]],
     ["an output mode outside voxtype's set fails the start",
-        [["lease", "a"], PROBE, CONFIG[0], CONFIG[1], ["ran", "output.mode", 0, "weird\n"], CONFIG[3], CONFIG[4], "|", CONFIG[5]],
+        [["lease", "a"], ...PROBE, CONFIG[0], CONFIG[1], ["ran", "output.mode", 0, "weird\n"], CONFIG[3], CONFIG[4], "|", CONFIG[5]],
         { daemon: "failed", child: "none" }, ["log", "abort"]],
     ["an auto-submit value outside true and false fails the start",
-        [["lease", "a"], PROBE, CONFIG[0], CONFIG[1], CONFIG[2], ["ran", "output.auto_submit", 0, "maybe\n"], CONFIG[4], "|", CONFIG[5]],
+        [["lease", "a"], ...PROBE, CONFIG[0], CONFIG[1], CONFIG[2], ["ran", "output.auto_submit", 0, "maybe\n"], CONFIG[4], "|", CONFIG[5]],
         { daemon: "failed", child: "none" }, ["log", "abort"]],
     ["a smart auto-submit value outside true and false fails the start",
-        [["lease", "a"], PROBE, CONFIG[0], CONFIG[1], CONFIG[2], CONFIG[3], ["ran", "text.smart_auto_submit", 0, "maybe\n"], "|", CONFIG[5]],
+        [["lease", "a"], ...PROBE, CONFIG[0], CONFIG[1], CONFIG[2], CONFIG[3], ["ran", "text.smart_auto_submit", 0, "maybe\n"], "|", CONFIG[5]],
         { daemon: "failed", child: "none" }, ["log", "abort"]],
     ["a daemon that ends on its own while ready reads failed and arms the first retry",
         [...READY, "|", ["exited", 1]],
@@ -207,12 +290,12 @@ const CASES = [
         [...READY, ["exited", 1], "|", ["start", "a", "type", "refused: dictation=daemon-starting"]],
         { daemon: "starting", child: "none", holder: "", timer: "none" }, ["abort", "timer=0", PROBE_RUN]],
     ["a repaired tool reaches ready without accepting the refused recording",
-        [...READY, ["exited", 1], ["start", "a", "text", "refused: dictation=daemon-starting"], PROBE, ...CONFIG, ...SETUP,
-            ["ran", "directory", 0, ""], ["ran", "clean", 0, ""], "|", ["status", line("idle")]],
+        [...READY, ["exited", 1], ["start", "a", "text", "refused: dictation=daemon-starting"], ...PROBE, ...CONFIG, ...SETUP,
+            DIRECTORY, LIVE[0], "|", LIVE[1]],
         { daemon: "ready", child: "running", holder: "", mode: "" }, []],
     ["a fresh type start after repair keeps its requested mode",
-        [...READY, ["exited", 1], ["start", "a", "text", "refused: dictation=daemon-starting"], PROBE, ...CONFIG, ...SETUP,
-            ["ran", "directory", 0, ""], ["ran", "clean", 0, ""], ["status", line("idle")], "|", ["start", "a", "type", "ok"]],
+        [...READY, ["exited", 1], ["start", "a", "text", "refused: dictation=daemon-starting"], ...PROBE, ...CONFIG, ...SETUP,
+            DIRECTORY, ...LIVE, "|", ["start", "a", "type", "ok"]],
         { daemon: "ready", holder: "a", mode: "type" }, [TYPE_START]],
     ["pending user starts preserve holders without duplicate startup or recording effects",
         [...READY, ["lease", "b"], ["exited", 1], ["start", "a", "text", "refused: dictation=daemon-starting"], "|",
@@ -220,14 +303,14 @@ const CASES = [
         { daemon: "starting", child: "none", holders: ["a", "b"], holder: "", mode: "" }, []],
     ["release of the retrying holder leaves no recording intent for another holder",
         [...READY, ["lease", "b"], ["exited", 1], ["start", "a", "text", "refused: dictation=daemon-starting"], ["release", "a"],
-            PROBE, ...CONFIG, ...SETUP, ["ran", "directory", 0, ""], ["ran", "clean", 0, ""], "|", ["status", line("idle")]],
+            ...PROBE, ...CONFIG, ...SETUP, DIRECTORY, LIVE[0], "|", LIVE[1]],
         { daemon: "ready", holders: ["b"], holder: "", mode: "" }, []],
     ["continuing tool failure stays typed and launches nothing",
         [...READY, ["exited", 1], ["start", "a", "text", "refused: dictation=daemon-starting"], "|", ["ran", "probe", 1, ""],
             ["start", "a", "text", "refused: dictation=daemon-starting"], ["ran", "probe", 1, ""]],
         { daemon: "failed", child: "none", holder: "" }, ["log", "abort", "abort", PROBE_RUN, "log", "abort"]],
     ["continuing missing engine keeps its typed setup refusal on recovery",
-        [...READY, ["exited", 1], ["start", "a", "text", "refused: dictation=daemon-starting"], PROBE, ...CONFIG, ...SETUP.slice(0, -1), "|",
+        [...READY, ["exited", 1], ["start", "a", "text", "refused: dictation=daemon-starting"], ...PROBE, ...CONFIG, ...SETUP.slice(0, -1), "|",
             ["ran", "engines", 0, '[{"name":"parakeet","compiled":false}]'], ["start", "a", "text", "refused: dictation=daemon-absent"]],
         { daemon: "absent", child: "none", holder: "" }, []],
     ["an invalid mode cannot restart a failed daemon",
@@ -239,21 +322,21 @@ const CASES = [
     ["a mode that is neither type nor text is refused",
         [...READY, "|", ["start", "a", "paste", "refused: dictation=mode value=\"paste\""]],
         { holder: "" }, []],
-    ["mode type records with voxtype's own output",
+    ["mode type keeps voxtype's configured output and feedback",
         [...READY, "|", ["start", "a", "type", "ok"]],
         { holder: "a", mode: "type" }, [TYPE_START]],
     ["a start after a killed daemon reads starting until the new daemon's own word",
-        [["lease", "a"], PROBE, ...CONFIG, ...SETUP, ["ran", "directory", 0, ""], ["ran", "clean", 0, ""], ["status", line("stopped")], "|",
-            ["start", "a", "type", "refused: dictation=daemon-starting"], ["status", line("idle")]],
-        { daemon: "ready", phase: "idle", holder: "" }, []],
+        [["lease", "a"], ...PROBE, ...CONFIG, ...SETUP, DIRECTORY, ["status", line("stopped")], "|",
+            ["start", "a", "type", "refused: dictation=daemon-starting"], ...LIVE],
+        { daemon: "ready", phase: "idle", holder: "" }, ["run:voxtype status --extended --format json"]],
     ["a type start after a killed text recording passes the configured output",
-        [...TAKEN, ["exited", null], ["restart", "ok"], PROBE, ...CONFIG, ...SETUP, ["ran", "directory", 0, ""], ["ran", "clean", 0, ""], ["status", line("idle")], "|", ["start", "a", "type", "ok"]],
+        [...TAKEN, ["exited", null], ["restart", "ok"], ...PROBE, ...CONFIG, ...SETUP, DIRECTORY, ...LIVE, "|", ["start", "a", "type", "ok"]],
         { holder: "a", mode: "type" }, [TYPE_START]],
     ["a type start names the other configured values: file output, no auto-submit, smart auto-submit",
-        [["lease", "a"], PROBE, CONFIG[0], CONFIG[1], ["ran", "output.mode", 0, "file\n"], ["ran", "output.auto_submit", 0, "false\n"],
-            ["ran", "text.smart_auto_submit", 0, "true\n"], CONFIG[5], ...SETUP, ["ran", "directory", 0, ""], ["ran", "clean", 0, ""], ["status", line("idle")], "|", ["start", "a", "type", "ok"]],
+        [["lease", "a"], ...PROBE, CONFIG[0], CONFIG[1], ["ran", "output.mode", 0, "file\n"], ["ran", "output.auto_submit", 0, "false\n"],
+            ["ran", "text.smart_auto_submit", 0, "true\n"], CONFIG[5], ...SETUP, DIRECTORY, ...LIVE, "|", ["start", "a", "type", "ok"]],
         { holder: "a", mode: "type" }, ["run:voxtype record start --no-auto-submit --smart-auto-submit --file"]],
-    ["mode text records to a file and arms the cancel a second before the cap",
+    ["mode text suppresses feedback, records to a file and arms the cancel a second before the cap",
         [...READY, "|", ["start", "a", "text", "ok"]],
         { holder: "a", mode: "text" }, ["timer=209000", TEXT_START]],
     ["a second holder's start answers busy and names the holder",
@@ -268,6 +351,15 @@ const CASES = [
     ["a text stop waits for the transcript, hands it over and removes the file",
         [...READY, ["start", "a", "text", "ok"], ["ran", "start", 0, ""], ["status", line("recording")], "|", ["stop", "a", "ok"], ["ran", "stop", 0, answer("ok", "hello there")]],
         { holder: "", phase: "unread" }, ["timer=0", WAIT, "done:" + JSON.stringify({ kind: "text", text: "hello there" }), REMOVE, READ]],
+    ["a second recording starts immediately after the first transcript's idle read",
+        [...TAKEN, ["status", line("recording")], ["stop", "a", "ok"], ["status", line("transcribing")], "|",
+            ["ran", "stop", 0, answer("ok", "first")], ["ran", "remove", 0, ""], read("idle"),
+            ["start", "a", "text", "ok"], ["ran", "start", 0, ""], ["status", line("recording")],
+            ["stop", "a", "ok"], ["ran", "stop", 0, answer("ok", "second")], ["ran", "remove", 0, ""], read("idle")],
+        { holder: "", phase: "idle", model: MODEL_NAME, device: "default", backend: "Native CPU (AVX2)" },
+        ["done:" + JSON.stringify({ kind: "text", text: "first" }), REMOVE, READ,
+            "timer=209000", TEXT_START.replace("/1.txt", "/2.txt"), "check", "uncheck", "timer=0", WAIT,
+            "done:" + JSON.stringify({ kind: "text", text: "second" }), REMOVE.replaceAll("/1.txt", "/2.txt"), READ]],
     ["an empty transcript is handed over as empty",
         [...READY, ["start", "a", "text", "ok"], ["ran", "start", 0, ""], ["stop", "a", "ok"], "|", ["ran", "stop", 3, answer("empty", "")]],
         { holder: "" }, ["done:" + JSON.stringify({ kind: "empty" }), REMOVE, READ]],
@@ -282,7 +374,7 @@ const CASES = [
         { holder: "" }, ["done:" + JSON.stringify({ kind: "failed", reason: "stop status=timeout" }), CANCEL, REMOVE, READ]],
     ["a type stop hands over typed once the stop ran",
         [...READY, ["start", "a", "type", "ok"], ["ran", "start", 0, ""], "|", ["stop", "a", "ok"], ["ran", "stop", 0, ""]],
-        { holder: "" }, ["run:voxtype record stop", "done:" + JSON.stringify({ kind: "typed" }), READ]],
+        { holder: "" }, ["uncheck", "run:voxtype record stop", "done:" + JSON.stringify({ kind: "typed" }), READ]],
     ["a type stop that failed is handed over as failed",
         [...READY, ["start", "a", "type", "ok"], ["ran", "start", 0, ""], ["stop", "a", "ok"], "|", ["ran", "stop", 1, ""]],
         { holder: "" }, ["done:" + JSON.stringify({ kind: "failed", reason: "stop code=1" }), READ]],
@@ -306,7 +398,7 @@ const CASES = [
         { holder: "", timer: "none", phase: "unread" }, [READ]],
     ["the start after that cancel is taken once the daemon was read idle",
         [...CANCELLED, read("idle"), "|", ["start", "a", "text", "ok"], ["ran", "start", 0, ""], ["status", line("recording")]],
-        { holder: "a", timer: "cap", phase: "recording" }, ["timer=209000", TEXT_START.replace("/1.txt", "/2.txt"), "check"]],
+        { holder: "a", timer: "cap", phase: "recording" }, ["timer=209000", TEXT_START.replace("/1.txt", "/2.txt"), "check", "uncheck"]],
     ["the cancelled recording's lines, late, leave a recording whose start command has not ended",
         [...CANCELLED, read("idle"), ["start", "a", "text", "ok"], "|", ["status", line("recording")], ["status", line("idle")]],
         { holder: "a", timer: "cap" }, []],
@@ -316,15 +408,21 @@ const CASES = [
     ["a start command that ended 0 arms the start check",
         [...READY, ["start", "a", "text", "ok"], "|", ["ran", "start", 0, ""]],
         { holder: "a", phase: "idle" }, ["check"]],
+    ["a stop disarms the check of a start the follower has not confirmed",
+        [...READY, ["start", "a", "type", "ok"], "|", ["ran", "start", 0, ""], ["stop", "a", "ok"]],
+        { holder: "a" }, ["check", "uncheck", "run:voxtype record stop"]],
+    ["a follower recording before the start command ends needs no check",
+        [...READY, ["start", "a", "type", "ok"], ["status", line("recording")], "|", ["ran", "start", 0, ""]],
+        { holder: "a", phase: "recording" }, []],
     ["a start the daemon said nothing for is read once at the check, and its idle releases the holder for the next start",
         [...TAKEN, "|", ["checked"], read("idle"), ["start", "a", "text", "ok"]],
         { holder: "a", phase: "idle", timer: "cap" }, [READ, "timer=0", REMOVE, "timer=209000", TEXT_START.replace("/1.txt", "/2.txt")]],
     ["restart is taken once that read released the holder",
         [...TAKEN, ["checked"], read("idle"), "|", ["restart", "ok"]],
         { daemon: "starting", holder: "" }, END],
-    ["the check reads nothing once the follower said recording",
-        [...TAKEN, ["status", line("recording")], "|", ["checked"]],
-        { holder: "a", phase: "recording" }, []],
+    ["the follower's recording disarms the check once and no check reads",
+        [...TAKEN, "|", ["status", line("recording")], ["status", line("recording")], ["checked"]],
+        { holder: "a", phase: "recording" }, ["uncheck"]],
     ["the check reads nothing under a stop",
         [...TAKEN, ["stop", "a", "ok"], "|", ["checked"]],
         { holder: "a" }, []],
@@ -342,8 +440,8 @@ const CASES = [
             "|", ["status", line("recording")]],
         { holder: "", phase: "recording" }, []],
     ["a recording of the next daemon after the check's drop is not cancelled",
-        [...TAKEN, ["checked"], read("idle"), ["restart", "ok"], ["exited", 0], PROBE, ...CONFIG, ...SETUP, ["ran", "directory", 0, ""], ["ran", "clean", 0, ""],
-            ["status", line("idle")], "|", ["status", line("recording")]],
+        [...TAKEN, ["checked"], read("idle"), ["restart", "ok"], ["exited", 0], ...PROBE, ...CONFIG, ...SETUP, DIRECTORY,
+            ...LIVE, "|", ["status", line("recording")]],
         { daemon: "ready", holder: "", phase: "recording" }, []],
     ["the check's recording read keeps the recording",
         [...TAKEN, ["checked"], "|", read("recording")],
@@ -363,10 +461,10 @@ const CASES = [
         { daemon: "failed", child: "stopping" }, ["log", ...END]],
     ["a cancel discards the recording and its file",
         [...READY, ["start", "a", "text", "ok"], ["ran", "start", 0, ""], "|", ["cancel", "a", "ok"]],
-        { holder: "" }, [CANCEL, "timer=0", REMOVE]],
+        { holder: "" }, [CANCEL, "uncheck", "timer=0", REMOVE]],
     ["a release cancels that holder's recording and keeps the daemon",
         [...BOTH, ["start", "a", "text", "ok"], ["ran", "start", 0, ""], "|", ["release", "a"]],
-        { daemon: "ready", child: "running", holder: "", holders: ["b"] }, [CANCEL, "timer=0", REMOVE]],
+        { daemon: "ready", child: "running", holder: "", holders: ["b"] }, [CANCEL, "uncheck", "timer=0", REMOVE]],
     ["a release of the other holder leaves the recording",
         [...BOTH, ["start", "a", "text", "ok"], "|", ["release", "b"]],
         { holder: "a", holders: ["a"] }, []],
@@ -396,7 +494,7 @@ const CASES = [
         { daemon: "starting", child: "none" }, ["timer=0", PROBE_RUN]],
     ["the last release with a type recording ends the daemon at once",
         [...READY, ["start", "a", "type", "ok"], ["ran", "start", 0, ""], "|", ["release", "a"]],
-        { daemon: "absent", child: "stopping", holder: "", timer: "grace" }, END],
+        { daemon: "absent", child: "stopping", holder: "", timer: "grace" }, [...END, "uncheck"]],
     ["a failed daemon that still runs takes the text recording's cancel before it ends",
         [...TAKEN, ["stop", "a", "ok"], "|", ["unfollowed"]],
         { daemon: "failed", child: "stopping", holder: "", timer: "drain" }, ["log", "abort", CANCEL, "done:" + JSON.stringify({ kind: "failed", reason: "daemon-follower-ended" }), REMOVE, "timer=2000"]],
@@ -413,7 +511,7 @@ const CASES = [
         { daemon: "starting", child: "none", holder: "" }, ["abort", "timer=0", PROBE_RUN]],
     ["the deadline cancels a text recording",
         [...READY, ["start", "a", "text", "ok"], ["ran", "start", 0, ""], "|", ["deadline"]],
-        { holder: "" }, ["log", CANCEL, REMOVE]],
+        { holder: "" }, ["log", CANCEL, "uncheck", REMOVE]],
     ["a type recording arms no deadline",
         [...READY, "|", ["start", "a", "type", "ok"], ["ran", "start", 0, ""]],
         { holder: "a", timer: "none" }, [TYPE_START, "check"]],
@@ -424,13 +522,13 @@ const CASES = [
         [...READY, ["start", "a", "text", "ok"], "|", ["ran", "start", 1, ""]],
         { holder: "", phase: "unread" }, ["timer=0", REMOVE, READ]],
     ["a config value that cannot be read fails the start",
-        [["lease", "a"], PROBE, CONFIG[0], "|", ["ran", "engine", 1, ""]],
+        [["lease", "a"], ...PROBE, CONFIG[0], "|", ["ran", "engine", 1, ""]],
         { daemon: "failed", child: "none" }, ["log", "abort"]],
     ["an outside config change restarts a ready idle daemon once",
         [...READY, "|", ["changed"], ["changed"]],
         { daemon: "starting", child: "stopping" }, END],
     ["the daemon a config change restarted reads ready with no second restart",
-        [...READY, ["changed"], ["changed"], ["exited", 0], ...STARTED.slice(0, -1), "|", ["status", line("idle")]],
+        [...READY, ["changed"], ["changed"], ["exited", 0], ...STARTED.slice(0, -1), "|", extended({})],
         { daemon: "ready", child: "running" }, []],
     ["with no config change a recording's end restarts nothing",
         [...READY, ["start", "a", "type", "ok"], ["ran", "start", 0, ""], ["stop", "a", "ok"], "|", ["ran", "stop", 0, ""], read("idle")],
@@ -438,7 +536,7 @@ const CASES = [
     ["a config change during a recording restarts once the daemon is read idle after it",
         [...READY, ["start", "a", "type", "ok"], ["ran", "start", 0, ""], "|", ["changed"], ["stop", "a", "ok"], ["ran", "stop", 0, ""],
             ["status", line("transcribing")], ["status", line("idle")], read("idle")],
-        { daemon: "starting", child: "stopping", holder: "" }, ["run:voxtype record stop", "done:" + JSON.stringify({ kind: "typed" }), READ, ...END]],
+        { daemon: "starting", child: "stopping", holder: "" }, ["uncheck", "run:voxtype record stop", "done:" + JSON.stringify({ kind: "typed" }), READ, ...END]],
     ["a config change during a text recording the daemon ended leaves its file removed before the restart",
         [...TAKEN, ["status", line("recording")], "|", ["changed"], ["status", line("idle")], ["ran", "remove", 0, ""]],
         { daemon: "starting", child: "stopping", holder: "" }, ["timer=0", REMOVE, ...END]],
@@ -451,11 +549,11 @@ const CASES = [
     ["a file removal an abort dropped holds no later config restart",
         [...TAKEN, ["status", line("recording")], ["status", line("idle")], ["restart", "ok"], ["exited", 0], ...STARTED, "|", ["changed"]],
         { daemon: "starting", child: "stopping" }, END],
-    ["a config change while the start reads the config restarts once the daemon is ready",
-        [["lease", "a"], PROBE, CONFIG[0], ["changed"], ...STARTED.slice(2, -1), "|", ["status", line("idle")]],
-        { daemon: "starting", child: "stopping" }, END],
+    ["a config change while the start reads the config invalidates the old readings",
+        [["lease", "a"], ...PROBE, CONFIG[0], ["changed"], "|", CONFIG[1]],
+        { daemon: "starting", child: "none" }, [PROBE_RUN]],
     ["a config change before the start's probe ended is read by that start",
-        [["lease", "a"], ["changed"], ...STARTED.slice(0, -1), "|", ["status", line("idle")]],
+        [["lease", "a"], ["changed"], ...STARTED.slice(0, -1), "|", extended({})],
         { daemon: "ready", child: "running" }, []],
     ["the retry restarts the failed daemon from its probe",
         [...READY, ["exited", 1], "|", ["deadline"]],
@@ -485,8 +583,8 @@ const CASES = [
         [...READY, "|", ["restart", "ok"], ["exited", 0]],
         { daemon: "starting", child: "none" }, [...END, "timer=0", PROBE_RUN]],
     ["restart reads a daemon elsewhere again",
-        [["lease", "a"], FOREIGN, "|", ["restart", "ok"], PROBE],
-        { daemon: "starting", child: "none" }, ["abort", PROBE_RUN, "run:voxtype config get audio.max_duration_secs"]],
+        [["lease", "a"], ...FOREIGN, "|", ["restart", "ok"], ...PROBE],
+        { daemon: "starting", child: "none" }, ["abort", PROBE_RUN, "run:voxtype info variants --json", "run:voxtype config get audio.max_duration_secs"]],
     ["a daemon that ends under a waiting stop hands over failed",
         [...READY, ["start", "a", "text", "ok"], ["ran", "start", 0, ""], ["stop", "a", "ok"], "|", ["exited", 1]],
         { daemon: "failed", holder: "" }, ["unfollow", "log", "abort", "done:" + JSON.stringify({ kind: "failed", reason: "daemon-ended code=1" }), REMOVE, "timer=2000"]],
@@ -509,7 +607,7 @@ const word = e => e.kind === "run" ? "run:" + e.argv.join(" ") : e.kind === "tim
 // Runs EVENTS from the initial model: the last model, and the effects
 // after the `|` mark.
 function play(M, label, events) {
-    let model = M.initial(DIR, STATE_PATH, true, true), seen = null;
+    let model = M.initial(DIR, true, true), seen = null;
     for (const event of events) {
         if (event === "|") {
             seen = [];
@@ -526,6 +624,23 @@ function play(M, label, events) {
 }
 
 function verify(M) {
+    const { model: transcribing } = play(M, "completed stop", TRANSCRIBING);
+    assert.equal(transcribing.recording, null);
+    assert.equal(transcribing.pending, 0);
+    assert.equal(M.state(transcribing).phase, "transcribing");
+    const expiredCheck = M.checked(transcribing);
+    assert.equal(expiredCheck.model, transcribing, "the start check preserves the model after a completed stop");
+    assert.equal(expiredCheck.effects.length, 0, "the start check has no effects after a completed stop");
+
+    // A quiet source can take voxtype's entire warmup (2.0.0
+    // src/daemon.rs:800,2585-2594). Deliver the earlier event first.
+    const warm = ["status", line("recording")];
+    const check = [["checked"], read("idle")];
+    const events = M.CHECK_MS <= 1500 ? [...check, warm] : [warm, ["checked"]];
+    const { model: warmed, seen } = play(M, "quiet source", [...TAKEN, "|", ...events]);
+    assert.equal(M.state(warmed).holder, "a", "the start check keeps a recording after device warmup");
+    assert.equal(M.state(warmed).phase, "recording");
+    assert.deepEqual(seen.map(word), ["uncheck"], "confirmed recording stops the check without reading or cancelling");
     for (const [value, expected] of [[null, "absent"], [2, "elsewhere"], [2147483647, "elsewhere"]])
         assert.equal(M.ownershipOf(inventory(value)), expected, "public liveness PID domain: " + value);
     for (const [label, events, want, effects] of CASES) {
@@ -541,9 +656,9 @@ function verify(M) {
         ["unread models", "bad-json", ENGINES, true, false],
         ["unread engines", MODELS, "bad-json", false, true]
     ]) {
-        let model = M.initial(DIR, STATE_PATH, true, true);
+        let model = M.initial(DIR, true, true);
         const effects = [];
-        for (const [name, ...args] of [["lease", "a"], PROBE, ...CONFIG, ...SETUP.slice(0, 2), ["ran", "models", 0, models], ["ran", "engines", 0, engines]]) {
+        for (const [name, ...args] of [["lease", "a"], ...PROBE, ...CONFIG, ...SETUP.slice(0, 2), ["ran", "models", 0, models], ["ran", "engines", 0, engines]]) {
             const step = M[name](model, ...args);
             model = step.model;
             effects.push(...step.effects);
@@ -552,7 +667,7 @@ function verify(M) {
         assert.equal(model.child, "none", label + ": no child");
         assert.equal(model.daemon, "absent", label + ": absent daemon");
         const setup = JSON.parse(JSON.stringify(M.state(model).setup));
-        assert.deepEqual(setup, { engine: "parakeet", model: "parakeet-tdt-0.6b-v3", version: "voxtype 1.1.0", compiled, installed }, label + ": holders read the missing part");
+        assert.deepEqual(setup, { engine: "parakeet", model: MODEL_NAME, version: "voxtype 2.0.0", compiled, installed }, label + ": holders read the missing part");
         const held = M.state(model).setup;
         assert.notEqual(held, model.setup, label + ": setup is a copy");
         assert.equal(Object.isFrozen(held), true, label + ": setup is immutable");
@@ -561,12 +676,25 @@ function verify(M) {
     // The smoke rows read this keyed line from the shell's log.
     const bound = play(M, "the bound's reason", [...READY, ...CRASH, ...CRASH, ...CRASH, "|", ["exited", 1]]).seen.filter(e => e.kind === "log");
     assert.deepEqual(bound.map(e => e.line), ["dictation: daemon=failed reason=ended code=1"], "the daemon left failed at the bound logs its reason");
-    assert.throws(() => M.release(M.initial(DIR, STATE_PATH, true, true), "a"), /release by a which holds none/, "a release with no lease is an error");
-    assert.throws(() => M.start(M.initial(DIR, STATE_PATH, true, true), "a", "type"), /start by a which holds no lease/, "a start with no lease is an error");
-    assert.deepEqual(Object.keys(JSON.parse(JSON.stringify(M.record(M.initial(DIR, STATE_PATH, true, true))))).sort(), ["child", "daemon", "holder", "holders", "mode"], "the lending record holds no path and no text");
+    assert.throws(() => M.release(M.initial(DIR, true, true), "a"), /release by a which holds none/, "a release with no lease is an error");
+    assert.throws(() => M.start(M.initial(DIR, true, true), "a", "type"), /start by a which holds no lease/, "a start with no lease is an error");
+    assert.deepEqual(Object.keys(JSON.parse(JSON.stringify(M.record(M.initial(DIR, true, true))))).sort(), ["child", "daemon", "holder", "holders", "mode"], "the lending record holds no path and no text");
 }
 
-verify(load(file));
+// The extended follower can deliver transcribing after the post-stop
+// idle read (VGS-2988 Home comparison). Exercise the shipped transport
+// once against a finite child that reports the actual arguments it got.
+function verifyFollower(scratch) {
+    for (const name of ["pw-play", "voxtype"])
+        fs.writeFileSync(path.join(scratch, name), '#!/bin/sh\nprintf "%s\\n" "$*"\n', { mode: 0o700 });
+    const helper = path.join(__dirname, "..", "bin", "vgshell-dictation");
+    // loads: bin/lib/voxtype.sh bin/lib/voxtype.py -- the follower transport invokes the supervisor through its shell library
+    const argv = execFileSync(helper, ["follow"], {
+        env: { PATH: scratch + path.delimiter + process.env.PATH, HOME: scratch },
+        encoding: "utf8", timeout: 15000
+    });
+    assert.equal(argv.trim(), "status --follow --format json", "the follower reads only the live phase");
+}
 
 // [label, the text to replace, its replacement]: each must turn the suite red.
 const CONTROLS = [
@@ -584,7 +712,6 @@ const CONTROLS = [
     ["engine compiled reading is required", 'return row.compiled === true;', 'return true;'],
     ["model installed reading is required", 'row.name === wanted && row.installed === true', 'row.name === wanted'],
     ["holders cannot change the core setup record", 'Object.freeze(Object.assign({}, s.setup))', 's.setup'],
-    ["today's reading of the old state file is removed before the child starts", '        step(s, effects, CLEAN);\n        return;', '        s.step = "child";\n        s.child = "running";\n        effects.push({ kind: "daemon" }, { kind: "follow" });\n        return;'],
     ["the deadline cancels a text recording", '        cancelRecording(t, effects, "");\n    } else if (timer === "grace"', '    } else if (timer === "grace"'],
     ["a text recording arms the deadline", '        setTimer(t, effects, "cap", (t.maxSecs - CAP_MARGIN_S) * 1000);\n', ""],
     ["the deadline is a second before the cap", "var CAP_MARGIN_S = 1;", "var CAP_MARGIN_S = 0;"],
@@ -616,9 +743,10 @@ const CONTROLS = [
     ["streaming is published as recording", '    return read.word === "streaming" ? "recording" : read.word;', "    return read.word;"],
     ["a state that is no word voxtype prints is not taken", '    if (read === null || (LIVE.indexOf(read.word) === -1 && read.word !== "stopped")) return null;', "    if (read === null) return null;"],
     ["a config read that fails fails the start", "    if (code !== 0) {\n        fail(s, effects, tag + ", "    if (code !== 0 && tag === PROBE) {\n        fail(s, effects, tag + "],
-    ["a taken start arms the check", '            r.phase = "recording";\n            effects.push({ kind: "check" });', '            r.phase = "recording";'],
-    ["the check reads a daemon that said nothing", '    if (r !== null && r.phase === "recording" && t.status === "idle") command(t, effects, STATE, STATUS_ARGV);', ""],
-    ["the check reads nothing once the daemon said recording", 'r.phase === "recording" && t.status === "idle") command(', 'r.phase === "recording") command('],
+    ["a taken start arms the check", '                effects.push({ kind: "check" });', ""],
+    ["the check allows for device warmup", "var CHECK_MS = 1500 + 1000;", "var CHECK_MS = 1000;"],
+    ["the check reads a daemon that said nothing", '\n    command(t, effects, STATE, STATUS_ARGV);', ""],
+    ["the check reads nothing once the daemon said recording", '    if (word !== "idle") disarmStartCheck(t, effects);', ""],
     ["today's ran keeps a start the daemon read idle under", '            drop(t, effects, "");\n            t.late = true;\n', '            t.late = true;\n'],
     ["an idle read keeps a recording being stopped", 'if (read === "idle" && r !== null && r.phase === "recording" && t.status === "idle") {', 'if (read === "idle" && r !== null && t.status === "idle") {'],
     ["a recording the check dropped that begins late is cancelled", '    if (t.status === "recording" && t.recording === null && t.late) {', "    if (false) {"],
@@ -634,13 +762,14 @@ const CONTROLS = [
     ["source readiness gates capture", '    else if (!t.inputReady) answer = "refused: dictation=audio-unavailable";\n', ''],
     ["the follower's stopped is not ready", '    if (word === "stopped") return { model: t, effects: effects };\n', ""],
     ["an unreadable cap fails the start", '    if (!Number.isInteger(secs) || secs <= CAP_MARGIN_S) return "config max_duration_secs=" + JSON.stringify(s.config["audio.max_duration_secs"]);\n', ""],
-    ["an outside config change is stale for a ready daemon", 'if (t.daemon === "ready" || (t.daemon === "starting" && t.step !== "exit" && t.step !== PROBE)) t.stale = true;', 'if (t.daemon === "starting" && t.step !== "exit" && t.step !== PROBE) t.stale = true;'],
-    ["a change during the start's reads is stale", 'if (t.daemon === "ready" || (t.daemon === "starting" && t.step !== "exit" && t.step !== PROBE)) t.stale = true;', 'if (t.daemon === "ready") t.stale = true;'],
-    ["a start that has read nothing yet takes the change itself", ' && t.step !== "exit" && t.step !== PROBE)) t.stale = true;', ')) t.stale = true;'],
+    ["an outside config change is stale for a ready daemon", 'if (t.daemon === "ready" || (t.daemon === "starting" && t.step !== "exit" && t.step !== PROBE && t.step !== "inventory")) t.stale = true;', 'if (t.daemon === "starting" && t.step !== "exit" && t.step !== PROBE) t.stale = true;'],
+    ["a change during the start's reads is stale", 'if (t.daemon === "ready" || (t.daemon === "starting" && t.step !== "exit" && t.step !== PROBE && t.step !== "inventory")) t.stale = true;', 'if (t.daemon === "ready") t.stale = true;'],
+    ["a start that has read nothing yet takes the change itself", ' && t.step !== "exit" && t.step !== PROBE && t.step !== "inventory")) t.stale = true;', ')) t.stale = true;'],
     ["each start reads the config afresh", '    s.daemon = "starting";\n    s.stale = false;\n', '    s.daemon = "starting";\n'],
     ["the config restart waits for an idle daemon", ' || phase(s) !== "idle" || s.removing > 0) return', ' || s.removing > 0) return'],
     ["a daemon read idle after its recording takes the config restart", '        stepped(t, effects, tag, code, out);\n    }\n    return refresh(t, effects);', '        stepped(t, effects, tag, code, out);\n    }\n    return { model: t, effects: effects };'],
-    ["a daemon that reads ready takes the config restart", '    drained(t, effects);\n    return refresh(t, effects);', '    drained(t, effects);\n    return { model: t, effects: effects };'],
+    ["a retired model starts no daemon", 's.elsewhere || s.config.migration !== "current" ||', 's.elsewhere ||'],
+    ["the preload marker overrides setup readiness", '!read.ready || read.unavailable', '!read.ready'],
     ["a ready daemon's end arms the retry", '            setTimer(t, effects, "retry", RETRY_MS[t.retries]);\n', ""],
     ["only a ready daemon's end retries", 'var retry = t.daemon === "ready" && code', "var retry = code"],
     ["a flood is not retried", ' && code !== 74 && t.retries', " && t.retries"],
@@ -653,6 +782,8 @@ const CONTROLS = [
 ];
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "test-dictation-model-")));
 try {
+    verifyFollower(scratch);
+    verify(load(file));
     const source = fs.readFileSync(file, "utf8");
     for (const [label, needle, replacement] of CONTROLS) {
         assert.equal(source.split(needle).length - 1, 1, `control pattern occurs once: ${label}`);

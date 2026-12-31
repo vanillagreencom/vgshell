@@ -41,7 +41,7 @@
 # waits under them; Settings draws
 # Configure and Details Choose model, which are no setup screens and whose
 # `requires` name voxtype, taking a press, which asks for voxtype first;
-# Details states no status of voxtype, missing or found. Once set up,
+# Details reports the live speech backend. Once set up,
 # dictation leaves the group. Install raises the
 # notice for voxtype and its bridge, and its Install hands the terminal
 # voxtype-bin through the AUR helper, the row puts the stubs back as the
@@ -49,7 +49,10 @@
 # then has the core start its daemon, and dictation offers Set up, which
 # opens `core/dictation-setup`; its end with code 0 starts the daemon
 # again, Voice reads the model the stub then reports, and the step
-# leaves the group. Its control: the core's daemon ended by the row brings
+# leaves the group. A separate legacy fixture starts with voxtype 1.4.5.
+# Update replaces it in place. The next read offers migration alone, and
+# the row supplies the new model while the migration terminal is held.
+# Its control: the core's daemon ended by the row brings
 # the step back with Set up, and Set up's run takes it away again. With a
 # stand-in daemon the row starts, as a voxtype user unit runs one, Voice
 # reads the daemon elsewhere and the group offers Stop the other voxtype,
@@ -373,8 +376,10 @@ print("focused" if ok else "wrong-output")
 }
 # Bridge children of the shell: the host's own command by its executable,
 # and the stand-in by any argument naming voxtype-audio-bridge, the bare
-# name the service hands setpriv and env or the stub's path; shell=gone
-# when the shell itself is gone, so no absence reads true against it.
+# name the service hands setpriv and env or the stub's path. A counted
+# bridge's Bash forks can inherit its command line. Skip that branch of
+# the process tree so those forks do not count as another bridge.
+# shell=gone when the shell itself is gone, so no absence reads true against it.
 voice_bridges() {
   python3 - "$shell_pid" <<'PY'
 import pathlib, sys
@@ -385,15 +390,16 @@ pending, stand_in, host = [int(sys.argv[1])], 0, 0
 while pending:
     pid = pending.pop()
     try:
-        pending.extend(map(int, pathlib.Path(f"/proc/{pid}/task/{pid}/children").read_text().split()))
         args = pathlib.Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace").split("\0")
         executable = pathlib.Path(f"/proc/{pid}/exe").resolve().name
+        if executable == "voxtype-audio-bridge":
+            host += 1
+        elif any(arg.endswith("voxtype-audio-bridge") for arg in args):
+            stand_in += 1
+        else:
+            pending.extend(map(int, pathlib.Path(f"/proc/{pid}/task/{pid}/children").read_text().split()))
     except (FileNotFoundError, ProcessLookupError):
         continue
-    if executable == "voxtype-audio-bridge":
-        host += 1
-    elif any(arg.endswith("voxtype-audio-bridge") for arg in args):
-        stand_in += 1
 print(f"stand-in={stand_in} host={host}")
 PY
 }
@@ -693,7 +699,7 @@ expect_poll "one daemon and one follower run, children of the shell" "daemon=1 f
 expect_poll "Voice reads the core's daemon ready" "ready idle -" voice_state
 expect_poll "Set up is withheld while dictation is ready" none voice_setup_offered
 voice_to recording "Voice's first recording"
-expect_poll "the recording reaches plugin status" '["dictation", "model", "otherService", "setup"]' voice_status_value
+expect_poll "the recording reaches plugin status" '["backend", "dictation", "model", "otherService", "setup"]' voice_status_value
 expect_poll "the recording state reaches the bar widget" '"recording"' voice_dictation
 expect "the recording mic draws the shell's accent" same voice_mic_tone
 expect "control: the same reader tells the mic from the info tone" differs voice_mic_tone_control
@@ -1154,7 +1160,7 @@ print(json.dumps({"action": v["action"] or "none", "lines": len(want), "drawn": 
 # Control: Voice's own Setup value with its last line changed.
 voice_setup_value_changed() { ipc smoke readInstance service vgs.voice setupValue | py_reply 'import json,sys; v=json.load(sys.stdin); v["lines"][-1] += " (changed)"; print(json.dumps(v))'; }
 voice_setup_needed='{"kind": "todo", "chips": [], "buttons": [["Set up", true]]}'
-voice_setup_waiting='{"kind": "waiting", "chips": [], "buttons": [["Set up", false]]}'
+voice_setup_waiting='{"kind": "waiting", "chips": [], "buttons": []}'
 voice_setup_ready=rows=0
 # The shown tab's Configure and Choose model, each as whether it is
 # drawn, then whether it takes a press. Configure is a More settings
@@ -1276,7 +1282,7 @@ settings_page_close vgs.voice
 settings_page_open vgs.voice
 voice_tools_missing='[["voxtype", "todo", ["Install"]], ["voxtype-audio-bridge", "todo", ["Install"]]]'
 expect_poll "each missing required tool has a row with its install" "$voice_tools_missing" voice_tools_rows
-expect_poll "dictation waits for its tools, its action greyed" "$voice_setup_waiting" voice_setup_section
+expect_poll "dictation waits for its tools" "$voice_setup_waiting" voice_setup_section
 expect_poll "Settings draws Configure alone, taking a press without voxtype" "drawn enabled, absent absent" voice_screens
 settings_tab_click Details || fail "the click on Voice Details failed"
 expect_poll "Details draws Choose model alone, taking a press without voxtype" "absent absent, drawn enabled" voice_screens
@@ -1607,6 +1613,60 @@ expect_poll "nothing is offered after the stop-other control" none voice_setup_o
 expect "the shell is still the one that ran before the step" "$voice_shell_started" voice_shell_start
 expect "disabling Voice after the setup rows is allowed" ok ipc shell setPluginEnabled vgs.voice false
 expect_poll "disabling Voice after the setup rows ends the core's daemon" "daemon=0 follower=0 other=0" dictation_processes all
+
+# The terminal stand-in records the two presses. Change the fixture's
+# version and model only while their respective runs are held.
+voice_forget
+rm -f -- "${voice_installed:?}"
+mkdir -p -- "$voice_config_dir"
+printf '%s\n' 'engine = "parakeet"' '[parakeet]' 'model = "parakeet-tdt-0.6b-v3"' 'model_type = "tdt"' >"$voice_config"
+printf '%s\n' parakeet-tdt-0.6b-v3 >"$sandbox/voxtype-model"
+printf '%s\n' 1.4.5 >"$sandbox/voxtype-version"
+rescan "the old voxtype is on PATH"
+expect "Voice enables with the old voxtype" ok ipc shell setPluginEnabled vgs.voice true
+expect_poll "the tool row reads the old version" outdated voice_requirement voxtype
+expect_poll "the core blocks the old tool" update voice_setup_offered
+expect "a start with the old tool is refused" "refused: dictation=daemon-absent" voice_toggle
+expect_poll "the refusal opens Voice Settings" '"vgs.voice/Settings"' ipc smoke readInstance window vgs.settings shownPage
+expect_poll "the old version has one Update action" '[["voxtype", "todo", ["Update"]]]' voice_tools_rows
+expect "only the tool needs attention" rows=0 voice_setup_section
+expect "the old version starts no daemon" none voice_noted
+forget_record
+settings_press --type Button Update Field voxtype || fail "the voxtype Update press failed"
+expect_poll "the notice asks to update voxtype alone" '["vgs.voice", ["voxtype"], ["voxtype"], false]' notice_shown
+expect_poll "the Update notice holds the keyboard" true ipc smoke noticeFocused
+hold_runs
+type_keys -k Return || fail "the Update notice did not take Return"
+expect_poll "Update hands the terminal the AUR package" "$(core_words core/requirements-update "Update requirements" org.vgs.tui pkg run update --manager aur voxtype-bin)" recorded
+printf '%s\n' 2.0.0 >"$sandbox/voxtype-version"
+release_runs
+expect_run_end "the voxtype update ends" core/requirements-update
+expect_poll "the update notice closes" null notice_shown
+expect_poll "the core rereads the model after an in-place update" migrate voice_setup_offered
+expect_poll "the tool leaves Needs attention" '[]' voice_tools_rows
+expect_poll "the old model offers migration alone" '{"kind": "todo", "chips": [], "buttons": [["Update speech model", true]]}' voice_setup_section
+expect "the migration row draws the download and change details" '{"action": "migrate", "lines": 2, "drawn": true}' voice_setup_lines
+expect "a start with the old model is refused" "refused: dictation=daemon-absent" voice_toggle
+expect "the old model starts no daemon" none voice_noted
+forget_record
+hold_runs
+settings_press --type Button "Update speech model" || fail "the migration press failed"
+expect_poll "the migration opens the fixed core command" "$(core_words core/dictation-migrate "Update speech model" org.vgs.tui dictation migrate)" recorded
+printf '%s\n' parakeet-tdt-0.6b-v3-Q8_0.gguf >"$sandbox/voxtype-model"
+touch -- "$voice_installed"
+release_runs
+expect_run_end "the model migration ends" core/dictation-migrate
+expect_poll "migration starts the daemon" "ready idle -" voice_state
+expect_poll "migration clears the Dictation row" rows=0 voice_setup_section
+expect "the core starts just one daemon" started voice_noted
+settings_tab_click Details || fail "the click on Voice Details after migration failed"
+expect_poll "Details shows the live backend" "drawn enabled" voice_screen Label "Native CPU (AVX2)"
+settings_page_close vgs.voice
+expect "Voice disables after migration" ok ipc shell setPluginEnabled vgs.voice false
+expect_poll "the migrated daemon ends" "daemon=0 follower=0 other=0" dictation_processes all
+rm -f -- "${sandbox:?}/voxtype-model" "${sandbox:?}/voxtype-version" "${voice_config:?}"
+rmdir -- "$voice_config_dir"
+
 # The stand-in's lock beside an ended holder: a child that ended under a
 # parent that never reaps it is written to voxtype.lock. It reads state Z
 # and still takes signal 0. Control first, while the lock names it: a copy

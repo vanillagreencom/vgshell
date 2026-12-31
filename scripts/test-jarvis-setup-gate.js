@@ -302,6 +302,10 @@ const SETUP = [
     ["ready yet missing", READY, ["agent-browser"], ["agent-browser"], ["agent-browser"]],
     ["two of three missing", ABSENT, ["node", "agent-browser", "chromium"], ["chromium", "node"], ["node", "chromium"]]
 ];
+const oldModel = { engine: "parakeet", model: "parakeet-tdt-0.6b-v3", version: "voxtype 2.0.0", compiled: true, installed: false, migration: true };
+const retiredModel = { ...oldModel, model: "parakeet-unified-en-0.6b", migration: false, retired: true };
+const oldTool = { engine: "", model: "", version: "voxtype 1.4.5", compiled: false, installed: false, update: true };
+const failedModel = { engine: "parakeet", model: "parakeet-tdt-0.6b-v3-Q8_0.gguf", version: "voxtype 2.0.0", compiled: true, installed: true, loadFailed: true };
 // The local voice's dictation recording: [label, the voice, the lent state,
 // the commands the scan misses, the cause the hello carries, the Voice
 // step's value (the cause's DICTATION entry, the withheld form, LOADING or
@@ -310,6 +314,14 @@ const SETUP = [
 // in the core. Set up dictation is offered where the core's setup applies;
 // another voxtype or another microphone is the user's to change in Voice.
 const DICTATION = [
+    ["old speech model", "local", { daemon: "absent", setup: oldModel }, [], "speech=dictation-migration", "entry", false],
+    ["retired speech model", "local", { daemon: "absent", setup: retiredModel }, [], "speech=dictation-retired", "entry", false],
+    ["old voxtype", "local", { daemon: "absent", setup: oldTool }, [], "speech=dictation-update", "entry", false],
+    ["failed model load", "local", { daemon: "failed", setup: failedModel }, [], "speech=dictation-load-failed", "entry", false],
+    ["ElevenLabs hears through the old model", "elevenlabs", { daemon: "absent", setup: oldModel }, [], "speech=dictation-migration", "entry", false],
+    ["another daemon holds the old model", "local", { daemon: "elsewhere", setup: oldModel }, [], "speech=dictation-elsewhere", "entry", false],
+    ["Realtime ignores the old model", "realtime", { daemon: "absent", setup: oldModel }, [], "", "done", false],
+    ["Gemini ignores the old tool", "gemini", { daemon: "absent", setup: oldTool }, [], "", "done", false],
     ["configured engine missing", "local", { daemon: "absent", device: "default", setup: { engine: "moonshine", model: "base", version: "voxtype 1.1.0", compiled: false, installed: true } }, [], "speech=dictation-absent", "named", true, ["moonshine"]],
     ["configured model missing", "local", { daemon: "absent", device: "default", setup: { engine: "moonshine", model: "base", version: "voxtype 1.1.0", compiled: true, installed: false } }, [], "speech=dictation-absent", "named", true, ["base"]],
     ["configured engine and model missing", "local", { daemon: "absent", device: "default", setup: { engine: "moonshine", model: "base", version: "voxtype 1.1.0", compiled: false, installed: false } }, [], "speech=dictation-absent", "named", true, ["moonshine", "base"]],
@@ -2299,7 +2311,8 @@ function verifyHomeDrift(gate, serviceSource) {
     assert.ok(opened && recheck && ask && deliver && intent, "the service's drift requests");
     const service = lifetime => {
         const sent = [];
-        const root = { shell: { status: {} }, lifetime: { kind: lifetime }, cause: "", child: { running: true }, driftWanted: false, sessionState: {},
+        const root = { shell: { status: {} }, lifetime: { kind: lifetime }, cause: "", child: { running: true }, driftWanted: false,
+            sessionState: {}, locked: false, dictationCause: "",
             sendIntent: name => sent.push(name), hello: () => sent.push("hello") };
         vm.runInNewContext("(function() { with(root) { root.askDrift = " + ask[0] + "; root.deliverDrift = " + deliver[0] + "; } })()", { root });
         return { root, sent };
@@ -3341,7 +3354,7 @@ const CONTROLS = [
     ["missing voxtype is not named", 'var ACTION_REQUIRES = { dictation: ["voxtype"] };', "var ACTION_REQUIRES = {};", "voxtype missing"],
     ["missing voxtype withholds Set up dictation", 'if (value.action === "dictation") { withheld.action = "dictation"; delete withheld.hint; }', 'if (false) withheld.action = "dictation";', "voxtype missing"],
     ["another voxtype offers setup", '"speech=dictation-elsewhere": { tone:',
-        '"speech=dictation-elsewhere": { action: "dictation", tone:', "another voxtype"],
+        '"speech=dictation-elsewhere": { action: "dictation", tone:', "another daemon holds the old model: the Voice step"],
     ["the holder omits a missing engine name", 'if (!setup.compiled) lines.push(', 'if (false) lines.push(', "the holder names"],
     ["the holder omits a missing model name", 'if (!setup.installed) lines.push(', 'if (false) lines.push(', "the holder names"],
     ["a failed daemon offers no setup", '"speech=dictation-failed": { tone: "warning", text: TO_DO, hint: "Set up dictation again", action: "dictation" },',
@@ -3358,7 +3371,7 @@ const CONTROLS = [
     ["every voice provider reads as Local", "hint: VOICE_ROUTES[setting] };", "hint: VOICE_ROUTES.local };", "the Voice provider hint"],
     ["the ElevenLabs voice runs no dictation", 'return provider === "local" || provider === "elevenlabs";', 'return provider === "local";', "ElevenLabs"],
     ["another device is no cause", 'return otherDevice(state) ? "speech=dictation-device" : "";', 'return "";', "another device"],
-    ["the Realtime voice takes the cause", 'if (!hearsLocally(provider) || state === null) return "";', 'if (state === null) return "";', "Realtime voice"],
+    ["the Realtime voice takes the cause", 'if (!hearsLocally(provider) || state === null) return "";', 'if (state === null) return "";', "Realtime ignores the old model: the cause"],
     ["the service starts another device", 'return otherDevice(state) ? "refused: dictation=device" : "";', 'return "";', "another device"],
     ["a step's named action is dropped", ': typeof value.action === "string" ? value : noAction(value);', ': noAction(value);', "the Voice step"],
     ["the key row offers another voice's keys", "return keys.filter(function (key) { return voice !== null && key.provider === voice.provider; })", "return keys.filter(function (key) { return key.provider === \"openai\"; })"],
@@ -3547,6 +3560,7 @@ try {
     console.log("test-jarvis-setup-gate: case=voice-field passed=true");
     const serviceSource = fs.readFileSync(serviceFile, "utf8");
     verifyDictationStart(serviceSource);
+    verifyDictationUpdate(serviceSource);
     // Its controls: a judge that opens the key editor beside a stored key,
     // and a choice handler that opens the download beside the editor.
     const gateSource = fs.readFileSync(file, "utf8");
@@ -4310,6 +4324,7 @@ function verifyCheckFailures(gate) {
 // dictation setup.
 function verifyDictation(gate, serviceSource) {
     const publishSetup = serviceSource.match(/^    function publishSetup\(answer\) \{\n[\s\S]*?^    \}/m);
+    const intent = serviceSource.match(/^    function intent\(name\) \{\n[\s\S]*?^    \}/m);
     assert.ok(publishSetup);
     for (const [label, voice, state, missing, cause, expect, offered, names] of DICTATION) {
         assert.equal(gate.dictationCause(voice, state), cause, label + ": the cause");
@@ -4338,9 +4353,94 @@ function verifyDictation(gate, serviceSource) {
         if (offered)
             assert.deepEqual(plain(judge.statusActionRequest(manifest, "vgs.jarvis", true, values, "setupVoice")),
                 { ok: true, kind: "core", name: "dictation-setup" }, label + ": the press opens the core's setup");
-        assert.equal(gate.dictationRefusal(state ?? { daemon: "absent", device: "" }), cause === "speech=dictation-device" ? "refused: dictation=device" : "",
+        const repair = Object.hasOwn(gate.DICTATION_REPAIRS, cause);
+        const refusal = cause === "speech=dictation-device" || repair
+            ? cause.replace("speech=dictation-", "refused: dictation=") : "";
+        if (!gate.hearsLocally(voice)) continue;
+        assert.equal(gate.dictationRefusal(state ?? { daemon: "absent", device: "" }), refusal,
             label + ": the start the service refuses itself");
+        if (repair) {
+            const problems = setupState.setupProblems(judge.statusRows(manifest, values), [], jarvisOn);
+            const step = problems.find(item => item.key === "setupVoice");
+            assert.deepEqual(plain(step.buttons), [], label + ": the Voice step offers no second action");
+            assert.deepEqual(plain(gate.dictationSetup({ action: "dictation" }, state)), voice_, label + ": a stale setup step keeps the same link");
+            const notices = [], sent = [];
+            const world = { ...SERVICE_IMPORTS, Gate: gate, shell, lifetime: { kind: "ready" }, cause: "", child: { running: true },
+                locked: false, dictationCause: cause, sendIntent: name => sent.push(name), notice: options => notices.push(plain(options)) };
+            const press = vm.runInNewContext("(" + intent[0] + ")", world);
+            const warning = { title: voice_.text, message: voice_.hint, tone: "warning", icon: "vgs-letter-j", transient: true };
+            press("talk-down");
+            press("talk-up");
+            press("talk-down");
+            assert.deepEqual(notices, [warning, warning], label + ": one linked warning on each Talk press");
+            assert.deepEqual(sent, ["talk-up"], label + ": only release reaches the daemon");
+            world.locked = true;
+            press("talk-down");
+            assert.equal(notices.length, 2, label + ": no repair notice while locked");
+            world.locked = false;
+            world.child.running = false;
+            press("talk-down");
+            assert.equal(notices.length, 3, label + ": the unavailable daemon gives one warning");
+            assert.equal(pageReference.parse(notices[2].message).page, "vgs.jarvis", label + ": the daemon warning links Jarvis");
+            const down = { ...plain(session.initial()), gate: { kind: "down", reason: "unconfigured" } };
+            const talk = session.reduce(down, { type: "talk-down", at: 1 });
+            assert.deepEqual(plain(talk.talk), { outcome: "refused", reason: "unconfigured" }, label + ": Talk is refused");
+            assert.deepEqual(plain(talk.effects), [], label + ": Talk starts no capture");
+            const bar = widget.view({ ...values, detail: { phase: session.phaseOf(talk.state), seq: 1, state: talk.state } }, null);
+            assert.deepEqual(plain(bar.tooltipDetails), [voice_.hint], label + ": the bar and Settings give the same link");
+            const fault = widget.faultText({ kind: "error", reason: cause, category: "other" }, "dictation", null);
+            assert.deepEqual(plain(fault), { title: voice_.text, action: voice_.hint }, label + ": a stale start names the same cause and link");
+        }
     }
+    const scan = { voxtype: oldTool.version };
+    const owner = judge.requirementOwner(manifest, { nvidia: { state: "absent" } });
+    const tools = judge.requirementRows(owner, [], scan);
+    const tool = tools.find(row => row.name === "voxtype");
+    assert.deepEqual([tool.optional, tool.floor, tool.state], [true, "2.0.0", "outdated"], "the local voice needs voxtype 2.0.0");
+    assert.equal(settings.besideRows([], tools).find(row => row.key === "tool:voxtype").setting, "localTier", "the tool sits beside Local voice model");
+    const button = settings.toolView(tool, null).button;
+    assert.deepEqual(plain([button.label, button.commands]), ["Update", ["voxtype"]], "the tool offers Update alone");
+    const notice = judge.noticeRequest(owner, [], scan, "offered", button.commands);
+    const view = judge.noticeView(owner, [], scan, notice,
+        { primary: { id: "pacman", binary: "pacman" }, overlays: [{ id: "aur", binary: "paru" }], sources: [] });
+    assert.deepEqual(plain([view.run.action, view.run.args]), ["update", ["--manager", "aur", "voxtype-bin"]], "Update targets the installed package");
+    assert.equal(judge.requirementState(tool, [], { voxtype: "voxtype 2.0.0" }), "present", "the floor satisfies the tool row");
+}
+
+// A version scan can finish after the package was replaced in place. The
+// core's restart clears setup synchronously, even with two holders.
+function verifyDictationUpdate(serviceSource) {
+    const binding = serviceSource.match(/^    readonly property bool voxtypeOutdated: (.*)$/m);
+    const handler = serviceSource.match(/^    onVoxtypeOutdatedChanged: (\{\n[\s\S]*?^    \})/m);
+    assert.ok(binding && handler, "Jarvis observes the version scan");
+    let state = { daemon: "absent", setup: oldTool };
+    let restarts = 0;
+    const shell = { requirements: { outdated: ["voxtype"], missing: [] }, dictation: {
+        get state() { return state; },
+        restart() {
+            restarts++;
+            state = { daemon: "starting", setup: null };
+            return "ok";
+        }
+    } };
+    const changed = () => {
+        const voxtypeOutdated = vm.runInNewContext(binding[1], { shell });
+        vm.runInNewContext("(() => " + handler[1] + ")()", { shell, voxtypeOutdated });
+    };
+    changed();
+    assert.equal(restarts, 0, "a tool still below the floor starts no probe");
+    shell.requirements.outdated = [];
+    shell.requirements.missing = ["voxtype"];
+    changed();
+    assert.equal(restarts, 0, "a missing tool starts no probe");
+    shell.requirements.missing = [];
+    changed();
+    assert.equal(restarts, 1, "Jarvis alone asks the core to recheck the new version");
+    changed();
+    assert.equal(restarts, 1, "a probe already started by the other holder stays in flight");
+    state = { daemon: "absent", setup: oldModel };
+    changed();
+    assert.equal(restarts, 1, "an old model still needs the user's press");
 }
 
 // The service's dictation start against a stand-in of the core that, as
@@ -4369,6 +4469,15 @@ function verifyDictationStart(serviceSource) {
             { ...SERVICE_IMPORTS, root, Gate: load(file) });
         return { core, replies, root };
     };
+    // The setup changes after the hello, while Talk waits on the last read.
+    for (const [setup, reason] of [[oldModel, "migration"], [retiredModel, "retired"], [oldTool, "update"], [failedModel, "load-failed"]]) {
+        const waiting = world();
+        waiting.root.queueStart({ id: 0, kind: "dictation.start" });
+        Object.assign(waiting.core, { phase: "idle", daemon: setup.loadFailed ? "failed" : "absent", setup });
+        waiting.root.startDictation(false);
+        assert.deepEqual(waiting.replies, [[0, "refused: dictation=" + reason]], reason + ": the start names the cause");
+        assert.equal(waiting.core.starts, 0, reason + ": the service starts no recording");
+    }
     // A cancel followed at once by a start: the start waits for the read.
     let w = world();
     w.root.queueStart({ id: 1 });
@@ -4494,6 +4603,10 @@ function verifyPathForm(gate) {
         ["speech=local-ready-timeout", "vgs.jarvis", "Settings/setupVoice"],
         ["speech=dictation-elsewhere", "vgs.voice", "Settings/otherService"],
         ["speech=dictation-device", "vgs.voice", "Settings"],
+        ["speech=dictation-migration", "vgs.voice", "Settings/setup"],
+        ["speech=dictation-retired", "vgs.voice", "Settings/setup"],
+        ["speech=dictation-load-failed", "vgs.voice", "Settings/setup"],
+        ["speech=dictation-update", "vgs.jarvis", "Settings/tool:voxtype"],
         ["home=link", "vgs.jarvis", "Settings/home"],
         ["home=path", "vgs.jarvis", "Settings/home"]]) {
         const values = gate.readiness({ kind: "answered", causes: [cause] }, { kind: "empty" });

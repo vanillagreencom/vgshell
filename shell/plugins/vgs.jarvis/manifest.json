@@ -47,7 +47,7 @@
   },
   "sounds": {
     "feedback": { "label": "Feedback sounds", "own": "Jarvis tones", "default": "own",
-      "description": "Soft tones mark conversation start and stop. Local recordings also play the dictation tones set in [Voice](page:vgs.voice)." }
+      "description": "Soft tones mark conversation start and stop. Jarvis records your words without dictation tones." }
   },
   "hyprland": {
     "binds": [
@@ -87,7 +87,7 @@
     {"command": "setpriv", "packages": {"pacman": "util-linux", "apt": "util-linux", "dnf": "util-linux", "nix": "util-linux"}, "optional": false, "purpose": "Closes the programs Jarvis started when Jarvis stops"},
     {"command": "unshare", "packages": {"pacman": "util-linux", "apt": "util-linux", "dnf": "util-linux-core", "nix": "util-linux"}, "optional": false, "purpose": "Keeps the audio programs and the local voice apart from the rest of the system"},
     {"command": "python3", "packages": {"pacman": "python", "apt": "python3", "dnf": "python3", "nix": "python3"}, "optional": false, "purpose": "Runs the microphone and speaker programs and sets up the local voice"},
-    {"command": "voxtype", "packages": {"aur": "voxtype-bin"}, "optional": true, "setting": "localTier", "purpose": "Turns what you say into text for the local voice"},
+    {"command": "voxtype", "packages": {"aur": "voxtype-bin", "nix": "voxtype"}, "optional": true, "floor": "2.0.0", "setting": "localTier", "purpose": "The local voice needs voxtype 2.0.0 or later to hear what you say"},
     {"command": "uv", "packages": {"pacman": "uv", "dnf": "uv", "mise": "uv", "nix": "uv"}, "optional": true, "setting": "localTier", "purpose": "Installs the local voice when you set it up"},
     {"command": "curl", "packages": {"pacman": "curl", "apt": "curl", "dnf": "curl", "nix": "curl"}, "optional": true, "setting": "localTier", "purpose": "Downloads the local voice models and the Skydive program when you set them up"},
     {"command": "nvidia-smi", "packages": {"pacman": "nvidia-utils"}, "optional": true, "drmDriver": "nvidia", "setting": "localTier", "purpose": "Checks that the Large local voice model can use your NVIDIA graphics card"},

@@ -49,6 +49,7 @@ Item {
     readonly property var missing: shell === null ? [] : shell.requirements.missing
     readonly property int requirementsRevision: shell === null ? 0 : shell.requirements.revision
     readonly property bool voxtypePresent: shell !== null && missing.indexOf("voxtype") === -1
+    readonly property bool voxtypeOutdated: shell !== null && shell.requirements.outdated.indexOf("voxtype") !== -1
     readonly property var tuiState: shell === null ? null : shell.tui.state
     readonly property string dictationStatus: shell === null || shell.status.values.dictation === undefined ? "" : String(shell.status.values.dictation.text)
     readonly property var shortcutKeys: shell === null ? ({}) : shell.shortcut.keys
@@ -74,6 +75,14 @@ Item {
             shell.shortcut.register("toggle", "Start or stop dictation", root.toggle);
             shell.shortcut.register("tap", "Tap a key to dictate", root.toggle);
             shell.ipc.handle("toggle", root.toggle);
+            // Steps.freeScreens omits TUIs named by setup actions. Route
+            // recovery through the handler so Details keeps the picker.
+            const actions = shell.status.handleActions(press => {
+                if (press.key !== "setup" || press.action !== "model")
+                    return "refused: action=" + press.key + " reason=undeclared";
+                return root.shell.tui.run("model");
+            });
+            if (actions !== "ok") console.error("voice: " + actions);
             shell.shortcut.register("talk", "Dictate while held", () => {
                 const answer = root.start();
                 root.talkRecording = answer === "ok";
@@ -105,7 +114,13 @@ Item {
     // find a model that setup downloaded.
     onDaemonChanged: refreshSetup()
     onMissingChanged: refreshSetup()
+    // A scan ends before its version read. An update can replace voxtype
+    // in place, so the presence change alone cannot restart the probe.
     onRequirementsRevisionChanged: refreshSetup()
+    onVoxtypeOutdatedChanged: {
+        if (!voxtypeOutdated && voxtypePresent && dictationState?.setup?.update) restartDaemon();
+        refreshSetup();
+    }
     // Configure and Choose model can each change voxtype's config, and
     // Stop the other voxtype frees the place the core's daemon takes.
     onTuiStateChanged: {
@@ -168,6 +183,10 @@ Item {
     }
 
     function publishModel() {
+        const backend = dictationState.backend;
+        const shown = shell.status.values.backend;
+        if (shown === undefined || shown.text !== (backend || undefined))
+            publish("backend", backend ? { tone: "ok", text: backend } : { hidden: true });
         const value = VoiceLogic.modelData(dictationState, setupValue);
         const text = JSON.stringify(value);
         if (text === modelShown) return;
@@ -178,7 +197,7 @@ Item {
     // Both required steps are published at all times: dictation's own, and the
     // other service's, whose Stop the stop case of the first names.
     function publishSetup() {
-        publish("setup", VoiceLogic.setupPublished(setupValue));
+        publish("setup", VoiceLogic.setupPublished(setupValue, voxtypeOutdated));
         publish("otherService", setupValue.action === "stop"
             ? { tone: "warning", text: "Another voxtype runs", action: true }
             : { tone: "ok", text: "No other service to stop", action: false });

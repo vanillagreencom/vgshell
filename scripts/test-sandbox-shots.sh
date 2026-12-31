@@ -2382,6 +2382,41 @@ else
   fail "control: Displays saved-rule mutation"
 fi
 
+# A migration picture requires the one enabled Voice button, both published
+# lines in order and the linked Jarvis step without a second action.
+if (
+  source "$scenes_dir/voice-migration.sh"
+  settings_kind=window
+  py_reply() { python3 -c "$@"; }
+  ipc() {
+    case "$*" in
+      'smoke readInstance service vgs.voice setupValue') printf '%s\n' "$voice_setup_reply" ;;
+      'smoke statusValues vgs.jarvis') printf '%s\n' "$jarvis_status_reply" ;;
+      'smoke setupRows window vgs.settings') printf '%s\n' "$settings_rows_reply" ;;
+      *) return 1 ;;
+    esac
+  }
+  voice_setup_reply='{"action":"migrate","lines":["download","retention"]}'
+  settings_rows_reply='[{"key":"setup","buttons":[{"text":"Update speech model","enabled":true}],"lines":["download","retention"]}]'
+  [[ $(voice_migration_row) == migration ]] || exit 1
+  settings_rows_reply='[{"key":"setup","buttons":[{"text":"Update speech model","enabled":true}],"lines":["download"]}]'
+  [[ $(voice_migration_row) != migration ]] || exit 1
+  voice_setup_reply='{"action":"setup","lines":["missing"]}'
+  settings_rows_reply='[{"key":"setup","buttons":[{"text":"Set up","enabled":true}],"lines":["missing"]}]'
+  [[ $(voice_migration_row) == setup ]] || exit 1
+  jarvis_status_reply='{"setupVoice":{"hint":"voxtype 2 [Voice](page:vgs.voice/Settings/setup)"}}'
+  settings_rows_reply='[{"key":"setupVoice","buttons":[],"lines":["voxtype 2 Voice"]}]'
+  [[ $(voice_migration_jarvis_row) == migration ]] || exit 1
+  settings_rows_reply='[{"key":"setupVoice","buttons":[{"text":"Set up dictation","enabled":true}],"lines":["voxtype 2 Voice"]}]'
+  [[ $(voice_migration_jarvis_row) != migration ]] || exit 1
+  jarvis_status_reply='{"setupVoice":{"action":"dictation"}}'
+  [[ $(voice_migration_jarvis_row) == setup ]] || exit 1
+); then
+  ok "the Voice and Jarvis pictures require the correction each tree draws"
+else
+  fail "the migration scene accepted a missing disclosure or duplicate action"
+fi
+
 # The scene choice of scripts/sandbox-shots.sh, before any sandbox starts:
 # a tree ships either the Settings plugin or the bar's manager built-in, a
 # plugin scene needs its plugins' manifests, and a scene the tree does not

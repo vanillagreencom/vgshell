@@ -1,6 +1,6 @@
 # Sourced by scripts/sandbox-shots.sh.
 
-scene_sounds_ships() { ships_plugin vgs.system vgs.sounds vgs.notifications vgs.voice vgs.jarvis; }
+scene_sounds_ships() { ships_plugin vgs.system vgs.sounds vgs.notifications vgs.voice vgs.jarvis && tree_has shell/plugins/vgs.voice/manifest.json '"dictation"'; }
 
 # The Sounds section of the System window over the sound events of
 # Notifications, Voice and Jarvis, each enabled for the shots, Jarvis once
@@ -10,7 +10,7 @@ scene_sounds_ships() { ships_plugin vgs.system vgs.sounds vgs.notifications vgs.
 # off and the notification set to Chime in shell.json; and
 # sounds-<mode>-voxtype-missing, the Dictation sounds row's line once the
 # stand-in is gone, which names the Voice page. Voice reads its
-# dictation sounds from a voxtype stand-in that answers the value alone,
+# dictation sounds from the voxtype stand-in,
 # tones on; no shot chooses a dictation value, so nothing is written and
 # no service restarts. The player is the harness's pw-play stand-in and no
 # shot presses Test, so nothing sounds. The other Appearance sections the
@@ -26,18 +26,7 @@ scene_sounds() { # MODE
   local user="$home/.config/vgshell/shell.json" saved="$sandbox/shell-before-sounds-shot.json" id box px py voice_found
   voice_found="$(plugin_enabled vgs.voice)" || voice_found=unread
   cp -- "$user" "$saved"
-  if voice_dictates; then
-    voice_stand_ins
-  else
-    cat >"$shim/voxtype" <<'EOF'
-#!/usr/bin/env bash
-case "$*" in
-  'status --follow --extended --format json') printf '{"state":"idle"}\n'; exec sleep infinity ;;
-  'config get audio.feedback.enabled --json') printf '{"file_value":true,"key":"audio.feedback.enabled","value":true}\n' ;;
-esac
-EOF
-    chmod 755 "$shim/voxtype"
-  fi
+  voice_stand_ins
   rescan "the Sounds shots' voxtype stand-in is scanned"
   for id in vgs.system vgs.motion vgs.windows vgs.ui vgs.fonts vgs.sounds vgs.notifications vgs.voice vgs.jarvis; do
     ships_plugin "$id" || continue

@@ -279,7 +279,7 @@ const ROWS = [
     // A required requirement installed on request keeps its package an
     // optional dependency.
     ["Arch: an on-request package moved into depends is refused", t => {
-        edit(t, SRC, "^\\toptdepends = voxtype-bin: .*\\n", "");
+        edit(t, SRC, "^\\toptdepends = voxtype-bin>=.*\\n", "");
         edit(t, SRC, "^(pkgbase = vgshell\\n)", "$1\tdepends = voxtype-bin\n");
     }, 1, () => refused("on-request=voxtype-bin field=depends channel=pacman recipe=vgshell scope=vgs.voice")],
     ["a required requirement without its on-request flag wants its package in depends", t => {
@@ -294,8 +294,10 @@ const ROWS = [
             delete row.install;
         });
     }, 1, () => refused("on-request=voxtype-bin wanted-hard-by=vgs.voice channel=pacman recipe=vgshell scope=vgs.voice")],
-    ["Arch: an on-request package dropped from optdepends is refused", t => edit(t, SRC, "^\\toptdepends = voxtype-bin: .*\\n", ""),
+    ["Arch: an on-request package dropped from optdepends is refused", t => edit(t, SRC, "^\\toptdepends = voxtype-bin>=.*\\n", ""),
         1, () => refused("requirement=voxtype package=voxtype-bin want=optdepends channel=pacman recipe=vgshell scope=vgs.voice")],
+    ["Arch: an on-request package below its plugin floor is refused", t => edit(t, SRC, "^(\\toptdepends = voxtype-bin>=)[0-9.]+", "$11.4.5"),
+        1, () => refused("floor=below package=voxtype-bin have=>=1.4.5 want=>=2.0.0 channel=pacman recipe=vgshell scope=vgs.voice")],
     ["Nix: an on-request package in the runtime closure is refused", t => edit(t, "flake.nix", "^(      runtimePackages = pkgs: \\[\\n)", "$1        pkgs.voxtype\n"),
         1, () => refused("on-request=voxtype field=runtimePackages channel=nix recipe=flake scope=vgs.voice")],
     ["an on-request package another plugin wants installed with VGS is refused", t => {
@@ -305,7 +307,7 @@ const ROWS = [
             delete row.setting;
         });
     }, 1, () => refused("on-request=voxtype-bin wanted-hard-by=vgs.jarvis channel=pacman recipe=vgshell scope=vgs.voice")],
-    ["a floor on an on-request command is refused", t => edit(t, "bin/vgshell", "^(preflight_floor='\\n)", "$1voxtype    1.0     ^([0-9.]+)   voxtype --version\n"),
+    ["a preflight floor on an on-request command is refused", t => edit(t, "bin/vgshell", "^(preflight_floor='\\n)", "$1voxtype    1.0     ^([0-9.]+)   voxtype --version\n"),
         1, () => refused("floor=on-request command=voxtype tool=voxtype scope=vgs.voice")],
     ["Arch: a hardware option promoted to required is refused", t => {
         edit(t, SRC, "^(pkgbase = vgshell\\n)", "$1\tdepends = ddcutil\n");
@@ -328,7 +330,7 @@ const ROWS = [
         delete gaps.apt.fd;
         fs.writeFileSync(file, JSON.stringify(gaps));
     }, 1, () => refused("requirement=fd package=unmapped want=runtime_packages channel=install-apt recipe=apt scope=vgs.launcher")],
-    ["a Debian gap with evidence other than no official package is refused", t => {
+    ["a Debian gap with a Fedora reason is refused", t => {
         const file = path.join(t, "packaging/channel-gaps.json");
         const gaps = JSON.parse(fs.readFileSync(file, "utf8"));
         gaps.apt.fd = { reason: "no dnf repository package", route: "https://example.invalid/fd", source: "a line" };

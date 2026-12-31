@@ -55,16 +55,30 @@ function hearsLocally(provider) {
 // (Audio.js selected).
 function dictationCause(provider, state) {
     if (!hearsLocally(provider) || state === null) return "";
+    var repair = dictationRepair(state);
+    if (repair !== "") return "speech=dictation-" + repair;
     if (["absent", "starting", "failed", "elsewhere"].indexOf(state.daemon) !== -1) return "speech=dictation-" + state.daemon;
     return otherDevice(state) ? "speech=dictation-device" : "";
+}
+// The core's setup reading distinguishes a retired model or an old tool
+// from a missing installation. Another daemon must release its place first.
+function dictationRepair(state) {
+    if (!state.setup || state.daemon === "elsewhere") return "";
+    if (state.setup.update) return "update";
+    if (state.setup.migration) return "migration";
+    if (state.setup.retired) return "retired";
+    if (state.setup.loadFailed) return "load-failed";
+    return "";
 }
 function otherDevice(state) {
     return state.daemon === "ready" && state.device !== "default";
 }
 
-// The service's answer to the daemon's dictation start before the core's,
-// for a hello the device changed after: a keyed refusal, else "".
+// Recheck the setup and device at the start, in case they changed after
+// the hello. The daemon carries the refusal to the same link as the page.
 function dictationRefusal(state) {
+    var repair = dictationRepair(state);
+    if (repair !== "") return "refused: dictation=" + repair;
     return otherDevice(state) ? "refused: dictation=device" : "";
 }
 
@@ -72,6 +86,8 @@ function dictationRefusal(state) {
 // existing setup step names the missing parts from that shared result.
 function dictationSetup(value, state) {
     if (value.action !== "dictation" || state === null || state.setup === null) return value;
+    var repair = dictationRepair(state);
+    if (repair !== "") return DICTATION_REPAIRS["speech=dictation-" + repair];
     var setup = state.setup, lines = [];
     if (!setup.compiled) lines.push("The active build cannot use the " + setup.engine + " speech engine.");
     if (!setup.installed) lines.push("The " + setup.model + " dictation speech model is not installed.");
@@ -134,15 +150,23 @@ var TIMED_OUT = "Timed out";
 var CAUTION = {
     "setup=probe-timeout": "Jarvis answers, but its check of the local voice did not finish"
 };
+// Voice owns the model change and its download disclosure. The optional
+// voxtype tool has its own Update button beside Jarvis's Local voice model.
+var DICTATION_REPAIRS = {
+    "speech=dictation-update": { tone: "warning", text: "voxtype needs an update", hint: "[Update voxtype](page:vgs.jarvis/Settings/tool:voxtype) to version 2.0.0 or later" },
+    "speech=dictation-migration": { tone: "warning", text: "Old speech model", hint: "voxtype 2 cannot use your old speech model. [Update it in Voice](page:vgs.voice/Settings/setup)." },
+    "speech=dictation-retired": { tone: "warning", text: "Old speech model", hint: "voxtype 2 cannot use your old speech model. [Choose another model in Voice](page:vgs.voice/Settings/setup)." },
+    "speech=dictation-load-failed": { tone: "warning", text: "Speech model failed to load", hint: "[Choose another model in Voice](page:vgs.voice/Settings/setup)" }
+};
 // The dictation causes (dictationCause), by the Voice step's value. The
 // core's dictation setup copies voxtype's defaults and downloads its model;
 // the user stops another voxtype, or chooses voxtype's microphone, in Voice.
-var DICTATION = {
+var DICTATION = Object.assign({
     "speech=dictation-absent": { tone: "warning", text: TO_DO, hint: "Set up dictation so the local voice can hear you", action: "dictation" },
     "speech=dictation-failed": { tone: "warning", text: TO_DO, hint: "Set up dictation again", action: "dictation" },
     "speech=dictation-elsewhere": { tone: "warning", text: "Another voxtype runs", hint: "Stop it beside [Other dictation service](page:vgs.voice/Settings/otherService)" },
     "speech=dictation-device": { tone: "warning", text: "Dictation uses another microphone", hint: "The local voice hears the system default microphone: choose it with [Configure in Settings > Voice](page:vgs.voice/Settings)" }
-};
+}, DICTATION_REPAIRS);
 // Causes whose step the voice setup action cannot complete: the user
 // changes a setting, adds a key or fixes the ElevenLabs key instead.
 function setupActs(cause) {

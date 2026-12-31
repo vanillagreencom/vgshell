@@ -4,7 +4,8 @@ set -euo pipefail
 source "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/vgshell-rows.sh"
 suite=test-vgshell-dictation
 tree="$tmp/tree"; commands="$tmp/commands"
-mkdir -p "$tree/bin/lib" "$tree/config" "$commands" "$tmp/home"
+mkdir -p "$tree/bin/lib" "$tree/config" "$tree/shell/Core" "$commands" "$tmp/home"
+cp -- "$repo/shell/Core/DictationModel.js" "$tree/shell/Core/"
 cp -- "$repo/bin/vgshell" "$repo/bin/vgshell-dictation" "$tree/bin/"
 cp -R -- "$repo/bin/lib/." "$tree/bin/lib/"
 cp -R -- "$repo/config/voxtype" "$tree/config/"
@@ -46,6 +47,7 @@ case "\$*" in
 esac
 EOF2
 chmod +x "$tree/bin/vgshell-pkg"
+model=parakeet-tdt-0.6b-v3-Q8_0.gguf
 cat >"$commands/voxtype" <<EOF2
 #!/bin/sh
 printf '%s\n' "\$*" >>"$tmp/voxtype.calls"
@@ -54,11 +56,17 @@ if [ "\${1:-}" = --config ]; then
   shift 2
 fi
 case "\$*" in
+  '--version') cat "$tmp/version" ;;
   'config get engine --json') echo '{"value":"parakeet"}' ;;
-  'config get parakeet.model --json') echo '{"value":"parakeet-tdt-0.6b-v3"}' ;;
+  'config get parakeet.model --json') printf '{"value":"%s"}\n' "\$(cat "$tmp/model")" ;;
+  'setup migrate --json') cat "$tmp/report" ;;
+  'info variants --json') cat "$tmp/variants" ;;
+  'setup migrate --accept format-gguf'|'setup migrate --accept format-gguf --yes')
+    [ ! -e "$tmp/migration-failed" ] || exit 5
+    ;;
   'info engines --json') cat "$tmp/engines.json" ;;
   'info models --json') cat "$tmp/models.json" ;;
-  'setup --download --model parakeet-tdt-0.6b-v3 --no-post-install') exit 0 ;;
+  'setup --download --model $model --no-post-install') [ ! -e "$tmp/download-failed" ] || exit 5 ;;
   *) exit 64 ;;
 esac
 EOF2
@@ -75,15 +83,22 @@ cat >"$tree/bin/vgshell-system" <<EOF2
 printf '%s\n' "\$*" >>"$tmp/system.calls"
 exit 0
 EOF2
-for name in sudo systemctl; do
-  printf '#!/bin/sh\nprintf "%%s\\n" forbidden >>%q\nexit 64\n' "$tmp/forbidden" >"$commands/$name"
-done
+printf '#!/bin/sh\nprintf "%%s\\n" forbidden >>%q\nexit 64\n' "$tmp/forbidden" >"$commands/sudo"
+cat >"$commands/systemctl" <<EOF2
+#!/bin/sh
+if [ "\$*" = '--user --property=ActiveState show -- voxtype.service' ]; then
+  cat "$tmp/unit"
+else
+  echo forbidden >>"$tmp/forbidden"
+  exit 64
+fi
+EOF2
 chmod +x "$commands"/* "$tree/bin/vgshell-system"
-setup_run() { # EXPECTED_EXIT [ANSWER_STATUS]
+setup_run() { # EXPECTED_EXIT [ANSWER_STATUS [ACTION]]
   local expected="${1:-0}" answer="${2:-0}" code=0
   printf '%s\n' "$answer" >"$tmp/answer"
   "${base_env[@]}" PATH="$commands:$base_path" ALSA_PLUGIN_DIR="$audio_modules" XDG_CONFIG_HOME="$tmp/home/config & # \"quoted\"" SHELL="$BASH" \
-    script -qec "$(printf '%q ' "$BASH" "$tree/bin/vgshell" dictation setup)" /dev/null \
+    script -qec "$(printf '%q ' "$BASH" "$tree/bin/vgshell" dictation "${3:-setup}")" /dev/null \
     </dev/null >"$tmp/setup.out" 2>&1 || code=$?
   test "$code" == "$expected"
 }
@@ -92,7 +107,17 @@ setup_log="$tmp/home/.local/state/vgshell/dictation/setup.log"
 no_changes() {
   [[ ! -e $config_dir && ! -e $tmp/system.calls ]] || return 1
   [[ -f $tmp/voxtype.calls ]] || return 1
-  ! grep -E '^(daemon|setup)( |$)' "$tmp/voxtype.calls"
+  ! grep -E '^(daemon|setup --download|setup migrate --accept)( |$)' "$tmp/voxtype.calls"
+}
+# The direct CLI's redirected diagnostic distinguishes an unreadable probe
+# from a result that rules out this model. None may start setup or migrate.
+probe_refusal() { # ACTION REASON
+  : >"$tmp/voxtype.calls"
+  local code=0
+  "${base_env[@]}" PATH="$commands:$base_path" XDG_CONFIG_HOME="$tmp/home/config & # \"quoted\"" \
+    "$BASH" "$tree/bin/vgshell" dictation "$1" </dev/null >"$tmp/setup.out" 2>&1 || code=$?
+  [[ $code == 1 ]] && grep -Fxq "vgs-dictation: refused: setup=$2" "$tmp/setup.out" &&
+    ! grep -E '^(daemon|setup --download|setup migrate --accept)( |$)' "$tmp/voxtype.calls"
 }
 declined_clean() { # ANSWER_STATUS
   local result=0
@@ -102,26 +127,49 @@ declined_clean() { # ANSWER_STATUS
   no_changes || return 1
   test "$result" == 0
 }
+printf 'voxtype 2.0.0\n' >"$tmp/version"
+printf '%s\n' "$model" >"$tmp/model"
+printf '{"schema":1,"current":{"engine":"parakeet","model":"%s","format":"gguf"},"offers":[],"removal_notice":null}\n' "$model" >"$tmp/report"
 printf '[{"name":"parakeet","compiled":true}]\n' >"$tmp/engines.json"
-printf '{"engines":{"parakeet":{"models":[{"name":"parakeet-tdt-0.6b-v3","installed":false}]}}}\n' >"$tmp/models.json"
+printf '{"engines":{"parakeet":{"models":[{"name":"%s","installed":false}]}}}\n' "$model" >"$tmp/models.json"
+for inventory in engines models; do
+  mv -- "$tmp/$inventory.json" "$tmp/$inventory.saved"
+  check "failed $inventory probe names the unreadable inventory" probe_refusal setup "$inventory-unread"
+  printf 'broken\n' >"$tmp/$inventory.json"
+  check "malformed $inventory probe names the unreadable inventory" probe_refusal setup "$inventory-unread"
+  mv -- "$tmp/$inventory.saved" "$tmp/$inventory.json"
+done
+printf 'voxtype 1.4.5\n' >"$tmp/version"
+: >"$tmp/voxtype.calls"
+check "old voxtype refuses setup" setup_run 1
+check "version is the only probe before refusing an old release" test "$(cat "$tmp/voxtype.calls")" == '--version'
+printf 'voxtype 2.0.0\n' >"$tmp/version"
 check "No writes no config and starts no daemon, model download or system step" declined_clean 1
 check "cancelling writes no config and starts no daemon, model download or system step" declined_clean 130
+touch "$tmp/download-failed"
+check "failed download returns voxtype's status" setup_run 5
+check "failed download leaves no config" test ! -e "$config_dir/config.toml"
+rm -f -- "$tmp/download-failed" "$tmp/voxtype.calls"
 check "setup succeeds against the compiled stand-in" setup_run
 check "setup copies the core defaults and expands the sound path" python3 -c 'import pathlib,sys,tomllib; p=pathlib.Path(sys.argv[1]); d=tomllib.loads((p/"config.toml").read_text()); assert d["audio"]["feedback"]["theme"]==str(p/"sounds/bloop"); assert all((p/"sounds/bloop"/n).is_file() for n in ["start.wav","stop.wav","error.wav","LICENSE"])' "$config_dir"
-check "setup downloads the configured model without a user unit" grep -qxF -- 'setup --download --model parakeet-tdt-0.6b-v3 --no-post-install' "$tmp/voxtype.calls"
+check "setup downloads the configured model without a user unit" grep -qxF -- "setup --download --model $model --no-post-install" "$tmp/voxtype.calls"
 check "a compiled engine calls no system step" test ! -e "$tmp/system.calls"
 printf 'custom config\n' >"$config_dir/config.toml"
 check "existing config permits setup" setup_run
 check "setup preserves existing config bytes" test "$(cat -- "$config_dir/config.toml")" == 'custom config'
 printf '[{"name":"parakeet","compiled":false}]\n' >"$tmp/engines.json"
-check "an uncompiled engine runs the system step" setup_run
-check "the system step owns engine elevation" grep -qxF -- 'apply voxtype-engine' "$tmp/system.calls"
+check "an uncompiled engine refuses setup" probe_refusal setup engine-unsupported
+check "an uncompiled engine grants no system step" test ! -e "$tmp/system.calls"
+printf '[{"name":"parakeet","compiled":true}]\n' >"$tmp/engines.json"
 printf '{"engines":{}}\n' >"$tmp/models.json"
-check "an absent model inventory entry permits setup" setup_run
-printf '{"engines":{"parakeet":{"models":[{"name":"parakeet-tdt-0.6b-v3","installed":true}]}}}\n' >"$tmp/models.json"
+check "an absent model inventory entry refuses setup" probe_refusal setup model-absent
+printf '{"engines":{"parakeet":{"models":[{"name":"%s","installed":true}]}}}\n' "$model" >"$tmp/models.json"
 rm -f -- "$tmp/voxtype.calls"
 check "setup with an installed model succeeds" setup_run
-no_download() { ! grep -E '^setup ' "$tmp/voxtype.calls"; }
+# The terminal's final result covers setup alone. Only the core can
+# report readiness after the daemon tries to load the installed model.
+check "installed model setup reports completion alone" grep -Fq 'Dictation setup finished.' "$tmp/setup.out"
+no_download() { ! grep -E '^setup --download ' "$tmp/voxtype.calls"; }
 check "an installed model is not downloaded" no_download
 check "no setup run starts sudo or systemctl" test ! -e "$tmp/forbidden"
 # Module absence is separate from the installed engine and model. Every
@@ -144,8 +192,7 @@ check "an absent module never claims an engine compilation defect" test ! -e "$t
 # the terminal captures. The package manager's own stderr, where it asks
 # and reports, stays on the terminal. Failed repair must not copy config or
 # fetch models.
-printf '[{"name":"parakeet","compiled":false}]\n' >"$tmp/engines.json"
-printf '{"engines":{"parakeet":{"models":[{"name":"parakeet-tdt-0.6b-v3","installed":false}]}}}\n' >"$tmp/models.json"
+printf '{"engines":{"parakeet":{"models":[{"name":"%s","installed":false}]}}}\n' "$model" >"$tmp/models.json"
 repair_failure_reading() { # CASE EXPECTED_STATUS DIAGNOSTIC_KEY log|screen
   local case_name="$1" expected="$2" key="$3" place="$4" result=0
   rm -rf -- "${config_dir:?}"
@@ -202,7 +249,7 @@ check "control: logged install fails the package manager's screen reading" test 
 cp -- "$tmp/logged-setup-source" "$tree/bin/vgshell-dictation"
 cp -- "$tmp/audio-module.so" "$audio_modules/libasound_module_pcm_pipewire.so"
 printf '[{"name":"parakeet","compiled":true}]\n' >"$tmp/engines.json"
-printf '{"engines":{"parakeet":{"models":[{"name":"parakeet-tdt-0.6b-v3","installed":true}]}}}\n' >"$tmp/models.json"
+printf '{"engines":{"parakeet":{"models":[{"name":"%s","installed":true}]}}}\n' "$model" >"$tmp/models.json"
 # Each control changes the shipped operation in the private tree and must
 # fail the corresponding behavioral reading. Restore it after each rule.
 cp -- "$tree/bin/vgshell-dictation" "$tmp/setup-source"
@@ -226,22 +273,74 @@ check "control: bypassing No fails the no-write and no-start reading" test "$(de
 cp -- "$tmp/setup-source" "$tree/bin/vgshell-dictation"
 python3 - "$tree/bin/vgshell-dictation" <<'PY'
 import pathlib,sys
-p=pathlib.Path(sys.argv[1]); s=p.read_text(); a='if [[ $installed != yes ]]; then\n  vgs_tui_step "Downloading the speech model"'; assert s.count(a)==1; p.write_text(s.replace(a,'if true; then\n  vgs_tui_step "Downloading the speech model"'))
+p=pathlib.Path(sys.argv[1]); s=p.read_text(); a='if [[ $model_installed != yes ]]; then\n  vgs_tui_step "Downloading the speech model"'; assert s.count(a)==1; p.write_text(s.replace(a,'if true; then\n  vgs_tui_step "Downloading the speech model"'))
 PY
 rm -f -- "$tmp/voxtype.calls"
 setup_run
 check "control: removing the installed-model gate fails the no-download reading" test "$(no_download; echo $?)" != 0
 cp -- "$tmp/setup-source" "$tree/bin/vgshell-dictation"
-printf '{"engines":{"parakeet":{"models":[{"name":"parakeet-tdt-0.6b-v3","installed":false}]}}}\n' >"$tmp/models.json"
+printf '{"engines":{"parakeet":{"models":[{"name":"%s","installed":false}]}}}\n' "$model" >"$tmp/models.json"
 # A changed model argument must fail the stand-in's download contract.
 python3 - "$tree/bin/vgshell-dictation" <<'PY'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1]); s=p.read_text(); a='--model "$model"'; assert s.count(a)==1; p.write_text(s.replace(a,'--model wrong-model'))
 PY
 check "control: the download contract rejects a wrong model" test "$(setup_run; echo $?)" == 1
+cp -- "$tmp/setup-source" "$tree/bin/vgshell-dictation"
+# Voxtype v2.0.0 src/model_upgrade/mod.rs:86-147,1243-1270. The same
+# format offer is reported with a zero download when the file is cached.
+mkdir -p "$config_dir"
+printf 'custom config\n' >"$config_dir/config.toml"
+printf 'parakeet-tdt-0.6b-v3\n' >"$tmp/model"
+printf '{"daemon_pid":null}\n' >"$tmp/variants"
+printf 'ActiveState=inactive\n' >"$tmp/unit"
+offer() { # BYTES [TARGET]
+  printf '{"schema":1,"current":{"engine":"parakeet","model":"parakeet-tdt-0.6b-v3","format":"onnx"},"offers":[{"kind":"format","id":"format-gguf","engine":"parakeet","model":"%s","download_bytes":%s}],"removal_notice":{"version":"2.0","message":"removed","pin_command":"pin"}}\n' "${2:-$model}" "$1" >"$tmp/report"
+}
+accepts() { # ACTION EXPECTED_EXIT [ARGS]
+  : >"$tmp/voxtype.calls"
+  setup_run "$2" 0 "$1" || return 1
+  local calls
+  calls="$(grep -E '^(setup migrate --accept|setup --download|daemon)' "$tmp/voxtype.calls" || true)"
+  [[ $calls == "${3:-}" ]] && [[ $(cat "$config_dir/config.toml") == 'custom config' ]] &&
+    [[ ! -e $tmp/system.calls && ! -e $tmp/forbidden ]]
+}
+for bytes in 739508576 0; do
+  offer "$bytes"
+  check "the disclosed switch accepts the exact offer for $bytes bytes" accepts migrate 0 'setup migrate --accept format-gguf --yes'
+  check "direct setup keeps the voxtype prompt for $bytes bytes" accepts setup 0 'setup migrate --accept format-gguf'
+done
+touch "$tmp/migration-failed"
+check "failed migration propagates voxtype's status and preserves the config" accepts migrate 5 'setup migrate --accept format-gguf --yes'
+rm -f -- "$tmp/migration-failed"
+offer 739508577
+check "a larger download refuses the switch" probe_refusal migrate offer-changed
+offer 0 different.gguf
+check "a changed target refuses the switch" accepts migrate 1
+offer 0
+sed -i 's/"removal_notice":.*/"removal_notice":null}/' "$tmp/report"
+check "the offer alone cannot authorize a switch after the notice clears" accepts migrate 1
+printf 'broken\n' >"$tmp/report"
+check "an unreadable report refuses setup" accepts setup 1
+check "an unreadable report refuses the switch" probe_refusal migrate migration-unread
+mv -- "$tmp/report" "$tmp/report.saved"
+check "a failed report command refuses the switch" probe_refusal migrate migration-unread
+offer 0
+printf '{"daemon_pid":123}\n' >"$tmp/variants"
+check "a running daemon blocks the switch" accepts migrate 1
+printf '{"daemon_pid":null}\n' >"$tmp/variants"
+printf 'unknown\n' >"$tmp/unit"
+check "an unreadable unit blocks the switch" accepts migrate 1
+printf 'ActiveState=active\n' >"$tmp/unit"
+check "an active unit blocks the switch" accepts migrate 1
+check "an active unit blocks direct setup" accepts setup 1
+copy_with unsafe-unit "$tree/bin/vgshell-dictation" 'ActiveState=inactive|ActiveState=failed)' 'ActiveState=inactive|ActiveState=failed|ActiveState=active)'
+cp -- "$copy" "$tree/bin/vgshell-dictation"
+check "control: the active unit reading detects an unsafe switch" test "$(accepts migrate 1; echo $?)" != 0
+cp -- "$tmp/setup-source" "$tree/bin/vgshell-dictation"
+
 # All three transports own both raw pipes. A finite hostile child makes
 # the same failure reproducible without relying on a timeout or a device.
-cp -- "$tmp/setup-source" "$tree/bin/vgshell-dictation"
 cat >"$commands/voxtype" <<'STUB'
 #!/usr/bin/env python3
 import os, pathlib, sys

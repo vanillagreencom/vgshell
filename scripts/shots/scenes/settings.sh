@@ -19,7 +19,7 @@ scene_settings_init() {
   [[ -f $tree/shell/plugins/vgs.scratchpads/manifest.json ]] && has_scratchpads=true
   [[ -f $tree/shell/plugins/vgs.webapps/manifest.json ]] && has_webapps=true
   [[ -f $tree/shell/plugins/vgs.bar/manifest.json ]] && has_bar_plugin=true
-  [[ -f $tree/shell/plugins/vgs.voice/manifest.json ]] && has_voice=true
+  tree_has shell/plugins/vgs.voice/manifest.json '"dictation"' && has_voice=true
   [[ -f $tree/shell/plugins/vgs.ai-usage/manifest.json ]] && has_ai_usage=true
   [[ -f $tree/shell/plugins/vgs.tray/manifest.json ]] && has_tray=true
   [[ -f $tree/shell/plugins/vgs.sudo/manifest.json ]] && has_sudo=true
@@ -514,21 +514,7 @@ print(rows[0]["text"] if rows else "none")')" && [[ $row != none ]]; then
     settings_scrolled_shot "$1" agent-warden "the Agent Warden page"
   fi
   if "$has_voice"; then
-    if voice_dictates; then
-      voice_stand_ins
-    else
-      cat >"$shim/voxtype" <<'EOF'
-#!/usr/bin/env bash
-case "$*" in
-  'status --follow --extended --format json') printf '{"state":"idle","backend":"ONNX CPU","device":"default","model":"parakeet-tdt-0.6b-v3"}\n' ;;
-  'config get engine --json') printf '{"value":"parakeet"}\n' ;;
-  'config get parakeet.model --json') printf '{"value":"parakeet-tdt-0.6b-v3"}\n' ;;
-  'info models --json') printf '{"engines":{"parakeet":{"models":[{"name":"parakeet-tdt-0.6b-v3","installed":false,"downloadable":true,"download_arg":"parakeet-tdt-0.6b-v3"}],"default":"parakeet-tdt-0.6b-v3"}},"verified":true}\n' ;;
-  'info engines --json') printf '[{"name":"whisper","compiled":true,"active":false},{"name":"parakeet","compiled":true,"active":true}]\n' ;;
-esac
-EOF
-      chmod 755 "$shim/voxtype"
-    fi
+    voice_stand_ins
     voice_bridge_stand_in
     rescan "the Voice voxtype stand-in is scanned"
     expect "enabling vgs.voice is allowed" ok ipc shell setPluginEnabled vgs.voice true

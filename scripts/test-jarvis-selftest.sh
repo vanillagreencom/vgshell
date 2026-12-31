@@ -190,25 +190,11 @@ prepared "$tmp/voice"
 prepared "$tmp/other-voice"
 voice_root="$tmp/voice/.local/share/vgshell/jarvis/local"
 voxtype_models="$tmp/voxtype-models"
-voxtype_builds="$tmp/voxtype-builds"
-voxtype_cpuinfo="$tmp/cpuinfo"
-mkdir -p "$voxtype_models/parakeet-tdt-0.6b-v3"
-mkdir -p "$voxtype_builds"
-echo model >"$voxtype_models/parakeet-tdt-0.6b-v3/model.bin"
-# cpu_fixture FLAGS INCLUDED BUILDS: /proc/cpuinfo's flags, the voxtype-bin
-# package-variants record of what it installed, and the voxtype-V files
-# present. The neutral world holds both CPU ONNX builds.
-cpu_fixture() {
-  printf 'flags\t: %s\n' "$1" >"$voxtype_cpuinfo"
-  printf '# voxtype-bin 1.3.0-1: variants selected when the package was built\ninstall_method=aur-bin\nincluded=%s\nexplicit=\n' "$2" >"$voxtype_builds/package-variants"
-  rm -f -- "${voxtype_builds:?}"/voxtype-*
-  local build
-  for build in $3; do
-    printf '#!/bin/sh\nexit 0\n' >"$voxtype_builds/voxtype-$build" && chmod +x "$voxtype_builds/voxtype-$build"
-  done
-}
-cpu_world() { cpu_fixture "avx2 avx512f" "baseline avx512 vulkan onnx-avx2 onnx-avx512 onnx-cuda-13" "baseline avx512 vulkan onnx-avx2 onnx-avx512"; }
-cpu_world
+voxtype_model=parakeet-tdt-0.6b-v3-Q8_0.gguf
+mkdir -p "$voxtype_models"
+echo model >"$voxtype_models/$voxtype_model"
+printf '#!/bin/sh\nprintf "%%s\\n" "$0" "$@"\n' >"$tmp/bin/voxtype"
+chmod +x "$tmp/bin/voxtype"
 voice_inputs=(JARVIS_LOCAL_MODELS="$voice_root/models" JARVIS_LOCAL_PYTHON="$voice_root/venv/bin/python" VOXTYPE_MODELS="$voxtype_models")
 
 # The scratch tree: the runner's copy, the checkout's shell, bin and agent
@@ -321,14 +307,6 @@ run() {
 # for call.
 plant() {
   cp -- "$1" "$tree/scripts/jarvis-selftest.sh"
-  python3 - "$tree/scripts/jarvis-selftest.sh" "$voxtype_builds" "$voxtype_cpuinfo" <<'PY'
-import re, sys
-path, builds, cpuinfo = sys.argv[1:]
-text = open(path).read()
-text = re.sub(r"^selftest_voxtype_builds=.*$", f"selftest_voxtype_builds={builds}", text, count=1, flags=re.M)
-text = re.sub(r"^selftest_cpuinfo=.*$", f"selftest_cpuinfo={cpuinfo}", text, count=1, flags=re.M)
-open(path, "w").write(text)
-PY
 }
 functions="$tmp/functions.sh"
 cut_functions() { # RUNNER
@@ -396,8 +374,12 @@ voxtype_rows=(
   "no VOXTYPE_MODELS|JARVIS_LOCAL_MODELS=$voice_root/models JARVIS_LOCAL_PYTHON=$voice_root/venv/bin/python"
   "a VOXTYPE_MODELS folder that is absent|JARVIS_LOCAL_MODELS=$voice_root/models JARVIS_LOCAL_PYTHON=$voice_root/venv/bin/python VOXTYPE_MODELS=$tmp/absent-voxtype-models"
   "a VOXTYPE_MODELS folder without the configured model|JARVIS_LOCAL_MODELS=$voice_root/models JARVIS_LOCAL_PYTHON=$voice_root/venv/bin/python VOXTYPE_MODELS=$tmp/empty-voxtype-models"
+  "a directory in place of the GGUF file|JARVIS_LOCAL_MODELS=$voice_root/models JARVIS_LOCAL_PYTHON=$voice_root/venv/bin/python VOXTYPE_MODELS=$tmp/directory-model"
+  "a GGUF link outside the prepared folder|JARVIS_LOCAL_MODELS=$voice_root/models JARVIS_LOCAL_PYTHON=$voice_root/venv/bin/python VOXTYPE_MODELS=$tmp/linked-model"
 )
-mkdir -p "$tmp/empty-voxtype-models"
+mkdir -p "$tmp/empty-voxtype-models" "$tmp/directory-model/$voxtype_model" "$tmp/linked-model"
+ln -s -- "$voxtype_models/$voxtype_model" "$tmp/linked-model/$voxtype_model"
+[[ -L $tmp/linked-model/$voxtype_model ]]
 voxtype_case() { # ROW
   read -r -a inputs <<<"${1#*|}"
   local held=0
@@ -406,32 +388,6 @@ voxtype_case() { # ROW
   return "$held"
 }
 for row in "${voxtype_rows[@]}"; do holds "${row%%|*} ends as selftest=input-missing name=VOXTYPE_MODELS, exit 77" voxtype_case "$row"; done
-# Rows: LABEL|CPU FLAGS|package-variants included=|files present|chosen build|status.
-# The voxtype-bin 1.3.0 rows read home's install with and without onnx-avx512.
-cpu_rows=(
-  "1.3.0 with both CPU ONNX builds on an avx512f CPU chooses onnx-avx512|avx2 avx512f|baseline avx512 vulkan onnx-avx2 onnx-avx512 onnx-cuda-13|baseline avx512 vulkan onnx-avx2 onnx-avx512|$voxtype_builds/voxtype-onnx-avx512|0"
-  "no avx512f flag chooses onnx-avx2|avx2|baseline avx2 vulkan onnx-avx2 onnx-avx512|baseline avx2 vulkan onnx-avx2 onnx-avx512|$voxtype_builds/voxtype-onnx-avx2|0"
-  "1.3.0 as installed with onnx-cuda-13 alone ends input-missing|avx2 avx512f|baseline avx512 vulkan onnx-cuda-13|baseline avx512 vulkan|none|77"
-  "an included build whose file is absent ends input-missing|avx2 avx512f|baseline avx512 vulkan onnx-avx512|baseline avx512 vulkan|none|77"
-  "an onnx-avx512 file the package does not list is not chosen|avx2 avx512f|baseline avx512 vulkan onnx-avx2|baseline avx512 vulkan onnx-avx2 onnx-avx512|$voxtype_builds/voxtype-onnx-avx2|0"
-)
-cpu_case() { # ROW
-  local label flags included builds want status_want held=0
-  IFS='|' read -r label flags included builds want status_want <<<"$1"
-  cpu_fixture "$flags" "$included" "$builds"
-  if [[ $status_want == 77 ]]; then
-    ends 77 "selftest=input-missing name=voxtype-cpu" --type hello --brain "$sign_in" || held=1
-  else
-    echo 0 >"$tmp/fence-answer"
-    run --type hello --brain "$sign_in"
-    [[ $status -eq 0 ]] || held=1
-    [[ "$(grep '^exec ' "$sandbox/shim/voxtype")" == "exec $want \"\$@\"" ]] || held=1
-    echo 1 >"$tmp/fence-answer"
-  fi
-  cpu_world
-  return "$held"
-}
-for row in "${cpu_rows[@]}"; do holds "${row%%|*}" cpu_case "$row"; done
 refused() { # WANT_FIRST_STDERR_LINE ARGS...
   local want="$1"
   shift
@@ -504,19 +460,15 @@ control plant "a runner that goes on to a key read with no session bus" '  [[ -n
 control plant "a runner that goes on without a prepared local voice" 'selftest_local_inputs)" || unavailable local-inputs-unavailable' 'selftest_local_inputs)" || local_inputs=/nowhere$'"'"'\n'"'"'/nowhere' local_case "${local_rows[0]}"
 control plant "a runner that takes an interpreter of another setup" '  [[ $models -ef $root/models && $python -ef $root/venv/bin/python ]] || return 1' '' local_case "${local_rows[2]}"
 control plant "a runner that takes a setup with no ready marker" '  [[ -f $marker ]] || return 1' '' local_case "${local_rows[3]}"
-control plant "a runner that starts with the configured voxtype model absent" 'if not os.path.isdir(model_path):
-    raise SystemExit(3)' 'if False and not os.path.isdir(path):
-    raise SystemExit(3)' voxtype_case "${voxtype_rows[2]}"
+control plant "a runner that skips the configured model check" 'if not os.path.isfile(model_path) or os.path.islink(model_path) or not os.access(model_path, os.R_OK):' 'if False:' voxtype_case "${voxtype_rows[2]}"
+control plant "a runner that follows a model link outside the input" ' or os.path.islink(model_path)' '' voxtype_case "${voxtype_rows[4]}"
 control plant "a runner that skips every VOXTYPE_MODELS pre-start guard" 'voxtype_models=""
 voxtype_models_sum=""
-voxtype_cpu=""
+voxtype_binary=""
 if [[ $hears_here == true ]]; then' 'voxtype_models=""
 voxtype_models_sum=""
-voxtype_cpu=""
+voxtype_binary=""
 if false; then' voxtype_case "${voxtype_rows[0]}"
-control plant "a runner that takes avx2 while avx512f is available" '  for pick in onnx-avx512:avx512f onnx-avx2:avx2; do' '  for pick in onnx-avx2:avx2 onnx-avx512:avx512f; do' cpu_case "${cpu_rows[0]}"
-control plant "a runner that starts without a CPU voxtype build" '  voxtype_cpu="$(selftest_voxtype_cpu)" || unavailable input-missing name=voxtype-cpu' '  voxtype_cpu="$selftest_voxtype_builds/voxtype-onnx-avx2"' cpu_case "${cpu_rows[2]}"
-control plant "a runner that takes a build the package does not list" '    [[ " $included " == *" $variant "* ]] && grep' '    grep' cpu_case "${cpu_rows[4]}"
 
 echo "--- what the run makes before its shell starts"
 echo 0 >"$tmp/fence-answer"
@@ -545,6 +497,8 @@ engine = original["engine"]
 model = original[engine]["model"]
 text = open(config).read()
 theme = data["audio"]["feedback"]["theme"]
+if data["inference"]["device"] != "cpu":
+    raise SystemExit(1)
 if data[engine]["model"] != model or os.path.isabs(data[engine]["model"]) or "__VGS_DICTATION_BLOOP_THEME__" in text or not os.path.isdir(theme):
     raise SystemExit(1)
 if os.listdir(inventory) != [model] or not os.path.samefile(os.path.join(inventory, model), os.path.join(prepared, model)):
@@ -568,22 +522,24 @@ plant='mkdir -p "$home/.local/share/voxtype/models"\n'
 if kind == "parent-link":
     plant='mkdir -p "$home/.local/share/voxtype"\nln -s -- '+shlex.quote(foreign)+' "$home/.local/share/voxtype/models"\n'
 elif kind == "model-link":
-    plant+='ln -s -- '+shlex.quote(foreign)+' "$home/.local/share/voxtype/models/parakeet-tdt-0.6b-v3"\n'
+    plant+='ln -s -- '+shlex.quote(foreign)+' "$home/.local/share/voxtype/models/parakeet-tdt-0.6b-v3-Q8_0.gguf"\n'
 else:
-    plant+='mkdir "$home/.local/share/voxtype/models/parakeet-tdt-0.6b-v3"\nprintf kept >"$home/.local/share/voxtype/models/parakeet-tdt-0.6b-v3/kept"\n'
+    plant+='mkdir "$home/.local/share/voxtype/models/parakeet-tdt-0.6b-v3-Q8_0.gguf"\nprintf kept >"$home/.local/share/voxtype/models/parakeet-tdt-0.6b-v3-Q8_0.gguf/kept"\n'
 pathlib.Path(file).write_text(source.replace(needle,plant+needle))
 PY
   run --type hello --brain "$sign_in"
   [[ $status -eq 1 ]] && grep -qxF selftest=voxtype-config-unread "$tmp/out" || held=1
   [[ "$(<"$tmp/foreign-model/kept")" == kept ]] || held=1
   if [[ $kind == directory ]]; then
-    [[ "$(<"$sandbox/home/.local/share/voxtype/models/parakeet-tdt-0.6b-v3/kept")" == kept ]] || held=1
+    [[ "$(<"$sandbox/home/.local/share/voxtype/models/parakeet-tdt-0.6b-v3-Q8_0.gguf/kept")" == kept ]] || held=1
   fi
   [[ $(find "$tmp/foreign-model" -mindepth 1 -maxdepth 1 | wc -l) -eq 1 ]] || held=1
   cp -- "$tmp/harness-model-owned.sh" "$tree/scripts/smoke/harness.sh"
   return "$held"
 }
-voxtype_cpu_shim() { starts && [[ "$(grep '^exec ' "$sandbox/shim/voxtype")" == "exec $voxtype_builds/voxtype-onnx-avx512 \"\$@\"" ]]; }
+voxtype_shim() {
+  starts && [[ $("$sandbox/shim/voxtype" status --extended) == "$tmp/bin/voxtype"$'\nstatus\n--extended' ]]
+}
 feed_defaulted() { starts && [[ "$(<"$tmp/default-source")" == vgs-smoke-voice ]] && grep -qxF -- '-n default 0 default.configured.audio.source { "name": "vgs-smoke-voice" } Spa:String:JSON' "$tmp/pw-metadata.calls"; }
 default_refused() {
   printf '%s\n' vgs-other-source >"$tmp/planted-default-source"
@@ -621,9 +577,9 @@ PY
 holds "a suite passes the model argument to its sandbox child" suite_model_named
 control plant "a suite that drops its child model argument" '    [[ -z $model ]] || child_args+=(--model "$model")' '    :' suite_model_named
 holds "the prepared setup is linked as the sandbox's local voice, with its marker" voice_linked
-holds "the sandbox keeps the named model, exposes only its prepared directory and leaves its source unchanged" voxtype_configured
+holds "the sandbox selects CPU inference and links only the configured model without changing its source" voxtype_configured
 for model_entry in parent-link model-link directory; do holds "an existing $model_entry in the sandbox model inventory stays untouched" voxtype_foreign_inventory "$model_entry"; done
-holds "the sandbox shell resolves voxtype to the CPU wrapper" voxtype_cpu_shim
+holds "the sandbox shell resolves voxtype through the installed binary wrapper" voxtype_shim
 holds "the voice feed is the sandbox PipeWire default source before Jarvis starts" feed_defaulted
 holds "a default source that is not the feed stops the run before Jarvis starts" default_refused
 control plant "a runner that keeps the harness's instrumented plugin" \
@@ -633,6 +589,7 @@ control plant "a runner that names the daemon no trace path" ' "VGS_JARVIS_TRACE
 control plant "a runner that leaves the microphone to the default" '"microphone": microphone,' '' settings_named
 control plant "a runner that changes the inventory model name to an absolute path" 'rendered = body.replace(token, json.dumps(bloop))' 'rendered = body.replace(token, json.dumps(bloop)).replace(model_name, model_path)' voxtype_configured
 control plant "a runner that exposes no prepared model in the sandbox inventory" 'os.symlink(model_path, os.path.join(inventory, model_name))' 'pass' voxtype_configured
+control plant "a runner that lets voxtype select a GPU" 'device = "cpu"' 'device = "auto"' voxtype_configured
 control plant "a runner that does not make the feed the default source" '  devices_voice_feed_default || stopped no-voice-feed default-failed' '  :' feed_defaulted
 control plant "a runner that does not verify the feed became the default source" '  selftest_wait 10 "$devices_voice_feed_source" devices_voice_feed_default_source || stopped no-voice-feed "default=$reading"' '  :' default_refused
 
@@ -1330,6 +1287,7 @@ PY
     echo 1 >"$tmp/fence-answer"
     run --suite volume --brain "$brain_id" --voice "$selected_voice" --model "$selected_model" --out "$tmp/suite-entry"
     expected="check [--vpn-state]"$'\n'"run [--vpn-state] [--net] [--out] [$tree/tmp/display-record] [--out] [$tree/tmp/selftest-records] [--out] [$tree/tmp/qml-smoke] [--out] [$tmp/suite-entry]"
+    [[ $selected_voice != local ]] || expected+=" [--input] [$voxtype_models]"
     [[ -z $sign_in_dir ]] || expected+=" [--sign-in] [CLAUDE_CONFIG_DIR] [$sign_in_dir]"
     expected+=" [--secrets] [$tree/scripts/jarvis-selftest.sh] [--suite] [volume] [--brain] [$brain_id] [--voice] [$selected_voice] [--model] [$selected_model] [--out] [$tmp/suite-entry]"
     [[ $status == 0 && $(<"$tmp/fence.log") == "$expected" && ! -s $tmp/harness.log ]] || held=1
@@ -1891,13 +1849,13 @@ finish_case() { # ROW
   rm -f -- "${tmp:?}/record.json"
   case "$broke" in
     home) echo memory >"$folder/state/turn.json" ;;
-    models) echo changed >"$voxtype_models/parakeet-tdt-0.6b-v3/changed" ;;
+    models) echo changed >"$voxtype_models/changed" ;;
     auth) echo "secret-tool store --label=planted service vgs-jarvis" >"$tmp/auth.calls" ;;
     checks) checks=1 ;;
   esac
   call selftest_finish "$turn" "$sum" "$tmp/auth.calls" "$checks" "$tmp/trace.json" "$tmp/audit" "$tmp/record.json" \
     idle "" wav /voice.wav cli:b "$folder" local false key "$repo" "$finish_copy" "$tmp/brain.jsonl" '{"speechEndMs":1200,"firstMs":350,"longestGapMs":120,"sounds":[[1550,1900]]}' "$dictation_json" "$model_sum" "$voxtype_models" >"$tmp/out" 2>"$tmp/err" || status=$?
-  [[ $broke != models ]] || rm -f -- "$voxtype_models/parakeet-tdt-0.6b-v3/changed"
+  [[ $broke != models ]] || rm -f -- "$voxtype_models/changed"
   [[ $status -eq $want_status && "$(tail -n 1 -- "$tmp/out")" == "selftest=$end record=$tmp/record.json" ]] || return 1
   [[ "$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r["end"]["kind"], r["passed"], json.dumps(r["dictation"], separators=(",", ":")))' "$tmp/record.json")" == "$end $passed $dictation_json" ]]
 }

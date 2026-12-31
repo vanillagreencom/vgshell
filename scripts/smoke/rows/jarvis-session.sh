@@ -9,10 +9,15 @@
 # draws the Home folder and Jarvis session labels where the screenshot
 # scenes' jarvis_label_shot finds them, by displayed words alone.
 # Settings shows the default Safety level and saves a more cautious choice.
+# With voxtype 2.0.0 feedback on, a Local request and a cancelled request
+# leave no cues. Plain dictation on the same daemon plays start and stop.
+# The stand-in records cues in order. It plays no sound.
 # No latency ceiling. Reads poll once per nested IPC round trip.
 # loads: shell/plugins/vgs.jarvis/backend/skills/*.md -- a run-time load by a computed name
 # loads: .agents/skills/jarvis/* bin/lib/account-folders.js bin/lib/anchored.js bin/lib/qml-library.js -- a load past a process the row runs, or a copy
 # loads: scripts/fixtures/jarvis/home.js -- a fixture a harness function the row calls starts or reads
+# loads: scripts/smoke/fixtures/voxtype/* -- a fixture a harness function the row calls starts or reads
+# loads: scripts/fixtures/schema-check.js scripts/fixtures/jarvis-claude/stream-json.schema.json -- a load past a process the row runs, or a copy
 # loads: shell/Commons/PageReference.js shell/plugins/vgs.jarvis/SetupGate.js -- the judge runs under node over the row's reading
 # loads: scripts/smoke/mutate.py scripts/qml_controls.py scripts/qml_source.py shell/plugins/vgs.jarvis/backend/session-control.js shell/plugins/vgs.jarvis/SessionStart.qml -- the launcher controls edit their private copies
 set -euo pipefail
@@ -369,6 +374,103 @@ expect "the configuration reloads with the manifest's settings" ok ipc shell rel
 rm -f -- "${session_package:?}/scripts/jarvis-session" "${session_package:?}/scripts/answers.json" "${session_package:?}/scripts/calls.log"
 rmdir -- "$session_package/scripts"
 [[ $session_account_made == false ]] || rmdir -- "$session_account"
+
+# The real service requests both recordings. The row's private J09 commands
+# supply synthetic capture and the brain, and the local speech stand-in
+# reports speech on release. The core's own voxtype fixture logs both starts.
+session_recording() {
+  ipc smoke readInstance service "$1" "$2" | py_reply '
+import json,sys
+d=json.load(sys.stdin)
+print(d["daemon"], d["phase"], d["holder"] or "-")'
+}
+session_phase() {
+  ipc smoke jarvisProcess | py_reply '
+import json,sys
+d = json.load(sys.stdin)["status"].get("detail") or {}
+settings = d.get("state", {}).get("settings", {})
+print(d["phase"] if settings.get("holdToTalk") and settings.get("voiceProvider") == "local" else "pending")'
+}
+session_record_commands() {
+  awk '$1 == "record" {
+    print $2 ($2 == "start" && /(^| )--no-feedback( |$)/ ? " --no-feedback" : "")
+  }' "$sandbox/voxtype-record.log"
+}
+session_feedback() {
+  local state="$home/.local/state/vgshell/jarvis" data="$home/.local/share/vgshell/jarvis/local"
+  local account="$sandbox/jarvis-feedback-brain" world="$sandbox/jarvis-world" brain end
+  jarvis_fixture_dictation on || { fail "the private voxtype stand-in is unavailable"; return; }
+  mkdir -- "$account" "$dictation_fixture"
+  cp -R -- "$repo/scripts/smoke/fixtures/plugins/acme.dictation/." "$dictation_fixture/"
+  mkdir -p -- "$state" "${data%/*}"
+  mkdir -- "$data" "$data/venv" "$data/venv/bin"
+  cp -- "$source_repo/scripts/fixtures/jarvis-local-speech/standin.py" "$data/venv/bin/python"
+  chmod 700 -- "$data/venv/bin/python"
+  cp -- "$source_repo/scripts/fixtures/jarvis-claude/claude" "$jarvis_fixture_shim/.jarvis-world-standins/claude"
+  brain="$(python3 - "$source_repo" "$state" "$data" "$account" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+tree, state, data, account = map(Path, sys.argv[1:])
+def write(path, value):
+    with path.open("x") as out:
+        json.dump(value, out)
+write(state / "accounts.json", [{"provider": "claude", "directory": str(account), "label": "Fixture"}])
+write(account / "script.json", {"tree": str(tree), "turns": [[{"stream": ["Ready."]}]]})
+write(state / "local-ready.json", {"tier": "small", "data": str(data.resolve())})
+write(data / "scenario.json", {"start": "ready", "utterances": [{"speech": True}],
+    "speech": [{"rate": 24000, "samples": 24000}]})
+print("cli:" + hashlib.sha256(json.dumps(["claude", str(account)], separators=(",", ":")).encode()).hexdigest()[:32])
+PY
+)" || return 1
+  cp -- "$world/local-mode" "$sandbox/session-local-mode"
+  cp -- "$session_config" "$sandbox/session-feedback-config"
+  printf 'ready\n' >"$world/local-mode"
+  printf 'true\n' >"$sandbox/voxtype-feedback-enabled"
+  printf '%s' 'Local test' >"$sandbox/voxtype-words"
+  : >"$sandbox/voxtype-cues.log"
+  : >"$sandbox/voxtype-record.log"
+  session_set "{\"brain\":\"$brain\",\"holdToTalk\":true,\"voiceProvider\":\"local\",\"speaker\":\"fixture.speaker\"}"
+  expect "the Local voice settings reach the fixture shell" ok ipc shell reloadConfig
+  rescan "scan the private voxtype and dictation fixture"
+  jarvis_enable
+  expect_poll "Jarvis can take a Local request" idle session_phase
+  expect "the stand-in reports voxtype 2.0.0" 'voxtype 2.0.0' "$jarvis_fixture_shim/voxtype" --version
+  expect "voxtype feedback is on" true "$jarvis_fixture_shim/voxtype" config get audio.feedback.enabled
+  for end in talk-up talk-cancel; do
+    expect "$end: Talk starts the Local request" "" ipc smoke invokeInstance service vgs.jarvis intent talk-down
+    expect_poll "$end: Jarvis owns the recording" "ready recording vgs.jarvis" session_recording vgs.jarvis dictationState
+    expect_poll "$end: capture is open" listening session_phase
+    expect "$end: the hold ends" "" ipc smoke invokeInstance service vgs.jarvis intent "$end"
+    if [[ $end == talk-up ]]; then
+      expect_poll "the speech stand-in receives the reply" 1 log_lines '"speak": .*"text": "Ready[.]"' "$data/log.jsonl"
+    fi
+    expect_poll "$end: capture ends" idle session_phase
+    expect_poll "$end: the daemon is idle" "ready idle -" session_recording vgs.jarvis dictationState
+  done
+  expect "both Jarvis starts suppress feedback" $'start --no-feedback\nstop\nstart --no-feedback\ncancel' session_record_commands
+  expect "neither Jarvis recording plays a cue" "" cat "$sandbox/voxtype-cues.log"
+  expect "the dictation fixture joins the same daemon" ok ipc shell setPluginEnabled acme.dictation true
+  expect_poll "both holders share the running daemon" "ready running vgs.jarvis,acme.dictation" dictation_lent
+  expect "plain dictation starts" ok ipc acme.dictation invoke start type
+  expect_poll "plain dictation owns the recording" "ready recording acme.dictation" session_recording acme.dictation state
+  expect "plain dictation stops" ok ipc acme.dictation invoke stop ""
+  expect_poll "plain dictation plays start and stop" $'start\nstop\ncomplete' cat "$sandbox/voxtype-cues.log"
+  expect_poll "plain dictation returns to idle" "ready idle -" session_recording acme.dictation state
+  expect "plain dictation keeps feedback" $'start --no-feedback\nstop\nstart --no-feedback\ncancel\nstart\nstop' session_record_commands
+  expect "the dictation fixture releases its hold" ok ipc shell setPluginEnabled acme.dictation false
+  jarvis_disable
+  expect_poll "the last release ends the stand-in" "absent none -" dictation_lent
+  jarvis_fixture_dictation off
+  cp -- "$sandbox/session-local-mode" "$world/local-mode"
+  user_config_restore "$sandbox/session-feedback-config"
+  expect "the pre-capture configuration reaches the shell" ok ipc shell reloadConfig
+  rm -f -- "${state:?}/accounts.json" "$state/local-ready.json" "$state/local-setup.lock"
+  rm -rf -- "${data:?}"
+  rm -f -- "${sandbox:?}/voxtype-feedback-enabled" "$sandbox/voxtype-words" "$sandbox/voxtype-record.log" \
+    "$sandbox/voxtype-cues.log" "$sandbox/voxtype-daemon.log" "$sandbox/voxtype-wtype.log"
+  rm -rf -- "${dictation_fixture:?}"
+}
+session_feedback
 jarvis_restore_requirements "$jarvis_fixture_shim"
 row_log_read "$smoke_row_name: fixture shell log" "$instance_log"
 stop_shell

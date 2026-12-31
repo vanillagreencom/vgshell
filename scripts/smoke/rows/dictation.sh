@@ -9,6 +9,10 @@
 # and drive it over IPC. Rows, on the tree:
 # - a holder other than the fixtures, which an earlier row left, ends the
 #   row with one failure that names it;
+# - old binaries, removed models and an unreadable migration report
+#   prevent capture. An ordinary upgrade offer permits the current model;
+# - first setup installs the shipped model. Idle alone, after a failed
+#   preload or with an unready setup, cannot admit a recording;
 # - with no holder, the sandbox holds no stand-in process;
 # - a holder starts one daemon and one follower, children of the shell;
 # - one `text` request hands the stand-in's words to the stop's callback
@@ -41,14 +45,12 @@
 # - with the shell killed during a `text` recording, its runner stopped so
 #   that no shell comes back first, no stand-in process remains and the
 #   wtype stand-in recorded no call.
-# - the next daemon after that kill removes the killed daemon's state file
-#   before its child starts, reads `starting` while the new model loads,
-#   then replaces the killed text recording's file override on a `type`
-#   start;
+# - the next daemon after that kill clears the old state and overrides
+#   under its lock and reads `starting` while the new model loads;
 # Controls, each its own edit of one copy of the tree, started in place of
 # the tree: a probe that reads no daemon tries a second one, which the
 # stand-in refuses; a `text` start that arms no deadline reaches the cap,
-# which types; a last release that ends no child
+# which writes a transcript; a last release that ends no child
 # leaves the daemon with no holder. A second copy, whose last release sends
 # no cancel, leaves the file override. The row ends with a fresh shell of
 # the tree, both fixtures disabled and the stand-ins put away.
@@ -70,6 +72,13 @@ dictation_loading="$sandbox/voxtype-loading"
 dictation_follow="$sandbox/voxtype-follow.log"
 dictation_daemon_fail="$sandbox/voxtype-daemon-fail"
 dictation_liveness_unreadable="$sandbox/voxtype-variants-unreadable"
+dictation_model="$sandbox/voxtype-model"
+dictation_version="$sandbox/voxtype-version"
+dictation_report="$sandbox/voxtype-migrate-unreadable"
+dictation_record_log="$sandbox/voxtype-record.log"
+dictation_cap_delivery() { if [[ -e $sandbox/voxtype-cap-delivery ]]; then cat -- "$sandbox/voxtype-cap-delivery"; else echo none; fi; }
+rm -f -- "${sandbox:?}/voxtype-cap-delivery"
+rm -f -- "${dictation_model:?}" "${dictation_version:?}" "${dictation_report:?}" "${dictation_record_log:?}" "${sandbox:?}/voxtype-setup.log"
 mkdir -p "$dictation_fixture" "$dictation_other"
 cp -R "$repo/scripts/smoke/fixtures/plugins/acme.dictation/." "$dictation_fixture/"
 cp -R "$repo/scripts/smoke/fixtures/plugins/acme.dictation-other/." "$dictation_other/"
@@ -94,6 +103,7 @@ dictation_forget() { rm -f -- "${dictation_notes:?}" "${dictation_typed:?}"; }
 # Every state the stand-in's follower printed, in order; `none` for none.
 dictation_followed() { if [[ -s $dictation_follow ]]; then tr '\n' ' ' <"$dictation_follow" | sed 's/ $//'; echo; else echo none; fi; }
 # Whether the stand-in's file override, which outlives its daemon, is there.
+dictation_feedback_override() { if [[ -e $rt_dir/voxtype/no_feedback_override ]]; then echo kept; else echo absent; fi; }
 dictation_override() { if [[ -e $rt_dir/voxtype/output_mode_override ]]; then echo kept; else echo absent; fi; }
 dictation_none="daemon=0 follower=0 other=0"
 dictation_one="daemon=1 follower=1 other=0"
@@ -157,37 +167,62 @@ expect "with no holder, no voxtype process runs" "$dictation_none" dictation_pro
 expect "with no holder, the lending record reads no daemon" "absent none -" dictation_lent
 # The setup readings gate the actual core child, including for a holder
 # other than Voice. Read both the child's absence and the shared reason.
-dictation_setup_read() { ipc smoke readInstance service acme.dictation state | py_reply 'import json,sys; s=json.load(sys.stdin).get("setup"); print("unread" if s is None else json.dumps(s, sort_keys=True))'; }
-for dictation_missing in engine model; do
-  if [[ $dictation_missing == engine ]]; then
-    touch -- "$sandbox/voxtype-engine-missing"
-    dictation_expected_setup='{"compiled": false, "engine": "parakeet", "installed": true, "model": "parakeet-tdt-0.6b-v3", "version": "voxtype 1.1.0"}'
-  else
-    rm -f -- "${sandbox:?}/voxtype-model-installed"
-    dictation_expected_setup='{"compiled": true, "engine": "parakeet", "installed": false, "model": "parakeet-tdt-0.6b-v3", "version": "voxtype 1.1.0"}'
-  fi
-  expect "a holder with a missing $dictation_missing enables" ok ipc shell setPluginEnabled acme.dictation true
-  expect_poll "the holder reads its missing $dictation_missing" "$dictation_expected_setup" dictation_setup_read
-  expect "a missing $dictation_missing starts no voxtype process" "$dictation_none" dictation_processes all
-  expect "a missing $dictation_missing never reached the daemon" none dictation_noted
-  expect "a start with a continuing missing $dictation_missing returns its setup refusal" 'refused: dictation=daemon-absent' dictate acme.dictation start text
-  expect "a continuing missing $dictation_missing still starts no child" "$dictation_none" dictation_processes all
-  expect "the holder with a missing $dictation_missing disables" ok ipc shell setPluginEnabled acme.dictation false
-  rm -f -- "${sandbox:?}/voxtype-engine-missing"
-  touch -- "$sandbox/voxtype-model-installed"
+dictation_setup_read() { ipc smoke readInstance service acme.dictation state | py_reply 'import json,sys; d=json.load(sys.stdin); print(d["daemon"], json.dumps(d["setup"], sort_keys=True))'; }
+dictation_backend() { ipc smoke readInstance service acme.dictation state | py_reply 'import json,sys; print(json.load(sys.stdin)["backend"])'; }
+dictation_recorded() { if [[ -e $dictation_record_log ]]; then cat -- "$dictation_record_log"; else echo none; fi; }
+expected_errors+=('dictation: migrate code=1 stderr="Error: voxtype fixture migration report unavailable"' 'dictation: daemon=failed reason=migrate code=1$')
+for dictation_gate in outdated legacy retired unreadable engine model; do
+  case "$dictation_gate" in
+    outdated)
+      # The old binary cannot answer a 2.0 migration query.
+      printf '%s\n' 1.4.5 >"$dictation_version"
+      : >"$dictation_report"
+      dictation_expected_setup='absent {"compiled": false, "engine": "", "installed": false, "model": "", "update": true, "version": "voxtype 1.4.5"}'
+      ;;
+    legacy)
+      printf '%s\n' parakeet-tdt-0.6b-v3 >"$dictation_model"
+      dictation_expected_setup='absent {"compiled": true, "engine": "parakeet", "installed": false, "migration": true, "model": "parakeet-tdt-0.6b-v3", "version": "voxtype 2.0.0"}'
+      ;;
+    retired)
+      printf '%s\n' parakeet-unified-en-0.6b >"$dictation_model"
+      dictation_expected_setup='absent {"compiled": true, "engine": "parakeet", "installed": false, "model": "parakeet-unified-en-0.6b", "retired": true, "version": "voxtype 2.0.0"}'
+      ;;
+    unreadable)
+      : >"$dictation_report"
+      dictation_expected_setup='failed null'
+      ;;
+    engine)
+      : >"$sandbox/voxtype-engine-missing"
+      dictation_expected_setup='absent {"compiled": false, "engine": "parakeet", "installed": true, "model": "parakeet-tdt-0.6b-v3-Q8_0.gguf", "version": "voxtype 2.0.0"}'
+      ;;
+    model)
+      rm -f -- "${sandbox:?}/voxtype-model-installed"
+      dictation_expected_setup='absent {"compiled": true, "engine": "parakeet", "installed": false, "model": "parakeet-tdt-0.6b-v3-Q8_0.gguf", "version": "voxtype 2.0.0"}'
+      ;;
+  esac
+  expect "the holder enables for $dictation_gate" ok ipc shell setPluginEnabled acme.dictation true
+  expect_poll "the holder reports the $dictation_gate setup gate" "$dictation_expected_setup" dictation_setup_read
+  dictation_refusal=absent
+  if [[ $dictation_gate == unreadable ]]; then dictation_refusal=starting; fi
+  expect "the $dictation_gate gate refuses capture" "refused: dictation=daemon-$dictation_refusal" dictate acme.dictation start text
+  expect_poll "the $dictation_gate gate leaves no recording" "${dictation_expected_setup%% *} idle -" dictation_state acme.dictation
+  expect "the $dictation_gate gate starts no child" "$dictation_none" dictation_processes all
+  expect "the $dictation_gate gate sends no record command" none dictation_recorded
+  expect "the holder disables after $dictation_gate" ok ipc shell setPluginEnabled acme.dictation false
+  rm -f -- "${dictation_model:?}" "${dictation_version:?}" "${dictation_report:?}" "${sandbox:?}/voxtype-engine-missing"
 done
-expect "enabling the dictation fixture is allowed" ok ipc shell setPluginEnabled acme.dictation true
-expect_poll "the holder reads the daemon ready" "ready idle -" dictation_state acme.dictation
-expect_poll "one daemon and one follower run, children of the shell" "$dictation_one" dictation_processes owned
-expect "the dictation directory is the owner's alone and empty" "700 0" dictation_files
+expect "the setup gates never reached the daemon" none dictation_noted
+expect "the holder enables before first setup" ok ipc shell setPluginEnabled acme.dictation true
+expect_poll "the missing model blocks the first start" "$dictation_expected_setup" dictation_setup_read
 
 # The terminal runs the shipped setup only inside a private copy. Its
 # system helper refuses, and its voxtype is the stand-in, so even a setup
 # regression can reach neither authentication nor systemctl.
 dictation_setup_tree="$sandbox/dictation-setup-tree"
-mkdir -p "$dictation_setup_tree/bin/lib" "$dictation_setup_tree/config" "$dictation_setup_tree/commands"
+mkdir -p "$dictation_setup_tree/bin/lib" "$dictation_setup_tree/shell/Core" "$dictation_setup_tree/config" "$dictation_setup_tree/commands"
 cp -- "$repo/bin/vgshell-dictation" "$repo/bin/vgshell-pkg" "$dictation_setup_tree/bin/"
-cp -- "$repo/bin/lib/tui.sh" "$repo/bin/lib/voxtype.sh" "$repo/bin/lib/voxtype.py" "$dictation_setup_tree/bin/lib/"
+cp -- "$repo/shell/Core/DictationModel.js" "$dictation_setup_tree/shell/Core/"
+cp -- "$repo/bin/lib/qml-library.js" "$repo/bin/lib/tui.sh" "$repo/bin/lib/voxtype.sh" "$repo/bin/lib/voxtype.py" "$dictation_setup_tree/bin/lib/"
 cp -- "$repo/config/runtime-libraries.json" "$dictation_setup_tree/config/"
 cp -R -- "$repo/config/voxtype" "$dictation_setup_tree/config/"
 printf '#!/bin/sh\nprintf "%%s\\n" forbidden >>%q\nexit 64\n' "$sandbox/dictation-setup-forbidden" >"$dictation_setup_tree/bin/vgshell-system"
@@ -269,7 +304,7 @@ import pathlib,sys,tomllib
 p=pathlib.Path(sys.argv[1]); f=p/'config.toml'
 if not f.exists(): print('absent'); raise SystemExit
 config=tomllib.loads(f.read_text())
-print('copied' if config['engine']=='parakeet' and config['audio']['feedback']['theme']==str(p/'sounds/bloop') and all((p/'sounds/bloop'/n).is_file() for n in ['start.wav','stop.wav','error.wav','LICENSE']) else 'wrong')
+print('copied' if config['engine']=='parakeet' and config['parakeet']['model']=='parakeet-tdt-0.6b-v3-Q8_0.gguf' and config['audio']['feedback']['theme']==str(p/'sounds/bloop') and all((p/'sounds/bloop'/n).is_file() for n in ['start.wav','stop.wav','error.wav','LICENSE']) else 'wrong')
 PY
 }
 dictation_setup_start() {
@@ -296,11 +331,13 @@ rm -f -- "${sandbox:?}/voxtype-model-installed"
 dictation_forget
 dictation_setup_start
 expect "dictation setup copied the core defaults into sandbox HOME" copied dictation_setup_defaults
-expect "dictation setup downloaded the configured model" 'setup --download --model parakeet-tdt-0.6b-v3 --no-post-install' cat "$sandbox/voxtype-setup.log"
+expect "dictation setup downloaded the configured model" 'setup --download --model parakeet-tdt-0.6b-v3-Q8_0.gguf --no-post-install' cat "$sandbox/voxtype-setup.log"
 dictation_setup_safe() { if [[ -e $sandbox/dictation-setup-forbidden ]]; then echo forbidden; else echo clean; fi; }
 expect "dictation setup reached no system helper, sudo or systemctl" clean dictation_setup_safe
-expect_poll "a successful setup end restarts the core daemon" "stopped started" dictation_noted
-expect_poll "the restarted dictation daemon reads ready" "ready idle -" dictation_state acme.dictation
+expect_poll "an ordinary Ultra offer permits the installed model" "ready idle -" dictation_state acme.dictation
+expect "the live backend comes from the fresh status read" "Native CPU (AVX2)" dictation_backend
+expect_poll "the shell owns one daemon and follower" "$dictation_one" dictation_processes owned
+expect "the dictation directory is the owner's alone and empty" "700 0" dictation_files
 # An invalid fixture with the same action but no capability is refused by
 # the manifest judge. The manager therefore has no plugin to act on.
 mkdir -p "$home/.config/vgshell/plugins/acme.dictation-no-cap"
@@ -320,12 +357,28 @@ settings_page_close "dictation setup"
 cp -- "$tui_terminal" "$sandbox/dictation-terminal-setup"
 terminal_stand_in
 
+# A valid inventory can still leave an idle daemon unable to transcribe.
+# The preload case keeps dictation.ready true, exposing only the marker.
+expected_errors+=('dictation: daemon=failed reason=model-unavailable$')
+for dictation_failure in not-ready preload-fail; do
+  : >"$sandbox/voxtype-$dictation_failure"
+  expect "restart with $dictation_failure is allowed" ok dictate acme.dictation restart
+  expect_poll "$dictation_failure leaves the holder failed" "failed idle -" dictation_state acme.dictation
+  expect "$dictation_failure identifies the installed model that failed" 'failed {"compiled": true, "engine": "parakeet", "installed": true, "loadFailed": true, "model": "parakeet-tdt-0.6b-v3-Q8_0.gguf", "version": "voxtype 2.0.0"}' dictation_setup_read
+  expect_poll "$dictation_failure ends both children" "$dictation_none" dictation_processes all
+  expect "$dictation_failure exposes no usable backend" "" dictation_backend
+  rm -f -- "${sandbox:?}/voxtype-$dictation_failure"
+  expect "retry after $dictation_failure keeps no recording intent" 'refused: dictation=daemon-starting' dictate acme.dictation start text
+  expect_poll "repair after $dictation_failure leaves the daemon idle" "ready idle -" dictation_state acme.dictation
+  expect "repair after $dictation_failure sends no record command" none dictation_recorded
+done
+
 # Keep the same holder while the child fails, the public ownership read
 # fails, and the tool is repaired. The file is a stand-in engine failure,
 # never a real tool change or a hardware access.
 dictation_forget
 : >"$dictation_daemon_fail"
-expected_errors+=('dictation: daemon=failed reason=ended code=1 stderr="Error: voxtype fixture cannot load its engine"$' 'dictation: probe code=1 stderr="Error: voxtype fixture inventory unavailable"' 'dictation: daemon=failed reason=probe code=1')
+expected_errors+=('dictation: daemon=failed reason=ended code=1 stderr="Error: voxtype fixture cannot load its engine"$' 'dictation: inventory code=1 stderr="Error: voxtype fixture inventory unavailable"' 'dictation: daemon=failed reason=inventory code=1')
 expect "a restart beside a broken tool uses the existing owner" ok dictate acme.dictation restart
 expect_poll "the broken tool leaves the same holder failed" "failed idle -" dictation_state acme.dictation
 expect_poll "the broken child and its follower both end" "$dictation_none" dictation_processes all
@@ -493,9 +546,9 @@ dictation_kill_shell
 expect_poll "with the shell killed, no voxtype process remains" "$dictation_none" dictation_processes all
 expect "the killed shell's recording reached no wtype call" none dictation_wtype
 # The shell's group TERM can reach the daemon before its parent-death KILL.
-# voxtype 1.1.0 on TERM discards the capture, aborts any transcription,
-# removes its state file and exits without output (daemon.rs:4553-4653 at
-# e2638ca63), so either ending is one with no cap and no typed text. The
+# voxtype 2.0.0 on TERM discards the capture, aborts any transcription,
+# removes its state file and exits without output (src/daemon.rs:10304-10375).
+# Either ending leaves no cap and no typed text. The
 # KILL can also cut that cleanup short: the stand-in's trap removes the
 # state before it notes `stopped`, so a KILL between the two leaves
 # `start` with no state file, still an ending with no cap.
@@ -513,11 +566,16 @@ dictation_reap_runner
 
 expect "the killed daemon's state file matches its ending" matches dictation_killed_state
 expect "the killed text recording left its file override" kept dictation_override
+# A kill between CLI start and the daemon consuming --no-feedback
+# can also leave suppression behind. Plant that separate stale file.
+printf '%s' true >"$rt_dir/voxtype/no_feedback_override"
 : >"$dictation_loading"
 rm -f -- "${dictation_follow:?}"
 start_shell "$repo" "$sandbox/dictation-after-kill.log"
 expect_poll "the next daemon and its follower run while the model loads" "$dictation_one" dictation_processes owned
 expect_poll "the next daemon's follower prints its first state" stopped dictation_followed
+expect_poll "the new daemon clears the previous file target during load" absent dictation_override
+expect "the new daemon clears stale feedback suppression" absent dictation_feedback_override
 expect "a start while the next daemon loads is refused" "refused: dictation=daemon-starting" dictate acme.dictation start type
 expect "the holder reads the next daemon starting while it loads" "starting idle -" dictation_state acme.dictation
 expect "while the next daemon loads, its follower printed no word of the killed one" stopped dictation_followed
@@ -554,8 +612,12 @@ if copy_tree dictation-controls && python3 -B "$repo/scripts/smoke/mutate.py" di
   terminal_stand_in
   expect "control: a text recording starts with no deadline" ok dictate acme.dictation start text
   expect_poll "control: a text recording no deadline cancels reaches the stand-in's cap" "started start cap" dictation_noted
-  expect_poll "control: the capped text recording is typed" "-d 10 -- second turn" dictation_wtype
+  # 2.0 preserves --file through a cap (src/daemon.rs:4441-4445).
+  # The idle word then lets the core remove the discarded transcript.
+  expect_poll "control: the cap delivers to the file before cleanup" file dictation_cap_delivery
+  expect "control: the capped text recording never types" none dictation_wtype
   expect_poll "control: the copy reads the capped recording over" "ready idle -" dictation_state acme.dictation
+  expect_poll "control: the copy removes the discarded transcript" "700 0" dictation_files
   stop_shell || :
   start_shell "$sandbox/tree-dictation-controls" "$sandbox/dictation-controls-release.log"
   expect_poll "control: the copy's daemon reads ready again" "ready idle -" dictation_state acme.dictation
@@ -635,6 +697,8 @@ rm -f -- "${dictation_flood:?}"
 expect "disabling the failed fixture releases its hold" ok ipc shell setPluginEnabled acme.dictation false
 
 dictation_stand_ins off
+rm -f -- "${sandbox:?}/voxtype-cap-delivery"
+rm -f -- "${dictation_record_log:?}" "${sandbox:?}/voxtype-cues.log" "${sandbox:?}/voxtype-setup.log"
 rm -f -- "${dictation_words:?}" "${dictation_notes:?}" "${dictation_typed:?}" "${dictation_loading:?}" "${dictation_follow:?}" "${dictation_daemon_fail:?}" "${dictation_liveness_unreadable:?}"
 
 rm -rf -- "${dictation_other:?}"

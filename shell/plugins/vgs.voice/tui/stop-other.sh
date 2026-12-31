@@ -2,6 +2,9 @@
 set -euo pipefail
 # shellcheck source=/dev/null
 source "$VGS_TUI_LIB"
+# shellcheck source=/dev/null
+source "${VGS_TUI_LIB%/*}/voxtype.sh"
+vgs_voxtype_require
 
 # Another voxtype holds the place the core's own voxtype daemon needs. When
 # the voxtype user unit runs, this screen turns it off and, when it is the
@@ -13,7 +16,7 @@ source "$VGS_TUI_LIB"
 # daemon again once the run ends with code 0. Refusals and failures, one
 # keyed line on stderr first, exit 1:
 #   vgs-voice: refused: unit=unread    systemctl cannot answer
-#   vgs-voice: refused: unit=not-running load=<LoadState> active=<ActiveState> daemon=<alt|unread>
+#   vgs-voice: refused: unit=not-running load=<LoadState> active=<ActiveState> daemon=<elsewhere|unread>
 #                                      no unit runs it, and a daemon still
 #                                      answers or cannot be read
 #   vgs-voice: failed: disable=<unit>, remove=<path> or reload
@@ -44,17 +47,11 @@ if [[ $load == loaded && -n $fragment ]]; then
   esac
 fi
 
-# `voxtype status --format json` prints one JSON object whose `alt` is
-# `stopped` when no daemon runs, the word shell/Core/DictationModel.js
-# reads too (voxtype src/app/status.rs:50-56). Its stderr is dropped so the
-# keyed line stays first; a failed or unparsed read is daemon=unread.
+# Status can say stopped while a daemon still holds the lock. Use the
+# same public PID reading as the core (voxtype 2.0.0 src/setup/binary.rs).
 if [[ $service_runs != true ]]; then
-  daemon=unread
-  alt_pattern='"alt"[[:space:]]*:[[:space:]]*"([^"]*)"'
-  if read_status="$(voxtype status --format json 2>/dev/null)" && [[ $read_status =~ $alt_pattern ]]; then
-    daemon="${BASH_REMATCH[1]}"
-  fi
-  if [[ $daemon == stopped ]]; then
+  daemon="$(voxtype info variants --json 2>/dev/null | vgs_voxtype_judge "${VGS_TUI_LIB%/bin/lib/tui.sh}" ownership 2>/dev/null)" || daemon=unread
+  if [[ $daemon == absent ]]; then
     vgs_tui_success "The other voxtype is no longer running. VGS starts its own now."
     exit 0
   fi

@@ -49,13 +49,13 @@
 // `freshness` any check against generated metadata. Every channel gets the
 // shared rules, per recipe, in this order:
 //   requirement  each requirement's package (the first of the entry's
-//                `managers` it names) is a hard dependency when it has a
-//                floor or is required and not on request; an on-request
+//                `managers` it names) is a hard dependency for preflight
+//                or when required and not on request; an on-request
 //                one is a soft dependency, which its plugin's Requirements
 //                section installs; any other one is a soft dependency when
 //                the entry is `exact`, else hard or soft; `requiredOnly`
 //                channels install no soft dependency
-//   floor        a floored hard dependency is constrained `>=` the floor:
+//   floor        a floored hard or on-request dependency is constrained `>=` the floor:
 //                exactly the floor when the entry is `floorExact`, else at
 //                or above it; under `floorExact` a hard dependency with no
 //                floor carries no constraint. With `epochs`, the
@@ -164,11 +164,10 @@ process.on("exit", () => { for (const dir of scratchDirs) fs.rmSync(dir, { recur
 // The distribution indexes cannot supply these commands. Each gap must
 // still name a required command with no mapping on that channel. A gap is
 // "no official package", or, for nix, an official package broken at the
-// locked nixpkgs revision ({ reason, revision, failure }), or, for dnf, a
+// locked nixpkgs revision ({ reason, revision, failure }), or, for apt or dnf, a
 // package only its upstream publishes ({ reason, route, source }: reason
-// DNF_UPSTREAM, route one line naming an https address, source one line
+// "no <manager> repository package", route one line naming an https address, source one line
 // naming where the route is stated).
-const DNF_UPSTREAM = "no dnf repository package";
 function readGaps(requirements) {
     let gaps;
     try { gaps = JSON.parse(readText("packaging/channel-gaps.json", "gaps=unreadable")); }
@@ -177,11 +176,11 @@ function readGaps(requirements) {
     for (const [manager, commands] of Object.entries(gaps)) {
         if (!["apt", "dnf", "nix"].includes(manager) || commands === null || typeof commands !== "object" || Array.isArray(commands)) refuse("gaps=shape");
         for (const [command, evidence] of Object.entries(commands)) {
-            if (evidence !== "no official package" && manager === "dnf") {
+            if (evidence !== "no official package" && manager !== "nix") {
                 const line = value => typeof value === "string" && value.trim() !== "" && !/[\r\n]/.test(value);
                 if (evidence === null || typeof evidence !== "object" || Array.isArray(evidence)
                         || Object.keys(evidence).sort().join(",") !== "reason,route,source"
-                        || evidence.reason !== DNF_UPSTREAM
+                        || evidence.reason !== `no ${manager} repository package`
                         || !line(evidence.route) || !/\bhttps:\/\/\S+/.test(evidence.route)
                         || !line(evidence.source))
                     refuse(`gap=evidence manager=${manager} command=${command}`);
@@ -281,7 +280,7 @@ function readRequirements() {
     const coreError = ctx.requirementsError(core);
     if (coreError !== "") refuse("requirements=refused path=" + coreRel, coreError);
     if (core.length === 0) refuse("requirements=empty scope=core", "the core list is never empty, so the reader is broken");
-    const entry = (scope, r) => ({ scope, command: r.name, packages: r.packages, optional: r.optional, onRequest: r.onRequest, floor: null, tool: null });
+    const entry = (scope, r) => ({ scope, command: r.name, packages: r.packages, optional: r.optional, onRequest: r.onRequest, floor: r.onRequest ? r.floor : null, tool: null });
     const list = ctx.normalRequirements(core).map(r => entry("core", r));
 
     const base = path.join(root, "shell", "plugins");
@@ -779,7 +778,10 @@ function sharedRules(id, channel, recipe, read, requirements, gaps, portalBacken
             continue;
         }
         if (r.onRequest) {
-            if (!onRequest.has(pkg)) {
+            // One package can supply multiple requested commands. Its listing
+            // must cover the highest floor regardless of manifest order.
+            const prior = onRequest.get(pkg);
+            if (!prior || (r.floor !== null && (prior.floor === null || !atLeast(prior.floor, r.floor)))) {
                 onRequest.set(pkg, r);
                 softWant.set(pkg, r);
             }
@@ -804,16 +806,14 @@ function sharedRules(id, channel, recipe, read, requirements, gaps, portalBacken
     for (const pkg of hardWant.keys()) softWant.delete(pkg);
     const hard = new Map(read.hard.map(dep => [dep.name, dep]));
     const soft = new Map(read.soft.map(dep => [dep.name, dep]));
-    for (const [pkg, r] of hardWant) {
-        const dep = hard.get(pkg);
-        if (dep === undefined) refuse(`requirement=${r.command} package=${pkg} want=${channel.hardField}` + where(r));
+    function checkFloor(pkg, r, dep) {
         if (channel.checkFloors === false) {
             // These channels select names; the existing preflight checks versions.
         } else if (pkg === ENGINE && channel.enginePackage) {
             const manager = channel.managers.includes("pacman") ? "pacman" : "dnf";
             const want = engineRelease.PACKAGE_FLOORS[manager];
             if (dep.op !== ">=" || dep.version !== want) refuse(`floor=mismatch package=${pkg} have=${dep.version || "none"} want=${want}` + where(r));
-        } else if (channel.floorExact) {
+        } else if (channel.floorExact && !r.onRequest) {
             const have = dep.version || "none", want = r.floor || "none";
             if (have !== want) refuse(`floor=mismatch package=${pkg} have=${have} want=${want}` + where(r));
         } else if (r.floor !== null) {
@@ -825,6 +825,11 @@ function sharedRules(id, channel, recipe, read, requirements, gaps, portalBacken
             if (dep.epoch !== want) refuse(`epoch=mismatch package=${pkg} have=${dep.epoch} want=${want}` + where(r));
         }
     }
+    for (const [pkg, r] of hardWant) {
+        const dep = hard.get(pkg);
+        if (dep === undefined) refuse(`requirement=${r.command} package=${pkg} want=${channel.hardField}` + where(r));
+        checkFloor(pkg, r, dep);
+    }
     for (const pkg of hard.keys())
         if (!hardWant.has(pkg) && onRequest.has(pkg))
             refuse(`on-request=${pkg} field=${channel.hardField} channel=${id} recipe=${recipe.name} scope=${onRequest.get(pkg).scope}`,
@@ -835,6 +840,7 @@ function sharedRules(id, channel, recipe, read, requirements, gaps, portalBacken
         if (channel.requiredOnly) continue;
         if (channel.exact || onRequest.has(pkg)) {
             if (!soft.has(pkg)) refuse(`requirement=${r.command} package=${pkg} want=${channel.softField}` + where(r));
+            if (r.onRequest && r.floor !== null) checkFloor(pkg, r, soft.get(pkg));
         } else if (!hard.has(pkg) && !soft.has(pkg)) {
             refuse(`requirement=${r.command} package=${pkg} want=${channel.hardField}-or-${channel.softField}` + where(r));
         }
@@ -907,7 +913,7 @@ console.log(`check-packaging: ok channels=${judged.join(",")} requirements=${req
 for (const [manager, commands] of Object.entries(gaps))
     for (const [command, evidence] of Object.entries(commands)) {
         const detail = typeof evidence === "string" ? `reason=${evidence}`
-            : manager === "dnf" ? `reason=${evidence.reason} route=${evidence.route} source=${evidence.source}`
+            : manager !== "nix" ? `reason=${evidence.reason} route=${evidence.route} source=${evidence.source}`
             : `reason=${evidence.reason} revision=${evidence.revision} failure=${evidence.failure}`;
         console.log(`check-packaging: gap manager=${manager} command=${command} ${detail}`);
     }

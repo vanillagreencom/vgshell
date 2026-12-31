@@ -491,7 +491,6 @@ fresh() {
   rm -f -- "$tmp"/{sudo.log,udevadm.log,systemctl.log,modprobe.log,tailscale.log,gum.log,gum-hook,foreign,sudo-exit,udev-fail,other-rule,i2c-rule,tailscaled-down,before-tree,after-tree,no-greeter,getent-fail,owners,greeter-name}
   rm -f -- "$tmp/sudo-fail-command" "$tmp/sudo-refused"
   printf '0\n' >"$tmp/gum-answer"
-  rm -f -- "${bin:?}/voxtype" "${tmp:?}/voxtype-compiled" "${tmp:?}/voxtype.log"
   rm -f -- "${bin:?}/hdparm"
   rm -f -- "${root:?}/usr/sbin/hdparm"
   rm -f -- "$bin/bandwhich" "$tmp/capture-caps" "$tmp/wrapper-caps" "$tmp/capture-probes" "$tmp/getcap-fail" "$tmp/setcap-fail" "$tmp/setcap.log"
@@ -616,7 +615,7 @@ last_out_is() { test "$(tail -n 1 "$tmp/out")" == "$1"; }
 sudo_calls() { cat -- "$tmp/sudo.log" 2>/dev/null; }
 no_sudo() { test ! -e "$tmp/sudo.log"; }
 state_json() { # STATE-REASON per step, table order
-  printf '{"steps":{"apple-displays":{"state":"%s","reason":"%s"},"disk-sleep":{"state":"absent","reason":"no-disk"},"i2c-dev":{"state":"%s","reason":"%s"},"service-bluetooth":{"state":"%s","reason":"%s"},"service-avahi":{"state":"%s","reason":"%s"},"service-tailscaled":{"state":"%s","reason":"%s"},"service-cups":{"state":"%s","reason":"%s"},"service-sshd":{"state":"%s","reason":"%s"},"tailscale-operator":{"state":"%s","reason":"%s"},"tailscale-account-add":{"state":"needed","reason":"account-add"},"greeter":{"state":"%s","reason":"%s"},"bandwhich-capture":{"state":"absent","reason":"bandwhich-missing"},"reboot-notice":{"state":"absent","reason":"hook-missing"},"voxtype-engine":{"state":"absent","reason":"command-missing"},"vgs-quickshell-repository":{"state":"absent","reason":"command-missing"},"wake-sources":{"state":"absent","reason":"no-device"},"dns-cloudflare":{"state":"absent","reason":"networkmanager-missing"},"dns-google":{"state":"absent","reason":"networkmanager-missing"},"dns-custom":{"state":"absent","reason":"networkmanager-missing"},"vpn-kill-switch":{"state":"%s","reason":"%s"},"power-key":{"state":"unknown","reason":"logind-unavailable","values":["poweroff","suspend","hibernate","ignore"],"value":null,"present":true},"lid-switch":{"state":"unknown","reason":"logind-unavailable","values":["suspend","hibernate","ignore"],"value":null,"present":false},"wifi-hotspot":{"state":"absent","reason":"wifi-missing"},"airplay-send-ports":{"state":"ready","reason":"firewall-off"},"airplay-ports":{"state":"ready","reason":"firewall-off"},"unattended-restart":{"state":"absent","reason":"boot-setup-unsupported","values":["next","always"],"value":null,"present":false}}}' "$@"
+  printf '{"steps":{"apple-displays":{"state":"%s","reason":"%s"},"disk-sleep":{"state":"absent","reason":"no-disk"},"i2c-dev":{"state":"%s","reason":"%s"},"service-bluetooth":{"state":"%s","reason":"%s"},"service-avahi":{"state":"%s","reason":"%s"},"service-tailscaled":{"state":"%s","reason":"%s"},"service-cups":{"state":"%s","reason":"%s"},"service-sshd":{"state":"%s","reason":"%s"},"tailscale-operator":{"state":"%s","reason":"%s"},"tailscale-account-add":{"state":"needed","reason":"account-add"},"greeter":{"state":"%s","reason":"%s"},"bandwhich-capture":{"state":"absent","reason":"bandwhich-missing"},"reboot-notice":{"state":"absent","reason":"hook-missing"},"vgs-quickshell-repository":{"state":"absent","reason":"command-missing"},"wake-sources":{"state":"absent","reason":"no-device"},"dns-cloudflare":{"state":"absent","reason":"networkmanager-missing"},"dns-google":{"state":"absent","reason":"networkmanager-missing"},"dns-custom":{"state":"absent","reason":"networkmanager-missing"},"vpn-kill-switch":{"state":"%s","reason":"%s"},"power-key":{"state":"unknown","reason":"logind-unavailable","values":["poweroff","suspend","hibernate","ignore"],"value":null,"present":true},"lid-switch":{"state":"unknown","reason":"logind-unavailable","values":["suspend","hibernate","ignore"],"value":null,"present":false},"wifi-hotspot":{"state":"absent","reason":"wifi-missing"},"airplay-send-ports":{"state":"ready","reason":"firewall-off"},"airplay-ports":{"state":"ready","reason":"firewall-off"},"unattended-restart":{"state":"absent","reason":"boot-setup-unsupported","values":["next","always"],"value":null,"present":false}}}' "$@"
 }
 step_state() { # STEP: the state status --json reads for it
   "${row_env[@]}" "$vgs/bin/vgshell" system status --json </dev/null 2>/dev/null |
@@ -3753,40 +3752,11 @@ check "the unidentified interface is removed in the same apply" test ! -e "$root
 check "the rollback comes before any UFW change" test "$(grep -cv -e '^status$' -e '^show added$' "$tmp/ufw.log" || true)" == 0
 check "the record claims no unidentified interface" test "$(grep -c '^ifindex=' "$records/wifi-hotspot" || true)" == 0
 
-# This stand-in reads synthetic JSON and changes only its fixture file.
-voxtype_fixture() {
-  cat >"$bin/voxtype" <<EOF
-#!/bin/sh
-printf '%s\n' "\$*" >>"$tmp/voxtype.log"
-case "\$*" in
-  'config get engine --json') echo '{"value":"parakeet"}' ;;
-  'info engines --json')
-    compiled=false; [ ! -e "$tmp/voxtype-compiled" ] || compiled=true
-    printf '[{"name":"parakeet","compiled":%s}]\n' "\$compiled" ;;
-  'setup onnx --enable') [ -e "$records/voxtype-engine" ] || exit 64; touch "$tmp/voxtype-compiled" ;;
-  'setup onnx --disable') rm -f -- "${tmp:?}/voxtype-compiled" ;;
-  *) exit 64 ;;
-esac
-EOF
-  chmod +x "$bin/voxtype"
-}
 place "$source_file"; fresh
-check "voxtype is absent without its command" test "$(step_state voxtype-engine)" == "absent command-missing"
-voxtype_fixture
-check "an uncompiled engine needs setup" test "$(step_state voxtype-engine)" == "needed engine-not-compiled"
-run_tty "voxtype engine apply" 0 apply voxtype-engine
-check "apply makes the engine ready" test "$(step_state voxtype-engine)" == "ready compiled"
-check "apply records the engine switch" holds_text "$records/voxtype-engine" "uid=$uid"$'\n'"enabled=1"
-run_tty "voxtype engine undo" 0 undo voxtype-engine
-check "undo disables the recorded engine" test ! -e "$tmp/voxtype-compiled"
-check "undo removes the engine record" test ! -e "$records/voxtype-engine"
-touch "$tmp/voxtype-compiled"
-run "undo without an engine record" 0 "" undo voxtype-engine
-check "undo without a record leaves the engine compiled" test -e "$tmp/voxtype-compiled"
-control voxtype-unrecorded '  if ! read_record "$step"; then' '  if ! { read_record "$step" || { [[ $step == voxtype-engine ]] && record[enabled]=1; }; }; then'
-voxtype_fixture; touch "$tmp/voxtype-compiled"
-run_tty "control: engine undo without a record" 0 undo voxtype-engine
-check "control: the record guard rejects an unrecorded engine undo" test ! -e "$tmp/voxtype-compiled"
+for verb in apply undo; do
+  run "the retired engine step refuses $verb" 2 "vgs-system: refused: step=voxtype-engine" "$verb" voxtype-engine
+done
+check "the retired engine step grants no sudo access" no_sudo
 
 # The fixed Fedora step changes only its VGS COPR. The third-party engine
 # repository remains enabled because it supplies cpptrace.

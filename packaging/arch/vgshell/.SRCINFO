@@ -81,7 +81,7 @@ pkgbase = vgshell
 	optdepends = btop: all processes and system readings from the System monitor panel
 	optdepends = claude-code: sign in to Claude Code and use its account as the Jarvis AI model
 	optdepends = openai-codex: sign in to Codex and use its account as the Jarvis AI model
-	optdepends = voxtype-bin: Voice dictation engine
+	optdepends = voxtype-bin>=2.0.0: Voice dictation and Jarvis local voice
 	optdepends = tmux: several Jarvis coding tasks at once
 	optdepends = ydotool: Jarvis pointer fallback with an already running input service
 	optdepends = bluez-utils: bluetoothctl, the Bluetooth pairing agent that answers pairing prompts

@@ -1,23 +1,13 @@
 #!/usr/bin/env bash
 # The smoke's voxtype stand-in, for the rows that put it on the shell's
-# PATH as `voxtype`; no row runs the host's command. It keeps voxtype
-# 1.1.0's own contract, by file of github.com/peteonrails/voxtype at tag
-# v1.1.0: one daemon per runtime directory behind `voxtype.lock`
-# (src/daemon.rs:3098-3135), a `state` file the status verbs read
-# (src/app/status.rs), `record start` and `record stop` as SIGUSR1 and
-# SIGUSR2 after the `output_mode_override` file, `record cancel` as a
-# `cancel` file (src/app/record.rs), a transcript's `.done` sidecar that
-# `record stop --wait --json` reads and removes, and the cap, which drops
-# the file override and types the words (src/daemon.rs:3995-4027). The
-# override outlives the daemon: only an output, a cancel and the cap
-# remove it, and a daemon start removes the cancel file alone
-# (src/daemon.rs:3044-3046). The state file outlives a SIGKILL too: only
-# a graceful end removes it (src/daemon.rs:4606), and a daemon writes its
-# first word only after its model loads (src/daemon.rs:3329), which the
-# stand-in holds while voxtype-loading exists. `record start` takes the
-# output and submit flags (src/cli/record.rs) and writes the output one as
-# the override. A recording's start consumes a cancel left from before it
-# (src/daemon.rs:1140-1148).
+# PATH as `voxtype`. The contracts below refer to github.com/peteonrails/voxtype
+# at v2.0.0. One daemon holds the instance lock, clears the old state and
+# overrides, then publishes its PID (src/daemon.rs:620-659,8779-8808).
+# The first idle word follows preload, held here by voxtype-loading.
+# Start and stop use SIGUSR1 and SIGUSR2, cancel uses a file and waits
+# for acknowledgement, and stop --wait --json consumes the transcript's
+# .done sidecar (src/app/record.rs:45-80,283-328,393-444,529-544).
+# The cap still delivers to the file (src/daemon.rs:4441-4445,9781-9867).
 #
 # Its daemon hears the words of $control/voxtype-words, never a
 # microphone, and types through the `wtype` stand-in beside this file,
@@ -39,18 +29,46 @@
 # voxtype-stdout-flood selects stdout; voxtype-flood-no-newline drops the
 # delimiters, so the transport cannot depend on receiving a complete line.
 #
+# voxtype-version holds the bare version and voxtype-model the configured
+# Parakeet name. The default is the VGS v3 Q8 model with the ordinary Ultra
+# offer. voxtype-migrate-unreadable fails the report. voxtype-migrate-fail
+# fails acceptance. voxtype-not-ready reports an idle but unready setup,
+# voxtype-preload-fail leaves the daemon's model_unavailable marker, and
+# voxtype-backend supplies the live backend for a fresh extended status.
+# voxtype-cap-delivery records the target used at the duration limit, before
+# the core can remove the transcript. voxtype-record.log records the record
+# commands. voxtype-cues.log lists
+# start, stop, complete and cancel cues when feedback is on, except during
+# a recording started with --no-feedback. No sound is played.
+#
 # rows/voice.sh's copy is a stub that sets the row's own files as the
 # voice_* variables and sources this file: the config and info verbs then
 # answer from the row's files.
 set -u
 # Setup reads the shipped file through voxtype's global --config option
 # before the copy is permitted. This fixture has one configured engine.
-if [[ ${1:-} == --config ]]; then shift 2; fi
+config=""
+if [[ ${1:-} == --config ]]; then config=$2; shift 2; fi
 if [[ ${1:-} == --audio-device ]]; then shift 2; fi
 control="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 run="${XDG_RUNTIME_DIR:-$control}/voxtype"
 lock="$run/voxtype.lock"
 override="$run/output_mode_override"
+feedback_override="$run/no_feedback_override"
+installed_file="${voice_installed:-$control/voxtype-model-installed}"
+legacy="parakeet-tdt-0.6b-v3"
+gguf="$legacy-Q8_0.gguf"
+ultra="parakeet-ultra-Q8_0.gguf"
+model=$gguf
+version=2.0.0
+if [[ -n $config ]]; then
+  model="$(python3 -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["parakeet"]["model"])' "$config")" || exit 1
+elif [[ -f $control/voxtype-model ]]; then
+  model="$(cat -- "$control/voxtype-model")" || exit 1
+fi
+if [[ -f $control/voxtype-version ]]; then
+  version="$(cat -- "$control/voxtype-version")" || exit 1
+fi
 POLL=0.05
 
 # The lock's holder, while it is a running stand-in daemon by its command
@@ -73,11 +91,37 @@ daemon_pid() {
   return 1
 }
 state_now() { if daemon_pid >/dev/null; then cat -- "$run/state" 2>/dev/null || echo stopped; else echo stopped; fi; }
-# src/status_json.rs: text, alt, class, tooltip, then model, device, backend.
-state_json() { printf '{"text": "", "alt": "%s", "class": "%s", "tooltip": "", "model": "parakeet-tdt-0.6b-v3", "device": "default", "backend": "ONNX CPU"}\n' "$1" "$1"; }
+# The plain follower reports only the phase. The extended startup read
+# sees the native backend the daemon bound after preload.
+state_json() {
+  local state=$1 backend="Native CPU (AVX2)" ready=true tooltip=""
+  if [[ $2 == plain ]]; then
+    printf '{"text":"","alt":"%s","class":"%s","tooltip":""}\n' "$state" "$state"
+    return
+  fi
+  if [[ $state == stopped ]]; then
+    backend="Native CPU"
+  elif [[ -f $control/voxtype-backend ]]; then
+    backend="$(cat -- "$control/voxtype-backend")" || exit 1
+  fi
+  if [[ ! -e $installed_file || -e $control/voxtype-not-ready || $model != *.gguf ]]; then
+    ready=false
+  elif [[ $state == idle && -e $run/model_unavailable ]]; then
+    # src/status_json.rs:638-686 distinguishes preload failure from setup.
+    tooltip="Voxtype is running, but the model failed to load. Run: voxtype doctor"
+  fi
+  printf '{"text":"","alt":"%s","class":"%s","tooltip":"%s","model":"%s","device":"default","backend":"%s","dictation":{"ready":%s}}\n' \
+    "$state" "$state" "$tooltip" "$model" "$backend" "$ready"
+}
 set_state() { printf '%s\n' "$1" >"$run/state.next" && mv -f -- "$run/state.next" "$run/state"; }
 max_secs() { cat -- "$control/voxtype-max-secs" 2>/dev/null || echo 210; }
 note() { printf '%s\n' "$1" >>"$control/voxtype-daemon.log"; }
+feedback() { cat -- "${voice_feedback:-$control/voxtype-feedback-enabled}" 2>/dev/null || printf '%s\n' true; }
+cue() {
+  if [[ $suppressed == false && $feedback_enabled == true ]]; then
+    printf '%s\n' "$1" >>"$control/voxtype-cues.log"
+  fi
+}
 no_daemon() { printf '%s\n' 'Error: Voxtype daemon is not running.' >&2; exit 1; }
 
 # The recording's words go to the override's file with its sidecar, or
@@ -91,27 +135,41 @@ deliver() {
   if [[ $target == file:* ]]; then
     printf '%s' "$words" >"${target#file:}"
     printf '{"status":"ok","chars":%s}\n' "${#words}" >"${target#file:}.done"
+    if [[ ${1:-} == cap ]]; then printf 'file\n' >"$control/voxtype-cap-delivery"; fi
   else
     "$(dirname -- "$0")/wtype" -d 10 -- "$words"
   fi
+  cue complete
 }
 
 # The daemon's signals, each taken where it arrives: bash runs a trap
 # between two commands of the loop below, and at once out of its wait.
 recording_since=0
+suppressed=false
 on_start() {
   [[ $(state_now) == idle ]] || return 0
-  rm -f -- "${run:?}/cancel"
+  # Only a cancel older than this start is stale (src/daemon.rs:408-466).
+  if [[ $run/start_requested -nt $run/cancel ]]; then rm -f -- "${run:?}/cancel"; fi
+  rm -f -- "${run:?}/start_requested"
+  # src/daemon.rs:4475,2311-2325: consume before capture, reset at idle.
+  suppressed=false
+  if [[ -e $feedback_override ]]; then
+    suppressed=true
+    rm -f -- "${feedback_override:?}"
+  fi
   if [[ -e $control/voxtype-no-capture ]]; then
     note no-capture
     return 0
   fi
   recording_since="$(date +%s%3N)"
+  cue start
   set_state recording
   note start
 }
 on_stop() {
   [[ $(state_now) == recording ]] || return 0
+  [[ ! -e $run/cancel ]] || return 0
+  cue stop
   set_state transcribing
   note stop
   [[ -e $control/voxtype-transcribing ]] && return 0
@@ -132,7 +190,8 @@ run_daemon() {
     note refused
     exit 1
   fi
-  rm -f -- "${run:?}/cancel"
+  rm -f -- "${run:?}/cancel" "$run/start_requested" "$run/state" "$run/model_unavailable" "$override" "$feedback_override"
+  feedback_enabled="$(feedback)" || exit 1
   printf '%s\n' "$$" >"$lock"
   trap on_start USR1
   trap on_stop USR2
@@ -142,6 +201,9 @@ run_daemon() {
     sleep "$POLL" &
     wait "$!"
   done
+  if [[ -e $control/voxtype-preload-fail ]]; then
+    printf 'fixture preload failure\n' >"$run/model_unavailable"
+  fi
   set_state idle
   while :; do
     if [[ -e $control/voxtype-stderr-flood || -e $control/voxtype-stdout-flood ]]; then
@@ -165,18 +227,17 @@ while True:
 PY
     fi
     state="$(state_now)"
-    if [[ $state == recording ]]; then
-      if [[ -e $run/cancel ]]; then
-        rm -f -- "${run:?}/cancel" "${override:?}"
-        note cancel
-        set_state idle
-      elif (( $(date +%s%3N) - recording_since > $(max_secs) * 1000 )); then
-        rm -f -- "${override:?}"
-        set_state transcribing
-        note cap
-        deliver
-        set_state idle
-      fi
+    if [[ -e $run/cancel && ( $state == recording || $state == transcribing ) ]]; then
+      rm -f -- "${run:?}/cancel" "${override:?}"
+      cue cancel
+      note cancel
+      set_state idle
+    elif [[ $state == recording ]] && (( $(date +%s%3N) - recording_since > $(max_secs) * 1000 )); then
+      cue stop
+      set_state transcribing
+      note cap
+      deliver cap
+      set_state idle
     elif [[ $state == transcribing && ! -e $control/voxtype-transcribing ]]; then
       deliver
       set_state idle
@@ -187,9 +248,9 @@ PY
 }
 
 # `record stop --wait --json`: the sidecar, or `empty` once the state has
-# read idle for 750 ms, as src/app/record.rs:259-311 polls.
+# read idle for 750 ms, as src/app/record.rs:393-444 polls.
 stop_wait() {
-  local pid target="" idle=0 words
+  local pid target="" idle=0 words deadline=$((SECONDS + $1))
   pid="$(daemon_pid)" || no_daemon
   [[ -e $override ]] && target="$(cat -- "$override")"
   if [[ $target != file:* ]]; then
@@ -211,6 +272,10 @@ stop_wait() {
       printf '%s\n' '{"chars":0,"message":"the daemon returned to idle without producing a transcript","status":"empty","text":""}'
       exit 3
     fi
+    if (( SECONDS >= deadline )); then
+      printf '%s\n' '{"chars":0,"message":"no outcome","status":"timeout","text":""}'
+      exit 4
+    fi
     sleep "$POLL"
   done
 }
@@ -225,29 +290,83 @@ record_start() { # ARG...
       --type) printf '%s' type >"$override" ;;
       --clipboard) printf '%s' clipboard >"$override" ;;
       --paste) printf '%s' paste >"$override" ;;
-      *) ;;
+      --no-feedback)
+        [[ $version != 1.* ]] || exit 2
+        printf '%s' true >"$feedback_override"
+        ;;
+      --no-auto-submit|--no-smart-auto-submit|--no-osd|--auto-submit|--smart-auto-submit) ;;
+      *) printf 'Unknown recording flag: %s\n' "$arg" >&2; exit 2 ;;
     esac
   done
+  : >"$run/start_requested"
   kill -USR1 "$pid"
 }
 
+record_cancel() {
+  local active=false deadline=$((SECONDS + 2))
+  daemon_pid >/dev/null || no_daemon
+  if [[ -e $run/start_requested || $(state_now) == recording || $(state_now) == transcribing ]]; then
+    active=true
+  fi
+  : >"$run/cancel"
+  if [[ $active == true ]]; then
+    while [[ -e $run/cancel || $(state_now) != idle ]]; do
+      if (( SECONDS >= deadline )); then
+        printf '%s\n' 'Warning: the daemon has not acknowledged the cancel after 2s' >&2
+        break
+      fi
+      sleep "$POLL"
+    done
+  fi
+}
+
+# src/model_upgrade/mod.rs:448-518,1179-1270 and src/app/migrate.rs:328-387.
+# The root notice applies to the selected model. A dormant old model or a
+# routine Ultra offer on a supported model leaves that notice null.
+migration_report() {
+  [[ $version != 1.* ]] || exit 2
+  [[ ! -e $control/voxtype-migrate-unreadable ]] || { printf 'Error: voxtype fixture migration report unavailable\n' >&2; exit 1; }
+  python3 - "$model" "$legacy" "$gguf" "$ultra" "$installed_file" <<'PY'
+import json, sys
+from pathlib import Path
+model, legacy, gguf, ultra, installed = sys.argv[1:]
+old = not model.endswith(".gguf")
+current = dict(engine="parakeet", model=model, format="onnx" if old else "gguf")
+notice = dict(version="2.0", message="ONNX support removed", pin_command="hold voxtype") if old else None
+offers = []
+if model != ultra:
+    offers.append(dict(id="parakeet-ultra", kind="model", engine="parakeet", model=ultra,
+                       download_bytes=740363168, recommended=True, declined=False))
+if model == legacy:
+    offers.append(dict(id="format-gguf", kind="format", engine="parakeet", model=gguf,
+                       download_bytes=0 if Path(installed).exists() else 739508576,
+                       recommended=False, declined=False))
+print(json.dumps(dict(schema=1, current=current, offers=offers, removal_notice=notice,
+                      cleanup=None, legacy_artifacts=[])))
+PY
+}
+
+if [[ ${1:-} == record ]]; then
+  printf '%s\n' "$*" >>"$control/voxtype-record.log"
+fi
 case "$*" in
   daemon) run_daemon ;;
   'info variants --json')
     # src/app/info.rs serializes Inventory, including its independent
-    # daemon_pid (src/setup/binary.rs:839-845). A source build can have a
+    # daemon_pid (src/setup/binary.rs:1020-1049). A source build can have a
     # live PID and no readable running_variant.
     [[ ! -e $control/voxtype-variants-unreadable ]] || { printf '%s\n' 'Error: voxtype fixture inventory unavailable' >&2; exit 1; }
     pid="$(daemon_pid)" || pid=null
-    printf '{"daemon_pid":%s,"running_variant":null}\n' "$pid"
+    printf '{"daemon_pid":%s,"running_variant":null,"active_variant":"onnx-cuda13","variants":[]}\n' "$pid"
     ;;
-  'status --format json') state_json "$(state_now)" ;;
-  'status --follow --extended --format json')
+  'status --format json') state_json "$(state_now)" plain ;;
+  'status --extended --format json') state_json "$(state_now)" extended ;;
+  'status --follow --format json')
     last=""
     while :; do
       now="$(state_now)"
       if [[ $now != "$last" ]]; then
-        state_json "$now"
+        state_json "$now" plain
         printf '%s\n' "$now" >>"$control/voxtype-follow.log"
       fi
       last="$now"
@@ -259,29 +378,27 @@ case "$*" in
       record_start
     else
       pid="$(daemon_pid)" || no_daemon
-      if [[ $* == 'record stop' || $(state_now) == recording ]]; then kill -USR2 "$pid"; else kill -USR1 "$pid"; fi
+      if [[ $* == 'record stop' || $(state_now) == recording ]]; then kill -USR2 "$pid"; else record_start; fi
     fi
     ;;
   'record start --'*) record_start "${@:3}" ;;
-  'record stop --wait --json --timeout '*) stop_wait ;;
-  'record cancel')
-    daemon_pid >/dev/null || no_daemon
-    : >"$run/cancel"
-    ;;
-  '--version') printf '%s\n' 'voxtype 1.1.0' ;;
+  'record stop --wait --json --timeout '*) stop_wait "$6" ;;
+  'record cancel') record_cancel ;;
+  '--version') printf 'voxtype %s\n' "$version" ;;
   'config get audio.max_duration_secs') max_secs ;;
   'config get audio.device') printf '%s\n' default ;;
-  'config get audio.feedback.enabled') cat -- "${voice_feedback:-$control/voxtype-feedback-enabled}" 2>/dev/null || printf '%s\n' true ;;
+  'config get audio.feedback.enabled') feedback ;;
   'config get engine') printf '%s\n' parakeet ;;
-  'config get parakeet.model') printf '%s\n' parakeet-tdt-0.6b-v3 ;;
+  'config get parakeet.model') printf '%s\n' "$model" ;;
   'config get output.mode') printf '%s\n' type ;;
   'config get output.auto_submit') printf '%s\n' false ;;
   'config get text.smart_auto_submit') printf '%s\n' false ;;
   'config get engine --json') printf '%s\n' '{"value":"parakeet"}' ;;
-  'config get parakeet.model --json') printf '%s\n' '{"value":"parakeet-tdt-0.6b-v3"}' ;;
+  'config get parakeet.model --json') printf '{"value":"%s"}\n' "$model" ;;
   'config get audio.feedback.enabled --json')
-    [[ -e $voice_feedback_unreadable ]] && { printf '%s\n' 'Error: Configuration error: Invalid config' >&2; exit 1; }
-    printf '{"file_value":%s,"key":"audio.feedback.enabled","value":%s}\n' "$(cat "$voice_feedback")" "$(cat "$voice_feedback")"
+    [[ -e ${voice_feedback_unreadable:-} ]] && { printf '%s\n' 'Error: Configuration error: Invalid config' >&2; exit 1; }
+    enabled="$(feedback)" || exit 1
+    printf '{"file_value":%s,"key":"audio.feedback.enabled","value":%s}\n' "$enabled" "$enabled"
     ;;
   'config set audio.feedback.enabled true'|'config set audio.feedback.enabled false')
     printf '%s\n' "$*" >>"$voice_feedback_sets"
@@ -289,16 +406,43 @@ case "$*" in
     [[ -e $voice_feedback_dropped ]] || printf '%s\n' "$4" >"$voice_feedback"
     ;;
   'info models --json')
-    if [[ -e ${voice_installed:-$control/voxtype-model-installed} ]]; then installed=true; else installed=false; fi
-    printf '{"engines":{"parakeet":{"models":[{"name":"parakeet-tdt-0.6b-v3","installed":%s,"downloadable":true,"download_arg":"parakeet-tdt-0.6b-v3"}],"default":"parakeet-tdt-0.6b-v3"}},"verified":true}\n' "$installed"
+    if [[ -e $installed_file ]]; then installed=true; else installed=false; fi
+    printf '{"engines":{"parakeet":{"models":[{"name":"%s","installed":%s,"downloadable":true,"download_arg":"%s"},{"name":"%s","installed":false,"downloadable":true,"download_arg":"%s"}],"default":"%s"}},"verified":true}\n' \
+      "$gguf" "$installed" "$gguf" "$ultra" "$ultra" "$ultra"
     ;;
-  'setup --download --model parakeet-tdt-0.6b-v3 --no-post-install')
+  'setup migrate --json') migration_report ;;
+  'setup migrate --accept format-gguf'|'setup migrate --accept format-gguf --yes')
     printf '%s\n' "$*" >>"$control/voxtype-setup.log"
-    touch -- "${voice_installed:-$control/voxtype-model-installed}"
+    [[ $model == "$legacy" && ! -e $control/voxtype-migrate-fail ]] || exit 1
+    if [[ $* != *' --yes' ]]; then
+      [[ -t 0 ]] || exit 2
+      read -r -p "Switch from $model to $gguf? [y/N] " answer
+      [[ ${answer,,} == y || ${answer,,} == yes ]] || exit 1
+    fi
+    # Keep the standalone fixture's config and subsequent CLI reads in
+    # agreement. Only the row's own legacy config is eligible for editing.
+    python3 - "${XDG_CONFIG_HOME:?}/voxtype/config.toml" "$model" "$gguf" <<'PY' || exit 1
+from pathlib import Path
+import sys, tomllib
+path = Path(sys.argv[1])
+old, target = sys.argv[2:]
+text = path.read_text()
+if tomllib.loads(text)["parakeet"]["model"] != old or text.count(old) != 1:
+    sys.exit(1)
+text = text.replace(old, target).replace('model_type = "tdt"\n', '')
+path.write_text(text)
+PY
+    printf '%s\n' "$gguf" >"$control/voxtype-model"
+    touch -- "$installed_file"
+    printf 'Switched to parakeet / %s.\n' "$gguf"
+    ;;
+  "setup --download --model $gguf --no-post-install")
+    printf '%s\n' "$*" >>"$control/voxtype-setup.log"
+    touch -- "$installed_file"
     ;;
   'info engines --json')
     if [[ -e $control/voxtype-engine-missing ]]; then compiled=false; else compiled=true; fi
-    printf '[{"name":"whisper","compiled":true,"active":false},{"name":"parakeet","compiled":%s,"active":true}]\n' "$compiled"
+    printf '[{"name":"whisper","compiled":true,"active":false,"location":"local","retired_onnx":false},{"name":"parakeet","compiled":%s,"active":true,"location":"local","retired_onnx":false}]\n' "$compiled"
     ;;
-  *) ;;
+  *) printf 'Unexpected voxtype command: %s\n' "$*" >&2; exit 2 ;;
 esac

@@ -6,8 +6,16 @@
     "ttfx": "no official package",
     "fd": "no official package",
     "rclone": "no official package",
-    "voxtype": "no official package",
-    "voxtype-audio-bridge": "no official package",
+    "voxtype": {
+      "reason": "no apt repository package",
+      "route": "upstream release voxtype_2.0.0-1_{amd64,arm64}.deb, https://github.com/peteonrails/voxtype/releases/tag/v2.0.0",
+      "source": "Voxtype v2.0.0 release assets"
+    },
+    "voxtype-audio-bridge": {
+      "reason": "no apt repository package",
+      "route": "upstream release voxtype_2.0.0-1_{amd64,arm64}.deb, https://github.com/peteonrails/voxtype/releases/tag/v2.0.0",
+      "source": "Voxtype v2.0.0 release assets"
+    },
     "kendex": "no official package"
   },
   "dnf": {
@@ -18,13 +26,13 @@
     "ttfx": "no official package",
     "voxtype": {
       "reason": "no dnf repository package",
-      "route": "upstream release voxtype-<version>-1.x86_64.rpm, https://github.com/peteonrails/voxtype/releases",
-      "source": "README v1.1.0 line 34"
+      "route": "upstream release voxtype-2.0.0-1.{x86_64,aarch64}.rpm, https://github.com/peteonrails/voxtype/releases/tag/v2.0.0",
+      "source": "Voxtype v2.0.0 release assets"
     },
     "voxtype-audio-bridge": {
       "reason": "no dnf repository package",
-      "route": "upstream release voxtype-<version>-1.x86_64.rpm, https://github.com/peteonrails/voxtype/releases",
-      "source": "README v1.1.0 line 34"
+      "route": "upstream release voxtype-2.0.0-1.{x86_64,aarch64}.rpm, https://github.com/peteonrails/voxtype/releases/tag/v2.0.0",
+      "source": "Voxtype v2.0.0 release assets"
     },
     "kendex": {
       "reason": "no dnf repository package",
