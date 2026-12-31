@@ -12,12 +12,6 @@ Item {
     property var pages: []
     KeyCaps { id: caps; shortcut: "SUPER+code:30"; onPageActivated: (page, tab) => root.pages.push([page, tab]) }
     Text { id: hint; y: caps.height; text: ShortcutLabels.keyCaps("SUPER+code:30").join("+") }
-    KeyHints {
-        id: hints
-        y: 60
-        hints: [{ key: "SUPER+code:30", text: "Talk" }]
-        onPageActivated: (page, tab) => root.pages.push([page, tab])
-    }
     ShortcutField {
         id: field
         y: 120
@@ -104,6 +98,7 @@ Item {
             verify(caps.linked);
             compare(caps.children.filter(child => child.value !== undefined && child.text !== undefined).length, 0);
             const guidance = caps.children.find(child => child.item !== undefined && child.item !== null).item;
+            compare(guidance.role, "keyHint");
             compare(guidance.plain, plain);
             compare(guidance.Accessible.name, plain);
             root.pages = [];
@@ -125,20 +120,18 @@ Item {
             return null;
         }
 
-        function test_hint_and_field_forward_the_shared_fallback() {
+        function test_field_forwards_the_shared_fallback() {
             request();
             Capabilities.hyprland.finishKeys({ ok: false, error: "keycode-unresolved" });
             const plain = unresolvedPlain();
-            for (const owner of [hints, field]) {
-                const link = findLink(owner);
-                verify(link !== null);
-                compare(link.Accessible.name, plain);
-                root.pages = [];
-                link.forceActiveFocus(Qt.TabFocusReason);
-                keyClick(Qt.Key_Return);
-                compare(JSON.stringify(root.pages), '[["vgs.settings",""]]');
-                verify(renderedFrame(owner));
-            }
+            const link = findLink(field);
+            verify(link !== null);
+            compare(link.Accessible.name, plain);
+            root.pages = [];
+            link.forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Return);
+            compare(JSON.stringify(root.pages), '[["vgs.settings",""]]');
+            verify(renderedFrame(field));
             compare(field.keys[0], "SUPER+code:30");
         }
     }

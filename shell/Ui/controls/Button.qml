@@ -13,9 +13,10 @@ import "../foundation/KeyNavLogic.js" as KeyNavLogic
 // Lucide icon before the text. The label is placed by capital height and
 // sized to its optical width. Each side stands `paddingX` from the border's
 // inner edge to the content's first or last ink, icon or letter; by
-// default that is the mean of the gaps the ink leaves inside the border
-// above and below it at the button's height, so the four gaps match
-// (Theme.inkAbove, Theme.inkBelow, Theme.inkStart, Theme.inkEnd). A
+// default that is the mean of the gaps the content leaves inside the
+// border above and below it at the button's height, so the four gaps match
+// (Theme.inkStart, Theme.inkEnd). Text counts from its capital top to its
+// baseline, not by the glyphs it holds, so Apply and Send pad alike. A
 // button set wider than its content draws the content from its side
 // padding, as a column's header does, or on its centre with
 // `centerContent`. The template supplies press, hover, focus,
@@ -73,8 +74,8 @@ T.Button {
     // measures the default family at the variant's weight and maps a
     // system fallback face (a run, Qt 6.11.2; scripts/smoke/rows/core-drift.sh).
     readonly property bool ownContent: content !== null && content.labelReady && content.parent === root
-    // The mean of the gaps the content's ink leaves inside the border
-    // above and below it.
+    // The mean of the gaps the content leaves inside the border above and
+    // below it, text read by its capital height.
     readonly property real inkGap: ownContent ? contentInkGap() : 0
     // How far right of the content's left edge its ink starts, and how far
     // its box runs past its ink's end: the leading icon's painted ink, as
@@ -119,8 +120,8 @@ T.Button {
     function contentInkGap() {
         const capTop = caption.topForCapCenter(controlHeight);
         const iconTop = (controlHeight - leadIcon.height) / 2;
-        const top = Math.min(capTop + Theme.inkAbove(caption), iconName !== "" ? iconTop + leadIcon.painted[1] : Infinity);
-        const bottom = Math.max(capTop + caption.height - Theme.inkBelow(caption), iconName !== "" ? iconTop + leadIcon.painted[3] : -Infinity);
+        const top = Math.min(capTop + caption.capTop(), iconName !== "" ? iconTop + leadIcon.painted[1] : Infinity);
+        const bottom = Math.max(capTop + caption.lastBaseline(), iconName !== "" ? iconTop + leadIcon.painted[3] : -Infinity);
         return (controlHeight - bottom + top) / 2 - Theme.button.border;
     }
 

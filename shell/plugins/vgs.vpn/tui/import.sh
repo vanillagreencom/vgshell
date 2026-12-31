@@ -31,7 +31,7 @@ case "$file" in
       } catch (_) { process.exit(1); }
     ')" || { vgs_tui_error "VGS could not check the OpenVPN plugin."; exit 69; }
     [[ $plugin_state == present ]] || {
-      vgs_tui_warn "This OpenVPN file needs the OpenVPN plugin. Open VPN Settings › Setup › Optional tools › Review."
+      vgs_tui_warn "This OpenVPN file needs the OpenVPN plugin. Install it under Extras on the VPN page."
       exit 69
     }
     ;;

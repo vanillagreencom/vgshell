@@ -34,4 +34,4 @@ vgshell system undo greeter
 
 </details>
 
-The Login screen step on the Setup tab shows whether the login screen is set up. The Login screen theme reading on the Details tab shows whether its copy of your theme is up to date.
+Until the login screen is set up, Login screen stands under Needs attention on the Settings tab. The Login screen theme reading on the Details tab shows whether its copy of your theme is up to date.

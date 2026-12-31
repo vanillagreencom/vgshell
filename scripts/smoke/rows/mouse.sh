@@ -53,11 +53,8 @@ mouse_was="$(plugin_enabled vgs.mouse)" || fail "vgs.mouse's enabled state is un
 mouse_option() { hypr -j getoption "$1" | py_reply 'import json,sys; v=json.load(sys.stdin); print(json.dumps([v.get(sys.argv[1]), v["set"]]))' "$2"; }
 mouse_placed() { bar_widget_ids | py_reply 'import json,sys; print(any("vgs.mouse" in ids for ids in json.load(sys.stdin)))'; }
 mouse_text_count() { ipc smoke itemTextCount window vgs.mouse "$1" "$2"; }
-# The key/value rows of the pane that show a message, whatever it says: for
-# each shown, non-empty message line, in the tooltip role the Mouse rows
-# give it, directly under a row, the types of that
-# row's controls among Slider, Switch and Select, as a JSON list.
-# A chip's label is no message.
+# Each visible, non-empty FormRow message is a hint directly under the
+# row. List the types of controls in each such row as a JSON list.
 mouse_messages() { ipc smoke descendantGeometry window vgs.mouse | py_reply '
 import json, sys
 items = json.load(sys.stdin)
@@ -67,7 +64,9 @@ def under(index, row):
             return True
         index = items[index]["parent"]
     return False
-rows = [i["parent"] for i in items if i["displayedOwner"] and i.get("role") == "tooltip" and i["visible"] and i["words"] and items[i["parent"]].get("name") == "fieldRow"]
+rows = [i["parent"] for i in items
+        if i["displayedOwner"] and i.get("role") == "hint" and i["visible"] and i["words"]
+        and i["parent"] >= 0 and items[i["parent"]].get("name") == "fieldRow"]
 print(json.dumps([sorted({c["type"] for n, c in enumerate(items) if c["type"] in ("Slider", "Switch", "Select") and under(n, row)}) for row in rows]))'; }
 # The user's own Hyprland value the Pointer speed row reads from the
 # `hyprland` capability, `undefined` for none.
@@ -125,11 +124,6 @@ mouse_contract() {
   got="$(mouse_option input:sensitivity float)" || return
   layer="$(mouse_layer_mentions 'vgs.mouse 0.1.0: input options its settings set')" || return
   [[ $got == "$want" && $layer == yes ]] && echo ok || printf 'option=%s layer=%s\n' "$got" "$layer"
-}
-mouse_control_option() {
-  local got
-  got="$(mouse_option input:sensitivity float)" || return
-  [[ $got == '[0.5, true]' ]] && echo ok || printf 'option=%s\n' "$got"
 }
 mouse_panel_built() { ipc shell built | py_reply 'import json,sys; print(sum(1 for r in json.load(sys.stdin).get("panel", []) if r["id"] == "vgs.mouse"))'; }
 # The Try it area around the Click target: [its height above zero, the
@@ -223,13 +217,14 @@ expect_poll "the window width token returns to its row start" "$mouse_theme_was"
 expect "the Mouse pane reopens after the width control" ok ipc shell summon window vgs.system '{"pane":"vgs.mouse"}'
 expect_poll "the Mouse pane is mounted after the width control" '["vgs.mouse"]' window_panes
 
+mouse_click_option='[0.55, true]'
 read -r sx sy < <(mouse_slider_point 0.75) || fail "the Mouse pointer-speed slider has no box"
 hover "$sx" "$sy" || fail "hovering the Mouse pointer-speed slider failed"
 click "$sx" "$sy" || fail "clicking the Mouse pointer-speed slider failed"
-expect_poll "a pane write reaches nested Hyprland sensitivity" '[0.55, true]' mouse_option input:sensitivity float
+expect_poll "a pane write reaches nested Hyprland sensitivity" "$mouse_click_option" mouse_option input:sensitivity float
 expect "an untouched natural-scroll option keeps Hyprland's default" '[false, false]' mouse_option input:natural_scroll bool
 expect "the layer writes no untouched natural-scroll option" no mouse_layer_mentions natural_scroll
-expect_poll "the Mouse layer records the sensitivity option" ok mouse_contract '[0.55, true]'
+expect_poll "the Mouse layer records the sensitivity option" ok mouse_contract "$mouse_click_option"
 
 expect "the user file holds the pane's sensitivity in the plugins row" '[0.55]' mouse_saved_sensitivity
 expect "no row offers the user's Hyprland value while the user's config sets none" 0 mouse_action_count
@@ -316,8 +311,10 @@ expect_poll "control: the bad copy's Try it area draws at zero height around a h
 read -r cx cy < <(mouse_slider_point 0.75) || fail "the bad Mouse pointer-speed slider has no box"
 hover "$cx" "$cy" || fail "hovering the bad Mouse pointer-speed slider failed"
 click "$cx" "$cy" || fail "clicking the bad Mouse pointer-speed slider failed"
-expect_poll "control: the bad copy's direct hyprctl write reaches Hyprland" ok mouse_control_option
-if [[ $(mouse_contract '[0.55, true]') == ok ]]; then
+# The transport control keeps the slider layout and uses the same click
+# fraction as the shipped pane, so Hyprland should receive the same value.
+expect_poll "control: the bad copy's direct hyprctl write reaches Hyprland" "$mouse_click_option" mouse_option input:sensitivity float
+if [[ $(mouse_contract "$mouse_click_option") == ok ]]; then
   fail "control: direct hyprctl copy satisfied the layer-backed Mouse contract"
 else
   ok "control: direct hyprctl copy turns the layer-backed Mouse contract red"

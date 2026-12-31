@@ -525,7 +525,7 @@ function verify(logic) {
   same(values.displays.items[1], { id: STUDIO_A, device: KEY_A, label: "Apple Studio Display", backend: "hidraw", state: "ready", percent: 30, outputs: ["DP-2"], assigned: true });
   same(values.assignments, { entries: resolved.assignments, error: null });
   same(values.appleAccess, { tone: "warning", text: "Needs your permission", action: true });
-  same(Object.assign({}, values.ddcAccess, { hint: values.ddcAccess.hint !== "" }), { tone: "danger", text: "DDC access isn't supported on this system", action: false, available: false, hint: true });
+  same(Object.assign({}, values.ddcAccess, { hint: values.ddcAccess.hint !== "" }), { tone: "warning", text: "DDC access isn't supported on this system", action: false, available: false, hint: true });
   same(values.ddcTool, { tone: "warning", text: "Not installed" });
   same(values.backlightTool, { tone: "ok", text: "Installed" });
   same([logic.toolCommand("ddcTool"), logic.toolCommand("backlightTool"), logic.toolCommand("appleAccess")], ["ddcutil", "brightnessctl", ""],
@@ -545,7 +545,7 @@ function verify(logic) {
     ["needed", "warning", true, false, false],
     ["nixos", "warning", true, false, false],
     ["absent", null, null, false, true],
-    ["denied", "danger", false, true, false],
+    ["denied", "warning", false, true, false],
     ["unknown", "warning", false, true, false]
   ]) {
     const value = logic.stepState({ state: state, reason: "r" }, texts);

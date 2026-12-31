@@ -17,7 +17,7 @@ Share this computer's screen with a TV, use the TV as a second screen or show an
 
 ## Setup
 
-Use the plugin's Setup page to install the tools and turn on the service that finds devices. Receiving AirPlay needs UxPlay 1.73.7.
+On the plugin's Settings tab, install the missing tools under Extras. Select Turn on beside Find devices to start the service that finds them. Receiving AirPlay needs UxPlay 1.73.7.
 
 With UFW on, **Allow AirPlay to a TV** opens three UDP ports. **Allow AirPlay to this computer** opens three TCP and three UDP ports. These rules allow devices on any private network to reach those ports. The rules stay after you turn off AirPlay.
 

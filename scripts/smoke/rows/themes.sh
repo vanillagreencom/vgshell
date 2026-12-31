@@ -595,9 +595,8 @@ themes_bundled_dir="$repo/shell/plugins/vgs.themes"
 themes_control_dir="$home/.config/vgshell/plugins/vgs.themes"
 expected_errors+=('settings: vgs\.themes/browserTheming refused: action=browserTheming reason=not-offered')
 settings_page_open vgs.themes
-settings_setup
-browser_theming_location() { ipc smoke setupRows window vgs.settings | py_reply 'import json,sys; print(json.dumps([[row["key"], row["chips"]] for row in json.load(sys.stdin) if row["key"]=="browserTheming"]))'; }
-expect_poll "browser theming with no target shipped is a Not available Setup step" '[["browserTheming", [["Not available", "neutral"]]]]' browser_theming_location
+browser_theming_location() { ipc smoke setupRows window vgs.settings | py_reply 'import json,sys; print(json.dumps([[row["key"], row["kind"], row["chips"], row["buttons"]] for row in json.load(sys.stdin) if row["key"]=="browserTheming"]))'; }
+expect_poll "browser theming with no target shipped is an extra with no tag and nothing to press" '[["browserTheming", "", [], []]]' browser_theming_location
 expect_poll "a tree that ships no target reads browser theming not shipped" '"This version of VGS does not support browser themes"' browser_text
 expect "the manager refuses the install while no target ships" "refused: action=browserTheming reason=not-offered" settings_act vgs.themes browserTheming
 expect "chromium resolves to the device stand-in on the shell's PATH" "$shim/chromium" shell_resolves chromium
@@ -616,11 +615,12 @@ expect_poll "the service reads the shipped target's setup" '"Browser themes are 
 first_setup="$(browser_theming)" || first_setup=unreadable
 case $first_setup in
   '["reported", "info", true]')
+    expect_poll "the browser theming extra offers its enabled install button" '[["browserTheming", "", [], [{"text": "Install browser theming", "tui": "browser-policy", "tone": "", "enabled": true, "filled": false}]]]' browser_theming_location
     forget_record
     [[ ! -e $sandbox/run-hold && ! -L $sandbox/run-hold ]] || { fail "themes: a terminal run hold is already present"; return 1; }
     hold_runs
     theme_browser_run_held=true
-    settings_press --type RowAction "Install browser theming" || fail "the click on Install browser theming failed"
+    settings_press --type StepButton "Install browser theming" || fail "the click on Install browser theming failed"
     expect_poll "Install browser theming hands the terminal the browser-policy TUI" "$(words vgs.themes/browser-policy tui/browser-policy.sh)" recorded_tail
     expect_poll "the browser-policy run is live under the hold" busy key_idle vgs.themes/browser-policy
     install_theme_browser_writer

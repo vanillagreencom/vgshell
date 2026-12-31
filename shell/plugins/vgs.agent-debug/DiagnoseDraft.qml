@@ -21,7 +21,7 @@ FocusScope {
     // the first reading with no agent, so a choice stays in view.
     property var choices: []
     // Whether one of the choices can open now; with none, the field leads
-    // to Setup.
+    // to the plugin's page.
     property bool usable: false
     property bool choosing: false
     property string choiceProblem: ""
@@ -118,7 +118,7 @@ FocusScope {
                 inline: true
                 label: root.setting === null ? "" : root.setting.label
                 info: root.setting === null ? "" : root.setting.info
-                hint: !root.usable ? "Install an agent from the [Setup tab](page:vgs.agent-debug/Setup)"
+                hint: !root.usable ? "Install an agent in [Dev Tools](page:vgs.devtools)"
                     : root.setting === null ? "" : root.setting.description
                 error: root.choiceProblem
                 onHintPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)

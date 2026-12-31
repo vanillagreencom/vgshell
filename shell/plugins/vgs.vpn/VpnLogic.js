@@ -923,12 +923,13 @@ function killSwitchState(step, file, status, busy, problem, settling) {
     };
 }
 
-// The `killSwitch` Setup entry: nothing before the first probe, so
-// Settings reads it as Checking.
+// The `killSwitch` step: nothing before the first probe, so
+// Settings reads it as Checking. Only one whose units failed after the
+// setup is a problem: one the user never added is an extra.
 function killSwitchSetup(step) {
     switch (stepWord(step)) {
     case "checking": return undefined;
-    case "setup": return { tone: "warning", text: "Not set up", action: true };
+    case "setup": return { tone: step.reason === "units-failed" ? "warning" : "info", text: "Not set up", action: true };
     case "ready": return { tone: "ok", text: "Set up", action: false };
     case "absent": return { hidden: true };
     case "denied": return { tone: "warning", text: "Not available", action: false, available: false, hint: deniedWords(step.reason) };
@@ -984,8 +985,8 @@ var KILL_LAN_HINT = "Printers, shared folders, containers and virtual machines w
 var KILL_RULE_WARNINGS = {
     "rule-missing": "The firewall rule is missing. Turn the kill switch off and back on to restore it.",
     "state-unusable": "The kill switch is blocking traffic because it could not use its setting. See the VPN setup instructions to clear the block.",
-    "watcher-failed": "The kill switch stopped applying changes. Open VPN Setup to repair it.",
-    "watcher-unread": "VGS could not check whether the kill switch can apply changes. Check VPN Setup."
+    "watcher-failed": "The kill switch stopped applying changes. Repair it in VPN settings.",
+    "watcher-unread": "VGS could not check whether the kill switch can apply changes. Check it in VPN settings."
 };
 // What the kill switch row draws from STATE, the published
 // `killSwitchState`, and PROFILES, for the profile names: whether it

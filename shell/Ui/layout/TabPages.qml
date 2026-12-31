@@ -22,7 +22,6 @@ FocusScope {
     id: root
 
     property alias model: strip.model
-    property alias warningTabs: strip.warningTabs
     property alias currentIndex: strip.currentIndex
     default property alias pages: stack.data
     // Content shared by every tab, below the strip at the normal page gap.

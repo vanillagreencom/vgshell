@@ -89,51 +89,55 @@ FocusScope {
                 width: content.width
                 title: modelData.plugin
 
-                Repeater {
-                    model: ScriptModel {
-                        values: section.modelData.rows
-                        objectProp: "event"
-                    }
-
-                    FormRow {
-                        id: eventRow
-
-                        required property var modelData
-                        required property int index
-                        readonly property int chosen: modelData.offers.findIndex(offer => offer.value === modelData.value)
-
-                        width: section.width
-                        label: modelData.label
-                        warning: modelData.problem !== "" ? modelData.problem : modelData.description
-                        warningTone: modelData.problem !== "" ? "warning" : "muted"
-                        onWarningPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
-
-                        // A value its plugin could not read is no offer:
-                        // the picker says so and takes no choice, and the
-                        // row's line gives the reason.
-                        Select {
-                            id: picker
-                            model: eventRow.modelData.offers
-                            textRole: "label"
-                            currentIndex: eventRow.chosen
-                            placeholderText: "Not available"
-                            enabled: eventRow.chosen !== -1
-                            Accessible.name: eventRow.label
-                            onActivated: index => {
-                                const offer = eventRow.modelData.offers[index];
-                                root.choose(eventRow.modelData, offer);
-                            }
-                            Component.onCompleted: if (section.index === 0 && eventRow.index === 0) root.firstPicker = picker
+                GroupList {
+                    boxed: true
+                    padsRows: true
+                    Repeater {
+                        model: ScriptModel {
+                            values: section.modelData.rows
+                            objectProp: "event"
                         }
 
-                        // Test draws on the row's line, so every picker
-                        // fills the value column, and only while the
-                        // choice plays a sound.
-                        action: RowAction {
-                            visible: eventRow.modelData.testable && eventRow.chosen !== -1 && eventRow.modelData.offers[eventRow.chosen].playable
-                            text: "Test"
-                            Accessible.name: "Test " + eventRow.label
-                            onClicked: root.test(eventRow.modelData.value)
+                        FormRow {
+                            id: eventRow
+
+                            required property var modelData
+                            required property int index
+                            readonly property int chosen: modelData.offers.findIndex(offer => offer.value === modelData.value)
+
+                            width: parent === null ? 0 : parent.width
+                            label: modelData.label
+                            warning: modelData.problem !== "" ? modelData.problem : modelData.description
+                            warningTone: modelData.problem !== "" ? "warning" : "muted"
+                            onWarningPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
+
+                            // A value its plugin could not read is no offer:
+                            // the picker says so and takes no choice, and the
+                            // row's line gives the reason.
+                            Select {
+                                id: picker
+                                model: eventRow.modelData.offers
+                                textRole: "label"
+                                currentIndex: eventRow.chosen
+                                placeholderText: "Not available"
+                                enabled: eventRow.chosen !== -1
+                                Accessible.name: eventRow.label
+                                onActivated: index => {
+                                    const offer = eventRow.modelData.offers[index];
+                                    root.choose(eventRow.modelData, offer);
+                                }
+                                Component.onCompleted: if (section.index === 0 && eventRow.index === 0) root.firstPicker = picker
+                            }
+
+                            // Test draws on the row's line, so every picker
+                            // fills the value column, and only while the
+                            // choice plays a sound.
+                            action: RowAction {
+                                visible: eventRow.modelData.testable && eventRow.chosen !== -1 && eventRow.modelData.offers[eventRow.chosen].playable
+                                text: "Test"
+                                Accessible.name: "Test " + eventRow.label
+                                onClicked: root.test(eventRow.modelData.value)
+                            }
                         }
                     }
                 }

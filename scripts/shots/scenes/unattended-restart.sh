@@ -77,24 +77,32 @@ scene_unattended-restart() { # MODE
   if tree_has shell/Core/PluginLogic.js '"unattended-restart"'; then
     feature=true
     shots_baseline_safety expect_poll "next restart is the default choice" "Next restart only" unattended_restart_field
+    if ! "$has_setup_tab"; then
+      shots_baseline_safety expect_poll "the action beside the choice offers one restart" "Turn on for next restart" unattended_restart_action
+      shots_baseline_safety expect_poll "the restart action is enabled on Settings" true ipc smoke readMatchingDescendant "$settings_kind" vgs.settings StepButton text "Turn on for next restart" enabled
+    fi
   fi
   unattended_restart_shot "$name-settings" "$1"
-  page_setup
-  if [[ $feature == true ]]; then
-    shots_baseline_safety expect_poll "Setup offers one restart by default" "Turn on for next restart" unattended_restart_action
+  local tab=settings
+  if "$has_setup_tab"; then
+    tab=setup
+    page_setup
+    if [[ $feature == true ]]; then
+      shots_baseline_safety expect_poll "Setup offers one restart by default" "Turn on for next restart" unattended_restart_action
+    fi
+    unattended_restart_shot "$name-setup" "$1"
   fi
-  unattended_restart_shot "$name-setup" "$1"
 
   if [[ $feature == true ]]; then
     # Saving a choice does not run the privileged step. The second report
     # depicts the post-apply view without pressing its action or using root.
     shots_baseline_safety expect "Settings saves the Always choice" ok ipc smoke invokeInstance "$settings_kind" vgs.settings applySetting '{"id":"vgs.greeter","key":"unattendedRestartMode","value":"always"}'
-    shots_baseline_safety expect_poll "Setup offers Always after the deliberate choice" "Turn on for every restart" unattended_restart_action
-    unattended_restart_shot "$name-setup-always" "$1"
+    shots_baseline_safety expect_poll "the page offers Always after the deliberate choice" "Turn on for every restart" unattended_restart_action
+    unattended_restart_shot "$name-$tab-always" "$1"
     unattended_restart_report "$fixture/report.json" always || return 1
     tree_rescan "the probe reads Always on"
-    shots_baseline_safety expect_poll "Setup offers Off while Always is on" "Turn off" unattended_restart_action
-    unattended_restart_shot "$name-setup-on" "$1"
+    shots_baseline_safety expect_poll "the page offers Off while Always is on" "Turn off" unattended_restart_action
+    unattended_restart_shot "$name-$tab-on" "$1"
     shots_baseline_safety expect "Settings restores the default choice" ok ipc smoke invokeInstance "$settings_kind" vgs.settings applySetting '{"id":"vgs.greeter","key":"unattendedRestartMode","value":""}'
   fi
 

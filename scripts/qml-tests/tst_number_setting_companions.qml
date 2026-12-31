@@ -59,6 +59,7 @@ Item {
             width: root.width
             pluginId: "acme.voice"
             panel: actionsPanel
+            plugin: ({ id: "acme.voice", name: "Voice", enabled: true, startState: "running", failureExplanation: "", keyTool: "" })
             entry: PluginLogic.statusRows({ status: {
                 voices: {
                     type: "state",
@@ -76,7 +77,7 @@ Item {
         id: explicitAndPage
         LinkText {
             width: root.width
-            text: "[Guide to setup](page:acme.voice/Setup) and [Voice key](page:acme.voice/Settings/voiceAccount) or Privacy"
+            text: "[Guide to setup](page:acme.voice/Details) and [Voice key](page:acme.voice/Settings/voiceAccount) or Privacy"
             link: ["Privacy", "Guide"]
             onActivated: words => root.opened = root.opened.concat([words])
             onPageActivated: (page, tab) => root.opened = root.opened.concat([[page, tab]])

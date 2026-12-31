@@ -19,7 +19,7 @@ Item {
     property bool ownDictation: false
     property bool talkRecording: false
     // A refused busy start waits for the core's fresh engine read. If
-    // that read fails, the existing Setup page gives the correction.
+    // that read fails, the plugin's page gives the correction.
     property bool recoveryRequested: false
     // The capability's word for the daemon, "" before the first read. Set
     // up's state reads it.
@@ -149,7 +149,7 @@ Item {
         refreshSetup();
         if (recoveryRequested && (dictationState.daemon === "failed" || dictationState.phase === "idle")) {
             recoveryRequested = false;
-            if (dictationState.daemon === "failed") shell.surfaces.openPage(VoiceLogic.HOLDER, "Setup");
+            if (dictationState.daemon === "failed") shell.surfaces.openPage(VoiceLogic.HOLDER, "Settings/" + SetupState.ATTENTION_KEY);
         }
     }
 
@@ -175,7 +175,7 @@ Item {
         publish("model", value);
     }
 
-    // Both required steps stay visible on Setup: dictation's own, and the
+    // Both required steps are published at all times: dictation's own, and the
     // other service's, whose Stop the stop case of the first names.
     function publishSetup() {
         publish("setup", VoiceLogic.setupPublished(setupValue));
@@ -299,7 +299,7 @@ Item {
         if (answer !== "ok") console.warn("voice: start " + answer);
         if (answer === "refused: dictation=daemon-failed" || answer === "refused: dictation=daemon-absent" || answer === "refused: dictation=daemon-elsewhere" || answer === "refused: dictation=daemon-starting") {
             refreshSetup();
-            shell.surfaces.openPage(VoiceLogic.HOLDER, "Setup");
+            shell.surfaces.openPage(VoiceLogic.HOLDER, "Settings/" + SetupState.ATTENTION_KEY);
         }
         return answer;
     }

@@ -162,12 +162,13 @@ Item {
             verify(inner !== undefined);
             const labelEnd = Theme.field.labelWidth + Theme.field.labelGap;
             const minimum = Theme.field.minWidth;
+            const column = Theme.field.maxWidth;
             for (const [room, start, expected] of [
-                [2000, labelEnd, Theme.field.maxWidth],
+                [2000, 2000 - column, column],
                 [labelEnd + minimum, labelEnd, minimum],
                 [labelEnd + minimum - 1, 0, labelEnd + minimum - 1],
                 [minimum / 2, 0, minimum / 2],
-                [2000, labelEnd, Theme.field.maxWidth]
+                [2000, 2000 - column, column]
             ]) {
                 row.width = room;
                 compareWidth(input, expected);
@@ -176,7 +177,7 @@ Item {
             }
         }
 
-        function test_row_keeps_compact_switch_and_external_shortcut_tools() {
+        function test_row_keeps_compact_switch_and_shortcut_tools() {
             const row = createTemporaryQmlObject("import QtQuick; import qs.Ui; FormRow { width: 2000; label: 'Keys'; ShortcutField { objectName: 'input'; keys: ['SUPER+CTRL+ALT+SHIFT+PAGEDOWN'] } }", parent);
             const input = findChild(row, "input");
             verify(input !== null);
@@ -192,8 +193,12 @@ Item {
             }
             verify(box !== null && tools.length >= 2);
             compareWidth(box, Theme.field.maxWidth);
-            tryVerify(() => tools.every(tool => tool.mapToItem(input, 0, 0).x >= box.width));
-            row.width = row.valueX + Theme.field.minWidth;
+            compare(input.toolsBelow, false);
+            tryVerify(() => tools.every(tool => {
+                const at = tool.mapToItem(box, 0, 0);
+                return at.x > 0 && at.x + tool.width < box.width && at.y >= 0 && at.y + tool.height <= box.height;
+            }), 5000, "the tools stand inside the box");
+            row.width = row.labelRoom + Theme.field.minWidth;
             compareWidth(box, Theme.field.minWidth);
             tryCompare(input, "toolsBelow", true);
             tryVerify(() => tools.every(tool => {
@@ -246,12 +251,11 @@ Item {
             verify(row !== null);
             const input = findChild(row, "input");
             verify(input !== null);
-            const callerOwnsWidth = ["Button", "IconButton", "ToggleButton"].includes(data.type);
-            const wide = callerOwnsWidth || data.minimum === Theme.field.minWidth ? Theme.field.maxWidth : Theme.control.maxWidth;
+            const wide = Theme.field.maxWidth;
             compareWidth(input, wide);
             compare(input.mapToItem(row, 0, 0).x, row.valueX);
             const minimumAllocation = Math.max(Theme.field.minWidth, input.minimumWidth);
-            row.width = row.valueX + minimumAllocation;
+            row.width = row.labelRoom + minimumAllocation;
             compareWidth(input, minimumAllocation);
             row.width = 2000;
             compareWidth(input, wide);

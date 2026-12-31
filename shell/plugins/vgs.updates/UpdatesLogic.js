@@ -347,7 +347,7 @@ var RETRY_ENDINGS = {
     wait: { hint: "Wait an hour. Open Updates and press Refresh.", window: "Wait an hour, then press Refresh." },
     connection: { hint: "Check your connection. Open Updates and press Refresh.", window: "Check your connection, then press Refresh." },
     reinstall: { hint: "Reinstall VGS to get the newest version.", window: "Reinstall VGS to get the newest version." },
-    install: { hint: "Install it in [Plugins](page:vgs.updates/Setup).", window: "Install it in [Plugins](page:vgs.updates/Setup)." }
+    install: { hint: "[Install it](page:vgs.updates/Settings/Attention).", window: "[Install it](page:vgs.updates/Settings/Attention)." }
 };
 
 // vgshell and bin/check keep these diagnostics in the snapshot. The status

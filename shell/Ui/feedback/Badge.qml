@@ -12,8 +12,8 @@ import qs.Ui
 // or `info`; an unknown tone is logged and drawn neutral. `iconName`
 // draws a Lucide icon before the text. `verbatim` keeps the text as
 // written, for a name whose case matters such as a package's: it is drawn
-// in the `kbd` role, mono at the `label` role's size without its capitals,
-// so the chip keeps the same height and centre. Under a rounded theme the
+// in the `kbd` role, mono as every package name, and the chip keeps its
+// height and centre. Under a rounded theme the
 // side padding grows until the content clears the drawn corner. Given a
 // width under its implicit width, the chip keeps its side padding and
 // elides the label at its end; at its implicit width the label is whole.
@@ -135,7 +135,7 @@ T.Control {
 
     Label {
         id: label
-        role: root.verbatim ? "kbd" : root.corner ? "bar" : "label"
+        role: root.verbatim ? "kbd" : root.corner ? "bar" : "tag"
         // The corner figures take the bar role at the stacked size, with
         // the role's tracking at that size, as a stacked bar reading does.
         // Each reads the size, not font.pixelSize: a font sub-property

@@ -300,7 +300,7 @@ OVERLAY_WINDOW_SCREEN = (
 
 SETTINGS_STEPS = "shell/plugins/vgs.settings/Steps.js"
 SETTINGS_KEYS_ON_DETAILS = (
-    CallStatement(SETTINGS_STEPS, None, "featureRow", "field.keyLists.forEach"),
+    ReturnStatement(SETTINGS_STEPS, None, "besideRows", 'rows.filter(function (row) { return row.kind !== "keys"; })'),
     ReturnStatement(
         SETTINGS_STEPS, None, "detailEntries",
         'status.filter(function (entry) { return entry.type === "presenceList" || entry.placement === "details"; })',
@@ -598,15 +598,9 @@ MUTATIONS = {
             "shell/plugins/vgs.settings/Window.qml", "FocusScope", "openPage", "reply", '"ok"',
         ),
     ),
-    "settings-stale-required-entry": (
-        Binding(
-            "shell/plugins/vgs.settings/PluginPage.qml", "StatusRow", "entry",
-            "requiredEntry.modelData.entry", parent_id="requiredKeys",
-        ),
-        AddBinding(
-            "shell/plugins/vgs.settings/PluginPage.qml", "StatusRow", "Component.onCompleted",
-            "entry = requiredEntry.modelData.entry", "entry", parent_id="requiredKeys",
-        ),
+    "settings-stale-required-entry": AddBinding(
+        "shell/plugins/vgs.settings/PluginPage.qml", "StatusRow", "Component.onCompleted",
+        "entry = beside.entry", "entry", parent_id="besideKeys",
     ),
     "share-preview-control": CallArgument(
         "shell/Core/ScreencopyPreview.qml", "ScreencopyView", "captureSource", "Hyprland.toplevels.values.find",

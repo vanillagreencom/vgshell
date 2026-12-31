@@ -9,7 +9,7 @@ vgs_tui_header "Configure Voice" "Opens the dictation tool's settings."
 # elsewhere without it stops here, before anything changes.
 if ! command -v voxtype >/dev/null; then
   printf 'vgs-voice: refused: voxtype=missing\n' >&2
-  vgs_tui_error "Dictation is missing a required tool. Under Tools on Voice Setup, press Review all missing or outdated tools."
+  vgs_tui_error "Dictation is missing a required tool. Install it on the Voice page."
   exit 1
 fi
 if [[ -L $config_file ]]; then

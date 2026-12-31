@@ -39,7 +39,7 @@ Item {
             id: "acme.scroll", name: "Scroll", version: "1", description: "", author: "VGS", license: "", icon: "package", source: "bundled",
             enabled: enabled, alwaysOn: false, placed: true, kinds: ["service", "bar-widget"], capabilities: [],
             schema: schema, settings: settings, settingChoices: { home: enabled ? [{ label: "None", value: "none" }] : [] },
-            fieldRows: PluginLogic.fieldRows(schema, {}), withheldFields: [], fieldProblems: {}, status: [], secretLabel: "", guide: null,
+            fieldRows: PluginLogic.fieldRows(schema), withheldFields: [], fieldProblems: {}, status: [], secretLabel: "", guide: null,
             tuis: [], builtins: [], opens: "", paneHolder: "", binds: [], requirements: [], errors: [],
             setupLifecycle: { enabled: enabled, startState: "running", failureExplanation: "" }
         };
@@ -80,8 +80,7 @@ Item {
         name: "SettingsScroll"
         when: windowShown
         function enabledSwitch() {
-            const field = descendants(page).find(item => item instanceof Field && semanticLabelItems(item).some(label => displayedText(label) === SettingValues.PAGE_LABELS.enabled));
-            return descendants(field).find(item => item instanceof Switch);
+            return descendants(page).find(item => item instanceof Switch && item.Accessible.name === SettingValues.PAGE_LABELS.enabled);
         }
 
         function cleanup() {
@@ -173,14 +172,14 @@ Item {
             settings.pads = [{ name: "1", command: "fixture-command-never-run" }];
             order.push("pads", "keys", "holder");
             const bind = { shortcut: "tap", key: "code:108", keys: ["code:108"], default: ["code:108"], description: "Tap" };
-            const opening = Object.assign({}, root.row(true), { schema: schema, settings: settings, fieldRows: PluginLogic.fieldRows(schema, {}), binds: [bind], paneHolder: "acme.holder" });
+            const opening = Object.assign({}, root.row(true), { schema: schema, settings: settings, fieldRows: PluginLogic.fieldRows(schema), binds: [bind], paneHolder: "acme.holder" });
             manager.plugins = [{ id: "acme.one", name: "One", icon: "package" }, { id: "acme.holder", name: "Holder", icon: "package" }];
             if (data.from === "another") {
                 // One group of forty rows, a window and more, with Keys and
                 // the panes holder's button, which stay shown at the switch.
                 const before = {};
                 for (let i = 0; i < 40; i++) before["b" + i] = { type: "boolean", label: "Before " + i, group: "Before" };
-                manager.current = Object.assign({}, root.row(true), { id: "acme.before", schema: before, settings: {}, fieldRows: PluginLogic.fieldRows(before, {}), binds: [bind], paneHolder: "acme.holder" });
+                manager.current = Object.assign({}, root.row(true), { id: "acme.before", schema: before, settings: {}, fieldRows: PluginLogic.fieldRows(before), binds: [bind], paneHolder: "acme.holder" });
             } else {
                 manager.current = opening;
             }

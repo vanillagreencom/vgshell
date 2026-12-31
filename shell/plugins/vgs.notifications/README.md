@@ -32,7 +32,7 @@ Notifications draw as glass. Turn it off, or choose its style, in System Setting
 | Slack photos | Whether sender photos load from Slack workspaces. |
 | Slack custom emoji | Whether custom emoji show in Slack notifications. |
 
-The keys are under Keys on the plugin's Settings page. The Tools step on Setup lists required tools, and the Optional tools step there installs the optional ones.
+The keys are under Keys on the plugin's Settings page. A missing tool has an Install button on the same page: under Needs attention when Notifications needs it, else under Slack photos or Extras.
 
 ### App sounds
 

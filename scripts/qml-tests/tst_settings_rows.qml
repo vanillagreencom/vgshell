@@ -19,8 +19,8 @@ import "../../shell/plugins/vgs.settings"
 // the dots' ink ends on the list's edge. Each button and menu entry hands
 // the manager the entry, the row's id and the row action, and opens no
 // folder. Add stands under the list and acts on the entry alone. The reply
-// of the list's last press reads under it. While the plugin is off the
-// list says so, and on Details it offers Turn on.
+// of the list's last press reads under it. While the plugin is off,
+// Settings omits the list and a list on Details says the plugin is off.
 // The window's capabilities record each act.
 Item {
     id: root
@@ -53,7 +53,7 @@ Item {
             enabled: true, alwaysOn: false, placed: false, kinds: ["service"], capabilities: [], schema: {}, settings: {}, settingChoices: {},
             status: PluginLogic.statusRows(manifest, values), secretLabel: "", readme: "", guide: null, tuis: [], builtins: [], opens: "", paneHolder: "", binds: [],
             requirements: [], errors: [], setupLifecycle: { enabled: fields.enabled !== false, startState: "running", failureExplanation: "" } }, fields);
-        row.fieldRows = PluginLogic.fieldRows(row.schema, manifest.status);
+        row.fieldRows = PluginLogic.fieldRows(row.schema);
         return row;
     }
     function rows() {
@@ -63,6 +63,7 @@ Item {
             pluginRow("acme.empty", pairsEntry, { pairs: [] }, {}),
             pluginRow("acme.waiting", pairsEntry, {}, {}),
             pluginRow("acme.off", pairsEntry, {}, { enabled: false }),
+            pluginRow("acme.cached", pairsEntry, { pairs: pairs }, { enabled: false }),
             pluginRow("acme.detailsoff", detailsEntry, {}, { enabled: false }),
             pluginRow("acme.facts", factsEntry, { pairs: pairs.map(pair => ({ id: pair.id, label: pair.label, secondary: pair.secondary })) }, {})
         ];
@@ -173,7 +174,7 @@ Item {
             const last = drawn[drawn.length - 1];
             const groups = descendants(listOf(window)).find(item => item instanceof GroupList);
             verify(Number.isInteger(groups.height) && Number.isInteger(groups.implicitHeight), "the list keeps a whole-pixel height: " + groups.height);
-            compare(addOf(window).mapToItem(null, 0, 0).y - (last.mapToItem(null, 0, last.height).y - Math.floor(last.inkBelow)), Theme.stack.heading, "Add stands stack.heading below the list's last drawn ink, floored");
+            compare(addOf(window).mapToItem(null, 0, 0).y - (last.mapToItem(null, 0, last.height).y - Math.floor(last.inkBelow)), Theme.stack.page, "Add stands stack.page below the list's last drawn ink, floored");
             compare(displayedTextItems(tabsOf(window).currentPage).filter(item => displayedText(item) === root.pairsEntry.hint).length, 1, "the hint reads under the list");
         }
 
@@ -249,10 +250,10 @@ Item {
             mouseMove(line, line.textStart + 1, 4);
             tryCompare(line, "hovered", true);
             compare(plate.shown, false, "a passive row takes no plate");
-            // With no action under the list, its hint stands stack.heading
+            // With no action under the list, its hint stands stack.page
             // below the last row's drawn ink.
             const hint = displayedTextItems(tabsOf(window).currentPage).find(item => displayedText(item) === root.mutedEntry.hint);
-            fuzzyCompare(hint.mapToItem(null, 0, 0).y - (line.mapToItem(null, 0, line.height).y - line.drawnInkBelow), Theme.stack.heading, 1, "the hint stands stack.heading below the list's last drawn ink");
+            fuzzyCompare(hint.mapToItem(null, 0, 0).y - (line.mapToItem(null, 0, line.height).y - line.drawnInkBelow), Theme.stack.page, 1, "the hint stands stack.page below the list's last drawn ink");
             verify(Number.isInteger(descendants(listOf(window)).find(item => item instanceof GroupList).height), "the passive list keeps a whole-pixel height");
             mouseClick(unmute[0]);
             compare(fakeManager.acts, [["acme.muted", "pairs", "crashy", "unmute"]]);
@@ -380,12 +381,9 @@ Item {
         }
 
         function test_an_empty_unreported_or_off_list_says_so_data() {
-            // On Settings the Enabled switch is the one Turn on of a plugin
-            // that is off; a Details list offers its own.
             return [{ tag: "empty", id: "acme.empty", tab: "Settings", text: "None yet", action: "Add a folder pair" },
                 { tag: "unreported", id: "acme.waiting", tab: "Settings", text: "Not reported", action: "" },
-                { tag: "off on Settings", id: "acme.off", tab: "Settings", text: "acme.off is off", action: "" },
-                { tag: "off on Details", id: "acme.detailsoff", tab: "Details", text: "acme.detailsoff is off", action: "Turn on acme.detailsoff" }];
+                { tag: "off on Details", id: "acme.detailsoff", tab: "Details", text: "acme.detailsoff is off", action: "" }];
         }
         function test_an_empty_unreported_or_off_list_says_so(data) {
             const window = opened(data.id, data.tab);
@@ -394,9 +392,56 @@ Item {
             verify(displayedTextItems(listOf(window)).some(item => displayedText(item) === data.text), "the list reads " + data.text);
             const under = descendants(listOf(window)).filter(item => item instanceof Button && item.visible).map(action => action.text);
             compare(under, data.action === "" ? [] : [data.action]);
-            if (data.action.indexOf("Turn on") !== 0) return;
-            mouseClick(descendants(listOf(window)).find(item => item instanceof Button && item.visible));
-            compare(fakeManager.enables, [[data.id, true]], "Turn on turns the plugin on");
+        }
+
+        function test_settings_omits_an_off_plugins_list_data() {
+            return [{ tag: "unreported", id: "acme.off" }, { tag: "cached", id: "acme.cached" }];
+        }
+        function test_settings_omits_an_off_plugins_list(data) {
+            const window = opened(data.id, "Settings/pairs");
+            const page = pageOf(window);
+            compare(page.tab, "Settings");
+            compare(onTab(window, RowsList).length, 0);
+            compare(page.revealedRow, null);
+            compare(page.scrollArea.contentY, 0);
+            verify(!page.bare, "the plugin still declares a list");
+        }
+
+        function test_a_link_keeps_the_list_heading_below_the_pinned_tabs_data() {
+            return [
+                { tag: "two keys from a link", count: 2, notification: false },
+                { tag: "four keys from a notification", count: 4, notification: true }
+            ];
+        }
+        function test_a_link_keeps_the_list_heading_below_the_pinned_tabs(data) {
+            const keys = Array.from({ length: data.count }, (_, i) => ({
+                id: "key" + i, label: "Key " + i, state: { tone: "ok", text: "Ready" },
+                secondary: "Used by Voice", actions: ["initialize", "remove"]
+            }));
+            const row = root.pluginRow("acme.rows", root.pairsEntry, { pairs: keys }, {});
+            for (let i = 0; i < 15; i++) row.schema["f" + i] = { type: "boolean", label: "Field " + i };
+            row.fieldRows = PluginLogic.fieldRows(row.schema);
+            fakeManager.plugins = [row];
+            const window = opened(row.id, "Settings");
+            window.height = 450;
+            verify(renderedFrame(window));
+            const tab = "Settings/pairs";
+            if (data.notification) window.open(JSON.stringify({ plugin: row.id, tab: tab }));
+            else compare(window.openPage(row.id, tab), "ok");
+            verify(renderedFrame(window));
+            const page = pageOf(window);
+            const view = page.scrollArea;
+            const list = listOf(window);
+            compare(lines(window).length, data.count);
+            const heading = descendants(list).find(item => item instanceof InfoButton && item.referenced);
+            verify(heading !== undefined, "the list's heading is marked");
+            const top = heading.mapToItem(view, 0, 0).y;
+            const pinned = page.stickyTabsSurface.mapToItem(view, 0, page.stickyTabsSurface.height).y;
+            const geometry = [top, heading.height, pinned, view.height, list.height, view.contentY];
+            verify(list.height > view.height - pinned, "the list runs past the room below the tabs: " + geometry);
+            verify(top >= pinned && top + heading.height <= view.height, "the heading is in view: " + geometry);
+            view.contentY = 0;
+            compare(page.revealedRow, null, "a user scroll releases the heading");
         }
 
         function test_a_list_of_facts_stands_on_details() {

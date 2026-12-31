@@ -32,7 +32,7 @@ Item {
     property bool destroying: false
     readonly property string textOfferReason: locked ? "Jarvis cannot take a message while the session is locked."
         : cause !== "" ? PageReference.plain(Gate.startCause(cause).lines[0] + " " + Gate.startCause(cause).action)
-        : lifetime.kind !== "ready" || !child.running ? "The Jarvis service is not ready. Check its Setup tab."
+        : lifetime.kind !== "ready" || !child.running ? "The Jarvis service is not ready. Check its Settings."
         : textSessionReason()
     onTextOfferReasonChanged: refreshTextOffer()
 
@@ -64,7 +64,7 @@ Item {
             return { ok: shown === "ok", reason: shown === "ok" ? "" : "The Jarvis console could not open." };
         }
         const reply = shell.surfaces.summon("window", JSON.stringify({ text: text }));
-        return { ok: reply === "ok", reason: reply === "ok" ? "" : "The Jarvis console could not accept this draft. Check its Setup tab." };
+        return { ok: reply === "ok", reason: reply === "ok" ? "" : "The Jarvis console could not accept this draft. Check its Settings." };
     }
     // The daemon writes diagnostics to stderr and keeps running. The last
     // complete warning becomes the cause only if the daemon then exits,
@@ -139,7 +139,7 @@ Item {
     // package row shows it only while it ran for the folder the setting
     // names now (SetupGate.driftKind).
     property var driftShown: null
-    // A drift reading the Setup page's opening or a finished Update asked
+    // A drift reading the Settings page's opening or a finished Update asked
     // for, sent once the daemon is ready (deliverDrift).
     property bool driftWanted: false
     // Whether the Home folder step reads Done: the Agent fleet row offers
@@ -429,10 +429,10 @@ Item {
     // Instructions row reads AGENTS.md as it is now.
     readonly property bool pageViewed: shell !== null && shell.status.viewed
     onPageViewedChanged: if (pageViewed) hello()
-    // Each opening of its Setup tab asks for the home's package drift too
-    // (D126 "On Setup open"). A Voice start asks for none.
-    readonly property bool setupViewed: shell !== null && shell.status.viewedTab === "Setup"
-    onSetupViewedChanged: if (setupViewed) askDrift()
+    // Each opening of its Settings tab asks for the home's package drift
+    // too (D126). A Voice start asks for none.
+    readonly property bool settingsViewed: shell !== null && shell.status.viewedTab === "Settings"
+    onSettingsViewedChanged: if (settingsViewed) askDrift()
     // The end of each Set up or clone run of the Home folder step: the home
     // is judged again, so the step reads what the run made. A string, so
     // only a changed end, not another screen's state, notifies.
@@ -697,7 +697,7 @@ Item {
         return reply === "ok";
     }
 
-    // The Setup section's summary and required steps for ANSWER
+    // The page's summary and required steps for ANSWER
     // (SetupGate.readiness), the summary beside the Jarvis session row
     // (SetupGate.sessionSummary).
     function publishSetup(answer) {
@@ -1670,7 +1670,7 @@ Item {
         const value = availability.kind === "available" ? { tone: "ok", text: "Ready" }
             : availability.kind === "checking" ? { tone: "info", text: "Checking" }
             : { tone: "warning", text: availability.reason === "bwrap-missing" ? "Needs bwrap" : "Unavailable", hint: availability.reason === "bwrap-missing"
-                ? "[Review all missing or outdated tools on Setup](page:vgs.jarvis/Setup) to enable shell commands"
+                ? "[Install the missing tools](page:vgs.jarvis/Settings/Attention) to enable shell commands"
                 : availability.reason === "public-runtime" ? "Jarvis could not prepare protected shell commands"
                 : "This system cannot run protected shell commands" };
         const result = StatusPublication.write(shell.status, "shell", value);

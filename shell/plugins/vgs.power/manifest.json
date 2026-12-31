@@ -70,6 +70,7 @@
         "nix": "upower"
       },
       "optional": true,
+      "group": "Battery alerts",
       "purpose": "Reads the battery and changes its charging limit"
     },
     {
@@ -96,6 +97,7 @@
         "nix": "power-profiles-daemon"
       },
       "optional": true,
+      "group": "Power profiles",
       "purpose": "The power profiles service, which switches the power profile"
     },
     {
@@ -111,6 +113,7 @@
         "nix": "systemd"
       },
       "optional": true,
+      "setting": "sleepAfterSeconds",
       "purpose": "Puts the computer to sleep and turns displays on after it wakes"
     },
     {
@@ -133,6 +136,7 @@
         "nix": "networkmanager"
       },
       "optional": true,
+      "group": "Network",
       "purpose": "Sets Wake on LAN on the wired connections"
     },
     {
@@ -175,7 +179,7 @@
     "powerKeyAction": {
       "type": "string",
       "label": "Power button",
-      "description": "Save a choice, then apply it on [Setup](page:vgs.power/Setup)",
+      "description": "Save a choice, then press [Apply](page:vgs.power/Settings/powerKey)",
       "optionsFrom": "keyActions",
       "placeholder": "Choose action",
       "group": "Buttons"
@@ -183,7 +187,7 @@
     "lidAction": {
       "type": "string",
       "label": "Close the lid",
-      "description": "Save a choice, then apply it on [Setup](page:vgs.power/Setup)",
+      "description": "Save a choice, then press [Apply](page:vgs.power/Settings/lidSwitch)",
       "info": "The login service handles the lid. A dock, an external display or an application can prevent the selected lid action.",
       "optionsFrom": "lidActions",
       "placeholder": "Choose action",
@@ -390,7 +394,6 @@
       "type": "state",
       "label": "Power button choice",
       "setup": true,
-      "group": "Buttons",
       "hint": "Saving a choice does not change how the button acts",
       "action": { "label": "Apply", "system": "power-key" }
     },
@@ -398,7 +401,7 @@
       "type": "state",
       "label": "Lid choice",
       "setup": "optional",
-      "group": "Buttons",
+      "setting": "lidAction",
       "hint": "Docking and applications can still prevent the selected lid action",
       "action": { "label": "Apply", "system": "lid-switch" }
     },
@@ -444,7 +447,6 @@
       "type": "state",
       "label": "Wake sources",
       "setup": true,
-      "group": "Wake",
       "hint": "Only keyboards and pointing devices can wake the computer through USB or Bluetooth",
       "info": "The power button can also wake the computer.\nConnecting a USB device during sleep can wake it too.",
       "action": { "label": "Allow", "system": "wake-sources" }

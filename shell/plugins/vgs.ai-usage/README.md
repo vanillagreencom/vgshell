@@ -19,7 +19,7 @@ AI Usage shows how much of your Claude Code, Codex and Copilot plan limits you h
 
 ## Setup
 
-Sign in for Claude Code and Codex is an optional step on the Setup tab. It opens the tool's own sign-in in a terminal window. When a Claude Code or Copilot sign-in has expired, open that tool once to refresh it.
+On the Settings tab, Claude Code sign-in and Codex sign-in stand under the switches for those apps. Sign in opens the tool's own sign-in in a terminal window. When a Claude Code or Copilot sign-in has expired, open that tool once to refresh it.
 
 <details><summary>Show command</summary>
 

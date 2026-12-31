@@ -15,7 +15,7 @@ scene_jarvis-home_ships() { [[ $manager_scene == settings && $has_tab_pages == t
 # readings are planted through the held provider, shaped by the tree's
 # own SetupGate. A tree with the Jarvis package row (packageStep) draws
 # each reading there, beside a Done Home folder step; an older one draws
-# it on the Home folder step. Setup is then planted as Jarvis main and as
+# it on the Home folder step. The readings are then planted as Jarvis main and as
 # a satellite of jarvis-main: an update, an AGENTS.md over its budget and
 # the instructions, as the tree words them. A tree with the Replies rows
 # reads the home's Technical and Style from its kendex.settings.toml
@@ -67,8 +67,8 @@ AGENTS
   if "$instructions"; then
     page_setup
     expect_poll "the Instructions row reports no Home folder" "No home folder" jarvis_status_text instructions
-    expect_poll "the Jarvis Setup section draws its rows" True jarvis_setup_drawn
-    jarvis_label_shot "jarvis-home-$1-no-folder" "$(jarvis_status_label setupHome)" 96
+    expect_poll "the Jarvis page draws the steps it needs" True jarvis_setup_drawn
+    jarvis_home_step_shot "jarvis-home-$1-no-folder"
   fi
   jarvis_home_setting "$config" "~/jarvis-instructions"
   page_details
@@ -83,7 +83,7 @@ AGENTS
     jarvis_label_shot "jarvis-home-$1-replies-main" "$(jarvis_status_label technical)" 96
   fi
   page_setup
-  expect_poll "the Jarvis Setup section draws its rows" True jarvis_setup_drawn
+  expect_poll "the Jarvis page draws the steps it needs" True jarvis_setup_drawn
   key=personality
   ! "$instructions" || key=instructions
   label="$(jarvis_status_label "$key")" || fail "the instructions row's label is unreadable"
@@ -127,14 +127,19 @@ JSDRIFT
       jarvis_label_shot "jarvis-home-$1-drift-$kind" "$(jarvis_status_label "$key")" 96
     done
     for role in main satellite; do
-      rows="$(jarvis_home_setup_rows "$folder" "$role" "$reply_choices")" || { fail "the Setup rows as $role are unreadable"; continue; }
+      rows="$(jarvis_home_setup_rows "$folder" "$role" "$reply_choices")" || { fail "the Home readings as $role are unreadable"; continue; }
       while IFS=$'\t' read -r key value; do
-        expect "the Setup $key row as $role publishes" ok held_status_set "$key" "$value"
+        expect "the $key row as $role publishes" ok held_status_set "$key" "$value"
       done <<<"$rows"
-      # The first screen of Setup, then the Home folder step, which sorts
-      # after the open and optional rows once it reads Done.
-      jarvis_anchor_shot "jarvis-home-$1-setup-$role" SectionHeader Setup
-      jarvis_label_shot "jarvis-home-$1-setup-$role-home" "$(jarvis_status_label setupHome)" 96
+      # The before tree sorts the completed step below the first screen.
+      # Settings puts the package and conversation text beside Home folder.
+      if "$has_setup_tab"; then
+        jarvis_anchor_shot "jarvis-home-$1-setup-$role" SectionHeader Setup
+        jarvis_home_step_shot "jarvis-home-$1-setup-$role-home"
+      else
+        jarvis_anchor_shot "jarvis-home-$1-setup-$role" SectionHeader Home
+        jarvis_label_shot "jarvis-home-$1-setup-$role-home" "$(jarvis_status_label startText)" 96
+      fi
       if "$reply_choices"; then
         jarvis_home_reply_shot "jarvis-home-$1-replies-$role"
         page_setup
@@ -160,7 +165,7 @@ JSDRIFT
   rm -rf -- "${folder:?}"
 }
 
-# Setup's rows as ROLE, main or satellite (of jarvis-main), over the home
+# The rows as ROLE, main or satellite (of jarvis-main), over the home
 # FOLDER, KEY TAB JSON a line, shaped by the tree's own SetupGate: a
 # package update, an AGENTS.md over its budget and the instructions, with
 # the role row; a tree with the Replies rows adds them as that role's.

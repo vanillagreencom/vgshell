@@ -15,10 +15,10 @@
     {"command": "node", "packages": {"pacman": "nodejs", "apt": "nodejs", "dnf": "nodejs", "nix": "nodejs"}, "optional": false, "purpose": "Reads the plan limits of each signed-in account"},
     {"command": "setpriv", "packages": {"pacman": "util-linux", "apt": "util-linux", "dnf": "util-linux", "nix": "util-linux"}, "optional": false, "purpose": "Stops the Codex program when a usage check ends"},
     {"command": "gum", "packages": {"pacman": "gum", "apt": "gum", "dnf": "gum", "nix": "gum"}, "optional": false, "purpose": "Draws the header of the sign-in terminal"},
-    {"command": "claude", "packages": {}, "optional": true, "purpose": "Signs in to Claude Code"},
-    {"command": "codex", "packages": {}, "optional": true, "purpose": "Signs in to Codex and reports its plan limits"},
-    {"command": "secret-tool", "packages": {"pacman": "libsecret", "apt": "libsecret-tools", "dnf": "libsecret", "nix": "libsecret"}, "optional": true, "purpose": "Reads the Copilot sign-in from the keyring"},
-    {"command": "xdg-open", "packages": {"pacman": "xdg-utils", "apt": "xdg-utils", "dnf": "xdg-utils", "nix": "xdg-utils"}, "optional": true, "purpose": "Opens Vercel to create an AI Gateway key"}
+    {"command": "claude", "packages": {}, "optional": true, "requestOnly": true, "purpose": "Signs in to Claude Code"},
+    {"command": "codex", "packages": {}, "optional": true, "requestOnly": true, "purpose": "Signs in to Codex and reports its plan limits"},
+    {"command": "secret-tool", "packages": {"pacman": "libsecret", "apt": "libsecret-tools", "dnf": "libsecret", "nix": "libsecret"}, "optional": true, "setting": "showCopilot", "purpose": "Reads the Copilot sign-in from the keyring"},
+    {"command": "xdg-open", "packages": {"pacman": "xdg-utils", "apt": "xdg-utils", "dnf": "xdg-utils", "nix": "xdg-utils"}, "optional": true, "setting": "aiGateway", "purpose": "Opens Vercel to create an AI Gateway key"}
   ],
   "settings": { "refreshMinutes": 15, "view": "full", "sort": "provider", "barNumber": "most-used", "barShows": "used", "colourByUsage": true, "showClaude": true, "showCodex": true, "showCopilot": true, "hidden": [], "aiGateway": false },
   "schema": {
@@ -42,8 +42,8 @@
   "status": {
     "usage": {"type": "data", "label": "Usage"},
     "accounts": {"type": "choices", "label": "Accounts", "hidden": true},
-    "claude": {"type": "state", "label": "Claude Code", "setup": "optional", "group": "Sign-in", "hint": "Sign in to show your plan limits", "action": {"label": "Sign in", "tui": "sign-in-claude"}},
-    "codex": {"type": "state", "label": "Codex", "setup": "optional", "group": "Sign-in", "hint": "Sign in to show your plan limits", "action": {"label": "Sign in", "tui": "sign-in-codex"}},
+    "claude": {"type": "state", "label": "Claude Code sign-in", "setup": "optional", "setting": "showClaude", "hint": "Sign in to show your plan limits", "action": {"label": "Sign in", "tui": "sign-in-claude"}},
+    "codex": {"type": "state", "label": "Codex sign-in", "setup": "optional", "setting": "showCodex", "hint": "Sign in to show your plan limits", "action": {"label": "Sign in", "tui": "sign-in-codex"}},
     "gatewayKey": {"type": "presenceList", "label": "AI Gateway key", "hint": "Turn on AI Gateway credits to add a key", "info": "In Vercel, open AI Gateway, then API keys to create a key.\nVGS stores it in your keyring.", "setting": "aiGateway"}
   },
   "secrets": { "service": "vgs-ai-usage", "label": "VGS AI Usage AI Gateway key" }

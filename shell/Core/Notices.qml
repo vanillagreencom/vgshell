@@ -24,7 +24,7 @@ import "PluginLogic.js" as Logic
 // queue, and what the shown notice lists and installs; NoticeHost draws
 // it. The managers come from `bin/vgshell-pkg detect --json`, with
 // `--holders` for commands that have a floor, run when the first notice
-// arrives, after each install and when Setup opens. Install opens the core TUI
+// arrives, after each install and when a plugin's Settings opens. Install opens the core TUI
 // `core/requirements-install`, and Update, for commands below their floor,
 // `core/requirements-update`, which also installs the same manager's missing
 // packages; once its run ends, one rescan follows, and
@@ -35,7 +35,7 @@ import "PluginLogic.js" as Logic
 // are rechecked after the scan, version read and manager detection. Every
 // other plugin run that failed closes its notice as Not now
 // does, and no suggestion raises it again, so the notice never comes back
-// by itself; the plugin's Setup step shows the failure its run's ended
+// by itself; the rows of the tools it held show the failure its run's ended
 // record carried, with Try again (retryInstall), until the next install
 // attempt for that plugin (installFailures). The core's run that failed
 // keeps its notice, which says so. A notice a
@@ -56,13 +56,13 @@ Singleton {
     // detect's answer, or null before the first detection and after one
     // failed.
     property var managers: null
-    // Recipe reads happen only on opening Setup, through its existing
+    // Recipe reads happen only on opening Settings, through its existing
     // viewPage report. Keep the last facts for notices and manager rows;
     // neither a scan nor an install refreshes metadata in the background.
     property var aurAvailability: ({ machine: null, packages: {}, error: "unread" })
     readonly property var requirementManagers: managers === null ? null : Object.assign({}, managers, { aurAvailability: aurAvailability })
     property string availabilityOwner: ""
-    property string lastSetupOwner: ""
+    property string lastSettingsOwner: ""
     // What the last detection left: `pending` from the first notice of a
     // showing until a detection ends, then `answered` or `failed`. The
     // notice waits while it is pending; a later detection keeps the last
@@ -91,7 +91,7 @@ Singleton {
     // shell restart keeps it, during the run too. Replaced whole.
     property var installFailures: ({})
     readonly property string failuresPath: Quickshell.env("XDG_RUNTIME_DIR") + "/vgshell/install-failures.json"
-    // Plugin id -> what its Setup step draws of its failed install,
+    // Plugin id -> what its page draws of its failed install,
     // PluginLogic.installFailureView, with `path` the run's ended record
     // while the records still list it, else null: the `manager`
     // capability's installFailures.
@@ -293,9 +293,9 @@ Singleton {
         target: PluginStatus
         function onViewingChanged() {
             const viewed = PluginStatus.viewing;
-            const id = viewed.tab === "Setup" ? viewed.id : "";
-            if (id === root.lastSetupOwner) return;
-            root.lastSetupOwner = id;
+            const id = viewed.tab === "Settings" ? viewed.id : "";
+            if (id === root.lastSettingsOwner) return;
+            root.lastSettingsOwner = id;
             root.availabilityOwner = id;
             if (id !== "") root.detect();
         }
@@ -495,11 +495,11 @@ Singleton {
     }
 
     // The `manager` capability's installRequirements: plugin ID's notice
-    // with every missing command, the Settings window's Install all missing.
-    // A plugin missing nothing raises no notice, so `satisfied` answers
+    // for COMMANDS, the tools the pressed row installs. With none of them
+    // missing no notice is due, so `satisfied` answers
     // `refused: requirements=<id> reason=satisfied` for the page to show.
-    function requested(id) {
-        const answer = raise(id, "requested");
+    function requested(id, commands) {
+        const answer = raise(id, "requested", commands);
         return answer === "satisfied" ? "refused: requirements=" + id + " reason=satisfied" : answer;
     }
 
@@ -553,7 +553,7 @@ Singleton {
         return answer;
     }
 
-    // The `manager` capability's retryInstall, the Setup step's Try again:
+    // The `manager` capability's retryInstall, a tool row's Try again:
     // plugin ID's failed install run again as it ran (PluginLogic.noticeRun),
     // with no notice in front, since the user pressed its Install before and
     // the terminal shows the step before it runs. Answers runInstall's

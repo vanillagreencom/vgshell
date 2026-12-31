@@ -5,14 +5,13 @@ import qs.Ui
 
 // One row of a plugin's Keys section, one per shortcut: the bind row of
 // qs.Ui, which draws every alternative key of the shortcut in one field and
-// sends a pressed or typed key and a removal, with the manifest's keys
-// under it, or none for a pad's key, and two buttons of its own after the
-// field's, each in its own place whether shown or not, the reset last, so a
+// sends a pressed or typed key and a removal, and two buttons of its own
+// after the field's, each in its own place whether shown or not, the reset last, so a
 // row whose keys are the manifest's leaves no gap between its icons: the
 // add button, shown while the field can listen and the text entry is
 // closed, edits a new alternative and listens for it; the reset button,
-// shown while the keys in effect are not the manifest's that the line under
-// the field names, closes the text entry and ends a capture, then sends
+// shown while the keys in effect are not the manifest's, which its label
+// names, closes the text entry and ends a capture, then sends
 // undefined, which removes the shell.json entry so the manifest's key or
 // list of keys applies and the field shows its keys at once. While a user
 // Hyprland bind holds one of the keys, the conflict line under the field
@@ -149,8 +148,7 @@ BindField {
         function onTyped() { if (root.edits !== null && sent.accepted) root.edits.wrote(); }
     }
 
-    hint: removed !== null ? "Removed line " + removed.line + " of " + removed.place
-        : defaultKeys.length === 0 ? "No default shortcut" : "Default shortcut: " + defaultLabel
+    hint: removed !== null ? "Removed line " + removed.line + " of " + removed.place : ""
     error: problem
     hintLink: citedLine === null || citedLine.config === "" ? "" : citedLine.place + " line " + citedLine.line
     onHintLinkActivated: if (citedLine !== null) lineAsked(citedLine)

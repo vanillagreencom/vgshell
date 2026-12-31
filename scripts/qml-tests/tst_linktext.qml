@@ -79,7 +79,7 @@ Item {
         id: paged
         y: 320
         width: 360
-        text: "Add a key on the [Models page](page:acme.models/Setup) first."
+        text: "Add a key on the [Models page](page:acme.models/Details) first."
     }
     LinkText {
         id: tabless
@@ -131,7 +131,7 @@ Item {
         id: multiple
         y: 600
         width: 400
-        text: "notes: [notes](file:%2Fhome%2FMy%20Home%2Fnotes%20%28draft%29.md) or [notes](page:vgs.voice/Setup)."
+        text: "notes: [notes](file:%2Fhome%2FMy%20Home%2Fnotes%20%28draft%29.md) or [notes](page:vgs.voice/Details)."
     }
     LinkText {
         id: explicit
@@ -282,7 +282,7 @@ Item {
             compare(multiplePages.signalArguments[0][0], "file:%2Fhome%2FMy%20Home%2Fnotes%20%28draft%29.md");
             compare(PageReference.file(multiplePages.signalArguments[0][0]), "/home/My Home/notes (draft).md");
             compare(multiplePages.signalArguments[1][0], "vgs.voice");
-            compare(multiplePages.signalArguments[1][1], "Setup");
+            compare(multiplePages.signalArguments[1][1], "Details");
             mouseClick(multiple, 2, multiple.height / 2);
             compare(multiplePages.count, 2, "the same label outside a reference is plain text");
             multiple.forceActiveFocus(Qt.TabFocusReason);
@@ -348,7 +348,7 @@ Item {
             keyClick(Qt.Key_Return);
             compare(pagedPages.count, 1);
             compare(pagedPages.signalArguments[0][0], "acme.models");
-            compare(pagedPages.signalArguments[0][1], "Setup");
+            compare(pagedPages.signalArguments[0][1], "Details");
             compare(pagedActivated.count, 0, "a page reference emits no plain activation");
             mouseClick(tabless, 4, tabless.height / 2);
             compare(tablessPages.count, 1);

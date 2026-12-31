@@ -126,9 +126,9 @@ const BAR = { ok: "calm", info: "calm", warning: "warning", danger: "danger" };
 const COUNT_LEVEL = { ok: "normal", info: "normal", warning: "warning", danger: "danger" };
 const BADGE = { ok: "success", info: "info", warning: "warning", danger: "danger" };
 
-// The sentences that send the user to the Setup tab's sign-in step, read
+// The sentences that send the user to the sign-in step's row, read
 // from the logic: their words are not this suite's to pin.
-const SETUP_LINK = "](page:vgs.google-drive/Setup)";
+const SIGN_IN_LINK = "](page:vgs.google-drive/Settings/connection)";
 const INVALID = "The folder pair list is not valid, so VGS copies nothing.";
 const signedOut = { kind: "credential-absent", account: "token" };
 // The pair list the runner could not read: it reads no pair and refuses
@@ -143,7 +143,7 @@ const NO_FOOT = { shown: false };
 // renderStatus): its own state reads paused.
 const PAUSED_DOCS = Object.assign({}, DOCS, { state: "paused" });
 
-// The Details sync hint of a row that sends the user to the Setup tab's
+// The Details sync hint of a row that sends the user to the
 // sign-in step, and of one whose folder pair waits for the hourly sync,
 // which says what the schedule value says. A row may instead name the
 // error whose sentence its hint is, so the published error keeps the
@@ -215,13 +215,13 @@ function verifyTwoWay(L) {
     for (const [label, over, error] of invalidFields)
         same(L.parseStatus(JSON.stringify(tw(over))), { ok: false, error }, label);
 
-    // Initialization is a visible actionable Setup state, also while the
+    // Initialization is a visible actionable step, also while the
     // pair is paused. Copy selection and a running operation do not offer it.
     for (const [label, mode, pair, tone, action, available, actions, cause] of [
         ["required", true, required, "warning", true, true, ["initialize", "remove"], "initialization-required"],
         ["paused required", true, Object.assign({}, required, { state: "paused" }), "warning", true, true, ["initialize", "remove"], "paused"],
         ["ready", true, ready, "ok", false, true, ["remove"], "idle"],
-        ["copy selected", false, Object.assign({}, required, { state: "idle", route: "copy" }), "info", false, false, ["remove"], "idle"],
+        ["copy selected", false, Object.assign({}, required, { state: "idle", route: "copy" }), "ok", false, true, ["remove"], "idle"],
         ["initializing", true, Object.assign({}, required, { state: "running", operation: "initialize" }), "info", false, false, ["remove"], "running"]
     ]) {
         const rec = tw({ twoWaySync: mode, state: pair.state, pairs: [pair] });
@@ -229,13 +229,13 @@ function verifyTwoWay(L) {
         assert.equal(judged.ok, true, label);
         const values = L.statusValues(judged.record, signedIn, "", "", NOW, HOME);
         same([values.initialization.tone, values.initialization.action === true, values.initialization.available !== false, values.pairs[0].actions],
-            [tone, action, available, actions], label + ": Setup admission");
+            [tone, action, available, actions], label + ": step admission");
         if (action) {
             const manifest = JSON.parse(fs.readFileSync(MANIFEST, "utf8"));
             same(Core.statusActionRequest(manifest, "vgs.google-drive", true, values, "pairs", "docs", "initialize"),
                 { ok: true, kind: "tui", name: "initialize", args: ["docs"] }, label + ": listed-pair initialization argv");
             same(Core.statusActionRequest(manifest, "vgs.google-drive", true, values, "initialization"),
-                { ok: true, kind: "tui", name: "initialize" }, label + ": Setup chooser route");
+                { ok: true, kind: "tui", name: "initialize" }, label + ": chooser route");
         }
         assert.equal(L.headline(values.cloud, NOW).cause, cause, label + ": visible state");
         if (cause === "initialization-required") assert.equal(L.footerView(values.cloud).shown, false, label + ": ordinary Sync now cannot initialize");
@@ -452,7 +452,7 @@ function verifyTwoWay(L) {
     const signIn = tw({ attention: { reasons: ["authorization-required"], key: NOTE.key, notified: false } });
     const signInNotice = L.notification(signIn);
     assert.notEqual(signInNotice, null);
-    same(PageReference.references(signInNotice.message).links.map(link => link.page), ["vgs.google-drive"], "trusted Setup reference stays clickable");
+    same(PageReference.references(signInNotice.message).links.map(link => link.page), ["vgs.google-drive"], "trusted page reference stays clickable");
     for (const kind of ["taken-out", "refused", "view-only", "waiting"]) {
         const one = noteRow(noted(kind, ["Shared/Plan $&.pdf"]));
         const all = noteRow(noted(kind, many));
@@ -595,7 +595,7 @@ function verify(L) {
         same([head.text, head.tone, head.icon], [text, tone, icon], label + ": headline");
         const sync = L.statusValues(rec, null, "", "", NOW, HOME).sync;
         same([sync.text, sync.tone], [text, tone], label + ": the Details sync value");
-        if (hint === LINKED) assert.ok(typeof sync.hint === "string" && sync.hint.includes(SETUP_LINK), label + ": the Details hint links the Setup tab: " + sync.hint);
+        if (hint === LINKED) assert.ok(typeof sync.hint === "string" && sync.hint.includes(SIGN_IN_LINK), label + ": the Details hint links the sign-in step: " + sync.hint);
         else if (hint !== undefined && hint.error !== undefined) same(sync.hint, L.errorText(hint.error), label + ": the Details hint is the sentence of the record's own error");
         else if (hint === SETUP_AGAIN) same(sync.hint, L.scheduleValue(rec.units, true).hint, label + ": the Details hint says what Hourly sync says");
         else if (hint === NEEDS_SEEN) assert.ok(typeof sync.hint === "string" && sync.hint !== "" && !sync.hint.includes("](page:"), label + ": the Details hint says where to see the files");
@@ -754,7 +754,7 @@ function verify(L) {
     for (const key of values.keys) assert.ok(key.hint !== "" && key.info !== "" && key.hint !== key.info, key.secret + ": its own hint and info");
     assert.notEqual(values.keys[0].info, values.keys[1].info, "each key explains itself");
 
-    // The Setup steps and the Details account from the probe: the keys,
+    // The steps and the Details account from the probe: the keys,
     // then the sign-in, which waits for both keys, then the account.
     const withUser = (user, extra) => L.parseProbe(JSON.stringify(probe(Object.assign({ "token": user === undefined ? {} : { user } }, extra || {})))).presence;
     const SIGN_INS = [
@@ -867,12 +867,14 @@ function verify(L) {
     // The problem callout: which shows, its tone, and where its one fix
     // goes, a TUI the manifest declares or a tab of the plugin's page.
     const driveManifest = JSON.parse(fs.readFileSync(MANIFEST, "utf8"));
+    // The rows a page reference can open, by the judge the reference check reads.
+    const pageRows = () => JSON.parse(require("node:child_process").execFileSync(process.execPath, [path.join(__dirname, "..", "bin", "lib", "page-rows.js"), path.join(path.dirname(MANIFEST), "..")], { encoding: "utf8" }))["vgs.google-drive"].Settings;
     const callout = rec => {
         const c = L.problemCallout(L.cloudValue(rec, ""), NOW);
         if (c === null) return null;
         assert.ok(c.title === undefined && c.text !== "", "a callout has no duplicate title: " + JSON.stringify(c));
         if (c.action !== null && c.action.tui !== undefined) assert.ok(Object.prototype.hasOwnProperty.call(driveManifest.tui, c.action.tui), "the manifest declares " + c.action.tui);
-        if (c.action !== null && c.action.tab !== undefined) assert.ok(["Settings", "Setup", "Details"].includes(c.action.tab), "a tab of the page: " + c.action.tab);
+        if (c.action !== null && c.action.tab !== undefined) assert.ok(c.action.tab === "Settings" || pageRows().includes(c.action.tab.replace(/^Settings\//, "")), "a row of the page: " + c.action.tab);
         return [c.tone, c.action === null ? null : c.action.tui !== undefined ? "tui:" + c.action.tui : "tab:" + c.action.tab];
     };
     const STATE_OF = (state, error) => well({ state, pairs: [Object.assign({}, DOCS, { state, lastError: error })], lastError: Object.assign({ pair: "docs" }, error) });
@@ -884,17 +886,17 @@ function verify(L) {
         ["paused", well({ state: "paused", paused: true, pairs: [PAUSED_DOCS] }), null],
         ["signed out", SIGNED_OUT, ["danger", "tui:connect"]],
         ["a sign-in Google refused", REFUSED, ["danger", "tui:connect"]],
-        ["no keys", STATE_OF("authorization-required", { kind: "credential-absent", account: "client-id" }), ["danger", "tab:Setup"]],
+        ["no keys", STATE_OF("authorization-required", { kind: "credential-absent", account: "client-id" }), ["danger", "tab:Settings/keys"]],
         ["keyring locked", STATE_OF("authorization-required", { kind: "credential-locked", account: "client-id" }), ["danger", null]],
-        ["a running pair beside a pair with no keys", well({ state: "running", pairs: [Object.assign({}, DOCS, { state: "running" }), Object.assign({}, INBOX, { lastError: { kind: "credential-absent", account: "client-id" } })], lastError: null }), ["danger", "tab:Setup"]],
+        ["a running pair beside a pair with no keys", well({ state: "running", pairs: [Object.assign({}, DOCS, { state: "running" }), Object.assign({}, INBOX, { lastError: { kind: "credential-absent", account: "client-id" } })], lastError: null }), ["danger", "tab:Settings/keys"]],
         ["a Drive folder gone", STATE_OF("error", { kind: "source-missing" }), ["danger", "tab:Settings"]],
-        ["rclone missing", STATE_OF("error", { kind: "rclone-missing" }), ["danger", "tab:Setup"]],
+        ["rclone missing", STATE_OF("error", { kind: "rclone-missing" }), ["danger", "tab:Settings/Attention"]],
         ["an interrupted sync", STATE_OF("error", { kind: "interrupted" }), ["danger", null]],
         ["a pair list that cannot be read", invalid(), ["danger", "tui:reset-pairs"]],
         ["offline", STATE_OF("offline", { kind: "offline" }), ["warning", null]],
         ["offline with a file that needs you", Object.assign(STATE_OF("offline", { kind: "offline" }), { conflicts: CONFLICTS.slice(0, 1), needsYou: 1 }), ["warning", null]],
-        ["a folder pair whose hourly sync did not install", well({ state: "not-set-up", units: "absent" }), ["warning", "tab:Setup"]],
-        ["an hourly sync out of date", well({ units: "stale" }), ["warning", "tab:Setup"]]
+        ["a folder pair whose hourly sync did not install", well({ state: "not-set-up", units: "absent" }), ["warning", "tab:Settings/schedule"]],
+        ["an hourly sync out of date", well({ units: "stale" }), ["warning", "tab:Settings/schedule"]]
     ];
     for (const [label, rec, want] of CALLOUT_ROWS) same(callout(rec), want, "callout: " + label);
     const textOf = rec => L.problemCallout(L.cloudValue(rec, ""), NOW).text;
@@ -1108,13 +1110,13 @@ function verify(L) {
     same(L.notification(record({ lastError: { kind: "offline" }, attention: { reasons: ["error"], key: "k", notified: false } })).tone, "danger");
     const stale = L.notification(record({ attention: { reasons: ["units-stale"], key: "k", notified: false } }));
     assert.equal(stale.tone, "warning");
-    assert.ok(stale.message.includes("](page:vgs.google-drive/Setup)"), "out-of-date units link the Setup tab, which holds Set up again");
+    assert.ok(stale.message.includes("](page:vgs.google-drive/Settings/schedule)"), "out-of-date units link the hourly sync's row, which holds Set up again");
     assert.equal(L.notification(record({ attention: null })), null);
     same(L.notification(record({ lastError: Object.assign({ pair: "docs" }, signedOut) })).message, L.errorText(signedOut), "a missing token is a sign-in");
-    // Each sentence that asks for a key or a sign-in links the Setup tab,
-    // where those steps are, the Details sync value's included.
+    // Each sentence that asks for a key or a sign-in links the sign-in step,
+    // whose group holds the keys, the Details sync value's included.
     for (const error of [signedOut, { kind: "credential-absent", account: "client-id" }, { kind: "authorization-refused" }])
-        assert.ok(L.errorText(error).includes(SETUP_LINK), JSON.stringify(error) + ": links the Setup tab");
+        assert.ok(L.errorText(error).includes(SIGN_IN_LINK), JSON.stringify(error) + ": links the sign-in step");
     assert.notEqual(L.errorText(signedOut), L.errorText({ kind: "credential-absent", account: "client-id" }), "a missing sign-in is no missing key");
 
     // A failed request reads as a sentence.
@@ -1162,7 +1164,7 @@ const controls = [
     ["the account is the token's address", 'text: user !== undefined && user.length <= ROW_TEXT_MAX ? user : "Signed in"', 'text: "Signed in"'],
     ["an address past the value's ceiling is left out", 'user !== undefined && user.length <= ROW_TEXT_MAX ? user', 'user !== undefined ? user'],
 
-    ["the missing-key text links to Setup", "then [sign in on the Google Drive Setup tab](page:vgs.google-drive/Setup).", "then sign in on the Google Drive Setup tab."],
+    ["the missing-key text links its step", "then [sign in on the Google Drive page](page:vgs.google-drive/Settings/connection).", "then sign in on the Google Drive page."],
     ["the judge refuses an unknown state", "if (STATES.indexOf(doc.state) === -1) return", "if (false) return"],
     ["the judge needs attention.notified", "\n        && typeof doc.attention.notified === \"boolean\")", ")"],
     ["a stored recovery path is absolute", 'if (hasOwn(c, "storedPath") && !absolutePath(c.storedPath)) return false;', ""],
@@ -1277,7 +1279,7 @@ const controls = [
     ["partial recovery cannot report a completed removal", 'if (twoWay && c.outcome !== "completed" && c.kind !== "local-recovery" && c.kind !== "shortcut-copy") return false;', ""],
     ["historical copy removal is not reattributed", 'if (conflict.operation === "two-way") {\n        if (conflict.kind === "removed-on-drive"', 'if (conflict.operation === "two-way" || conflict.kind === "removed-locally") {\n        if (conflict.kind === "removed-on-drive"'],
     ["operation outcome and recovery reach their consumer", 'if (hasOwn(c, key)) out[key] = c[key];', ""],
-    ["Setup offers the declared initialization step", 'text: "Sync stopped", action: true, hint:', 'text: "Sync stopped", hint:'],
+    ["the page offers the declared initialization step", 'text: "Sync stopped", action: true, hint:', 'text: "Sync stopped", hint:'],
     ["stopped folders replace the earlier generic advice", 'return stoppedFolders(pairs) + (pairs.length === 1 ? " needs" : " need") + " setup for two-way sync.";', 'return "Settle earlier removals and native-document copies with Jarvis, then initialize the matching folders on Setup.";'],
     ["a single stopped folder opens directly", 'args: pairs.length === 1 ? [pairs[0].id] : []', 'args: []'],
     ["several stopped folders open the chooser", 'args: pairs.length === 1 ? [pairs[0].id] : []', 'args: [pairs[0].id]'],

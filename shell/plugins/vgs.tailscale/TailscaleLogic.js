@@ -756,9 +756,9 @@ function stepOffered(step) { return step === "needed" || step === "nixos"; }
 // whether the `tailscale` command is absent, the snapshot's state and the
 // two system steps' states, each "" while it has no reading, before the
 // core's first probe ends. An outdated command sets no line: it locks only
-// FLOOR_KINDS, and Setup's Optional tools step offers its update. The line is null, which clears the entry, while
+// FLOOR_KINDS, and the tool's own row on Settings offers its update. The line is null, which clears the entry, while
 // a step it reads has no reading. A missing command offers no step: the
-// Review action of the page's Optional tools step installs it, and the
+// tool's own row on Settings installs it, and the
 // requirement is optional, so the line reads info. A step Tailscale needs
 // reads warning while its action is offered; a state the user cannot
 // change here reads info.
@@ -768,7 +768,7 @@ var SERVICE_UNOFFERED = {
 };
 function setupState(tone, text, hint, action) { return { tone: tone, text: text, hint: hint, action: action }; }
 function setup(context) {
-    if (context.missing) return setupState("info", "Not installed", "Tailscale is optional. Choose Review all missing or outdated tools to use it.", "");
+    if (context.missing) return setupState("info", "Not installed", "[Install Tailscale](page:vgs.tailscale/Settings/tool:tailscale) to use it", "");
     if (context.state === "service-off") {
         if (context.service === "") return null;
         if (stepOffered(context.service)) return setupState("warning", "Off", "The Tailscale service is off. Enable turns it on.", "enable");
@@ -839,9 +839,9 @@ function lockReason(tailscale, step) {
     if (tailscale.action !== "") return BUSY_TEXT;
     if (tailscale.checkingSetup) return CHECKING_TEXT;
     if (tailscale.writable) return "";
-    if (tailscale.state === "missing") return "Tailscale is not installed, so choose Review all missing or outdated tools under [Optional tools in Tailscale Setup](page:vgs.tailscale/Setup) to use it.";
+    if (tailscale.state === "missing") return "Tailscale is not installed, so [install it](page:vgs.tailscale/Settings/tool:tailscale) to use it.";
     var cause = tailscale.state === "service-off" ? "The Tailscale service is off" : "The administrator holds Tailscale";
-    return step === "" ? cause + "; review [Tailscale service in Tailscale Setup](page:vgs.tailscale/Setup)." : cause + " until you choose " + step + " beside [Tailscale service in Tailscale Setup](page:vgs.tailscale/Setup).";
+    return step === "" ? cause + "; review [Tailscale service](page:vgs.tailscale/Settings/setup)." : cause + " until you choose " + step + " beside [Tailscale service](page:vgs.tailscale/Settings/setup).";
 }
 
 // Why the account control for KIND, one of FLOOR_KINDS, cannot act now,
@@ -852,7 +852,7 @@ function lockReason(tailscale, step) {
 function accountReason(tailscale, step, kind) {
     if (FLOOR_KINDS.indexOf(kind) === -1) throw new Error("tailscale: account control " + JSON.stringify(kind) + " is not one of " + FLOOR_KINDS.join(", "));
     if (tailscale.action !== "") return BUSY_TEXT;
-    if (tailscale.outdated) return "This Tailscale is too old to add accounts or sign in, so choose Review all missing or outdated tools under [Optional tools in Tailscale Setup](page:vgs.tailscale/Setup) to update it.";
+    if (tailscale.outdated) return "This Tailscale is too old to add accounts or sign in, so [update it](page:vgs.tailscale/Settings/tool:tailscale).";
     if (kind === "sign-in") return lockReason(tailscale, step);
     return tailscale.checkingSetup ? CHECKING_TEXT : "";
 }
@@ -1041,8 +1041,8 @@ function statusWrites(connectionLine, setupLine, tailscaleValue, devicesValue, e
         setupValue = { tone: setupLine.tone, text: setupLine.text };
         if (setupLine.hint !== "") setupValue.hint = setupLine.hint;
         if (setupLine.action !== "") setupValue.action = setupLine.action;
-        // A required Setup step the user cannot act on here reads Not
-        // available, its hint saying why (PluginLogic.statusDeclarationFits).
+        // A required step the user cannot act on here reads as
+        // unavailable, its hint saying why (PluginLogic.statusDeclarationFits).
         else if (setupLine.tone !== "ok") setupValue.available = false;
     }
     var tailscale = Object.assign({}, tailscaleValue, { accounts: tailscaleValue.accounts.slice() });

@@ -151,10 +151,10 @@ var IDLE_STAGE_WITH = { lock: "screensaver" };
 // saying what it is for, for a command the `floor`, the lowest version
 // the plugin works with, and `install`, how the package recipes carry its
 // package. The states a probed requirement is reported in.
-var REQUIREMENT_KEYS = ["command", "library", "dbus", "nmVpn", "packages", "optional", "purpose", "floor", "install", "drmDriver", "requestOnly"];
+var REQUIREMENT_KEYS = ["command", "library", "dbus", "nmVpn", "packages", "optional", "purpose", "floor", "install", "drmDriver", "requestOnly", "setting", "group"];
 // The one `install` value: the requirement stays required, and its package
 // is an optional dependency of every recipe, which its plugin's
-// Requirements section installs (scripts/check-packaging.js).
+// page installs (scripts/check-packaging.js).
 var REQUIREMENT_ON_REQUEST = "on-request";
 // A D-Bus requirement's `label` is the short name a page lists it by,
 // since its name is a bus path and its `purpose` a sentence.
@@ -185,7 +185,7 @@ var DBUS_NAME_PART = /^[A-Za-z_-][A-Za-z0-9_-]*$/;
 // list a page draws full width under its label, each row with its own
 // actions.
 var STATUS_TYPES = ["presence", "presenceList", "state", "text", "count", "time", "data", "choices", "launcherRows", "rows"];
-var STATUS_ENTRY_KEYS = ["folderProperty", "type", "label", "group", "hint", "info", "link", "hidden", "action", "actions", "aside", "setup", "setting", "step", "settings", "tab", "icon", "rowActions", "plain", "sourceAction", "editor"];
+var STATUS_ENTRY_KEYS = ["folderProperty", "type", "label", "group", "hint", "info", "link", "hidden", "action", "actions", "aside", "setup", "setting", "settings", "icon", "rowActions", "plain", "sourceAction", "editor"];
 // A status key names a value in `shell.status.values`, so it is a plain
 // identifier.
 var STATUS_KEY_PATTERN = /^[a-z][A-Za-z0-9]*$/;
@@ -219,14 +219,14 @@ var STATUS_STATE_TONES = { ok: "success", info: "info", warning: "warning", dang
 // The keys a `state` value carries. `action` is its writer's to decide
 // (D061): true when the entry's declared `action` applies to this value,
 // the name of the one of the entry's declared `actions` that does, or, on
-// a Setup step, required or optional, of a plugin that declares a
+// a setup step, required or optional, of a plugin that declares a
 // requirement, STATUS_TOOLS_ACTION while a missing or outdated tool,
-// required or optional, blocks the step, whose page then offers Review all
-// missing or outdated tools on the step's row.
-// `available: false` says a Setup step that is not done offers the user
-// no action and does not wait on the user, so its page reads it Not
-// available and raises no Setup needed; its `hint`, which it must carry,
-// says why and what will change that.
+// required or optional, blocks the step, whose page then offers to install
+// the plugin's lacking tools on the step's row.
+// `available: false` says a setup step that is not done offers the user
+// no action and does not wait on the user, so its page counts no problem
+// for it; its `hint`, which it must carry, says why and what will change
+// that.
 // `lines` is the further printable lines a state that names several things
 // draws under `text`, at most STATUS_LIST_MAX. `hint` is bounded plain
 // guidance for this state; without it, the declaration's hint applies.
@@ -243,7 +243,7 @@ var STATUS_STATE_TONES = { ok: "success", info: "info", warning: "warning", dang
 // path ends in `/`, as editRoute reads it; any other path opens in the
 // editor, which refuses a folder.
 var STATUS_STATE_KEYS = ["tone", "text", "lines", "hint", "action", "actionValue", "aside", "available", "info", "file", "pending"];
-// The `action` a Setup step's value names for the one install action,
+// The `action` a setup step's value names for the one install action,
 // which no entry declares: it names that action over a declared action of
 // the same name.
 var STATUS_TOOLS_ACTION = "tools";
@@ -299,9 +299,9 @@ var LAUNCHER_ROW_KEYS = ["id", "label", "icon", "description", "aliases", "menu"
 // the default file manager, which no run tracks. A `state` entry's file
 // action may declare `file: true` instead of a path: the value that offers
 // it supplies the path in its own `file`. No route
-// installs a requirement: Review all missing or outdated tools, which opens
-// the requirement notice, is the one install action, offered by Setup's
-// Tools and Optional tools steps and by a Setup step whose value names
+// installs a requirement: the install question, which opens
+// as the requirement notice, is the one install action, offered by the
+// page's tool rows and by a setup step whose value names
 // STATUS_TOOLS_ACTION. An entry of a
 // type in STATUS_ACTION_TYPES takes one. A `state`
 // entry whose step differs by what its writer found declares `actions`
@@ -503,7 +503,7 @@ function schemaError(schema, settings, status, requirements) {
                     }
                     return !hasOwn(status, target) || !statusDisplayable(status[target]) || setupStep(status[target]) === "";
                 }))
-                return at + ".blockedBySetup must name distinct own Setup steps or declared passive tool groups";
+                return at + ".blockedBySetup must name distinct own setup steps or declared passive tool groups";
         }
         if (typeof entry.label !== "string" || entry.label.length === 0)
             return at + ".label must be a non-empty string";
@@ -889,7 +889,7 @@ function statusError(status, capabilities, tui, system) {
             if (typeof entry.plain !== "boolean")
                 return at + ".plain must be a boolean when present";
             if (entry.type !== "state" || setupStep(entry) !== "")
-                return at + ".plain needs a state entry that is no Setup step, whose chip reads Done or To do";
+                return at + ".plain needs a state entry that is no setup step, whose tone says whether it is done";
         }
         if (entry.action !== undefined && entry.actions !== undefined)
             return at + " declares both action and actions";
@@ -957,8 +957,6 @@ function statusEntryActions(entry) {
 // as its one argument, and a listed screen opens with none.
 function statusRowsEntryError(entry, at, tui, system, capabilities) {
     if (entry.type !== "rows") {
-        if (entry.tab !== undefined)
-            return at + ".tab needs type rows; another entry's placement follows its type";
         if (entry.editor !== undefined)
             return at + ".editor needs type rows, whose rows it adds and edits";
         if (entry.folderProperty !== undefined)
@@ -971,8 +969,6 @@ function statusRowsEntryError(entry, at, tui, system, capabilities) {
     }
     if (entry.group !== undefined)
         return at + ".group cannot be on a rows entry; its label heads a section of its own";
-    if (entry.tab !== undefined && (entry.tab !== "setup" || entry.settings !== undefined))
-        return at + ".tab must be \"setup\", on a list that declares no settings";
     if (entry.icon !== undefined && (typeof entry.icon !== "string" || !hasOwn(Lucide.ICONS, entry.icon)))
         return at + ".icon must name an icon of the shipped set, shell/Ui/icons/Lucide.js, got " + JSON.stringify(entry.icon);
     if (entry.folderProperty !== undefined && (typeof entry.folderProperty !== "string" || !STATUS_KEY_PATTERN.test(entry.folderProperty)
@@ -1752,16 +1748,16 @@ function statusWrite(manifest, values, key, value, bytes) {
 // Whether VALUE, which statusValueFits admitted for ENTRY's type, also fits
 // what MANIFEST declares: a `state` value carries a boolean `action` only
 // for an entry that declares an action, a name only for an entry whose
-// `actions` hold it, STATUS_TOOLS_ACTION only for a Setup step, required
+// `actions` hold it, STATUS_TOOLS_ACTION only for a setup step, required
 // or optional, of a manifest that declares a requirement, since a step can
 // wait on an optional tool, `aside` only for an entry that
-// declares one and `available: false` only for a Setup step, required or
+// declares one and `available: false` only for a setup step, required or
 // optional, that is not done, offers no action or aside, and carries its
 // own `hint`, since the declaration's hint names the action the step
 // offers elsewhere, a `presenceList` item carries `secret` only for a
 // manifest that declares `secrets`, and a `rows` row names in `actions`
-// only the entry's `rowActions`. A required step is never hidden, since
-// Setup keeps it after completion; an optional step is hidden while it
+// only the entry's `rowActions`. A required step is never hidden: once it
+// is done, the page drops its row by itself; an optional step is hidden while it
 // does not apply, such as a repair with nothing to repair. A `state` value
 // carries `file` exactly while the action it offers is a file action
 // declared `file: true`, whose path it is. actionValue belongs only to an
@@ -1936,7 +1932,7 @@ function statusRowValue(entry, value) {
 // null: its declared `action` for a `presence` while nothing is there,
 // `absent`, and for a `state` while its writer says so, `action: true`; the
 // one of its declared `actions` a `state` value names (D061), none for
-// STATUS_TOOLS_ACTION, whose Review opens the requirement notice and no
+// STATUS_TOOLS_ACTION, whose Install opens the requirement notice and no
 // declared action; and for a `rows` entry, its `action` on the whole list,
 // such as Add, whenever the list is reported.
 function statusActionOffered(entry, value) {
@@ -2014,7 +2010,7 @@ function statusActionIcon(action) {
 // The Status rows the plugin manager shows for a plugin: one per entry
 // statusDisplayable admits whose `state` value is not hidden (statusStateHidden),
 // in manifest key order, as { key, type, label,
-// group, setup, placement, setting, step, settings, icon, hint, info, link,
+// group, setup, placement, setting, settings, icon, hint, info, link,
 // secrets, sourceAction, declaredTuis, systemStep, action, aside, report,
 // value, tone },
 // `setup` setupStep's, `placement` statusPlacement's and `tone`
@@ -2022,13 +2018,13 @@ function statusActionIcon(action) {
 // `info` and `icon` are "" when the manifest omits them; a reported
 // `state` value's own `hint` and `info` stand in the entry's.
 // `link`, the words of the declared hint that open an https address, is
-// null when the manifest omits it. `settings` holds for a `rows` entry the Settings tab draws
-// (pagePlacementError), and `tab` names the tab a `rows` entry draws on,
-// Settings, Setup or Details, "" for any other entry. `editor` is a `rows`
+// null when the manifest omits it. `settings` holds for an entry Settings
+// draws at all times (pagePlacementError), and `tab` names the tab a
+// `rows` entry draws on, Settings or Details, "" for any other entry. `editor` is a `rows`
 // entry's in-page form, { choices, choice, name, secret, offers }, OFFERS
 // the published choices of its `choices` entry, null for none. `secrets` holds for the entry that lists the plugin's stored keys,
 // a `presenceList` of a manifest that declares `secrets`, which a page
-// draws with its setup. `sourceAction` is a stored key list's { label,
+// draws with masked fields. `sourceAction` is a stored key list's { label,
 // tui }, the action each of its keys offers beside its masked field, null
 // for an entry that declares none. `declaredTuis` is each TUI the entry's actions may
 // open, in declaration order. `systemStep` holds for an entry an action of
@@ -2059,9 +2055,8 @@ function statusRows(manifest, values) {
             setup: setupStep(entry),
             placement: statusPlacement(entry),
             setting: entry.setting === undefined ? "" : entry.setting,
-            step: entry.step === undefined ? "" : entry.step,
             settings: entry.settings === true,
-            tab: entry.type !== "rows" ? "" : entry.tab === "setup" ? "Setup" : entry.settings === true ? "Settings" : "Details",
+            tab: entry.type !== "rows" ? "" : entry.settings === true ? "Settings" : "Details",
             editor: entry.editor === undefined ? null : { choices: entry.editor.choices, choice: entry.editor.choice, name: entry.editor.name, secret: entry.editor.secret,
                 offers: hasOwn(values, entry.editor.choices) ? values[entry.editor.choices] : [] },
             icon: entry.icon === undefined ? "" : entry.icon,
@@ -2848,7 +2843,10 @@ function requirementIdentity(requirement, at) {
 // is an object whose keys are manager ids of PackageManagers.MANAGERS and
 // whose values are package names PackageManagers.validName accepts;
 // `requestOnly`, when true, keeps an optional requirement in request-time
-// consent and out of passive Setup and Details tool rows. `optional`,
+// consent and out of the page's tool rows. `setting` or `group`, one of
+// them on an optional entry the page draws, is where its row stands while
+// it is missing: under that schema field, or in that group of Settings;
+// an entry with neither stands in the page's last group, Extras. `optional`,
 // when present, is a boolean; `purpose` is one printable line
 // of 1 to REQUIREMENT_PURPOSE_MAX characters that hintFits accepts;
 // `floor`, when present, is a version REQUIREMENT_FLOOR accepts, on a
@@ -2858,7 +2856,7 @@ function requirementIdentity(requirement, at) {
 // is REQUIREMENT_ON_REQUEST, on a required entry with `packages` and no
 // `floor`: an optional entry's package is an optional dependency already,
 // an entry with no package has none to carry, and a floor is checked at
-// start, before any Requirements section can install the package.
+// start, before any page can install the package.
 function requirementsError(requirements) {
     if (!Array.isArray(requirements))
         return "requirements must be a list";
@@ -2896,6 +2894,16 @@ function requirementsError(requirements) {
             return at + ".requestOnly must be a boolean when present";
         if (requirement.requestOnly === true && requirement.optional !== true)
             return at + ".requestOnly needs an optional entry";
+        if (requirement.setting !== undefined || requirement.group !== undefined) {
+            if (requirement.optional !== true || requirement.requestOnly === true)
+                return at + ".setting and .group place an optional entry's own row, which " + (requirement.optional === true ? "a request-only one" : "a required one") + " never draws";
+            if (requirement.setting !== undefined && requirement.group !== undefined)
+                return at + " declares more than one page placement";
+            if (requirement.setting !== undefined && (typeof requirement.setting !== "string" || requirement.setting === ""))
+                return at + ".setting must name a schema field";
+            if (requirement.group !== undefined && !isPrintableLine(requirement.group, STATUS_LABEL_MAX))
+                return at + ".group must be a printable line of 1 to " + STATUS_LABEL_MAX + " characters";
+        }
         if (requirement.drmDriver !== undefined) {
             if (requirement.drmDriver !== "nvidia")
                 return at + ".drmDriver must be \"nvidia\" when present";
@@ -2927,11 +2935,13 @@ function requirementsError(requirements) {
 // A `requirements` list requirementsError accepted, each entry with every
 // key: `name`, `title`, the command or the service `label` a page lists it
 // by, `bus`, `packages` {}, `optional` false, `floor` null and `onRequest`
-// false, `drmDriver` null and `requestOnly` false when absent.
+// false, `drmDriver` null, `requestOnly` false, and `setting` and `group`
+// "" when absent.
 function normalRequirements(requirements) {
     return requirements.map(function (entry) {
         var title = entry.dbus !== undefined ? entry.dbus.label : entry.nmVpn !== undefined ? entry.nmVpn.label : requirementName(entry);
-        return { name: requirementName(entry), title: title, bus: entry.dbus === undefined ? null : entry.dbus.bus, packages: entry.packages === undefined ? {} : clone(entry.packages), optional: entry.optional === true, purpose: entry.purpose, floor: entry.floor === undefined ? null : entry.floor, onRequest: entry.install === REQUIREMENT_ON_REQUEST, drmDriver: entry.drmDriver === undefined ? null : entry.drmDriver, requestOnly: entry.requestOnly === true };
+        return { name: requirementName(entry), title: title, bus: entry.dbus === undefined ? null : entry.dbus.bus, packages: entry.packages === undefined ? {} : clone(entry.packages), optional: entry.optional === true, purpose: entry.purpose, floor: entry.floor === undefined ? null : entry.floor, onRequest: entry.install === REQUIREMENT_ON_REQUEST, drmDriver: entry.drmDriver === undefined ? null : entry.drmDriver, requestOnly: entry.requestOnly === true,
+            setting: entry.setting === undefined ? "" : entry.setting, group: entry.group === undefined ? "" : entry.group };
     });
 }
 
@@ -3056,7 +3066,7 @@ function requirementAurNames(manifest, missing, versions, found) {
 }
 
 // The read-only recipe metadata reply for NAMES. Unread or malformed
-// evidence is never a successful architecture reading. Each Setup owner
+// evidence is never a successful architecture reading. Each shown owner
 // queries only its own names: keep unrelated facts from PREVIOUS until the
 // machine changes, while a queried unknown replaces its earlier fact.
 function aurAvailabilityRead(completion, stdout, names, previous) {
@@ -3115,8 +3125,8 @@ var NOTICE_OFFER_MAX = 16;
 // the plugin raises with no press, the one trigger a rest refuses. The
 // capability member a plugin calls is how the core tells the two apart: the
 // core sees no press itself. `requested`, the
-// `manager` capability's installRequirements, the Settings window's
-// Install; `chosen`, a user's press asking for the core's or an enabled
+// `manager` capability's installRequirements, the Install of a tool's row
+// in the Settings window; `chosen`, a user's press asking for the core's or an enabled
 // plugin's requirements: the `doctor` capability, a view of every owner's
 // requirements.
 var NOTICE_TRIGGERS = ["installed", "enabled", "offered", "suggested", "requested", "chosen"];
@@ -3152,22 +3162,21 @@ function noticeOwnerError(owner, owners, enabled) {
 // requirement names the notice lists and `required` those that keep it open
 // while missing or outdated. `answer` is "ok",
 // "satisfied" when `required` is empty and no notice is due, or a refusal.
-// The install and enable triggers list every missing requirement and require
-// those the plugin does not mark optional, so a plugin lacking only optional
-// requirements raises none. Neither lists an outdated one: both judge
+// The install and enable triggers list and require each missing requirement
+// the plugin does not mark optional: an optional one waits for the press on
+// its own row of Settings. Neither lists an outdated one: both judge
 // before the version read they start has returned, so a plugin whose only
 // lack is an outdated command raises no notice by them, and its page offers
-// the update. A request lists and requires every missing or outdated
-// requirement, optional ones included, since the user asked to install
-// them. An offer, a suggestion and a choice list and require each of COMMANDS still
-// missing or outdated, and is refused as
-// `refused: requirements=malformed` for anything but a list of 1 to
-// NOTICE_OFFER_MAX strings, then as `refused: requirement=<name>
+// the update. A request, an offer, a suggestion and a choice list and
+// require each of COMMANDS still missing or outdated, and is refused as
+// `refused: requirements=malformed` for anything but a list of one or more
+// strings, at most NOTICE_OFFER_MAX for all but a request, whose page
+// names every required tool a plugin lacks, then as `refused: requirement=<name>
 // reason=undeclared` for the first command MANIFEST does not declare, so a
 // notice never names a package its owner did not declare.
 function noticeRequest(manifest, missing, versions, trigger, commands) {
-    if (["offered", "suggested", "chosen"].indexOf(trigger) !== -1) {
-        if (!Array.isArray(commands) || commands.length === 0 || commands.length > NOTICE_OFFER_MAX || !commands.every(function (c) { return typeof c === "string"; }))
+    if (["offered", "suggested", "requested", "chosen"].indexOf(trigger) !== -1) {
+        if (!Array.isArray(commands) || commands.length === 0 || (trigger !== "requested" && commands.length > NOTICE_OFFER_MAX) || !commands.every(function (c) { return typeof c === "string"; }))
             return { answer: "refused: requirements=malformed", commands: [], required: [] };
         var declared = manifest.requirements.map(function (row) { return row.name; });
         var undeclared = commands.filter(function (c) { return declared.indexOf(c) === -1; });
@@ -3175,25 +3184,18 @@ function noticeRequest(manifest, missing, versions, trigger, commands) {
             return { answer: "refused: requirement=" + tuiLabel(undeclared[0]) + " reason=undeclared", commands: [], required: [] };
     }
     var rows = requirementRows(manifest, missing, versions);
-    var lacking = rows.filter(function (row) { return row.state !== "present"; });
-    var listed;
-    var required;
     switch (trigger) {
     case "installed":
     case "enabled":
-    case "requested":
-        listed = trigger === "requested" ? lacking : lacking.filter(function (row) { return row.state === "missing"; });
-        required = trigger === "requested" ? listed : listed.filter(function (row) { return !row.optional; });
-        break;
+        return noticeListing(rows, rows.filter(function (row) { return row.state === "missing" && !row.optional; }).map(function (row) { return row.name; }));
     case "offered":
     case "suggested":
+    case "requested":
     case "chosen":
         return noticeListing(rows, commands);
     default:
         throw new Error("notices: trigger " + JSON.stringify(trigger) + " is not one of " + NOTICE_TRIGGERS.join(", "));
     }
-    var nameOf = function (row) { return row.name; };
-    return { answer: required.length === 0 ? "satisfied" : "ok", commands: listed.map(nameOf), required: required.map(nameOf) };
 }
 
 // The notice that lists and requires each of COMMANDS that ROWS,
@@ -3403,7 +3405,7 @@ function installAttempt(ran, run) {
 
 // ENTRY, installAttempt's, once its run ended with RESULT, tuiRunDone's
 // { code, reason, package }: null, nothing kept, for code 0, else the
-// failure the owner's Setup step shows, `failed`, with the last lines its
+// failure the owner's page shows, `failed`, with the last lines its
 // failed outcome carries (PackageReview.failureLines), [] when it carries
 // none, so the failure needs no record once the next run of its key
 // removes it. `run` is null for a launch that never started, which leaves
@@ -3472,7 +3474,7 @@ function installFailuresRead(text) {
     return { ok: true, failures: failures };
 }
 
-// What a plugin's failed install ENTRY, installEnd's, shows on its Setup
+// What a plugin's failed install ENTRY, installEnd's, shows on its page
 // step: { action, manager, packages, lines, run, key }, `action`
 // noticeRun's, `packages` the updates then the installs, `lines` the
 // failed step's last lines, [] when its outcome carried none. Null for an
@@ -5712,7 +5714,7 @@ function validateManifest(raw, sourceDir) {
         var badHandoffs = handoffsError(raw.handoffs, capabilities);
         if (badHandoffs !== "") return { ok: false, error: badHandoffs };
     }
-    var badPlacement = pagePlacementError(raw.status || {}, schema, raw.secrets !== undefined);
+    var badPlacement = pagePlacementError(raw.status || {}, schema, raw.secrets !== undefined, requirements);
     if (badPlacement !== "") return { ok: false, error: badPlacement };
     var badGuide = setupGuideError(raw.setupGuide, raw.status || {});
     if (badGuide !== "") return { ok: false, error: badGuide };
@@ -5731,7 +5733,7 @@ function validateManifest(raw, sourceDir) {
     manifest.idleSettingRows = raw.idleSettingRows === undefined ? [] : raw.idleSettingRows.slice();
     if (raw.pane !== undefined) manifest.pane = clone(raw.pane);
     manifest.systemSteps = raw.systemSteps === undefined ? [] : raw.systemSteps.slice();
-    manifest.fieldRows = fieldRows(manifest.schema, manifest.status, manifest.idleStages, manifest.idleSettingRows);
+    manifest.fieldRows = fieldRows(manifest.schema, manifest.idleStages, manifest.idleSettingRows);
     var badRows = pageRowsError(manifest.fieldRows, manifest.schema, manifest.status, manifest.tui);
     if (badRows !== "") return { ok: false, error: badRows };
     if (raw.hyprland !== undefined) {
@@ -7017,52 +7019,56 @@ function idleWatchRefusal(seconds, onChange) {
     return "";
 }
 
-// The first defect of where STATUS's entries draw on a plugin page, or ""
-// (docs/architecture/design-system.md § Settings pages). `setup` makes a
-// displayed state or presence a step of Setup: `true` a required step,
-// one the plugin needs to work, and "optional" (SETUP_OPTIONAL) a step
-// the plugin works without, which reads Optional until it is done and
-// never marks the plugin as needing setup. `step` puts a
-// key list beside its required step there, its items alone under the step, so it
-// declares no hint, info or link of its own. Settings holds only values the user
-// changes, so `setting` takes only a stored key list, the presenceList of
-// a manifest that declares `secrets` (SECRETS), whose masked field is one,
-// beside a field of SCHEMA, and `settings: true` only a displayed `rows`
-// entry the user changes through its `action` or its `rowActions`, such
-// as a list of folder pairs with Add and Remove. A key list's
-// `sourceAction` belongs to its masked fields, so it needs a displayed
-// stored key list placed by `setting` or `step`. Every other entry, with
-// its action, is a fact of Details.
-function pagePlacementError(status, schema, secrets) {
+// The first defect of where STATUS's entries and REQUIREMENTS draw on a
+// plugin page, or ""
+// (docs/architecture/design-system.md § Settings pages).
+// `setup` makes a displayed state or presence a step: `true` a
+// required step, one the plugin needs to work, which stands in Needs
+// attention until it is done, and "optional" (SETUP_OPTIONAL) an extra the
+// plugin works without, whose row Settings always draws and which never
+// counts as a problem while the user has not added it. `settings: true`
+// keeps an entry on Settings at all times: a `rows` list the user changes
+// through its `action` or `rowActions`, a stored key list, the
+// presenceList of a manifest that declares `secrets` (SECRETS), or a
+// required step with an action, whose choice the user can change after it
+// is done. `setting` puts a stored key list or an extra under that field
+// of SCHEMA. `group` names the group of Settings a row stands in that is
+// under no field; an extra with neither stands in the page's last group,
+// Extras. A key list's `sourceAction` belongs to its masked fields, so it
+// needs a displayed stored key list Settings draws. Every other entry is a
+// fact of Details, where `group` names its section. A requirement's
+// `setting` names a field too; requirementsError holds its other rules.
+function pagePlacementError(status, schema, secrets, requirements) {
     var keys = Object.keys(status);
     for (var i = 0; i < keys.length; i++) {
         var entry = status[keys[i]], at = "status." + keys[i];
+        var step = setupStep(entry), keyList = entry.type === "presenceList" && secrets;
         if (entry.setup !== undefined && typeof entry.setup !== "boolean" && entry.setup !== SETUP_OPTIONAL) return at + ".setup must be true, false or \"" + SETUP_OPTIONAL + "\"";
-        if (setupStep(entry) !== "" && (entry.hidden === true || ["state", "presence"].indexOf(entry.type) === -1)) return at + ".setup needs a displayed state or presence";
+        if (step !== "" && (entry.hidden === true || ["state", "presence"].indexOf(entry.type) === -1)) return at + ".setup needs a displayed state or presence";
         if (typeof entry.settings !== "boolean" && entry.settings !== undefined) return at + ".settings must be a boolean";
         if (entry.settings === true) {
-            if (entry.type !== "rows" || (entry.action === undefined && entry.rowActions === undefined)) return at + ".settings needs a rows entry the user changes through its action or rowActions; Settings draws only values the user changes";
+            var list = entry.type === "rows" && (entry.action !== undefined || entry.rowActions !== undefined);
+            var choice = step === "required" && (entry.action !== undefined || entry.actions !== undefined);
+            if (!list && !keyList && !choice) return at + ".settings needs a rows entry the user changes through its action or rowActions, a stored key list or a required step with an action; Settings draws only values the user changes";
             if (entry.hidden === true) return at + ".settings needs a displayed status";
+            if (!list && entry.group === undefined) return at + ".settings needs the group of Settings the row stands in";
         }
         if (entry.setting !== undefined) {
-            if (entry.type !== "presenceList" || !secrets) return at + ".setting needs a stored key list; Settings draws only values the user changes";
+            if (!keyList && step !== "optional") return at + ".setting needs a stored key list or an optional step; Settings draws only values the user changes";
             if (typeof entry.setting !== "string" || !hasOwn(schema, entry.setting)) return at + ".setting must name a schema field";
             if (entry.hidden === true) return at + ".setting needs a displayed status";
         }
-        if (entry.step !== undefined) {
-            if (typeof entry.step !== "string" || !hasOwn(status, entry.step) || status[entry.step].setup !== true) return at + ".step must name a required Setup step";
-            if (entry.type !== "presenceList") return at + ".step needs a key list";
-            var undrawn = ["hint", "info", "link"].find(function (key) { return entry[key] !== undefined; });
-            if (undrawn !== undefined) return at + "." + undrawn + " is never drawn: Setup draws a key list's items alone under the step it serves, whose own hint and info explain it";
-        }
-        if ((setupStep(entry) !== "" ? 1 : 0) + (entry.setting !== undefined ? 1 : 0) + (entry.step !== undefined ? 1 : 0) > 1) return at + " declares more than one page placement";
-        if (entry.sourceAction !== undefined && (!secrets || entry.hidden === true || (entry.setting === undefined && entry.step === undefined)))
-            return at + ".sourceAction needs a displayed stored key list placed by setting or step, whose masked fields offer it";
+        if (entry.setting !== undefined && (entry.settings === true || step !== "" && entry.group !== undefined)) return at + " declares more than one page placement";
+        if (step === "required" && entry.settings !== true && entry.group !== undefined) return at + ".group is never drawn: a required step stands in Needs attention";
+        if (entry.sourceAction !== undefined && (!keyList || entry.hidden === true || (entry.setting === undefined && entry.settings !== true)))
+            return at + ".sourceAction needs a displayed stored key list placed by setting or settings, whose masked fields offer it";
     }
+    for (var r = 0; r < requirements.length; r++)
+        if (requirements[r].setting !== undefined && !hasOwn(schema, requirements[r].setting)) return "requirements." + r + ".setting must name a schema field";
     return "";
 }
 
-// What Setup step status entry ENTRY declares: "required" for `setup:
+// What setup step status entry ENTRY declares: "required" for `setup:
 // true`, "optional" for `setup: "optional"`, else "" for no step
 // (pagePlacementError).
 var SETUP_OPTIONAL = "optional";
@@ -7070,26 +7076,24 @@ function setupStep(entry) {
     return entry.setup === true ? "required" : entry.setup === SETUP_OPTIONAL ? "optional" : "";
 }
 
-// Where a plugin page draws displayed status entry ENTRY, the one
+// What a plugin page draws displayed status entry ENTRY as, the one
 // placement statusRows carries as `placement` for the page
-// (shell/plugins/vgs.settings/Steps.js) and detailSteps reads
-// (docs/architecture/design-system.md § Settings pages): "setup" for a
-// step (setupStep), "step" for a key list drawn under its step, "settings"
-// for a stored key list beside its field (`setting`), "rows" for a `rows`
-// list, a section of its own on the tab its `settings` names, else
-// "details", a reading on Details.
+// (shell/Commons/SetupState.js, shell/plugins/vgs.settings/Steps.js) and
+// detailSteps reads (docs/architecture/design-system.md § Settings pages):
+// "setup" for a step (setupStep), "settings" for a stored key list on
+// Settings, "rows" for a `rows` list, a section of its own on the tab its
+// `settings` names, else "details", a reading on Details.
 function statusPlacement(entry) {
     if (setupStep(entry) !== "") return "setup";
-    if (entry.step !== undefined) return "step";
-    if (entry.setting !== undefined) return "settings";
     if (entry.type === "rows") return "rows";
+    if (entry.setting !== undefined || entry.settings === true) return "settings";
     return "details";
 }
 
 // The keys of MANIFEST's displayed status entries placed on Details
 // (statusPlacement) that offer an `action`, `actions` or an `aside`:
-// steps, which belong on Setup (docs/architecture/design-system.md §
-// Settings pages), in manifest order. A `rows` list keeps its actions on
+// steps, which `setup` places on Settings (docs/architecture/design-system.md
+// § Settings pages), in manifest order. A `rows` list keeps its actions on
 // whichever tab holds it. bin/lib/check-manifests.js refuses a bundled
 // manifest with one.
 function detailSteps(manifest) {
@@ -7100,23 +7104,21 @@ function detailSteps(manifest) {
     });
 }
 
-// A manifest's `setupGuide`: the callout a plugin page draws at the top of
-// its Setup tab, for the steps a new user cannot know before the first
-// one, such as keys made on another site. `title` and `text` say what the
-// steps need, `link` is the words of the action that opens the guide, and
+// A manifest's `setupGuide`: the callout a plugin page draws above Needs
+// attention while the required step named by `step` is open. `title` and
+// `text` say what it needs, `link` is the action that opens the guide, and
 // `readme` the anchor of the README section that holds it, the GitHub
 // form of its heading: lower case words joined by dashes.
 // bin/lib/check-manifests.js holds a bundled plugin's anchor to a heading
 // of its README.
-var SETUP_GUIDE_KEYS = ["title", "text", "link", "readme"];
+var SETUP_GUIDE_KEYS = ["step", "title", "text", "link", "readme"];
 var SETUP_GUIDE_TITLE_MAX = 80;
 var README_ANCHOR = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 var README_ANCHOR_MAX = 100;
 
 // The first defect of GUIDE, a manifest's `setupGuide`, or "": absent, or
 // an object of every SETUP_GUIDE_KEYS, printable lines within their
-// bounds and a README_ANCHOR, on a manifest whose STATUS declares a
-// required step, since the callout heads the Setup tab's steps.
+// bounds, a README_ANCHOR and the key of a required step in STATUS.
 function setupGuideError(guide, status) {
     if (guide === undefined) return "";
     if (!isPlainObject(guide)) return "setupGuide must be an object";
@@ -7128,27 +7130,25 @@ function setupGuideError(guide, status) {
     if (!isPrintableLine(guide.link, LINK_TEXT_MAX)) return "setupGuide.link must be a printable line of 1 to " + LINK_TEXT_MAX + " characters";
     if (typeof guide.readme !== "string" || guide.readme.length > README_ANCHOR_MAX || !README_ANCHOR.test(guide.readme))
         return "setupGuide.readme must be a README heading anchor of lower case words joined by dashes, at most " + README_ANCHOR_MAX + " characters";
-    if (!Object.keys(status).some(function (key) { return status[key].setup === true; }))
-        return "setupGuide needs a required Setup step, which the guide heads";
+    if (typeof guide.step !== "string" || !hasOwn(status, guide.step) || status[guide.step].setup !== true)
+        return "setupGuide.step must name a required step";
     return "";
 }
 
-// What a plugin page draws of MANIFEST's `setupGuide`: { title, text,
+// What a plugin page draws of MANIFEST's `setupGuide`: { step, title, text,
 // link, url }, URL its README section's address from README, the address
 // of the plugin's README, "" for a plugin that has none to open, which
 // draws no link; null for a manifest that declares no guide.
 function setupGuideRow(manifest, readme) {
     var guide = manifest.setupGuide;
     if (guide === undefined) return null;
-    return { title: guide.title, text: guide.text, link: guide.link, url: readme === "" ? "" : readme + "#" + guide.readme };
+    return { step: guide.step, title: guide.title, text: guide.text, link: guide.link, url: readme === "" ? "" : readme + "#" + guide.readme };
 }
 
 // The rows a plugin's Settings page draws for SCHEMA, one per field in
-// schema order, from the normalized STATUS: { key, section, list,
-// keyLists, idleStage, reference }. `section` is the field's
-// group, "" for none, and `list` whether it is a list, which draws as a
-// section of its own. `keyLists` are the stored key lists placed beside
-// the field (pagePlacementError).
+// schema order: { key, section, list, idleStage, reference }. `section` is
+// the field's group, "" for none, and `list` whether it is a list, which
+// draws as a section of its own.
 // `idleStage` is the stage of IDLE_STAGES whose time the field holds, by
 // the manifest's IDLE_STAGES_DECLARED, "" for none, so the page draws it
 // with the idle time editor. Each stage of IDLE_SETTING_ROWS adds a
@@ -7156,7 +7156,7 @@ function setupGuideRow(manifest, readme) {
 // (idleSettingFields): after the own stage field of the latest earlier
 // stage, else before that of the earliest later one, in that field's
 // section, else last with no section.
-function fieldRows(schema, status, idleStagesDeclared, idleSettingRows) {
+function fieldRows(schema, idleStagesDeclared, idleSettingRows) {
     var declared = idleStagesDeclared === undefined ? {} : idleStagesDeclared;
     var stageOf = function (key) {
         var stages = Object.keys(declared).filter(function (stage) { return declared[stage].seconds === key; });
@@ -7167,7 +7167,6 @@ function fieldRows(schema, status, idleStagesDeclared, idleSettingRows) {
             key: key,
             section: schema[key].group === undefined ? "" : schema[key].group,
             list: schema[key].type === "list",
-            keyLists: Object.keys(status).filter(function (name) { return status[name].setting === key; }),
             idleStage: stageOf(key),
             reference: false
         };
@@ -7180,7 +7179,7 @@ function fieldRows(schema, status, idleStagesDeclared, idleSettingRows) {
         var later = rows.filter(function (row) { return own(row) && IDLE_STAGES.indexOf(row.idleStage) > order; })
             .sort(function (a, b) { return IDLE_STAGES.indexOf(a.idleStage) - IDLE_STAGES.indexOf(b.idleStage); })[0];
         var beside = earlier !== undefined ? earlier : later;
-        var row = { key: "stage:" + stage, section: beside === undefined ? "" : beside.section, list: false, keyLists: [], idleStage: stage, reference: true };
+        var row = { key: "stage:" + stage, section: beside === undefined ? "" : beside.section, list: false, idleStage: stage, reference: true };
         var at = beside === undefined ? rows.length : rows.indexOf(beside) + (beside === earlier ? 1 : 0);
         rows.splice(at, 0, row);
     });
@@ -7191,7 +7190,8 @@ function fieldRows(schema, status, idleStagesDeclared, idleSettingRows) {
 // over SCHEMA and STATUS, and of the More settings rows of TUI, or "":
 // `schema.<key> page-row=<rule>`, `status.<key> page-row=<rule>` or
 // `tui.<name>.entry page-row=<rule>`, then why. `duplicate-label`, a label
-// drawn twice in one section, a list's own included, ignoring case, or a
+// drawn twice in one section, a list's own and an extra's under its field
+// included, ignoring case, or a
 // second configuration screen, whose More settings row would repeat the
 // first's. `page-label`, a label of the rows the page draws itself
 // (SettingValues.PAGE_LABELS).
@@ -7208,7 +7208,8 @@ function pageRowsError(rows, schema, status, tui) {
         var row = rows[i], spec = schema[row.key], at = "schema." + row.key;
         var scope = row.list ? "list " + row.key : "section " + row.section;
         if (drawn[scope] === undefined) drawn[scope] = [];
-        var labels = (row.list ? [] : [[at, spec.label]]).concat(row.keyLists.map(function (key) { return ["status." + key, status[key].label]; }));
+        var beside = Object.keys(status).filter(function (key) { return status[key].setting === row.key; });
+        var labels = (row.list ? [] : [[at, spec.label]]).concat(beside.map(function (key) { return ["status." + key, status[key].label]; }));
         for (var l = 0; l < labels.length; l++) {
             var label = String(labels[l][1]).toLowerCase();
             if (own.indexOf(label) !== -1)

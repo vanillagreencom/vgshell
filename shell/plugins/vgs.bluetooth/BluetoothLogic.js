@@ -181,7 +181,7 @@ var LASTING_HINTS = {
 // the service runs, whatever the step reads. With none, a step with no
 // report publishes nothing, so Settings reads it as Checking. The step
 // reads absent when bluez is not installed, which the manifest's required
-// org.bluez requirement installs through the Tools Review
+// org.bluez requirement installs through its own row
 // (`action: "tools"`), and denied when the unit is masked, which only an
 // administrator changes.
 function serviceRow(step, adapters) {
@@ -602,7 +602,7 @@ function deviceAt(devices, address) {
 }
 
 // Plain rows of DEVICES, Quickshell BluetoothDevice objects, for the lists:
-// { mine, nearby }, My Devices sorted by name, in the shape a qs.Ui DeviceList
+// { mine, nearby }, My devices sorted by name, in the shape a qs.Ui DeviceList
 // takes ({ key, text, iconName, iconState, stateText, battery, busy }) plus
 // `connected`, `paired`, `trusted`, `state` and `failed`. A row holds plain
 // values, including a pending name and its start time, so no delegate

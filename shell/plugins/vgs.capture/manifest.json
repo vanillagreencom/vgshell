@@ -24,9 +24,9 @@
     {"command": "ffmpeg", "packages": {"pacman": "ffmpeg", "apt": "ffmpeg", "dnf": "ffmpeg-free", "nix": "ffmpeg"}, "optional": false, "purpose": "Trims and levels a finished recording and makes its thumbnail"},
     {"command": "pw-dump", "packages": {"pacman": "pipewire", "apt": "pipewire-bin", "dnf": "pipewire-utils", "nix": "pipewire"}, "optional": false, "purpose": "Lists the audio sources and cameras a recording can use, and finds a running screen share, without opening them"},
     {"command": "gdbus", "packages": {"pacman": "glib2", "apt": "libglib2.0-bin", "dnf": "glib2", "nix": "glib"}, "optional": false, "purpose": "Closes Capture's notifications when Capture stops, and says when screen sharing could not get its own picker back"},
-    {"command": "imv", "packages": {"pacman": "imv", "dnf": "imv", "nix": "imv"}, "optional": true, "purpose": "Opens a saved screenshot from its notification"},
-    {"command": "satty", "packages": {"pacman": "satty", "nix": "satty"}, "optional": true, "purpose": "Edits a saved screenshot from its notification"},
-    {"command": "mpv", "packages": {"pacman": "mpv", "apt": "mpv", "dnf": "mpv", "nix": "mpv"}, "optional": true, "purpose": "Plays a saved recording from its notification"},
+    {"command": "imv", "packages": {"pacman": "imv", "dnf": "imv", "nix": "imv"}, "optional": true, "setting": "viewer", "purpose": "Opens a saved screenshot from its notification"},
+    {"command": "satty", "packages": {"pacman": "satty", "nix": "satty"}, "optional": true, "setting": "editor", "purpose": "Edits a saved screenshot from its notification"},
+    {"command": "mpv", "packages": {"pacman": "mpv", "apt": "mpv", "dnf": "mpv", "nix": "mpv"}, "optional": true, "setting": "player", "purpose": "Plays a saved recording from its notification"},
     {"command": "gio", "packages": {"pacman": "glib2", "apt": "libglib2.0-bin", "dnf": "glib2", "nix": "glib"}, "optional": true, "purpose": "Opens a saved capture's folder in the default file manager"},
     {"command": "env", "packages": {"pacman": "coreutils", "apt": "coreutils", "dnf": "coreutils", "nix": "coreutils"}, "optional": true, "purpose": "Passes the saved capture's path to the folder launch"}
   ],
@@ -68,7 +68,7 @@
     "recording": {"type": "state", "label": "Recording"},
     "audioSources": {"type": "choices", "label": "Audio sources"},
     "cameras": {"type": "choices", "label": "Cameras"},
-    "languages": {"type": "state", "label": "Language data", "setup": "optional", "group": "Text", "hint": "If a language other than English is missing under [Text languages](page:vgs.capture/Settings/ocrLanguages), press Install languages", "action": {"label": "Install languages", "tui": "install-languages"}}
+    "languages": {"type": "state", "label": "Language data", "setup": "optional", "setting": "ocrLanguages", "hint": "Installs the reading data of the languages you choose", "action": {"label": "Install languages", "tui": "install-languages"}}
   },
   "tui": {
     "install-languages": { "script": "tui/install-languages.sh", "title": "Install text languages", "requires": ["tesseract"] }

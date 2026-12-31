@@ -235,20 +235,19 @@ function verifyPlacement(logic, source) {
     const checked = manifest(source);
     const base = logic.derive({ kind: "absent" }, MS);
     const detailOf = (state, reason) => Object.assign({}, base, { state, reason: reason === undefined ? null : reason, items: state === "danger" ? [FULL] : [] });
-    // [label, detail, missing commands, the Setup step's button kind or
-    // null, setupNeeds open]: "status" is the step's own Set up, "tools"
-    // the Review of the missing tools.
+    // [label, detail, missing commands, each row of Needs attention as [key,
+    // kind, its action's kind]].
     const rows = [
-        ["not set up with vsys", detailOf("not-set-up"), [], "status", true],
-        ["not set up without vsys", detailOf("not-set-up"), ["vsys"], "tools", true],
-        ["calm", detailOf("calm"), [], null, false],
-        ["warn", detailOf("warn"), [], null, false],
-        ["danger", detailOf("danger"), [], null, false],
-        ["stale", detailOf("not-checking", "stale"), [], null, false],
-        ["unreadable", detailOf("not-checking", "unreadable"), [], null, false],
-        ["schema", detailOf("not-checking", "schema"), [], null, false],
+        ["not set up with vsys", detailOf("not-set-up"), [], [["setup", "todo", "status"]]],
+        ["not set up without vsys", detailOf("not-set-up"), ["vsys"], [["tool:vsys", "todo", "install"], ["setup", "waiting", null]]],
+        ["calm", detailOf("calm"), [], []],
+        ["warn", detailOf("warn"), [], []],
+        ["danger", detailOf("danger"), [], []],
+        ["stale", detailOf("not-checking", "stale"), [], []],
+        ["unreadable", detailOf("not-checking", "unreadable"), [], []],
+        ["schema", detailOf("not-checking", "schema"), [], []],
     ];
-    for (const [label, detail, missing, buttonKind, needsOpen] of rows) {
+    for (const [label, detail, missing, wanted] of rows) {
         const values = logic.published(detail, missing);
         // The core's status write admits each value the service publishes.
         Object.keys(values).reduce((held, key) => {
@@ -258,20 +257,13 @@ function verifyPlacement(logic, source) {
         }, {});
         const status = producer.statusRows(checked, values);
         const requirements = producer.requirementRows(checked, missing, {});
-        const warden = steps.detailEntries(status).find(entry => entry.key === "warden");
-        assert.notEqual(warden, undefined, "Details keeps the warden reading: " + label);
-        // The reading offers no press of its own, on or off: Set up is the
-        // Setup step's alone.
-        same([true, false].map(enabled => steps.detailButtons(warden, { enabled, name: "Agent Warden" }).action), [null, null],
-            "the warden reading offers no action: " + label);
         const lifecycle = { enabled: true, startState: "running" };
-        const section = steps.setupSections(producer.listedTuis(checked), status, requirements, lifecycle).find(row => row.title === "Setup");
-        assert.notEqual(section, undefined, "Setup section exists: " + label);
-        const step = section.items.find(item => item.key === "setup");
-        assert.notEqual(step, undefined, "the setup step is on Setup: " + label);
-        assert.equal(steps.detailEntries(status).some(entry => entry.key === "setup"), false, "setup is never on Details: " + label);
-        assert.equal(step.button === null ? null : step.button.kind, buttonKind, "setup button matches the open setup step: " + label);
-        same(setup.setupNeeds(status, requirements, lifecycle), needsOpen, "Setup needed: " + label);
+        const warden = steps.detailEntries(status, lifecycle).find(entry => entry.key === "warden");
+        assert.notEqual(warden, undefined, "Details keeps the warden reading: " + label);
+        // The reading offers no press of its own: Set up is the step's alone.
+        assert.equal(warden.action, null, "the warden reading offers no action: " + label);
+        assert.equal(steps.detailEntries(status, lifecycle).some(entry => entry.key === "setup"), false, "setup is never on Details: " + label);
+        same(setup.setupProblems(status, requirements, lifecycle).map(row => [row.key, row.kind, row.buttons.length === 0 ? null : row.buttons[0].kind]), wanted, "needs attention: " + label);
     }
 }
 

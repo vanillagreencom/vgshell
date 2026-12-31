@@ -101,10 +101,9 @@ function verifyView(logic) {
     same([logic.publishedPower({}), logic.publishedPower(null), logic.publishedPower({ bluetooth: { power: { key: "on" } } })], [null, null, { key: "on" }], "the published power");
 }
 
-// The service step as the Setup tab reads it: the status judge admits the
-// published value, and the row's chip, its tone, its action kind (the
-// declared system step, the one Review of missing tools, or none), the
-// Setup order and the Setup needed mark follow. bluez, the manifest's
+// The service step as its page reads it: the status judge admits the
+// published value, and Needs attention holds it with its action (the
+// declared system step), waiting for the missing tool or not at all. bluez, the manifest's
 // org.bluez requirement, is missing exactly while the probe reads absent.
 // An unknown step's hint is the recheck hint only for a reason a check
 // again can change. Before the step's first report the core lends no step
@@ -114,17 +113,16 @@ function verifyServiceRow(logic) {
     assert.equal(checked.status.service.action.system, "service-bluetooth", "the service step's action is its system step");
     const bluez = checked.requirements.find(row => row.bus === "system" && row.name === "org.bluez");
     assert.notEqual(bluez, undefined, "bluez is declared as the system bus name org.bluez");
-    assert.equal(bluez.optional, false, "bluez is a required tool, so the service step may offer Review");
-    const TONES = { todo: "warning", unavailable: "neutral", done: "success" };
-    // [label, step, reason, adapters, reading, action kind, hint kind, Setup needed, reported]
+    assert.equal(bluez.optional, false, "bluez is a required tool, so its row installs it");
+    // [label, step, reason, adapters, reading, action kind, hint kind, whether the step itself counts, reported]
     const rows = [
         ["an adapter means the service runs before the step reports", null, "", 1, "done", "none", "declared", false, true],
         ["ready with no adapter is running", "ready", "active", 0, "done", "none", "declared", false, true],
         ["needed with no adapter is an open setup step", "needed", "inactive", 0, "todo", "status", "declared", true, true],
         ["nixos with no adapter is an open setup step", "nixos", "unit-missing", 0, "todo", "status", "declared", true, true],
-        ["absent with no adapter offers the tools install", "absent", "unit-missing", 0, "todo", "tools", "own", true, true],
+        ["absent with no adapter waits for the missing tool", "absent", "unit-missing", 0, "todo", "none", "own", false, true],
         ["denied with no adapter is not available", "denied", "unit-masked", 0, "unavailable", "none", "own", false, true],
-        ["a step with no report reads as not reported yet", null, "", 0, "todo", "none", "declared", true, false],
+        ["a step with no report is still checked", null, "", 0, "checking", "none", "declared", false, false],
         ["probe-failed is not available until a check again", "unknown", "probe-failed", 0, "unavailable", "none", "recheck", false, true],
         ["probe-timeout is not available until a check again", "unknown", "probe-timeout", 0, "unavailable", "none", "recheck", false, true],
         ["systemctl-failed is not available until a check again", "unknown", "systemctl-failed", 0, "unavailable", "none", "recheck", false, true],
@@ -140,19 +138,17 @@ function verifyServiceRow(logic) {
         const status = producer.statusRows(checked, written.values);
         const entry = status.find(row => row.key === "service");
         assert.equal(setup.stepReading(entry, plugin, []), reading, "service row: " + label);
-        const view = steps.stepView(entry, () => "", plugin);
-        assert.equal(view.tone, TONES[reading], "service row: " + label + " chip tone");
         assert.equal(entry.report === "reported", reported, "service row: " + label + " reported");
-        if (!reported) same(view.lines, [steps.CHECKING_LINE], "service row: " + label + " reads Checking");
         const hintKind = entry.hint === checked.status.service.hint ? "declared" : entry.hint === logic.RECHECK_HINT ? "recheck" : step === "unknown" ? "lasting" : "own";
         assert.equal(hintKind, hint, "service row: " + label + " hint");
         const requirements = checked.requirements.map(row => Object.assign({}, row, { state: row === bluez && step === "absent" ? "missing" : "present" }));
-        const section = steps.setupSections([], status, requirements, plugin).find(row => row.title === "Setup");
-        // The service step leads the Tools step, which installs bluez.
-        same(section.items.map(item => item.key), ["service", "required-tools"], "service row: " + label + " order");
-        const item = section.items.find(row => row.key === "service");
-        assert.equal(item.button === null ? "none" : item.button.kind, action, "service row: " + label + " action");
-        assert.equal(setup.setupNeeds(status, requirements, plugin), needsOpen, "service row: " + label + " Setup needed");
+        const problems = setup.setupProblems(status, requirements, plugin);
+        // The missing tool's own row stands first and installs bluez.
+        same(problems.filter(row => row.key !== "service").map(row => [row.key, row.kind, row.buttons[0].kind]), step === "absent" ? [["tool:org.bluez", "todo", "install"]] : [], "service row: " + label + " tools");
+        const item = problems.find(row => row.key === "service");
+        assert.equal(item === undefined, reading === "done", "service row: " + label + " leaves once done");
+        assert.equal(item === undefined || item.buttons.length === 0 ? "none" : item.buttons[0].kind, action, "service row: " + label + " action");
+        assert.equal(item !== undefined && item.kind !== "waiting", needsOpen, "service row: " + label + " counts");
     }
     assert.throws(() => logic.serviceRow({ state: "future", reason: "" }, 0), /service step/, "an unknown service step is refused");
     assert.throws(() => logic.serviceRow({ state: "unknown", reason: "future" }, 0), /unknown reason/, "an unlisted unknown reason is refused");
@@ -746,18 +742,13 @@ function verifyPlacement(logic, source) {
         const power = logic.powerView(powerInput({ adapters, powered: adapters > 0, step }));
         assert.equal(power.key, powerKey, "power key: " + label);
         const status = producer.statusRows(checked, { power: { tone: power.tone, text: power.text }, service: logic.serviceRow({ state: step, reason: "systemctl-failed" }, adapters), bluetooth: { power } });
-        same(steps.detailEntries(status).map(entry => entry.key), ["power"], "Details keeps the power reading: " + label);
-        // The reading offers no press of its own, on or off: turning the
-        // service on is the Setup step's alone.
-        same([true, false].map(enabled => steps.detailButtons(steps.detailEntries(status)[0], { enabled, name: "Bluetooth" }).action), [null, null],
-            "the power reading offers no action: " + label);
-        const section = steps.setupSections([], status).find(row => row.title === "Setup");
-        assert.notEqual(section, undefined, "Setup section exists: " + label);
-        const service = section.items.find(item => item.key === "service");
-        assert.notEqual(service, undefined, "the service step is on Setup: " + label);
-        assert.equal(steps.detailEntries(status).some(entry => entry.key === "service"), false, "service is never on Details: " + label);
-        assert.equal(service.button !== null, buttonOpen, "service button matches the open service step: " + label);
-        same(setup.setupNeeds(status, [], running), needsOpen, "Setup needed: " + label);
+        same(steps.detailEntries(status, running).map(entry => entry.key), ["power"], "Details keeps the power reading: " + label);
+        // The reading offers no press of its own: turning the service on is
+        // the step's alone.
+        assert.equal(steps.detailEntries(status, running)[0].action, null, "the power reading offers no action: " + label);
+        const problems = setup.setupProblems(status, [], running);
+        assert.equal(problems.some(row => row.key === "service" && row.buttons.length > 0), buttonOpen, "service button matches the open service step: " + label);
+        same(setup.attentionCount(problems) > 0, needsOpen, "needs attention: " + label);
     }
 }
 
@@ -786,11 +777,11 @@ const controls = [
     ["a refused press writes nothing", "if (!current.canToggle) return", "if (false) return", "power refuses a hard block"],
     ["a soft block reads off", "    if (read && rfkill.soft) return view(\"off\", {});\n", "", "view: a soft block reads off"],
     ["no adapter offers the service step", 'input.step === "needed" || input.step === "nixos" ? "service-needed" : "no-adapter"', '"no-adapter"', "view: no adapter with the service step needed"],
-    ["a done service step offers Turn on", 'return { tone: "ok", text: "Running" };', 'return { tone: "ok", text: "Running", action: true };', "service row: an adapter means the service runs before the step reports"],
-    ["a missing bluez offers no Review", 'action: "tools", hint:', "hint:", "service row: absent with no adapter offers the tools install"],
+    ["a done service step stays open", 'return { tone: "ok", text: "Running" };', 'return { tone: "warning", text: "Running", action: true };', "service row: an adapter means the service runs before the step reports"],
+    ["a missing bluez offers no Review", 'action: "tools", hint:', "hint:", "service row: absent with no adapter waits for the missing tool"],
     ["a masked unit waits on the user", 'available: false,\n            hint: "An administrator', 'hint: "An administrator', "service row: denied with no adapter is not available"],
     ["an unchecked service waits on the user", 'return { tone: "info", text: "Unknown", available: false, hint: RECHECK_HINT };', 'return { tone: "info", text: "Unknown", hint: RECHECK_HINT };', "service row: probe-failed is not available until a check again"],
-    ["a step with no report reads as checked", "    if (step === null) return null;\n", "    if (step === null) return { tone: \"info\", text: \"Unknown\", available: false, hint: RECHECK_HINT };\n", "service row: a step with no report reads as not reported yet"],
+    ["a step with no report reads as checked", "    if (step === null) return null;\n", "    if (step === null) return { tone: \"info\", text: \"Unknown\", available: false, hint: RECHECK_HINT };\n", "service row: a step with no report is still checked"],
     ["a lasting reason promises a check again", 'available: false, hint: LASTING_HINTS[step.reason] };', 'available: false, hint: RECHECK_HINT };', "service row: systemctl-missing is not available for good hint"],
     ["an open service step loses Turn on", 'return { tone: "warning", text: "Off", action: true };', 'return { tone: "warning", text: "Off" };', "service row: needed with no adapter is an open setup step"],
     ["the power reading carries Turn on again", "var out = { key: key, on: base.on, canToggle: base.canToggle, tone: base.tone, text: base.text, shows: base.shows };", "var out = { key: key, on: base.on, canToggle: base.canToggle, tone: base.tone, text: base.text, action: true, shows: base.shows };", "view: unblocked and powered reads on"],

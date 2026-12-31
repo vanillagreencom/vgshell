@@ -45,7 +45,7 @@ Item {
         Field { id: labelField; label: "Text"; inline: true; width: parent.width; Label { id: inlineLabel; role: "item"; text: "Value"; width: parent.width } }
         Field { id: badgeField; label: "Badge"; inline: true; width: parent.width; Badge { id: inlineBadge; text: "Ready"; tone: "success" } }
         Field { id: textFieldRow; label: "Text field"; inline: true; width: parent.width; TextField { id: inlineText; width: parent.width; text: "abc" } }
-        Field { id: longLabel; label: "Workspace authentication status"; inline: true; width: parent.width; Label { role: "item"; text: "Present" } }
+        Field { id: longLabel; label: "Workspace authentication status for every signed-in account"; inline: true; width: parent.width; Label { role: "item"; text: "Present" } }
         Field { id: buttonField; label: "Button"; inline: true; width: parent.width; Button { id: inlineButton; text: "Open"; size: "sm"; variant: "secondary" } }
         Field { id: selectField; label: "Select"; hint: "Shown below the value."; inline: true; width: parent.width; Select { id: inlineSelect; width: parent.width; model: ["Default", "Ocean"] } }
     }
@@ -329,41 +329,46 @@ Item {
             tryVerify(() => inner.mapToItem(field, 0, 0).x === pad);
             compare(inner.width, Math.min(field.width - 2 * pad, Theme.control.maxWidth));
             field.inline = true;
-            const inset = pad + Theme.field.labelWidth + Theme.field.labelGap;
-            tryVerify(() => inner.mapToItem(field, 0, 0).x === inset);
+            tryVerify(() => inner.mapToItem(field, inner.width, 0).x === field.width - pad);
             compare(inner.width, Theme.field.maxWidth);
-            tryVerify(() => hint.mapToItem(field, 0, 0).x === inset);
-            compare(hint.width, Theme.field.maxWidth);
+            tryVerify(() => hint.mapToItem(field, 0, 0).x === pad, 5000, "the hint moves under the label");
+            compare(hint.width, field.width - 2 * pad - Theme.field.maxWidth - Theme.field.labelGap);
         }
 
-        // A label too long for its column wraps to a second line, whole,
-        // and the value column starts where `valueX` says.
+        // A label too long for its room wraps to a second line, whole,
+        // and the control starts where `valueX` says.
         function test_a_long_inline_label_wraps_and_the_value_column_is_published() {
             const label = semanticLabelItems(longLabel).find(child => child.objectName === "fieldLabel");
-            verify(label.lineCount > 1, "the label wraps in the widened column");
+            verify(label.lineCount > 1, "the label wraps in its room");
             compare(label.labelItem.truncated, false);
-            compare(longLabel.valueX, Theme.field.labelWidth + Theme.field.labelGap);
+            const value = displayedTextItems(longLabel).find(child => child.role === "item");
+            compare(value.mapToItem(longLabel, 0, 0).x, longLabel.valueX);
+            compare(longLabel.valueX, longLabel.width - value.width);
             verify(longLabel.children[1].height >= label.implicitHeight, "the row holds both lines");
         }
 
         function test_inline_fields_share_row_height_and_value_column() {
             const rows = [switchField, labelField, badgeField, textFieldRow, buttonField, selectField];
-            for (const row of rows)
+            for (const row of rows.filter(row => row.hint === ""))
                 compare(row.children[1].height, Theme.row.height);
             const pairs = [[switchField, inlineSwitch], [labelField, inlineLabel], [badgeField, inlineBadge], [textFieldRow, inlineText], [buttonField, inlineButton], [selectField, inlineSelect]];
             for (const pair of pairs)
-                fuzzyCompare(pair[1].mapToItem(pair[0].children[1], 0, pair[1].height / 2).y, Theme.row.height / 2, 1);
+                {
+                const row = pair[0].children[1];
+                fuzzyCompare(pair[1].mapToItem(row, 0, pair[1].height / 2).y, row.boxHeight / 2, 1);
+                compare(pair[1].mapToItem(row, pair[1].width, 0).x, row.width, "every control ends on one edge");
+            }
             const hint = displayedTextItems(selectField).find(child => child.role === "hint");
-            compare(hint.mapToItem(selectField, 0, 0).x, Theme.field.labelWidth + Theme.field.labelGap);
+            compare(hint.mapToItem(selectField, 0, 0).x, 0);
         }
 
         function test_theme_change_moves_the_field() {
-            compare(UnitTheme.override({ textField: { height: 44, background: "#00ff00" }, field: { inline: true, labelWidth: 80, labelGap: 5, paddingX: 3 } }), "ok");
+            compare(UnitTheme.override({ textField: { height: 44, background: "#00ff00" }, field: { inline: true, maxWidth: 200, paddingX: 3 } }), "ok");
             compare(plain.height, 44);
             compare(String(plain.background.color), "#00ff00");
             compare(field.inline, true);
-            tryVerify(() => inner.mapToItem(field, 0, 0).x === 3 + 80 + 5);
-            compare(inner.width, Theme.field.maxWidth);
+            tryVerify(() => inner.mapToItem(field, 0, 0).x === field.width - 3 - 200);
+            compare(inner.width, 200);
             compare(switchField.children[1].height, Theme.row.height);
         }
     }

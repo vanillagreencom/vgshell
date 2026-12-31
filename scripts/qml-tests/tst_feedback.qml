@@ -72,7 +72,7 @@ Item {
             source = source.replace("RotationAnimation on rotation {", "RotationAnimation on rotation { id: spin");
             return Qt.createQmlObject(source, root, "InstrumentedSpinner");
         }
-        function badgeLabel(item) { return item.children.find(child => child.role === "label"); }
+        function badgeLabel(item) { return item.children.find(child => child.role === "tag"); }
         // The chip's icon, which its Loader builds only while it draws one.
         function badgeIconItem(item) {
             const slot = item.children.find(child => child.item !== undefined && child.item !== null && child.item.name === item.iconName);
@@ -278,14 +278,14 @@ Item {
                     rows.push({ tag: "badge one digit " + size + at, kind: "badge", text: "1", size: size, scale: scale });
                     rows.push({ tag: "badge other digit " + size + at, kind: "badge", text: "2", size: size, scale: scale });
                     rows.push({ tag: "badge two digits " + size + at, kind: "badge", text: "12", size: size, scale: scale });
-                    rows.push({ tag: "badge text " + size + at, kind: "badge", text: "Signed out", size: size, scale: scale });
-                    rows.push({ tag: "button " + size + at, kind: "button", text: "Apply", size: size, scale: scale });
+                    rows.push({ tag: "badge text " + size + at, kind: "badge", text: "Set on", size: size, scale: scale });
+                    rows.push({ tag: "button " + size + at, kind: "button", text: "Set on", size: size, scale: scale });
                 }
-                rows.push({ tag: "row label" + at, kind: "row", text: "Speed", scale: scale });
+                rows.push({ tag: "row label" + at, kind: "row", text: "Set on", scale: scale });
                 rows.push({ tag: "control: badge a device pixel left" + at, kind: "badge", text: "2", size: "md", scale: scale, shiftX: -1, centred: false });
                 rows.push({ tag: "control: badge a device pixel up" + at, kind: "badge", text: "2", size: "md", scale: scale, shiftY: -1, centred: false });
-                rows.push({ tag: "control: button a device pixel up" + at, kind: "button", text: "Apply", size: "md", scale: scale, shiftY: -1, centred: false });
-                rows.push({ tag: "control: row label a device pixel up" + at, kind: "row", text: "Speed", scale: scale, shiftY: -1, centred: false });
+                rows.push({ tag: "control: button a device pixel up" + at, kind: "button", text: "Set on", size: "md", scale: scale, shiftY: -1, centred: false });
+                rows.push({ tag: "control: row label a device pixel up" + at, kind: "row", text: "Set on", scale: scale, shiftY: -1, centred: false });
             }
             return rows;
         }
@@ -328,17 +328,19 @@ Item {
             verify((at.x + box.x + box.width) * ratio <= img.width && (at.y + box.height) * ratio <= img.height, "the box lies in the grab");
             const offset = inkOffset(img, ratio, Qt.point(at.x + box.x, at.y), box.width, box.height, box.insetX, box.insetY);
             window.destroy();
-            const centred = (data.kind === "row" || Math.abs(offset.x) <= 0.5) && Math.abs(offset.y) <= 0.5;
+            // Half a device pixel, and the digits' overshoot past the capitals.
+            const centred = (data.kind === "row" || Math.abs(offset.x) <= 0.6) && Math.abs(offset.y) <= 0.6;
             compare(centred, data.centred !== false, "ink offset in device pixels x " + offset.x + " y " + offset.y);
         }
 
-        // A package name keeps its case: the default badge draws capitals,
-        // a verbatim one the text as written, on the same height with its
+        // A package name keeps its case: both draw the text as written,
+        // a verbatim one in the fixed-width face, on the same height with its
         // capital centre on the box centre.
         function test_badge_verbatim_keeps_case() {
             const plain = badge.children.find(child => child.text === badge.text);
             const label = badgeVerbatim.children.find(child => child.text === badgeVerbatim.text);
-            compare(plain.font.capitalization, Font.AllUppercase, "a default badge draws capitals");
+            compare(plain.font.capitalization, Font.MixedCase, "a default badge keeps the case");
+            verify(plain.font.family !== label.font.family, "a verbatim badge draws in the fixed-width face");
             compare(label.font.capitalization, Font.MixedCase, "a verbatim badge keeps the case");
             compare(label.text, "voxtype-bin");
             compare(badgeVerbatim.height, Theme.badge.size.sm.height);

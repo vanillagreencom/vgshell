@@ -91,9 +91,10 @@ FocusScope {
             text: "Fonts"
         }
 
-        Column {
+        GroupList {
             width: parent.width
-            spacing: Theme.stack.row
+            boxed: true
+            padsRows: true
 
             ValueSourceRow {
                 id: interfaceRow

@@ -51,9 +51,10 @@ FocusScope {
             text: "Shape"
         }
 
-        Column {
+        GroupList {
             width: parent.width
-            spacing: Theme.stack.row
+            boxed: true
+            padsRows: true
 
             ValueSourceRow {
                 id: radiusRow

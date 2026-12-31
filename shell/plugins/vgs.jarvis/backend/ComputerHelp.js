@@ -141,7 +141,7 @@ function create(root = ROOT, browser = null, home = () => null, environment = {}
         catch (error) { if (error.code === "ENOENT") return false; throw error; }
     });
     // A home whose skills cannot be listed offers none; Guidance.compose
-    // reports that home to the setup view.
+    // reports that home to the Settings page.
     function skills(folder) {
         if (folder === null) return [];
         try { return Home.skills(folder).skills.map(skill => skill.topic); }
@@ -363,7 +363,7 @@ function create(root = ROOT, browser = null, home = () => null, environment = {}
         // Read at each offer: the user adds a skill without a restart.
         topics: () => shipped.concat(skills(home())),
         // And the mail tool and the Jarvis session's mailbox at each offer:
-        // the user installs the tool from Setup, and the Jarvis session
+        // the user installs the tool from Agent fleet in Settings, and the session
         // makes its mailbox when it first reads this folder's mail.
         fleet() {
             if (!main()) return false;

@@ -114,7 +114,7 @@ Item {
             verify(button.visible);
             const at = button.mapToItem(row, 0, 0);
             verify(button.width > 0 && at.x >= 0 && at.x + button.width <= row.width);
-            verify(!row.children.some(child => child instanceof KeyHints));
+            verify(!row.children.some(child => child instanceof KeyCaps));
             tryCompare(row, "opacity", 1);
             const title = row.children.find(child => child instanceof Column).children[0];
             const geometry = [title.x, title.y, title.width];

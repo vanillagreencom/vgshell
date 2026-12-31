@@ -281,7 +281,7 @@ Singleton {
             setKey: (id, shortcut, key) => Plugins.setKey(id, shortcut, key),
             update: id => root.managerTui("update", id),
             remove: id => root.managerTui("remove", id),
-            installRequirements: id => Notices.requested(id),
+            installRequirements: (id, commands) => Notices.requested(id, commands),
             get installFailures() { return Notices.failureViews; },
             retryInstall: id => Notices.retryInstall(id),
             add: () => root.managerCoreTui("plugin-add", []),

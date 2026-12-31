@@ -9,7 +9,7 @@ vgs_tui_header "Dictation model" "VGS enables the model's engine and downloads t
 # elsewhere without it stops here, before anything changes.
 if ! command -v voxtype >/dev/null; then
   printf 'vgs-voice: refused: voxtype=missing\n' >&2
-  vgs_tui_error "Voice needs voxtype. Press Install all missing on the Setup tab of the Voice page."
+  vgs_tui_error "Voice needs voxtype. Install it on the Voice page."
   exit 1
 fi
 if [[ -L $config_file ]]; then

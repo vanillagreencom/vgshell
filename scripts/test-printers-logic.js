@@ -19,7 +19,6 @@ const plugin = path.join(repo, "shell/plugins/vgs.printers");
 const file = path.join(plugin, "PrintersLogic.js");
 const pluginLogic = load(path.join(__dirname, "../shell/Core/PluginLogic.js"));
 const setup = load(path.join(__dirname, "../shell/Commons/SetupState.js"));
-const steps = load(path.join(__dirname, "../shell/plugins/vgs.settings/Steps.js"), { "qs.Commons 1.0": { SetupState: setup } });
 const running = { enabled: true, startState: "running" };
 const judged = pluginLogic.validateManifest(JSON.parse(fs.readFileSync(path.join(plugin, "manifest.json"), "utf8")), plugin);
 assert.ok(judged.ok, `the Printers manifest is accepted: ${judged.error}`);
@@ -189,12 +188,12 @@ function suite(logic) {
         ["printer.local/a\tb", { ok: false, problem: "address" }]
     ]) assert.deepEqual(plain(logic.addressDevice(text)), want, JSON.stringify(text));
 
-    // The Setup step against Settings' own judge: every state of the core's
+    // The step against Settings' own judge: every state of the core's
     // step, with no pane open and nothing read, then a reading against it.
     const unread = { state: "unread" }, down = { state: "down" }, read = n => ({ state: "read", printers: Array(n).fill({}) }), failed = { state: "failed", running: true, reason: "row" };
     const cupsMissing = pluginLogic.requirementRows(judged.manifest, logic.CUPS_COMMANDS, {});
     for (const [name, reading, missing, step, shown, button, needed] of [
-        ["not installed", unread, true, "absent", "todo", "tools", true],
+        ["not installed", unread, true, "absent", "todo", "install", true],
         ["the first check still open", unread, false, "", "checking", null, false],
         ["on, with no pane open", unread, false, "ready", "done", null, false],
         ["off", unread, false, "needed", "todo", "status", true],
@@ -215,8 +214,8 @@ function suite(logic) {
         assert.equal(written.ok, true, name + ": the status judge admits the value " + JSON.stringify(written));
         const entryRow = pluginLogic.statusRows(judged.manifest, { printing: value }).find(row => row.key === "printing");
         const requirements = missing ? cupsMissing : [];
-        const drawn = steps.stepButton(entryRow, requirements);
-        assert.deepEqual([setup.stepReading(entryRow, running, requirements), setup.setupNeeds([entryRow], requirements, running), drawn === null ? null : drawn.kind],
+        const drawn = setup.stepButton(entryRow, requirements);
+        assert.deepEqual([setup.stepReading(entryRow, running, requirements), setup.attentionCount(setup.setupProblems([entryRow], [], running)) === 1, drawn === null ? null : drawn.kind],
             [shown, needed, button], name);
     }
 
@@ -382,8 +381,8 @@ changes(scratch).then(() => {
         ["a printer that needs a driver is offered", "return formats.indexOf(f) !== -1;", "return true;"],
         ["an added printer is offered again", "return endpoint(uri) === endpoint(p.uri);", "return false;"],
         ["an empty search reads as a failed one", "state: code === 2 && printers.length === 0", "state: code !== 0 && printers.length === 0"],
-        ["the first check raises Setup needed", "case \"\": return { tone: \"info\", text: \"Checking printing\", pending: true };", "case \"\": return { tone: \"info\", text: \"Checking printing\" };"],
-        ["a failed list raises Setup needed", "if (reading.running === true) return", "if (false) return"],
+        ["the first check counts as a problem", "case \"\": return { tone: \"info\", text: \"Checking printing\", pending: true };", "case \"\": return { tone: \"info\", text: \"Checking printing\" };"],
+        ["a failed list counts as a problem", "if (reading.running === true) return", "if (false) return"],
         ["a printer that refuses jobs reads Ready", "p.state === \"stopped\" || !p.accepting", "p.state === \"stopped\""],
         ["a printer that does not answer reads Ready", "unreached.indexOf(p.uri) !== -1 || ", ""],
         ["another scheme passes the field", 'if (scheme !== "ipp" && scheme !== "ipps") return { ok: false, problem: "scheme" };', ""],

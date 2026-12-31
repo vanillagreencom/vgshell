@@ -155,7 +155,7 @@ Item {
         function press(f, label) {
             const slot = buttonLabelled(f, label);
             waitForItemPolished(slot.parent);
-            mouseMove(slot);
+            mouseMove(box(f), 4, 4);
             tryVerify(() => slot.button !== null);
             mouseClick(slot.button);
         }
@@ -175,12 +175,15 @@ Item {
         function test_idle_tools_build_on_hover_and_release_on_hide() {
             const keyboard = buttonLabelled(field, "Type the keys");
             const clear = buttonLabelled(field, "Unbind");
+            const tools = keyboard.parent;
+            compare(tools.opacity, 0, "an idle row shows its keys alone");
             compare(keyboard.button, null);
             compare(clear.button, null);
             verify(waitForPolish(root.Window.window));
             const width = box(field).width;
-            mouseMove(keyboard);
+            mouseMove(box(field), 4, 4);
             tryVerify(() => keyboard.button !== null && clear.button !== null);
+            compare(tools.opacity, 1);
             verify(waitForPolish(root.Window.window));
             compare(keyboard.button.tooltip, "Type the keys");
             compare(clear.button.tooltip, "Unbind");
@@ -588,19 +591,38 @@ Item {
             compare(clear.opacity, 1);
         }
 
-        // The checked glyph stays in the accent while the field has no
-        // focus and no pointer, when the slot draws its glyph alone.
+        // An open entry keeps the tools shown, the keyboard checked, while
+        // the field has no focus and no pointer.
         function test_an_idle_open_entry_keeps_the_keyboard_checked() {
             const keyboard = tool(field, "keyboard");
             field.startTyping();
             after.forceActiveFocus(Qt.TabFocusReason);
             mouseMove(before);
-            tryCompare(keyboard, "button", null);
-            const glyph = descendant(keyboard, item => item.name === "keyboard" && item.visible);
-            verify(glyph !== null);
-            compare(Qt.colorEqual(glyph.color, Theme.button.checked.foreground), true);
+            compare(keyboard.parent.opacity, 1);
+            compare(keyboard.button.checked, true);
             field.stopTyping();
-            compare(Qt.colorEqual(glyph.color, Theme.color.textMuted), true);
+            tryCompare(keyboard, "button", null);
+            compare(keyboard.parent.opacity, 0);
+        }
+
+        // The row around the field, and the keyboard focus in it, show the
+        // tools too, and Tab reaches each of them from an idle row.
+        function test_the_row_and_the_keyboard_show_the_tools() {
+            const tools = tool(field, "keyboard").parent;
+            field.pointed = true;
+            compare(tools.opacity, 1);
+            field.pointed = false;
+            compare(tools.opacity, 0);
+            before.forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Tab);
+            compare([box(field).activeFocus, tools.opacity], [true, 1]);
+            for (const icon of ["keyboard", "x"]) {
+                keyClick(Qt.Key_Tab);
+                compare(tool(field, icon).button.activeFocus, true, "Tab reaches " + icon);
+            }
+            field.editable = false;
+            compare(tools.opacity, 0, "a read-only field offers no tool");
+            field.editable = true;
         }
 
         // A new alternative's edit ends with a capture Hyprland ends, so the
@@ -633,7 +655,7 @@ Item {
             const b = box(field);
             tryVerify(() => b.leftPadding > field.inset, 1000, "padding " + b.leftPadding);
             compare(b.leftPadding, field.sidePadding);
-            compare(b.rightPadding, field.sidePadding);
+            compare(b.rightPadding, field.endPadding);
             const cap = descendant(b, item => item.text === "Super" && item.radius !== undefined);
             compare(cap.mapToItem(b, 0, 0).x, b.leftPadding);
         }
@@ -703,6 +725,20 @@ Item {
             for (const cap of marked) tryCompare(keyName(cap), "color", Qt.color(Theme.color.text));
         }
 
+        function test_resolving_physical_keys_releases_the_guidance_room() {
+            pair.width = Theme.field.maxWidth;
+            const b = box(pair);
+            verify(waitForPolish(root.Window.window));
+            const height = b.height;
+            const names = ShortcutLabels.names;
+            ShortcutLabels.names = ShortcutLabels.symbolNames;
+            tryVerify(() => descendants(b).some(item => item.linked === true && item.visible));
+            verify(waitForPolish(root.Window.window));
+            ShortcutLabels.names = names;
+            tryCompare(b, "height", height);
+            compare(JSON.stringify(groupCaps(pair)), JSON.stringify(["Right Alt", "Right Ctrl"]));
+        }
+
         function test_the_box_grows_to_hold_every_alternative() {
             const b = box(pair);
             const oneLine = b.height;
@@ -733,19 +769,27 @@ Item {
             compare(caps(narrow).length, 5);
         }
 
-        // Caps wrap inside the allocated box. Tools extend past its end.
-        function test_every_cap_lies_inside_the_box_at_a_narrow_width() {
+        // Caps wrap inside the box and leave the tools their room: at the
+        // box's trailing end where both fit, and on a line under it where
+        // they do not, so no tool covers a key.
+        function test_the_keys_leave_the_tools_their_room_data() {
+            return [{ tag: "inside", width: Theme.field.maxWidth, below: false }, { tag: "below", width: Theme.size.panel.sm / 2, below: true }];
+        }
+        function test_the_keys_leave_the_tools_their_room(data) {
             narrowPair();
+            narrow.width = data.width;
             const b = box(narrow);
-            const tools = buttonLabelled(narrow, "Type the keys").parent;
-            const geometry = () => JSON.stringify({ field: { width: narrow.width, preferred: narrow.implicitWidth }, box: { width: b.width, preferred: b.implicitWidth }, tools: { width: tools.width, preferred: tools.implicitWidth, right: rect(tools, narrow).right } });
+            verify(waitForPolish(root.Window.window));
             compare(b.width, narrow.width, "the visible box takes the allocation");
+            compare(narrow.toolsBelow, data.below);
             tryVerify(() => caps(narrow).every(cap => inside(rect(cap, b), b)), 1000, "a cap lies outside the box " + b.width + " wide");
-            for (const label of ["Type the keys", "Remove Super+Space"]) {
-                const tool = rect(buttonLabelled(narrow, label), b);
-                verify(tool.left >= b.width, label + " starts at " + tool.left + ", inside the box: " + geometry());
-                verify(narrow.inkEnd >= rect(buttonLabelled(narrow, label), narrow).right, "the drawn end includes every external tool: " + geometry());
+            const tools = ["Type the keys", "Remove Super+Space"].map(label => rect(buttonLabelled(narrow, label), b));
+            for (const at of tools) {
+                if (data.below) verify(at.top >= b.height && at.right <= b.width);
+                else verify(inside(at, b) && Math.abs((at.top + at.bottom - b.height) / 2) <= 1);
+                verify(caps(narrow).every(cap => rect(cap, b).right <= at.left || rect(cap, b).bottom <= at.top), "a tool covers a key");
             }
+            if (!data.below) compare(b.width - tools[1].right, (Theme.textField.height - Theme.size.control.sm) / 2, "as far from the end as from the top");
         }
 
         function test_one_long_chord_wraps_between_caps_inside_its_allocation() {

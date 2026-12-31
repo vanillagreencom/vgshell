@@ -13,7 +13,7 @@ Dev Tools installs, updates, pins and removes developer tools: coding agents, ap
 
 ## Setup
 
-Dev Tools manages tools with mise. While mise is missing, select Review all missing or outdated tools on the Tools step of the Setup tab.
+Dev Tools manages tools with mise. While mise is missing, select Install beside it under Needs attention, at the top of the plugin's Settings tab.
 
 <details><summary>Show command</summary>
 

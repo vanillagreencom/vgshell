@@ -23,12 +23,9 @@ FocusScope {
     readonly property rect previewRect: previewReady ? preview.item.contentRect : Qt.rect(0, 0, imageBox.width, imageBox.height)
     readonly property var initialFocus: sharing ? tabs : captureControls.item === null ? null : captureControls.item.initialFocus
     readonly property real areaHeight: 4 * Theme.row.height + 3 * Theme.stack.row
-    readonly property real compactAreaHeight: 2 * Theme.row.height + Theme.stack.row
     readonly property var hints: ["The app sees the screen or window you share.", "Drag over the preview, or adjust the area below."]
-    // The window host maps once, at the Screens tab open() switches to, no
-    // taller than the one cap on a shell window's height
-    // (OverlayState.windowRoom); a shown floating window takes no later size
-    // (AppWindow). So the height holds every tab's choices: the taller of
+    // The window opens on Screens. Reserve room for every tab's choices
+    // under the cap (OverlayState.windowRoom): the taller of
     // the two hints, the longer of the screen and window lists at
     // `listItem.twoLineHeight` a row, or the open list's own height when
     // that is more, and Area's controls. Past the cap Area compacts, then the
@@ -38,25 +35,31 @@ FocusScope {
     // Area's controls, and the preview stays in view beside any row.
     // https://quickshell.org/docs/v0.3.1/guide/size-position/
     readonly property real windowCap: OverlayState.windowRoom(shell === null ? null : shell.screens.current).height
-    // The gap Pane keeps between its header slot and its body, and between
-    // its body and its footer (Pane.bodyGap, Pane.footerGap).
-    readonly property real stickyGap: Math.max(pane.gap, pane.stickyGap)
+    // Keep the full layout's budget independent of the compact layout it
+    // selects. The compact footer can share one line when it has room.
+    readonly property real stickyGap: Math.max(Theme.stack.section, pane.stickyGap)
+    readonly property real fullFooterHeight: rememberChoice.height + Theme.stack.group + actions.height
+    readonly property bool joinedFooter: compactArea && rememberChoice.width + Theme.stack.group + actions.width <= pane.contentWidth
     // The pane's height outside the preview, the list and Area's controls:
     // its insets, the title, the header's tabs with `stack.section` under
     // them and its hint with a group gap under it, the sticky gaps around
     // the body, and the footer, as Pane.headerHeight and Pane.bodyRoom add
     // them up. It reads no Pane height the preview feeds, so no binding
     // loops.
-    readonly property real bodyChrome: pane.topPadding + pane.bottomPadding + pane.titleBlockHeight + Theme.stack.titleSpace + tabs.implicitHeight + Theme.stack.section + hintRoom + Theme.stack.group + 2 * stickyGap + pane.footerHeight
+    readonly property real bodyChrome: pane.topPadding + pane.bottomPadding + pane.titleBlockHeight + Theme.stack.titleSpace + tabs.implicitHeight + Theme.stack.section + hintRoom + Theme.stack.group + 2 * stickyGap + fullFooterHeight
     readonly property real hintRoom: Math.max(hint.implicitHeight, otherHint.implicitHeight)
     readonly property real sourcesRoom: Math.max(sources.height, Math.max(screens.length, request.windows.length) * Theme.listItem.twoLineHeight)
     readonly property real choicesHeight: bodyChrome + sourcesRoom + Theme.stack.group
     readonly property real fullPreviewHeight: Math.min(Theme.size.panel.sm, pane.contentWidth * 9 / 16)
     readonly property real fullHeight: choicesHeight + fullPreviewHeight + areaHeight
     readonly property bool compactArea: fullHeight > windowCap
-    readonly property real areaRoom: compactArea ? compactAreaHeight : areaHeight
-    readonly property real previewHeight: Math.max(Theme.size.preview.minHeight, Math.min(fullPreviewHeight, windowCap - choicesHeight - areaRoom))
-    readonly property real sharingHeight: choicesHeight + previewHeight + areaRoom
+    // The two-column fields stack their labels over the sliders. Measure
+    // the grid, including those labels, before the preview takes any room.
+    readonly property real areaRoom: areaControls.implicitHeight
+    readonly property real compactSavings: 2 * (stickyGap - pane.bodyGap) + fullFooterHeight - pane.footerHeight
+    readonly property real choicesRoom: choicesHeight + areaRoom - (compactArea ? compactSavings : 0)
+    readonly property real previewHeight: Math.max(Theme.size.preview.minHeight, Math.min(fullPreviewHeight, windowCap - choicesRoom))
+    readonly property real sharingHeight: choicesRoom + previewHeight
     // Off a share request the window holds the Capture options at their
     // own size; a share request maps a window of its own (ShareSession).
     implicitWidth: sharing || captureControls.item === null ? Theme.size.window.width : captureControls.item.implicitWidth
@@ -133,6 +136,7 @@ FocusScope {
         anchors.fill: parent
         container: "window"
         title: "Share your screen"
+        gap: root.compactArea ? Theme.stack.group : Theme.stack.section
         bodySpacing: Theme.stack.group
         // The header stays in place while the body scrolls: the tabs, the
         // hint and the preview of the selected source.
@@ -300,11 +304,14 @@ FocusScope {
                 }
             }
         }
-        footer: Column {
+        footer: Grid {
             width: pane.contentWidth
+            columns: root.joinedFooter ? 2 : 1
+            verticalItemAlignment: Grid.AlignVCenter
             spacing: Theme.stack.group
-            Checkbox { text: "Remember this choice"; checked: root.remember; onToggled: root.remember = checked }
+            Checkbox { id: rememberChoice; text: "Remember this choice"; checked: root.remember; onToggled: root.remember = checked }
             Row {
+                id: actions
                 spacing: Theme.stack.inline
                 Button { text: "Cancel"; variant: "tertiary"; onClicked: root.shell.surfaces.hide("window") }
                 Button { text: "Share"; iconName: "screen-share"; variant: "primary"; enabled: root.current !== null; onClicked: root.share() }

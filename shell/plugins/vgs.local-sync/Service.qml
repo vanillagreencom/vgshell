@@ -64,7 +64,7 @@ Item {
     readonly property bool canRead: missing !== null && ["systemctl", "journalctl", "busctl", "head", "realpath"].every(command => missing.indexOf(command) === -1)
     readonly property bool canWatch: canRead && missing.indexOf("inotifywait") === -1
     // The engines this computer lacks, from the core's requirements scan,
-    // which the Setup page's install and rescan run again; a job whose
+    // which an install and each rescan run again; a job whose
     // engine is missing is unavailable.
     readonly property var missingEngines: missing === null ? [] : Logic.ENGINES.filter(engine => missing.indexOf(engine) !== -1)
     onMissingEnginesChanged: rescanEngines()

@@ -3,7 +3,8 @@ import Quickshell
 import qs.Commons
 import qs.Ui
 
-// Plugin rows use the shared required-step reading to open unfinished Setup.
+// Each plugin that needs the user has the count of its problems on its row
+// (SetupState.setupProblems), as its page lists them first.
 FocusScope {
     id: page
 
@@ -175,7 +176,8 @@ FocusScope {
                 required property int index
                 // Judged once per row the manager publishes; the search
                 // filter and the cursor leave a kept row's data as it was.
-                readonly property bool needsSetup: SetupState.setupNeeds(modelData.status, modelData.requirements, modelData.setupLifecycle)
+                readonly property var problems: SetupState.setupProblems(modelData.status, modelData.requirements, modelData.setupLifecycle, page.panel.installFailures[modelData.id] ?? null)
+                readonly property int attention: SetupState.attentionCount(problems)
                 width: layout.contentWidth
                 text: modelData.name
                 secondary: modelData.version + "  " + (modelData.source === "bundled" ? "Included" : "Installed")
@@ -211,12 +213,14 @@ FocusScope {
                         }
                     },
                     Loader {
-                        active: entry.needsSetup
+                        active: entry.attention > 0
                         visible: active
                         anchors.verticalCenter: parent.verticalCenter
                         sourceComponent: Badge {
-                            tone: "warning"
-                            text: "Setup needed"
+                            tone: SetupState.attentionTone(entry.problems)
+                            text: String(entry.attention)
+                            tooltip: SetupState.ATTENTION_TITLE
+                            tooltipDetails: entry.problems.filter(problem => problem.kind !== "waiting").map(problem => problem.label)
                         }
                     },
                     // keyboard-path: open the row and use the plugin page's Enabled switch

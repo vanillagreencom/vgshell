@@ -195,7 +195,7 @@ Item {
         id: pluginPageComponent
         PluginPage {
             width: 420
-            height: 360
+            height: 520
             panel: fakePanel
             row: root.withFields(root.pageRow)
         }
@@ -206,7 +206,7 @@ Item {
     // ROW holds, else from its schema alone, for a row that attaches no
     // entry to a field.
     function withFields(row) { return Object.assign({}, row, { setupLifecycle: { enabled: row.enabled, startState: "running", failureExplanation: "" },
-        fieldRows: row.fieldRows !== undefined ? row.fieldRows : PluginLogic.fieldRows(row.schema, {}) }); }
+        fieldRows: row.fieldRows !== undefined ? row.fieldRows : PluginLogic.fieldRows(row.schema) }); }
 
     UnitCase {
         name: "settingsEdits"
@@ -304,7 +304,6 @@ Item {
 
         function test_settings_key_boxes_keep_width_across_bound_unbound_and_reset_states() {
             const original = { shortcut: "spare", key: "SUPER+M", default: "SUPER+M", description: "Spare" };
-            // Beside the box, inkEnd measures the tools' reserved slots.
             const field = disposableKey.createObject(root, {
                 width: Theme.field.labelWidth + Theme.field.labelGap + 2 * Theme.control.maxWidth,
                 capture: pageCapture, bind: original
@@ -320,7 +319,7 @@ Item {
             layout();
             tryCompare(field.shortcutField, "toolsBelow", false);
             const expected = box().width;
-            const expectedInkEnd = field.shortcutField.inkEnd;
+            const expectedRoom = field.shortcutField.toolsRoom;
             for (const key of [null, "SUPER+N", "SUPER+M"]) {
                 field.bind = Object.assign({}, original, { key: key });
                 const reset = field.actions.find(item => item.label.indexOf("Reset to ") === 0);
@@ -328,7 +327,7 @@ Item {
                 layout();
                 tryCompare(field.shortcutField, "toolsBelow", false);
                 tryCompare(box(), "width", expected);
-                tryCompare(field.shortcutField, "inkEnd", expectedInkEnd);
+                tryCompare(field.shortcutField, "toolsRoom", expectedRoom);
             }
             field.destroy();
         }
@@ -440,13 +439,40 @@ Item {
             tabs.currentIndex = 1;
             const status = () => descendants(page).find(child => child instanceof StatusRow && child.entry !== null && child.entry.key === "graphics");
             tryVerify(() => status() !== undefined);
-            const chip = descendants(status()).find(child => child instanceof Badge && child.text === "Not found");
+            const reading = displayedTextItems(status()).find(child => child.role === "value" && displayedText(child) === "Not found");
             const message = displayedTextItems(status()).find(child => child.role === "hint" && displayedText(child) === "No supported graphics card found.");
-            verify(chip !== undefined && chip.visible, "Details chip says Not found");
+            verify(reading !== undefined && reading.visible, "Details says Not found in plain text");
+            compare(descendants(status()).filter(child => child instanceof Badge && child.visible).length, 0, "a reading that needs nothing draws no chip");
             verify(message !== undefined && message.visible, "Details shows the full message");
             // The tab's Columns position their children after it becomes visible.
-            tryVerify(() => message.mapToItem(status(), 0, 0).y >= chip.mapToItem(status(), 0, chip.height).y, 1000, "the full message sits beneath the chip");
+            const label = semanticLabelItems(status()).find(child => displayedText(child) === "Graphics card");
+            tryVerify(() => message.mapToItem(status(), 0, 0).y >= label.mapToItem(status(), 0, label.height).y, 1000, "the full message sits under the label");
             releasePage(page, original);
+        }
+
+        function test_keys_show_only_while_a_plugin_is_enabled() {
+            const original = root.pageRow;
+            root.pageRow = Object.assign({}, original, { enabled: false, binds: [Object.assign({}, original.binds[0], { description: "" })] });
+            const page = createTemporaryObject(pluginPageComponent, root);
+            try {
+                verify(page !== null);
+                page.open(Qt.OtherFocusReason, "Settings/Keys");
+                const shown = () => descendants(page).filter(child => child instanceof Section && child.title === "Keys" && child.visible);
+                compare(shown().length, 0);
+                compare(page.revealedRow, null);
+                verify(!page.bare, "the plugin still has a shortcut");
+                root.pageRow = original;
+                tryVerify(() => shown().length === 1 && keyFields(page).length === 1);
+                const shortcut = keyFields(page)[0];
+                verify(shortcut.visible && shortcut.editable);
+                compare(shortcut.label, original.binds[0].description);
+                root.pageRow = Object.assign({}, original, { enabled: false });
+                compare(shown().length, 0);
+                verify(!shortcut.visible && !shortcut.editable);
+            } finally {
+                if (page !== null) releasePage(page, original);
+                else root.pageRow = original;
+            }
         }
 
         function test_keys_setting_precedes_the_shortcut_rows() {
@@ -475,24 +501,21 @@ Item {
             }
         }
 
-        // Required steps and their keys share one section. All actions
-        // are links; danger actions and the key list keep their dividers.
-        function test_required_steps_and_keys_draw_links_and_hairlines() {
+        // A stored key list and a choice share their group's box, each row
+        // divided from the next, and the choice keeps its action once done.
+        function test_a_choice_and_its_keys_share_their_groups_box() {
             const original = root.pageRow;
             const screen = { requires: null };
             const manifest = {
                 secrets: { service: "acme-unit", label: "Key" }, requirements: [],
-                tui: { pairs: screen, connect: screen, out: screen },
+                tui: { connect: screen, out: screen },
                 status: {
-                    sync: { type: "state", label: "Google Drive sync", setup: true },
-                    pairs: { type: "state", label: "Folder pairs", setup: true, action: { label: "Add a pair", tui: "pairs" } },
-                    keys: { type: "presenceList", label: "Keys", step: "down" },
-                    down: { type: "state", label: "Sign-in", setup: true, actions: { signIn: { label: "Sign in", tui: "connect" }, signOut: { label: "Sign out", tui: "out", tone: "danger" } } }
+                    keys: { type: "presenceList", label: "Keys", settings: true, group: "Account" },
+                    down: { type: "state", label: "Sign-in", setup: true, settings: true, group: "Account",
+                        actions: { signIn: { label: "Sign in", tui: "connect" }, signOut: { label: "Sign out", tui: "out", tone: "danger" } } }
                 }
             };
             const values = {
-                sync: { tone: "ok", text: "Up to date" },
-                pairs: { tone: "warning", text: "None", action: true },
                 keys: [{ label: "Client ID", value: "present", secret: "acme:id" }],
                 down: { tone: "ok", text: "Signed in", action: "signOut" }
             };
@@ -500,26 +523,22 @@ Item {
             const page = createTemporaryObject(pluginPageComponent, root);
             try {
                 verify(page !== null);
-                page.open(Qt.OtherFocusReason, "Setup");
-                compare(page.tab, "Setup", "a page with setup steps has a Setup tab");
+                page.open(Qt.OtherFocusReason, "Settings");
                 const shown = type => descendants(page).filter(child => child instanceof type && child.visible);
                 tryVerify(() => shown(StatusRow).length === 1, 1000, "the key list is drawn");
-                compare(semanticLabelItems(page).map(header => displayedText(header)).filter(text => ["Status", "Setup", "Download"].indexOf(text) !== -1), ["Setup"]);
-                verify(shown(Field).some(row => semanticLabelItems(row).some(label => displayedText(label) === "Google Drive sync")), "the Status section draws its entry under its own label");
-                compare(shown(Button).filter(button => button.variant === "primary").map(button => button.text), [], "Setup has no boxed action");
-                compare(shown(RowAction).map(action => action.text + " " + action.tone).sort(), ["Add a pair accent", "Remove danger", "Replace accent", "Sign out danger"]);
-                // The key list draws its one key alone under its step, so
-                // its own list holds no divider; the steps keep theirs.
-                compare(shown(GroupList).map(list => list.hairlines.length).sort(), [0, 3], "required rows keep their dividers, and a lone key under its step has none of its own");
-                page.open(Qt.OtherFocusReason, "Settings");
-                compare(semanticLabelItems(page).map(header => displayedText(header)).filter(text => ["Status", "Setup", "Download"].indexOf(text) !== -1), [], "Settings draws none of the setup");
+                const group = shown(Section).find(section => section.title === "Account");
+                verify(group !== undefined);
+                compare(shown(Section).map(section => section.title), ["Account"], "nothing needs attention, and no other group stands");
+                compare(descendants(group).filter(child => child instanceof RowAction && child.visible).map(action => action.text + " " + action.tone), ["Replace accent", "Remove danger"]);
+                compare(descendants(group).filter(child => child instanceof Button && child.visible).map(button => [button.text, button.variant, button.iconName]), [["Sign out", "secondary", "trash"]], "a danger action leads with its mark");
+                compare(descendants(group).filter(child => child instanceof GroupList).map(list => [list.boxed, list.hairlines.length]), [[true, 1], [false, 0]], "one box holds both, divided once");
             } finally {
                 releasePage(page, original);
             }
         }
 
-        // Required steps with hints keep the same row pitch.
-        function test_setup_steps_keep_one_row_pitch() {
+        // Rows of Needs attention with hints keep the same pitch.
+        function test_open_steps_keep_one_row_pitch() {
             const original = root.pageRow;
             const screen = { requires: null };
             const step = (label, tui) => ({ type: "state", label: label, setup: true, hint: "What " + label + " unlocks.", action: { label: "Set up " + label, tui: tui } });
@@ -533,15 +552,13 @@ Item {
             const page = createTemporaryObject(pluginPageComponent, root);
             try {
                 verify(page !== null);
-                page.open(Qt.OtherFocusReason, "Setup");
-                compare(page.tab, "Setup", "a page with setup steps has a Setup tab");
+                page.open(Qt.OtherFocusReason, "Settings");
                 const row = label => descendants(page).find(child => child instanceof Field && child.visible && child.label === label);
                 tryVerify(() => row("Voice") !== undefined && row("Browser") !== undefined && row("Input") !== undefined);
-                compare(descendants(row("Voice")).filter(child => child instanceof RowAction && child.visible).length, 1, "the first step draws a RowAction");
-                compare(descendants(row("Browser")).filter(child => child instanceof RowAction && child.visible).length, 1, "the next step draws a RowAction");
                 verify(renderedFrame(page));
                 const top = label => row(label).mapToItem(page, 0, 0).y;
-                compare(top("Browser") - top("Voice"), top("Input") - top("Browser"), "required steps keep the same row pitch");
+                verify(top("Browser") > top("Voice"));
+                compare(top("Browser") - top("Voice"), top("Input") - top("Browser"), "open steps keep the same row pitch");
             } finally {
                 releasePage(page, original);
             }
@@ -628,7 +645,7 @@ Item {
                 settings: { kept: "", hiding: "", alone: "", attached: "", attachedHidden: "" },
                 settingChoices: { kept: [], hiding: [], alone: [], attached: [], attachedHidden: [] }, binds: [],
                 status: PluginLogic.statusRows({ status: status, secrets: { service: "acme-unit", label: "Key" } }, { shownKeys: [] }).filter(row => row.key !== "goneKeys"),
-                fieldRows: PluginLogic.fieldRows(schema, status)
+                fieldRows: PluginLogic.fieldRows(schema)
             });
             const page = createTemporaryObject(pluginPageComponent, root);
             verify(page !== null);
@@ -662,7 +679,7 @@ Item {
                 settings: { kept: true, low: true, charging: true },
                 binds: [],
                 withheldFields: PluginLogic.withheldFields(manifest, { battery: "absent" }),
-                fieldRows: PluginLogic.fieldRows(schema, status)
+                fieldRows: PluginLogic.fieldRows(schema)
             });
             const page = createTemporaryObject(pluginPageComponent, root);
             verify(page !== null);
@@ -682,12 +699,10 @@ Item {
                 schema: waiting,
                 settings: { low: true, charging: true },
                 withheldFields: PluginLogic.withheldFields({ schema: waiting, status: status }, {}),
-                fieldRows: PluginLogic.fieldRows(waiting, status)
+                fieldRows: PluginLogic.fieldRows(waiting)
             });
             tryVerify(() => drawn().length === 0);
             verify(!page.bare, "a plugin whose fields only wait is not bare");
-            const enabled = descendants(page).find(item => item instanceof Field && semanticLabelItems(item).some(label => displayedText(label) === SettingValues.PAGE_LABELS.enabled));
-            verify(enabled !== undefined && displayedTextItems(enabled).some(item => item.role === "hint" && displayedText(item) !== ""), "the Enabled switch keeps its Turn on hint");
             releasePage(page, original);
         }
 

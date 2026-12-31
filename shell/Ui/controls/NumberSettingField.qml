@@ -28,9 +28,10 @@ import qs.Ui
 // the error line. A set `disabledReason` locks the Select with it
 // (DisabledReason) and disables the Slider, which takes no reason. A
 // description's link activates `hintLinkActivated`, and a page reference
-// in the description or the info dialog `pageActivated`. The column ends
-// in its last shown row's description or error line, which takes the room
-// a Field takes under it (`subText`).
+// in the description or the info dialog `pageActivated`. The one
+// line, the description, the range or the error, stands under the label,
+// above a custom row; a column that ends in it takes the room a Field takes
+// under it (`subText`).
 //
 // DraftField, the text field of a draft, is the one a string setting's
 // editor composes too (NumberSettingField.DraftField): `field` gives it
@@ -72,7 +73,7 @@ Column {
     // What the configuration holds, as a text field shows it.
     readonly property string heldText: value === undefined ? "" : String(value)
     readonly property bool edited: editing(loader.item) || editing(customLoader.item)
-    readonly property bool subText: (customVisible ? customField : primary).subText
+    readonly property bool subText: !customVisible && primary.subText
     // A key/value row: the row under it stands by ink (Field).
     readonly property bool keyValueRow: true
     signal apply(var value)
@@ -190,9 +191,9 @@ Column {
     // it or moving the slider cannot feed back into the choice.
     Item {
         visible: false
-        Label { id: minProbe; role: "label"; text: root.bounded ? root.displayNumber(root.spec.min) : "" }
-        Label { id: maxProbe; role: "label"; text: root.bounded ? root.displayNumber(root.spec.max) : "" }
-        Label { id: valueProbe; role: "label"; text: root.bounded && typeof root.value === "number" ? root.displayNumber(root.value) : "" }
+        Label { id: minProbe; role: "value"; text: root.bounded ? root.displayNumber(root.spec.min) : "" }
+        Label { id: maxProbe; role: "value"; text: root.bounded ? root.displayNumber(root.spec.max) : "" }
+        Label { id: valueProbe; role: "value"; text: root.bounded && typeof root.value === "number" ? root.displayNumber(root.value) : "" }
     }
 
     Field {
@@ -204,10 +205,13 @@ Column {
         referenced: root.referenced
         info: root.info
         labelTooltip: root.tooltip
-        hint: root.customVisible ? "" : root.shownHint(!root.hasPresets && root.bounded && !loader.sliding)
-        hintLink: root.customVisible || root.warning !== "" ? "" : root.hintLink
+        hint: root.shownHint(root.bounded && (root.customVisible ? !customLoader.sliding : !root.hasPresets && !loader.sliding))
+        hintLink: root.warning !== "" ? "" : root.hintLink
         hintTone: root.warning !== "" ? "warning" : ""
-        error: loader.item instanceof DraftField && loader.item.refusal !== "" ? loader.item.refusal : root.problem
+        error: {
+            const draft = root.customVisible ? customLoader.item : loader.item;
+            return draft instanceof DraftField && draft.refusal !== "" ? draft.refusal : root.problem;
+        }
         inline: true
         onHintLinkActivated: root.hintLinkActivated()
         onHintPageActivated: (page, tab) => root.pageActivated(page, tab)
@@ -227,12 +231,6 @@ Column {
         width: root.width
         visible: root.customVisible
         label: ""
-        hint: root.shownHint(root.bounded && !customLoader.sliding)
-        hintLink: root.warning !== "" ? "" : root.hintLink
-        hintTone: root.warning !== "" ? "warning" : ""
-        error: customLoader.item instanceof DraftField ? customLoader.item.refusal : ""
-        onHintLinkActivated: root.hintLinkActivated()
-        onHintPageActivated: (page, tab) => root.pageActivated(page, tab)
         inline: true
 
         Loader {
@@ -344,7 +342,7 @@ Column {
             }
             Label {
                 id: shown
-                role: "label"
+                role: "value"
                 text: root.displayNumber(bar.value)
                 width: Math.max(implicitWidth, root.readingWidth)
                 horizontalAlignment: Text.AlignRight

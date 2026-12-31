@@ -209,7 +209,7 @@ Item {
         Qt.callLater(() => check.destroy());
         if (completion !== null && completion.status === 0 && completion.code === 1)
             return refuse("profile=" + profile.name + " server=missing host=" + profile.host,
-                profile.host + " has no remote desktop server. On that computer, install gliff from [Remote desktop Setup](page:vgs.remote-desktop/Setup).");
+                profile.host + " has no remote desktop server. On that computer, install gliff from [Remote desktop](page:vgs.remote-desktop/Settings/tool:gliff-server).");
         // An unavailable read, including a timeout, leaves connecting to
         // gliff as before; it establishes nothing about the remote server.
         // createObject's property map exposes the saved argv as a QML

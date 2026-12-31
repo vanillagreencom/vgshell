@@ -14,9 +14,9 @@ flowchart LR
 
 Start at sign-in is off until you turn it on, on Settings under Home. While it is on, VGS asks the Jarvis package to start Jarvis once each time the computer boots, when VGS first starts after you sign in. The package uses its configured terminal in your Jarvis home and the app and account Jarvis last ran with. Provider and key on Settings is Jarvis Voice's: it chooses who answers you in Jarvis Voice, and a change of it, Model or Effort never stops or starts Jarvis.
 
-Start on the Jarvis session row of Setup starts Jarvis at any time, with the same choice. In a home where Jarvis has never run, Start first asks which signed-in app Jarvis runs in, once; an API key cannot run Jarvis. Stop on the same row asks first, then stops Jarvis until the next Start or boot. Turning Jarvis off with Enabled leaves Jarvis running.
+Start beside Jarvis session on Settings starts Jarvis at any time, with the same choice. In a home where Jarvis has never run, Start first asks which signed-in app Jarvis runs in, once; an API key cannot run Jarvis. Stop on the same row asks first, then stops Jarvis until the next Start or boot. Turning Jarvis off with Enabled leaves Jarvis running.
 
-On a Jarvis satellite, VGS starts no Jarvis session, whether at boot or when you turn Jarvis on again, and tries no start again. Settings hides Start at sign-in and Session at sign-in there and keeps their values. Setup shows the Jarvis main row in place of the Jarvis session row. [How does a Jarvis satellite reach Jarvis main?](HIW-satellite.md) explains a satellite.
+On a Jarvis satellite, VGS starts no Jarvis session, whether at boot or when you turn Jarvis on again, and tries no start again. Settings hides Start at sign-in, Session at sign-in and Jarvis session there and keeps your choices. Main computer on Settings names Jarvis main. [How does a Jarvis satellite reach Jarvis main?](HIW-satellite.md) explains a satellite.
 
 ## Resume or new
 
@@ -29,9 +29,9 @@ Neither choice replaces a session that is already running. [How does work contin
 
 ## When Jarvis cannot start
 
-The Jarvis session row on Setup shows Jarvis's state, its model and when it started. When Jarvis cannot start, the row names the cause and its fix, such as Repair for a damaged package or a link to Home folder. While Start at sign-in is on, a session that could not start at sign-in shows as a warning.
+The Jarvis session row on Settings shows Jarvis's state, its model and when it started. When Jarvis cannot start, the row names the cause and its fix, such as Repair for a damaged package or a link to Home folder. While Start at sign-in is on, a session that could not start at sign-in shows as a warning.
 
-A folder that Setup has not set up cannot run Jarvis or Jarvis Voice. Set up in the Home folder step makes it a Jarvis home. On a second computer, the step copies your main computer's home instead. [What belongs in my Jarvis home?](https://github.com/vanillagreencom/kendex/blob/main/skills/jarvis/documentation/HIW-home.md) explains a home that the Jarvis package sets up.
+A folder that is not set up cannot run Jarvis or Jarvis Voice. Set up beside Home folder, under Needs attention on Settings, makes it a Jarvis home. On a second computer, it copies your main computer's home instead. [What belongs in my Jarvis home?](https://github.com/vanillagreencom/kendex/blob/main/skills/jarvis/documentation/HIW-home.md) explains a home that the Jarvis package sets up.
 
 ## Your choices
 

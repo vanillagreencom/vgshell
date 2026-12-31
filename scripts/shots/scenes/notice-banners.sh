@@ -82,7 +82,13 @@ notice_banner_settings_shots() {
   expect "Launcher resets its shortcut" ok ipc smoke invokeInstanceArgs window vgs.settings writeKey '{"args":["vgs.launcher","toggle"]}'
   expect_poll "the reset clears the Launcher conflict banner" false notice_banner_settings_conflict
   expect "Launcher refuses an undeclared setting" 'refused: setting=missing-setting undeclared' ipc smoke invokeInstanceArgs window vgs.settings writeSetting '{"args":["vgs.launcher","missing-setting",false]}'
-  expect "Launcher refuses an install when all tools are present" 'refused: requirements=vgs.launcher reason=satisfied' ipc smoke invokeInstance window vgs.settings installRequirements vgs.launcher
+  if tree_has shell/plugins/vgs.settings/Window.qml 'function installRequirements(id, commands)'; then
+    expect "Launcher refuses an install when all tools are present" 'refused: requirements=vgs.launcher reason=satisfied' \
+      ipc smoke invokeInstanceArgs window vgs.settings installRequirements '{"args":["vgs.launcher",["fzf"]]}'
+  else
+    expect "Launcher refuses an install when all tools are present" 'refused: requirements=vgs.launcher reason=satisfied' \
+      ipc smoke invokeInstance window vgs.settings installRequirements vgs.launcher
+  fi
   expect "Launcher refuses to retry a setup that never failed" 'refused: install=vgs.launcher reason=no-failure' ipc smoke invokeInstance window vgs.settings retryInstall vgs.launcher
   expect_poll "the tool-install refusal is visible" true notice_banner_text window vgs.settings text 'All tools are installed.'
   expect_poll "the retry refusal is visible" true notice_banner_text window vgs.settings text 'VGS could not complete this action. Close Plugins and open it again to retry.'
@@ -94,11 +100,16 @@ notice_banner_settings_shots() {
   notice_banner_show plugin-list window vgs.settings 'No plugin named Calendar is available.' "$settings_surface"
   settings_close
 
-  expect "Voice is off for its setup notice" ok ipc shell setPluginEnabled vgs.voice false
-  notice_banner_settings '{"plugin":"vgs.voice","tab":"Setup"}'
+  expect "Voice is off for its disabled page" ok ipc shell setPluginEnabled vgs.voice false
+  notice_banner_settings '{"plugin":"vgs.voice"}'
   page_setup
   before="$failures"
-  expect_poll "the disabled Voice banner is visible" true notice_banner_text window vgs.settings title 'Turn on Voice to continue setup'
+  if "$has_setup_tab"; then
+    expect_poll "the disabled Voice banner is visible" true notice_banner_text window vgs.settings title 'Turn on Voice to continue setup'
+  else
+    expect_poll "the Voice page is disabled" false ipc smoke readShownDescendant window vgs.settings PluginPage editable
+    expect_poll "the disabled page has no Needs attention group" absent ipc smoke sectionSpan window vgs.settings "Needs attention"
+  fi
   [[ $failures == "$before" ]] || return 1
   notice_banner_take disabled-setup "$settings_surface"
   settings_close
@@ -123,17 +134,21 @@ notice_banner_network_mock() {
 }
 
 notice_banner_network() {
-  local wifi='{"kind":"connect","key":"[\"wlan0\",\"VGS Smoke Wi-Fi\"]"}'
+  local wifi='{"kind":"connect","key":"[\"wlan0\",\"VGS Smoke Wi-Fi\"]"}' before="$failures"
   device_reply systemctl 0 $'LoadState=loaded\nActiveState=active' show --property=LoadState --property=ActiveState NetworkManager.service
   device_reply nmcli 0 'org.freedesktop.NetworkManager.network-control:yes' -t -f PERMISSION,VALUE general permissions
   if [[ ${notice_banner_network_prepared:-false} == false ]]; then
-    local before="$failures"
     expect "the network fixture advertises a saved connection" ok notice_banner_network_mock prepare
     [[ $failures == "$before" ]] || return 1
     notice_banner_network_prepared=true
   fi
   expect "the network fixture refuses that connection" ok notice_banner_network_mock refuse-connect
   notice_banner_enable vgs.network
+  # The saved list can draw before the service and permission probes finish.
+  expect "Network refreshes its private service readings" ok ipc vgs.network invoke refresh ''
+  expect_poll "Network reads its allowed permission" '"allowed"' ipc smoke readInstance service vgs.network access
+  expect_poll "Network reads its running private service" '"running"' ipc smoke readInstance service vgs.network serviceState
+  [[ $failures == "$before" ]] || return 1
   notice_banner_pane vgs.network
   expect_poll "the saved Wi-Fi connection is listed" '[["VGS Smoke Wi-Fi", "Wpa2Psk", true]]' network_shot_names
   expect "Network attempts the saved connection" ok ipc vgs.network invoke action "$wifi"
@@ -279,6 +294,10 @@ notice_banner_updates() {
   updates_snapshot_plant
   notice_banner_enable vgs.updates
   expect_poll "Updates reads its fresh snapshot" 6 updates_pending
+  # The offline helper republishes through the held provider. The scene
+  # may have inherited another plugin's hold or an earlier Updates instance.
+  shots_baseline_safety expect "the Updates provider is held for its failed banner" held ipc smoke holdStatus service vgs.updates
+  [[ $failures == "$before" ]] || return 1
   shots_baseline_safety updates_flyout_open_offline || return 1
   expect_poll "the Updates window maps" open updates_window
   notice_banner_updates_outcome failed "$title" "$message" || { fail "the failed update outcome could not be written"; return 1; }

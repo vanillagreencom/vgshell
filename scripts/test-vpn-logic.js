@@ -939,9 +939,10 @@ function suite(logic, service = serviceSource) {
         assert.equal(displayed(view), problem, portal + " with an unavailable profile list");
     }
     // The kill switch's entries publish through the same callback, the
-    // Setup entry only once the step's first probe answered.
+    // step only once the step's first probe answered.
     // Each entry as [tone, action offered, available], or undefined.
-    for (const [step, setup] of [[undefined, undefined], [{ state: "needed", reason: "not-set-up" }, ["warning", true, true]],
+    for (const [step, setup] of [[undefined, undefined], [{ state: "needed", reason: "not-set-up" }, ["info", true, true]],
+        [{ state: "needed", reason: "units-failed" }, ["warning", true, true]],
         [{ state: "ready", reason: "granted" }, ["ok", false, true]], [{ state: "denied", reason: "nixos-unsupported" }, ["warning", false, false]],
         [{ state: "unknown", reason: "system-undetected" }, ["warning", false, false]]]) {
         values = {};

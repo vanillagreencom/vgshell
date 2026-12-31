@@ -15,7 +15,6 @@ const widgetSource = fs.readFileSync(path.join(path.dirname(file), "Widget.qml")
 const pluginLogic = load(path.join(repo, "shell", "Core", "PluginLogic.js"));
 const pageReference = load(path.join(repo, "shell", "Commons", "PageReference.js"));
 const setup = load(path.join(repo, "shell", "Commons", "SetupState.js"));
-const steps = load(path.join(repo, "shell", "plugins", "vgs.settings", "Steps.js"), { "qs.Commons 1.0": { SetupState: setup } });
 const running = { enabled: true, startState: "running" };
 const voiceJudged = pluginLogic.validateManifest(JSON.parse(fs.readFileSync(path.join(path.dirname(file), "manifest.json"), "utf8")), path.dirname(file));
 assert.ok(voiceJudged.ok, `the Voice manifest is accepted: ${voiceJudged.error}`);
@@ -45,7 +44,7 @@ function verifyRecovery(logic, source, model = load(dictationModelFile), ownerSo
     }), waiting: null, Qt: { callLater: fn => deferred.push(fn) } };
     owner.root = owner;
     vm.runInNewContext(ownerRun[0], owner);
-    const world = { VoiceLogic: logic, voxtypePresent: true, ownDictation: false, dictation: "idle", recoveryRequested: false,
+    const world = { VoiceLogic: logic, SetupState: setup, voxtypePresent: true, ownDictation: false, dictation: "idle", recoveryRequested: false,
       setupValue: logic.setupState(readsReady, "ready"), publish: () => {}, publishModel: () => {},
       console: { warn: () => {}, error: value => assert.fail(value) }, shell: {
         dictation: { start: mode => event("start", "vgs.voice", mode).answer, stop: () => event("stop", "vgs.voice").answer },
@@ -113,7 +112,7 @@ function verifyRecovery(logic, source, model = load(dictationModelFile), ownerSo
       same(deliveries, [], "old delivery cannot reach a new recording");
     } else if (["failed", "stopped", ""].includes(ending)) {
       assert.equal(world.dictation, "idle", "failure hides stale display");
-      same(pages, [["vgs.voice", "Setup"]], "failed recovery opens its actionable correction");
+      same(pages, [["vgs.voice", "Settings/Attention"]], "failed recovery opens its actionable correction");
       assert.equal(world.setupValue.action, "setup");
     } else {
       assert.equal(world.dictationState.holder, "", ending + ": progressing engine starts no recording");
@@ -138,20 +137,20 @@ function verifyStartCorrection(source, manifest) {
   assert.ok(registration && widgetToggle, "the service and widget entry points exist");
   assert.ok(manifest.capabilities.includes("surfaces"), "the service receives the page route");
   for (const [label, daemon, reads, answer, tab, action, tone = "warning"] of [
-    ["failed daemon", "failed", readsReady, "refused: dictation=daemon-failed", "Setup", "setup"],
-    ["failed setup read", "failed", null, "refused: dictation=daemon-failed", "Setup", "setup"],
-    ["missing model", "absent", readsMissing, "refused: dictation=daemon-absent", "Setup", "setup"],
-    ["absent daemon", "absent", readsReady, "refused: dictation=daemon-absent", "Setup", "setup"],
-    ["foreign daemon", "elsewhere", readsReady, "refused: dictation=daemon-elsewhere", "Setup", "stop"],
-    ["foreign daemon before setup", "elsewhere", readsMissing, "refused: dictation=daemon-elsewhere", "Setup", "stop"],
+    ["failed daemon", "failed", readsReady, "refused: dictation=daemon-failed", "Settings/Attention", "setup"],
+    ["failed setup read", "failed", null, "refused: dictation=daemon-failed", "Settings/Attention", "setup"],
+    ["missing model", "absent", readsMissing, "refused: dictation=daemon-absent", "Settings/Attention", "setup"],
+    ["absent daemon", "absent", readsReady, "refused: dictation=daemon-absent", "Settings/Attention", "setup"],
+    ["foreign daemon", "elsewhere", readsReady, "refused: dictation=daemon-elsewhere", "Settings/Attention", "stop"],
+    ["foreign daemon before setup", "elsewhere", readsMissing, "refused: dictation=daemon-elsewhere", "Settings/Attention", "stop"],
     ["ready daemon", "ready", readsReady, "ok", "", ""],
     ["another holder", "ready", readsReady, "refused: dictation=busy holder=acme.dictation", "", ""],
     ["transcribing", "ready", readsReady, "refused: dictation=engine-busy state=transcribing", "", ""],
-    ["starting daemon", "starting", null, "refused: dictation=daemon-starting", "Setup", "", "info"],
-    ["starting daemon after setup read", "starting", readsReady, "refused: dictation=daemon-starting", "Setup", "", "info"]
+    ["starting daemon", "starting", null, "refused: dictation=daemon-starting", "Settings/Attention", "", "info"],
+    ["starting daemon after setup read", "starting", readsReady, "refused: dictation=daemon-starting", "Settings/Attention", "", "info"]
   ]) {
     const pages = [], starts = [], stops = [], warnings = [], handlers = {}, values = {};
-    const world = { VoiceLogic: logic, registeredWith: null, voxtypePresent: true,
+    const world = { VoiceLogic: logic, SetupState: setup, registeredWith: null, voxtypePresent: true,
       daemon, dictationState: Object.assign(lent(daemon, "idle", label === "another holder" ? "acme.dictation" : ""), { setup: reads }),
       setupValue: logic.setupState(readsReady, "ready"),
       Qt: { callLater: () => {} }, osdLayer: {}, readFeedback: () => {}, chooseFeedback: () => {},
@@ -215,7 +214,7 @@ function verifyRefreshSetup(logic, source) {
     ["restart completes", ready, [["starting", null, "info", ""], ["starting", readsReady, "info", ""], ["ready", readsReady, "ok", ""]]]
   ]) {
     const published = [];
-    const world = { VoiceLogic: logic, voxtypePresent: true, dictationState: null, daemon: "", setupValue: initial };
+    const world = { VoiceLogic: logic, SetupState: setup, voxtypePresent: true, dictationState: null, daemon: "", setupValue: initial };
     world.publish = (key, value) => {
       assert.ok(["setup", "otherService"].includes(key), label + ": only the declared setup and service statuses are published");
       assert.equal(pluginLogic.statusValueFits("state", value), true, label + ": the real status judge accepts the published value");
@@ -297,8 +296,7 @@ function verify(logic) {
   for (const daemon of ["failed", ""])
     same(logic.setupState({ present: false }, daemon), { hidden: true, lines: [], action: "", engine: "parakeet", model: "parakeet-tdt-0.6b-v3" }, `setupState: voxtype not found, daemon ${JSON.stringify(daemon)}, hides the entry`);
   // The published step without voxtype, for each daemon word: To do, with
-  // a hint, offering Review, the one install action, on its own row while
-  // voxtype is missing. The real status judge admits it for the shipped
+  // a hint, waiting for the rows of the missing tools. The real status judge admits it for the shipped
   // manifest's step.
   const voxtypeMissing = pluginLogic.requirementRows(voiceJudged.manifest, ["voxtype", "voxtype-audio-bridge"], {});
   for (const daemon of Object.keys(logic.DAEMON_LINES)) {
@@ -309,19 +307,19 @@ function verify(logic) {
     assert.equal(pluginLogic.statusWrite(voiceJudged.manifest, {}, "setup", value).ok, true, label + ": the status judge admits the value");
     const row = pluginLogic.statusRows(voiceJudged.manifest, { setup: value }).find(entry => entry.key === "setup");
     assert.equal(setup.stepReading(row, running, []), "todo", label + ": the step reads To do");
-    same((steps.stepButton(row, voxtypeMissing) || {}).kind, "tools", label + ": the step's row offers Review");
+    same(setup.setupProblems([row], voxtypeMissing, running).map(problem => [problem.key, problem.kind]), [["tool:voxtype", "todo"], ["tool:voxtype-audio-bridge", "todo"], ["setup", "waiting"]], label + ": the step waits for its tools, whose rows install them");
   }
   // Another voxtype in the daemon's place: the step reads Not available,
-  // offers no action of its own and raises no Setup needed, and its hint
-  // names the Setup step that offers Stop the other voxtype beside it, by
+  // offers no action of its own and counts as no problem, and its hint
+  // names the step that offers Stop the other voxtype beside it, by
   // its declared label, so one cause draws one To do step.
   const stop = logic.setupPublished(logic.setupState(readsMissing, "elsewhere"));
-  same([stop.available, stop.action], [false, false], "setupPublished: another voxtype offers no Setup action");
+  same([stop.available, stop.action], [false, false], "setupPublished: another voxtype offers no action");
   assert.equal(pluginLogic.statusWrite(voiceJudged.manifest, {}, "setup", stop).ok, true, "setupPublished: another voxtype: the status judge admits the value");
   const stopRow = pluginLogic.statusRows(voiceJudged.manifest, { setup: stop }).find(entry => entry.key === "setup");
-  same([setup.stepReading(stopRow, running, []), setup.setupNeeds([stopRow], [], running)], ["unavailable", false], "setupPublished: another voxtype: the step reads Not available");
+  same([setup.stepReading(stopRow, running, []), setup.attentionCount(setup.setupProblems([stopRow], [], running))], ["unavailable", 0], "setupPublished: another voxtype: the step reads Not available");
   const otherService = voiceJudged.manifest.status.otherService;
-  same([otherService.setup, stop.hint.includes(otherService.label)], [true, true], "setupPublished: another voxtype's hint names the Setup step that stops it");
+  same([otherService.setup, stop.hint.includes(otherService.label)], [true, true], "setupPublished: another voxtype's hint names the step that stops it");
   for (const [name, reads, daemon, action] of [["a missing model offers Set up", readsMissing, "ready", true], ["ready offers nothing", readsReady, "ready", false]]) {
     const value = logic.setupPublished(logic.setupState(reads, daemon));
     same([value.action, Object.hasOwn(value, "hint")], [action, false], `setupPublished: ${name}`);
@@ -435,12 +433,11 @@ function verify(logic) {
   for (const problem of problems) assert.equal(typeof logic.FEEDBACK_PROBLEMS[problem], "string", `FEEDBACK_PROBLEMS has ${JSON.stringify(problem)}`);
   same(Object.keys(logic.FEEDBACK_PROBLEMS).sort(), [...problems].sort(), "FEEDBACK_PROBLEMS holds no line a run cannot end with");
   same(Object.keys(logic.FEEDBACK_PROBLEMS).filter(problem => (logic.FEEDBACK_PROBLEMS[problem] === "") !== (problem === "")), [], "each problem but none has a line");
-  // The lines that send the user to the Voice page link to the tab that
-  // holds the step: Setup holds Install all missing and Set up, Settings
-  // holds Configure.
+  // The lines that send the user to the Voice page link to what fixes them:
+  // the missing tools, the step with Set up, and Settings with Configure.
   const target = problem => { const found = pageReference.parse(logic.FEEDBACK_PROBLEMS[problem]); return [found.page, found.tab]; };
-  same(target("missing"), ["vgs.voice", "Setup"], "voxtype missing links to the Setup tab");
-  same(target("no-config"), ["vgs.voice", "Setup"], "no config links to the Setup tab");
+  same(target("missing"), ["vgs.voice", "Settings/Attention"], "voxtype missing links to the group that installs it");
+  same(target("no-config"), ["vgs.voice", "Settings/setup"], "no config links to its step");
   same(target("link"), ["vgs.voice", "Settings"], "a linked config links to the Settings tab");
 }
 
@@ -448,7 +445,7 @@ verify(load(file));
 
 const controls = [
   ["complete setup reports success before child readiness", '    if (daemon === "starting") return { tone: "info", text: "Checking", lines: [], action: "", engine: engine, model: model };\n', ""],
-  ["voxtype missing names the page in plain words", "Install it on the [Voice page](page:vgs.voice/Setup).", "Install it on the Voice Settings page."],
+  ["voxtype missing names the page in plain words", "Install it on the [Voice page](page:vgs.voice/Settings/Attention).", "Install it on the Voice Settings page."],
   ["a linked config links to the Details tab", "Use Configure on the [Voice page](page:vgs.voice/Settings).", "Use Configure on the [Voice page](page:vgs.voice/Details)."],
   ["the phase is read whatever the holder", "if (state.holder === HOLDER) return { own: true, phase: state.phase };", "if (state.holder !== \"\") return { own: true, phase: state.phase };"],
   ["Voice's own recording reads idle", "if (state.holder === HOLDER) return { own: true, phase: state.phase };", ""],
@@ -582,7 +579,7 @@ assert.ok(judgedVoice.ok, "the Voice manifest supplies the correction route");
 verifyStartCorrection(serviceSource, judgedVoice.manifest);
 verifyRecovery(load(file), serviceSource);
 const recoveryControls = [
-  ["service", "failed recovery opens its correction", '            if (dictationState.daemon === "failed") shell.surfaces.openPage(VoiceLogic.HOLDER, "Setup");', '            if (false) shell.surfaces.openPage(VoiceLogic.HOLDER, "Setup");'],
+  ["service", "failed recovery opens its correction", '            if (dictationState.daemon === "failed") shell.surfaces.openPage(VoiceLogic.HOLDER, "Settings/" + SetupState.ATTENTION_KEY);', '            if (false) shell.surfaces.openPage(VoiceLogic.HOLDER, "Settings/" + SetupState.ATTENTION_KEY);'],
   ["service", "recovery remembers the refused start", '        recoveryRequested = answer.indexOf("refused: dictation=engine-busy state=") === 0;', '        recoveryRequested = false;'],
   ["owner", "cancelled result cannot be delivered after recovery or a new start", 'if (root.model.delivery === delivery) done(effect.result);', 'if (true) done(effect.result);'],
   ["model", "idle recovery retires delayed results", '        if (t.reconciling && read === "idle") t.delivery += 1;', '        if (false) t.delivery += 1;'],
@@ -614,7 +611,7 @@ const startControls = [
   ["the pending correction is not opened", ' || answer === "refused: dictation=daemon-starting"', ""],
   ["the correction is not opened", "            shell.surfaces.openPage(", "            if (false) shell.surfaces.openPage("],
   ["the correction uses stale Ready", "            refreshSetup();\n            shell.surfaces.openPage(", "            if (false) refreshSetup();\n            shell.surfaces.openPage("],
-  ["the correction opens Details", '            refreshSetup();\n            shell.surfaces.openPage(VoiceLogic.HOLDER, "Setup");', '            refreshSetup();\n            shell.surfaces.openPage(VoiceLogic.HOLDER, "Details");']
+  ["the correction opens Details", '            refreshSetup();\n            shell.surfaces.openPage(VoiceLogic.HOLDER, "Settings/" + SetupState.ATTENTION_KEY);', '            refreshSetup();\n            shell.surfaces.openPage(VoiceLogic.HOLDER, "Details");']
 ];
 const startTemp = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "voice-start-control-"));
 try {

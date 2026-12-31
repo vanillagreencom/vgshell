@@ -2624,7 +2624,7 @@ function snapshot(dirs) {
     return files;
 }
 
-// What the Google Drive Settings Setup tab and Details page read from the
+// What Google Drive's Settings and Details tabs read from the
 // runner's status record and probe, through the plugin's own judge.
 function setupValues(w, runner) {
     const statusOut = cli(w, ["status"], runner);

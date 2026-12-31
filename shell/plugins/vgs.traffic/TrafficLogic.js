@@ -209,10 +209,10 @@ function commandLine(text) {
 // the system's trusted folders (bin/vgshell-system capture_binary), so an
 // absent step reads by the requirement, decided once here: while the scan
 // reads bandwhich missing, the step names the one install action
-// (`action: "tools"`, PluginLogic.STATUS_TOOLS_ACTION), whose Review on
-// its row installs it; while the scan finds bandwhich, it lies outside
-// those folders. Each other state that offers no action reads Not
-// available on Setup, its hint saying why and what changes that
+// (`action: "tools"`, PluginLogic.STATUS_TOOLS_ACTION), which the
+// tool's own row installs; while the scan finds bandwhich, it lies outside
+// those folders. Each other state that offers no action
+// has a hint saying why and what changes that
 // (PluginLogic.statusDeclarationFits); the core probes the step again
 // after each plugin scan, which each Settings open asks for.
 // null, which clears the entry, while the step has no reading, before the

@@ -26,8 +26,9 @@
 # captures the default scenes that the selected tree ships. --rev uses this
 # checkout's runner and scenes with the revision's product and plugin fixtures.
 #
-# --pages LIST selects plugin IDs and optional :settings, :setup or
-# :details tabs in the plugin-pages scene. --info LIST selects ID:KEY
+# --pages LIST selects plugin IDs and optional :settings or
+# :details tabs in the plugin-pages scene, plus :setup on a before tree.
+# --info LIST selects ID:KEY
 # explainer dialogs. --click PANE follows the explainer's page link in its
 # light pass. Include light in --modes for this check with --rev.
 #
@@ -631,22 +632,27 @@ has_add_key=false
 tree_has shell/plugins/vgs.settings/StatusLine.qml 'text: "Add key"' && has_add_key=true
 keys_action=Connect
 ! "$has_add_key" || keys_action="Add key"
-# A tree whose plugin page has a Setup tab draws a plugin's setup steps,
-# stored keys, setup screens and, beside them, its Requirements there; an
-# older tree draws the first three on Settings. page_setup moves the open
-# page to the tab that draws them.
+# Before pictures use the Setup tab when the captured tree has it.
 has_setup_tab=false
 tree_has shell/plugins/vgs.settings/Steps.js "function setupTab(" && has_setup_tab=true
+settings_setup() {
+  settings_tab_click Setup || return 1
+  expect_poll "the plugin page shows Setup" Setup settings_tab_text
+}
 page_setup() {
   if "$has_setup_tab"; then settings_setup; return; fi
-  settings_tab_click Settings || fail "the click on the Settings tab failed"
-  expect_poll "the plugin page shows Settings" 0 settings_tab
+  settings_settings
 }
-# The published status row names its placement. Optional actions can stay
-# on Details even when required tools give the plugin a Setup tab.
 # status_tab ID KEY prints the tab that draws it; page_status moves there.
 status_tab() { # ID KEY
-  status_row "$1" "$2" | py_reply 'import json,sys; r=json.load(sys.stdin); print("Settings" if r.get("setting") else "Setup" if r.get("setup") or r.get("step") else "Details")'
+  status_row "$1" "$2" | py_reply 'import json,sys
+r=json.load(sys.stdin)
+if r.get("setting") or r.get("settings") and sys.argv[1]=="false":
+    print("Settings")
+elif r.get("setup") or r.get("step"):
+    print("Setup" if sys.argv[1]=="true" else "Settings")
+else:
+    print("Details")' "$has_setup_tab"
 }
 page_status() { # ID KEY
   local tab
@@ -1004,18 +1010,20 @@ hover_text() {
 park_pointer() {
   hover "$((mon_w - 2))" "$((mon_h - 2))" || fail "parking the pointer failed"
 }
-# link_hover_shot NAME TEXT: the Settings window with the pointer on the
-# RowAction link TEXT of the shown page, read hovered, for a link's hover
-# look beside the page's rest shot.
+# link_hover_shot NAME TEXT [TYPE]: the Settings window with the pointer on
+# the link or guide button, once the control reports the hover.
 link_hover_shot() {
-  hover_on "the pointer rests on the $2 link" "$settings_kind" vgs.settings RowAction "$2" "$settings_surface" && take_posed "$1"
+  local type="${3:-RowAction}" kind=link
+  if [[ $type == Button ]]; then kind=button; fi
+  hover_on "the pointer rests on the $2 $kind" "$settings_kind" vgs.settings "$type" "$2" "$settings_surface" && take_posed "$1"
   park_pointer
 }
-# link_focus_shot NAME TEXT: the Settings window with Tab's focus on the
-# RowAction link TEXT of the shown page, up to 40 presses, each waiting up
-# to 1 s for the focused item's reading to move.
+# link_focus_shot NAME TEXT [TYPE]: Tab to the same control, up to 40
+# presses, each waiting up to 1 s for the focused item's reading to move.
 link_focus_shot() {
-  local want="[\"RowAction\",\"$2\"]" at before
+  local type="${3:-RowAction}" kind=link at before
+  if [[ $type == Button ]]; then kind=button; fi
+  local want="[\"$type\",\"$2\"]"
   park_pointer
   at="$(ipc smoke activeFocusItem "$settings_kind" vgs.settings)" || at=unreadable
   for _ in $(seq 1 40); do
@@ -1028,8 +1036,8 @@ link_focus_shot() {
       sleep 0.1
     done
   done
-  if [[ $at != "$want" ]]; then fail "Tab never reached the $2 link: $at"; return 1; fi
-  ok "Tab reaches the $2 link"
+  if [[ $at != "$want" ]]; then fail "Tab never reached the $2 $kind: $at"; return 1; fi
+  ok "Tab reaches the $2 $kind"
   take_posed "$1"
 }
 # word_hover_shot NAME TEXT: the theme browser with the pointer on its
@@ -1270,7 +1278,7 @@ plugin_page_shots() {
     setup)
       tabs="$(ipc smoke itemValues "$settings_kind" vgs.settings TabPages model | py_reply 'import json,sys; rows=json.load(sys.stdin); print("unreadable" if len(rows)!=1 or not isinstance(rows[0].get("model"),list) else "setup" if "Setup" in rows[0]["model"] else "absent")')" || { fail "the $id tab strip is unreadable"; return; }
       [[ $tabs != unreadable ]] || { fail "the $id tab strip is unreadable"; return; }
-      if [[ $tabs == setup ]]; then settings_setup; shown=Setup; fi ;;
+      if [[ $tabs == setup ]]; then settings_setup || return 1; shown=Setup; fi ;;
     details) page_details; shown=Details ;;
     settings) ;;
     *) fail "the requested tab is unknown: $requested"; return ;;
@@ -1376,7 +1384,7 @@ hover_card() {
   return 1
 }
 
-setup_tab_page() { # ID
+settings_open_plugin_page() { # ID
   expect "the window opens the $1 page" ok ipc smoke invokeInstance "$settings_kind" vgs.settings openPlugin "$1"
   expect_poll "the $1 page is shown" "\"$1\"" settings_page
 }
@@ -1828,7 +1836,7 @@ held_status_set() { # KEY JSON
 }
 
 # The Jarvis page's row actions, the daemon ready over the J09 world as the
-# settings scene enables it: the Settings tab's Setup section, then two
+# settings scene enables it: the steps on the plugin page, then two
 # places of the Details tab whose status lines offer a step, the Browser
 # driver line and the AI model section. Each shot puts its anchor `margin`
 # px under the scroll area's top through the probe's scrollTo, so the
@@ -1863,9 +1871,61 @@ jarvis_anchor_shot() {
 # an InfoButton where the row's entry carries `info`.
 jarvis_label_shot() { jarvis_anchor_shot "$1" DisplayedText "$2" "${3:-12}"; }
 
-# Whether the Setup tab draws its steps: the required AI model and Voice
-# rows by manifest key, once each with a chip.
-jarvis_setup_drawn() { ipc smoke setupRows "$settings_kind" vgs.settings | py_reply 'import json,sys; t=sys.stdin.read(); r=json.loads(t) if t.startswith("[") else []; print(all([x["key"] for x in r if x["chips"]].count(k) == 1 for k in ("setupModel", "setupVoice")))'; }
+# The before tree has a permanent Setup section. On Settings, the group
+# disappears once the work is done. Frame the named section in that case.
+jarvis_attention_shot() { # NAME SECTION_WHEN_READY
+  local section=Setup span
+  if ! "$has_setup_tab"; then
+    span="$(ipc smoke sectionSpan "$settings_kind" vgs.settings "Needs attention")" || {
+      fail "the Jarvis attention group could not be read"
+      return 1
+    }
+    case "$span" in
+      \[*) section="Needs attention" ;;
+      absent) section="$2" ;;
+      *) fail "the Jarvis attention group is unreadable: $span"; return 1 ;;
+    esac
+  fi
+  jarvis_anchor_shot "$1" SectionHeader "$section"
+}
+
+# A completed Home folder step leaves the group. Its setting and the
+# package and instructions readings stay together under Home.
+jarvis_home_step_shot() { # NAME
+  local drawn
+  drawn="$(ipc smoke setupRows "$settings_kind" vgs.settings | py_reply 'import json,sys
+print(sum(row["key"] == "setupHome" for row in json.load(sys.stdin)))')" || {
+    fail "the Home folder step could not be read"
+    return 1
+  }
+  if [[ $drawn == 1 ]]; then
+    jarvis_label_shot "$1" "$(jarvis_status_label setupHome)" 96
+  elif [[ $drawn == 0 ]] && ! "$has_setup_tab"; then
+    jarvis_anchor_shot "$1" SectionHeader Home
+  else
+    fail "the Home folder step count is $drawn"
+    return 1
+  fi
+}
+
+# AI model and Voice each draw once while they need attention. A before
+# tree keeps both steps, including their chips, after they are done.
+jarvis_setup_drawn() {
+  local status
+  status="$(ipc smoke statusValues vgs.jarvis)" || return 1
+  ipc smoke setupRows "$settings_kind" vgs.settings | py_reply 'import json,sys
+rows=json.load(sys.stdin)
+status=json.loads(sys.argv[1])
+def drawn(key):
+    found=[row for row in rows if row["key"]==key]
+    if sys.argv[2]=="true":
+        return len(found)==1 and bool(found[0]["chips"])
+    step=status.get(key)
+    if not isinstance(step,dict) or "tone" not in step:
+        return False
+    return len(found)==(0 if step["tone"]=="ok" else 1)
+print(all(drawn(key) for key in ("setupModel","setupVoice")))' "$status" "$has_setup_tab"
+}
 
 jarvis_select_list_open() { ipc smoke readMatchingDescendant "$settings_kind" vgs.settings Select currentText "$1" listOpen; }
 
@@ -1879,7 +1939,7 @@ jarvis_voice_page() { # LABEL
   expect "the window opens the Jarvis page $1" ok ipc smoke invokeInstance "$settings_kind" vgs.settings openPlugin vgs.jarvis
   expect_poll "the Jarvis page is shown $1" '"vgs.jarvis"' settings_page
   page_setup
-  expect_poll "the Jarvis Setup section draws its rows $1" True jarvis_setup_drawn
+  expect_poll "the Jarvis page shows its AI model and Voice steps as needed $1" True jarvis_setup_drawn
 }
 
 # The mapped floating terminal's whole hyprctl client entry.
@@ -1958,43 +2018,47 @@ jarvis_status_text() { # KEY
   ipc smoke jarvisProcess | py_reply 'import json,sys; v=json.load(sys.stdin)["status"].get(sys.argv[1]); print(v["text"] if isinstance(v, dict) and "text" in v else "pending")' "$1"
 }
 
-# voice_setup_press LABEL: Set up pressed on the Settings window, through
-# the manager's openTui as its Setup button hands it on (harness.sh's
-# settings_open_tui), or, for a tree whose Voice dictates through the
-# core, through the manager's act on the setup entry (settings_act), then
-# the window hidden, so the shot shows what the press raised over the
-# desktop.
-voice_setup_press() { # LABEL
+# Press the button the captured tree draws. The before tree routes its
+# action through the manager, including its separate Voice terminal.
+voice_setup_press() { # LABEL [BUTTON]
+  local key=setup state=needed
+  case "${2:-}" in
+    Install) state=missing ;;
+    "Stop the other voxtype") state=elsewhere; key=otherService ;;
+  esac
   expect "$1: the Settings window opens" ok ipc shell summon "$settings_kind" vgs.settings '{}'
   expect_poll "$1: the Settings window maps" 1 settings_count
-  if voice_dictates; then
-    shots_baseline_safety expect "$1: the setup step is answered" ok settings_act vgs.voice setup
+  if ! "$has_setup_tab"; then
+    settings_open_plugin_page vgs.voice
+    page_setup
+    expect_poll "$1: Voice draws the $state state" "$state" voice_setup_state
+    settings_press "${2:-Set up}" || { fail "$1: the Voice button could not be pressed"; return 1; }
+  elif voice_dictates; then
+    shots_baseline_safety expect "$1: the setup step is answered" ok settings_act vgs.voice "$key"
   else
     shots_baseline_safety expect "$1: Set up is answered" ok settings_open_tui vgs.voice setup
   fi
   settings_close
 }
 
-# voice_setup_page LABEL SHOT CHIP: the Settings window opened on Voice's
-# page, scrolled so the Setup tab's sections, the button row included, are
-# in view once every status row is reported, shot as SHOT with the pointer
-# parked, then hidden. On a tree whose Voice puts its setup
-# state in the Setup group, the shot waits for the section's chip to read
-# CHIP; an older tree draws none.
-voice_setup_page() { # LABEL SHOT CHIP
+# Wait for the requested state, including the absence of Needs attention
+# once the new page has no work left.
+voice_setup_page() { # LABEL SHOT STATE
   expect "$1: the Settings window opens on Voice's page" ok ipc shell summon "$settings_kind" vgs.settings '{"plugin":"vgs.voice"}'
   expect_poll "$1: the Settings window maps" 1 settings_count
   expect_poll "$1: Voice's page is shown" '"vgs.voice"' settings_page
-  if [[ $3 == none ]]; then
+  if [[ $3 == missing ]] && voice_dictates; then
     expect_poll "$1: Voice publishes setup and otherService without voxtype" '["otherService", "setup"]' voice_setup_status_keys
   fi
   expect_poll "$1: Voice's status is reported" True page_reported vgs.voice
   page_setup
-  if grep -qF '"group": "Setup"' "$tree/shell/plugins/vgs.voice/manifest.json"; then
-    expect_poll "$1: the Setup section's chip reads $3" "$3" voice_setup_chip
+  expect_poll "$1: Voice draws the $3 state" "$3" voice_setup_state
+  if [[ $3 == ready ]] && ! "$has_setup_tab"; then
+    expect_poll "$1: the ready page has no Needs attention group" absent ipc smoke sectionSpan "$settings_kind" vgs.settings "Needs attention"
+  else
+    voice_setup_reveal || fail "$1: the setup work could not be scrolled into view"
+    expect_poll "$1: the setup work, including its buttons, is in view" in-view voice_setup_in_view
   fi
-  voice_setup_reveal || fail "$1: the Setup tab's sections could not be scrolled into view"
-  expect_poll "$1: the Setup tab's sections, their buttons included, are in view" in-view voice_setup_in_view
   park_pointer
   voice_take "$2"
   settings_close
@@ -2002,13 +2066,11 @@ voice_setup_page() { # LABEL SHOT CHIP
 
 voice_setup_status_keys() { ipc smoke readInstance "$settings_kind" vgs.settings plugins | py_reply 'import json,sys; r=[p for p in json.load(sys.stdin) if p["id"] == "vgs.voice"]; print(json.dumps(sorted(s["key"] for s in r[0]["status"])) if len(r) == 1 else "absent")'; }
 
-# voice_setup_span: the Setup tab's shown sections, Status, Setup and
-# Requirements, as one span, [top, bottom, contentY, height] as the
-# probe's sectionSpan reads each: the least top and the greatest bottom;
-# `absent` while none shows.
+# The before tree can draw more than one section.
 voice_setup_span() {
-  local title span spans=()
-  for title in Status Setup Requirements; do
+  local title span spans=() titles=("Needs attention")
+  if "$has_setup_tab"; then titles=(Status Setup Requirements); fi
+  for title in "${titles[@]}"; do
     span="$(ipc smoke sectionSpan "$settings_kind" vgs.settings "$title")" || return 1
     [[ $span == \[* ]] && spans+=("$span")
   done
@@ -2017,9 +2079,7 @@ s = [json.loads(v) for v in sys.argv[1:]]
 print(json.dumps([min(v[0] for v in s), max(v[1] for v in s), s[0][2], s[0][3]]) if s else "absent")' "${spans[@]}"
 }
 
-# voice_setup_reveal: the page's scroll area moved, through the probe's
-# scrollTo, so the Setup tab's sections' top and their bottom, the button
-# row, both lie in view: as far as their bottom needs, never past their top.
+# Scroll just enough to show the last button without hiding the heading.
 voice_setup_reveal() {
   local span y
   span="$(voice_setup_span)" && [[ $span == \[* ]] || return 1
@@ -2027,18 +2087,31 @@ voice_setup_reveal() {
   ipc smoke scrollTo "$settings_kind" vgs.settings "$y" >/dev/null
 }
 
-# `in-view` once the Setup tab's sections lie whole in the page's view,
+# `in-view` once the sections lie whole in the page's view,
 # else their span.
 voice_setup_in_view() { voice_setup_span | py_reply 'import json,sys; t=sys.stdin.read(); s=json.loads(t) if t.startswith("[") else None; print("in-view" if s is not None and s[0] >= s[2] - 0.5 and s[1] <= s[2] + s[3] + 0.5 else t.strip())'; }
 
-# The first chip text of the page's Status and Setup sections, `none`
-# when they draw none: the probe's setupSection answers `absent` while
-# neither shows, as Voice's page draws only Requirements then.
-voice_setup_chip() {
-  local reply
-  reply="$(ipc smoke setupSection "$settings_kind" vgs.settings)" || return 1
-  if [[ $reply == absent ]]; then echo none; return 0; fi
-  py_reply 'import json,sys; c=json.load(sys.stdin)["chips"]; print(c[0][0] if c else "none")' <<<"$reply"
+# The before tree retains Done steps. The new page shows each missing tool
+# or open action, then drops the group once Voice is ready.
+voice_setup_state() {
+  ipc smoke setupRows "$settings_kind" vgs.settings | py_reply 'import json,sys
+rows=json.load(sys.stdin)
+def offers(key, action):
+    return any(b["text"]==action and b["enabled"] for row in rows if row["key"]==key for b in row["buttons"])
+old=sys.argv[1]=="true"
+missing=any(row["key"]=="setup" and "Not installed" in row["lines"] for row in rows) if old else all(offers("tool:"+name, "Install") for name in ("voxtype","voxtype-audio-bridge"))
+if missing:
+    print("missing")
+elif offers("otherService", "Stop the other voxtype"):
+    print("elsewhere")
+elif offers("setup", "Set up"):
+    print("needed")
+elif old and any(row["key"]=="setup" and any(c[0]=="Done" for c in row["chips"]) for row in rows):
+    print("ready")
+elif not old and not any(row["kind"] for row in rows):
+    print("ready")
+else:
+    print("pending")' "$has_setup_tab"
 }
 
 # Whether Voice's own setup state offers Set up, as its service holds it.
@@ -2590,10 +2663,10 @@ cs_popover() {
 # cs_shots MODE STATE CAUSE [KIND]: once the code reads the published
 # values as CAUSE, and the last error as KIND when given, the bar with
 # the widget, its tooltip and its popover unless the code hides it, and
-# every screen of the Google Drive page's Settings, Setup and Details
-# tabs, each image named for its tab.
+# every screen of the Google Drive page, each image named for its tab.
 cs_shots() {
   local m="$1" s="$2" want="$3" fields=(cause) hidden box name f tab at
+  local guide="Open the step-by-step guide" guide_shown
   if [[ $# -gt 3 ]]; then want+=" $4"; fields+=(kind); fi
   expect "Google Drive reads its record again ($s)" ok ipc vgs.google-drive invoke refresh ""
   expect_poll "Google Drive's code reads the published values as $s" "$want" cs_code "${fields[@]}"
@@ -2612,18 +2685,44 @@ cs_shots() {
   fi
   expect "the Settings window opens ($s)" ok ipc shell summon "$settings_kind" vgs.settings '{}'
   expect_poll "the Settings window maps ($s)" 1 settings_count
-  for tab in settings setup details; do
+  local tabs=(settings)
+  if "$has_setup_tab"; then tabs+=(setup); fi
+  for tab in "${tabs[@]}" details; do
     plugin_page_shots "$m" vgs.google-drive "googledrive-$m-$s-page-$tab" "$tab"
+    if [[ $tab == settings && $cs_guide_step == True ]]; then
+      case "$s" in
+        1-first-run|2-no-keys) guide_shown=True ;;
+        3-no-pair) guide_shown=False ;;
+        *) continue ;;
+      esac
+      expect_poll "the Google Drive guide callout is visible ($s)" "$guide_shown" cs_guide_shown "$guide"
+    fi
   done
-  # With keys stored, the Setup tab's guide and key links, each under the
-  # pointer; its page-setup shot is their rest.
+  # With keys stored the guide moves to Details on trees that name its
+  # step. Earlier trees keep the guide link above the setup work.
   if [[ $s == 3-no-pair ]]; then
-    settings_setup
-    at="$(ipc smoke scrollTo "$settings_kind" vgs.settings 0)" && [[ $at == "["* ]] || fail "the Google Drive Setup tab did not scroll to its top: ${at:-no reply}"
-    link_hover_shot "googledrive-$m-$s-page-setup-hover-guide" "Open the step-by-step guide"
-    link_hover_shot "googledrive-$m-$s-page-setup-hover-replace" Replace
-    link_focus_shot "googledrive-$m-$s-page-setup-focus-guide" "Open the step-by-step guide"
-    link_focus_shot "googledrive-$m-$s-page-setup-focus-replace" Replace
+    if [[ $cs_guide_step == True ]]; then
+      if ! at="$(ipc smoke revealText "$settings_kind" vgs.settings Button "$guide")" || [[ ! $at =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+        row_class=operation fail "the Google Drive Details tab did not reveal the guide: ${at:-no reply}"
+      fi
+      link_hover_shot "googledrive-$m-$s-page-details-hover-guide" "$guide" Button
+      link_focus_shot "googledrive-$m-$s-page-details-focus-guide" "$guide" Button
+    fi
+    page_setup
+    tab="${tabs[-1]}"
+    at="$(ipc smoke scrollTo "$settings_kind" vgs.settings 0)" && [[ $at == "["* ]] || fail "the Google Drive $tab tab did not scroll to its top: ${at:-no reply}"
+    if [[ $cs_guide_step == False ]]; then
+      link_hover_shot "googledrive-$m-$s-page-$tab-hover-guide" "$guide"
+    fi
+    # Needs attention can push the first Replace link below the guide's screen.
+    if ! at="$(ipc smoke revealText "$settings_kind" vgs.settings RowAction Replace)" || [[ ! $at =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+      row_class=operation fail "the Google Drive $tab tab did not reveal Replace: ${at:-no reply}"
+    fi
+    link_hover_shot "googledrive-$m-$s-page-$tab-hover-replace" Replace
+    if [[ $cs_guide_step == False ]]; then
+      link_focus_shot "googledrive-$m-$s-page-$tab-focus-guide" "$guide"
+    fi
+    link_focus_shot "googledrive-$m-$s-page-$tab-focus-replace" Replace
   fi
   box="$(one_window Plugins)"
   for f in "$SHOT_DIR/googledrive-$m-$s-page"*.png; do
@@ -2861,8 +2960,8 @@ voice_model_installed="$sandbox/voice-model-installed"
 # on a row, its catalog scrolled into view, a click on the vgs row held
 # behind a gate and the partial result the gate lets through. The stand-in
 # runner answers every apply with the exit code and result in
-# themes_answer, which change no theme, polls the gate every 50 ms for at
-# most 10 s and hands every other command to the real runner. The core
+# themes_answer only after release. If the gate stays closed for 120 s the
+# stand-in fails without a result. Other commands go to the real runner. The core
 # keeps the last apply result for the shell's life (ThemeRunner.qml), so
 # the scene ends on a second click answered with a quiet result, and the
 # next pass opens a panel that draws no line under the vgs row. For the

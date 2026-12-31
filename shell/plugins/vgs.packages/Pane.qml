@@ -174,49 +174,53 @@ FocusScope {
             title: "Updates"
             rowSpacing: Theme.stack.row
 
-            Field {
-                width: parent.width
-                visible: root.updateRow !== null
-                inline: true
-                label: "Check for updates"
-                hint: root.updateRow !== null && !root.updateRow.enabled ? "Updates must be on to change the options" : ""
-                Switch {
-                    id: updateToggle
-                    size: "sm"
-                    checked: root.updateRow !== null && root.updateRow.enabled
-                    onToggled: {
-                        const wanted = checked;
-                        checked = Qt.binding(() => root.updateRow !== null && root.updateRow.enabled);
-                        root.answered(root.shell.manager.setEnabled("vgs.updates", wanted));
+            GroupList {
+                boxed: true
+                padsRows: true
+                Field {
+                    width: parent.width
+                    visible: root.updateRow !== null
+                    inline: true
+                    label: "Check for updates"
+                    hint: root.updateRow !== null && !root.updateRow.enabled ? "Updates must be on to change the options" : ""
+                    Switch {
+                        id: updateToggle
+                        size: "sm"
+                        checked: root.updateRow !== null && root.updateRow.enabled
+                        onToggled: {
+                            const wanted = checked;
+                            checked = Qt.binding(() => root.updateRow !== null && root.updateRow.enabled);
+                            root.answered(root.shell.manager.setEnabled("vgs.updates", wanted));
+                        }
                     }
                 }
-            }
 
-            Label {
-                width: parent.width
-                role: "hint"
-                visible: root.updateRow === null
-                text: "Update options are available when the Updates plugin is installed."
-                wrapMode: Text.Wrap
-            }
+                Label {
+                    width: parent.width
+                    role: "hint"
+                    visible: root.updateRow === null
+                    text: "Update options are available when the Updates plugin is installed."
+                    wrapMode: Text.Wrap
+                }
 
-            Repeater {
-                id: updates
-                // Keyed ScriptModel keeps an editor's draft while another
-                // setting changes: https://quickshell.org/docs/v0.3.1/types/Quickshell/ScriptModel
-                model: ScriptModel { values: root.updateFields; objectProp: "key" }
-                SettingField {
-                    required property var modelData
-                    width: root.width
-                    pluginId: "vgs.updates"
-                    key: modelData.key
-                    spec: root.updateRow.schema[key]
-                    value: root.updateRow.settings[key]
-                    choices: root.updateRow.settingChoices[key] || []
-                    problem: spec.problem === undefined ? "" : root.updateRow.fieldProblems[key]
-                    editable: root.updateRow.enabled
-                    onApply: value => root.changeUpdate(key, value)
-                    onChoicesWanted: root.answered(root.shell.manager.refreshChoices(pluginId, spec.optionsFrom))
+                Repeater {
+                    id: updates
+                    // Keyed ScriptModel keeps an editor's draft while another
+                    // setting changes: https://quickshell.org/docs/v0.3.1/types/Quickshell/ScriptModel
+                    model: ScriptModel { values: root.updateFields; objectProp: "key" }
+                    SettingField {
+                        required property var modelData
+                        width: parent === null ? 0 : parent.width
+                        pluginId: "vgs.updates"
+                        key: modelData.key
+                        spec: root.updateRow.schema[key]
+                        value: root.updateRow.settings[key]
+                        choices: root.updateRow.settingChoices[key] || []
+                        problem: spec.problem === undefined ? "" : root.updateRow.fieldProblems[key]
+                        editable: root.updateRow.enabled
+                        onApply: value => root.changeUpdate(key, value)
+                        onChoicesWanted: root.answered(root.shell.manager.refreshChoices(pluginId, spec.optionsFrom))
+                    }
                 }
             }
         }
@@ -227,57 +231,61 @@ FocusScope {
             description: "The review runs only with paru. Yay keeps its own review menus."
             rowSpacing: Theme.stack.row
 
-            Field {
-                width: parent.width
-                inline: true
-                label: "Before installing"
-                hint: beforeInstalling.currentIndex === 2 ? "VGS asks each time. If no AI agent is available, it leaves review off by default."
-                    : "Asks first with a custom AUR command"
-                Select {
-                    id: beforeInstalling
-                    objectName: "packageReviewChoice"
-                    model: ["Review with an agent", "Install without review", "Automatic (review when an agent is available)"]
-                    currentIndex: root.review.enabled === true ? 0 : root.review.enabled === false ? 1 : 2
-                    onActivated: index => root.changeReview("enabled", index === 2 ? null : index === 0)
+            GroupList {
+                boxed: true
+                padsRows: true
+                Field {
+                    width: parent.width
+                    inline: true
+                    label: "Before installing"
+                    hint: beforeInstalling.currentIndex === 2 ? "VGS asks each time. If no AI agent is available, it leaves review off by default."
+                        : "Asks first with a custom AUR command"
+                    Select {
+                        id: beforeInstalling
+                        objectName: "packageReviewChoice"
+                        model: ["Review with an agent", "Install without review", "Automatic (review when an agent is available)"]
+                        currentIndex: root.review.enabled === true ? 0 : root.review.enabled === false ? 1 : 2
+                        onActivated: index => root.changeReview("enabled", index === 2 ? null : index === 0)
+                    }
                 }
-            }
 
-            Field {
-                width: parent.width
-                inline: true
-                label: "AI agent"
-                hint: "Automatic uses the first supported agent available on this computer"
-                Select {
-                    id: agent
-                    model: root.agentChoices
-                    textRole: "label"
-                    currentIndex: root.agentChoices.findIndex(choice => choice.value === (root.review.agent || ""))
-                    onActivated: index => root.changeReview("agent", root.agentChoices[index].value)
+                Field {
+                    width: parent.width
+                    inline: true
+                    label: "AI agent"
+                    hint: "Automatic uses the first supported agent available on this computer"
+                    Select {
+                        id: agent
+                        model: root.agentChoices
+                        textRole: "label"
+                        currentIndex: root.agentChoices.findIndex(choice => choice.value === (root.review.agent || ""))
+                        onActivated: index => root.changeReview("agent", root.agentChoices[index].value)
+                    }
                 }
-            }
 
-            Field {
-                width: parent.width
-                inline: true
-                label: "Account"
-                hint: "Automatic uses the agent's own account"
-                Select {
-                    id: account
-                    objectName: "packageReviewAccount"
-                    model: root.accountChoices
-                    textRole: "label"
-                    currentIndex: root.accountChoices.findIndex(choice => choice.value === root.accountValue)
-                    onActivated: index => root.changeReview("account", root.accountChoices[index].value)
+                Field {
+                    width: parent.width
+                    inline: true
+                    label: "Account"
+                    hint: "Automatic uses the agent's own account"
+                    Select {
+                        id: account
+                        objectName: "packageReviewAccount"
+                        model: root.accountChoices
+                        textRole: "label"
+                        currentIndex: root.accountChoices.findIndex(choice => choice.value === root.accountValue)
+                        onActivated: index => root.changeReview("account", root.accountChoices[index].value)
+                    }
                 }
-            }
 
-            SettingField {
-                id: commandField
-                width: parent.width
-                key: "command"
-                spec: ({ type: "string", label: "Review command", description: "Custom… runs your own review command", info: "The command starts in its own review folder, or one fixed folder when it starts with claude.\nNeither folder holds updates or other reviews, so an agent with its own sandbox cannot change them.\nA claude or codex command uses the account above.\nWithout -p, claude asks before it reads review files or saves a verdict, unless your options decide.\nVGS does not restrict commands that have no sandbox.", presets: [{ value: "", label: "Use the AI agent above" }], allowCustom: true })
-                value: root.review.command || ""
-                onApply: value => root.changeReview("command", value)
+                SettingField {
+                    id: commandField
+                    width: parent.width
+                    key: "command"
+                    spec: ({ type: "string", label: "Review command", description: "Custom… runs your own review command", info: "The command starts in its own review folder, or one fixed folder when it starts with claude.\nNeither folder holds updates or other reviews, so an agent with its own sandbox cannot change them.\nA claude or codex command uses the account above.\nWithout -p, claude asks before it reads review files or saves a verdict, unless your options decide.\nVGS does not restrict commands that have no sandbox.", presets: [{ value: "", label: "Use the AI agent above" }], allowCustom: true })
+                    value: root.review.command || ""
+                    onApply: value => root.changeReview("command", value)
+                }
             }
         }
     }

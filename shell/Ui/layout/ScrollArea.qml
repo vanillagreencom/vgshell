@@ -116,10 +116,16 @@ Flickable {
 
     // Reveal clear of the fade bands, which would fade the item; an end the
     // view rests at has no band, and the clamp keeps its item flush there.
-    function reveal(item) {
+    // A page link names the start of its target. Keep that start below the
+    // pinned strip even when the whole section cannot fit there.
+    function reveal(item, keepStart = false) {
         if (item === null || item === undefined) return;
         const at = item.mapToItem(contentItem, 0, 0);
-        const y = KeyNavLogic.revealY(at.y - clipPadding, item.height, contentY, contentClip.height, Theme.focusRing.offset + Theme.focusRing.width + fadeExtent);
+        const margin = Theme.focusRing.offset + Theme.focusRing.width + fadeExtent;
+        const inset = keepStart ? effectiveFadeTopInset : 0;
+        const room = contentClip.height - inset;
+        const span = keepStart ? Math.min(item.height, Math.max(0, room - 2 * margin)) : item.height;
+        const y = KeyNavLogic.revealY(at.y - clipPadding - inset, span, contentY, room, margin);
         contentY = Math.max(0, Math.min(contentHeight - height, y));
     }
     function scrollBy(delta) {

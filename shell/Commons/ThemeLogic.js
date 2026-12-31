@@ -288,13 +288,10 @@ function keyHintBackgrounds(context) {
     }, []);
 }
 
-// Each part of the shared hint: its default ink, the token margin its
-// ink is solved to, and whether it draws on the cap's fill. `value` is a
-// field's bound key, which shows the field's value rather than a hint.
+// A field's bound key draws in the value ink with its own contrast margin.
 var KEY_HINT_PARTS = {
-    word: { ink: "text.keyHint.color", margin: "kbd.wordMargin", cap: false },
-    key: { ink: "kbd.foreground", margin: "kbd.capMargin", cap: true },
-    value: { ink: "kbd.valueForeground", margin: "kbd.valueMargin", cap: true }
+    key: { ink: "kbd.foreground", margin: "kbd.capMargin" },
+    value: { ink: "kbd.valueForeground", margin: "kbd.valueMargin" }
 };
 
 // Keep the shared default ink of PART unless this actual surface needs
@@ -306,7 +303,7 @@ function keyHintInk(values, context, part) {
     var ink = parseColor(valueAt(values, spec.ink));
     if (context === null) return ink;
     var fills = keyHintBackgrounds(context).map(function (fill) {
-        return spec.cap ? overlay(parseColor(values.kbd.background), fill) : fill;
+        return overlay(parseColor(values.kbd.background), fill);
     });
     var margin = valueAt(values, spec.margin);
     var holds = function (color) { return fills.every(function (fill) { return contrastRatio(overlay(color, fill), fill) >= margin; }); };
@@ -361,7 +358,7 @@ function keyHintResolver(values) {
 
 // Text drawn at rest must meet WCAG 2.2 SC 1.4.3 AA for normal-size text
 // on each resting surface. Inactive controls and hover surfaces are exempt.
-// `color.accent` draws text roles such as eyebrow, checked buttons and badges.
+// `color.accent` draws text such as links, checked buttons and badges.
 var READABILITY_TEXT_ROLES = [
     "color.text",
     "color.textHeading",
@@ -392,14 +389,14 @@ var TEXT_STROKE_COVERAGE = { regular: 0.966, bold: 1.000 };
 function readabilityWeights(values) {
     var tileWeight = "text." + valueAt(values, "tileGroup.captionRole") + ".weight";
     return {
-        "color.text": ["text.body.weight", "text.bodyStrong.weight", "text.item.weight", "text.itemCode.weight", "text.menuItem.weight", "text.value.weight", "text.button.weight", "text.kbd.weight", "text.code.weight", "text.bar.weight", "text.tooltip.weight", "button.variant.secondary.weight", "button.variant.tertiary.weight", "button.variant.ghost.weight", "avatarGroup.weight", "text.pathChip.weight"],
+        "color.text": ["text.body.weight", "text.bodyStrong.weight", "text.item.weight", "text.itemCode.weight", "text.menuItem.weight", "text.label.weight", "text.button.weight", "text.kbd.weight", "text.code.weight", "text.bar.weight", "text.tooltip.weight", "button.variant.secondary.weight", "button.variant.tertiary.weight", "button.variant.ghost.weight", "avatarGroup.weight", "text.pathChip.weight"],
         "color.textHeading": ["text.display.weight", "text.h1.weight", "text.h2.weight", "text.h3.weight", "text.windowTitle.weight"],
-        "color.textMuted": ["text.subheading.weight", "text.label.weight", "text.calendarWeekday.weight", "text.body.weight", "text.hint.weight", "text.bar.weight", "text.value.weight", "text.bodyStrong.weight", "text.code.weight", "text.item.weight", "text.button.weight", "text.kbd.weight", "text.calloutDismiss.weight", tileWeight],
-        "color.textFaint": ["text.hint.weight", "text.itemHint.weight", "text.menuItemHint.weight", "text.item.weight", "text.body.weight", "text.kbd.weight"],
+        "color.textMuted": ["text.subheading.weight", "text.subheader.weight", "text.tag.weight", "text.calendarWeekday.weight", "text.body.weight", "text.hint.weight", "text.itemHint.weight", "text.bar.weight", "text.value.weight", "text.bodyStrong.weight", "text.code.weight", "text.item.weight", "text.button.weight", "text.kbd.weight", "text.calloutDismiss.weight", tileWeight],
+        "color.textFaint": ["text.menuItemHint.weight", "text.item.weight", "text.body.weight", "text.kbd.weight"],
         "text.keyHint.color": ["text.keyHint.weight"],
         "kbd.foreground": ["text.keyName.weight"],
         "kbd.valueForeground": ["text.kbd.weight"],
-        "color.accent": ["text.eyebrow.weight", "text.body.weight", "text.bar.weight", "text.button.weight", "text.label.weight", "button.variant.primary.weight", "button.variant.secondary.weight", "button.variant.tertiary.weight", "button.variant.ghost.weight", "button.variant.danger.weight", tileWeight],
+        "color.accent": ["text.body.weight", "text.bar.weight", "text.button.weight", "text.label.weight", "button.variant.primary.weight", "button.variant.secondary.weight", "button.variant.tertiary.weight", "button.variant.ghost.weight", "button.variant.danger.weight", tileWeight],
         "color.success": ["text.body.weight", "text.hint.weight", "text.value.weight"],
         "color.warning": ["text.body.weight", "text.hint.weight", "text.value.weight", "text.bar.weight"],
         "color.danger": ["text.body.weight", "text.hint.weight", "text.itemHint.weight", "text.bodyStrong.weight", "text.bar.weight"],
@@ -407,16 +404,16 @@ function readabilityWeights(values) {
         "segmented.foreground": ["text.button.weight"],
         "segmented.selectedForeground": ["text.button.weight"],
         "listItem.selectedForeground": ["text.item.weight", "text.itemHint.weight"],
-        "badge.tone.neutral.foreground": ["text.label.weight", "text.kbd.weight"],
-        "badge.tone.accent.foreground": ["text.label.weight", "text.kbd.weight"],
-        "badge.tone.success.foreground": ["text.label.weight", "text.kbd.weight"],
-        "badge.tone.warning.foreground": ["text.label.weight", "text.kbd.weight"],
-        "badge.tone.danger.foreground": ["text.label.weight", "text.kbd.weight"],
-        "badge.tone.info.foreground": ["text.label.weight", "text.kbd.weight"],
-        "badge.unread.tone.neutral.foreground": ["text.label.weight", "text.bar.weight"],
-        "badge.unread.tone.normal.foreground": ["text.label.weight", "text.bar.weight"],
-        "badge.unread.tone.warning.foreground": ["text.label.weight", "text.bar.weight"],
-        "badge.unread.tone.danger.foreground": ["text.label.weight", "text.bar.weight"],
+        "badge.tone.neutral.foreground": ["text.tag.weight", "text.kbd.weight"],
+        "badge.tone.accent.foreground": ["text.tag.weight", "text.kbd.weight"],
+        "badge.tone.success.foreground": ["text.tag.weight", "text.kbd.weight"],
+        "badge.tone.warning.foreground": ["text.tag.weight", "text.kbd.weight"],
+        "badge.tone.danger.foreground": ["text.tag.weight", "text.kbd.weight"],
+        "badge.tone.info.foreground": ["text.tag.weight", "text.kbd.weight"],
+        "badge.unread.tone.neutral.foreground": ["text.tag.weight", "text.bar.weight"],
+        "badge.unread.tone.normal.foreground": ["text.tag.weight", "text.bar.weight"],
+        "badge.unread.tone.warning.foreground": ["text.tag.weight", "text.bar.weight"],
+        "badge.unread.tone.danger.foreground": ["text.tag.weight", "text.bar.weight"],
         "callout.title": ["text.bodyStrong.weight", "text.body.weight"],
         "callout.text": ["text.body.weight"],
         "callout.dismiss": ["text.calloutDismiss.weight"],

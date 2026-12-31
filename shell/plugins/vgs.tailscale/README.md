@@ -21,8 +21,8 @@ Tailscale connects this computer to your tailnet. It turns the connection on and
 
 Open System Settings > Tailscale. If Tailscale is missing, choose Install Tailscale.
 
-In Plugins > Tailscale > Setup, the Tailscale service step offers Enable when the service is off. It starts the service and keeps it on after a restart. Let my login control Tailscale lets VGS change the connection and exit node without a password. Each step opens a setup window and asks before making the change.
+In Plugins > Tailscale, Needs attention offers Enable beside Tailscale service when the service is off. It starts the service and keeps it on after a restart. Let my login control Tailscale lets VGS change the connection and exit node without a password. Each step opens a setup window and asks before making the change.
 
-Finish sign-in in your browser. Sign out asks first, because an administrator may need to approve this computer again after it signs in. If Add account or Sign in needs a newer Tailscale, Optional tools on the Setup tab offers the update. Connect in terminal offers to install SSH if it is missing.
+Finish sign-in in your browser. Sign out asks first, because an administrator may need to approve this computer again after it signs in. If Add account or Sign in needs a newer Tailscale, select Update beside `tailscale` under Extras on that page. Connect in terminal offers to install SSH if it is missing.
 
 Tailscale is a registered trademark of Tailscale Inc. VGS is not affiliated with or endorsed by Tailscale Inc.

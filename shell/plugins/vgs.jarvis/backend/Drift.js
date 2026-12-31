@@ -1,6 +1,6 @@
 // The package drift reading of the selected Jarvis home (D126): kendex's
 // own answer, `kendex check --scope project --report-only --json`, run in
-// the home when the Setup tab opens or a package update ends, and at most
+// the home when the Settings tab opens or a package update ends, and at most
 // once a day while Jarvis runs, never at a Voice start. VGS reads only
 // the report's typed `status`, `class` and `remedy` fields, never its
 // prose, kendex's lock or its snapshot, and keeps no drift judge of its own. --report-only leaves the home's install
@@ -103,7 +103,7 @@ function classify(child) {
  *   log(line)
  * select(home) names the selected home, null for none; a new selection
  * ends the running check and schedules the daily one. request() reads the
- * selected home now, as Setup's opening and a finished update ask. close()
+ * selected home now, as the Settings tab's opening and a finished update ask. close()
  * ends both.
  */
 function create({ run, kendex, environment, clock, load, store, publish, log }) {

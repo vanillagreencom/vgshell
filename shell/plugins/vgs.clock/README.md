@@ -22,6 +22,6 @@ Clock shows the date and time on the bar. Click it to open the calendar.
 
 Both choices need permission to change the system time zone. Clock keeps the current zone if the system refuses the change. The bar and calendar update when the system confirms a new zone.
 
-Automatic checks your location when you choose it, when VGS starts and when your network changes. Clock sends nearby Wi-Fi access point addresses to [BeaconDB](https://beacondb.net/privacy), which also sees your public IP. Clock uses the location from nearby access points and a local map from KDE. To get the map, open Clock in Settings and go to Optional tools on the Setup tab.
+Automatic checks your location when you choose it, when VGS starts and when your network changes. Clock sends nearby Wi-Fi access point addresses to [BeaconDB](https://beacondb.net/privacy), which also sees your public IP. Clock uses the location from nearby access points and a local map from KDE. If the map is missing, open Plugins, choose Clock and select Install beside `libKF6I18nLocaleData.so.6`, under Time zone.
 
 Clock keeps the current zone when it cannot get a reliable location. Near a time zone boundary, choose the city yourself if the clock shows the wrong time.

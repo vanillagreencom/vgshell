@@ -8,27 +8,24 @@ import "../../shell/plugins/vgs.settings"
 import "../../shell/plugins/vgs.settings/Steps.js" as Steps
 import "../../shell/Commons/Reply.js" as Reply
 
-// PluginLogic produces the manager rows. The actual page and list consume
-// them. Required steps, including an actionless Home failure, keep Setup
-// and its warning; an optional step or an optional tool creates Setup and
-// raises no warning. Settings draws only values: no chip. Setup's chips
-// are Done, To do, Not available and Optional, and its actions are
-// RowAction links, including the Tools and Optional tools steps' Review;
-// while the plugin is off the tab opens with one Turn on notice, no step
-// offers Turn on and both tools steps still install. Details lists the optional tools as readings with
-// no Review, and draws a fact's declared action beside it, which
-// bin/lib/check-manifests.js refuses in a bundled plugin. A step the user
-// cannot act on, by its value or a failed build, reads neutral, offers
-// nothing and raises no Setup needed; a step a missing required tool
-// blocks offers Review on its own row. The unit model rebuilds delegates;
-// keyed movement and editor retention run in the actual settings smoke.
+// PluginLogic produces the manager rows; the actual page and list consume
+// them. Every page has Settings and Details and opens on Settings. What
+// needs the user stands first there, with the page's one filled button on
+// its first action, and its count stands on the plugin's row of the list;
+// a plugin that is off, a done step and an extra not added have neither.
+// Every other row stands where the manifest puts it: an extra under its
+// setting or in Extras, a stored key list in its group. A chip marks a
+// problem alone. Details holds readings, one closed Tools row and About. A
+// link to a row that is gone opens its tab at the top.
+// The unit model rebuilds delegates; keyed movement and editor retention
+// run in the actual settings smoke.
 // A page link in a status entry's info, or in one key's, opens that page.
-// A stored key list beside its Settings field draws its keys alone, as
-// plain text with no chip, each with its list's source action, which takes
-// the manager's act for that key's account and keeps its refusal apart
-// from the key's write; with no key to draw it reads one sentence under the
-// field. A key the keyring cannot read links its plugin's Setup tab while
-// the key tool is missing. A key list on Details keeps its head.
+// A stored key list draws its keys alone, as plain text with no chip, each
+// with its list's source action, which takes the manager's act for that
+// key's account and keeps its refusal apart from the key's write; with no
+// key to draw it reads one sentence. A key the keyring cannot read links
+// the row that installs the key tool while that tool is missing. A key
+// list on Details keeps its head.
 // The window's capabilities record each requested action.
 Item {
     id: root
@@ -70,7 +67,7 @@ Item {
     })
     readonly property var extraOpen: ({ tone: "info", text: "Not set up", action: true })
     readonly property var optional: ({
-        requirements: PluginLogic.normalRequirements([{ command: "optional-tool", optional: true, purpose: "Optional work" }]),
+        requirements: PluginLogic.normalRequirements([{ command: "optional-tool", optional: true, setting: "feature", purpose: "Optional work" }]),
         tui: { configure: { requires: [] } },
         status: {
             featureState: { type: "state", label: "Feature state", action: { label: "Configure feature", tui: "configure" } },
@@ -86,12 +83,12 @@ Item {
     readonly property string idInfo: "Make a Desktop app client in your Google Cloud project to get it."
     readonly property string idHint: "Ends in .apps.googleusercontent.com"
     readonly property var keyed: ({ requirements: [], tui: {}, secrets: { service: "acme-unit", label: "Key" },
-        status: { connection: { type: "state", label: "Connection", setup: true }, credentials: { type: "presenceList", label: "Credentials", step: "connection" } } })
+        status: { connection: { type: "state", label: "Connection", setup: true }, credentials: { type: "presenceList", label: "Credentials", settings: true, group: "Account" } } })
     // keyed, its Connection step's info and its Client ID's each linking
     // another plugin's page.
-    readonly property var pagedKeys: ({ requirements: [], tui: {}, secrets: { service: "acme-unit", label: "Key" },
-        status: { connection: { type: "state", label: "Connection", setup: true, info: "Keys are listed on the [Done page](page:acme.done/Details)." },
-            credentials: { type: "presenceList", label: "Credentials", step: "connection" } } })
+    readonly property var pagedKeys: ({ requirements: [], tui: { make: { requires: [] } }, secrets: { service: "acme-unit", label: "Key" },
+        status: { connection: { type: "state", label: "Connection", setup: true, settings: true, group: "Account", action: { label: "Change", tui: "make" }, info: "Keys are listed on the [Done page](page:acme.done/Details)." },
+            credentials: { type: "presenceList", label: "Credentials", settings: true, group: "Account" } } })
     // A stored key list beside the Sync field whose keys offer the script
     // that makes one, and a key list read on Details.
     readonly property string sourcedHint: "No workspace is listed yet"
@@ -104,9 +101,12 @@ Item {
     // plugin's requirement, and one key the keyring cannot read.
     readonly property var keyTooled: Object.assign({}, sourced, { requirements: PluginLogic.normalRequirements([{ command: Steps.KEY_TOOL, purpose: "Reads the keys" }]) })
     readonly property var unreadKeys: [{ label: "Acme", value: "unavailable", secret: "acme:a" }]
-    // The guide a manifest's setupGuide gives its Setup tab, and the same
+    // The guide a manifest's setupGuide gives its page, and the same
     // guide of a plugin with no README to open.
-    readonly property var guide: ({ title: "Acme needs keys from your own account", text: "It takes about 5 minutes.", link: "Open the guide", url: "https://example.com/acme/README.md#get-your-keys" })
+    readonly property var guide: ({ step: "connection", title: "Acme needs keys from your own account", text: "It takes about 5 minutes.", link: "Open the guide", url: "https://example.com/acme/README.md#get-your-keys" })
+    readonly property var guided: Object.assign({}, keyed, { status: Object.assign({}, keyed.status, {
+        firstPair: { type: "state", label: "First pair", setup: true }
+    }) })
     // The manager row of plugin ID, its MANIFEST's rows for its published
     // VALUES and MISSING commands, with FIELDS over them; its field rows
     // are the core's (PluginLogic.fieldRows) over the schema FIELDS holds.
@@ -115,16 +115,16 @@ Item {
             enabled: true, alwaysOn: false, placed: false, kinds: ["service"], capabilities: [], schema: {}, settings: {}, settingChoices: {},
             status: PluginLogic.statusRows(manifest, values), secretLabel: "", readme: "", guide: null, tuis: [], builtins: [], opens: "", paneHolder: "", binds: [],
             requirements: PluginLogic.requirementRows(manifest, missing, {}), errors: [] }, fields);
-        row.fieldRows = PluginLogic.fieldRows(row.schema, manifest.status);
+        row.fieldRows = PluginLogic.fieldRows(row.schema);
         row.setupLifecycle = fields.setupLifecycle ?? { enabled: row.enabled, startState: "running", failureExplanation: "" };
         return row;
     }
-    // Thirty Setup steps and thirty Details facts, each published ready,
+    // Thirty extras and thirty Details facts, each published ready,
     // the last of each far below the window's first screen.
     function longStatus() {
         const status = {}, values = {};
         for (let i = 0; i < 30; i++) {
-            status["s" + i] = { type: "state", label: "Step " + i, setup: true };
+            status["s" + i] = { type: "state", label: "Step " + i, setup: "optional" };
             status["f" + i] = { type: "state", label: "Fact " + i };
             values["s" + i] = root.ready;
             values["f" + i] = root.ready;
@@ -168,9 +168,13 @@ Item {
             pluginRow("acme.present", requiredTools, {}, [], {}),
             pluginRow("acme.keys", keyed, { connection: ready, credentials: [{ label: "Client ID", value: "present", secret: "acme:id" }, { label: "Client secret", value: "absent", secret: "acme:secret" }] }, [], {}),
             pluginRow("acme.explained", keyed, { connection: ready, credentials: [{ label: "Client ID", value: "present", hint: root.idHint, info: root.idInfo, secret: "acme:id" }, { label: "Client secret", value: "absent", secret: "acme:secret" }] }, [], {}),
-            pluginRow("acme.guided", keyed, { connection: ready, credentials: [{ label: "Client ID", value: "absent", secret: "acme:id" }] }, [], { guide: root.guide }),
-            pluginRow("acme.unlinked", keyed, { connection: ready, credentials: [{ label: "Client ID", value: "absent", secret: "acme:id" }] }, [], { guide: Object.assign({}, root.guide, { url: "" }) }),
+            pluginRow("acme.guided", keyed, { connection: { tone: "warning", text: "Add the keys" }, credentials: [{ label: "Client ID", value: "absent", secret: "acme:id" }] }, [], { guide: root.guide }),
+            pluginRow("acme.unlinked", keyed, { connection: { tone: "warning", text: "Add the keys" }, credentials: [{ label: "Client ID", value: "absent", secret: "acme:id" }] }, [], { guide: Object.assign({}, root.guide, { url: "" }) }),
             pluginRow("acme.paged", pagedKeys, { connection: ready, credentials: [{ label: "Client ID", value: "present", info: "Make one on the [Plain page](page:acme.plain).", secret: "acme:id" }] }, [], {}),
+            pluginRow("acme.guidedone", keyed, { connection: ready, credentials: [] }, [], { guide: root.guide }),
+            pluginRow("acme.guidedother", guided, { connection: ready, credentials: [], firstPair: { tone: "warning", text: "Add a pair" } }, [],
+                { guide: root.guide, readme: "https://example.com/acme/README.md" }),
+            pluginRow("acme.unlinkedone", keyed, { connection: ready, credentials: [] }, [], { guide: Object.assign({}, root.guide, { url: "" }) }),
             pluginRow("acme.plain", { requirements: [], status: {}, tui: {} }, {}, [], {}),
             pluginRow("acme.tasks", { requirements: [], status: {}, tui: {} }, {}, [], listed(false)),
             pluginRow("acme.held", { requirements: [], status: {}, tui: {} }, {}, [], Object.assign(listed(false), { enabled: false })),
@@ -207,7 +211,7 @@ Item {
         function setEnabled(id, enabled) { enables = enables.concat([[id, enabled]]); return enableReply; }
         function viewPage(id) {}
         function editorOf(id) { return null; }
-        function installRequirements(id) { installs = installs.concat([id]); return installReply; }
+        function installRequirements(id, commands) { installs = installs.concat([[id, commands]]); return installReply; }
         function update(id) { updates = updates.concat([id]); return "ok"; }
         function openTui(id, name) { opens = opens.concat([[id, name]]); return "ok"; }
         function act(id, key, row, rowAction) { acts = acts.concat([[id, key].concat(row === undefined ? [] : [row, rowAction])]); return actionReply; }
@@ -253,328 +257,250 @@ Item {
             return descendants(body).filter(item => item instanceof type && item.visible);
         }
         function listRow(window, id) { return descendants(window).find(item => item instanceof NavigationRow && item.text === id); }
-        function chipShown(window, id) { return descendants(listRow(window, id)).some(item => item instanceof Badge && item.visible && item.tone === "warning"); }
-        function tabWarning(window) {
-            const tab = tabsOf(window).tabs.itemAt(tabsOf(window).model.indexOf("Setup"));
-            return descendants(tab).find(item => item.objectName === "tabWarning");
+        function count(window, id) {
+            const badge = descendants(listRow(window, id)).find(item => item instanceof Badge && item.visible && item.iconName === "");
+            return badge === undefined ? [] : [badge.text, badge.tone];
         }
-        function test_required_work_alone_creates_setup_data() {
+        function attention(window) { return onTab(window, NeedsAttention)[0]; }
+        function buttons(item) { return descendants(item).filter(child => child instanceof Button && child.visible); }
+        function badges(item) { return descendants(item).filter(child => child instanceof Badge && child.visible).map(chip => [chip.text, chip.tone]); }
+        function fieldOf(window, label) { return onTab(window, Field).find(field => semanticLabelText(field) === label); }
+        function titleSwitch(window, name) { return descendants(pageOf(window)).find(item => item instanceof Switch && item.visible && item.Accessible.name === name); }
+        function test_every_page_has_two_tabs_and_opens_on_settings_data() {
             return [
-                { tag: "required steps open", id: "acme.todo", setup: true },
-                { tag: "required steps done", id: "acme.done", setup: true },
-                { tag: "required tools missing", id: "acme.required", setup: true },
-                { tag: "required tools present", id: "acme.present", setup: true },
-                { tag: "optional work and tools", id: "acme.optional", setup: true },
-                { tag: "nothing required", id: "acme.plain", setup: false },
-                { tag: "settings screen", id: "acme.settings", setup: false },
-                { tag: "task screen", id: "acme.tasks", setup: false }
+                { tag: "open steps", id: "acme.todo", asked: "", tab: "Settings" },
+                { tag: "missing tools", id: "acme.required", asked: "", tab: "Settings" },
+                { tag: "nothing to set up", id: "acme.plain", asked: "", tab: "Settings" },
+                { tag: "Details asked", id: "acme.todo", asked: "Details", tab: "Details" },
+                { tag: "a tab no page has", id: "acme.todo", asked: "Setup", tab: "Settings" },
+                { tag: "a row of a tab no page has", id: "acme.longsteps", asked: "Setup/s29", tab: "Settings" }
             ];
         }
-        function test_required_work_alone_creates_setup(data) {
-            const window = opened(); window.openPlugin(data.id, Qt.OtherFocusReason);
-            compare(tabsOf(window).model, data.setup ? ["Settings", "Setup", "Details"] : ["Settings", "Details"]);
-            compare(pageOf(window).tab, "Settings");
-        }
-        function test_required_warning_is_shared_by_list_and_tab_data() {
-            return [
-                { tag: "open", id: "acme.todo", warning: true },
-                { tag: "done", id: "acme.done", warning: false },
-                { tag: "Home only blocker", id: "acme.home", warning: true },
-                { tag: "unreported", id: "acme.unknown", warning: true },
-                { tag: "not available", id: "acme.neutral", warning: false },
-                { tag: "not available after a failed build", id: "acme.failed", warning: false },
-                { tag: "not available while refused", id: "acme.refused", warning: false },
-                { tag: "blocked by a missing tool", id: "acme.toolstep", warning: true },
-                { tag: "an optional step open", id: "acme.optstep", warning: false },
-                { tag: "an optional step beside a required step To do", id: "acme.optreq", warning: true },
-                { tag: "missing required tools", id: "acme.required", warning: true },
-                { tag: "tools present", id: "acme.present", warning: false },
-                { tag: "off", id: "acme.off", warning: false }
-            ];
-        }
-        function test_required_warning_is_shared_by_list_and_tab(data) {
+        function test_every_page_has_two_tabs_and_opens_on_settings(data) {
             const window = opened();
-            compare(chipShown(window, data.id), data.warning, "the list uses required readiness");
+            if (data.asked === "") window.openRow(data.id, Qt.OtherFocusReason); else window.openPlugin(data.id, Qt.OtherFocusReason, data.asked);
+            compare(tabsOf(window).model, ["Settings", "Details"]);
+            compare(pageOf(window).tab, data.tab);
+            compare(pageOf(window).scrollArea.contentY, 0, "the page opens at its top");
+        }
+        // The list's count and the page's group read one judge: [the count
+        // and its tone, the group's rows as label, tag and actions].
+        function test_the_list_counts_what_the_page_lists_first_data() {
+            return [
+                { tag: "open", id: "acme.todo", count: ["1", "warning"], rows: [["Model", [], ["Sign in"]]] },
+                { tag: "done", id: "acme.done", count: [], rows: [] },
+                { tag: "failed", id: "acme.home", count: ["1", "danger"], rows: [["Home", [["Failed", "danger"]], []]] },
+                { tag: "not published yet", id: "acme.unknown", count: [], rows: [["Model", [], []], ["Home", [], []]] },
+                { tag: "nothing the user can do", id: "acme.neutral", count: [], rows: [["Home", [], []]] },
+                { tag: "a failed build", id: "acme.failed", count: [], rows: [["Model", [], ["Sign in"]], ["Home", [], []]] },
+                { tag: "a step that waits for a missing tool", id: "acme.toolstep", count: ["1", "warning"], rows: [["required-a", [], ["Install"]], ["Home", [], []]] },
+                { tag: "an extra not added", id: "acme.optstep", count: [], rows: [] },
+                { tag: "an extra beside an open step", id: "acme.optreq", count: ["1", "warning"], rows: [["Model", [], ["Sign in"]]] },
+                { tag: "missing required tools", id: "acme.required", count: ["2", "warning"], rows: [["required-a", [], ["Install"]], ["required-b", [], ["Install"]]] },
+                { tag: "tools present", id: "acme.present", count: [], rows: [] },
+                { tag: "a missing optional tool", id: "acme.optional", count: [], rows: [] },
+                { tag: "a tool this computer cannot have", id: "acme.architecture", count: [], rows: [["ttfx", [], []]] },
+                { tag: "off", id: "acme.off", count: [], rows: [] }
+            ];
+        }
+        function test_the_list_counts_what_the_page_lists_first(data) {
+            const window = opened();
+            compare(count(window, data.id), data.count);
             window.openPlugin(data.id, Qt.OtherFocusReason);
-            compare(tabsOf(window).warningTabs, data.warning ? ["Setup"] : []);
-            verify(tabWarning(window) !== undefined, "the actual Setup tab declares its warning icon");
-            compare(tabWarning(window).visible, data.warning, "the drawn icon follows required readiness");
-            compare(tabWarning(window).color, Qt.color(Theme.color.warning));
+            const group = attention(window);
+            compare(group !== undefined, data.rows.length > 0, "the group draws nothing when it is empty");
+            if (group === undefined) return;
+            const rows = descendants(group).filter(item => item instanceof Field);
+            compare(rows.map(row => [semanticLabelText(row), badges(row), buttons(row).map(button => button.text)]), data.rows);
+            const live = buttons(group).filter(button => button.enabled);
+            compare(live.map(button => button.variant), live.map((button, i) => i === 0 ? "primary" : "secondary"), "the first action alone is the filled button");
+            compare(descendants(group).filter(item => item instanceof InfoButton && item.info !== "").length, 0, "no row draws a help mark");
+            const above = onTab(window, Section).filter(section => section !== group).every(section => section.mapToItem(null, 0, 0).y >= group.mapToItem(null, 0, group.height).y);
+            verify(above, "the group stands first on the page");
         }
-        function test_optional_missing_has_no_list_mark() {
-            const window = opened();
-            compare(chipShown(window, "acme.optional"), false);
-            compare(descendants(listRow(window, "acme.optional")).filter(item => item instanceof IconButton && item.visible).length, 0, "an optional tool gives the list no warning icon");
+        function test_a_checked_row_draws_a_spinner_and_an_offered_action_waits_greyed() {
+            const window = opened(); window.openPlugin("acme.unknown", Qt.OtherFocusReason);
+            compare(descendants(attention(window)).filter(item => item instanceof Spinner && item.visible).length, 2, "each checked row draws a spinner in place of its button");
+            window.openPlugin("acme.failed", Qt.OtherFocusReason);
+            compare(buttons(attention(window)).map(button => [button.text, button.enabled]), [["Sign in", false]], "a waiting row greys the action it offers later");
         }
-        function test_details_without_required_work_has_no_setup_heading_data() {
-            return [{ tag: "no steps or tools", id: "acme.plain" },
-                { tag: "optional work only", id: "acme.optional" }];
-        }
-        function test_details_without_required_work_has_no_setup_heading(data) {
-            const window = opened(); window.openPlugin(data.id, Qt.OtherFocusReason, "Details");
-            compare(pageOf(window).tab, "Details");
-            verify(semanticLabelItems(tabsOf(window).currentPage).every(label => displayedText(label) !== "Setup"),
-                "Details has no empty Setup heading when it occupies the second tab");
-        }
-        function test_setup_draws_required_steps_with_links_and_two_state_chips_data() {
-            return [ { tag: "open", id: "acme.todo", chips: ["To do", "Done"], actions: ["Sign in"] },
-                { tag: "complete", id: "acme.done", chips: ["Done", "Done"], actions: [] },
-                { tag: "Home only", id: "acme.home", chips: ["To do", "Done"], actions: [] } ];
-        }
-        function test_setup_draws_required_steps_with_links_and_two_state_chips(data) {
-            const window = opened(); window.openPlugin(data.id, Qt.OtherFocusReason, "Setup");
-            compare(pageOf(window).tab, "Setup");
-            compare(shown(window, Field).reduce((labels, field) => labels.concat(semanticLabelItems(field).map(label => displayedText(label))), []).filter(label => ["Model", "Home", "Health"].indexOf(label) !== -1), data.id === "acme.home" ? ["Home", "Model"] : ["Model", "Home"]);
-            compare(shown(window, Badge).map(chip => chip.text), data.chips);
-            compare(shown(window, RowAction).map(action => action.text), data.actions);
-            compare(onTab(window, Button).length, 0, "Setup draws no boxed action");
-            compare(shown(window, RequirementRow).length, 0, "Setup has no separate requirement rows");
-        }
-        // An optional step reads Optional in the neutral tone, after a
-        // required step To do and before a Done one, with its own action.
-        function test_setup_draws_an_optional_step_data() {
-            return [{ tag: "beside a done required step", id: "acme.optstep", labels: ["Extra", "Model"], chips: [["Optional", "neutral"], ["Done", "success"]], actions: ["Connect"] },
-                { tag: "beside a required step To do", id: "acme.optreq", labels: ["Model", "Extra"], chips: [["To do", "warning"], ["Optional", "neutral"]], actions: ["Sign in", "Connect"] }];
-        }
-        function test_setup_draws_an_optional_step(data) {
-            const window = opened(); window.openPlugin(data.id, Qt.OtherFocusReason, "Setup");
-            compare(pageOf(window).tab, "Setup");
-            compare(shown(window, Field).reduce((labels, field) => labels.concat(semanticLabelItems(field).map(label => displayedText(label))), []).filter(label => ["Extra", "Model"].indexOf(label) !== -1), data.labels);
-            compare(shown(window, Badge).map(chip => [chip.text, chip.tone]), data.chips);
-            compare(shown(window, RowAction).map(action => action.text), data.actions);
-        }
-        function test_an_optional_step_keeps_published_warning_without_required_warning() {
-            const window = opened(); window.openPlugin("acme.extra", Qt.OtherFocusReason, "Setup");
-            compare(pageOf(window).tab, "Setup");
-            const steps = shown(window, Field).filter(field => semanticLabelItems(field).some(label => ["Model", "Extra"].indexOf(displayedText(label)) !== -1));
-            compare(steps.map(field => semanticLabelText(field)), ["Extra", "Model"]);
-            compare(shown(window, Badge).map(chip => [chip.text, chip.tone]), [["Not set up", "warning"], ["Done", "success"]]);
-            compare(descendants(steps[0]).filter(item => item instanceof RowAction && item.visible).map(action => action.text), ["Add"]);
-            compare(chipShown(window, "acme.extra"), false, "the list row draws no warning");
-            compare(tabsOf(window).warningTabs, []);
-            compare(tabWarning(window).visible, false, "the Setup tab draws no warning icon");
-        }
-        // [tag, plugin, the chip tone of each step in drawn order, the step
-        // labels in that order, the steps that draw an action].
-        function test_setup_draws_the_neutral_reading_and_the_tools_action_data() {
-            return [{ tag: "not available by its value", id: "acme.neutral", tones: ["neutral", "success"], labels: ["Home", "Model"], acting: [] },
-                { tag: "not available after a failed build", id: "acme.failed", tones: ["neutral", "neutral"], labels: ["Model", "Home"], acting: [] },
-                { tag: "not available while refused", id: "acme.refused", tones: ["neutral", "neutral"], labels: ["Model", "Home"], acting: [] },
-                { tag: "blocked by a missing tool", id: "acme.toolstep", tones: ["warning", "warning", "success"], labels: ["Home", "Tools", "Model"], acting: ["Home", "Tools"] }];
-        }
-        function test_setup_draws_the_neutral_reading_and_the_tools_action(data) {
-            const window = opened(); window.openPlugin(data.id, Qt.OtherFocusReason, "Setup");
-            compare(pageOf(window).tab, "Setup");
-            const steps = shown(window, Field).filter(field => semanticLabelItems(field).some(label => data.labels.indexOf(displayedText(label)) !== -1));
-            compare(steps.map(field => semanticLabelText(field)), data.labels);
-            compare(shown(window, Badge).map(chip => chip.tone), data.tones);
-            const action = field => descendants(field).find(item => item instanceof RowAction && item.visible);
-            compare(steps.filter(field => action(field) !== undefined).map(field => semanticLabelText(field)), data.acting);
-            if (data.acting.indexOf("Home") === -1) return;
-            const review = action(steps[0]);
-            tryVerify(() => review.height > 0 && pageOf(window).parent.x === -window.width, 2000, "the page has slid in");
-            mouseClick(review);
-            compare(fakeManager.installs, [data.id], "the step's Review opens the one requirement notice");
-            compare(fakeManager.acts, [], "the step's Review takes no status route");
-        }
-        // Settings holds only values the user changes: the feature's
-        // switch, with no chip, status line, tools line or action. The
-        // feature's state keeps its action beside it on Details, and its
-        // missing tool is listed there as a reading; Setup's Optional tools
-        // step holds the action that installs it.
-        function test_settings_draws_no_chip_and_the_optional_action_stays_beside_its_fact() {
-            const window = opened(); window.openPlugin("acme.optional", Qt.OtherFocusReason);
+        function test_a_done_step_leaves_the_group() {
+            const window = opened(); window.openPlugin("acme.todo", Qt.OtherFocusReason);
+            fakeManager.plugins = root.rows().map(row => row.id === "acme.todo" ? Object.assign({}, row, { status: PluginLogic.statusRows(root.stepped, root.done) }) : row);
+            compare(attention(window), undefined);
             compare(pageOf(window).tab, "Settings");
-            verify(onTab(window, SettingField).some(item => item.key === "feature"), "the user has the feature choice");
-            compare(onTab(window, Badge).length, 0, "the Settings tab draws no chip");
-            compare(onTab(window, StatusLine).length, 0, "the Settings tab draws no status line");
-            compare(onTab(window, RowAction).length, 0, "the Settings tab draws no free action");
-            compare(onTab(window, RequirementRow).length, 0, "the Settings tab draws no tool");
-            tabsOf(window).currentIndex = 2;
-            compare(pageOf(window).tab, "Details");
+        }
+        // The title row holds the switches and Open on every tab.
+        function test_the_title_row_turns_a_plugin_on() {
+            const window = opened(); window.openPlugin("acme.off", Qt.OtherFocusReason, "Details");
+            const enabled = titleSwitch(window, "Enabled");
+            verify(enabled !== undefined && !enabled.checked, "the switch stands on Details too");
+            tryVerify(() => enabled.height > 0 && pageOf(window).parent.x === -window.width, 2000, "the page has slid in");
+            mouseClick(enabled);
+            compare(fakeManager.enables, [["acme.off", true]]);
+            verify(!enabled.checked, "the switch follows the manager's row, not the press");
+            compare(onTab(window, Switch).length, 0, "the page itself draws no switch of the plugin");
+        }
+        // An extra has a row of its own whatever it reads: its state in plain
+        // text, a chip only for a problem, and its action.
+        function test_an_extra_stands_in_extras_with_its_action_data() {
+            return [{ tag: "not added", id: "acme.optstep", chips: [], actions: ["Connect"] },
+                { tag: "a problem", id: "acme.extra", chips: [["Not set up", "warning"]], actions: ["Add"] }];
+        }
+        function test_an_extra_stands_in_extras_with_its_action(data) {
+            const window = opened(); window.openPlugin(data.id, Qt.OtherFocusReason);
+            const extras = onTab(window, Section).find(section => section.title === Steps.EXTRAS_TITLE);
+            verify(extras !== undefined);
+            compare(descendants(extras).filter(item => item instanceof Field && item.visible).map(field => semanticLabelText(field)), ["Extra"]);
+            compare(badges(extras), data.chips);
+            compare(buttons(extras).map(button => [button.text, button.variant]), data.actions.map(text => [text, "secondary"]));
+        }
+        // An optional tool stands under its setting, installs alone and says
+        // there when its install failed. A refused install reads at the page
+        // head, once.
+        function test_an_optional_tool_installs_from_under_its_setting() {
+            const window = opened(); window.openPlugin("acme.optional", Qt.OtherFocusReason);
+            const setting = onTab(window, SettingField).find(item => item.key === "feature");
+            const tool = fieldOf(window, "optional-tool");
+            verify(setting !== undefined && tool !== undefined);
+            compare(onTab(window, Badge).length, 0, "a missing extra draws no chip");
+            tryVerify(() => tool.height > 0 && pageOf(window).parent.x === -window.width, 2000, "the page has slid in");
+            verify(tool.mapToItem(null, 0, 0).y >= setting.mapToItem(null, 0, setting.height).y, "the tool stands under its setting");
+            const install = buttons(tool)[0];
+            compare(install.text, "Install");
+            mouseClick(install);
+            compare(fakeManager.installs, [["acme.optional", ["optional-tool"]]]);
+            const refused = "refused: requirements=none-missing";
+            fakeManager.installReply = refused;
+            ignoreWarning(new RegExp("^settings: acme\\.optional/\\S+ " + refused + "$"));
+            mouseClick(install);
+            const head = descendants(pageOf(window)).filter(item => item instanceof Callout && item.visible);
+            compare(head.map(item => item.tone), ["danger"], "the page head draws the refusal");
+            fakeManager.plugins = fakeManager.plugins.map(row => row.id === "acme.optional" ? Object.assign({}, row, { requirements: PluginLogic.requirementRows(root.optional, [], {}) }) : row);
+            compare(fieldOf(window, "optional-tool"), undefined, "an installed tool leaves Settings");
+        }
+        // Details: the readings with an installed plugin's own actions, and
+        // one closed row for the tools.
+        function test_details_holds_readings_and_one_closed_tools_row() {
+            const window = opened(); window.openPlugin("acme.optional", Qt.OtherFocusReason, "Details");
             compare(onTab(window, StatusRow).map(row => row.entry.label), ["Feature state", "Health"]);
             const fact = onTab(window, StatusRow).find(row => row.entry.key === "featureState");
-            const action = () => descendants(fact).find(item => item instanceof RowAction && item.visible);
-            verify(action() !== undefined, "the feature's state draws its action");
-            compare(action().text, "Configure feature");
-            tryVerify(() => action().height > 0 && pageOf(window).parent.x === -window.width, 2000, "the page has slid in");
-            mouseClick(action());
+            tryVerify(() => buttons(fact)[0].height > 0 && pageOf(window).parent.x === -window.width, 2000, "the page has slid in");
+            mouseClick(buttons(fact)[0]);
             compare(fakeManager.acts, [["acme.optional", "featureState"]], "the action takes its status entry's route");
-            compare(onTab(window, RequirementRow).map(row => row.requirement.name), ["optional-tool"], "Details lists the optional tool");
-            compare(onTab(window, RowAction).filter(item => item.text === Steps.REVIEW_LABEL).length, 0, "Details offers no install");
-            window.openPlugin("acme.optional", Qt.OtherFocusReason, "Setup");
-            compare(pageOf(window).tab, "Setup");
-            const step = onTab(window, Field).find(item => semanticLabelItems(item).some(label => displayedText(label) === "Optional tools"));
-            verify(step !== undefined, "Setup draws the Optional tools step");
-            compare(descendants(step).filter(item => item instanceof Badge && item.visible).map(chip => [chip.text, chip.tone]), [["Optional", "neutral"]]);
-            const review = descendants(step).find(item => item instanceof RowAction && item.visible);
-            verify(review !== undefined, "the Optional tools step offers the install of the missing optional tool");
-            compare(review.text, Steps.REVIEW_LABEL);
-            // The tab's pages slide: click once the link holds still.
-            let last = null;
-            tryVerify(() => {
-                const at = review.mapToItem(null, 0, 0), still = last !== null && at.x === last.x && at.y === last.y;
-                last = at;
-                return review.height > 0 && still;
-            }, 3000, "the Setup tab has settled");
-            mouseClick(review);
-            compare(fakeManager.installs, ["acme.optional"]);
-            const field = onTab(window, Field).find(item => descendants(item).includes(review));
-            compare(field.error, "", "an install the manager opened leaves Review clear");
-            // A refusal another action keeps under the plugin, such as a
-            // refused update or setting write, or a refused Turn on, never
-            // reads beside Review; the page head shows each once.
-            const pageFailure = "refused: update=not-installed";
-            const enableFailure = "refused: enable=conflict";
-            const installFailure = "refused: requirements=none-missing";
-            ignoreWarning("settings: acme.optional " + pageFailure);
-            window.keep("acme.optional", pageFailure);
-            fakeManager.enableReply = enableFailure;
-            ignoreWarning(new RegExp("^settings: acme\\.optional/\\S+ " + enableFailure + "$"));
-            window.setEnabled("acme.optional", true);
-            compare(field.error, "", "another action's refusal stays off Review");
-            // A refused install reads beside Review, not only in the page head.
-            fakeManager.installReply = installFailure;
-            ignoreWarning(new RegExp("^settings: acme\\.optional/\\S+ " + installFailure + "$"));
-            mouseClick(review);
-            verify(field.error !== "", "the install's refusal reads under Review");
-            const head = descendants(pageOf(window)).filter(item => item instanceof Callout && item.visible && !descendants(tabsOf(window).currentPage).includes(item));
-            compare(head.map(item => item.tone), ["danger", "danger", "danger"], "the page head draws one banner per refusal");
+            const tools = onTab(window, Disclosure)[0];
+            compare([tools.text, displayedTextItems(tools).some(item => displayedText(item) === "0 of 1 installed")], ["Tools", true]);
+            compare(onTab(window, RequirementRow).length, 0, "the tools stay closed until asked for");
+            tools.expanded = true;
+            compare(onTab(window, RequirementRow).map(row => [semanticLabelText(row), row.hint, buttons(row).length]), [["optional-tool", "Optional work", 0]], "each tool names its use and offers no install here");
+            window.openPlugin("acme.plain", Qt.OtherFocusReason, "Details");
+            compare(onTab(window, Disclosure).length, 0, "a plugin with no tool draws no Tools row");
         }
-        // While the plugin is off, a Details fact that declares an action
-        // offers Turn on in its place.
-        function test_an_off_plugin_details_fact_offers_turn_on() {
-            fakeManager.plugins = root.rows().map(row => row.id === "acme.optional" ? Object.assign({}, row, { enabled: false,
-                setupLifecycle: { enabled: false, startState: "starting", failureExplanation: "" },
-                status: PluginLogic.statusRows(root.optional, {}) }) : row);
-            const window = opened(); window.openPlugin("acme.optional", Qt.OtherFocusReason, "Details");
-            const fact = onTab(window, StatusRow).find(row => row.entry.key === "featureState");
-            verify(fact !== undefined);
-            compare(descendants(fact).filter(item => item instanceof RowAction && item.visible).map(item => item.text), ["Turn on acme.optional"]);
+        // A reading its plugin has not published reads nothing at all.
+        function test_details_hides_what_is_not_published() {
+            const window = opened(); window.openPlugin("acme.unknown", Qt.OtherFocusReason, "Details");
+            compare(onTab(window, StatusRow).length, 0);
+            compare(onTab(window, Section).filter(section => section.title === "Status").length, 0);
         }
-        function test_tools_are_one_persistent_step_and_the_link_requests_the_notice() {
-            const window = opened(); window.openPlugin("acme.required", Qt.OtherFocusReason, "Setup");
-            const tools = shown(window, Field).filter(field => semanticLabelItems(field).some(label => displayedText(label) === "Tools"));
-            compare(tools.length, 1, "required tools collapse to one step");
-            compare(shown(window, Badge).map(chip => chip.text), ["To do"]);
-            const link = descendants(tools[0]).find(item => item instanceof RowAction && item.visible);
-            verify(link !== undefined);
-            tryVerify(() => link.height > 0 && pageOf(window).parent.x === -window.width, 2000, "the page has slid in");
-            mouseClick(link); compare(fakeManager.installs, ["acme.required"]);
-            window.openPlugin("acme.present", Qt.OtherFocusReason, "Setup");
-            compare(shown(window, Field).filter(field => semanticLabelItems(field).some(label => displayedText(label) === "Tools")).length, 1);
-            compare(shown(window, Badge).map(chip => chip.text), ["Done"]);
-            compare(shown(window, RowAction).length, 0);
-        }
-        function test_architecture_exclusion_draws_no_install_offer() {
-            const window = opened(); window.openPlugin("acme.architecture", Qt.OtherFocusReason, "Setup");
-            const tools = shown(window, Field).filter(field => semanticLabelItems(field).some(label => displayedText(label) === "Tools"));
-            compare(tools.length, 1, "the required tool stays on Setup");
-            compare(shown(window, Badge).map(chip => [chip.text, chip.tone]), [["Not available", "neutral"]]);
-            compare(shown(window, RowAction).length, 0, "an excluded recipe offers no installation");
-            const requirement = fakeManager.plugins.find(row => row.id === "acme.architecture").requirements[0];
-            compare(tools[0].hint, requirement.title + ": " + requirement.reason, "the real Tools field draws the shared architecture and feature purpose");
-            compare(requirement.architecture, "aarch64");
-            compare(requirement.optional, false);
-        }
-        // A failed install of the plugin's tools: its Tools step reads Failed
-        // with what failed in place of To do, the install's last lines apart
-        // under it, receding in the code role and the muted tone, and Try
-        // again runs the install again through the manager, never the
-        // notice.
+        // A failed install of required tools: each row reads Failed with
+        // what failed, the first alone the install's last lines, receding in
+        // the code role and the muted tone, and Try again runs the install
+        // again through the manager, never the question.
         function test_a_failed_install_reads_failed_and_tries_again() {
             const failure = { action: "install", manager: "pacman", packages: ["required-a-pkg"], lines: ["error: failed retrieving file", "error: failed to commit transaction"], run: "1-1", key: "core/requirements-install", path: "/run/r.json" };
             fakeManager.installFailures = { "acme.required": failure };
-            const window = opened(); window.openPlugin("acme.required", Qt.OtherFocusReason, "Setup");
-            const tools = shown(window, Field).filter(field => semanticLabelItems(field).some(label => displayedText(label) === "Tools"));
-            compare(tools.length, 1);
-            compare(shown(window, Badge).map(chip => [chip.text, chip.tone]), [[Steps.STEP_CHIPS.failed.text, "danger"]]);
-            const labels = displayedTextItems(tools[0]);
+            const window = opened();
+            compare(count(window, "acme.required"), ["2", "danger"]);
+            window.openPlugin("acme.required", Qt.OtherFocusReason);
+            const tool = fieldOf(window, "required-a");
+            compare([badges(tool), badges(fieldOf(window, "required-b"))], [[["Failed", "danger"]], []]);
+            const labels = displayedTextItems(tool);
             const output = labels.filter(label => displayedText(label) === failure.lines.join("\n"));
             compare(output.map(label => [label.role, Qt.colorEqual(label.color, Theme.color.textMuted)]), [["code", true]]);
-            const sentence = labels.filter(label => label.role === "value" && failure.packages.every(name => displayedText(label).indexOf(name) !== -1));
+            const sentence = labels.filter(label => label.role === "hint" && failure.packages.every(name => displayedText(label).indexOf(name) !== -1));
             compare(sentence.length, 1);
-            verify(sentence[0].y < output[0].y, "the last lines stand under what failed");
-            const links = descendants(tools[0]).filter(item => item instanceof RowAction && item.visible);
-            compare(links.map(link => link.text), [Steps.RETRY_LABEL]);
-            tryVerify(() => links[0].height > 0 && pageOf(window).parent.x === -window.width, 2000, "the page has slid in");
-            mouseClick(links[0]);
+            tryVerify(() => sentence[0].mapToItem(tool, 0, 0).y < output[0].mapToItem(tool, 0, 0).y, 2000, "the last lines stand under what failed");
+            const retry = buttons(tool)[0];
+            compare(retry.text, "Try again");
+            tryVerify(() => retry.height > 0 && pageOf(window).parent.x === -window.width, 2000, "the page has slid in");
+            mouseClick(retry);
             compare([fakeManager.retries, fakeManager.installs], [["acme.required"], []]);
             fakeManager.installFailures = {};
-            tryCompare(shown(window, Badge)[0], "text", Steps.STEP_CHIPS.todo.text);
+            tryVerify(() => badges(attention(window)).length === 0);
         }
         function test_status_reply_stays_with_its_entry_data() {
-            return [{ tag: "completed Setup step", id: "acme.done", key: "model", tab: "Setup" },
-                { tag: "offered Setup step", id: "acme.todo", key: "model", tab: "Setup" },
-                { tag: "optional feature on Details", id: "acme.optional", key: "featureState", tab: "Details" }];
+            return [{ tag: "a step that needs attention", id: "acme.todo", key: "model", label: "Model", tab: "Settings" },
+                { tag: "an extra", id: "acme.optstep", key: "extra", label: "Extra", tab: "Settings" },
+                { tag: "a fact of Details", id: "acme.optional", key: "featureState", label: "Feature state", tab: "Details" }];
         }
         function test_status_reply_stays_with_its_entry(data) {
             const window = opened(); window.openPlugin(data.id, Qt.OtherFocusReason, data.tab);
-            const line = () => descendants(pageOf(window)).find(item => item.entry !== undefined && item.entry !== null && item.entry.key === data.key && item.action !== undefined);
-            // A Details fact reads its refusal in its head line.
-            const error = () => line() instanceof StatusRow ? descendants(line()).find(item => item instanceof StatusLine).error : line().error;
-            verify(line() !== undefined);
             const failure = "refused: action=" + data.key + " reason=not-offered";
             ignoreWarning("settings: " + data.id + "/" + data.key + " " + failure);
             window.keep(window.stepKey(data.id, data.key), failure);
-            compare(error(), window.replyOf(data.id, data.key), "a refusal reads under its entry even without an offered link");
-            if (data.id === "acme.done") {
-                fakeManager.plugins = fakeManager.plugins.map(row => row.id === data.id ? Object.assign({}, row, { status: PluginLogic.statusRows(root.stepped, root.todo) }) : row);
-            }
-            tryVerify(() => line() !== undefined && line().action !== null);
-            const action = descendants(line()).find(item => item instanceof RowAction && item.visible);
-            verify(action !== undefined);
-            action.clicked();
+            compare(fieldOf(window, data.label).error, window.replyOf(data.id, data.key), "a refusal reads under its entry");
+            buttons(fieldOf(window, data.label))[0].clicked();
             compare(fakeManager.acts, [[data.id, data.key]], "the primary action uses its status entry's manager route");
             compare(fakeManager.opens, [], "the primary status action keeps its own reply owner");
-            compare(error(), "", "a successful retry clears the same entry's refusal");
+            compare(fieldOf(window, data.label).error, "", "a successful retry clears the same entry's refusal");
         }
-        // A key list under its step draws its keys alone: the step names it.
-        function test_a_step_key_list_draws_its_keys_alone() {
-            const window = opened(); window.openPlugin("acme.keys", Qt.OtherFocusReason, "Setup");
-            compare(onTab(window, StatusLine).map(line => semanticLabelText(line)), ["Connection", "Client ID", "Client secret"]);
+        // A stored key list in a group draws its keys alone: the group names
+        // it.
+        function test_a_grouped_key_list_draws_its_keys_alone() {
+            const window = opened(); window.openPlugin("acme.keys", Qt.OtherFocusReason);
+            const group = onTab(window, Section).find(section => section.title === "Account");
+            verify(group !== undefined);
+            compare(descendants(group).filter(item => item instanceof StatusLine && item.visible).map(line => semanticLabelText(line)), ["Client ID", "Client secret"]);
         }
-        // The guide heads the Setup tab, above its steps, and its link opens
-        // the README section in the default browser; a plugin with no README
-        // to open draws it with no link, and one with no guide draws none.
-        function test_the_setup_guide_heads_the_steps_and_opens_its_readme_section_data() {
+        // The guide follows its own step. An unrelated step can still need
+        // attention while the guide's link stands in About.
+        function test_the_guide_heads_the_open_steps_data() {
             return [{ tag: "a guide with its README section", id: "acme.guided", callout: true, link: true },
                 { tag: "a guide with no README to open", id: "acme.unlinked", callout: true, link: false },
+                { tag: "the guided step is done", id: "acme.guidedone", callout: false, link: true },
+                { tag: "another step is open", id: "acme.guidedother", callout: false, link: true },
+                { tag: "done with no README", id: "acme.unlinkedone", callout: false, link: false },
                 { tag: "no guide", id: "acme.keys", callout: false, link: false }];
         }
-        function test_the_setup_guide_heads_the_steps_and_opens_its_readme_section(data) {
+        function test_the_guide_heads_the_open_steps(data) {
             fakeRun.launched = [];
-            const window = opened(); window.openPlugin(data.id, Qt.OtherFocusReason, "Setup");
+            const window = opened(); window.openPlugin(data.id, Qt.OtherFocusReason);
             const callouts = onTab(window, Callout);
-            compare(callouts.length, data.callout ? 1 : 0, "the tab draws the guide only for a plugin that declares one");
-            if (!data.callout) return;
-            compare([callouts[0].title, callouts[0].text], [root.guide.title, root.guide.text]);
-            const setup = onTab(window, Section).find(section => semanticLabelItems(section).some(label => displayedText(label) === "Setup"));
-            tryVerify(() => callouts[0].height > 0 && callouts[0].mapToItem(null, 0, callouts[0].height).y <= setup.mapToItem(null, 0, 0).y, 2000, "the guide stands above the steps: "
-                + callouts[0].mapToItem(null, 0, callouts[0].height).y + " " + setup.mapToItem(null, 0, 0).y);
-            const links = descendants(callouts[0]).filter(item => item instanceof RowAction && item.visible);
-            compare(links.map(link => link.text), data.link ? [root.guide.link] : [], "the guide links its README section only where one opens");
-            if (!data.link) return;
-            tryVerify(() => links[0].height > 0 && pageOf(window).parent.x === -window.width, 2000, "the page has slid in");
-            mouseClick(links[0]);
-            compare(fakeRun.launched, [DesktopLaunch.open(root.guide.url)], "the link opens the README section in the default browser");
+            compare(callouts.length, data.callout ? 1 : 0);
+            if (data.callout) {
+                compare([callouts[0].title, callouts[0].text], [root.guide.title, root.guide.text]);
+                tryVerify(() => callouts[0].height > 0 && callouts[0].mapToItem(null, 0, callouts[0].height).y <= attention(window).mapToItem(null, 0, 0).y, 2000, "the guide stands above the steps");
+                const links = descendants(callouts[0]).filter(item => item instanceof RowAction && item.visible);
+                compare(links.map(link => link.text), data.link ? [root.guide.link] : [], "the guide links its README section only where one opens");
+                if (data.link) {
+                    tryVerify(() => links[0].height > 0 && pageOf(window).parent.x === -window.width, 2000, "the page has slid in");
+                    mouseClick(links[0]);
+                }
+            }
+            tabsOf(window).currentIndex = 1;
+            verify(renderedFrame(window));
+            const about = onTab(window, Section).find(section => section.title === "About");
+            const guides = buttons(about).filter(button => button.text === root.guide.link);
+            compare(guides.length, data.link && !data.callout ? 1 : 0);
+            if (guides.length) {
+                compare(buttons(fieldOf(window, "Connection")), guides);
+                guides[0].clicked();
+            }
+            compare(fakeRun.launched, data.link ? [DesktopLaunch.open(root.guide.url)] : [], "the link opens the README section once");
         }
-        function test_required_credential_chips_and_masked_actions_follow_setup_rules() {
-            const window = opened(); window.openPlugin("acme.keys", Qt.OtherFocusReason, "Setup");
-            compare(shown(window, Badge).map(chip => chip.text), ["Done", "Done", "To do"]);
-            compare(onTab(window, Button).length, 0);
+        function test_a_grouped_key_has_its_masked_field() {
+            const window = opened(); window.openPlugin("acme.keys", Qt.OtherFocusReason);
+            compare(onTab(window, Badge).length, 0, "a stored key draws no chip");
             const add = () => shown(window, RowAction).find(action => action.text === "Add key");
-            verify(add() !== undefined, "a missing required credential has its masked-field path");
+            verify(add() !== undefined, "a missing credential has its masked-field path");
             add().clicked();
             tryVerify(() => onTab(window, TextField).length > 0);
-            compare(onTab(window, Button).length, 0, "the masked editor keeps Setup actions as links");
             compare(descendants(onTab(window, TextField)[0].parent).filter(item => item instanceof RowAction && item.visible).length, 2, "the masked editor draws its two action links");
         }
         // A key's info makes its label open the explanation in a dialog;
-        // a key without info keeps a plain label. The
-        // key's hint stays under its value.
+        // a key without info keeps a plain label.
         function test_a_key_with_info_draws_its_own_label_and_dialog() {
-            const window = opened(); window.openPlugin("acme.explained", Qt.OtherFocusReason, "Setup");
+            const window = opened(); window.openPlugin("acme.explained", Qt.OtherFocusReason);
             const line = label => onTab(window, StatusLine).find(item => semanticLabelText(item) === label);
             const marks = item => semanticLabelItems(item).filter(child => child.info !== "");
             compare(marks(line("Client secret")).length, 0, "a key without info draws no help target");
@@ -589,10 +515,7 @@ Item {
             tryVerify(() => mark[0].infoOpen, 1000, "the key's help label opens its dialog");
             mark[0].closeInfo();
             tryVerify(() => !mark[0].infoOpen);
-            const chip = descendants(line("Client ID")).find(item => item instanceof Badge && item.visible);
-            const hint = displayedTextItems(line("Client ID")).find(item => displayedText(item) === root.idHint);
-            verify(hint !== undefined, "the key's hint draws");
-            verify(hint.mapToItem(null, 0, 0).y >= chip.mapToItem(null, 0, chip.height).y, "the key's hint sits under its value");
+            verify(displayedTextItems(line("Client ID")).some(item => displayedText(item) === root.idHint), "the key's hint draws");
         }
         // A page link in the info of a status entry, or of one of its keys,
         // closes the dialog and opens the page it names, on its tab.
@@ -601,7 +524,7 @@ Item {
                 { tag: "key info", label: "Client ID", page: "acme.plain", tab: "Settings" }];
         }
         function test_an_info_page_link_opens_its_page(data) {
-            const window = opened(); window.openPlugin("acme.paged", Qt.OtherFocusReason, "Setup");
+            const window = opened(); window.openPlugin("acme.paged", Qt.OtherFocusReason);
             const line = onTab(window, StatusLine).find(item => semanticLabelText(item) === data.label);
             verify(line !== undefined, "the line draws");
             const mark = semanticLabelItems(line).filter(child => child.info !== "");
@@ -694,38 +617,43 @@ Item {
             compare(lines[0].hint === root.sourcedHint, data.hint, "an empty list reads its hint, any other state its own sentence");
             compare(descendants(lines[0]).filter(item => item instanceof RowAction && item.visible).length, 0, "with no key it offers no action");
         }
-        // A key the keyring cannot read links its own plugin's Setup tab,
-        // where the Tools step installs the key tool, while that tool is
-        // missing, and links nothing while it is present.
-        function test_an_unavailable_key_links_setup_while_its_tool_is_missing_data() {
-            return [{ tag: "tool missing", id: "acme.keytoolmissing", links: [["acme.keytoolmissing", "Setup"]] },
+        // A key the keyring cannot read links the row that installs the key
+        // tool while that tool is missing, and nothing while it is present.
+        function test_an_unavailable_key_links_its_missing_tool_data() {
+            return [{ tag: "tool missing", id: "acme.keytoolmissing", links: [["acme.keytoolmissing", "Settings/tool:" + Steps.KEY_TOOL]] },
                 { tag: "tool present", id: "acme.keytoolpresent", links: [] }];
         }
-        function test_an_unavailable_key_links_setup_while_its_tool_is_missing(data) {
+        function test_an_unavailable_key_links_its_missing_tool(data) {
             const window = opened(); window.openPlugin(data.id, Qt.OtherFocusReason);
             compare(pageOf(window).tab, "Settings");
             const line = keyLines(window).find(item => semanticLabelText(item) === "Acme");
             verify(line !== undefined, "the unavailable key draws its line");
             const hint = displayedTextItems(line).find(item => item.role === "hint" && displayedText(item) !== "");
             verify(hint !== undefined, "the key reads a sentence under its value");
-            compare(hint.links.map(link => [link.page, link.tab]), data.links, "the sentence links the plugin's Setup tab only while the key tool is missing");
+            compare(hint.links.map(link => [link.page, link.tab]), data.links, "the sentence links the tool's row only while it is missing");
         }
-        function test_list_click_and_keyboard_open_required_setup() {
+        function test_list_click_and_keyboard_open_a_page_on_settings() {
             const window = opened(); mouseClick(listRow(window, "acme.todo"));
-            compare(pageOf(window).tab, "Setup"); window.back();
-            mouseClick(listRow(window, "acme.optional")); compare(pageOf(window).tab, "Settings"); window.back();
+            compare(window.shownPage, "acme.todo/Settings"); window.back();
             const list = descendants(window).find(item => item.openCurrent !== undefined);
-            list.current = list.shown.findIndex(plugin => plugin.id === "acme.home"); list.openCurrent(Qt.TabFocusReason);
-            compare(pageOf(window).tab, "Setup");
+            window.openPage("acme.longsteps", "Settings/s29");
+            tryVerify(() => pageOf(window).revealedRow !== null);
+            window.back();
+            list.initialFocus.text = "acme.longsteps";
+            compare(list.shown.map(plugin => plugin.id), ["acme.longsteps"]);
+            list.openCurrent(Qt.TabFocusReason);
+            compare(window.shownPage, "acme.longsteps/Settings");
+            compare(pageOf(window).revealedRow, null, "a search result names no row");
+            compare(pageOf(window).revealing, "");
         }
-        function test_setup_summon_waits_for_the_edit_decision_data() {
+        function test_a_row_summon_waits_for_the_edit_decision_data() {
             return [{ tag: "cancel", choice: "cancel", reply: "refused: page-open=cancelled", destination: "acme.optional/Settings" },
-                { tag: "discard", choice: "discard", reply: "ok", destination: "acme.todo/Setup" }];
+                { tag: "discard", choice: "discard", reply: "ok", destination: "acme.todo/Settings" }];
         }
-        function test_setup_summon_waits_for_the_edit_decision(data) {
+        function test_a_row_summon_waits_for_the_edit_decision(data) {
             fakeManager.plugins = root.rows().map(row => row.id !== "acme.optional" ? row : Object.assign({}, row, {
                 schema: { count: { type: "number", label: "Count" } }, settings: { count: 10 },
-                fieldRows: PluginLogic.fieldRows({ count: { type: "number", label: "Count" } }, {})
+                fieldRows: PluginLogic.fieldRows({ count: { type: "number", label: "Count" } })
             }));
             const window = opened();
             window.openPlugin("acme.optional", Qt.OtherFocusReason);
@@ -734,7 +662,7 @@ Item {
             edit.text = "20";
             tryCompare(pageOf(window), "dirty", true);
             const answers = [];
-            compare(window.open('{"plugin":"acme.todo","tab":"Setup/model"}', reply => answers.push(reply)), "ok");
+            compare(window.open('{"plugin":"acme.todo","tab":"Settings/model"}', reply => answers.push(reply)), "ok");
             compare(answers, []);
             compare(window.shownPage, "acme.optional/Settings");
             window.answer(data.choice);
@@ -742,60 +670,9 @@ Item {
             compare(window.shownPage, data.destination);
             if (data.choice === "discard") {
                 tryVerify(() => pageOf(window).revealedRow !== null);
-                compare(pageOf(window).revealedRow.statusKey, "model");
+                compare(semanticLabelText(pageOf(window).revealedRow), "Model");
                 tryCompare(window, "sliding", true);
             }
-        }
-        function test_requested_tab_and_row_readiness_data() {
-            return [
-                { tag: "required row", id: "acme.todo", row: true, asked: "", tab: "Setup" },
-                { tag: "done row", id: "acme.done", row: true, asked: "", tab: "Settings" },
-                { tag: "failed build row", id: "acme.failed", row: true, asked: "", tab: "Settings" },
-                { tag: "refused row", id: "acme.refused", row: true, asked: "", tab: "Settings" },
-                { tag: "optional row", id: "acme.optional", row: true, asked: "", tab: "Settings" },
-                { tag: "requested Setup", id: "acme.done", row: false, asked: "Setup", tab: "Setup" },
-                { tag: "missing Setup", id: "acme.plain", row: false, asked: "Setup", tab: "Settings" }
-            ];
-        }
-        function test_requested_tab_and_row_readiness(data) {
-            const window = opened();
-            if (data.row) window.openRow(data.id, Qt.OtherFocusReason); else window.openPlugin(data.id, Qt.OtherFocusReason, data.asked);
-            compare(pageOf(window).tab, data.tab);
-        }
-        function test_manager_changes_keep_shown_tab_and_remove_missing_tab_to_details() {
-            const window = opened(); window.openPlugin("acme.todo", Qt.OtherFocusReason, "Setup");
-            fakeManager.plugins = root.rows().map(row => row.id === "acme.todo" ? Object.assign({}, row, { status: PluginLogic.statusRows(root.stepped, root.done) }) : row);
-            compare(pageOf(window).tab, "Setup"); compare(tabWarning(window).visible, false);
-            fakeManager.plugins = fakeManager.plugins.map(row => row.id === "acme.todo" ? Object.assign({}, row, { status: [] }) : row);
-            compare(tabsOf(window).model, ["Settings", "Details"]); compare(pageOf(window).tab, "Details");
-            fakeManager.plugins = root.rows(); compare(pageOf(window).tab, "Details"); compare(tabsOf(window).currentIndex, 2);
-        }
-        // While the plugin is off, the tab opens with one Turn on notice
-        // above the steps, whose press asks the manager to turn the plugin
-        // on; each step keeps its chip and offers no Turn on, and the Tools
-        // step still installs.
-        function test_off_plugin_setup_opens_with_one_turn_on_notice() {
-            const window = opened(); window.openPlugin("acme.off", Qt.OtherFocusReason, "Setup");
-            compare(pageOf(window).tab, "Setup");
-            const notices = onTab(window, Callout);
-            compare(notices.length, 1, "the tab draws one notice");
-            const setup = onTab(window, Section).find(section => semanticLabelItems(section).some(label => displayedText(label) === "Setup"));
-            tryVerify(() => notices[0].height > 0 && notices[0].mapToItem(null, 0, notices[0].height).y <= setup.mapToItem(null, 0, 0).y, 2000, "the notice stands above the steps");
-            const link = descendants(notices[0]).filter(item => item instanceof RowAction && item.visible);
-            compare(link.length, 1, "the notice draws one link");
-            // Model reads To do and Home, published as done, Done; neither offers a link.
-            compare(onTab(window, StatusLine).map(line => [semanticLabelText(line), line.text, line.actionOffered]), [["Model", "To do", false], ["Home", "Done", false]], "each step keeps its chip and offers nothing");
-            compare(onTab(window, RowAction).filter(action => link.indexOf(action) === -1).length, 0, "no step draws a link");
-            tryVerify(() => pageOf(window).parent.x === -window.width, 2000, "the page has slid in");
-            mouseClick(link[0]);
-            compare(fakeManager.enables, [["acme.off", true]], "Turn on asks to turn the plugin on");
-            window.openPlugin("acme.offtools", Qt.OtherFocusReason, "Setup");
-            compare(onTab(window, Callout).length, 1, "a plugin with only a Tools step opens with the notice too");
-            const review = onTab(window, StatusLine).map(line => line.actionOffered ? line.actionLabel : "");
-            compare(review, ["Review all missing or outdated tools"], "the Tools step installs while the plugin is off");
-            const reviewLink = descendants(onTab(window, StatusLine)[0]).find(item => item instanceof RowAction && item.visible);
-            mouseClick(reviewLink);
-            compare(fakeManager.installs, ["acme.offtools"]);
         }
         // A value the user picks on the page goes through the manager's
         // choice route once, with its plugin, key and value, which tells the
@@ -812,25 +689,56 @@ Item {
         function referencedLabels(window) {
             return onTab(window, InfoButton).filter(item => item.referenced);
         }
-        function test_setup_references_from_a_warning_reveal_the_drawn_row_data() {
+        // A link names a row by its key, wherever the row stands, and only a
+        // schema field of a pane plugin opens the Settings app page.
+        function test_a_link_reveals_its_row_wherever_it_stands_data() {
             return [
-                { tag: "status", id: "acme.todo", key: "model" },
-                { tag: "required tools", id: "acme.required", key: "required-tools" },
-                { tag: "optional tools from a pane plugin", id: "acme.optional", key: "optional-tools" }
+                { tag: "a step that needs attention", id: "acme.todo", key: "model", label: "Model" },
+                { tag: "a required tool", id: "acme.required", key: "tool:required-b", label: "required-b" },
+                { tag: "an optional tool of a pane plugin", id: "acme.optional", key: "tool:optional-tool", label: "optional-tool" },
+                { tag: "an extra", id: "acme.optstep", key: "extra", label: "Extra" },
+                { tag: "a choice in its group", id: "acme.paged", key: "connection", label: "Connection" },
+                { tag: "the problems", id: "acme.todo", key: "Attention", label: "Needs attention" }
             ];
         }
-        function test_setup_references_from_a_warning_reveal_the_drawn_row(data) {
+        function test_a_link_reveals_its_row_wherever_it_stands(data) {
             const window = opened();
-            compare(window.openPage(data.id, "Setup/" + data.key, Qt.TabFocusReason), "ok");
+            compare(window.openPage(data.id, "Settings/" + data.key, Qt.TabFocusReason), "ok");
             tryVerify(() => pageOf(window).revealedRow !== null);
-            compare(pageOf(window).revealedRow.statusKey, data.key);
+            compare(referencedLabels(window).map(item => item.text), [data.label], "the link marks the one label it names");
+        }
+        function test_a_disabled_plugin_hides_its_steps_data() {
+            return [
+                { tag: "grouped choice", id: "acme.paged", key: "connection", label: "Connection" },
+                { tag: "extra", id: "acme.optstep", key: "extra", label: "Extra" }
+            ];
+        }
+        function test_a_disabled_plugin_hides_its_steps(data) {
+            const window = opened();
+            const original = fakeManager.plugins;
+            fakeManager.plugins = original.map(row => row.id === data.id ? Object.assign({}, row, {
+                enabled: false, setupLifecycle: { enabled: false, startState: "starting", failureExplanation: "" }
+            }) : row);
+            compare(window.openPage(data.id, "Settings/" + data.key, Qt.TabFocusReason), "ok");
+            renderedFrame(window);
+            const page = pageOf(window);
+            compare(page.tab, "Settings");
+            compare(page.scrollArea.contentY, 0);
+            compare(page.revealedRow, null);
+            compare(fieldOf(window, data.label), undefined);
+            compare(onTab(window, Section).map(section => section.title), data.key === "connection" ? ["Account"] : []);
+            verify(!page.bare);
+            fakeManager.plugins = original;
+            compare(window.openPage(data.id, "Settings/" + data.key, Qt.TabFocusReason), "ok");
+            tryVerify(() => page.revealedRow !== null);
+            compare(referencedLabels(window).map(item => item.text), [data.label]);
         }
         // The reveal scrolls to the row and marks only its label until the
         // user scrolls. Compare the row and label before and after clearing.
         function test_a_row_reference_scrolls_to_it_and_marks_it_data() {
             return [{ tag: "a Settings field", id: "acme.long", tab: "Settings", key: "f39", label: "Field 39" },
                 { tag: "a Settings list", id: "acme.long", tab: "Settings", key: "pads", label: "Pads" },
-                { tag: "a Setup step", id: "acme.longsteps", tab: "Setup", key: "s29", label: "Step 29" },
+                { tag: "an extra", id: "acme.longsteps", tab: "Settings", key: "s29", label: "Step 29" },
                 { tag: "a Details fact", id: "acme.longsteps", tab: "Details", key: "f29", label: "Fact 29" }];
         }
         function test_a_row_reference_scrolls_to_it_and_marks_it(data) {
@@ -853,13 +761,47 @@ Item {
             const geometry = [far.height, label.height, position.x, position.y];
             area.contentY = 0;
             compare(referencedLabels(window).length, 0, "a scroll the reveal did not make clears the mark");
-            verify(Qt.colorEqual(label.color, Theme.text.label.color), "the label returns to its resting color");
-            compare(label.labelItem.font.weight, Theme.text.label.weight);
+            verify(Qt.colorEqual(label.color, Theme.text[label.role].color), "the label returns to its resting color");
+            compare(label.labelItem.font.weight, Theme.text[label.role].weight);
             renderedFrame(window);
             const resting = label.mapToItem(far, 0, 0);
             compare([far.height, label.height, resting.x, resting.y], geometry, "marking a row keeps label and row geometry");
             verify(back.visualFocus, "the reveal and its clearance keep the keyboard focus ring");
             compare(fakeManager.chosen, [], "the reveal writes no value");
+        }
+        function test_a_link_keeps_its_field_in_view_as_attention_changes_data() {
+            return [{ tag: "grows", grows: true }, { tag: "shrinks", grows: false }];
+        }
+        function test_a_link_keeps_its_field_in_view_as_attention_changes(data) {
+            const fields = root.longFields();
+            const done = root.pluginRow("acme.long", root.stepped, root.done, [], fields);
+            const pending = root.pluginRow("acme.long", root.stepped, root.todo, [], fields);
+            fakeManager.plugins = [data.grows ? done : pending];
+            const window = opened();
+            compare(window.openPage("acme.long", "Settings/f30"), "ok");
+            const page = pageOf(window);
+            const view = page.scrollArea;
+            const check = () => {
+                verify(renderedFrame(window));
+                const field = page.revealedRow;
+                verify(field !== null && field.fieldKey === "f30");
+                const top = field.mapToItem(view, 0, 0).y;
+                const pinned = page.stickyTabsSurface.mapToItem(view, 0, page.stickyTabsSurface.height).y;
+                verify(top >= pinned && top + field.height <= view.height,
+                    "the linked field clears the pinned tabs: " + [top, field.height, pinned, view.height, view.contentY]);
+            };
+            check();
+            const before = view.contentHeight;
+            compare(attention(window) !== undefined, !data.grows);
+            fakeManager.plugins = [data.grows ? pending : done];
+            tryVerify(() => data.grows ? view.contentHeight > before : view.contentHeight < before);
+            check();
+            compare(attention(window) !== undefined, data.grows);
+            view.contentY = 0;
+            compare(page.revealedRow, null);
+            fakeManager.plugins = [data.grows ? done : pending];
+            verify(renderedFrame(window));
+            compare(view.contentY, 0, "a later change respects the user's scroll");
         }
         // The area settling back inside its end after a reveal, as the
         // window takes the page's height, keeps the label marked.
@@ -896,20 +838,23 @@ Item {
             window.back();
             tryCompare(pageOf(window), "revealedRow", null, 2000, "leaving the page clears the mark");
         }
-        // A reference to a key its tab draws no row for opens the tab and
-        // says so at the page head, once.
-        function test_a_reference_to_an_undrawn_row_is_refused() {
-            ignoreWarning("settings: acme.longsteps refused: page-target=Setup/f29 reason=undrawn");
-            const window = opened(); window.openPlugin("acme.longsteps", Qt.OtherFocusReason, "Setup/f29");
-            compare(pageOf(window).tab, "Setup");
-            tryCompare(pageOf(window).panel, "replies", ({ "acme.longsteps": Reply.line("refused: page-target=Setup/f29 reason=undrawn") }), 2000);
-            compare(pageOf(window).panel.headReplies("acme.longsteps").length, 1, "the page head draws it");
-            compare(pageOf(window).revealing, "", "the page shows nothing");
-            compare(referencedLabels(window).length, 0, "an undrawn row marks nothing");
+        // A link to a row that is gone, or that never was, opens Settings at
+        // its top and refuses nothing.
+        function test_a_reference_to_a_gone_row_opens_the_top_data() {
+            return [{ tag: "a done step", id: "acme.done", key: "model" }, { tag: "an installed tool", id: "acme.present", key: "tool:required-a" },
+                { tag: "no problem left", id: "acme.done", key: "Attention" }, { tag: "a fact of Details", id: "acme.longsteps", key: "f29" }];
+        }
+        function test_a_reference_to_a_gone_row_opens_the_top(data) {
+            const window = opened(); window.openPlugin(data.id, Qt.OtherFocusReason, "Settings/" + data.key);
+            compare(pageOf(window).tab, "Settings");
+            renderedFrame(window);
+            compare(pageOf(window).scrollArea.contentY, 0);
+            compare(pageOf(window).panel.headReplies(data.id), [], "no link is refused for it");
+            compare(referencedLabels(window).length, 0, "a gone row marks nothing");
         }
         function test_more_settings_and_task_screens_have_one_home() {
             const window = opened(); window.openPlugin("acme.settings", Qt.OtherFocusReason);
-            const action = () => shown(window, RowAction).find(item => item.text === "Run task");
+            const action = () => shown(window, Button).concat(shown(window, RowAction)).find(item => item.text === "Run task");
             const fieldOf = link => shown(window, Field).find(field => descendants(field).indexOf(link) !== -1);
             verify(action() !== undefined); compare(semanticLabelText(fieldOf(action())), "More settings");
             tabsOf(window).currentIndex = 1; compare(action(), undefined, "Details does not repeat More settings");
@@ -923,54 +868,14 @@ Item {
             compare(reason, Steps.offReason("acme.held"), "the screen names why");
             compare(fieldOf(action()).hint, reason, "the row reads the reason too");
         }
-        function test_detached_rows_keep_their_layout_owner_width_data() {
-            return [{ tag: "More settings field", kind: "more", id: "acme.settings", tab: "Settings" },
-                { tag: "required group", kind: "group", id: "acme.todo", tab: "Setup" },
-                { tag: "required delegate", kind: "delegate", id: "acme.todo", tab: "Setup" },
-                { tag: "Details tool", kind: "tool", id: "acme.optional", tab: "Details" }];
-        }
-        function test_detached_rows_keep_their_layout_owner_width(data) {
-            const window = opened(); window.openPlugin(data.id, Qt.OtherFocusReason, data.tab);
-            const body = tabsOf(window).currentPage;
-            let loader, group, row, owner;
-            if (data.kind === "more") {
-                row = onTab(window, Field).find(field => semanticLabelItems(field).some(label => displayedText(label) === "More settings"));
-                owner = body;
-            } else if (data.kind === "tool") {
-                row = onTab(window, RequirementRow)[0];
-                owner = descendants(body).find(item => item instanceof Section && descendants(item).indexOf(row) !== -1);
-            } else {
-                loader = descendants(body).find(item => item instanceof Loader && item.modelData !== undefined
-                    && item.modelData !== null && item.modelData.key === "model");
-                verify(loader !== undefined, "the required step uses the production delegate");
-                group = descendants(body).find(item => item instanceof GroupList && descendants(item).indexOf(loader) !== -1);
-                verify(group !== undefined, "the required delegate has its layout group");
-                row = data.kind === "group" ? group : loader;
-                owner = data.kind === "group" ? body : group;
-            }
-            verify(row !== undefined, "the actual row exists");
-            tryVerify(() => owner.width > 0 && row.width === owner.width);
-            const originalParent = row.parent, originalWidth = owner.width;
-            row.parent = null;
-            try {
-                window.width += 96;
-                tryVerify(() => owner.width !== originalWidth, 2000, "the page's layout owner resizes");
-                tryCompare(row, "width", owner.width, 2000,
-                    "the detached row follows its named layout owner instead of its absent parent");
-            } finally {
-                row.parent = originalParent;
-            }
-            tryCompare(row, "width", owner.width);
-        }
-        function test_details_action_reaches_either_tab_position_data() {
-            return [{ tag: "third page", before: "acme.loose", id: "acme.installed", index: 2 }, { tag: "second page", before: "acme.installed", id: "acme.loose", index: 1 }];
-        }
-        function test_details_action_reaches_either_tab_position(data) {
-            const window = opened(); window.openPlugin(data.before, Qt.OtherFocusReason); window.openPlugin(data.id, Qt.OtherFocusReason);
-            tabsOf(window).currentIndex = data.index; compare(pageOf(window).tab, "Details");
+        function test_an_added_plugin_is_updated_from_details() {
+            const window = opened(); window.openPlugin("acme.installed", Qt.OtherFocusReason, "Details");
             const update = () => shown(window, RowAction).find(item => item.text === "Update");
             tryVerify(() => update() !== undefined && update().height > 0 && pageOf(window).parent.x === -window.width, 2000);
-            mouseClick(update()); compare(fakeManager.updates, [data.id]);
+            mouseClick(update()); compare(fakeManager.updates, ["acme.installed"]);
+            compare(onTab(window, Field).map(field => semanticLabelText(field)).filter(label => ["Version", "Author", "Manage"].indexOf(label) !== -1), ["Version", "Author", "Manage"]);
+            window.openPlugin("acme.done", Qt.OtherFocusReason, "Details");
+            compare(onTab(window, Field).map(field => semanticLabelText(field)).filter(label => ["Version", "Author", "Manage"].indexOf(label) !== -1), ["Version"], "an included plugin names its version alone");
         }
     }
 }

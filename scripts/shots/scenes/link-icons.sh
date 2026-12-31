@@ -14,7 +14,9 @@ link_icons_geometry() { # MODE SITE HOST ID TYPE TEXT
   prefix="$SHOT_DIR/geometry-$mode-$site"
   theme="$(ipc smoke themeName)" || { fail "the link geometry theme is unreadable"; return; }
   printf '%s\t%s\t%s\t%s\t%s\n' "$site" "$mode" "$capture_source" "$scale" "$theme" >>"$SHOT_DIR/geometry-states.tsv"
-  ipc smoke itemValues "$host" "$id" RowAction 'text,tone,marked,visible,enabled,contentItem.y,contentItem.children.0.y,contentItem.children.0.height,contentItem.children.0.painted,contentItem.children.1.y,contentItem.children.1.baselineOffset,contentItem.children.1.xCentre,contentItem.children.1.capCentre,contentItem.children.1.font.family,contentItem.children.1.font.pixelSize' >"$prefix-actions.json"
+  local action_type=RowAction
+  if [[ $type == StepButton ]]; then action_type=StepButton; fi
+  ipc smoke itemValues "$host" "$id" "$action_type" 'text,tone,marked,visible,enabled,contentItem.y,contentItem.children.0.y,contentItem.children.0.height,contentItem.children.0.painted,contentItem.children.1.y,contentItem.children.1.baselineOffset,contentItem.children.1.xCentre,contentItem.children.1.capCentre,contentItem.children.1.font.family,contentItem.children.1.font.pixelSize' >"$prefix-actions.json"
   ipc smoke itemValues "$host" "$id" Label 'text,y,height,baselineOffset,xCentre,capCentre,font.family,font.pixelSize' >"$prefix-labels.json"
   ipc smoke itemValues "$host" "$id" Icon 'name,y,height,painted' >"$prefix-icons.json"
   ipc smoke textInk "$host" "$id" Label >"$prefix-ink.json"
@@ -97,7 +99,9 @@ LINKKEYS
   expect "Settings opens for link icon shots" ok ipc shell summon "$settings_kind" vgs.settings '{}'
   expect_poll "Settings maps for link icon shots" 1 settings_count
   expect_poll "Google Drive publishes its stored key presence" True link_icons_keys_ready
-  for tab in setup details manage; do
+  local keys_tab=settings sign_out_type=StepButton
+  if "$has_setup_tab"; then keys_tab=setup; sign_out_type=RowAction; fi
+  for tab in "$keys_tab" details manage; do
     id=vgs.google-drive
     [[ $tab != manage ]] || id=acme.probe
     image="link-icons-$mode-$tab"
@@ -106,10 +110,9 @@ LINKKEYS
     else
       plugin_page_shots "$mode" "$id" "$image" "$tab"
     fi
-    if [[ $tab == setup ]]; then
+    if [[ $tab == "$keys_tab" ]]; then
       link_icons_geometry "$mode" google-remove "$settings_kind" vgs.settings RowAction Remove
-    elif [[ $tab == details ]]; then
-      link_icons_geometry "$mode" google-signout "$settings_kind" vgs.settings RowAction 'Sign out'
+      link_icons_geometry "$mode" google-signout "$settings_kind" vgs.settings "$sign_out_type" 'Sign out'
     fi
   done
   link_icons_jarvis_shots "$mode"

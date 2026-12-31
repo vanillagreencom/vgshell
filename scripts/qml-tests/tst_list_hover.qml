@@ -43,6 +43,7 @@ Item {
             errors: [], alwaysOn: false, enabled: true, status: [], requirements: [],
             setupLifecycle: { enabled: true, startState: "running", failureExplanation: "" }
         }))
+        readonly property var installFailures: ({})
         function openRow(id, reason) {}
         function setEnabled(id, enabled) {}
         function addPlugin() {}
@@ -130,7 +131,7 @@ Item {
         function test_a_plugin_row_takes_the_plate_and_leaves_the_selection() {
             pluginsPage.focusSearch();
             tryVerify(() => pluginsPage.initialFocus.activeFocus, 1000, "the search field holds the keys");
-            const rows = descendants(pluginsPage).filter(child => child.modelData !== undefined && child.needsSetup !== undefined)
+            const rows = descendants(pluginsPage).filter(child => child.modelData !== undefined && child.attention !== undefined)
                 .sort((a, b) => a.y - b.y);
             compare(rows.length, 5, "a row per plugin");
             compare(pluginsPage.current, 0);

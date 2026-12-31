@@ -115,8 +115,22 @@ gallery_lists() { # MODE
   take_posed "gallery-$1-keynav-list"
 }
 
+# The focused switch and the Markdown summary each preview a ring outside
+# the Focus and Message rows sections. The More.. link follows the Feedback
+# section, so its own box must intersect the scroll area's window box.
+gallery_preview_shown() { # TYPE TEXT
+  local box view
+  box="$(ipc smoke shownWindowGeometry "$gallery_kind" vgs.gallery "$1" "$2")" || return 1
+  view="$(ipc smoke viewHolding "$gallery_kind" vgs.gallery "$2")" || return 1
+  [[ $box == \[* && $view == \{* ]] || return 1
+  python3 -c 'import json,sys
+x,y,w,h = json.loads(sys.argv[1])
+vx,vy,vw,vh = json.loads(sys.argv[2])["box"]
+print(w > 0 and h > 0 and x < vx + vw and x + w > vx and y < vy + vh and y + h > vy)' "$box" "$view"
+}
+
 scene_gallery() { # MODE
-  local page=1 y=0 at cy ch h span focus_shown message_focus_shown
+  local page=1 y=0 at cy ch h span focus_shown message_focus_shown switch_shown link_shown
   expect "the gallery summons" ok ipc shell summon "$gallery_kind" vgs.gallery '{}'
   expect_poll "the gallery maps its surface" 1 surface_count "$gallery_surface"
   expect_poll "the gallery draws every component" '[]' ipc smoke galleryMissing "$gallery_kind" vgs.gallery
@@ -135,9 +149,12 @@ scene_gallery() { # MODE
           fail "the gallery Message rows section could not be read"; break;
         }
     fi
-    # Focus and Message rows deliberately preview keyboard focus. Pose
-    # only their measured viewports; other pages keep the chrome check.
-    if [[ $title_inventory == true || $focus_shown == True || $message_focus_shown == True ]]; then
+    switch_shown="$(gallery_preview_shown FormRow "Keyboard-focused row")" &&
+      link_shown="$(gallery_preview_shown LinkText "Choose how the **briefing** reads.")" || {
+        fail "the gallery focus previews could not be measured"; break;
+      }
+    if [[ $title_inventory == true || $focus_shown == True || $message_focus_shown == True ||
+          $switch_shown == True || $link_shown == True ]]; then
       [[ $title_inventory == true ]] || park_pointer
       take_posed "gallery-$1-p$page"
     else

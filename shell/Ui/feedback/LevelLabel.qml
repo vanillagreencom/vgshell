@@ -12,7 +12,7 @@ Item {
     id: root
 
     property string text: ""
-    property string role: "label"
+    property string role: "value"
     property real maxWidth: Infinity
     readonly property real lineBox: label.lineBox
     readonly property bool truncated: label.truncated

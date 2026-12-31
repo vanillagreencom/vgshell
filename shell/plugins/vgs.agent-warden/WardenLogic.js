@@ -293,9 +293,8 @@ function wardenRow(detail) {
 
 // The Settings setup step for installing the warden checks. It is open
 // only while no warden is set up. With vsys present it offers Set up, the
-// setup TUI. With vsys missing it names `action: "tools"`, so the Settings
-// page draws Review all missing or outdated tools on the step, the core's
-// one install route for vsys, and its hint says vsys comes first.
+// setup TUI. With vsys missing it names `action: "tools"`, so the step
+// waits for vsys's own row, the core's one install route for it, and its hint says vsys comes first.
 function setupRow(detail, vsysMissing) {
     switch (detail.state) {
     case "not-set-up":
@@ -339,7 +338,7 @@ function setupStep(detail, vsysMissing) {
 // find: key -> value for each key the manifest declares. `agents` and
 // `lastCheck` are left out while no status has told them. The warden row
 // stays a reading. The setup row offers Set up while setupStep answers
-// `setup`, and Review of the missing tools while it answers `get-vsys`.
+// `setup`, and the install of vsys while it answers `get-vsys`.
 // Whether vsys is installed is its requirement's row, never a status
 // value.
 function published(detail, missing) {

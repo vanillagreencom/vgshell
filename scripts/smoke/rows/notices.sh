@@ -27,7 +27,7 @@
 # has no surface while the run is live, and comes back with the keyboard,
 # naming the package the run left missing, when the rescan after the run
 # still misses it; a run that fails closes the notice for good and
-# refuses the plugin's suggestions, the plugin's Setup step reads Failed
+# refuses the plugin's suggestions, the tool's row in Needs attention reads Failed
 # with the run's last lines, its mirror password masked, and its Try
 # again runs the same install with no notice,
 # whose run that ends with code 0 clears the failure; a scan that finds
@@ -225,7 +225,9 @@ print(json.dumps(later))'; }
 notice_message_holds() { ipc smoke noticeDrawn | py_reply 'import json,sys; print(str(sys.argv[1] in json.load(sys.stdin)["message"]).lower())' "$1"; }
 rows_hold() { ipc smoke noticeDrawn | py_reply 'import json,sys; print(str(any(sys.argv[1] in r for r in json.load(sys.stdin)["rows"])).lower())' "$1"; }
 row_drawn() { ipc smoke noticeDrawn | py_reply 'import json,sys; print(str(sys.argv[1] in json.load(sys.stdin)["rows"]).lower())' "$1"; }
-all_needs='["vgs-smoke-needs", "vgs-smoke-extra", "vgs-smoke-unmapped"]'
+# The commands a turn-on asks for: the one the fixture needs, and neither
+# optional one.
+all_needs='["vgs-smoke-needs"]'
 # What the shown notice's last run left, Notices.failure in the lending
 # record, and whether one line the notice draws holds every WORD.
 notice_failure() { ipc shell lent | py_reply 'import json,sys; s=json.load(sys.stdin)["notices"]["shown"]; print(json.dumps(None if s is None else s["failure"]))'; }
@@ -248,7 +250,7 @@ if add_out="$("${shell_env[@]}" "$repo/bin/vgshell" plugin add --yes "file://$ne
 else
   fail "vgshell plugin add of the needs fixture: $add_out"
 fi
-expect_poll "pluginInstalled raises the notice for every missing command" "[\"acme.needs\", $all_needs, [\"vgs-smoke-needs\"], false]" notice_shown
+expect_poll "pluginInstalled raises the notice for the one command the fixture needs" "[\"acme.needs\", $all_needs, [\"vgs-smoke-needs\"], false]" notice_shown
 expect_poll "the notice host maps one surface" 1 layer_count vgs:notice
 geometry expect "the notice fills the monitor less the bar and its margin, the dialog centred" placed notice_placed
 expect "the layer/bar overlap predicate rejects an overlap" "violation overlap" layer_bar_contract_value <<<"layer=200,20,400,40 bar=0,0,800,40 margin=8"
@@ -325,11 +327,11 @@ expect_poll "the needs fixture's service is built" True record_exists acme.needs
 # `missing` lists the declared commands the last scan did not find; the
 # rows after the install and after the command goes read it change.
 expect "the capability lists the declared commands the scan did not find" '["vgs-smoke-needs","vgs-smoke-extra","vgs-smoke-unmapped"]' needs missing
-expect "an offer while the notice shows merges into it" ok needs offer "vgs-smoke-extra"
+expect "an offer while the notice shows merges into it" ok needs offer "vgs-smoke-extra|vgs-smoke-unmapped"
 expect "an offer of a present command is satisfied" satisfied needs offer "sh"
 expect "an offer of a command the manifest does not declare is refused" "refused: requirement=pacman reason=undeclared" needs offer "vgs-smoke-needs|pacman"
 expect "an offer that is not a list is refused" "refused: requirements=malformed" needs offer-json '"vgs-smoke-needs"'
-expect "the merged notice is still the one notice" "[\"acme.needs\", $all_needs, [\"vgs-smoke-needs\", \"vgs-smoke-extra\"], false]" notice_shown
+expect "the merged notice is still the one notice" '["acme.needs", ["vgs-smoke-needs", "vgs-smoke-extra", "vgs-smoke-unmapped"], ["vgs-smoke-needs", "vgs-smoke-extra", "vgs-smoke-unmapped"], false]' notice_shown
 expect_poll "the merged notice names the AUR package for a later step under its chip, and not the command no manager provides" '[["vgs-smoke-extra-git", "aur"]]' entry_later
 expect "the merged notice's message does not name the later package again" false notice_message_holds "vgs-smoke-extra-git"
 expect "the merged notice marks the later optional package Optional" '[["Missing"], ["Optional"]]' group_states
@@ -403,21 +405,21 @@ expect "the notice still offers Install" '["Install", "Not now"]' drawn actions
 # back by itself: the scan's version read after the run settles the queue,
 # so the reading once it settled is decisive. rows/notices-control.sh's
 # copy that keeps the notice is this check's control. The failure stays for
-# acme.needs' Setup step, read from the run's ended record: what failed,
+# the tool's row on acme.needs' page, read from the run's ended record: what failed,
 # the record's last lines, the mirror's password masked, and Try again,
 # which runs the same install with no notice; its run that ends with code 0
 # clears the failure.
 notice_install_failure() { ipc shell lent | py_reply 'import json,sys; f=json.load(sys.stdin)["notices"]["failures"].get(sys.argv[1]); print(json.dumps(None if f is None else [f["action"], f["packages"], f["lines"], f["key"], f["path"] is not None and f["path"].endswith("@" + f["run"] + ".ended.json")]))' "$1"; }
 notice_failure_path() { ipc shell lent | py_reply 'import json,sys; f=json.load(sys.stdin)["notices"]["failures"].get(sys.argv[1]); print("absent" if f is None else f["path"])' "$1"; }
 failed_lines='[":: Retrieving packages...", " vgs-smoke-needs-pkg-1.0-1-any failed", "error: failed retrieving file '"'"'vgs-smoke-needs-pkg-1.0-1-any.pkg.tar.zst'"'"' from https://\u2026@mirror.invalid/core : The requested URL returned error: 404", "error: failed to commit transaction (failed to retrieve some files)", "Errors occurred, no packages were upgraded."]'
-needs_tools() { ipc smoke itemTexts window vgs.settings Field | py_reply 'import json,sys; print(json.dumps([row for row in json.load(sys.stdin) if row and row[0] == "Tools"]))'; }
-# `true` once the one Tools step draws Failed, a line naming the package,
-# every last line and Try again, and neither To do nor Review; else what
-# it draws.
+# The rows of Needs attention, each as its label, its kind, its tags, its
+# actions and its lines.
+needs_tools() { ipc smoke setupRows window vgs.settings | py_reply 'import json,sys; print(json.dumps([[row["label"], row["kind"], [c[0] for c in row["chips"]], [b["text"] for b in row["buttons"]], row["lines"]] for row in json.load(sys.stdin) if row["kind"] != ""]))'; }
+# `true` once the one row draws Failed, a line naming the package,
+# every last line and Try again alone; else what it draws.
 needs_tools_failed() { needs_tools | py_reply 'import json,sys
 rows, lines = json.load(sys.stdin), json.loads(sys.argv[1])
-row = rows[0] if len(rows) == 1 else []
-ok = "Failed" in row and "Try again" in row and "\n".join(lines) in row and any("vgs-smoke-needs-pkg" in t for t in row) and "To do" not in row and "Review all missing or outdated tools" not in row
+ok = len(rows) == 1 and rows[0][:4] == ["vgs-smoke-needs", "failed", ["Failed"], ["Try again"]] and "\n".join(lines) in rows[0][4] and any("vgs-smoke-needs-pkg" in t for t in rows[0][4])
 print("true" if ok else json.dumps(rows))' "$failed_lines"; }
 # Whether the lending record holds WORD anywhere.
 lent_holds() { ipc shell lent | py_reply 'import sys; print(str(sys.argv[1] in sys.stdin.read()).lower())' "$1"; }
@@ -437,7 +439,7 @@ expect "the failing run's end started one scan" 1 install_scans "$install_scan_b
 rm -f -- "${install_fails:?}"
 expect "a failed install closes its notice" null notice_shown
 expect "no notice surface comes back after a failed install" 0 layer_count vgs:notice
-expect "the failure is kept for the Setup step with the record's last lines, the password masked" "[\"install\", [\"vgs-smoke-needs-pkg\"], $failed_lines, \"core/requirements-install\", true]" notice_install_failure acme.needs
+expect "the failure is kept for the tool's row with the record's last lines, the password masked" "[\"install\", [\"vgs-smoke-needs-pkg\"], $failed_lines, \"core/requirements-install\", true]" notice_install_failure acme.needs
 failure_record="$(notice_failure_path acme.needs)" || failure_record=absent
 expect "the failure names the run's ended record, which holds the failed outcome" true python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(str(r["code"] == 1 and r["package"]["kind"] == "package-failed").lower())' "$failure_record"
 expect "no status the shell lends carries the mirror's password" false lent_holds mirror-secret
@@ -451,16 +453,15 @@ expect_poll "the Settings window maps for acme.needs" 1 window_count Plugins
 expect "the window opens the page of acme.needs" ok ipc smoke invokeInstance window vgs.settings openPlugin acme.needs
 expect_poll "the window shows acme.needs" '"acme.needs"' settings_page
 expect_poll "the page of acme.needs has slid in" absent settings_button "Add plugin"
-settings_setup
-expect_poll "Setup's Tools step reads Failed with what failed and the last lines, and offers Try again" true needs_tools_failed
+expect_poll "the tool's row reads Failed with what failed and the last lines, and offers Try again" true needs_tools_failed
 forget_record
-settings_press --type RowAction "Try again" Field Tools || fail "the click on the Tools step's Try again failed"
+settings_press --type Button "Try again" Field vgs-smoke-needs || fail "the click on the row's Try again failed"
 expect_poll "Try again hands the terminal the same install" "$(install_words vgs-smoke-needs-pkg)" recorded
 expect_run_end "the second try ends" core/requirements-install
 expect_poll "the scan after the second try settles" settled install_settled
 expect "Try again raises no notice" null notice_shown
 expect "a try that ends with code 0 clears the failure" null notice_install_failure acme.needs
-expect_poll "Setup's Tools step reads To do again with its Review" '[["Tools", "To do", "Review all missing or outdated tools", "vgs-smoke-needs (missing)"]]' needs_tools
+expect_poll "the tool's row offers Install again" '[["vgs-smoke-needs", "todo", [], ["Install"], ["The command the fixture runs"]]]' needs_tools
 expect "the Settings window hides" ok ipc shell hide window vgs.settings
 expect_poll "the Settings window is gone" 0 window_count Plugins
 expect "enabling the enabled fixture raises the notice for the rows after" ok ipc shell setPluginEnabled acme.needs true
@@ -876,7 +877,8 @@ expected_errors+=('notices: detect=failed exit=70 status=0 vgshell: refused: stu
 expect "enabling the fixture while detection fails raises the notice" ok ipc shell setPluginEnabled acme.needs true
 expect_poll "the notice shows with detection failed" 1 layer_count vgs:notice
 expect_log "the failed detection is logged" 1 'notices: detect=failed exit=70 status=0 vgshell: refused: stub=vgshell-pkg'
-expect "a notice without managers draws each requirement's command as its chip" '[["vgs-smoke-needs", 1], ["vgs-smoke-extra", 1], ["vgs-smoke-unmapped", 1]]' group_shape
+expect "an offer of the optional commands merges into the notice without managers" ok needs offer "vgs-smoke-extra|vgs-smoke-unmapped"
+expect_poll "a notice without managers draws each requirement's command as its chip" '[["vgs-smoke-needs", 1], ["vgs-smoke-extra", 1], ["vgs-smoke-unmapped", 1]]' group_shape
 expect "a notice without an install draws no Show command control" false rows_hold "Show command"
 expect "a notice without an install offers Close alone" '["Close"]' drawn actions
 expect "the message says detection failed" '"VGS could not detect this system'"'"'s package manager. Install these requirements by hand."' drawn message

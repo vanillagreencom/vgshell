@@ -20,7 +20,7 @@ Power shows the battery level in the bar, or the power profile on a computer wit
 
 ## Setup
 
-Wake sources, a required step on the plugin's Setup tab, lets only keyboards and pointing devices wake the computer through USB or Bluetooth. The power button and a USB device you connect during sleep also wake it. Allow opens a terminal that asks for your password.
+Wake sources, under Needs attention on the plugin's Settings tab until you allow it, lets only keyboards and pointing devices wake the computer through USB or Bluetooth. The power button and a USB device you connect during sleep also wake it. Allow opens a terminal that asks for your password.
 
 <details><summary>Show command</summary>
 

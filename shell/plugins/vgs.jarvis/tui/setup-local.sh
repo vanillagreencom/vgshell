@@ -23,7 +23,7 @@ done
 if [[ ${#missing[@]} -gt 0 ]]; then
   vgs_tui_refuse "$log" 77 "jarvis-setup: command=missing name=${missing[*]}" \
     "Jarvis needs ${missing[*]} to set up the local voice." \
-    "Select Review all missing or outdated tools on the Setup tab of the Jarvis page, then try again." || exit
+    "Install the missing tools on the Jarvis page, then try again." || exit
 fi
 unreadable() {
   vgs_tui_header "Set up local voice" "No microphone, speaker or system settings are opened."

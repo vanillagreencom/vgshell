@@ -54,7 +54,7 @@ notification_hold_cases() {
   python3 "$note_hold_fixture/hold-native.py" judge-controls
   expect "control: the native hold deadline passes a late release and fails every other judge kind" ok notification_hold_deadline_cases
   expect_poll "the custom audio deployment reports unsupported bootstrap" '"unavailable"' note_status soundRule.phase
-  expect "unsupported bootstrap publishes the Settings requirement" True notification_hold_notice
+  expect_poll "unsupported bootstrap publishes the App notification sounds reading for Details" True notification_hold_notice
   for mode in restart lease deadline; do
     if [[ $mode == deadline ]]; then
       expect_poll "the published policy has its acquired writer before the timer fixture" acquired notification_hold_writer
@@ -163,7 +163,7 @@ notification_hold_writer() {
 notification_hold_notice() {
   ipc smoke statusValues vgs.notifications | py_reply 'import json,sys
 value=json.load(sys.stdin).get("soundRuleSetup",{})
-print(value.get("available") is False and value.get("tone")=="info" and bool(value.get("hint")))'
+print(value.get("text")=="Unavailable" and value.get("tone")=="info" and bool(value.get("hint")) and "action" not in value)'
 }
 notification_hold_version() {
   "${shell_env[@]}" pw-dump | py_reply 'import json,sys

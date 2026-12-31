@@ -140,7 +140,7 @@ var LINES_MAX = 32;
 // one line each, and offers the step that makes room: `uninstall` when the
 // package manager removes every one of them alone, else `stop`, so the row
 // never offers to remove a package another installed package requires.
-// With no other agent and no polkit it offers `tools`, the page's Review of
+// With no other agent and no polkit it offers `tools`, the page's Install of
 // the plugin's missing tools. A failed check, or no other agent with
 // polkit present, leaves the user no step on the row: the value reads Not
 // available (`available: false`) and its `hint` says what to try.

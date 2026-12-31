@@ -53,7 +53,6 @@ var MESSAGES = [
     [/^refused: idle-setting=\S+ reason=stale$/, "This time changed on another page. Choose it again."],
     [/^refused: idle-setting=(\S+) owner=(\S+) reason=off$/, idleOwnerOff],
     [/^refused: idle-setting=(\S+) owner=none$/, function (match) { return "No plugin that " + SettingValues.IDLE_STAGE_TEXT[match[1]].owner + " is installed."; }],
-    [/^refused: page-target=\S+ reason=(?:unknown|undrawn)$/, "This link names a row this page does not show."],
     [/^refused: preview=\S+ reason=none$/, "This plugin cannot play a preview now. Turn it on and try again."],
     [/^refused: add-choice=\S+ reason=undeclared$/, "This list no longer offers that entry. Close Plugins and open it again."],
     [/^build failed: [^:]+: /, "This plugin could not start. Check for an update."],
@@ -102,7 +101,7 @@ function withheldSetting(match, plugins) {
 
 function pageOpenProblem(match, plugins, shortcutText, destination) {
     const page = destination === undefined ? "this page"
-        : "[the Setup page](page:" + destination.page + "/" + destination.tab + ")";
+        : "[the page](page:" + destination.page + "/" + destination.tab + ")";
     return match[1] === "cancelled" ? "Opening " + page + " was cancelled."
         : "VGS did not open " + page + " because your changes could not be saved.";
 }

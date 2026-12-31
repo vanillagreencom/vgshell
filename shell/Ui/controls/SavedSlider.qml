@@ -14,9 +14,9 @@ import qs.Ui
 // nothing saves nothing, even over a saved value past the range; a value
 // within `tolerance` of the shown one, such as a float the snap could not
 // hit exactly, saves nothing too. The slider ends `field.labelGap` before
-// the reading, in the role `readingRole` names and never narrower than
-// `readingWidth`, `size.control.md` unless set, so the sliders of a page
-// end together. With `showsReading` false the slider draws no reading and
+// the reading, which is as wide as either end of the range reads and never
+// narrower than `readingWidth`, `size.control.md` unless set, so a held
+// slider keeps its length and the sliders of a page end together. With `showsReading` false the slider draws no reading and
 // spans the whole width, for a value whose number means nothing to the
 // user. `accessibleName` names the slider to assistive technology. `slider` is the tab stop, for a page's initial focus.
 Item {
@@ -37,7 +37,6 @@ Item {
     property var formatValue: value => String(value)
     property bool showsReading: true
     property real tolerance: 0
-    property string readingRole: "label"
     property real readingWidth: Theme.size.control.md
     property string accessibleName: ""
     readonly property Item slider: bar
@@ -76,11 +75,16 @@ Item {
     Label {
         id: reading
         visible: root.showsReading
-        role: root.readingRole
+        role: "value"
         text: root.formatValue(bar.value)
-        width: Math.max(implicitWidth, root.readingWidth)
+        width: Math.max(implicitWidth, root.readingWidth, fromReading.implicitWidth, toReading.implicitWidth)
         horizontalAlignment: Text.AlignRight
         x: root.width - width
         anchors.verticalCenter: parent.verticalCenter
     }
+
+    // The two ends of the range as they read, so a reading that grows under
+    // a press moves no rail under the pointer.
+    Label { id: fromReading; visible: false; role: "value"; text: root.showsReading ? root.formatValue(root.from) : "" }
+    Label { id: toReading; visible: false; role: "value"; text: root.showsReading ? root.formatValue(root.to) : "" }
 }

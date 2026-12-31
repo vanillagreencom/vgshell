@@ -768,6 +768,9 @@ Item {
                 delete raw.schema.autoTime;
                 delete raw.settings.autoUpdate;
                 delete raw.settings.autoTime;
+                delete raw.status.autoAccess.setting;
+                for (const requirement of raw.requirements)
+                    if (requirement.setting === "autoUpdate") delete requirement.setting;
             }
             const judged = PluginLogic.validateManifest(raw, "/updates");
             verify(judged.ok, judged.error);
