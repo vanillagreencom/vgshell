@@ -831,8 +831,7 @@ FocusScope {
             visible: root.expanded
             title: "DNS"
             GroupList {
-                boxed: true
-                padsRows: true
+                rowStyle: "settings"
                 Field {
                     width: parent.width
                     label: "Provider"
@@ -860,8 +859,7 @@ FocusScope {
             visible: root.expanded
             title: "Bar"
             GroupList {
-                boxed: true
-                padsRows: true
+                rowStyle: "settings"
                 Field {
                     width: parent.width
                     label: "Show disconnected icon"

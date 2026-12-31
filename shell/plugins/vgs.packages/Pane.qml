@@ -175,8 +175,7 @@ FocusScope {
             rowSpacing: Theme.stack.row
 
             GroupList {
-                boxed: true
-                padsRows: true
+                rowStyle: "settings"
                 Field {
                     width: parent.width
                     visible: root.updateRow !== null
@@ -232,8 +231,7 @@ FocusScope {
             rowSpacing: Theme.stack.row
 
             GroupList {
-                boxed: true
-                padsRows: true
+                rowStyle: "settings"
                 Field {
                     width: parent.width
                     inline: true

@@ -90,8 +90,7 @@ FocusScope {
                 title: modelData.plugin
 
                 GroupList {
-                    boxed: true
-                    padsRows: true
+                    rowStyle: "settings"
                     Repeater {
                         model: ScriptModel {
                             values: section.modelData.rows

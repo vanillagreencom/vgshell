@@ -73,8 +73,7 @@ Column {
         visible: root.audio !== null && root.audio.available
 
         GroupList {
-            boxed: true
-            padsRows: true
+            rowStyle: "settings"
             FormRow {
                 width: parent.width
                 label: "Device"
