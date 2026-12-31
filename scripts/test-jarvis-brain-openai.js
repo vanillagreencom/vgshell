@@ -166,7 +166,7 @@ world(async () => {
         { id: "files.read", description: "Read a file.", parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } }
     ];
     function open(kit, { id = "custom", base = null, voice = null, key = null, profile = "standard", cloudVision = "ask",
-        wrap = door => door, tools = TOOLS, usage = () => {} } = {}) {
+        wrap = door => door, tools = TOOLS, usage = () => {}, effort = "" } = {}) {
         const provider = kit.Providers.select(id, base === null ? "" : base + "/" + ++conversations);
         const recipients = kit.Policy.recipients({ conversation: "fixture", profile, cloudVision,
             brain: { kind: "network", provider: id, account: "fixture", origin: kit.Net.endpoint(provider.base).origin },
@@ -174,7 +174,7 @@ world(async () => {
                 : { kind: "network", provider: "voice", account: "fixture", origin: voice }] });
         const door = kit.Net.create(recipients);
         doors.push(door);
-        const brain = kit.Brain.create({ provider, model: "fixture-model", net: wrap(door), recipients, key, usage });
+        const brain = kit.Brain.create({ provider, model: "fixture-model", net: wrap(door), recipients, key, usage, effort });
         brain.start({ instructions: "Fixture guidance.", tools });
         return { brain, recipients, provider };
     }
@@ -466,12 +466,15 @@ world(async () => {
         assert.equal(records.length, count, "refused images send nothing");
     }
 
+    // The engine hands every brain the effort setting. Ollama's thinking
+    // level is fixed, so no setting reaches it; the others send none.
     async function localRows(kit) {
-        for (const [id, port] of [["ollama", 11434], ["llama-server", 8080], ["lm-studio", 1234]]) {
-            const { brain } = open(kit, { id });
+        for (const [id, port, thinking] of [["ollama", 11434, "none"], ["llama-server", 8080, undefined], ["lm-studio", 1234, undefined]]) {
+            const { brain } = open(kit, { id, effort: "high" });
             assert.deepEqual((await drain(brain.send(user(kit)))).events.at(-1), { kind: "done", reason: "stop" }, id);
             assert.deepEqual([last().headers.host, last().url, last().headers.authorization],
                 ["127.0.0.1:" + port, "/v1/chat/completions", undefined], id);
+            assert.equal(last().body.reasoning_effort, thinking, id + " thinking level");
         }
     }
 
@@ -774,6 +777,7 @@ world(async () => {
             ["suspend-key-zero", "suspended = true;\n            if (secret !== null) secret.fill(0);", "suspended = true;", keys],
             ["key-scheme", 'prefix: "Bearer "', 'prefix: "Token "', keys],
             ["no-store", "...provider.noStore", "...{}", cloudRows],
+            ["fixed-fields", "...provider.fixed", "...{}", localRows],
             ["release-marker", "            return decision;\n        }", "            return decision.kind === \"send\" ? decision : { ...decision, content: item.content };\n        }", release],
             ["release-labels", "sent.flatMap(item => item.labels)", "entries.flatMap(entry => (entry.items ?? []).flatMap(item => item.labels))", release],
             ["history-release", 'if (released(entry.item).kind !== "send") fail("history-release");', "released(entry.item);", release],

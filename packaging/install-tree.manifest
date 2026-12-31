@@ -627,12 +627,15 @@ f share/vgshell/shell/plugins/vgs.jarvis/tui/edit-instructions.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/log.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/main-host.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/remove-grant.sh
+f share/vgshell/shell/plugins/vgs.jarvis/tui/remove-model.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/repair-home.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/setup-browser.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/setup-home.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/setup-input.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/setup-local.sh
+f share/vgshell/shell/plugins/vgs.jarvis/tui/setup-model.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/setup-screen.sh
+f share/vgshell/shell/plugins/vgs.jarvis/tui/setup-tools.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/sign-in.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/start-session.sh
 f share/vgshell/shell/plugins/vgs.jarvis/tui/stop-session.sh

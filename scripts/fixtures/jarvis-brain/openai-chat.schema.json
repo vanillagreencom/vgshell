@@ -12,7 +12,7 @@
  "rule": [
   "Schemas are copied from components.schemas with $ref rewritten from #/components/schemas/ to #/schemas/.",
   "Annotation keywords are removed: description, title, example, examples, deprecated, default, format, discriminator and x-*.",
-  "CreateChatCompletionRequest keeps its second allOf member only, with the properties messages, model, stream, tools and store.",
+  "CreateChatCompletionRequest keeps its second allOf member only, with the properties messages, model, stream, tools, reasoning_effort and store.",
   "model is reduced to its ModelIdsShared string branch: {type: string}.",
   "A schema that references an omitted schema is removed: from its oneOf or anyOf, or as an optional property. An object that would lose a required property, or an array that would lose its items, is removed in turn."
  ],
@@ -537,6 +537,9 @@
       ]
      }
     },
+    "reasoning_effort": {
+     "$ref": "#/schemas/ReasoningEffort"
+    },
     "store": {
      "type": "boolean",
      "nullable": true
@@ -711,6 +714,25 @@
   "FunctionParameters": {
    "type": "object",
    "additionalProperties": true
+  },
+  "ReasoningEffort": {
+   "anyOf": [
+    {
+     "type": "string",
+     "enum": [
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ]
+    },
+    {
+     "type": "null"
+    }
+   ]
   },
   "ServiceTier": {
    "anyOf": [

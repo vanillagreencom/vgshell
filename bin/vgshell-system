@@ -47,6 +47,13 @@
 #                        since the socket starts the service on demand
 #   service-sshd         `systemctl enable --now sshd.service`, ssh.service where
 #                        that unit is installed, as Debian names it
+#   service-ollama       `systemctl enable --now ollama.service`. Ollama looks
+#                        for its NVIDIA libraries once, at its start, so while
+#                        the unit runs and /usr/lib/ollama/cuda_*/libggml-cuda.so
+#                        is newer than that start by its change time, the step
+#                        reads needed, reason restart-needed, and apply runs
+#                        `systemctl restart ollama.service` alone. A restart
+#                        writes no record: undo has nothing of it to revert
 #   tailscale-operator   `tailscale set --operator=<the caller's own login name>`; a
 #                        login name outside `[a-z_][a-z0-9_-]*$?` reads this step
 #                        unknown, reason user-unsupported
@@ -449,7 +456,7 @@ declare -A dns_ipv4=([cloudflare]='1.1.1.1#cloudflare-dns.com,1.0.0.1#cloudflare
 declare -A dns_ipv6=([cloudflare]='2606:4700:4700::1111#cloudflare-dns.com,2606:4700:4700::1001#cloudflare-dns.com' [google]='2001:4860:4860::8888#dns.google,2001:4860:4860::8844#dns.google')
 
 # The closed table, in the order status prints it.
-steps=(apple-displays disk-sleep i2c-dev service-bluetooth service-avahi service-tailscaled service-cups service-sshd tailscale-operator tailscale-account-add greeter bandwhich-capture reboot-notice vgs-quickshell-repository wake-sources dns-cloudflare dns-google dns-custom vpn-kill-switch power-key lid-switch wifi-hotspot airplay-send-ports airplay-ports unattended-restart)
+steps=(apple-displays disk-sleep i2c-dev service-bluetooth service-avahi service-tailscaled service-cups service-sshd service-ollama tailscale-operator tailscale-account-add greeter bandwhich-capture reboot-notice vgs-quickshell-repository wake-sources dns-cloudflare dns-google dns-custom vpn-kill-switch power-key lid-switch wifi-hotspot airplay-send-ports airplay-ports unattended-restart)
 # Only this table owns accepted action values. Shell consumers read it from
 # status --json; neither a manifest nor plugin text supplies root commands.
 declare -A step_values=([power-key]='poweroff suspend hibernate ignore' [lid-switch]='suspend hibernate ignore')
@@ -478,6 +485,8 @@ declare -A step_description=(
   [apply:service-cups]='Start the print service and enable it when the computer starts. This lets VGS manage your printers and print jobs.'
   [undo:service-cups]='Undo the print service changes that VGS made. This restores when the service starts.'
   [apply:service-sshd]='Start the SSH server and enable it when the computer starts. This lets other computers sign in to this one over SSH.'
+  [apply:service-ollama]='Run Ollama and start it when the computer starts. This lets Jarvis use an AI model on this computer.'
+  [undo:service-ollama]='Undo the Ollama service changes that VGS made. This restores when the service starts.'
   [undo:service-sshd]='Undo the SSH server changes that VGS made. This restores when the service starts.'
   [apply:tailscale-operator]='Tailscale lets only the administrator change it. This lets VGS connect and disconnect for you without a password.'
   [undo:tailscale-operator]='Restore the Tailscale access setting that VGS changed. Your account will need its previous permission to connect and disconnect.'
@@ -564,6 +573,7 @@ unit_of() { # STEP
     service-avahi) unit=avahi-daemon.service ;;
     service-tailscaled) unit=tailscaled.service ;;
     service-cups) unit=cups.service ;;
+    service-ollama) unit=ollama.service ;;
     service-sshd)
       # Debian's openssh-server names the unit ssh.service; sshd.service
       # there is an alias that exists only while the unit is enabled.
@@ -830,6 +840,34 @@ probe_cups() {
   probe_service cups.service
   [[ $probe_state == needed ]] || return 0
   if systemctl is-active --quiet cups.socket; then set_probe ready socket-active; fi
+}
+
+# Whether the running Ollama started before its NVIDIA libraries were
+# installed (discover/runner.go at v0.40.26 reads them once in the life of
+# the server). A package keeps its files' own modification time, so only the
+# change time says when they came. Returns 2 when either time cannot be read.
+ollama_stale() {
+  local library started changed
+  for library in "$prefix"/usr/lib/ollama/cuda_*/libggml-cuda.so; do
+    # systemctl(1), --timestamp=unix: @ and the seconds since the epoch.
+    started="$(systemctl show --property=ExecMainStartTimestamp --value --timestamp=unix ollama.service 2>/dev/null)" || return 2
+    [[ $started =~ ^@$digit+$ ]] || return 2
+    changed="$(stat -c %Z -- "$library")" || return 2
+    ((changed < ${started#@})) || return 0
+  done
+  return 1
+}
+
+probe_ollama() {
+  local stale=0
+  probe_service ollama.service
+  [[ $probe_state == ready ]] || return 0
+  ollama_stale || stale=$?
+  case "$stale" in
+    0) set_probe needed restart-needed ;;
+    1) ;;
+    *) set_probe unknown start-time-unreadable ;;
+  esac
 }
 
 # A refusal of the SSH server step says in words what blocks it.
@@ -1722,6 +1760,7 @@ probe() { # STEP
     i2c-dev) probe_i2c_dev ;;
     service-bluetooth|service-avahi|service-tailscaled) unit_of "$1"; probe_service "$unit" ;;
     service-cups) probe_cups ;;
+    service-ollama) probe_ollama ;;
     service-sshd) probe_sshd ;;
     tailscale-operator) probe_tailscale_operator ;;
     tailscale-account-add)
@@ -1789,6 +1828,7 @@ nixos_snippet() { # STEP
     service-tailscaled) printf 'services.tailscale.enable = true;\n' ;;
     service-cups) printf 'services.printing.enable = true;\n' ;;
     service-sshd) printf 'services.openssh.enable = true;\n' ;;
+    service-ollama) printf 'services.ollama.enable = true;\n' ;;
     tailscale-operator) printf 'services.tailscale.extraSetFlags = [ "--operator=%s" ];\n' "$user" ;;
     bandwhich-capture)
       printf 'security.wrappers.bandwhich = {\n  source = "${pkgs.bandwhich}/bin/bandwhich";\n  owner = "root";\n  group = "root";\n  capabilities = "%s+ep";\n};\n' "$capture_caps"
@@ -2042,6 +2082,11 @@ apply_service() { # STEP
   local unit systemctl text="uid=$uid" enabled=""
   unit_of "$1"
   program systemctl systemctl
+  if [[ $1 == service-ollama ]] && systemctl is-active --quiet "$unit" && ollama_stale; then
+    step_note='Ollama runs, but it started before its graphics card support was installed. It restarts to find it.'
+    cmd "$systemctl" restart "$unit"
+    return
+  fi
   # A unit VGS enabled before stays VGS's to disable after it stopped.
   if read_record "$1"; then enabled="${record[enabled]-}"; fi
   systemctl is-enabled --quiet "$unit" || enabled=1
@@ -2428,6 +2473,9 @@ undo_service() { # STEP
   program systemctl systemctl
   [[ -z ${record[enabled]+set} ]] || cmd "$systemctl" disable "$unit"
   [[ -z ${record[started]+set} || ${record[boot]} != "$boot" ]] || cmd "$systemctl" stop "$unit"
+  if [[ -n ${record[enabled]+set} && ${record[boot]-} != "$boot" ]] && systemctl is-active --quiet "$unit"; then
+    step_note='The service keeps running until the computer restarts.'
+  fi
   record_drop "$1"
 }
 
@@ -2933,7 +2981,7 @@ plan() { # VERB STEP
     disk-sleep) "$1_disk_sleep" ;;
     power-key|lid-switch) "$1_logind" "$2" ;;
     i2c-dev) "$1_i2c_dev" ;;
-    service-bluetooth|service-avahi|service-tailscaled|service-cups|service-sshd) "$1_service" "$2" ;;
+    service-bluetooth|service-avahi|service-tailscaled|service-cups|service-sshd|service-ollama) "$1_service" "$2" ;;
     greeter) "$1_greeter" ;;
     vpn-kill-switch) "$1_vpn_kill_switch" ;;
     wifi-hotspot) "${1}_hotspot" ;;

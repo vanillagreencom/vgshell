@@ -118,10 +118,11 @@ world(async () => {
     scriptControl("install-consent", 'vgs_tui_confirm "Install agent-browser now?" || exit 130',
         'true "Install agent-browser now?" || exit 130', cases.find(row => row[0] === "driver-declined"));
     scriptControl("judge-package", 'row.package.manager + " " + row.package.name', '"aur agent-browser-bin"',
-        cases.find(row => row[0] === "driver-installed"));
-    scriptControl("no-package", '[[ -n $package ]] ||', '[[ -n $package || 1 ]] ||', cases.find(row => row[0] === "driver-no-package"));
-    scriptControl("recheck-after-install", 'command -v agent-browser >/dev/null ||\n    vgs_tui_refuse "$log" 1 "jarvis: browser-setup=still-missing',
-        'true ||\n    vgs_tui_refuse "$log" 1 "jarvis: browser-setup=still-missing', cases.find(row => row[0] === "driver-unreachable"));
+        cases.find(row => row[0] === "driver-installed"), "tui/setup-tools.sh");
+    scriptControl("no-package", '[[ -n $package ]] ||', '[[ -n $package || 1 ]] ||', cases.find(row => row[0] === "driver-no-package"),
+        "tui/setup-tools.sh");
+    scriptControl("recheck-after-install", 'command -v "$command" >/dev/null ||\n    vgs_tui_refuse "$log" 1 "$key=still-missing',
+        'true ||\n    vgs_tui_refuse "$log" 1 "$key=still-missing', cases.find(row => row[0] === "driver-unreachable"), "tui/setup-tools.sh");
     scriptControl("continue-after-install", 'command -v agent-browser >/dev/null || install_driver',
         'command -v agent-browser >/dev/null || { install_driver; exit 0; }', cases.find(row => row[0] === "driver-installed"));
     scriptControl("vendor-log", 'process.stderr.write("jarvis: browser-vendor="', 'void ("jarvis: browser-vendor="',
