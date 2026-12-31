@@ -41,6 +41,14 @@ import "PowerLogic.js" as Logic
 // asks for through `vgshell power <verb>`, the shared power route, keeping
 // the request when the overlay closes.
 //
+// It reads three things of the one system battery. The health is in
+// Quickshell's device list. The charge history is UPower's own, asked for
+// once each time the flyout opens; its hours are published while the
+// flyout is open and the service keeps and logs none of it. What the last
+// sleep on battery used is the step in energy between the last reading
+// before logind's sleep signal and UPower's own reading after the wake,
+// kept in one file with one record that the next such sleep replaces.
+//
 // It holds Stay awake, the core's idle pause lent through `idle`, which
 // the flyout and Power's section start and end through the `stay-awake`
 // IPC handler, and it ends the hold when a discharging battery reaches
@@ -87,6 +95,19 @@ Item {
     readonly property var chargeLimit: Logic.chargeLimitView(chargeDevice, chargePending, Logic.chargeProblemText(chargeFailure))
     readonly property string chargeInterface: "org.freedesktop.UPower.Device"
     readonly property var chargeBus: ["--system", "--dest", "org.freedesktop.UPower"]
+    readonly property var systemBattery: Logic.soleBattery(UPower.devices.values)
+    // The system battery the last whole pass over the devices read, and
+    // the one the pass under way has found.
+    property var batteryRead: null
+    property var batteryCandidate: null
+    // The battery whose history the open flyout shows, "" for none.
+    property bool historyWanted: false
+    readonly property string historyPath: historyWanted && systemBattery !== null && batteryRead !== null ? batteryRead.path : ""
+    property var historyReader: null
+    // A sleep that UPower's reading after the wake has yet to settle.
+    property var sleep: null
+    property var lastSleep: null
+    readonly property string lastSleepPath: Paths.stateDir + "/plugins/vgs.power/last-sleep.json"
     // A daemon line that arrived while a read ran: one more read follows.
     property bool profileReadStale: false
     // The newest profile asked for while a write ran: it is written next.
@@ -110,7 +131,8 @@ Item {
     property var stayAwakeHold: null
     readonly property bool batteryCritical: shell !== null && Logic.batteryCritical(battery.level, Logic.batteryDischarging(battery), shell.settings.criticalThreshold)
     readonly property bool stayAwakeOn: stayAwakeHold !== null
-    readonly property var view: ({ battery: battery, profile: profile, chargeLimit: chargeLimit, stayAwake: { active: stayAwakeOn } })
+    readonly property var view: ({ battery: battery, profile: profile, chargeLimit: chargeLimit, stayAwake: { active: stayAwakeOn },
+        soleBattery: systemBattery !== null, health: Logic.batteryHealth(systemBattery), lastSleep: systemBattery === null ? null : lastSleep })
     readonly property string viewKey: JSON.stringify(view)
     readonly property string noticeKey: JSON.stringify({
         battery: battery,
@@ -163,6 +185,7 @@ Item {
         shell.ipc.handle("profile", arg => root.profileRequest(arg));
         shell.ipc.handle("charge-limit", arg => root.chargeLimitRequest(String(arg)));
         shell.ipc.handle("stay-awake", arg => root.stayAwakeRequest(String(arg)));
+        shell.ipc.handle("history", arg => { root.historyWanted = arg === "open"; return "ok"; });
         // The step resolves hdparm in safe system directories; the scan
         // can miss an installed command outside the session's PATH.
         shell.ipc.handle("disk-sleep", () => root.diskSleepNeedsInstall()
@@ -177,6 +200,7 @@ Item {
         restoreStayAwake();
         profileWatch.running = true;
         chargeWatch.running = true;
+        lastSleepFile.path = lastSleepPath;
         readChargeLimits();
         prepareForSleepWatch.running = true;
         shell.status.handleRefresh("sleepActions", () => { root.readSleepActions(); return "ok"; });
@@ -191,6 +215,10 @@ Item {
         checkNotices();
     }
     onViewKeyChanged: publish()
+    onHistoryPathChanged: {
+        if (historyPath === "") report("batteryHistory", null);
+        else if (historyReader === null) readHistory();
+    }
     onDiskSleepStepChanged: publish()
     onButtonsKeyChanged: publishButtons()
     onWakeStepChanged: syncWake()
@@ -456,6 +484,48 @@ Item {
         watchDisplayOff();
         watchLockedDisplayOff();
         watchSleep();
+        sleepEnded(Math.floor(Date.now() / 1000));
+    }
+
+    // SECONDS is the epoch second of the signal.
+    function sleepStarted(seconds) {
+        sleep = systemBattery === null || batteryRead === null ? null : { started: seconds, ended: 0, before: batteryRead };
+    }
+
+    function sleepEnded(seconds) {
+        if (sleep === null || sleep.ended !== 0) return;
+        sleep = Object.assign({}, sleep, { ended: seconds });
+        settleSleep();
+    }
+
+    function settleSleep() {
+        const settled = Logic.sleepSettled(sleep, batteryRead);
+        sleep = settled.sleep;
+        if (settled.record === null) return;
+        lastSleep = settled.record;
+        lastSleepWriter.environment = { VGS_LAST_SLEEP: JSON.stringify(lastSleep) };
+        lastSleepWriter.exitCode = null;
+        lastSleepWriter.running = true;
+    }
+
+    function readHistory() {
+        historyReader = historyRead.createObject(root, { path: historyPath, command: ["gdbus", "call"].concat(chargeBus,
+            ["--object-path", historyPath, "--method", chargeInterface + ".GetHistory"], Logic.HISTORY_ARGUMENTS) });
+        historyReader.running = true;
+    }
+
+    // A flyout that closed during the read gets nothing, and one that
+    // opened again during it takes its answer.
+    function finishHistory(path, code, text) {
+        historyReader = null;
+        if (historyPath === "") return;
+        if (path !== historyPath) {
+            readHistory();
+            return;
+        }
+        const history = Logic.historyView(code === 0 ? Logic.historyPoints(text) : null, battery.level, Math.floor(Date.now() / 1000));
+        if (history.state === "failed") console.warn("power: battery history read exit=" + code);
+        report("batteryHistory", history);
     }
 
     Connections {
@@ -626,6 +696,7 @@ Item {
         chargeReadStale = false;
         chargeReadingPath = "";
         chargeCandidate = null;
+        batteryCandidate = null;
         chargeReader.command = ["gdbus", "call"].concat(chargeBus, ["--object-path", "/org/freedesktop/UPower", "--method", "org.freedesktop.UPower.EnumerateDevices"]);
         chargeReader.exitCode = null;
         chargeReader.running = true;
@@ -637,6 +708,7 @@ Item {
             // control; a failed read from an existing service is an error.
             if (Logic.chargeServiceAbsent(chargeErrors.text)) {
                 chargeDevice = null;
+                batteryRead = null;
                 chargePending = false;
                 if (chargeReadStale) readChargeLimits();
                 return;
@@ -648,7 +720,10 @@ Item {
             return;
         }
         if (chargeReadingPath === "") chargeQueue = Logic.chargeDevicePaths(chargeOutput.text);
-        else if (chargeCandidate === null) chargeCandidate = Logic.chargeDevice(chargeOutput.text, chargeReadingPath);
+        else {
+            chargeCandidate = Logic.chargeDevice(chargeOutput.text, chargeReadingPath);
+            batteryCandidate = Logic.batteryReading(chargeOutput.text, chargeReadingPath) || batteryCandidate;
+        }
         if (chargeQueue.length > 0 && chargeCandidate === null) {
             chargeReadingPath = chargeQueue[0];
             chargeQueue = chargeQueue.slice(1);
@@ -658,6 +733,8 @@ Item {
             return;
         }
         chargeDevice = chargeCandidate;
+        batteryRead = batteryCandidate;
+        settleSleep();
         if (chargeFailure === "read") chargeFailure = "none";
         if (chargeReadStale) readChargeLimits();
         else chargePending = chargeWriter.running;
@@ -826,13 +903,17 @@ Item {
         }
     }
 
-    // One system-bus monitor owns the logind wake signal for this service.
+    // One system-bus monitor owns logind's sleep and wake signals here.
     // The SplitParser is installed before running is set on shell activation.
     Process {
         id: prepareForSleepWatch
         command: ["gdbus", "monitor",
             "--system", "--dest", "org.freedesktop.login1", "--object-path", "/org/freedesktop/login1"]
-        stdout: SplitParser { onRead: line => { root.resumeFromSleep(line); root.readSleepActions(); } }
+        stdout: SplitParser { onRead: line => {
+            if (Logic.isPrepareForSleepStart(line)) root.sleepStarted(Math.floor(Date.now() / 1000));
+            root.resumeFromSleep(line);
+            root.readSleepActions();
+        } }
         onExited: code => {
             console.warn("power: logind watch ended exit=" + code);
             root.allowed = ({});
@@ -955,6 +1036,47 @@ Item {
         stderr: StdioCollector { id: chargeErrors; waitForEnd: true }
         onExited: code => { exitCode = code; }
         onRunningChanged: if (!running) root.finishChargeRead(exitCode === null ? -1 : exitCode)
+    }
+
+    // One read of the charge history, gone with its text once it ends.
+    Component {
+        id: historyRead
+        Process {
+            id: reader
+            property string path: ""
+            property var exitCode: null
+            stdout: StdioCollector { id: historyOutput; waitForEnd: true }
+            onExited: code => { exitCode = code; }
+            onRunningChanged: {
+                if (running) return;
+                root.finishHistory(path, exitCode === null ? -1 : exitCode, historyOutput.text);
+                reader.destroy();
+            }
+        }
+    }
+
+    FileView {
+        id: lastSleepFile
+        watchChanges: false
+        printErrors: false
+        onLoaded: {
+            root.lastSleep = Logic.lastSleepRead(text());
+            if (root.lastSleep === null) console.warn("power: last sleep record refused file=" + path);
+        }
+        onLoadFailed: error => {
+            if (error !== FileViewError.FileNotFound) console.warn("power: last sleep record unreadable file=" + path + " error=" + FileViewError.toString(error));
+        }
+    }
+
+    // FileView gives a new file the umask's mode, and this one tells when
+    // the computer was in use. The record goes through the environment,
+    // which only its user can read, never the argv every user can.
+    Process {
+        id: lastSleepWriter
+        property var exitCode: null
+        command: ["bash", "-c", "umask 077 && mkdir -p -- \"${1%/*}\" && printf '%s\\n' \"$VGS_LAST_SLEEP\" >\"$1.next\" && mv -T -- \"$1.next\" \"$1\"", "vgs-last-sleep", root.lastSleepPath]
+        onExited: code => { exitCode = code; }
+        onRunningChanged: if (!running && exitCode !== 0) console.warn("power: last sleep record not written exit=" + (exitCode === null ? -1 : exitCode));
     }
 
     Process {

@@ -9,6 +9,7 @@ Power shows the battery level in the bar, or the power profile on a computer wit
 ## Features
 
 - A bar icon and flyout with the battery level, the charging state, the time left and the power profiles.
+- On a laptop with one battery, the flyout also shows the battery's health, its level over the last 24 hours, and how long the last sleep on battery was and how much it used. Point at an hour to read its level. A sleep shorter than five minutes, or one in which the battery charged, does not count.
 - Power saver, balanced and, where the hardware has it, performance profiles, also from the launcher.
 - A profile of your choice when you connect or disconnect power.
 - A low battery alert and an urgent critical alert.

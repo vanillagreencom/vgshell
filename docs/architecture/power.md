@@ -59,6 +59,13 @@ Independent stage watches give every ordering a defined result without plugin de
 - Set Wake on LAN through NetworkManager connections, never ethtool. Read each managed wired connection and change only differing values. Preserve explicit user intent across later connections and restart; an untouched default writes nothing. Disabling Power leaves connection values intact, so the user turns the switch off first. `PowerLogic.wakeObserved` owns the decision; `scripts/smoke/rows/power.sh` checks writes and reported failures.
 - Offer disk sleep only when the system step finds a rotational disk. `scripts/test-vgshell-system.sh` checks absence; `scripts/smoke/rows/power.sh` checks the offer.
 
+### Battery readings
+
+- Read the charge history from UPower's own record, once each time the flyout opens. Keep no history, timer or root sleep hook for it. Publish the hours only while the flyout is open, and log no level, time or device path. `scripts/smoke/rows/power.sh` checks the calls and the cleared hours.
+- Draw an hour nobody read as empty, never as a guessed level. `PowerLogic.historyView` owns the rule and `scripts/test-power-logic.js` checks it.
+- Judge what a sleep used by energy as a share of a full battery, from UPower's own readings around logind's sleep signals. Count only a sleep of five minutes or more that discharged at both ends and ended no higher. Keep one record, mode 600, in the plugin's state directory, so `vgshell reset` takes it. `scripts/test-power-logic.js` and `scripts/smoke/rows/power.sh` check it.
+- Show health, history and the last sleep only for a computer with exactly one system battery, since each describes one.
+
 ### Temporary lock release
 
 - Grant or renew a release with Lock before sleep on only after the sleep hook confirms logind is not preparing to sleep. Clear readiness before a sleep lock and on hook start or stop. Secure-lock acknowledgement grants no readiness. An unread sleep state keeps the inhibitor and grants nothing.

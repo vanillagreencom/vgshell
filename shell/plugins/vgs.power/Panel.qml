@@ -4,8 +4,10 @@ import qs.Ui
 import "PowerLogic.js" as Logic
 
 // The Power flyout under the bar widget. It shows the service's published
-// battery view, Stay awake's control and one full-width TileGroup that
-// lists the profiles the daemon offers, with the active one marked.
+// battery view, with the health, the last 24 hours and the last sleep of a
+// computer's one battery, Stay awake's control and one full-width TileGroup
+// that lists the profiles the daemon offers, with the active one marked.
+// The service reads the hours when this opens and drops them when it closes.
 // A user choice goes to the service through IPC, which owns the profile
 // write, the remembered profile for this power source and the Stay awake
 // hold.
@@ -20,6 +22,13 @@ FocusScope {
     readonly property var profile: power && power.profile ? power.profile : { available: false, active: "balanced", choices: [] }
     readonly property var profileTiles: profile.choices.map(p => ({ text: Logic.profileLabel(p), icon: Logic.profileIcon(p), available: true }))
     readonly property int activeIndex: Math.max(0, profile.choices.indexOf(profile.active))
+    readonly property bool soleBattery: power !== null && power.soleBattery === true
+    readonly property var health: soleBattery ? power.health : null
+    readonly property var lastSleep: soleBattery ? power.lastSleep : null
+    // null until the read this opening asked for ends.
+    readonly property var history: shell !== null && shell.status.values.batteryHistory ? shell.status.values.batteryHistory : null
+    readonly property bool charted: history !== null && history.state === "ready"
+    property real openedAt: Date.now()
     property string problem: ""
     property Item initialFocus: profileControl.visible ? profileControl : null
     focus: true
@@ -27,11 +36,14 @@ FocusScope {
     function open(payloadJson) {
         problem = "";
         stayAwake.error = "";
+        openedAt = Date.now();
+        const reply = shell.ipc.call("history", "open");
+        if (reply !== "ok") console.warn("power panel: history " + reply);
         Qt.callLater(() => {
             if (profileControl.visible) profileControl.forceActiveFocus(Qt.OtherFocusReason);
         });
     }
-    function close() {}
+    function close() { shell.ipc.call("history", "close"); }
 
     function chooseProfile(index) {
         if (index < 0 || index >= profile.choices.length) return "";
@@ -102,6 +114,71 @@ FocusScope {
                     from: 0
                     to: 100
                     value: root.battery.level
+                }
+                Field {
+                    visible: root.health !== null
+                    width: parent.width
+                    inline: true
+                    label: "Battery health"
+                    hint: "Of its capacity when new"
+                    Label { role: "value"; text: root.health + "%" }
+                }
+                Column {
+                    visible: root.soleBattery
+                    width: parent.width
+                    spacing: Theme.field.gap
+
+                    Item {
+                        width: parent.width
+                        height: chartTitle.implicitHeight
+                        Label { id: chartTitle; role: "label"; text: "Last 24 hours" }
+                        Label {
+                            id: hour
+                            anchors.right: parent.right
+                            anchors.baseline: chartTitle.baseline
+                            role: "hint"
+                            text: Logic.historyHourText(root.history, chart.currentIndex, Timestamp.clock)
+                        }
+                    }
+                    // One height in every state, so nothing moves when the
+                    // reading arrives.
+                    Item {
+                        width: parent.width
+                        height: chart.implicitHeight + Theme.field.gap + chartEnd.implicitHeight
+                        LevelChart {
+                            id: chart
+                            visible: root.charted
+                            width: parent.width
+                            values: root.charted ? root.history.values : []
+                            Accessible.name: chartTitle.text + (hour.text === "" ? "" : ", " + hour.text)
+                        }
+                        Label {
+                            anchors.bottom: parent.bottom
+                            role: "hint"
+                            text: root.charted ? Timestamp.clock(root.history.start * 1000) : ""
+                        }
+                        Label {
+                            id: chartEnd
+                            visible: root.charted
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            role: "hint"
+                            text: "Now"
+                        }
+                        Label {
+                            anchors.centerIn: parent
+                            role: "hint"
+                            text: root.history === null || root.charted ? "" : root.history.state === "empty" ? "No history yet" : "Could not read the history"
+                        }
+                    }
+                }
+                Field {
+                    visible: root.lastSleep !== null
+                    width: parent.width
+                    inline: true
+                    label: "Last sleep on battery"
+                    hint: root.lastSleep === null ? "" : Logic.lastSleepEnd(root.lastSleep, root.openedAt, Timestamp.clock, Timestamp.text)
+                    Label { role: "value"; text: root.lastSleep === null ? "" : Logic.lastSleepUse(root.lastSleep) }
                 }
             }
 

@@ -158,6 +158,7 @@ Singleton {
     readonly property var field: published.field
     readonly property var spinner: published.spinner
     readonly property var progress: published.progress
+    readonly property var levelChart: published.levelChart
     readonly property var inputMeter: published.inputMeter
     readonly property var voiceOrb: published.voiceOrb
     readonly property var badge: published.badge

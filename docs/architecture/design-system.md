@@ -93,6 +93,7 @@ A private control or literal drawing value creates a second style system that th
 - Build search only when a searchable `Select` opens. Put the shared search field at the top and focus it. Filter in model order and keep focus in the field while arrows move the highlight and Enter chooses the highlighted model entry. Escape closes without changing the choice. Reopening starts with an empty query. `scripts/qml-tests/tst_overlays.qml` checks the contract.
 - Disable through `disabledReason`, not `enabled: false` alone, with a plain cause and next step. Offer `unlock` only for a single action that removes the condition. `scripts/check-disabled-reasons.py` reports missing reasons.
 - Keep decorative components free of pointer handlers, processes, files, caches and secret stores ([D026](../decisions/D026-passive-layers-are-a-capability.md)). Review holds this boundary.
+- Draw a level over time through `LevelChart`, with no axis, grid, legend or popup. Write the current column's words beside the chart's title, so no card covers it and nothing moves. `scripts/qml-tests/tst_level_chart.qml` checks the columns, the pointer and the keys.
 - Draw a fading field behind a passive layer's decoration through `RadialBackdrop`, passing every input from the look. `scripts/qml-tests/tst_radialbackdrop.qml` checks it.
 
 Voice Plasma draws its disc and orb in one pass so the visualizer uses one graphics program. Keep the disc's look values, single-disc falloff and source-over blend.

@@ -6,7 +6,8 @@
 // notice each latch sends, the logind resume signal line, and Wake on
 // LAN's flag values, wired connection list and write rule; the power
 // menu's availability reads, their replies and offers, and its 2000 ms
-// confirmation hold over injected time.
+// confirmation hold over injected time; the battery's health, the hours of
+// its charge history and what the last sleep on battery used.
 // Controls edit one rule at a time in an exclusively owned temporary copy
 // and require this suite to fail on each copy.
 "use strict";
@@ -402,6 +403,116 @@ function verify(logic) {
     }
 
     verifyMenu(logic);
+    verifyHistory(logic);
+    verifyLastSleep(logic);
+}
+
+// The day of charge history. The replies are GetHistory's as gdbus 2.88.3
+// prints them, newest first, with made-up levels. Times are UTC hours of
+// one day, so column 23 is the hour of NOW, 17:20.
+process.env.TZ = "UTC";
+const DAY = Date.UTC(2026, 0, 15) / 1000;
+const at = hour => DAY + Math.round(hour * 3600);
+const NOW = at(17 + 1 / 3);
+const historyReply = rows => rows.length === 0 ? "(@a(udu) [],)\n"
+    : "([" + rows.slice().reverse().map(([hour, level, state], i) => i === 0
+        ? `(uint32 ${at(hour)}, ${level.toFixed(1)}, uint32 ${state})` : `(${at(hour)}, ${level.toFixed(1)}, ${state})`).join(", ") + "],)\n";
+function verifyHistory(logic) {
+    const view = (rows, level) => logic.historyView(logic.historyPoints(historyReply(rows)), level, NOW);
+    const levels = (rows, level) => view(rows, level).values;
+    const fill = (count, value) => new Array(count).fill(value);
+    for (const [label, rows, level, want] of [
+        ["a level that stays the same draws at that level", [[-60, 100, 4]], 100, fill(24, 100)],
+        ["a step of one point holds the earlier level until it", [[-60, 80, 2], [9.5, 79, 2]], 79, fill(15, 80).concat(fill(9, 79))],
+        ["a larger step leaves the hours nobody saw empty", [[-60, 80, 2], [0.5, 79, 2], [9.5, 60, 2]], 60, fill(6, 80).concat([79], fill(8, null), fill(9, 60))],
+        ["the last reading of an hour is its level", [[-60, 71, 2], [16.1, 71, 2], [16.5, 70, 2], [16.9, 68, 2]], 67, fill(22, 71).concat([68, 67])],
+        ["a restart of UPower adds no empty battery", [[-60, 71, 2], [12.5, 0, 0], [12.6, 71, 2]], 71, fill(24, 71)],
+        ["hours before the first reading are empty", [[15.5, 40, 1], [16.5, 41, 1]], 41, fill(21, null).concat([40, 41, 41])],
+        ["a reading ahead of the clock counts for nothing", [[-60, 71, 2], [20, 10, 2]], 71, fill(24, 71)]
+    ]) {
+        const drawn = view(rows, level);
+        same(drawn, { state: "ready", start: at(-6), values: want }, "historyView: " + label);
+    }
+    // Two points out of order in the reply still read by their time.
+    same(logic.historyPoints(`([(uint32 ${at(9)}, 60.0, uint32 2), (${at(12)}, 50.4, 2)],)`), [{ time: at(9), level: 60 }, { time: at(12), level: 50 }],
+        "historyPoints: sorted by time, whole percent");
+    for (const [label, rows] of [["no point", []], ["a daemon start alone", [[17.2, 0, 0]]], ["readings of this hour alone", [[17.1, 65, 2], [17.2, 64, 2]]]])
+        same(view(rows, 64), { state: "empty" }, "historyView: " + label + " is no history yet");
+    for (const text of ["", "()", "([(uint32 5, nan, uint32 2)],)", "([(uint32 5, 60.0, uint32 2)"])
+        same(logic.historyView(logic.historyPoints(text), 64, NOW), { state: "failed" }, "historyView: an unreadable reply is no empty day: " + text);
+    process.env.TZ = "Asia/Kolkata";
+    assert.equal(logic.historyView([{ time: at(0), level: 50 }], 50, NOW).start, at(-6.5), "historyView: a column is an hour of the local clock");
+    process.env.TZ = "UTC";
+
+    const clock = ms => new Date(ms).toISOString().slice(11, 16);
+    const drawn = view([[-60, 80, 2], [0.5, 79, 2], [9.5, 60, 2]], 59);
+    for (const [index, want] of [[-1, ""], [0, "18:00 to 19:00, 80%"], [8, "02:00 to 03:00, no reading"], [22, "16:00 to 17:00, 60%"], [23, "17:00 to now, 59%"], [24, ""]])
+        assert.equal(logic.historyHourText(drawn, index, clock), want, "historyHourText: column " + index);
+    assert.equal(logic.historyHourText({ state: "empty" }, 0, clock), "", "historyHourText: no chart has no hour");
+}
+
+// The battery a sleep is judged on, and what a sleep used. The energy of a
+// battery that holds 50 Wh when full: 1 Wh is 2 points.
+const BATTERY_PATH = "/org/freedesktop/UPower/devices/battery_BAT0";
+const batteryReply = changes => "({" + Object.entries(Object.assign({ Type: "uint32 2", PowerSupply: "true", IsPresent: "true", Model: "'Made up'",
+    Energy: "32.0", EnergyFull: "50.0", Percentage: "64.0", State: "uint32 2", UpdateTime: "uint64 " + at(1) }, changes))
+    .map(([key, value]) => "'" + key + "': <" + value + ">").join(", ") + "},)\n";
+function verifyLastSleep(logic) {
+    const read = changes => JSON.parse(JSON.stringify(logic.batteryReading(batteryReply(changes), BATTERY_PATH)));
+    same(read({}), { path: BATTERY_PATH, energy: 32, energyFull: 50, state: 2, updated: at(1) }, "batteryReading: a system battery");
+    for (const [label, changes] of [["a HID battery", { PowerSupply: "false" }], ["an empty bay", { IsPresent: "false" }], ["line power", { Type: "uint32 1" }],
+        ["no energy", { Energy: "''" }], ["no full energy", { EnergyFull: "0.0" }]])
+        assert.equal(read(changes), null, "batteryReading: " + label + " is none");
+
+    const asleep = at(1.01), awake = at(8.21);
+    const before = read({});
+    const after = changes => read(Object.assign({ Energy: "30.0", UpdateTime: "uint64 " + (awake + 1) }, changes));
+    const sleep = { started: asleep, ended: awake, before: before };
+    const used = { ended: awake, seconds: awake - asleep, used: 4 };
+    for (const [label, pending, reading, want] of [
+        ["a night on battery", sleep, after({}), { sleep: null, record: used }],
+        ["the level says another step than the energy", sleep, after({ Percentage: "59.0" }), { sleep: null, record: used }],
+        ["UPower read the battery just before VGS heard of the wake", sleep, after({ UpdateTime: "uint64 " + (awake - 2) }), { sleep: null, record: used }],
+        ["the energy stayed", sleep, after({ Energy: "32.0" }), { sleep: null, record: Object.assign({}, used, { used: 0 }) }],
+        ["charged and still charging", sleep, after({ State: "uint32 1" }), { sleep: null, record: null }],
+        ["charged, then unplugged", sleep, after({ Energy: "33.0" }), { sleep: null, record: null }],
+        ["it slept while it charged", Object.assign({}, sleep, { before: read({ State: "uint32 1" }) }), after({}), { sleep: null, record: null }],
+        ["four minutes", Object.assign({}, sleep, { ended: asleep + 240 }), after({ UpdateTime: "uint64 " + (asleep + 241) }), { sleep: null, record: null }],
+        ["the read is from before the wake", sleep, before, { sleep: sleep, record: null }],
+        ["the computer still sleeps", Object.assign({}, sleep, { ended: 0 }), after({}), { sleep: Object.assign({}, sleep, { ended: 0 }), record: null }],
+        ["the battery is unread", sleep, null, { sleep: sleep, record: null }],
+        ["no sleep", null, after({}), { sleep: null, record: null }]
+    ]) same(logic.sleepSettled(pending, reading), want, "sleepSettled: " + label);
+    const five = logic.sleepSettled(Object.assign({}, sleep, { ended: asleep + 300 }), after({ UpdateTime: "uint64 " + (asleep + 300) }));
+    assert.equal(five.record.seconds, 300, "sleepSettled: five minutes count");
+
+    same(logic.lastSleepRead(JSON.stringify(used) + "\n"), used, "a restart of the shell reads the record it wrote");
+    for (const text of ["", "{", "null", "[]", "{}", JSON.stringify(Object.assign({}, used, { used: 101 })), JSON.stringify(Object.assign({}, used, { used: -1 })),
+        JSON.stringify(Object.assign({}, used, { seconds: 10 })), JSON.stringify(Object.assign({}, used, { ended: "now" }))])
+        assert.equal(logic.lastSleepRead(text), null, "lastSleepRead: no record in " + text);
+    for (const [seconds, points, want] of [[25920, 4, "7 h 12 min, used 4%"], [3600, 3.6, "1 h, used 4%"], [25920, 0, "7 h 12 min, used under 1%"], [600, 0.4, "10 min, used under 1%"]])
+        assert.equal(logic.lastSleepUse({ ended: awake, seconds: seconds, used: points }), want, "lastSleepUse: " + want);
+    const ended = (hour, now) => logic.lastSleepEnd({ ended: at(hour) }, at(now) * 1000, ms => new Date(ms).toISOString().slice(11, 16), () => "Tue 13 Jan, 07:10");
+    for (const [hour, now, want] of [[7, 17, "Ended today at 07:00"], [-1, 17, "Ended yesterday at 23:00"], [-41, 17, "Ended Tue 13 Jan, 07:10"]])
+        assert.equal(ended(hour, now), want, "lastSleepEnd: " + want);
+
+    for (const [line, starts] of [["/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleep (true,)", true],
+        ["/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleep (false,)", false], ["", false], [null, false]])
+        assert.equal(logic.isPrepareForSleepStart(line), starts, "isPrepareForSleepStart: " + line);
+
+    const device = changes => Object.assign({ isPresent: true, isLaptopBattery: true, healthSupported: true, healthPercentage: 91.4 }, changes);
+    for (const [label, devices, sole, health] of [
+        ["one battery beside a mouse", [device({ isLaptopBattery: false }), device({})], true, 91],
+        ["no battery", [device({ isLaptopBattery: false })], false, null],
+        ["an empty bay", [device({ isPresent: false })], false, null],
+        ["two batteries", [device({}), device({})], false, null],
+        ["no health reported", [device({ healthSupported: false, healthPercentage: 0 })], true, null],
+        ["more than new", [device({ healthPercentage: 103 })], true, 100]
+    ]) {
+        const found = logic.soleBattery(devices);
+        assert.equal(found !== null, sole, "soleBattery: " + label);
+        assert.equal(logic.batteryHealth(found), health, "batteryHealth: " + label);
+    }
 }
 
 // The power menu: which reads a pass makes, which replies offer an
@@ -574,7 +685,7 @@ function verifyChargeReadRecovery(source) {
             chargeWriter: { running: false },
             chargeErrors: { text: "GDBus.Error:org.freedesktop.DBus.Error.NoReply: daemon restarted during read" },
             chargeOutput: { text: "({'Type': <uint32 2>, 'PowerSupply': <true>, 'IsPresent': <true>, 'ChargeThresholdSupported': <true>, 'ChargeThresholdEnabled': <true>, 'ChargeEndThreshold': <uint32 80>},)" },
-            readChargeLimits() {}, console: { warn() {} }
+            batteryRead: null, batteryCandidate: null, settleSleep() {}, readChargeLimits() {}, console: { warn() {} }
         };
         scope.root = scope;
         vm.createContext(scope);
@@ -603,6 +714,62 @@ verifyChargeReadRecovery(service);
 const readRecoveryNeedle = 'if (chargeFailure === "read") chargeFailure = "none";';
 assert.equal(service.split(readRecoveryNeedle).length, 2, "read recovery control replaces one completion");
 assert.throws(() => verifyChargeReadRecovery(service.replace(readRecoveryNeedle, "/* " + readRecoveryNeedle + " */")), "fresh readback must clear stale read feedback");
+
+// Execute the service's sleep and history methods over injected times. The
+// sandbox row proves the signals, the D-Bus call and the file.
+function serviceScope(names, members) {
+    const scope = Object.assign({ Logic: load(file), warnings: [], reports: [] }, members);
+    scope.console = { warn: line => scope.warnings.push(line) };
+    scope.report = (key, value) => scope.reports.push([key, value]);
+    scope.root = scope;
+    vm.createContext(scope);
+    for (const name of names) {
+        const method = service.match(new RegExp("    function " + name + "\\([^\\n]*\\) \\{[\\s\\S]*?\\n    \\}"));
+        assert.ok(method, "service method is readable: " + name);
+        vm.runInContext(method[0], scope);
+    }
+    return scope;
+}
+{
+    const night = at(1), wake = at(8);
+    const earlier = { ended: at(-20), seconds: 3600, used: 2 };
+    const steps = {
+        start: scope => scope.sleepStarted(night),
+        wake: scope => scope.sleepEnded(wake),
+        soon: scope => scope.sleepEnded(night + 60),
+        read: scope => { scope.batteryRead = { path: BATTERY_PATH, energy: 30, energyFull: 50, state: 2, updated: wake + 1 }; scope.settleSleep(); }
+    };
+    for (const [label, order, batteries, want] of [
+        ["the wake, then UPower's reading", ["start", "wake", "read"], 1, { ended: wake, seconds: 25200, used: 4 }],
+        ["UPower's reading, then the wake", ["start", "read", "wake"], 1, { ended: wake, seconds: 25200, used: 4 }],
+        ["a second wake signal", ["start", "soon", "wake", "read"], 1, earlier],
+        ["a short sleep", ["start", "soon", "read"], 1, earlier],
+        ["a wake whose sleep the shell never saw", ["wake", "read"], 1, earlier],
+        ["two batteries", ["start", "wake", "read"], 2, earlier]
+    ]) {
+        const scope = serviceScope(["sleepStarted", "sleepEnded", "settleSleep"], {
+            systemBattery: batteries === 1 ? {} : null, sleep: null, lastSleep: earlier, lastSleepWriter: { running: false },
+            batteryRead: { path: BATTERY_PATH, energy: 32, energyFull: 50, state: 2, updated: night - 30 }
+        });
+        for (const step of order) steps[step](scope);
+        same(scope.lastSleep, want, "last sleep: " + label);
+        same(scope.lastSleepWriter.running ? scope.Logic.lastSleepRead(scope.lastSleepWriter.environment.VGS_LAST_SLEEP) : null, want === earlier ? null : want,
+            "last sleep: the file is written only after a sleep that counts: " + label);
+    }
+}
+for (const [label, wanted, code, text, reads, state, warnings] of [
+    ["an open flyout gets the day", BATTERY_PATH, 0, historyReply([[-60, 50, 2]]), 0, "ready", []],
+    ["a closed flyout gets nothing", "", 0, historyReply([[-60, 50, 2]]), 0, null, []],
+    ["another battery is read again", BATTERY_PATH + "x", 0, historyReply([[-60, 50, 2]]), 1, null, []],
+    ["a refused call reports its exit alone", BATTERY_PATH, 1, "", 0, "failed", ["power: battery history read exit=1"]]
+]) {
+    let read = 0;
+    const scope = serviceScope(["finishHistory"], { historyPath: wanted, historyReader: {}, battery: { level: 50 }, readHistory: () => { read++; } });
+    scope.finishHistory(BATTERY_PATH, code, text);
+    assert.equal(read, reads, "finishHistory: " + label);
+    same(scope.reports.map(([key, value]) => [key, value.state]), state === null ? [] : [["batteryHistory", state]], "finishHistory: " + label);
+    same(scope.warnings, warnings, "finishHistory: " + label);
+}
 
 // Execute the Overlay's own JavaScript methods and frame callback, with
 // its ElapsedTimer and action IPC supplied by the test boundary. The nested

@@ -230,6 +230,7 @@ f share/vgshell/shell/Ui/feedback/Dialog.qml
 f share/vgshell/shell/Ui/feedback/EmptyState.qml
 f share/vgshell/shell/Ui/feedback/Kbd.qml
 f share/vgshell/shell/Ui/feedback/KeyCaps.qml
+f share/vgshell/shell/Ui/feedback/LevelChart.qml
 f share/vgshell/shell/Ui/feedback/LevelLabel.qml
 f share/vgshell/shell/Ui/feedback/LevelOsd.qml
 f share/vgshell/shell/Ui/feedback/LinkText.qml

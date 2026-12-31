@@ -745,6 +745,19 @@ Item {
                             }
                         }
                     }
+                    Repeater {
+                        model: ["LevelChart", "Focused"]
+                        Column {
+                            required property string modelData
+                            spacing: Theme.row.lineGap
+                            Label { role: "label"; text: modelData }
+                            LevelChart {
+                                values: [80, 72, 64, null, null, 40, 0, 55, 90, 100]
+                                focusPreview: modelData === "Focused"
+                                Accessible.name: "Levels"
+                            }
+                        }
+                    }
                 }
                 Flow {
                     width: parent.width

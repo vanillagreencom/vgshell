@@ -110,6 +110,12 @@
 # set. A control that asserts something did
 # not happen waits for the line its fixture logs when it decides not to,
 # then reads once. Polls use expect_poll's reads 0.2 s apart.
+# The flyout's battery readings (power_battery_readings_check): one
+# GetHistory call on the system battery per opening, none while it is
+# closed or on a later UPower signal, the hours cleared when it closes, and
+# nothing without a battery. A short sleep through the logind stand-in
+# writes nothing; a ten-minute sleep on battery keeps its record over a
+# service restart, and one that charged leaves it.
 # Disk sleep stays hidden without a rotational disk. With fake hardware,
 # its Allow action opens the closed system step even while the PATH
 # scanner misses hdparm and the system probe finds it in safe directories.
@@ -272,6 +278,80 @@ power_charge_limits() {
   power_display 2 2 8.0 1000 0 true
   expect_poll "the charge-limit fixture restores the supported battery" '[true, false, 80, false, false]' power_charge_state
   expect "the charge-limit panel closes" ok ipc shell hide panel vgs.power
+}
+# The battery's health, its last 24 hours and its last sleep, over the made-up
+# day and readings of scripts/smoke/power-fakes.sh. power_battery_facts:
+# whether the service sees one system battery, the health, and the last
+# sleep as [seconds, used], in one list.
+power_battery_facts() { power_status | py_reply 'import json,sys
+p = json.load(sys.stdin); s = p["lastSleep"]
+print(json.dumps([p["soleBattery"], p["health"], s and [s["seconds"], round(float(s["used"]), 3)]]))'; }
+power_history_state() { ipc smoke statusValues vgs.power | py_reply 'import json,sys; print((json.load(sys.stdin).get("batteryHistory") or {}).get("state"))'; }
+power_history_reads() { [[ -s $power_gdbus_calls ]] && py_reply 'import json,sys
+runs = [json.loads(line) for line in sys.stdin]
+print(json.dumps([run[run.index("--object-path")+1:] for run in runs if "org.freedesktop.UPower.Device.GetHistory" in run]))' <"$power_gdbus_calls" || echo '[]'; }
+power_history_drawn() { ipc smoke itemValues panel vgs.power LevelChart visible,values | py_reply 'import json,sys; print(json.dumps([len(r["values"]) for r in json.load(sys.stdin) if r["visible"]]))'; }
+power_energy_read() { ipc smoke readInstance service vgs.power batteryRead | py_reply 'import json,sys; r = json.load(sys.stdin); print(float(r["energy"]) if r else None)'; }
+power_sleep_phase() { ipc smoke readInstance service vgs.power sleep | py_reply 'import json,sys; s = json.load(sys.stdin); print("none" if s is None else "asleep" if s["ended"] == 0 else "awake")'; }
+power_energy_set() { # ENERGY SECONDS_AGO: UPower's reading of the battery
+  power_charge_mock_set "$power_charge_battery" "{'Energy': <$1>, 'UpdateTime': <uint64 $(($(date +%s) - $2))>}" || return
+  expect_poll "the service reads the battery's energy $1" "$1" power_energy_read
+}
+# power_sleep_of SECONDS ENERGY: a sleep of SECONDS that ends now, which no
+# row can wait for, through the service's own start and end, then UPower's
+# reading of ENERGY after the wake.
+power_sleep_of() {
+  local now
+  now="$(date +%s)" || return
+  ipc smoke invokeInstanceArgs service vgs.power sleepStarted "{\"args\":[$((now - $1))]}" >/dev/null || fail "the service took no sleep start"
+  ipc smoke invokeInstanceArgs service vgs.power sleepEnded "{\"args\":[$now]}" >/dev/null || fail "the service took no sleep end"
+  power_energy_set "$2" 0
+}
+power_battery_readings_check() {
+  local record one_read='[["/org/freedesktop/UPower/devices/mock_BAT0", "--method", "org.freedesktop.UPower.Device.GetHistory", "charge", "604800", "10000"]]'
+  record="$(power_last_sleep_path)" || return
+  power_unlink "$record"
+  : >"$power_gdbus_calls"
+  expect_poll "the service publishes one battery's health and no last sleep" '[true, 91, null]' power_battery_facts
+  power_energy_set 64.0 700
+  expect "a closed flyout asks UPower for no history" '[]' power_history_reads
+  expect "a closed flyout publishes no history" None power_history_state
+  expect "the panel opens for its history" ok ipc shell summon panel vgs.power '{}'
+  expect_poll "the open flyout publishes the made-up day" ready power_history_state
+  expect_poll "the flyout draws one chart of 24 hours" '[24]' power_history_drawn
+  power_energy_set 63.0 650
+  power_energy_set 64.0 600
+  expect "one opening asks the real battery once, whatever UPower signals" "$one_read" power_history_reads
+  power_charge_mock_set "$power_charge_battery" "{'IsPresent': <false>}"
+  expect_poll "with no battery the service publishes none of the three" '[false, null, null]' power_battery_facts
+  expect_poll "with no battery the flyout draws no chart" '[]' power_history_drawn
+  power_charge_mock_set "$power_charge_battery" "{'IsPresent': <true>}"
+  expect_poll "the battery is back for the open flyout" ready power_history_state
+  expect "the panel closes after its history" ok ipc shell hide panel vgs.power
+  expect_poll "closing the flyout clears the published hours" None power_history_state
+
+  # logind's two signals through the stand-in: a sleep of seconds counts for
+  # nothing. The host never sleeps.
+  : >"$power_prepare_sleep_start"
+  expect_poll "logind's sleep signal starts a sleep" asleep power_sleep_phase
+  : >"$power_prepare_sleep_1"
+  expect_poll "logind's wake signal ends it" awake power_sleep_phase
+  power_energy_set 62.0 0
+  expect_poll "UPower's reading after the wake settles it" none power_sleep_phase
+  expect "a short sleep is no last sleep" '[true, 91, null]' power_battery_facts
+  expect "a short sleep writes no record" no power_exists "$record"
+  power_energy_set 64.0 700
+  power_sleep_of 600 60.0
+  expect_poll "ten minutes on battery used four points" '[true, 91, [600, 4.0]]' power_battery_facts
+  expect_poll "the record is its user's alone" 600 stat -c %a -- "$record"
+  power_energy_set 61.0 700
+  power_sleep_of 900 75.0
+  expect_poll "a sleep in which the battery charged settles" none power_sleep_phase
+  expect "a sleep in which the battery charged keeps the earlier record" '[true, 91, [600, 4.0]]' power_battery_facts
+  expect "the Power service stops before its record is read back" ok ipc shell setPluginEnabled vgs.power false
+  expect "the Power service starts over its record" ok ipc shell setPluginEnabled vgs.power true
+  expect_poll "a restarted service reads the last sleep" '[true, 91, [600, 4.0]]' power_battery_facts
+  power_unlink "$record"
 }
 power_profiles_set_mock() { power_call --dest org.freedesktop.UPower.PowerProfiles --object-path /org/freedesktop/UPower/PowerProfiles --method org.freedesktop.DBus.Properties.Set org.freedesktop.UPower.PowerProfiles Profiles "<[$1]>" >/dev/null; }
 # power_battery_field: the texts of the panel Field that draws the battery, sorted.
@@ -1778,6 +1858,7 @@ EOF_STAND
   expect "the Power panel closes" ok ipc shell hide panel vgs.power
 
   power_charge_limits
+  power_battery_readings_check
 
   power_system_was="$(plugin_enabled vgs.system)" || { fail "power: vgs.system's enabled state is unreadable"; power_system_was=False; }
   power_move_away "$power_dim_dir"
