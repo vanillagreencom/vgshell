@@ -401,6 +401,18 @@ power_wake_plain() { # ID READING
   action="$(ipc smoke scopedWindowGeometry window "$1" Field 'Wake sources' Button Allow)" || return 1
   [[ $label == \[* && $badge == absent && $action == absent ]] && echo plain || echo mismatch
 }
+# power_wake_unavailable ID: `reason` while pane ID's Wake sources field
+# draws its label and the blocker's cause under it, and no other text: no
+# reading, chip or action stands beside them. Else what the field draws.
+power_wake_unavailable() {
+  local blocker texts
+  blocker="$(ipc smoke readInstance window "$1" wakeBlocker)" && texts="$(ipc smoke itemTexts window "$1" Field)" || return 1
+  python3 -c 'import json,sys
+blocker, texts = map(json.loads, sys.argv[1:])
+fields = [row for row in texts if row and row[0] == "Wake sources"]
+cause = "" if blocker is None or blocker["state"] != "unavailable" else blocker["explanation"]
+print("reason" if cause and fields == [["Wake sources", cause]] else json.dumps([cause, fields]))' "$blocker" "$texts"
+}
 power_wake_modal_link() {
   ipc smoke setupWarningModal window vgs.power 'Wake sources' | jq -ce '.links[] | select(.[2]>0 and .[3]>0)'
 }
@@ -477,7 +489,7 @@ PYTHON
   expect "the failed-service fixture can be enabled" ok ipc shell setPluginEnabled acme.power-wakefail true
   expect "the Power pane can open despite the fixture's failed service" ok ipc shell summon window vgs.system '{"pane":"acme.power-wakefail"}'
   expect_poll "the pane survives and both lifecycle readers report failed" failed power_wake_lifecycle acme.power-wakefail
-  expect_poll "the failed pane draws plain unavailable readiness" plain power_wake_plain acme.power-wakefail 'Not available'
+  expect_poll "the failed pane draws the cause alone under Wake sources" reason power_wake_unavailable acme.power-wakefail
   expect "the fixture's page can be inspected without an action" ok ipc shell summon window vgs.settings '{"plugin":"acme.power-wakefail"}'
   expect_poll "the pane and Needs attention draw the same cause and offer no dead link or action" true power_wake_failure_reason_matches
   expect "the fixture's Settings page closes" ok ipc shell hide window vgs.settings
@@ -1022,7 +1034,7 @@ power_sleep_after_idle() {
     expect "Never stops the unsupported $action period" ok power_idle_set vgs.power sleepAfterSeconds 0
     if [[ $action == hibernate ]]; then
       expect "the pane opens to repair the unsupported $action" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
-      power_pane_pick "Sleep action" Select "Sleep action (unavailable)" || fail "the unsupported $action chooser does not open in the pane"
+      power_pane_pick "Sleep action" Select "Saved choice" || fail "the unsupported $action chooser does not open in the pane"
       expect_poll "the pane's existing sleep chooser opens" True power_pane_list_open
     else
       expect "Settings hides before mapping its repair above the pane" ok ipc shell hide window vgs.settings
@@ -1031,8 +1043,8 @@ power_sleep_after_idle() {
       expect_poll "the pane maps before the new Settings window" 1 window_count "System Settings"
       expect "Settings opens to repair the unsupported $action" ok ipc shell summon window vgs.settings '{"plugin":"vgs.power","tab":"Settings"}'
       expect_poll "the new Settings window maps above the pane" 1 window_count Plugins
-      settings_press --type Select "Sleep action (unavailable)" Field "Sleep action" || fail "the unsupported $action chooser does not open in Settings"
-      expect_poll "Settings' existing sleep chooser opens" true ipc smoke readMatchingDescendant window vgs.settings Select currentText "Sleep action (unavailable)" listOpen
+      settings_press --type Select "Saved choice" Field "Sleep action" || fail "the unsupported $action chooser does not open in Settings"
+      expect_poll "Settings' existing sleep chooser opens" true ipc smoke readMatchingDescendant window vgs.settings Select currentText "Saved choice" listOpen
     fi
     type_keys -k Home -k Return || fail "the explicit supported sleep choice failed"
     expect_poll "the explicit choice replaces $action with Suspend" '"suspend"' power_setting sleepAction

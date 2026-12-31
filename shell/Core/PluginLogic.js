@@ -1813,11 +1813,15 @@ function statusDisplayable(entry) {
     return entry.type !== "data" && entry.type !== "choices" && entry.type !== "launcherRows" && entry.hidden !== true;
 }
 
+// What the Select reads for a stored choice no offer holds. The field's help
+// says why (SettingField).
+var SAVED_CHOICE = "Saved choice";
+
 // Select models keyed by string setting name. Only accepted status enters
 // here. Neither a new list nor an absent configured id writes settings.
 // Each offer is listed once. The first offer stands for the unset value:
 // its entry carries "" unless its own id is configured. A configured id no
-// offer holds is listed as unavailable under the entry's label, never the
+// offer holds is listed as SAVED_CHOICE and marked `missing`, never the
 // id, which a user cannot read, unless the entry declares
 // `allowCustom`, whose field shows it under Custom… instead. An entry that
 // declares `placeholder` has no unset offer: "" means nothing is chosen.
@@ -1839,7 +1843,7 @@ function settingChoices(manifest, values, settings) {
         });
         if (entry.hideEmpty === true && offered.length === 0) return model;
         if (entry.allowCustom !== true && configured !== "" && !offered.some(function (choice) { return choice.value === configured; }))
-            model.push({ label: entry.label + " (unavailable)", value: configured });
+            model.push({ label: SAVED_CHOICE, value: configured, missing: true });
         return model;
     };
     Object.keys(manifest.schema).forEach(function (key) {

@@ -27,7 +27,7 @@ const DEFAULTS = [
     ["control.minWidth", 16],
     ["control.maxWidth", 320],
     ["field.minWidth", 128],
-    ["field.maxWidth", 272],
+    ["field.maxWidth", 240],
     ["scheme.mode", "dark"],
     ["inputMeter.track", "#202020ff"],
     ["inputMeter.low", "#ffd600ff"],
@@ -259,9 +259,7 @@ const DEFAULTS = [
     // A menu entry's fill rounds with the menu, square by default.
     ["menu.item.radius", 0],
     ["groupList.gap", 12],
-    // A boxed row: 1 px of frame, then 12 at its sides and 6 above and below
-    // its 36 px, 48 in all.
-    ["groupList.paddingX", 12],
+    // A settings row takes 6 px above and below its 36 px, 48 in all.
     ["groupList.paddingY", 6],
     // A card: space.lg, 3 * 4, inside a 1 px outline, its lines
     // space.xs, 4, apart.

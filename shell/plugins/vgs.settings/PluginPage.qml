@@ -345,6 +345,9 @@ FocusScope {
             StatusRow {
                 entry: beside.entry
                 settingsContext: true
+                hasFieldHint: page.row !== null && beside.modelData.setting !== ""
+                    && page.row.settings[beside.modelData.setting] === false
+                    && (page.row.schema[beside.modelData.setting]?.description ?? "") !== ""
                 plugin: page.plugin
                 panel: page.panel
                 pluginId: page.row === null ? "" : page.row.id
@@ -366,7 +369,6 @@ FocusScope {
                 text: view.text
                 muted: view.muted
                 lines: view.lines
-                plainLines: true
                 hint: view.hint
                 hintLink: view.link === null ? "" : view.link.text
                 onHintLinkActivated: page.panel.openLink(page.row.id, view.link)
@@ -405,7 +407,7 @@ FocusScope {
     // holds an idle stage's time (PluginLogic.fieldRows `idleStage`), the
     // plugin's own or, as a `reference`, another owner's, which `idleField`
     // holds as the core lends it (the manager row's `idleFields`).
-    component ChoiceField: Column {
+    component ChoiceField: GroupList {
         id: choiceField
         required property string modelData
         property string pluginId: page.row.id
@@ -433,9 +435,8 @@ FocusScope {
         onAddWanted: if (page !== null && page.row !== null) page.panel.addChoice(pluginId, key)
         onPreviewWanted: value => { if (page !== null && page.row !== null) page.panel.previewChoice(pluginId, key, value); }
         width: parent === null ? 0 : parent.width
-        spacing: Theme.stack.row
-        // The editor stands as its field does, a key/value row the stored
-        // keys under it stand by (FormRow `rowAbove`).
+        rowStyle: "settings"
+        // The editor and each extra have the section's row dividers.
         Loader {
             id: editor
             readonly property bool keyValueRow: item !== null && item.keyValueRow === true
@@ -480,20 +481,16 @@ FocusScope {
             }
         }
         ChoiceExtras {
-            width: parent.width
             key: choiceField.key
         }
     }
 
     // The rows that stand under a field (Steps.besideRows).
-    component ChoiceExtras: Column {
+    component ChoiceExtras: Repeater {
         id: choiceExtras
         required property string key
-        spacing: Theme.stack.row
-        Repeater {
-            model: ScriptModel { values: page.rowsUnder(choiceExtras.key); objectProp: "slot" }
-            BesideRow {}
-        }
+        model: ScriptModel { values: page.rowsUnder(choiceExtras.key); objectProp: "slot" }
+        BesideRow {}
     }
 
     // Show the page as it opens: on TAB, a tab's text, or on Settings when
@@ -738,9 +735,8 @@ FocusScope {
                 ]
 
                 trailing: [
-                    Button {
+                    RowAction {
                         text: "Open"
-                        variant: "secondary"
                         anchors.verticalCenter: parent.verticalCenter
                         visible: page.row !== null && page.row.opens !== "" && !page.isSelf
                         enabled: page.editable
@@ -872,10 +868,9 @@ FocusScope {
                         onPageActivated: (id, tab) => page.panel.openPage(id, tab)
                     }
 
-                    // The fields of no group, in one box.
+                    // The fields of no group, in one list.
                     GroupList {
-                        boxed: true
-                        padsRows: true
+                        rowStyle: "settings"
                         width: parent.width
                         visible: page.fields.length > 0
 
@@ -919,8 +914,7 @@ FocusScope {
                             title: section.modelData.group
 
                             GroupList {
-                                boxed: true
-                                padsRows: true
+                                rowStyle: "settings"
                                 width: section.width
 
                                 Repeater {
@@ -984,7 +978,6 @@ FocusScope {
                                         onOpenPage: (id, tab) => { if (page !== null && page.panel !== null) page.panel.openPage(id, tab); }
                                     }
                                     ChoiceExtras {
-                                        width: groupedListSection.width
                                         key: groupedListSection.modelData
                                     }
                                 }
@@ -1022,7 +1015,6 @@ FocusScope {
                                 onOpenPage: (id, tab) => { if (page !== null && page.panel !== null) page.panel.openPage(id, tab); }
                             }
                             ChoiceExtras {
-                                width: listSection.width
                                 key: listSection.modelData
                             }
                         }
@@ -1075,8 +1067,7 @@ FocusScope {
                                 : "Other shortcuts stop working while this field listens.\nIt stops after " + Math.round(page.panel.capture.timeoutMs / 1000) + " seconds so your shortcuts work again."
 
                             GroupList {
-                                boxed: true
-                                padsRows: true
+                                rowStyle: "settings"
                                 width: keysSection.width
 
                                 FirstView.Rows {
@@ -1125,8 +1116,7 @@ FocusScope {
                             width: parent.width
                             title: Steps.EXTRAS_TITLE
                             GroupList {
-                                boxed: true
-                                padsRows: true
+                                rowStyle: "settings"
                                 width: extrasSection.width
                                 FirstView.Rows {
                                     id: extrasPart
@@ -1144,8 +1134,7 @@ FocusScope {
                     FirstView.Block {
                         visible: page.paneHolder !== null || page.moreSettings.length > 0
                         GroupList {
-                            boxed: true
-                            padsRows: true
+                            rowStyle: "settings"
                             width: parent.width
 
                             Field {
@@ -1213,8 +1202,7 @@ FocusScope {
                             // Each entry is one group, divided from the next.
                             GroupList {
                                 id: statusRows
-                                boxed: true
-                                padsRows: true
+                                rowStyle: "settings"
                                 width: statusSection.width
 
                                 Repeater {
@@ -1272,7 +1260,7 @@ FocusScope {
                     GroupList {
                         id: toolsRow
                         readonly property var view: Steps.toolsView(page.row === null ? [] : page.row.requirements)
-                        boxed: true
+                        rowStyle: "entries"
                         width: parent.width
                         visible: view.tools.length > 0
                         Disclosure {
@@ -1302,8 +1290,7 @@ FocusScope {
                         GroupList {
                             id: about
                             readonly property bool added: page.row !== null && page.row.source === "installed"
-                            boxed: true
-                            padsRows: true
+                            rowStyle: "settings"
                             width: parent.width
 
                             Repeater {

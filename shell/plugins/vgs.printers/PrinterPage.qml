@@ -118,8 +118,7 @@ Column {
         visible: root.settingsState === "read" && root.settings.list.length > 0
 
         GroupList {
-            boxed: true
-            padsRows: true
+            rowStyle: "settings"
             Repeater {
                 // Keyed by name alone, so a read that brings a new value keeps
                 // the control and its keyboard focus.

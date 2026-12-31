@@ -26,6 +26,8 @@ Item {
     // The inner slider keeps its field minimum beside the button and readout.
     readonly property real minimumWidth: bar.x + bar.minimumWidth + spacing + readout.width
     readonly property real maximumWidth: Theme.control.maxWidth
+    // Under its label in a FormRow, a longer rail takes finer steps.
+    readonly property bool fillsStackedRow: true
     Layout.minimumWidth: minimumWidth
     Layout.maximumWidth: maximumWidth
     width: Math.max(minimumWidth, Math.min(maximumWidth, implicitWidth))

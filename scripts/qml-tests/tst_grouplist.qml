@@ -300,8 +300,8 @@ Item {
         }
     }
 
-    // Status lines with a step: a short chip keeps the step beside it, a
-    // chip too long for both puts the step under it.
+    // A tag follows the label. The step stands in the control column
+    // or below the label and tag when the row is too narrow.
     StatusLine { id: shortStep; x: 0; y: 760; width: 400; label: "Token"; tone: "warning"; text: "Absent"; action: SetupState.lineButton("status", "step", "Set up token") }
     StatusLine { id: linedStep; x: 0; y: 880; width: 400; label: "Setup"; tone: "warning"; text: "Set up needed"; lines: ["The model is missing.", "The service is off."]; action: SetupState.lineButton("status", "step", "Set up") }
     StatusLine { id: shortText; x: 0; y: 1080; width: 400; label: "Mode"; text: "Local"; action: SetupState.lineButton("status", "step", "Change") }
@@ -397,27 +397,48 @@ Item {
             compare(hairlinesOf(list).length, 3);
         }
 
-        // A boxed list outlines its rows in one box: a row starts where the
-        // one above it ends, with the hairline on that edge from side to
-        // side, and a hidden row takes neither.
-        function test_a_boxed_list_divides_its_rows_on_their_edges() {
-            const made = Qt.createQmlObject('import QtQuick\nimport qs.Ui\nGroupList { width: 200; boxed: true\n'
+        // Entries carry their own padding. Hidden entries take no space.
+        function test_entries_divide_on_their_edges() {
+            const made = Qt.createQmlObject('import QtQuick\nimport qs.Ui\nGroupList { width: 200; rowStyle: "entries"\n'
                 + 'Item { width: parent.width; height: 40 }\nItem { visible: false; width: parent.width; height: 10 }\nItem { width: parent.width; height: 30 } }', root);
-            const line = Theme.divider.thickness, edge = Theme.card.borderWidth, rows = made.groups.filter(child => child.visible && child.height > 0);
-            tryCompare(made, "implicitHeight", 2 * edge + 40 + line + 30);
-            compare(rows.map(row => [row.mapToItem(made, 0, 0).x, row.mapToItem(made, 0, 0).y, row.width]), [[edge, edge, 200 - 2 * edge], [edge, edge + 40 + line, 200 - 2 * edge]]);
-            compare(made.hairlines, [edge + 40]);
+            const line = Theme.divider.thickness, rows = made.groups.filter(child => child.visible && child.height > 0);
+            tryCompare(made, "implicitHeight", 40 + line + 30);
+            compare(rows.map(row => [row.mapToItem(made, 0, 0).x, row.mapToItem(made, 0, 0).y, row.width]), [[0, 0, 200], [0, 40 + line, 200]]);
+            compare(made.hairlines, [40]);
             const drawn = hairlinesOf(made)[0];
-            compare([drawn.x, drawn.y, drawn.width], [edge, edge + 40, 200 - 2 * edge]);
-            compare([made.inkAbove, made.inkBelow], [0, 0], "a neighbour measures from the box");
+            compare([drawn.x, drawn.y, drawn.width], [0, 40, 200]);
+            compare([made.inkAbove, made.inkBelow], [0, 0], "a neighbour measures from the entry edges");
             // A long list grows a row at a time, and each row's height
             // settles in steps: neither builds the hairlines drawn again.
             rows[0].height = 60;
-            tryCompare(drawn, "y", edge + 60);
+            tryCompare(drawn, "y", 60);
             Qt.createQmlObject('import QtQuick\nItem { width: parent.width; height: 20 }', rows[0].parent);
             tryVerify(() => hairlinesOf(made).length === 2);
             compare(hairlinesOf(made)[0], drawn, "the first hairline is kept");
             made.destroy();
+        }
+
+        function test_settings_share_their_padding_with_nested_rows() {
+            const list = createTemporaryQmlObject('import QtQuick; import qs.Ui; GroupList { width: 400; rowStyle: "settings"; '
+                + 'GroupList { rowStyle: "settings"; Item { width: parent.width; height: 36 } '
+                + 'Item { objectName: "extra"; width: parent.width; height: 36 } } '
+                + 'Item { width: parent.width; height: 36 } }', root);
+            const nested = list.groups[0];
+            const extra = nested.groups[1];
+            const pad = Theme.groupList.paddingY;
+            const pitch = 36 + 2 * pad + Theme.divider.thickness;
+            tryCompare(list, "height", 3 * pitch - Theme.divider.thickness);
+            compare(extra.mapToItem(list, 0, 0).y, pad + pitch);
+            compare(nested.hairlines, [36 + pad]);
+            compare(list.hairlines, [pitch + 36 + 2 * pad]);
+            for (const at of [nested, list]) {
+                const line = hairlinesOf(at)[0];
+                compare([line.x, line.width, line.height], [0, list.width, Theme.divider.thickness]);
+            }
+            extra.visible = false;
+            tryCompare(list, "height", 2 * pitch - Theme.divider.thickness);
+            compare(nested.hairlines, []);
+            compare(list.hairlines, [36 + 2 * pad]);
         }
 
         function test_a_nested_list_divides_its_own_groups() {
@@ -652,13 +673,19 @@ Item {
         }
         function box(item, line) { const at = item.mapToItem(line, 0, 0); return { x: at.x, y: at.y, right: at.x + item.width, bottom: at.y + item.height }; }
 
-        function test_a_step_stands_beside_a_short_value_and_under_a_long_one() {
+        function test_a_step_stands_clear_of_the_label_and_its_tag() {
             const chip = box(chipOf(shortStep), shortStep), step = box(stepOf(shortStep), shortStep);
-            compare(step.x, chip.right + Theme.stack.inline, "the step stands right after the chip");
+            for (const line of [shortStep, longStep, linedStep, storedKey]) {
+                const label = semanticLabelItems(line)[0];
+                const tag = chipOf(line);
+                compare(tag.mapToItem(label, 0, 0).x, Math.min(label.implicitWidth, label.width) + Theme.stack.inline);
+                compare(tag.mapToItem(label, 0, 0).y, -label.topForCapCenter(tag.height));
+            }
+            verify(step.x >= chip.right + Theme.field.labelGap, "the step stands clear of the tag");
             fuzzyCompare(step.y + (step.bottom - step.y) / 2, chip.y + (chip.bottom - chip.y) / 2, 1);
             const longChip = box(chipOf(longStep), longStep), longAction = box(stepOf(longStep), longStep);
             verify(longAction.y >= longChip.bottom, "the step sits under a chip too long for both");
-            compare(longAction.right, longChip.right, "both end on the row's right edge");
+            compare(longAction.x, 0, "the stacked step starts at the left edge");
             compare(step.right, shortStep.width);
         }
 
@@ -697,7 +724,7 @@ Item {
             const chip = chipOf(longState);
             const chipBox = box(chip, longState);
             verify(chipBox.right <= longState.width + 0.5, "the chip ends inside the line: " + chipBox.right + " > " + longState.width);
-            verify(chip.width < chip.implicitWidth, "the fixture's state is too long for the value column");
+            verify(chip.width < chip.implicitWidth, "the fixture's state is too long beside its label");
             const label = chip.children.find(child => child.role === "tag");
             verify(label !== undefined, "the chip holds its label");
             verify(label.truncated, "the label elides");
@@ -706,7 +733,8 @@ Item {
             verify(sentence !== undefined, "the line draws its sentence");
             verify(sentence.lineCount > 1, "the sentence wraps");
             const sentenceBox = box(sentence, longState);
-            verify(sentenceBox.y >= chipBox.bottom, "the sentence sits under the chip of a stacked line");
+            const name = semanticLabelItems(longState)[0];
+            compare(sentenceBox.y, box(name, longState).bottom, "the sentence sits under the label");
             verify(sentenceBox.x + displayedTextRenderer(sentence).contentWidth <= longState.width + 0.5, "the sentence ends inside the line");
             verify(sentenceBox.bottom <= longState.height + 0.5, "the line holds every wrapped line of the sentence");
         }
@@ -723,9 +751,8 @@ Item {
             return out.sort((a, b) => box(a, line).x - box(b, line).x);
         }
 
-        // A stored secret's line: its state, a chip or plain text, alone on
-        // the value line, and under it Replace and
-        // Remove `rowAction.gap` after it in the danger tone, on one centre,
+        // A stored secret's state is a tag by the label or a plain value.
+        // Replace and Remove stand together, with `rowAction.gap` between them,
         // with no icon button, both ending on the row's right edge. A secret
         // nothing is stored for draws no state, and Add key alone ends there.
         function test_a_secret_line_draws_its_steps() {
@@ -736,8 +763,12 @@ Item {
                 compare(actions.map(action => [action.text, action.tone]), [["Replace", "accent"], ["Remove", "danger"]], line.label + " offers Replace and Remove");
                 compare(findChild(line, IconButton), null, "a stored secret's line draws no icon button");
                 const replaceBox = box(actions[0], line), removeBox = box(actions[1], line);
-                compare([state.right, removeBox.right], [line.width, line.width], line.label + "'s state and its steps end on the right edge");
-                verify(replaceBox.y >= state.bottom, "Replace stands under " + line.label + "'s state, clear of it");
+                compare(removeBox.right, line.width, line.label + "'s steps end on the right edge");
+                if (line.tone !== "") verify(replaceBox.x >= state.right + Theme.field.labelGap, "Replace stands clear of the tag");
+                else {
+                    compare(state.right, line.width);
+                    verify(replaceBox.y >= state.bottom, "Replace stands under the plain value");
+                }
                 compare(removeBox.x, replaceBox.right + Theme.rowAction.gap, "Remove stands right after Replace");
                 fuzzyCompare(removeBox.y + (removeBox.bottom - removeBox.y) / 2, replaceBox.y + (replaceBox.bottom - replaceBox.y) / 2, 1);
             }
@@ -876,7 +907,10 @@ Item {
                     verify(actionBox.x >= inputBox.right || actionBox.y >= inputBox.bottom,
                            "wrapped actions do not overlap the input");
                 }
-                if (label !== undefined) verify(box(label, field).right <= inputBox.x, "a wrapping label stays clear");
+                if (label !== undefined) {
+                    const name = box(label, field);
+                    verify(name.right <= inputBox.x || name.bottom <= inputBox.y, "a wrapping label stays clear");
+                }
                 storedKey.cancelEntry();
             }
         }

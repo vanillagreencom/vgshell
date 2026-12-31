@@ -8,12 +8,10 @@ import qs.Ui
 // stored key, and `hint` under the label, the words of it
 // `hintLink` names drawn as a link that emits `hintLinkActivated`, or a page reference in it
 // (LinkText) as a link that emits `hintPageActivated`; a page reference in
-// the label's `info` emits `infoPageActivated`. The value is a
-// Badge reading `text` in `tone`, with one more Badge of that tone under it for each of `lines`,
-// each no wider than the value column, eliding a text too long for it; with
-// `tone` "", `text` as one line in the value role, the label's pair,
-// or the itemHint role while `muted`. While `plainLines`, the
-// Field draws `lines`, then `output`, in place of those Badges. Its lines sit `field.gap` apart: one group of the row's GroupList.
+// the label's `info` emits `infoPageActivated`. A problem's `text` is
+// the tag after the label. Otherwise it is a reading in the value role,
+// or the itemHint role while `muted`. Further lines are plain text under
+// the row, followed by the program's output.
 //
 // The step is one of: `action`, a line action (SetupState.lineButton) or
 // null, which emits `act`, with `asideAction` after it, which emits
@@ -50,10 +48,9 @@ Column {
     property string tone: ""
     property string text: ""
     property var lines: []
-    // A program's own text under `lines` while `plainLines`, such as a
+    // A program's own text under `lines`, such as a
     // failed install's last lines (Field `output`).
     property var output: []
-    property bool plainLines: false
     property bool muted: false
     property var action: null
     property var asideAction: null
@@ -155,6 +152,9 @@ Column {
         id: field
         width: line.width
         label: line.label
+        tag: line.tone !== "" ? line.text : ""
+        tagTone: line.tone === "" ? "neutral" : line.tone
+        controlMinimumWidth: line.entering ? Theme.field.minWidth : step.visible ? step.implicitWidth : 0
         referenced: line.referenced
         info: line.info
         onInfoPageActivated: (page, tab) => line.infoPageActivated(page, tab)
@@ -169,18 +169,16 @@ Column {
         onHintLinkActivated: line.hintLinkActivated()
         onHintPageActivated: (page, tab) => line.hintPageActivated(page, tab)
         error: line.error
-        lines: line.plainLines ? line.lines : []
-        output: line.plainLines ? line.output : []
+        lines: line.lines
+        output: line.output
         // The step stands right after the value, centred on the value's
-        // first line, its chip or its text, while the two fit the value
-        // column; past that, as for a long chip, or while the line holds a
+        // first line while the two fit the value column, or while the line holds a
         // stored key and draws its state, the step goes under the value,
         // `field.gap` below it, from the value column, so the two never
         // overlap. Each ends on the row's right edge. The choice reads the
-        // value's natural width, the
-        // chips' bounded to the value column or the whole text's in its own
+        // value's natural width, the whole text's in its own
         // font, never the width the value is then given beside a step, so
-        // it does not depend on its own outcome. A long chip or text elides
+        // it does not depend on its own outcome. A long reading elides
         // and a hint wraps within the room it has, and the row grows with
         // it.
         Item {
@@ -191,14 +189,13 @@ Column {
             Item {
                 id: valueRow
                 visible: !line.entering
-                readonly property real column: field.valueWidth
-                readonly property real naturalWidth: line.tone !== "" ? value.implicitWidth : line.text === "" ? 0 : Math.ceil(valueText.advanceWidth)
+                // A button takes its own width even when it is wider than
+                // the input column. The masked editor keeps the field cap.
+                readonly property real column: step.visible ? Math.max(field.valueWidth, Math.min(field.bodyWidth, step.implicitWidth)) : field.valueWidth
+                readonly property real naturalWidth: valueText.text === "" ? 0 : Math.ceil(valueText.advanceWidth)
                 readonly property real stepStart: naturalWidth > 0 ? naturalWidth + Theme.stack.inline : 0
                 readonly property bool stepBelow: step.visible && (line.stored && naturalWidth > 0 || stepStart + step.implicitWidth > column)
-                // The height of the value's first line, a chip of the default
-                // size or the whole text, and the centre that line shares with
-                // a step beside it.
-                readonly property real firstLine: line.tone !== "" ? Theme.badge.size.sm.height : value.height
+                readonly property real firstLine: value.height
                 readonly property real centre: Math.max(firstLine, step.visible ? step.height : 0) / 2
                 // The width a text value may take: the column, less a step
                 // beside it.
@@ -218,7 +215,7 @@ Column {
                 implicitHeight: stepBelow ? value.height + Theme.field.gap + step.height : Math.max(value.y + value.height, step.visible ? step.y + step.height : 0)
                 TextMetrics {
                     id: valueText
-                    // The text's own font once it is built; a chip value
+                    // The text's own font once it is built; a tag
                     // measures no text.
                     font: value.item !== null && value.item.font !== undefined ? value.item.font : Qt.font({ family: Theme.text.value.family, pixelSize: Theme.text.value.size })
                     text: line.tone !== "" ? "" : line.text
@@ -231,7 +228,7 @@ Column {
                     // whose component goes null keeps its last item's size, as
                     // a sandbox capture of a failed key write read: Add key
                     // stood a "Saving…" width right of the value column.
-                    sourceComponent: line.tone !== "" ? badge : line.text !== "" ? plain : nothing
+                    sourceComponent: valueText.text !== "" ? plain : nothing
                 }
                 // RowActions places only its visible actions, so a line draws
                 // the steps that apply to it alone. The step takes the
@@ -347,27 +344,6 @@ Column {
     Component {
         id: nothing
         Item {}
-    }
-
-    Component {
-        id: badge
-        Column {
-            spacing: line.spacing
-            // A chip wider than the value column elides rather than run
-            // past the line's edge. It is bounded to the column, not to the
-            // room a step beside it leaves, since a chip that does not fit
-            // beside the step already puts the step under it.
-            Badge { width: Math.min(implicitWidth, valueRow.column); text: line.text; tone: line.tone }
-            Repeater {
-                model: line.plainLines ? [] : line.lines
-                Badge {
-                    required property string modelData
-                    width: Math.min(implicitWidth, valueRow.column)
-                    text: modelData
-                    tone: line.tone
-                }
-            }
-        }
     }
 
     Component {

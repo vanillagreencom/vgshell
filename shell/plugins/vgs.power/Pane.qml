@@ -207,8 +207,7 @@ FocusScope {
             title: "Idle prevention"
 
             GroupList {
-                boxed: true
-                padsRows: true
+                rowStyle: "settings"
                 StayAwake {
                     id: stayAwake
                     width: parent.width
@@ -238,8 +237,7 @@ FocusScope {
             description: stayAwake.active ? "Displays and locking follow your Stay awake settings." : "Each time counts from your last input."
 
             GroupList {
-                boxed: true
-                padsRows: true
+                rowStyle: "settings"
                 // Rows keyed by stage name (a ScriptModel) keep each row while the record
                 // and the editors are replaced whole on every change.
                 FirstView.Rows {
@@ -305,8 +303,7 @@ FocusScope {
                 title: modelData.name
 
                 GroupList {
-                    boxed: true
-                    padsRows: true
+                    rowStyle: "settings"
                     FirstView.Rows {
                         values: group.keys
 
@@ -319,7 +316,7 @@ FocusScope {
                             width: parent === null ? 0 : parent.width
                             inline: true
                             label: entry.label
-                            hint: entry.description ?? ""
+                            hint: choices[current]?.missing === true ? SettingValues.CHOICE_MISSING : entry.description ?? ""
                             info: root.shell === null ? "" : root.infoHere(entry.info ?? "")
                             error: entry.problem === undefined ? "" : root.presence[entry.problem] ?? ""
                             onHintPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
@@ -377,9 +374,12 @@ FocusScope {
                             warning: modelData.state === "unreadable" ? "Could not check if this turns displays on" : wakeInput.messageText(wakeInput.messageKind)
                             onOpenHyprlandConfig: root.openHyprlandConfig()
 
-                            Badge {
+                            tag: modelData.state === "disabled" ? root.wakeStates[modelData.state].label : ""
+                            tagTone: root.wakeStates[modelData.state].tone
+                            Label {
+                                visible: modelData.state === "enabled"
                                 text: root.wakeStates[modelData.state].label
-                                tone: root.wakeStates[modelData.state].tone
+                                role: "value"
                             }
                         }
                     }
@@ -393,8 +393,7 @@ FocusScope {
             title: "Hard disks"
 
             GroupList {
-                boxed: true
-                padsRows: true
+                rowStyle: "settings"
                 Field {
                     width: parent.width
                     inline: true
@@ -402,21 +401,17 @@ FocusScope {
                     hint: root.diskSleep === null ? "" : root.diskSleep.hint
                     info: root.diskSleep === null ? "" : root.diskSleep.info
 
-                    Row {
-                        spacing: Theme.stack.inline
-
-                        Badge {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: root.diskSleep === null ? "" : root.diskSleep.value.text
-                            tone: root.diskSleep === null ? "info" : root.diskSleep.tone
-                        }
-
-                        RowAction {
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: root.diskSleep !== null && (root.presence.diskSleepInstall === "present" || (root.diskSleep.action !== null && root.diskSleep.action.offered))
-                            text: root.diskSleep === null || root.diskSleep.action === null ? "" : root.diskSleep.action.label
-                            onClicked: root.allowDiskSleep()
-                        }
+                    tag: root.diskSleep !== null && root.diskSleep.tone === "warning" && root.diskSleep.value.available !== false ? root.diskSleep.value.text : ""
+                    tagTone: "warning"
+                    Label {
+                        visible: root.diskSleep !== null && root.diskSleep.tone === "success"
+                        role: "value"
+                        text: root.diskSleep === null ? "" : root.diskSleep.value.text
+                    }
+                    RowAction {
+                        visible: root.diskSleep !== null && (root.presence.diskSleepInstall === "present" || (root.diskSleep.action !== null && root.diskSleep.action.offered))
+                        text: root.diskSleep === null || root.diskSleep.action === null ? "" : root.diskSleep.action.label
+                        onClicked: root.allowDiskSleep()
                     }
                 }
             }
@@ -439,8 +434,7 @@ FocusScope {
             title: "Wake"
 
             GroupList {
-                boxed: true
-                padsRows: true
+                rowStyle: "settings"
                 Field {
                     width: parent.width
                     inline: true
@@ -456,13 +450,14 @@ FocusScope {
                     // without becoming a tab stop of its own.
                     T.Control {
                         id: wakeReading
+                        visible: root.wakeBlocker === null || root.wakeBlocker.state !== "unavailable"
                         focusPolicy: Qt.NoFocus
                         implicitWidth: implicitContentWidth
                         implicitHeight: implicitContentHeight
                         contentItem: Label {
                             role: "value"
                             text: root.wakeBlocker === null ? root.wakeRow === null ? SetupState.CHECKING_LINE : "Ready"
-                                : ({ checking: SetupState.CHECKING_LINE, todo: "Not allowed yet", unavailable: "Not available" })[root.wakeBlocker.state]
+                                : ({ checking: SetupState.CHECKING_LINE, todo: "Not allowed yet", unavailable: "" })[root.wakeBlocker.state]
                         }
                         FocusRing { target: wakeReading; outside: true }
                     }

@@ -108,6 +108,12 @@ function verifyPlaces(logic, producer, readiness) {
             const places = own.length > 0 ? own : open.includes(step.key) ? ["Attention"] : [];
             same(places, [(STEP_PLACES[id] || {})[step.key] || "no place"], id + ": step " + step.key + " has the place the design gives it");
             same(open.includes(step.key), step.setup === "required", id + ": step " + step.key + " needs attention only while the plugin needs it");
+            if (step.setup === "optional" && step.type === "state") {
+                const value = { tone: "warning", text: "Unavailable", available: false, hint: "Choose a device" };
+                const reported = producer.statusRows(manifest, { [step.key]: value }).find(row => row.key === step.key);
+                const drawn = logic.stepView(reported, String, on, []);
+                same([drawn.text, drawn.tone, drawn.hint], ["", "", value.hint], id + ": " + step.key + " explains an unavailable extra once");
+            }
             seen[id + " " + step.key] = true;
         }
         for (const tool of missing) {
@@ -235,13 +241,14 @@ function verify(logic, producer, readiness = setup) {
     // reads as text and chip tone, its hint, its actions].
     const view = (key, values, plugin) => { const row = rows(values).find(item => item.key === key); return [logic.stepView(row, String, plugin, requirements([])), logic.lineButtons(row, plugin, requirements([]))]; };
     for (const [name, key, values, plugin, text, tone, hint, action] of [
-        ["not added", "extra", { extra: { tone: "info", text: "Not set up", action: true } }, on, "Not set up", "", status.extra.hint, "Configure feature"],
+        ["not added", "extra", { extra: { tone: "info", text: "Not set up", action: true } }, on, "", "", status.extra.hint, "Configure feature"],
+        ["an extra with its own explanation", "extra", { extra: { tone: "info", text: "Waiting", hint: "Select a device", action: true } }, on, "Waiting", "", "Select a device", "Configure feature"],
         ["a problem with a tag", "extra", { extra: { tone: "warning", text: "Cannot start", action: true } }, on, "Cannot start", "warning", status.extra.hint, "Configure feature"],
         ["done", "extra", { extra: ready }, on, "Ready", "", status.extra.hint, null],
         ["a done choice with its Change", "account", allDone, on, "Ready", "", "", "Sign out"],
         ["checked", "extra", { extra: pending }, on, readiness.CHECKING_LINE, "", "", null],
         ["not published yet", "extra", {}, on, readiness.CHECKING_LINE, "", "", null],
-        ["what this computer cannot do", "loose", { loose: unavailable }, on, unavailable.text, "warning", unavailable.hint, null],
+        ["what this computer cannot do", "loose", { loose: unavailable }, on, "", "", unavailable.hint, null],
         ["off", "extra", {}, off, "", "", status.extra.hint, null],
         ["could not start", "extra", { extra: { tone: "info", text: "Not set up", action: true } }, failed, "Not available", "", "", null]
     ]) {
@@ -440,6 +447,8 @@ function verify(logic, producer, readiness = setup) {
     same([offKeys.note, finding.note].filter(note => !producer.hintFits(note)), [], "Settings: a key list's own sentences keep the one-sentence hint rule");
     same(keysOf(keyEntry("unreported", null, "None listed"), failedOn), { items: [], note: failedOn.failureExplanation }, "Settings: a key list of a plugin that could not start says why");
     same(keysOf(keyEntry("reported", [], "None listed"), on), { items: [], note: "None listed" }, "Settings: an empty key list reads its hint");
+    same(logic.keyListView(keyEntry("reported", [], "None listed"), on, true), { items: [], note: "" }, "Settings: an empty list under a switch with help leaves that help alone");
+    same(logic.keyListView(keyEntry("unreported", null, "None listed"), on, true), { items: [], note: finding.note }, "Settings: a pending list still says it is finding keys");
     assert.notEqual(keysOf(keyEntry("reported", [], ""), on).note, "", "Settings: an empty key list with no hint still reads a sentence");
     const listed = keysOf(keyEntry("reported", [keyItem("A", { hint: "Its own" }), keyItem("B")], "Each key unlocks the feature"), on);
     same([listed.note, listed.items.map(item => [item.key, item.hint])], ["", [["secret acme:A", "Its own"], ["secret acme:B", "Each key unlocks the feature"]]], "Settings: each key reads its own hint, else its list's");

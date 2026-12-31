@@ -61,6 +61,12 @@ Column {
     readonly property bool statusFed: spec.optionsFrom !== undefined
     // The row of an enum's options that holds the value, or -1.
     readonly property int optionIndex: spec.type === "enum" ? spec.options.findIndex(option => option.value === value) : -1
+    // A status-fed value the published choices do not hold. While the plugin
+    // is off, nothing can read it, so the field says that under its label
+    // and draws no control. While it is on, the select stays to choose again.
+    readonly property bool choiceMissing: statusFed && !customVisible && (selectedOfferIndex < 0 ? !editable : choices[selectedOfferIndex].missing === true)
+    readonly property bool choiceUnread: choiceMissing && !editable
+    readonly property string missingText: !choiceMissing ? "" : choiceUnread ? SettingValues.CHOICE_UNREAD : SettingValues.CHOICE_MISSING
     readonly property bool allowCustom: (hasPresets || statusFed) && spec.allowCustom === true
     readonly property int selectedOfferIndex: offerIndex(value)
     readonly property bool customVisible: numeric ? numberLoader.item !== null && numberLoader.item.customVisible
@@ -243,8 +249,8 @@ Column {
         referenced: root.referenced
         info: root.infoText
         labelTooltip: root.tooltipText
-        hint: root.hintText
-        hintLink: root.linkText
+        hint: root.missingText !== "" ? root.missingText : root.hintText
+        hintLink: root.missingText !== "" ? "" : root.linkText
         error: customLoader.item !== null && customLoader.item.problemText ? customLoader.item.problemText : root.problem
         inline: true
         onHintLinkActivated: root.openDescriptionLink()
@@ -257,8 +263,9 @@ Column {
             // An explicit Loader width sizes its item too. A toggle keeps
             // its own width inside the allocated value column.
             // https://doc.qt.io/qt-6/qml-qtquick-loader.html#loader-sizing-behavior
-            width: sourceComponent === toggle ? implicitWidth : parent.width
+            width: sourceComponent === toggle || sourceComponent === unread ? implicitWidth : parent.width
             sourceComponent: root.numeric ? null
+                : root.choiceUnread ? unread
                 : root.spec.type === "boolean" ? toggle
                 : root.spec.type === "enum" || root.spec.optionsFrom !== undefined ? choice
                 : root.spec.type === "color" ? colorChoice
@@ -332,6 +339,13 @@ Column {
         }
     }
 
+    // An empty item, since a Loader keeps its last size once its component
+    // goes null.
+    Component {
+        id: unread
+        Item {}
+    }
+
     Component {
         id: toggle
         Switch {
@@ -390,9 +404,7 @@ Column {
             actionRole: "preview"
             entryAction: root.spec.preview === true ? { iconName: "volume-2", label: "Play" } : null
             onEntryActionActivated: index => root.previewWanted(rows[index].offer)
-            // A plugin that is off publishes no choices, so nothing was
-            // looked for.
-            emptyText: !dynamic ? "" : root.editable ? "None found yet" : "Not reported"
+            emptyText: dynamic ? "None found yet" : ""
             placeholderText: dynamic && root.spec.placeholder !== undefined ? root.spec.placeholder : ""
             currentIndex: shownIndex
             enabled: root.editable
@@ -425,23 +437,20 @@ Column {
 
     Component {
         id: multipleChoice
-        Button {
+        Select {
             id: selection
             width: parent.width
-            variant: "secondary"
-            iconName: "chevron-down"
-            readonly property bool listOpen: menu.opened
-            text: !root.knownSelection ? "Custom…" : root.selectedTokens.length === 0 ? "None selected"
+            menu: choicesMenu
+            summary: !root.knownSelection ? "Custom…" : root.selectedTokens.length === 0 ? "None selected"
                 : root.selectedTokens.length > 2 ? root.selectedTokens.length + " selected"
                 : root.selectedTokens.map(token => {
                     const preset = root.spec.presets[root.offerIndex(token)];
                     return preset.label === undefined ? token : preset.label;
                 }).join(", ")
-            disabledReason: root.editable ? "" : "Turn on this plugin to change its settings."
-            onClicked: menu.toggle(KeyNavLogic.opener(selection))
+            enabled: root.editable
 
             Menu {
-                id: menu
+                id: choicesMenu
                 Repeater {
                     model: root.spec.presets
                     MenuItem {

@@ -49,7 +49,7 @@ function browserTheming(text, code) {
         if (rows[i] !== null && typeof rows[i] === "object" && rows[i].name === TARGET) row = rows[i];
     if (row === null) return { tone: "info", text: "This version of VGS does not support browser themes", available: false, hint: "A VGS update that ships browser themes adds this step" };
     switch (row.state) {
-    case "done": return { tone: "ok", text: "Browser theme support is installed" };
+    case "done": return { tone: "ok", text: "Installed" };
     case "absent": return { tone: "info", text: "Browser themes are not installed", action: true };
     case "not-detected": return { tone: "info", text: "No Chromium-family browser found", available: false, hint: "Install Chromium, Chrome, Edge or Brave, then open Settings again" };
     }

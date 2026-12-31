@@ -239,7 +239,7 @@ DISPLAYS_LAYOUT = (
     AddBinding(
         DISPLAYS_PANE, "FocusScope", "vrrGrouped",
         "vrrRow.parent === refreshRow.parent && vrrRow.y >= refreshRow.y + refreshRow.height\n"
-        "    && vrrRow.y <= refreshRow.y + refreshRow.height + Theme.stack.group",
+        "    && vrrRow.y <= refreshRow.y + refreshRow.height + 2 * Theme.groupList.paddingY + Theme.divider.thickness",
         "trialActionCalls", "root", declaration="readonly property bool",
     ),
     AddBinding(

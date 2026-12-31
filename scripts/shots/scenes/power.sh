@@ -346,13 +346,13 @@ power_shot_pane() { # MODE [AWAKE_ON AWAKE_OFF AWAKE_TYPE AWAKE_TEXT]
   printf 'no\n' >"$power_sleep_replies/CanHibernate"
   printf 'no\n' >"$power_sleep_replies/CanSuspendThenHibernate"
   expect "the shot refreshes the lost hibernation capabilities" ok ipc smoke invokeInstanceArgs window vgs.settings refreshChoices '{"args":["vgs.power","sleepActions"]}'
-  expect_poll "Settings preserves the unavailable saved sleep choice" '"Sleep action (unavailable)"' ipc smoke readMatchingDescendant window vgs.settings Select currentText "Sleep action (unavailable)" currentText
-  power_revealed "$(ipc smoke revealScopedText window vgs.settings Field "Sleep action" Select "Sleep action (unavailable)")" || fail "Settings does not reveal its sleep repair"
+  expect_poll "Settings preserves the unavailable saved sleep choice" '"Saved choice"' ipc smoke readMatchingDescendant window vgs.settings Select currentText "Saved choice" currentText
+  power_revealed "$(ipc smoke revealScopedText window vgs.settings Field "Sleep action" Select "Saved choice")" || fail "Settings does not reveal its sleep repair"
   park_pointer
   take "power-$1-page-sleep-unavailable"
   expect "Power's pane opens for the saved sleep choice" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
-  expect_poll "the pane preserves the unavailable saved sleep choice" '"Sleep action (unavailable)"' ipc smoke readMatchingDescendant window vgs.power Select currentText "Sleep action (unavailable)" currentText
-  power_revealed "$(ipc smoke revealScopedText window vgs.system Field "Sleep action" Select "Sleep action (unavailable)")" || fail "the pane does not reveal its sleep repair"
+  expect_poll "the pane preserves the unavailable saved sleep choice" '"Saved choice"' ipc smoke readMatchingDescendant window vgs.power Select currentText "Saved choice" currentText
+  power_revealed "$(ipc smoke revealScopedText window vgs.system Field "Sleep action" Select "Saved choice")" || fail "the pane does not reveal its sleep repair"
   park_pointer
   take "power-$1-pane-sleep-unavailable"
   expect "the pane hides after the saved sleep choice shot" ok ipc shell hide window vgs.system

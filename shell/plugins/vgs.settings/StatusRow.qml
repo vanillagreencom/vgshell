@@ -14,10 +14,9 @@ import "Steps.js" as Steps
 // (Steps.lineButtons), and emits `actionPressed` with the one pressed;
 // `actionReply`, the last refusal of their presses, reads in place of the
 // entry's own. A presence
-// or a state that needs the user draws as a Badge in the tone the entry
-// carries, a state's further lines each as a Badge of that tone under it,
-// and its hint, the state's sentence where the state carries one, wrapped
-// under them; any other value as one line of text, a time through
+// or a state that needs the user draws as a Badge after the label.
+// Its hint and further lines wrap under the row. Other values draw
+// as one line of text, a time through
 // Timestamp; an entry its plugin will publish soon as Checking…
 // (Steps.statusView). A presence
 // list draws its label and hint alone, "None detected" while the list is
@@ -28,7 +27,8 @@ import "Steps.js" as Steps
 // it (Steps.itemView). On Settings (`settingsContext`), a stored key list
 // draws no head, since its field or its group names what its keys are for:
 // each key reads as plain text, and while the list has no key to draw, its one
-// sentence (Steps.keyListView) stands in their place. A key of a list
+// sentence (Steps.keyListView) stands in their place unless the setting
+// already explains why the list is empty. A key of a list
 // that declares a `sourceAction` offers it under its hint while the
 // plugin is on, which the manager opens for that key's account
 // (`panel.actSource`); its refusal reads under the key apart from the
@@ -53,6 +53,7 @@ GroupList {
     required property var plugin
     // Whether the row is a stored key list on Settings.
     property bool settingsContext: false
+    property bool hasFieldHint: false
     // The buttons of Steps.lineButtons, each null for none.
     property var action: null
     property var asideAction: null
@@ -82,7 +83,7 @@ GroupList {
     // moves on with the clock.
     readonly property var view: Steps.statusView(entry, ms => Timestamp.text(ms, Time.now.getTime()))
     // What the row draws of a stored key list on Settings.
-    readonly property var keys: settingsContext && entry !== null ? Steps.keyListView(entry, plugin) : null
+    readonly property var keys: settingsContext && entry !== null ? Steps.keyListView(entry, plugin, hasFieldHint) : null
     // The key's source action, offered while the plugin is on.
     readonly property string sourceLabel: entry === null || entry.sourceAction === null || !plugin.enabled ? "" : entry.sourceAction.label
 

@@ -85,6 +85,8 @@ T.ItemDelegate {
     // Visual children in Item.data belong to the RowActions positioner.
     // https://doc.qt.io/qt-6/qml-qtquick-item.html#data-prop
     property alias secondaryActions: actions.data
+    // Status tags follow the title. Trailing controls keep their own slot.
+    property alias titleTags: tags.data
     property alias trailing: trailingRow.data
     // Visual children in data belong to the icon, including overlays:
     // https://doc.qt.io/qt-6/qml-qtquick-item.html#data-prop
@@ -96,7 +98,7 @@ T.ItemDelegate {
     property bool trailingOnTitle: false
     readonly property bool lit: active || (cursor !== null ? cursor.shown && cursor.placed === root : highlighted)
     readonly property bool metadataLit: lit && !preserveMetadataInk
-    readonly property real titleCentre: lines.y + title.y + title.height / 2
+    readonly property real titleCentre: lines.y + titleLine.y + titleLine.height / 2
     readonly property real sidePadding: Theme.controlPadding(Theme.listItem.paddingX, Theme.listItem.radius, Math.max(secondary !== "" ? Theme.listItem.twoLineHeight : Theme.listItem.height, height), implicitContentHeight)
     readonly property var iconGround: iconState === "" ? null : Theme.listItem.iconGround[iconState]
     readonly property real iconRoom: iconGround === null ? Theme.icon.size.md : Theme.listItem.iconGround.size
@@ -145,7 +147,7 @@ T.ItemDelegate {
 
     contentItem: Item {
         readonly property real summaryOffset: actions.height > 0 ? -(actions.height + lines.spacing) / 2 : 0
-        implicitWidth: (root.iconName !== "" ? root.iconRoom + Theme.listItem.iconGap : 0) + Math.max(title.implicitWidth, secondaryLabel.implicitWidth, actions.implicitWidth) + (trailingRow.width > 0 ? trailingRow.width + Theme.listItem.gap : 0)
+        implicitWidth: (root.iconName !== "" ? root.iconRoom + Theme.listItem.iconGap : 0) + Math.max(titleLine.implicitWidth, secondaryLabel.implicitWidth, actions.implicitWidth) + (trailingRow.width > 0 ? trailingRow.width + Theme.listItem.gap : 0)
         implicitHeight: Math.max(root.iconGround === null ? icon.implicitHeight : Theme.listItem.iconGround.size, lines.implicitHeight, trailingRow.implicitHeight)
 
         Icon {
@@ -156,7 +158,7 @@ T.ItemDelegate {
             x: (root.iconRoom - width) / 2
             color: root.iconGround !== null ? root.iconGround.foreground : root.lit ? Theme.listItem.selectedForeground : Theme.color.textMuted
             anchors.verticalCenter: parent.verticalCenter
-            anchors.verticalCenterOffset: root.secondaryWraps ? lines.y + title.topForLeadingIcon(height, lines.y) - (parent.height - height) / 2 : parent.summaryOffset
+            anchors.verticalCenterOffset: root.secondaryWraps ? lines.y + titleLine.y + title.y + title.topForLeadingIcon(height, lines.y + titleLine.y + title.y) - (parent.height - height) / 2 : parent.summaryOffset
             // Under the glyph: a child with a negative z draws before its
             // siblings (https://doc.qt.io/qt-6/qml-qtquick-item.html#z-prop).
             Rectangle {
@@ -175,16 +177,32 @@ T.ItemDelegate {
             width: Math.max(0, parent.width - x - (trailingRow.width > 0 ? trailingRow.width + Theme.listItem.gap : 0))
             anchors.verticalCenter: parent.verticalCenter
             spacing: Theme.row.lineGap
-            Label {
-                id: title
-                role: "item"
-                inkRole: root.preserveMetadataInk ? "bodyStrong" : role
-                textFormat: Text.PlainText
-                text: root.text
+            Item {
+                id: titleLine
                 visible: root.info === ""
-                color: root.lit ? Theme.listItem.selectedForeground : Theme.color.text
                 width: parent.width
-                elide: Text.ElideRight
+                implicitWidth: title.implicitWidth + tagRoom
+                implicitHeight: Math.max(title.height, tags.height)
+                readonly property real tagRoom: tags.width > 0 ? tags.width + Theme.stack.inline : 0
+
+                Label {
+                    id: title
+                    role: "item"
+                    inkRole: root.preserveMetadataInk ? "bodyStrong" : role
+                    textFormat: Text.PlainText
+                    text: root.text
+                    color: root.lit ? Theme.listItem.selectedForeground : Theme.color.text
+                    width: Math.max(0, parent.width - titleLine.tagRoom)
+                    elide: Text.ElideRight
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+
+                Row {
+                    id: tags
+                    x: Math.min(title.opticalWidth, title.width) + Theme.stack.inline
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Theme.stack.inline
+                }
             }
             Loader {
                 active: root.info !== ""

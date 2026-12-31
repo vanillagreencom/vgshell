@@ -131,8 +131,7 @@ FocusScope {
 
         GroupList {
             width: parent.width
-            boxed: true
-            padsRows: true
+            rowStyle: "settings"
 
             FormRow {
                 width: parent.width
@@ -187,8 +186,7 @@ FocusScope {
 
         GroupList {
             width: parent.width
-            boxed: true
-            padsRows: true
+            rowStyle: "settings"
 
             Repeater {
                 model: root.rows
@@ -263,8 +261,7 @@ FocusScope {
 
         GroupList {
             width: parent.width
-            boxed: true
-            padsRows: true
+            rowStyle: "settings"
 
             FormRow {
                 width: parent.width

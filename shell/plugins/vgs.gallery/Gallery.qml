@@ -103,7 +103,7 @@ Item {
                     spacing: Theme.stack.row
                     Field { label: "Agents running"; inline: true; info: ""; width: parent.width; Label { role: "value"; text: "3"; width: parent.width; elide: Text.ElideRight } }
                     Field { label: "Last check"; inline: true; info: "If this time stops changing, open Agent Warden and press Start checks."; width: parent.width; Label { role: "value"; text: "9/30/26 3:57 PM"; width: parent.width; elide: Text.ElideRight } }
-                    Field { label: "Warden"; inline: true; info: ""; width: parent.width; Badge { text: "Within limits"; tone: "success" } }
+                    Field { label: "Warden"; inline: true; info: ""; width: parent.width; Label { text: "Within limits"; role: "value" } }
                 }
                 ImageText {
                     width: parent.width
@@ -231,11 +231,7 @@ Item {
                         label: "Row action"
                         inline: true
                         width: parent.width
-                        Row {
-                            spacing: Theme.stack.inline
-                            Badge { text: "To do"; tone: "warning"; anchors.verticalCenter: parent.verticalCenter }
-                            RowAction { text: "Set up voice"; anchors.verticalCenter: parent.verticalCenter }
-                        }
+                        RowAction { text: "Set up voice" }
                     }
                     Field { label: "Pressed"; inline: true; width: parent.width; RowAction { text: "Pressed"; down: true } }
                     Field { label: "Disabled"; inline: true; width: parent.width; RowAction { text: "Disabled"; enabled: false } }
@@ -389,9 +385,9 @@ Item {
                     spacing: Theme.stack.row
                     Field { label: "Switch"; inline: true; width: parent.width; Switch { size: "sm"; checked: true } }
                     Field { label: "Text"; inline: true; width: parent.width; Label { role: "value"; text: "Inline value"; width: parent.width; elide: Text.ElideRight } }
-                    Field { label: "Badge"; inline: true; width: parent.width; Badge { text: "synced"; tone: "success" } }
+                    Field { label: "Badge"; inline: true; width: parent.width; tag: "Failed"; tagTone: "danger" }
                     Field { label: "Action"; inline: true; width: parent.width; RowAction { text: "Open" } }
-                    Field { label: "Select"; inline: true; hint: "Hints start under the value column."; width: parent.width; Select { width: parent.width; model: ["Default", "Ocean", "Forest"] } }
+                    Field { label: "Select"; inline: true; hint: "Help stands under the label"; width: parent.width; Select { width: parent.width; model: ["Default", "Ocean", "Forest"] } }
                 }
                 Column {
                     width: parent.width
@@ -509,7 +505,7 @@ Item {
                     Column {
                         width: groups.width
                         spacing: Theme.field.gap
-                        Field { id: wardenRow; label: "Warden"; inline: true; hint: "Checks whether AI agents stay within their memory and process limits"; width: parent.width; Badge { text: "Within limits"; tone: "success" } }
+                        Field { id: wardenRow; label: "Warden"; inline: true; hint: "Checks whether AI agents stay within their memory and process limits"; width: parent.width; Label { text: "Within limits"; role: "value" } }
                     }
                     Field { label: "Agents running"; inline: true; width: groups.width; Label { role: "value"; text: "3"; width: parent.width; elide: Text.ElideRight } }
                     Field { label: "Last check"; inline: true; width: groups.width; Label { role: "value"; text: "9/30/26 3:57 PM"; width: parent.width; elide: Text.ElideRight } }
@@ -518,25 +514,19 @@ Item {
                         inline: true
                         hint: "vsys shows your agents and provides Agent Warden"
                         width: groups.width
-                        Row {
-                            spacing: Theme.stack.inline
-                            Badge { text: "Not installed"; tone: "warning"; anchors.verticalCenter: parent.verticalCenter }
-                            RowAction { text: "Install vsys"; anchors.verticalCenter: parent.verticalCenter }
-                        }
+                        RowAction { text: "Install vsys" }
                     }
                 }
-                // A boxed group, as a settings page draws one, under the
+                // A group of settings rows under the
                 // smaller heading of a group inside a section. A tag stands
                 // for a problem alone.
                 Column {
-                    id: boxedGroup
+                    id: settingsGroup
                     width: parent.width
-                    SectionHeader { text: "Boxed group"; titleRole: "subheader" }
+                    SectionHeader { text: "Settings group"; titleRole: "subheader" }
                     GroupList {
-                        id: boxedRows
-                        boxed: true
-                        padsRows: true
-                        width: boxedGroup.width
+                        rowStyle: "settings"
+                        width: settingsGroup.width
                         FormRow { label: "Show on the bar"; width: parent.width; Switch { size: "sm"; checked: true } }
                         Field { label: "Refresh"; inline: true; hint: "How often the forecast loads"; width: parent.width; Select { width: parent.width; model: ["Every 15 minutes", "Every hour"] } }
                         Field {
@@ -544,11 +534,9 @@ Item {
                             inline: true
                             hint: "The service refused this key"
                             width: parent.width
-                            Row {
-                                spacing: Theme.stack.inline
-                                Badge { text: "Failed"; tone: "danger"; anchors.verticalCenter: parent.verticalCenter }
-                                Button { text: "Replace"; variant: "secondary"; anchors.verticalCenter: parent.verticalCenter }
-                            }
+                            tag: "Failed"
+                            tagTone: "danger"
+                            Button { text: "Replace"; variant: "secondary" }
                         }
                     }
                 }
@@ -1553,7 +1541,7 @@ Item {
                     Column {
                         id: listRows
                         width: parent.width
-                        ContentRow { text: "Plugin updates"; secondary: "1 update available"; iconName: "package"; width: parent.width; trailing: [ Badge { text: "new"; tone: "accent" } ] }
+                        ContentRow { text: "Plugin updates"; secondary: "1 update available"; iconName: "package"; width: parent.width; titleTags: [ Badge { text: "new"; tone: "accent" } ] }
                         Divider { width: parent.width }
                         ContentRow { text: "Workspaces"; secondary: "up to date"; iconName: "layout-grid"; highlighted: true; width: parent.width }
                         ContentRow { text: "Clock"; iconName: "clock"; width: parent.width; trailing: [ Switch { size: "sm"; checked: true } ] }
@@ -1644,7 +1632,7 @@ Item {
                             iconName: "package"
                             cursor: listRowsCursor
                             width: parent.width
-                            accessories: [
+                            titleTags: [
                                 Badge { tone: "danger"; iconName: "circle-alert"; text: "2"; anchors.verticalCenter: parent.verticalCenter },
                                 Badge { tone: "warning"; text: "1"; anchors.verticalCenter: parent.verticalCenter }
                             ]

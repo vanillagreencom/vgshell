@@ -10,7 +10,9 @@ import qs.Ui
 // the label. A Label that is the control is a reading and ends its text
 // there too. While the row is too narrow for the least label,
 // `field.labelWidth`, beside the least control, `field.minWidth`, the
-// control goes under the label (`stacked`) from the left edge.
+// control goes under the label (`stacked`) from the left edge. A tag
+// follows the label on its line. The row reserves its full width before
+// wrapping the label or moving the control below.
 //
 // The label and the message under it stand centred on the row as one
 // block, as the control does. A control that wraps into lines, such as
@@ -79,12 +81,15 @@ import qs.Ui
 // or a Field that holds it, which takes `inkTop` as its top padding. The
 // row box stays `row.height` either way, and a row under anything that is
 // no key/value row, such as a section's heading, keeps that item's
-// spacing. In a GroupList that pads its rows the box places them, so a row
+// spacing. In a GroupList that pads its rows the list places them, so a row
 // reads none above it there.
 Item {
     id: root
 
     property string label: ""
+    property string tag: ""
+    property string tagTone: "neutral"
+    property real controlMinimumWidth: Theme.field.minWidth
     property var setupBlock: null
     property Item setupEditor: null
     property Item setupMark: null
@@ -152,6 +157,7 @@ Item {
                     return list === null && item.keyValueRow === true ? { item: item, room: room + holder.spacing } : null;
                 }
             }
+            if (list !== null && list.dividedRows) return null;
             if (list === null) room += holder.topPadding;
             at = list === null ? holder : list;
         }
@@ -183,12 +189,25 @@ Item {
     readonly property real actionRoom: actionItem === null || actionBelow ? 0 : actionItem.width + Theme.stack.inline
     readonly property real messageLine: actionBelow ? message.height + Theme.field.gap + actionItem.height : message.height
     readonly property real labelRoom: Theme.field.labelWidth + Theme.field.labelGap
-    readonly property bool stacked: labelColumn && width < labelRoom + Theme.field.minWidth
+    readonly property real tagRoom: tagLoader.active ? tagLoader.width + Theme.stack.inline : 0
+    readonly property real markRoom: setupMark !== null && setupMark.width > 0 ? setupMark.width + Theme.stack.inline : 0
+    readonly property real minimumControl: {
+        let minimum = controlMinimumWidth;
+        for (const child of slot.children) {
+            if (child.rowMinimumWidth > minimum) minimum = child.rowMinimumWidth;
+        }
+        return minimum;
+    }
+    readonly property real minimumLabel: tagRoom > 0 ? Math.min(Theme.field.labelWidth, labelText.implicitWidth) + tagRoom + markRoom : Theme.field.labelWidth
+    readonly property bool stacked: labelColumn && width < minimumLabel + Theme.field.labelGap + minimumControl
     readonly property bool beside: labelColumn && !stacked
     // The control's allocation, read from the row's width alone, so a
     // control that fills it moves nothing that sets it.
     readonly property real valueRoom: Math.max(0, beside ? width - labelRoom : width)
-    readonly property real valueLimit: beside ? Theme.field.maxWidth : Theme.control.maxWidth
+    // A slider says of itself that it fills the row under its label
+    // (`fillsStackedRow`); a choice or a text keeps the column's limit there.
+    readonly property bool fillsRow: stacked && Array.from(slot.children).some(child => child.fillsStackedRow === true)
+    readonly property real valueLimit: labelColumn && !fillsRow ? Theme.field.maxWidth : Theme.control.maxWidth
     readonly property real valueWidth: Math.min(valueRoom, valueLimit)
     // How far the control reaches in the slot, up to the room it has.
     readonly property real valueExtent: {
@@ -226,7 +245,7 @@ Item {
     // Where the control and the label start while the row box follows them:
     // under each other, and beside a control that wraps into lines, whose
     // first line stands on the row's.
-    readonly property real slotLead: !beside ? (labelHeight > 0 ? labelHeight + Theme.field.gap : 0)
+    readonly property real slotLead: !beside ? (labelHeight > 0 ? labelHeight + (valueExtent > 0 ? Theme.field.gap : 0) : 0)
         : controlFirstLine > 0 ? Math.max(0, Math.round((Theme.row.height - controlFirstLine) / 2)) : 0
     readonly property real labelLead: beside && controlFirstLine > 0 ? slotLead + labelText.topForCapCenter(controlFirstLine) : 0
     // The row box and where its parts start in it, each from the row box's
@@ -240,7 +259,7 @@ Item {
         : messageHeight === 0 && labelText.lineCount <= 1 ? labelText.topForCapCenter(boxHeight)
         : Math.round((boxHeight - (textHeight - textAbove - textBelow)) / 2 - textAbove)
     readonly property real slotTop: centred ? Math.round((boxHeight - slot.height) / 2) : slotLead
-    readonly property real messageTop: beside ? labelTop + labelHeight : slotTop + controlInk + Theme.field.gap
+    readonly property real messageTop: beside || (labelHeight > 0 && valueExtent === 0) ? labelTop + labelHeight : slotTop + controlInk + Theme.field.gap
     readonly property real ownHeight: Math.max(boxHeight, warning === "" ? 0 : messageTop + messageLine) + subTextRoom
     // The first line of a control that wraps into lines, 0 beside a control of one box.
     readonly property real controlFirstLine: {
@@ -319,6 +338,7 @@ Item {
         for (const child of slot.children) {
             if (child.visible) bottom = Math.max(bottom, slot.y + child.y + child.height - (byFont && child instanceof Label ? fontBelow(child) : Theme.inkBelow(child)));
         }
+        if (tagLoader.visible) bottom = Math.max(bottom, tagLoader.y + tagLoader.height);
         if (message.visible) bottom = Math.max(bottom, message.y + message.height - (byFont ? messageBelow() : message.inkBelow));
         if (actionSlot.visible && root.actionBelow) bottom = Math.max(bottom, actionSlot.y + actionSlot.height);
         return height - bottom;
@@ -328,6 +348,7 @@ Item {
     // read as drawnBelow reads.
     function drawnAbove(byFont) {
         let top = labelColumn && label !== "" ? labelTop + (byFont ? fontAbove(labelText.labelItem) : labelText.inkAbove) : ownHeight;
+        if (tagLoader.visible) top = Math.min(top, tagLoader.y - shift);
         if (message.visible) top = Math.min(top, messageTop + (byFont ? fontAbove(messageProbe) : message.inkAbove));
         for (const child of slot.children) {
             if (child.visible) top = Math.min(top, slotTop + child.y + (byFont && child instanceof Label ? fontAbove(child) : Theme.inkAbove(child)));
@@ -358,12 +379,30 @@ Item {
         info: root.dialogText
         helpMark: root.marksHelp
         visible: root.labelColumn
-        width: Math.max(0, root.textWidth - (root.setupMark === null ? 0 : root.setupMark.width))
+        // A short label's focus and pointer bounds end before its tag.
+        readonly property real room: Math.max(0, root.textWidth - root.markRoom - root.tagRoom)
+        width: root.tagRoom > 0 ? Math.min(implicitWidth, room) : room
         // Wrap prefers word boundaries and keeps an overlong word inside
         // the column: https://doc.qt.io/qt-6/qml-qtquick-text.html#wrapMode-prop
         wrapMode: Text.Wrap
         y: root.shift + root.labelTop
         onInfoPageActivated: (page, tab) => root.infoPageActivated(page, tab)
+    }
+
+    Loader {
+        id: tagLoader
+        active: root.labelColumn && root.tag !== ""
+        visible: active
+        // A Loader can outlive its sibling during row teardown.
+        readonly property bool placed: active && labelText?.visible !== undefined
+        width: placed ? Math.min(item?.implicitWidth ?? 0, Math.max(0, root.width - root.markRoom - Theme.stack.inline - Math.min(labelText.implicitWidth, Theme.field.labelWidth))) : 0
+        x: placed ? labelText.width + Theme.stack.inline : 0
+        y: placed ? labelText.y - labelText.topForCapCenter(height) : 0
+        sourceComponent: Badge {
+            text: root.tag
+            tone: root.tagTone
+            tooltip: width < implicitWidth ? text : ""
+        }
     }
 
     // The row owns the mark once it exists: completion can hide its icon
@@ -378,7 +417,7 @@ Item {
             setupBlock: Qt.binding(() => root.labelColumn ? root.setupBlock : null),
             editor: Qt.binding(() => root.setupEditor),
             screenOwner: root,
-            x: Qt.binding(() => Math.min(labelText.implicitWidth, labelText.width))
+            x: Qt.binding(() => Math.min(labelText.implicitWidth, labelText.width) + root.tagRoom + Theme.stack.inline)
         });
         if (mark === null) throw new Error(component.errorString());
         mark.y = Qt.binding(() => -labelText.topForCapCenter(mark.height));
@@ -402,7 +441,13 @@ Item {
         readonly property real inputWidth: width
         x: root.valueX
         width: root.valueWidth
-        height: childrenRect.height
+        height: {
+            let bottom = 0;
+            for (const child of children) {
+                if (child.visible) bottom = Math.max(bottom, child.y + child.height);
+            }
+            return bottom;
+        }
         y: root.shift + root.slotTop
         // The row owns a reading's alignment: it ends on the controls' edge
         // beside the label, and starts under it while the row is stacked.

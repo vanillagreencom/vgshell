@@ -608,8 +608,7 @@ FocusScope {
             visible: root.expanded && root.deviceShown
             title: "This device"
             GroupList {
-                boxed: true
-                padsRows: true
+                rowStyle: "settings"
                 Field {
                     width: parent.width
                     label: "Name"
@@ -750,8 +749,7 @@ FocusScope {
             visible: root.expanded && root.tailscale.state !== "missing"
             title: "Updates"
             GroupList {
-                boxed: true
-                padsRows: true
+                rowStyle: "settings"
                 Field {
                     width: parent.width
                     visible: root.expanded && root.tailscale.state !== "missing"

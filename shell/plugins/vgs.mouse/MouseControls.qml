@@ -59,8 +59,7 @@ Column {
 
     GroupList {
         width: parent.width
-        boxed: true
-        padsRows: true
+        rowStyle: "settings"
 
         MouseRow {
             id: sensitivitySource
@@ -146,8 +145,7 @@ Column {
     GroupList {
         visible: root.hasTouchpad
         width: parent.width
-        boxed: true
-        padsRows: true
+        rowStyle: "settings"
 
         MouseRow {
             visible: root.compact

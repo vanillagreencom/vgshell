@@ -129,7 +129,7 @@ Item {
         width: 420
         key: "device"
         spec: ({ type: "string", label: "Device", optionsFrom: "devices" })
-        choices: [{ label: "Alpha", value: "" }, { label: "Beta", value: "b" }, { label: "gone (unavailable)", value: "gone" }]
+        choices: [{ label: "Alpha", value: "" }, { label: "Beta", value: "b" }, { label: "Saved choice", value: "gone", missing: true }]
         value: "gone"
     }
 
@@ -367,7 +367,7 @@ Item {
             width: 420
             key: "voice"
             spec: ({ type: "string", label: "Voice", optionsFrom: "voices", preview: true })
-            choices: [{ label: "Heart", value: "", offer: "af_heart" }, { label: "Bella", value: "af_bella", offer: "af_bella" }, { label: "Voice (unavailable)", value: "af_gone" }]
+            choices: [{ label: "Heart", value: "", offer: "af_heart" }, { label: "Bella", value: "af_bella", offer: "af_bella" }, { label: "Saved choice", value: "af_gone", missing: true }]
             value: ""
             onPreviewWanted: offer => { previews = previews.concat([offer]); }
         }
@@ -747,8 +747,8 @@ compare(following.y - customDescribed.y - customDescribed.height, settingRows.sp
         }
 
         function languageMenu() {
-            const button = descendants(languages).find(child => String(child).indexOf("Button") === 0 && child.listOpen !== undefined);
-            verify(button !== undefined, "joined presets draw the button editor");
+            const button = descendants(languages).find(child => String(child).indexOf("Select") === 0 && child.listOpen !== undefined);
+            verify(button !== undefined, "joined presets draw a select");
             return descendants(button).find(child => typeof child.items === "function" && typeof child.toggle === "function");
         }
 
@@ -1281,13 +1281,9 @@ compare(following.y - customDescribed.y - customDescribed.height, settingRows.sp
             return to - from + 1;
         }
 
-        // The rows of a Settings page stand in one box per group: each row
-        // is padded alike whatever control it holds, the divider is on the
-        // upper row's own bottom edge, after its padding, and every control
-        // ends on one edge. The one-line sentence a stored key list with no
-        // key reads stands under its field, `stack.page` under its ink,
-        // inside that field's row.
-        function test_rows_of_a_group_stand_in_one_box_data() {
+        // Every row ends on the same edge. A key list's empty message
+        // takes the same padding and divider as a setting.
+        function test_rows_of_a_group_share_one_edge_data() {
             const all = ["Interval", "View", "Sort", "Colour", "Number", "After", "Last"];
             return [
                 { tag: "no group", group: "", labels: all, padding: 0 },
@@ -1296,7 +1292,7 @@ compare(following.y - customDescribed.y - customDescribed.height, settingRows.sp
             ];
         }
 
-        function test_rows_of_a_group_stand_in_one_box(data) {
+        function test_rows_of_a_group_share_one_edge(data) {
             if (data.padding > 0) compare(UnitTheme.override({ groupList: { paddingY: data.padding } }), "ok");
             const cover = createTemporaryObject(coveredPage, root);
             verify(cover !== null);
@@ -1307,16 +1303,16 @@ compare(following.y - customDescribed.y - customDescribed.height, settingRows.sp
             verify(renderedFrame(cover));
             const list = descendants(cover.page).find(item => item instanceof GroupList && descendants(item).includes(byLabel(data.labels[1])));
             const groups = () => Array.from(list.groups).filter(item => item.visible && item.height > 0);
-            verify(list.boxed && list.padsRows);
-            compare(groups().length, data.labels.length, "one box holds the group's rows");
+            compare(list.rowStyle, "settings");
+            compare(groups().length, data.labels.length, "one list holds the group's rows");
             groups().forEach((group, i) => {
                 const label = data.labels[i];
                 verify(descendants(group).includes(byLabel(label)), label + " keeps its place");
-                compare(group.mapToItem(list, 0, 0).x, list.frame + Theme.groupList.paddingX);
-                compare(group.width, list.width - 2 * (list.frame + Theme.groupList.paddingX));
+                compare(group.mapToItem(list, 0, 0).x, 0);
+                compare(group.width, list.width);
                 const row = byLabel(label);
-                compare(row.mapToItem(list, row.valueX + row.valueExtent, 0).x, list.width - list.frame - Theme.groupList.paddingX, label + "'s control ends on the one edge");
-                if (i === 0) compare(group.mapToItem(list, 0, 0).y, list.frame + Theme.groupList.paddingY);
+                compare(row.mapToItem(list, row.valueX + row.valueExtent, 0).x, list.width, label + "'s control ends on the one edge");
+                if (i === 0) compare(group.mapToItem(list, 0, 0).y, Theme.groupList.paddingY);
                 else {
                     const above = groups()[i - 1];
                     const bottom = above.mapToItem(list, 0, above.height).y + Theme.groupList.paddingY;
@@ -1324,11 +1320,17 @@ compare(following.y - customDescribed.y - customDescribed.height, settingRows.sp
                     compare(group.mapToItem(list, 0, 0).y, bottom + Theme.divider.thickness + Theme.groupList.paddingY);
                 }
             });
-            const img = grabImage(root);
             const notes = rows().filter(item => item.label === "").sort((a, b) => a.mapToItem(root, 0, 0).y - b.mapToItem(root, 0, 0).y);
             compare(notes.length, 2, "the page draws the sentence of each key list with no key");
-            const gaps = notes.map(note => gapOver(img, note));
-            for (const gap of gaps) verify(gap >= Theme.stack.page - 1 && gap <= Theme.stack.page + 1 + descent, "the sentence stands under its field by ink: " + gaps);
+            for (const note of notes) {
+                const group = groups().find(item => descendants(item).includes(note));
+                compare(group.rowStyle, "settings");
+                const parts = Array.from(group.groups).filter(item => item.visible && item.height > 0);
+                compare(parts.length, 2);
+                const line = parts[0].y + parts[0].height + Theme.groupList.paddingY;
+                compare(group.hairlines, [line]);
+                compare(parts[1].y, line + Theme.divider.thickness + Theme.groupList.paddingY);
+            }
         }
 
         // A column of bare FormRows leaves the same drawn space between its
@@ -1761,6 +1763,48 @@ compare(following.y - customDescribed.y - customDescribed.height, settingRows.sp
             compare(select.currentText, plainFed.choices[2].label);
             verify(!plainFed.customVisible, "no custom editor shows");
             compare(shownCustomText(plainFed), null);
+            verify(displayedTextItems(plainFed).some(item => displayedText(item) === SettingValues.CHOICE_MISSING), "the help says why the choice does not read");
+        }
+
+        // A field of a plugin that is off: its published choices are gone, so
+        // the row says why once and draws no control.
+        function test_an_unread_choice_draws_its_reason_alone_data() {
+            return [
+                { tag: "stored choice", value: "gone", choices: [{ label: "Saved choice", value: "gone", missing: true }] },
+                { tag: "unset choice", value: "", choices: [] }
+            ];
+        }
+        function test_an_unread_choice_draws_its_reason_alone(data) {
+            const held = { value: plainFed.value, choices: plainFed.choices };
+            try {
+                plainFed.value = data.value;
+                plainFed.choices = data.choices;
+                plainFed.editable = false;
+                const texts = () => displayedTextItems(plainFed).map(item => displayedText(item));
+                tryVerify(() => selectOf(plainFed) === undefined, 2000, "no control is drawn");
+                compare(texts().filter(text => text === SettingValues.CHOICE_UNREAD).length, 1);
+                verify(texts().indexOf("Saved choice") === -1 && texts().indexOf("None found yet") === -1, texts().join(" | "));
+            } finally {
+                plainFed.editable = true;
+                plainFed.value = held.value;
+                plainFed.choices = held.choices;
+            }
+            tryVerify(() => selectOf(plainFed) !== undefined, 2000, "the control returns with the plugin");
+        }
+
+        // Several choices open a menu from the same control a single one has,
+        // so every drop-down keeps its arrow at the right.
+        function test_joined_presets_draw_as_every_select_does() {
+            const select = selectOf(languages);
+            compare(select.currentText, "English");
+            verify(select.indicator.x > select.width / 2, "the arrow stands at the right");
+            const menu = languageMenu();
+            select.forceActiveFocus();
+            keyClick(Qt.Key_Return);
+            try { compare(menu.opened && select.listOpen, true); }
+            finally { menu.close(); }
+            languages.editable = false;
+            compare([select.enabled, select.lock.locked], [false, false], "off, it fades as a single choice does");
         }
     }
 }

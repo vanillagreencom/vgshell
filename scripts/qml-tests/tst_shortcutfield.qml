@@ -127,10 +127,12 @@ Item {
             pair.keys = ["code:108", "code:105"];
             pair.width = column.width;
             pair.current = 0;
+            pair.pointed = false;
             pair.stopTyping();
             narrow.keys = [];
             narrow.width = Theme.size.panel.sm / 2;
             narrow.current = 0;
+            narrow.pointed = false;
             narrow.stopTyping();
             mouseMove(before);
             before.forceActiveFocus(Qt.TabFocusReason);
@@ -725,6 +727,55 @@ Item {
             for (const cap of marked) tryCompare(keyName(cap), "color", Qt.color(Theme.color.text));
         }
 
+        function test_a_chord_and_a_pair_keep_their_caps_on_one_line_data() {
+            return [
+                { tag: "four caps", keys: ["SUPER+CTRL+SHIFT+Y"], count: 4 },
+                { tag: "two alternatives", keys: ["code:108", "code:105"], count: 2 }
+            ];
+        }
+        function test_a_chord_and_a_pair_keep_their_caps_on_one_line(data) {
+            pair.width = Theme.field.maxWidth;
+            pair.keys = data.keys;
+            const b = box(pair);
+            const tools = tool(pair, "keyboard").parent;
+            const oneLine = () => {
+                const shown = caps(pair);
+                compare(shown.length, data.count);
+                compare(b.height, Theme.textField.height);
+                for (const cap of shown) {
+                    compare(rect(cap, b).top, rect(shown[0], b).top);
+                    verify(inside(rect(cap, b), b));
+                }
+                const separator = descendants(b).find(item => item.objectName === "alternativeSeparator" && item.visible);
+                if (data.keys.length === 2) {
+                    verify(separator !== undefined);
+                    verify(rect(separator, b).left >= rect(shown[0], b).right);
+                    verify(rect(separator, b).right <= rect(shown[1], b).left);
+                }
+            };
+            verify(waitForPolish(root.Window.window));
+            oneLine();
+            // At the width of the keys plus their insets the tools must
+            // move below, even when a shorter chord leaves them room at 240.
+            pair.width = Math.ceil(pair.keyMeasures.together + 2 * pair.sidePadding);
+            tryCompare(pair, "toolsBelow", true);
+            verify(waitForPolish(root.Window.window));
+            compare(tools.opacity, 0);
+            compare(pair.height, b.height, "hidden tools take no line");
+            oneLine();
+            pair.pointed = true;
+            tryVerify(() => pair.height > b.height && rect(tools, b).top >= b.height);
+            compare(tools.opacity, 1);
+            oneLine();
+            pair.pointed = false;
+            tryCompare(pair, "height", b.height);
+            b.forceActiveFocus(Qt.TabFocusReason);
+            tryVerify(() => pair.height > b.height && rect(tools, b).top >= b.height);
+            oneLine();
+            keyClick(Qt.Key_Tab);
+            verify(tool(pair, "keyboard").button.activeFocus);
+        }
+
         function test_resolving_physical_keys_releases_the_guidance_room() {
             pair.width = Theme.field.maxWidth;
             const b = box(pair);
@@ -762,6 +813,7 @@ Item {
         function overlaps(a, c) { return a.left < c.right && c.left < a.right && a.top < c.bottom && c.top < a.bottom; }
         function narrowPair() {
             narrow.keys = ["SUPER+SPACE", "CTRL+ALT+K"];
+            narrow.pointed = true;
             narrow.width = Theme.size.panel.sm / 2;
             // Row places changed children during polish, after this script.
             // https://doc.qt.io/qt-6/qml-qttest-testcase.html#waitForPolish-method

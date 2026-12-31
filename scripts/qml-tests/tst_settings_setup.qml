@@ -331,6 +331,37 @@ Item {
             compare(pageOf(window).tab, "Settings");
         }
         // The title row holds the switches and Open on every tab.
+        function test_the_list_count_follows_the_plugin_name() {
+            const window = opened();
+            const entry = listRow(window, "acme.todo");
+            const name = descendants(entry).find(item => item instanceof Label && item.text === entry.text);
+            const count = descendants(entry).find(item => item instanceof Badge && item.visible && item.text === "1");
+            verify(name !== undefined && count !== undefined);
+            compare(count.mapToItem(name, 0, 0).x, Math.min(name.opticalWidth, name.width) + Theme.stack.inline);
+            fuzzyCompare(count.mapToItem(name, 0, count.height / 2).y, name.height / 2, 1);
+        }
+        function test_open_and_the_switches_share_the_title_row() {
+            fakeManager.plugins = root.rows().map(row => row.id !== "acme.done" ? row : Object.assign({}, row, {
+                opens: "window", kinds: ["window", "bar-widget"]
+            }));
+            const window = opened();
+            window.openPlugin("acme.done", Qt.OtherFocusReason);
+            const page = pageOf(window);
+            const open = shown(window, RowAction).find(item => item.text === "Open");
+            const enabled = titleSwitch(window, "Enabled");
+            const placed = titleSwitch(window, "Show in bar");
+            verify(open !== undefined && enabled !== undefined && placed !== undefined);
+            tryVerify(() => open.width > 0 && placed.width > 0 && page.parent.x === -window.width);
+            const label = control => control.parent.children.find(item => item instanceof Label);
+            for (const control of [enabled, placed]) {
+                const name = label(control);
+                compare(control.mapToItem(name, 0, 0).x, name.implicitWidth + Theme.stack.inline);
+            }
+            compare(label(placed).mapToItem(enabled, 0, 0).x, enabled.width + Theme.stack.page);
+            verify(open.mapToItem(label(enabled), open.width, 0).x <= -Theme.stack.page);
+            tabsOf(window).currentIndex = 1;
+            verify(open.visible && enabled.visible && placed.visible);
+        }
         function test_the_title_row_turns_a_plugin_on() {
             const window = opened(); window.openPlugin("acme.off", Qt.OtherFocusReason, "Details");
             const enabled = titleSwitch(window, "Enabled");
@@ -353,6 +384,13 @@ Item {
             verify(extras !== undefined);
             compare(descendants(extras).filter(item => item instanceof Field && item.visible).map(field => semanticLabelText(field)), ["Extra"]);
             compare(badges(extras), data.chips);
+            const line = descendants(extras).find(item => item instanceof StatusLine && item.visible);
+            if (!data.chips.length) compare(line.text, "", "the optional action stands alone");
+            else {
+                const label = semanticLabelItems(line)[0];
+                const tag = descendants(line).find(item => item instanceof Badge && item.visible);
+                compare(tag.mapToItem(label, 0, 0).x, Math.min(label.width, label.implicitWidth) + Theme.stack.inline);
+            }
             compare(buttons(extras).map(button => [button.text, button.variant]), data.actions.map(text => [text, "secondary"]));
         }
         // An optional tool stands under its setting, installs alone and says
@@ -366,6 +404,10 @@ Item {
             compare(onTab(window, Badge).length, 0, "a missing extra draws no chip");
             tryVerify(() => tool.height > 0 && pageOf(window).parent.x === -window.width, 2000, "the page has slid in");
             verify(tool.mapToItem(null, 0, 0).y >= setting.mapToItem(null, 0, setting.height).y, "the tool stands under its setting");
+            const list = onTab(window, GroupList).find(item => item.hairlines.length === 1 && descendants(item).includes(tool) && descendants(item).includes(setting));
+            verify(list !== undefined, "one divider separates the optional tool from its setting");
+            compare(list.hairlines[0], setting.mapToItem(list, 0, setting.height).y + Theme.groupList.paddingY);
+            compare(tool.mapToItem(list, 0, 0).y, list.hairlines[0] + Theme.divider.thickness + Theme.groupList.paddingY);
             const install = buttons(tool)[0];
             compare(install.text, "Install");
             mouseClick(install);
@@ -604,6 +646,21 @@ Item {
             tryVerify(() => descendants(globex()).find(item => item instanceof TextField) === undefined, 1000, "Escape closes the field");
             const add = descendants(globex()).find(item => item instanceof RowAction && item.visible && item.text === "Add key");
             verify(add !== undefined && add.activeFocus, "Escape hands the keyboard back to Add key");
+        }
+        function test_a_disabled_switch_with_its_own_help_hides_the_empty_key_note() {
+            const description = "Needs a workspace key";
+            fakeManager.plugins = root.rows().map(row => row.id !== "acme.sourcedempty" ? row : Object.assign({}, row, {
+                schema: { sync: { type: "boolean", label: "Sync", description: description } }, settings: { sync: false }
+            }));
+            const window = opened();
+            window.openPlugin("acme.sourcedempty", Qt.OtherFocusReason);
+            const setting = onTab(window, SettingField).find(item => item.key === "sync");
+            verify(setting !== undefined);
+            compare(displayedTextItems(setting).filter(item => displayedText(item) === description).length, 1);
+            compare(keyLines(window).length, 0);
+            fakeManager.plugins = fakeManager.plugins.map(row => row.id !== "acme.sourcedempty" ? row : Object.assign({}, row, { settings: { sync: true } }));
+            tryCompare(keyLines(window), "length", 1);
+            compare(keyLines(window)[0].hint, root.sourcedHint);
         }
         function test_a_settings_key_list_with_no_key_reads_one_sentence_data() {
             return [{ tag: "listed none", id: "acme.sourcedempty", hint: true }, { tag: "not yet reported", id: "acme.sourcedwait", hint: false }, { tag: "plugin off", id: "acme.sourcedoff", hint: false }];

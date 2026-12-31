@@ -510,11 +510,10 @@ var TOKENS = {
     // A list of groups, such as a Status section's entries: the lines of
     // one group sit `row.lineGap` apart, groups sit `gap` apart, and a
     // hairline in `divider`, a tenth of the foreground over whatever it
-    // sits on, is centred in each gap. A box that pads its rows leaves
-    // `paddingX` at each side of a row and `paddingY` above and below it.
+    // sits on, is centred in each gap. Settings rows leave `paddingY`
+    // above and below each row.
     groupList: {
         gap: length("{stack.group}"),
-        paddingX: length("{row.paddingX}"),
         paddingY: length("{space.sm}"),
         divider: color("alpha({palette.foreground}, 0.1)")
     },
@@ -796,11 +795,10 @@ var TOKENS = {
     // moving it. `gap` stacks the label, the control and the hint;
     // `labelWidth` is the least room of an inline label and `labelGap` the
     // gap after it. The minimum decides when the row stacks, and the
-    // maximum is the control column every boxed control of a page shares:
-    // the narrowest whose slider still steps from 0 to 100 by ones.
+    // maximum is the control column every boxed control of a page shares.
     field: {
         minWidth: step(32),
-        maxWidth: step(68),
+        maxWidth: step(60),
         inline: flag(false),
         paddingX: length(0),
         labelWidth: length("{row.labelWidth}"),

@@ -51,7 +51,7 @@ import "../foundation/KeyNavLogic.js" as KeyNavLogic
 // entry is open, and Tab reaches each at any time. They stand inside the
 // box at its trailing end, whose room the keys always leave free, so a
 // tool covers no key and moves nothing as it comes and goes; a box too
-// narrow to hold both keeps a line under it for them (`toolsBelow`).
+// narrow to hold both opens a line under it while the tools show.
 // Each keeps one place in one order, shown or not: the keyboard, on
 // every editable field and checked while the text entry is open; the clear
 // button, while the alternative edited holds a key and the text entry is
@@ -152,11 +152,28 @@ FocusScope {
     // after the keys' room.
     readonly property real toolsInset: (Theme.textField.height - tools.height) / 2
     readonly property real toolsRoom: tools.width + toolsInset + Theme.space.xs
-    readonly property bool toolsBelow: editable && width - inset - toolsRoom < Theme.field.minWidth
+    // Use the unwrapped caps, independent of the tools' position. Keep a
+    // chord together whenever it fits the field, even with the tools hidden.
+    readonly property var keyMeasures: {
+        let widest = 0;
+        let together = 0;
+        for (let i = 0; i < groupRepeater.count; ++i) {
+            const group = groupRepeater.itemAt(i);
+            if (group === null) continue;
+            widest = Math.max(widest, group.chips.implicitWidth);
+            together += group.implicitWidth + (i > 0 ? groupFlow.spacing : 0);
+        }
+        return { widest: widest, together: together };
+    }
+    // The row's minimum must be independent of the width the row assigns.
+    readonly property real rowMinimumWidth: Math.min(Theme.field.maxWidth, keyMeasures.widest + 2 * inset)
+    // Reserve one line for alternatives that fit together in this field.
+    readonly property real keyRoom: keyMeasures.together + 2 * inset <= width ? keyMeasures.together : keyMeasures.widest
+    readonly property bool toolsBelow: editable && width - inset - toolsRoom < Math.max(Theme.field.minWidth, keyRoom)
     readonly property real endPadding: editable && !toolsBelow ? toolsRoom : sidePadding
     // Keep the row's label beside the first line of keys, also when the
     // tools or a hint stand below the box.
-    readonly property real firstLineHeight: toolsBelow || hint !== "" || line.inputHeight > Theme.textField.height
+    readonly property real firstLineHeight: (toolsBelow && toolsShown) || hint !== "" || line.inputHeight > Theme.textField.height
         ? Theme.textField.height : 0
     readonly property var caps: capturing ? held : key === "" ? [] : key.split("+")
     // What the box draws, one group per alternative: the combo its caps
@@ -404,7 +421,7 @@ FocusScope {
             id: line
             width: parent.width
             readonly property real inputHeight: root.typing ? entry.height : box.height
-            implicitHeight: inputHeight + (root.toolsBelow ? Theme.field.gap + tools.height : 0)
+            implicitHeight: inputHeight + (root.toolsBelow && root.toolsShown ? Theme.field.gap + tools.height : 0)
 
             T.AbstractButton {
                 id: box
@@ -584,7 +601,7 @@ FocusScope {
                 id: tools
                 opacity: root.toolsShown ? 1 : 0
                 x: root.toolsBelow ? 0 : root.width - root.toolsInset - width
-                y: root.toolsBelow ? line.inputHeight + Theme.field.gap : Math.round((line.inputHeight - height) / 2)
+                y: root.toolsBelow && root.toolsShown ? line.inputHeight + Theme.field.gap : Math.round((line.inputHeight - height) / 2)
                 ToolSlot {
                     iconName: "keyboard"
                     label: "Type the keys"

@@ -23,27 +23,27 @@ import qs.Ui
 // divided alike whatever holds it. `inkAbove` and `inkBelow` are where
 // the first shown group's drawn content starts and the last one's ends, so
 // an outer list and a section after the list measure from that ink.
-// `boxed` draws the groups as the rows of one outlined box: the hairline
-// between two runs from side to side on the upper row's own bottom edge,
-// after its padding, and the box is what a neighbour measures from; a
-// list with no row draws none. Each
-// row is padded by itself, as an entry with a plate of its own is, or, while
-// `padsRows` holds, by the box, `groupList.paddingX` at its sides and
-// `groupList.paddingY` above and below it, as a section's key/value rows
-// are. The box has no fill, so a fill inside a row stands out in it.
+// `rowStyle` selects the default ink-spaced groups, self-padded entries,
+// or settings rows. A row divider spans the list on the upper row's
+// bottom edge after its padding. Settings rows take `groupList.paddingY`
+// above and below and align with the section title.
 Item {
     id: root
 
     default property alias groups: column.data
 
-    property bool boxed: false
-    property bool padsRows: false
-    readonly property real frame: boxed ? Theme.card.borderWidth : 0
-    readonly property real sidePadding: boxed && padsRows ? Theme.groupList.paddingX : 0
-    readonly property real rowPadding: boxed && padsRows ? Theme.groupList.paddingY : 0
+    property string rowStyle: "groups"
+    readonly property bool dividedRows: rowStyle !== "groups"
+    readonly property real rowPadding: rowStyle === "settings" ? Theme.groupList.paddingY : 0
+    // A nested list shares its outer edges with its parent's row. Only the
+    // parent pads those edges, so a setting and its extras have one pitch.
+    readonly property real edgePadding: parent !== null && parent.parent instanceof GroupList && parent.parent.rowPadding > 0 ? 0 : rowPadding
 
-    readonly property real inkAbove: boxed ? 0 : column.shown.length === 0 ? 0 : Theme.inkAbove(column.shown[0])
-    readonly property real inkBelow: boxed ? 0 : height - column.height + (column.shown.length === 0 ? 0 : Theme.inkBelow(column.shown[column.shown.length - 1]))
+    // A settings list has no plate. The surrounding heading measures
+    // from the last control's ink, including the list's unused padding.
+    readonly property real inkAbove: rowStyle === "entries" || column.shown.length === 0 ? 0 : edgePadding + Theme.inkAbove(column.shown[0])
+    readonly property real inkBelow: rowStyle === "entries" ? 0 : height - column.height
+        + (column.shown.length === 0 ? 0 : edgePadding + Theme.inkBelow(column.shown[column.shown.length - 1]))
     // How far a heading over a group list of its own starts its ink below
     // where its rows start theirs, in whole pixels; 0 for any other group.
     function headingLift(group) {
@@ -53,7 +53,7 @@ Item {
     }
     // The y of each hairline, one per gap between two shown groups.
     readonly property var hairlines: column.shown.slice(1).map((child, i) => {
-        if (boxed) return column.y + column.tops[i + 1] - rowPadding - Theme.divider.thickness;
+        if (dividedRows) return column.y + column.tops[i + 1] - rowPadding - Theme.divider.thickness;
         const above = column.tops[i] + column.shown[i].height - Theme.inkBelow(column.shown[i]);
         return Math.round((above + column.tops[i + 1] + Theme.inkAbove(child) - Theme.divider.thickness) / 2);
     })
@@ -65,17 +65,8 @@ Item {
     // the other while those bindings still run.
     // https://doc.qt.io/qt-6/qml-qtquick-controls-control.html#availableWidth-prop
     width: parent instanceof T.Control ? parent.availableWidth : parent ? parent.width : implicitWidth
-    implicitWidth: column.implicitWidth + 2 * (frame + sidePadding)
-    implicitHeight: column.shown.length === 0 ? 0 : column.implicitHeight + 2 * frame
-
-    Rectangle {
-        visible: root.boxed && column.shown.length > 0
-        anchors.fill: parent
-        color: "transparent"
-        radius: Theme.card.radius
-        border.color: Theme.card.border
-        border.width: root.frame
-    }
+    implicitWidth: column.implicitWidth
+    implicitHeight: column.implicitHeight
 
     // The groups in order, as a Column lays out its children: only those
     // shown and sized, each gap set by the group under it.
@@ -85,9 +76,9 @@ Item {
         readonly property var shown: children.filter(child => child.visible && child.width > 0 && child.height > 0)
         readonly property var tops: {
             const out = [];
-            let y = root.rowPadding;
+            let y = root.edgePadding;
             shown.forEach((child, i) => {
-                if (i > 0) y += root.boxed ? 2 * root.rowPadding + Theme.divider.thickness : Theme.groupList.gap - root.headingLift(child);
+                if (i > 0) y += root.dividedRows ? 2 * root.rowPadding + Theme.divider.thickness : Theme.groupList.gap - root.headingLift(child);
                 out.push(y);
                 y += child.height;
             });
@@ -96,11 +87,9 @@ Item {
 
         function place() { shown.forEach((child, i) => { child.y = tops[i]; }); }
 
-        x: root.frame + root.sidePadding
-        y: root.frame
-        width: root.width - 2 * x
+        width: root.width
         implicitWidth: Math.max(0, ...shown.map(child => child.width))
-        implicitHeight: shown.length === 0 ? 0 : tops[tops.length - 1] + shown[shown.length - 1].height + root.rowPadding
+        implicitHeight: shown.length === 0 ? 0 : tops[tops.length - 1] + shown[shown.length - 1].height + root.edgePadding
         onTopsChanged: place()
         Component.onCompleted: place()
     }
@@ -112,9 +101,8 @@ Item {
         model: ScriptModel { values: root.hairlines.map((y, place) => place) }
         Divider {
             required property int index
-            x: root.frame
             y: root.hairlines[index] ?? 0
-            width: root.width - 2 * root.frame
+            width: root.width
             color: Theme.groupList.divider
         }
     }
