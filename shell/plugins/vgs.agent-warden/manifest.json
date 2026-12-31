@@ -59,7 +59,7 @@
   ],
   "status": {
     "warden": {"type": "state", "label": "Warden"},
-    "setup": {"type": "state", "label": "Warden setup", "action": {"label": "Set up", "tui": "setup"}, "setup": true},
+    "setup": {"type": "state", "label": "Warden setup", "hint": "Keep your AI agents within their memory and process limits", "action": {"label": "Set up", "tui": "setup"}, "setup": true},
     "agents": {"type": "count", "label": "Agents running"},
     "lastCheck": {"type": "time", "label": "Last check", "info": "If this time stops changing, open Agent Warden and press Start checks."},
     "detail": {"type": "data", "label": "Detail"}

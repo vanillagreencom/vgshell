@@ -316,7 +316,7 @@ FocusScope {
                             width: parent === null ? 0 : parent.width
                             inline: true
                             label: entry.label
-                            hint: entry.description ?? ""
+                            hint: choices[current]?.missing === true ? SettingValues.CHOICE_MISSING : entry.description ?? ""
                             info: root.shell === null ? "" : root.infoHere(entry.info ?? "")
                             error: entry.problem === undefined ? "" : root.presence[entry.problem] ?? ""
                             onHintPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)

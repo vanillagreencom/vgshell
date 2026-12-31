@@ -34,7 +34,7 @@ const wiringReport = rows => JSON.stringify({ home: "/home/alice", setups: [], w
 // and Not available, with a hint that says what changes it (`hint: true`,
 // a hint of any words, whose copy review holds).
 const ROWS = [
-    ["the writer installed", report("done"), 0, { tone: "ok", text: "Browser theme support is installed" }],
+    ["the writer installed", report("done"), 0, { tone: "ok", text: "Installed" }],
     ["a browser without the writer", report("absent"), 0, { tone: "info", text: "Browser themes are not installed", action: true }],
     ["no browser", report("not-detected"), 0, { tone: "info", text: "No Chromium-family browser found", available: false, hint: true }],
     ["a failed report", report("done"), 1, { tone: "info", text: "Browser theme setup could not be checked. Open Plugins to check Themes.", available: false, hint: true }],
@@ -43,7 +43,7 @@ const ROWS = [
     ["no JSON", "setup=chromium\n", 0, { tone: "info", text: "Browser theme setup could not be checked. Open Plugins to check Themes.", available: false, hint: true }],
     ["no setups list", "{}\n", 0, { tone: "info", text: "Browser theme setup could not be checked. Open Plugins to check Themes.", available: false, hint: true }],
     ["no chromium row", JSON.stringify({ setups: [{ name: "other", app: "Other", setup: "other-writer", state: "done" }] }), 0, { tone: "info", text: "This version of VGS does not support browser themes", available: false, hint: true }],
-    ["another target's row after chromium's", JSON.stringify({ setups: [{ name: "chromium", app: "C", setup: "vgshell-browser-policy", state: "done" }, { name: "other", app: "Other", setup: "other-writer", state: "absent" }] }), 0, { tone: "ok", text: "Browser theme support is installed" }],
+    ["another target's row after chromium's", JSON.stringify({ setups: [{ name: "chromium", app: "C", setup: "vgshell-browser-policy", state: "done" }, { name: "other", app: "Other", setup: "other-writer", state: "absent" }] }), 0, { tone: "ok", text: "Installed" }],
     ["an unknown state", report("maybe"), 0, { tone: "info", text: "Browser theme setup could not be checked. Open Plugins to check Themes.", available: false, hint: true }]
 ];
 

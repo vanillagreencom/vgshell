@@ -129,7 +129,7 @@ Item {
         width: 420
         key: "device"
         spec: ({ type: "string", label: "Device", optionsFrom: "devices" })
-        choices: [{ label: "Alpha", value: "" }, { label: "Beta", value: "b" }, { label: "gone (unavailable)", value: "gone" }]
+        choices: [{ label: "Alpha", value: "" }, { label: "Beta", value: "b" }, { label: "Saved choice", value: "gone", missing: true }]
         value: "gone"
     }
 
@@ -367,7 +367,7 @@ Item {
             width: 420
             key: "voice"
             spec: ({ type: "string", label: "Voice", optionsFrom: "voices", preview: true })
-            choices: [{ label: "Heart", value: "", offer: "af_heart" }, { label: "Bella", value: "af_bella", offer: "af_bella" }, { label: "Voice (unavailable)", value: "af_gone" }]
+            choices: [{ label: "Heart", value: "", offer: "af_heart" }, { label: "Bella", value: "af_bella", offer: "af_bella" }, { label: "Saved choice", value: "af_gone", missing: true }]
             value: ""
             onPreviewWanted: offer => { previews = previews.concat([offer]); }
         }
@@ -747,8 +747,8 @@ compare(following.y - customDescribed.y - customDescribed.height, settingRows.sp
         }
 
         function languageMenu() {
-            const button = descendants(languages).find(child => String(child).indexOf("Button") === 0 && child.listOpen !== undefined);
-            verify(button !== undefined, "joined presets draw the button editor");
+            const button = descendants(languages).find(child => String(child).indexOf("Select") === 0 && child.listOpen !== undefined);
+            verify(button !== undefined, "joined presets draw a select");
             return descendants(button).find(child => typeof child.items === "function" && typeof child.toggle === "function");
         }
 
@@ -1763,6 +1763,46 @@ compare(following.y - customDescribed.y - customDescribed.height, settingRows.sp
             compare(select.currentText, plainFed.choices[2].label);
             verify(!plainFed.customVisible, "no custom editor shows");
             compare(shownCustomText(plainFed), null);
+            verify(displayedTextItems(plainFed).some(item => displayedText(item) === SettingValues.CHOICE_MISSING), "the help says why the choice does not read");
+        }
+
+        // A field of a plugin that is off: its published choices are gone, so
+        // the row says why once and draws no control.
+        function test_an_unread_choice_draws_its_reason_alone_data() {
+            return [
+                { tag: "stored choice", value: "gone", choices: [{ label: "Saved choice", value: "gone", missing: true }] },
+                { tag: "unset choice", value: "", choices: [] }
+            ];
+        }
+        function test_an_unread_choice_draws_its_reason_alone(data) {
+            const held = { value: plainFed.value, choices: plainFed.choices };
+            try {
+                plainFed.value = data.value;
+                plainFed.choices = data.choices;
+                plainFed.editable = false;
+                const texts = () => displayedTextItems(plainFed).map(item => displayedText(item));
+                tryVerify(() => selectOf(plainFed) === undefined, 2000, "no control is drawn");
+                compare(texts().filter(text => text === SettingValues.CHOICE_UNREAD).length, 1);
+                verify(texts().indexOf("Saved choice") === -1 && texts().indexOf("None found yet") === -1, texts().join(" | "));
+            } finally {
+                plainFed.editable = true;
+                plainFed.value = held.value;
+                plainFed.choices = held.choices;
+            }
+            tryVerify(() => selectOf(plainFed) !== undefined, 2000, "the control returns with the plugin");
+        }
+
+        // Several choices open a menu from the same control a single one has,
+        // so every drop-down keeps its arrow at the right.
+        function test_joined_presets_draw_as_every_select_does() {
+            const select = selectOf(languages);
+            compare(select.currentText, "English");
+            verify(select.indicator.x > select.width / 2, "the arrow stands at the right");
+            const menu = languageMenu();
+            select.forceActiveFocus();
+            keyClick(Qt.Key_Return);
+            try { compare(menu.opened && select.listOpen, true); }
+            finally { menu.close(); }
         }
     }
 }

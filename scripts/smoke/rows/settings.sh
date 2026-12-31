@@ -1919,9 +1919,9 @@ settings_abandon_open_with() {
 smoke_row_abandon=(settings_abandon_open_with)
 expect "the window opens the Clock page for Open with" ok ipc smoke invokeInstance window vgs.settings openPlugin vgs.clock
 geometry expect_poll "the untouched Settings window fits the Clock page" fitted settings_fit_acknowledged
-expect_poll "before any open the select shows the default browser and the unavailable saved choice" '[false, ["Default browser", "Open with (unavailable)"]]' open_with_listed
+expect_poll "before any open the select shows the default browser and the unavailable saved choice" '[false, ["Default browser", "Saved choice"]]' open_with_listed
 plant_browsers
-expect "the closed select keeps the saved choice without listing profiles from disk" '[["Default browser", ""], ["Open with (unavailable)", "chromium/Default"]]' open_with_model
+expect "the closed select keeps the saved choice without listing profiles from disk" '[["Default browser", ""], ["Saved choice", "chromium/Default"]]' open_with_model
 expect "Space opens the Open with list" ok open_with_open
 expect_poll "the open list reads each fixture profile, the default browser first" "$open_with_profiles" open_with_listed
 expect "each profile offers its browser and directory, the default browser the unset value" '[["Default browser", ""], ["Chromium: Person 1", "chromium/Default"], ["Chromium: Work", "chromium/Profile 1"], ["Brave: Home", "brave/Profile 2"]]' open_with_model
