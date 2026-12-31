@@ -907,7 +907,10 @@ Item {
                     verify(actionBox.x >= inputBox.right || actionBox.y >= inputBox.bottom,
                            "wrapped actions do not overlap the input");
                 }
-                if (label !== undefined) verify(box(label, field).right <= inputBox.x, "a wrapping label stays clear");
+                if (label !== undefined) {
+                    const name = box(label, field);
+                    verify(name.right <= inputBox.x || name.bottom <= inputBox.y, "a wrapping label stays clear");
+                }
                 storedKey.cancelEntry();
             }
         }

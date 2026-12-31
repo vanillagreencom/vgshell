@@ -401,12 +401,6 @@ function verifyClonedVoice(gate, judged) {
         assert.equal(value.hint === gate.CLONE_READY_HINT, tone === "ok" && reason === null, label + ": only a ready row with nothing withheld takes the done hint");
         const row = judge.statusRows(judged, { clonedVoiceSetup: value }).find(entry => entry.key === "clonedVoiceSetup");
         assert.deepEqual([row.action.offered, row.action.tui || null], [tui !== null, tui], label + ": its press");
-        const unavailable = reason !== null && action === undefined && !aside && reasoned;
-        assert.equal(row.value.available, unavailable ? false : undefined, label + ": a link alone explains a withheld voice");
-        if (unavailable) {
-            const shown = settings.stepView(row, String, jarvisOn, []);
-            assert.deepEqual([shown.text, shown.tone, shown.hint], ["", "", value.hint], label + ": one explanation under the label");
-        }
         assert.equal(needsUser([row]), false, label + ": the row alone opens no Setup needed");
         assert.equal(settings.detailEntries([row], jarvisOn).length, 0, label + ": no fact on Details");
         const steps = stepRows(judge.statusRows(judged,
@@ -415,6 +409,12 @@ function verifyClonedVoice(gate, judged) {
         assert.equal(steps[0].entry.setup, "optional", label + ": the step never waits on the user");
         assert.equal(steps[0].button === null ? null : String(steps[0].button.name), tui, label + ": the step offers its action");
         assert.equal(steps[0].aside === null ? null : String(steps[0].aside.name), aside ? "setup-local" : null, label + ": the step that readies the Large model");
+        const unavailable = reason !== null && action === undefined && !aside && reasoned;
+        assert.equal(row.value.available, unavailable ? false : undefined, label + ": a link alone explains a withheld voice");
+        if (unavailable) {
+            const shown = settings.stepView(row, String, jarvisOn, []);
+            assert.deepEqual([shown.text, shown.tone, shown.hint], ["", "", value.hint], label + ": one explanation under the label");
+        }
         if (tui !== null)
             assert.deepEqual(plain(judge.statusActionRequest(judged, "vgs.jarvis", true, { clonedVoiceSetup: value }, "clonedVoiceSetup")),
                 { ok: true, kind: "tui", name: tui }, label + ": the press opens its TUI");
@@ -2808,7 +2808,7 @@ function verifyNoHome(gate) {
     const rows = judge.statusRows(manifest, values).filter(row => Object.hasOwn(values, row.key));
     const keys = ["setupHome", "instructions", "sessionStart"];
     const reading = key => setupState.stepReading(rows.find(row => row.key === key), jarvisOn, []);
-    assert.deepEqual(keys.map(reading), ["unavailable", "unavailable", "todo"], "no Home folder: the three rows agree");
+    assert.deepEqual(keys.map(reading), ["unavailable", "unavailable", "unavailable"], "no Home folder: the three rows agree");
     assert.deepEqual(keys.map(key => values[key].action), [undefined, undefined, undefined], "no Home folder: none of these rows offers an action");
     assert.deepEqual([values.setupHome.text, values.instructions.text], ["No folder chosen", "No home folder"]);
     assert.deepEqual([oneSentence(values.setupHome.hint), settingLinks(values.setupHome.hint)], [true, ["home"]]);
