@@ -15,14 +15,20 @@ const widgetSource = fs.readFileSync(path.join(path.dirname(file), "Widget.qml")
 const pluginLogic = load(path.join(repo, "shell", "Core", "PluginLogic.js"));
 const pageReference = load(path.join(repo, "shell", "Commons", "PageReference.js"));
 const setup = load(path.join(repo, "shell", "Commons", "SetupState.js"));
+const steps = load(path.join(repo, "shell", "plugins", "vgs.settings", "Steps.js"), { "qs.Commons 1.0": { SetupState: setup } });
 const running = { enabled: true, startState: "running" };
 const voiceJudged = pluginLogic.validateManifest(JSON.parse(fs.readFileSync(path.join(path.dirname(file), "manifest.json"), "utf8")), path.dirname(file));
 assert.ok(voiceJudged.ok, `the Voice manifest is accepted: ${voiceJudged.error}`);
 const same = (got, want, message) => assert.deepEqual(JSON.parse(JSON.stringify(got)), want, message);
 
 // Typed setup readings published by the core, after its single probe chain.
-const readsReady = { engine: "parakeet", model: "parakeet-tdt-0.6b-v3", version: "voxtype 1.1.0\n", compiled: true, installed: true };
+const readsReady = { engine: "parakeet", model: "parakeet-tdt-0.6b-v3-Q8_0.gguf", version: "voxtype 2.0.0", compiled: true, installed: true };
 const readsMissing = Object.assign({}, readsReady, { compiled: false, installed: false });
+const readsLegacy = { ...readsReady, model: "parakeet-tdt-0.6b-v3", installed: false, migration: true };
+const readsRetired = { ...readsReady, model: "parakeet-unified-en-0.6b", installed: false, retired: true };
+const readsLoadFailed = { ...readsReady, loadFailed: true };
+const chooseModel = { ok: true, kind: "handler", key: "setup", action: "model", row: "" };
+const readsOld = { engine: "", model: "", version: "voxtype 1.4.5", compiled: false, installed: false, update: true };
 // The `dictation` capability's state (DictationModel.state).
 const lent = (daemon, phase, holder) => ({ daemon: daemon, phase: phase, holder: holder, engine: "", model: "", device: "" });
 
@@ -39,12 +45,12 @@ function verifyRecovery(logic, source, model = load(dictationModelFile), ownerSo
   assert.ok(ownerRun, "the owner declares its effect runner");
   for (const ending of ["idle", "transcribing", "recording", "failed", "stopped", "", "other-holder", "normal-result", "late-before-next", "late-after-next"]) {
     const pages = [], effects = [], deliveries = [], deferred = [];
-    const owner = { model: Object.assign(model.initial("/fixture/dictation", "/fixture/state", true, true), {
+    const owner = { model: Object.assign(model.initial("/fixture/dictation", true, true), {
       holders: ["vgs.voice", "acme.dictation"], daemon: "ready", child: "running", maxSecs: 210, setup: readsReady
     }), waiting: null, Qt: { callLater: fn => deferred.push(fn) } };
     owner.root = owner;
     vm.runInNewContext(ownerRun[0], owner);
-    const world = { VoiceLogic: logic, SetupState: setup, voxtypePresent: true, ownDictation: false, dictation: "idle", recoveryRequested: false,
+    const world = { VoiceLogic: logic, SetupState: setup, voxtypePresent: true, voxtypeOutdated: false, ownDictation: false, dictation: "idle", recoveryRequested: false,
       setupValue: logic.setupState(readsReady, "ready"), publish: () => {}, publishModel: () => {},
       console: { warn: () => {}, error: value => assert.fail(value) }, shell: {
         dictation: { start: mode => event("start", "vgs.voice", mode).answer, stop: () => event("stop", "vgs.voice").answer },
@@ -140,6 +146,10 @@ function verifyStartCorrection(source, manifest) {
     ["failed daemon", "failed", readsReady, "refused: dictation=daemon-failed", "Settings/Attention", "setup"],
     ["failed setup read", "failed", null, "refused: dictation=daemon-failed", "Settings/Attention", "setup"],
     ["missing model", "absent", readsMissing, "refused: dictation=daemon-absent", "Settings/Attention", "setup"],
+    ["legacy model", "absent", readsLegacy, "refused: dictation=daemon-absent", "Settings/Attention", "migrate"],
+    ["retired model", "absent", readsRetired, "refused: dictation=daemon-absent", "Settings/Attention", "model"],
+    ["failed model load", "failed", readsLoadFailed, "refused: dictation=daemon-failed", "Settings/Attention", "model"],
+    ["older voxtype", "absent", readsOld, "refused: dictation=daemon-absent", "Settings/Attention", "update", "info"],
     ["absent daemon", "absent", readsReady, "refused: dictation=daemon-absent", "Settings/Attention", "setup"],
     ["foreign daemon", "elsewhere", readsReady, "refused: dictation=daemon-elsewhere", "Settings/Attention", "stop"],
     ["foreign daemon before setup", "elsewhere", readsMissing, "refused: dictation=daemon-elsewhere", "Settings/Attention", "stop"],
@@ -149,8 +159,8 @@ function verifyStartCorrection(source, manifest) {
     ["starting daemon", "starting", null, "refused: dictation=daemon-starting", "Settings/Attention", "", "info"],
     ["starting daemon after setup read", "starting", readsReady, "refused: dictation=daemon-starting", "Settings/Attention", "", "info"]
   ]) {
-    const pages = [], starts = [], stops = [], warnings = [], handlers = {}, values = {};
-    const world = { VoiceLogic: logic, SetupState: setup, registeredWith: null, voxtypePresent: true,
+    const pages = [], starts = [], stops = [], warnings = [], handlers = {}, values = {}, opened = [];
+    const world = { VoiceLogic: logic, SetupState: setup, registeredWith: null, voxtypePresent: true, voxtypeOutdated: reads === readsOld,
       daemon, dictationState: Object.assign(lent(daemon, "idle", label === "another holder" ? "acme.dictation" : ""), { setup: reads }),
       setupValue: logic.setupState(readsReady, "ready"),
       Qt: { callLater: () => {} }, osdLayer: {}, readFeedback: () => {}, chooseFeedback: () => {},
@@ -165,6 +175,8 @@ function verifyStartCorrection(source, manifest) {
         surfaces: { openPage: (page, target) => { pages.push([page, target]); return "ok"; } },
         shortcut: { register: (name, description, press, release) => { handlers[name] = { press, release }; } },
         ipc: { handle: (name, handler) => { handlers[name + "-ipc"] = { press: handler }; } },
+        status: { handleActions: handler => { handlers.action = handler; return "ok"; } },
+        tui: { run: name => { opened.push(name); return "ok"; } },
         layers: { show: () => {} }, sounds: { hold: () => "ok" }
       }
     };
@@ -185,7 +197,14 @@ function verifyStartCorrection(source, manifest) {
         const request = pluginLogic.statusActionRequest(manifest, "vgs.voice", true, values, action === "stop" ? "otherService" : "setup");
         same(request, action === "stop" ? { ok: true, kind: "tui", name: "stop-other" }
           : action === "setup" ? { ok: true, kind: "core", name: "dictation-setup" }
+          : action === "migrate" ? { ok: true, kind: "core", name: "dictation-migrate" }
+          : action === "model" ? chooseModel
           : { ok: false, answer: "refused: action=setup reason=not-offered" }, label + ": the current setup controls the existing action");
+        if (action === "model") {
+          opened.length = 0;
+          assert.equal(handlers.action(request), "ok", label + ": the recovery press returns the launch reply");
+          same(opened, ["model"], label + ": recovery opens the listed picker once");
+        }
       }
     }
     if (label === "ready daemon") {
@@ -214,7 +233,7 @@ function verifyRefreshSetup(logic, source) {
     ["restart completes", ready, [["starting", null, "info", ""], ["starting", readsReady, "info", ""], ["ready", readsReady, "ok", ""]]]
   ]) {
     const published = [];
-    const world = { VoiceLogic: logic, SetupState: setup, voxtypePresent: true, dictationState: null, daemon: "", setupValue: initial };
+    const world = { VoiceLogic: logic, SetupState: setup, voxtypePresent: true, voxtypeOutdated: false, dictationState: null, daemon: "", setupValue: initial };
     world.publish = (key, value) => {
       assert.ok(["setup", "otherService"].includes(key), label + ": only the declared setup and service statuses are published");
       assert.equal(pluginLogic.statusValueFits("state", value), true, label + ": the real status judge accepts the published value");
@@ -231,7 +250,7 @@ function verifyRefreshSetup(logic, source) {
       assert.equal(published.length, before + 1, label + ": the new core state is published");
       same([world.setupValue.tone, world.setupValue.action], [tone, action], label + ": current setup replaces the prior value");
       const value = published[published.length - 1];
-      same([value.tone, value.text, value.action], [tone, world.setupValue.text, action === "setup"], label + ": the current setup reaches the status record");
+      same([value.tone, value.text, value.action ?? ""], [tone, world.setupValue.text, action], label + ": the current setup reaches the status record");
       if (world.setupValue.lines.length === 0) assert.equal(Object.hasOwn(value, "lines"), false, label + ": pending setup omits empty lines");
       else same(value.lines, Array.from(world.setupValue.lines), label + ": the status keeps the setup detail lines");
     }
@@ -264,7 +283,12 @@ function verify(logic) {
   const stateRows = [
     ["a pending setup read is not ready", null, "starting", "info", "", 0, null],
     ["a failed setup read offers recovery", null, "failed", "warning", "setup", 1, null],
-    ["ready reads the version and the model", readsReady, "ready", "ok", "", 1, "1.1.0"],
+    ["ready reads the version and the model", readsReady, "ready", "ok", "", 1, "2.0.0"],
+    ["a migration takes precedence over missing files", readsLegacy, "absent", "warning", "migrate", 2, null],
+    ["another retired model offers the picker", readsRetired, "absent", "warning", "model", 0, null],
+    ["an installed model that failed to load offers the picker", { ...readsReady, loadFailed: true }, "failed", "warning", "model", 1, readsReady.model],
+    ["another daemon takes precedence over migration", readsLegacy, "elsewhere", "warning", "stop", 2, null],
+    ["old voxtype needs a package update", readsOld, "absent", "info", "update", 0, null],
     ["ready names the configured model", readsReady, "ready", "ok", "", 1, "parakeet-tdt-0.6b-v3"],
     ["completed setup stays pending until the child is ready", readsReady, "starting", "info", "", 0, null],
     ["real missing prerequisites keep their warning while starting", readsMissing, "starting", "warning", "setup", 2, null],
@@ -294,7 +318,7 @@ function verify(logic) {
   }
   // Without voxtype the reading offers no setup action of its own.
   for (const daemon of ["failed", ""])
-    same(logic.setupState({ present: false }, daemon), { hidden: true, lines: [], action: "", engine: "parakeet", model: "parakeet-tdt-0.6b-v3" }, `setupState: voxtype not found, daemon ${JSON.stringify(daemon)}, hides the entry`);
+    same(logic.setupState({ present: false }, daemon), { hidden: true, lines: [], action: "", engine: "parakeet", model: "parakeet-tdt-0.6b-v3-Q8_0.gguf" }, `setupState: voxtype not found, daemon ${JSON.stringify(daemon)}, hides the entry`);
   // The published step without voxtype, for each daemon word: To do, with
   // a hint, waiting for the rows of the missing tools. The real status judge admits it for the shipped
   // manifest's step.
@@ -314,15 +338,15 @@ function verify(logic) {
   // names the step that offers Stop the other voxtype beside it, by
   // its declared label, so one cause draws one To do step.
   const stop = logic.setupPublished(logic.setupState(readsMissing, "elsewhere"));
-  same([stop.available, stop.action], [false, false], "setupPublished: another voxtype offers no action");
+  same([stop.available, Object.hasOwn(stop, "action")], [false, false], "setupPublished: another voxtype offers no action");
   assert.equal(pluginLogic.statusWrite(voiceJudged.manifest, {}, "setup", stop).ok, true, "setupPublished: another voxtype: the status judge admits the value");
   const stopRow = pluginLogic.statusRows(voiceJudged.manifest, { setup: stop }).find(entry => entry.key === "setup");
   same([setup.stepReading(stopRow, running, []), setup.attentionCount(setup.setupProblems([stopRow], [], running))], ["unavailable", 0], "setupPublished: another voxtype: the step reads Not available");
   const otherService = voiceJudged.manifest.status.otherService;
   same([otherService.setup, stop.hint.includes(otherService.label)], [true, true], "setupPublished: another voxtype's hint names the step that stops it");
-  for (const [name, reads, daemon, action] of [["a missing model offers Set up", readsMissing, "ready", true], ["ready offers nothing", readsReady, "ready", false]]) {
+  for (const [name, reads, daemon, action] of [["a missing model offers Set up", readsMissing, "ready", "setup"], ["ready offers nothing", readsReady, "ready", null]]) {
     const value = logic.setupPublished(logic.setupState(reads, daemon));
-    same([value.action, Object.hasOwn(value, "hint")], [action, false], `setupPublished: ${name}`);
+    same([value.action ?? null, Object.hasOwn(value, "hint")], [action, false], `setupPublished: ${name}`);
     assert.equal(pluginLogic.statusWrite(voiceJudged.manifest, {}, "setup", value).ok, true, `setupPublished: ${name}: the status judge admits the value`);
   }
   // Absent and failed ask for the same Set up; another voxtype has its own line.
@@ -521,16 +545,26 @@ try {
 // once it is found. Only Stop the other voxtype needs systemctl: the core
 // runs voxtype, and no user unit does.
 const publishSetupSource = serviceSource.match(/^    function publishSetup\(\) \{[\s\S]*?^    \}/m);
+const publishModelSource = serviceSource.match(/^    function publishModel\(\) \{[\s\S]*?^    \}/m);
 assert.ok(publishSetupSource, "the service declares its status publication");
-function publishedSetup(state) {
-  const values = {};
-  const publish = vm.runInNewContext("(" + publishSetupSource[0] + ")", {
+assert.ok(publishModelSource, "the service declares its model publication");
+function publishedSetup(state, voxtypeOutdated = false, backend = "") {
+  let values = {};
+  const world = {
     VoiceLogic: logic,
+    voxtypeOutdated,
     setupValue: state,
-    publish: (key, value) => { values[key] = value; },
-    publishModel: () => {}
-  });
-  publish();
+    dictationState: { ...lent("absent", "idle", ""), backend },
+    modelShown: "",
+    shell: { status: { get values() { return values; } } },
+    publish: (key, value) => {
+      const write = pluginLogic.statusWrite(voiceJudged.manifest, values, key, value);
+      assert.ok(write.ok, write.error);
+      values = write.values;
+    }
+  };
+  vm.runInNewContext(publishSetupSource[0] + "\n" + publishModelSource[0], world);
+  world.publishSetup();
   return values;
 }
 const manifestFile = path.join(repo, "shell", "plugins", "vgs.voice", "manifest.json");
@@ -542,6 +576,14 @@ function verifyRequirements(raw) {
   assert.ok(judged.ok, `the Voice manifest is accepted: ${judged.error}`);
   const missing = ["voxtype", "voxtype-audio-bridge"];
   const runner = { launcher: "present", busy: [], run: "r1" };
+  // A direct TUI action on setup hides the model picker from Details even
+  // while the step offers no action. Both states must keep it available.
+  for (const [label, reads, daemon] of [["missing", { present: false }, "failed"], ["ready", readsReady, "ready"]]) {
+    const values = publishedSetup(logic.setupState(reads, daemon));
+    const rows = pluginLogic.statusRows(judged.manifest, values);
+    const buttons = steps.freeScreens(pluginLogic.listedTuis(judged.manifest), rows, "Details", running);
+    same(buttons.map(button => [button.name, button.enabled]), [["model", true]], label + ": Details offers the picker");
+  }
   same(Object.keys(judged.manifest.tui).sort(), Array.from(logic.RESTART_TUIS).sort(), "the screens Voice ships are the three whose end restarts the daemon");
   same(Array.from(logic.RESTART_TUIS).sort(), ["configure", "model", "stop-other"], "Configure, Choose model and Stop the other voxtype restart the daemon");
   for (const name of VOXTYPE_TUIS) {
@@ -560,8 +602,29 @@ function verifyRequirements(raw) {
   };
   same(act({ present: false }, "failed"), { ok: false, answer: "refused: action=setup reason=not-offered" }, "without voxtype the setup entry offers no step");
   same(act(readsMissing, "ready"), { ok: true, kind: "core", name: "dictation-setup" }, "Set up opens the core's dictation setup");
+  same(act(readsLegacy, "absent"), { ok: true, kind: "core", name: "dictation-migrate" }, "the legacy model opens the fixed migration");
+  same(act(readsRetired, "absent"), chooseModel, "another retired model opens the picker");
+  same(act(readsLoadFailed, "failed"), chooseModel, "a failed model load opens the picker");
   same(act(readsReady, "ready").ok, false, "a ready Voice offers no step");
   same(act(readsReady, "elsewhere", "otherService"), { ok: true, kind: "tui", name: "stop-other" }, "another voxtype running opens Stop the other voxtype");
+  for (const [reads, action, lines] of [[readsLegacy, "migrate", 2], [readsRetired, "model", 0], [readsOld, "update", 0]]) {
+    const outdated = reads === readsOld;
+    const values = publishedSetup(logic.setupState(reads, "absent"), outdated);
+    assert.ok(pluginLogic.statusWrite(judged.manifest, {}, "setup", values.setup).ok, action + ": valid setup status");
+    const requirements = pluginLogic.requirementRows(judged.manifest, [], { voxtype: reads.version });
+    const problems = setup.setupProblems(pluginLogic.statusRows(judged.manifest, values), requirements, running);
+    const button = problems[0].buttons[0];
+    same([problems.map(row => row.key), button.kind, problems[0].lines.length],
+      [outdated ? ["tool:voxtype"] : ["setup"], outdated ? "install" : "status", lines], action + ": one correction in Needs attention");
+    if (outdated) {
+      const notice = pluginLogic.noticeRequest(judged.manifest, [], { voxtype: reads.version }, "offered", button.commands);
+      const view = pluginLogic.noticeView(judged.manifest, [], { voxtype: reads.version }, notice,
+        { primary: { id: "pacman", binary: "pacman" }, overlays: [{ id: "aur", binary: "paru" }], sources: [] });
+      same([view.run.action, view.run.args], ["update", ["--manager", "aur", "voxtype-bin"]], "the tool row updates the existing package");
+    } else {
+      assert.equal(values.setup.action, action);
+    }
+  }
   same(pluginLogic.tuiMissingRequirements(judged.manifest, "stop-other", missing), ["voxtype"], "Stop the other voxtype without voxtype asks for it before its script");
   same(pluginLogic.tuiMissingRequirements(judged.manifest, "stop-other", ["systemctl"]), ["systemctl"], "Stop the other voxtype without systemctl asks for it before its script");
   // Missing voxtype leaves the required step pending beside Tools.
@@ -569,7 +632,20 @@ function verifyRequirements(raw) {
   const absent = logic.setupState({ present: false }, "failed");
   const published = publishedSetup(absent);
   same(pluginLogic.requirementRows(judged.manifest, missing, {}).filter(row => row.name === "voxtype").map(row => row.state), ["missing"], "voxtype is one requirement, missing");
-  same(pluginLogic.statusRows(judged.manifest, published).map(row => row.key), ["setup", "otherService"], "the page has no duplicate dictation-tool presence row");
+  for (const [label, reads, daemon, backend] of [
+    ["missing voxtype", { present: false }, "failed", ""],
+    ["model needed", readsMissing, "absent", ""],
+    ["ready", readsReady, "ready", "Native CPU (AVX2)"]
+  ]) {
+    const values = publishedSetup(logic.setupState(reads, daemon), false, backend);
+    const rows = pluginLogic.statusRows(judged.manifest, values);
+    same(rows.map(row => row.key), backend ? ["setup", "backend", "otherService"] : ["setup", "otherService"], label + ": displayed status rows");
+    assert.ok(rows.every(row => row.report === "reported"), label + ": all displayed status rows reported");
+    if (backend) {
+      const reading = rows.find(row => row.key === "backend");
+      same([reading.value.text, reading.tone], [backend, ""], label + ": the backend is a plain reading");
+    }
+  }
   same(pluginLogic.statusRows(judged.manifest, published).filter(row => row.setup).map(row => [row.key, row.tone, row.action.offered]), [["setup", "warning", false], ["otherService", "success", false]], "without voxtype the required step stays visible and pending, beside the other service's done step");
 }
 const shipped = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
@@ -633,9 +709,11 @@ for (const name of VOXTYPE_TUIS) {
   assert.throws(() => verifyRequirements(unrequired), `control unrequired ${name}: a manifest copy whose ${name} does not require voxtype passed`);
 }
 const manifestControls = [
+  ["an unversioned voxtype requirement", raw => { delete raw.requirements.find(row => row.command === "voxtype").floor; }],
+  ["a migration that opens ordinary setup", raw => { raw.status.setup.actions.migrate.dictation = "setup"; }],
   ["a manifest copy whose Configure needs systemctl", raw => { raw.tui.configure.requires.push("systemctl"); }],
   ["a manifest copy whose elsewhere step is Set up", raw => { raw.status.otherService.action = { label: "Stop the other voxtype", dictation: "setup" }; }],
-  ["a manifest copy that keeps its own Set up screen", raw => { raw.tui.setup = JSON.parse(JSON.stringify(raw.tui.model)); raw.status.setup.action = { label: "Set up", tui: "setup" }; }],
+  ["a manifest copy that keeps its own Set up screen", raw => { raw.tui.setup = JSON.parse(JSON.stringify(raw.tui.model)); raw.status.setup.actions.setup = { label: "Set up", tui: "setup" }; }],
   ["a manifest copy whose Details states voxtype's presence", raw => { raw.status = Object.assign({ voxtype: { type: "state", label: "voxtype" } }, raw.status); }],
 ];
 for (const [label, edit] of manifestControls) {

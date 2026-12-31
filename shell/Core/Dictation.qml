@@ -24,8 +24,8 @@ Scope {
     readonly property bool inputReady: Pipewire.ready && Pipewire.defaultAudioSource !== null
     onOutputReadyChanged: if (model !== undefined) apply(Model.audio(model, outputReady, inputReady))
     onInputReadyChanged: if (model !== undefined) apply(Model.audio(model, outputReady, inputReady))
-    // Replaced whole on every event, so the provider's `state` is bindable.
-    property var model: Model.initial(Quickshell.env("XDG_RUNTIME_DIR") + "/vgshell/dictation", Quickshell.env("XDG_RUNTIME_DIR") + "/voxtype/state", outputReady, inputReady)
+    // Replaced whole on a change, so the provider's `state` is bindable.
+    property var model: Model.initial(Quickshell.env("XDG_RUNTIME_DIR") + "/vgshell/dictation", outputReady, inputReady)
     // The commands the model asked for that have not started, oldest first.
     property var queue: []
     // The callback of the stop that waits, or null.
@@ -54,7 +54,7 @@ Scope {
     }
 
     function apply(step) {
-        model = step.model;
+        if (model !== step.model) model = step.model;
         for (const effect of step.effects) run(effect);
         return step;
     }
@@ -106,6 +106,9 @@ Scope {
             return;
         case "check":
             check.restart();
+            return;
+        case "uncheck":
+            check.stop();
             return;
         // The callback runs after the event that ended the recording, so
         // a start it makes meets the model that event left.

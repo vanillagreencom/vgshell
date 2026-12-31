@@ -419,6 +419,15 @@ Item {
     readonly property string dictationCause: shell === null ? ""
         : Gate.dictationCause(voiceProvider, dictationState)
     onDictationCauseChanged: hello()
+    // A package update can replace voxtype in place while Jarvis is the
+    // only holder. Read the core's live state: Voice may already have
+    // cleared the old setup reading by starting the new probe.
+    readonly property bool voxtypeOutdated: shell !== null && shell.requirements.outdated.indexOf("voxtype") !== -1
+    onVoxtypeOutdatedChanged: {
+        if (voxtypeOutdated || shell === null || shell.requirements.missing.indexOf("voxtype") !== -1 || !shell.dictation.state?.setup?.update) return;
+        const answer = shell.dictation.restart();
+        if (answer !== "ok") console.warn("jarvis: dictation-restart " + answer);
+    }
     // A start or state request waiting for the core's read, { message, serial }, or null.
     property var pendingStart: null
     onDictationStateChanged: startDictation(false)
@@ -898,6 +907,13 @@ Item {
             notice({ title: "Jarvis is not ready", message: "Check [Settings > Jarvis](page:vgs.jarvis/Settings) before trying again.",
                 tone: "warning", icon: "vgs-letter-j", transient: true });
             return;
+        }
+        if (name === "talk-down" && !locked) {
+            const repair = Gate.DICTATION_REPAIRS[dictationCause];
+            if (repair !== undefined) {
+                notice({ title: repair.text, message: repair.hint, tone: "warning", icon: "vgs-letter-j", transient: true });
+                return;
+            }
         }
         sendIntent(name);
     }

@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# vgshell-dictation setup: copy core defaults when no voxtype config exists,
-# offer the engine system step, then download the configured model.
+# Set up a supported model or accept the disclosed Parakeet migration.
 set -euo pipefail
 root="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd -P)"
 source "$root/bin/lib/voxtype.sh"
@@ -8,10 +7,14 @@ source "$root/bin/lib/voxtype.sh"
 # pipes so no unbounded voxtype stream reaches the shell's main thread.
 case "${1:-}" in
   daemon) [[ $# == 1 ]] || exit 2; vgs_voxtype_supervise daemon voxtype --audio-device default daemon ;;
-  follow) [[ $# == 1 ]] || exit 2; vgs_voxtype_supervise follow voxtype status --follow --extended --format json ;;
+  # voxtype 2.0.0 refreshes tray guidance after reading the state in
+  # --extended (src/app/status.rs:165-211, status_json.rs:376-384).
+  # The VGS-2988 Home comparison saw that stale transcribing word
+  # arrive after the post-stop idle read and block the next recording.
+  follow) [[ $# == 1 ]] || exit 2; vgs_voxtype_supervise follow voxtype status --follow --format json ;;
   run) [[ $# -gt 2 && $2 == -- ]] || exit 2; shift 2; vgs_voxtype_supervise run "$@" ;;
 esac
-if [[ $# != 1 || $1 != setup ]]; then
+if [[ $# != 1 || ( $1 != setup && $1 != migrate ) ]]; then
   printf 'vgs-dictation: refused: invocation=setup-required\n' >&2
   exit 2
 fi
@@ -19,12 +22,82 @@ source "$root/bin/lib/tui.sh"
 log="${XDG_STATE_HOME:-$HOME/.local/state}/vgshell/dictation/setup.log"
 config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/voxtype"
 config_file="$config_dir/config.toml"
-vgs_tui_header "Set up dictation" "Existing voxtype settings stay in place."
-if ! command -v voxtype >/dev/null; then
-  printf 'vgs-dictation: refused: voxtype=missing\n' >&2
-  vgs_tui_error "Dictation needs voxtype. Install it from the plugin's Settings page."
+refuse() {
+  # A caller capturing stderr can distinguish a failed probe from a
+  # confirmed change without parsing the terminal's explanation.
+  if [[ ! -t 2 && $# == 2 ]]; then
+    printf 'vgs-dictation: refused: setup=%s\n' "$2" >&2
+  fi
+  vgs_tui_error "$1"
   exit 1
+}
+
+if ! command -v voxtype >/dev/null; then
+  refuse "Dictation needs voxtype, which you can install in Voice settings."
 fi
+if ! version="$(voxtype --version 2>/dev/null | vgs_voxtype_judge "$root" version 2>/dev/null)" || [[ $version == unread ]]; then
+  refuse "VGS could not check the voxtype version."
+fi
+if [[ $version != current ]]; then
+  refuse "Update voxtype to version 2.0.0 or newer in Voice settings."
+fi
+
+# --config reads the shipped defaults without writing them (voxtype 2.0.0,
+# src/app/config_get.rs and src/app/migrate.rs).
+config_read=()
+if [[ ! -e $config_file && ! -L $config_file ]]; then
+  [[ $1 == setup ]] || refuse "The speech model changed, so reopen Voice settings."
+  config_read=("$root/config/voxtype/config.toml")
+fi
+if ! engine="$(vgs_voxtype_value engine "${config_read[@]}" 2>/dev/null)" ||
+   ! model="$(vgs_voxtype_value "$engine.model" "${config_read[@]}" 2>/dev/null)"; then
+  refuse "VGS could not read the speech model in your voxtype settings."
+fi
+report() {
+  local -a options=()
+  if [[ ${#config_read[@]} != 0 ]]; then options=(--config "${config_read[0]}"); fi
+  reading="$(voxtype "${options[@]}" setup migrate --json 2>/dev/null |
+    vgs_voxtype_judge "$root" migration "$engine" "$model" 2>/dev/null)" || reading=unread
+  case "$reading" in
+    current|migration|retired) ;;
+    *) refuse "VGS could not check the speech model." migration-unread ;;
+  esac
+}
+reading=
+if [[ $1 == setup ]]; then
+  report
+  [[ $reading != retired ]] || refuse "Choose a supported speech model in Voice settings."
+fi
+if [[ $1 == migrate || $reading == migration ]]; then
+  # Voxtype 2.0.0 restarts an active user unit after accepting an offer
+  # (src/model_upgrade/migrate.rs). A live daemon can also run outside it.
+  if ! owner="$(voxtype info variants --json 2>/dev/null | vgs_voxtype_judge "$root" ownership 2>/dev/null)" ||
+     [[ $owner == unread ]]; then
+    refuse "VGS could not check whether voxtype is running."
+  fi
+  [[ $owner == absent ]] || refuse "Stop voxtype before updating the speech model."
+  unit="$(systemctl --user --property=ActiveState show -- voxtype.service 2>/dev/null)" ||
+    refuse "VGS could not check the voxtype service."
+  case "$unit" in
+    ActiveState=inactive|ActiveState=failed) ;;
+    *) refuse "Stop the voxtype service before updating the speech model." ;;
+  esac
+  # Only the dedicated action covers the disclosed download and switch.
+  # Direct setup keeps voxtype's confirmation on the terminal.
+  accept=(setup migrate --accept format-gguf)
+  if [[ $1 == migrate ]]; then accept+=(--yes); fi
+  report
+  [[ $reading == migration ]] || refuse "The speech model offer changed, so reopen Voice settings." offer-changed
+  exec voxtype "${accept[@]}"
+fi
+
+compiled="$(vgs_voxtype_compiled "$engine" 2>/dev/null)" ||
+  refuse "VGS could not check which speech engines voxtype supports." engines-unread
+[[ $compiled == yes ]] || refuse "Choose a speech model that your version of voxtype supports in Voice settings." engine-unsupported
+model_installed="$(vgs_voxtype_installed "$engine" "$model" 2>/dev/null)" ||
+  refuse "VGS could not read the speech models in voxtype." models-unread
+[[ $model_installed != absent ]] || refuse "VGS could not find this speech model in voxtype." model-absent
+vgs_tui_header "Set up dictation" "Existing voxtype settings stay in place."
 route_status=0
 vgs_tui_logged "$log" python3 "$root/bin/lib/voxtype.py" check-route || route_status=$?
 case "$route_status" in
@@ -32,20 +105,7 @@ case "$route_status" in
   69) vgs_tui_step "Dictation needs the PipeWire audio library." ;;
   *) vgs_tui_failed "$log" "Dictation could not check the audio library."; exit "$route_status" ;;
 esac
-# --config selects the shipped defaults without writing them (voxtype
-# 1.1.0 src/cli/root.rs and src/app/config_get.rs, a read-only command).
-config_read=()
-if [[ ! -e $config_file && ! -L $config_file ]]; then
-  config_read=("$root/config/voxtype/config.toml")
-fi
-engine="$(vgs_voxtype_value engine "${config_read[@]}")"
-model="$(vgs_voxtype_value "$engine.model" "${config_read[@]}")"
-compiled="$(vgs_voxtype_compiled "$engine")"
-installed="$(vgs_voxtype_installed "$engine" "$model")"
-if [[ $compiled != yes ]]; then
-  vgs_tui_step "The active build cannot use the $engine speech engine."
-fi
-if [[ $installed != yes ]]; then
+if [[ $model_installed != yes ]]; then
   vgs_tui_step "The $model speech model is not installed."
   question="Download the $model speech model and set up dictation?"
 else
@@ -81,26 +141,27 @@ if [[ $route_status != 0 ]]; then
     exit "$status"
   }
 fi
-if [[ ${#config_read[@]} != 0 ]]; then
-  vgs_tui_step "Copying dictation defaults"
-  mkdir -p -- "$config_dir"
-  cp -R -- "$root/config/voxtype/." "$config_dir/"
-  sounds="$(cd -- "$config_dir/sounds/bloop" && pwd -P)"
-  python3 - "$config_file" "$sounds" <<'PY'
-import json, pathlib, sys
-path = pathlib.Path(sys.argv[1])
-text = path.read_text()
-token = '"__VGS_DICTATION_BLOOP_THEME__"'
-assert text.count(token) == 1
-path.write_text(text.replace(token, json.dumps(sys.argv[2], ensure_ascii=False)))
-PY
-fi
-if [[ $compiled != yes ]]; then
-  vgs_tui_step "Enabling the speech engine"
-  "$root/bin/vgshell-system" apply voxtype-engine
-fi
-if [[ $installed != yes ]]; then
+# A failed download must leave a fresh setup without a config file.
+if [[ $model_installed != yes ]]; then
   vgs_tui_step "Downloading the speech model"
   voxtype setup --download --model "$model" --no-post-install
 fi
-vgs_tui_success "Dictation is ready."
+if [[ ${#config_read[@]} != 0 ]]; then
+  vgs_tui_step "Copying dictation defaults"
+  mkdir -p -- "$config_dir"
+  cp -R -- "$root/config/voxtype/sounds" "$config_dir/"
+  sounds="$(cd -- "$config_dir/sounds/bloop" && pwd -P)"
+  python3 - "${config_read[0]}" "$config_file" "$sounds" <<'PY'
+import json, pathlib, sys, tempfile
+text = pathlib.Path(sys.argv[1]).read_text()
+token = '"__VGS_DICTATION_BLOOP_THEME__"'
+assert text.count(token) == 1
+# Publish only a complete config. A concurrent setup or user edit wins.
+target = pathlib.Path(sys.argv[2])
+with tempfile.TemporaryDirectory(dir=target.parent) as folder:
+    staged = pathlib.Path(folder) / "config.toml"
+    staged.write_text(text.replace(token, json.dumps(sys.argv[3], ensure_ascii=False)))
+    target.hardlink_to(staged)
+PY
+fi
+vgs_tui_success "Dictation setup finished."

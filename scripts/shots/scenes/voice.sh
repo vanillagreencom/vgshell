@@ -1,10 +1,10 @@
 # Sourced by scripts/sandbox-shots.sh.
 
-scene_voice_ships() { ships_plugin vgs.voice; }
+scene_voice_ships() { ships_plugin vgs.voice && tree_has shell/plugins/vgs.voice/manifest.json '"dictation"'; }
+scene_voice_plan() { scene_use voice-setup; need_setup voice; }
 
 # Voice's on-screen display over the bare desktop: Voice records through
-# the core over the voxtype stand-in, or on a tree from before that a
-# stand-in status stream holds recording, and the stand-in bridge prints a
+# the core over the voxtype stand-in. The bridge prints a
 # frame every 50 ms, then both are removed with the plugin disabled.
 scene_voice() { # MODE
   local voice_scene_failures="$failures" rejected
@@ -14,25 +14,13 @@ scene_voice() { # MODE
     voice_take "voice-$1-osd"
   )"
   expect "control: a failed Voice state requests no capture" "" echo "$rejected"
-  if voice_dictates; then
-    voice_stand_ins
-    : >"$voice_model_installed"
-  else
-    cat >"$shim/voxtype" <<'EOF'
-#!/usr/bin/env bash
-[[ $* == 'status --follow --extended --format json' ]] || exit 0
-printf '{"state":"recording","backend":"ONNX CPU","device":"default","model":"parakeet-tdt-0.6b-v3"}\n'
-exec sleep infinity
-EOF
-  fi
+  voice_scene_stand_ins
+  : >"$voice_model_installed"
   voice_bridge_stand_in
-  chmod 755 "$shim/voxtype"
   rescan "the Voice stand-ins are scanned"
   expect "enabling vgs.voice for its display is allowed" ok ipc shell setPluginEnabled vgs.voice true
-  if voice_dictates; then
-    expect_poll "the core's daemon is ready for Voice's display" "ready idle" voice_daemon
-    expect "Voice starts a recording for its display" ok ipc vgs.voice invoke toggle ""
-  fi
+  expect_poll "the core's daemon is ready for Voice's display" "ready idle" voice_daemon
+  expect "Voice starts a recording for its display" ok ipc vgs.voice invoke toggle ""
   expect_poll "Voice draws its plasma orb while recording" 1 ipc smoke layerItemsWith vgs.voice Plasma active true
   expect_poll "the stand-in's frames reach Voice" true voice_level_flowing
   park_pointer

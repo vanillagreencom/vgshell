@@ -3272,8 +3272,8 @@ async function cases(kit, server, only = null, mutation = false) {
         await until(() => w.s().turn.kind === "none", "the turn completes");
     }, dictating);
 
-    // The local dictation voice gets the same conversation cues. Its core
-    // recording can also play voxtype's globally configured tones.
+    // The local voice gets Jarvis's conversation cues even when the core
+    // suppresses voxtype's recording tones.
     await run("dictation-conversation-cues", async w => {
         control.utterances.push(utterance("Hello."));
         w.runner.dispatch({ type: "talk-down" });

@@ -89,7 +89,7 @@ Choose the account id from the `sign-in-folders` output. Prepare local voice inp
 
 Run the suite on home from the checkout under test. Use a signed-in Claude Code account with room for one Opus turn and two Haiku turns. Set `claude_id` to the account id from `sign-in-folders`.
 
-Prepare the local voice as above. Install the CPU ONNX build of voxtype and its configured model. The nested harness also needs `grim`, `magick`, `pw-cli` and the DejaVu Sans Bold font. Choose a new output directory for every run.
+Prepare the local voice as above. Install voxtype 2.0.0 or newer and the GGUF model named in [the dictation defaults](config/voxtype/config.toml). The self-test selects CPU inference in the sandbox. The nested harness also needs `grim`, `magick`, `pw-cli` and the DejaVu Sans Bold font. Choose a new output directory for every run.
 
 ```bash
 VOXTYPE_MODELS="$HOME/.local/share/voxtype/models" \

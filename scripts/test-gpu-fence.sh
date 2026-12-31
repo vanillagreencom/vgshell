@@ -2225,7 +2225,7 @@ entry_words() {
     sandbox-shots.sh) words=(--out "$TMP_ROOT/tree-$1/tmp/o ut" --scale 2 --keep gallery) ;;
     measure-shader.sh) words=(--shader voiceorb --keep) ;;
     qml-unit.sh) words=(--ui "$TMP_ROOT/u i") ;;
-    jarvis-selftest.sh) words=(--type "two words" --brain stand-in --model "test model" --out "$TMP_ROOT/selftest-record.json") ;;
+    jarvis-selftest.sh) words=(--type "two words" --brain stand-in --model "test model" --out "$TMP_ROOT/selftest-output/record.json") ;;
     test-smoke-sink.sh) words=() ;;
     *) printf '        no words for entry point: %s\n' "$1"; return 1 ;;
   esac
@@ -2249,17 +2249,11 @@ printf '#!/bin/sh\nexit 127\n' >"$TMP_ROOT/entry-bin/nvidia-smi"
 chmod +x "$TMP_ROOT/entry-bin/mise" "$TMP_ROOT/entry-bin/copilot" "$TMP_ROOT/entry-bin/grim" "$TMP_ROOT/entry-bin/nvidia-smi"
 voice_root="$TMP_ROOT/voice/.local/share/vgshell/jarvis/local"
 voxtype_models="$TMP_ROOT/voxtype-models"
-voxtype_builds="$TMP_ROOT/voxtype-builds"
-voxtype_cpuinfo="$TMP_ROOT/cpuinfo"
 mkdir -p "$voice_root/models" "$voice_root/venv/bin" "$TMP_ROOT/voice/.local/state/vgshell/jarvis"
-mkdir -p "$voxtype_models/parakeet-tdt-0.6b-v3"
-mkdir -p "$voxtype_builds"
-echo model >"$voxtype_models/parakeet-tdt-0.6b-v3/model.bin"
-printf '#!/bin/sh\nexit 0\n' >"$voxtype_builds/voxtype-onnx-avx2"
-printf '#!/bin/sh\nexit 0\n' >"$voxtype_builds/voxtype-onnx-avx512"
-chmod +x "$voxtype_builds/voxtype-onnx-avx2" "$voxtype_builds/voxtype-onnx-avx512"
-echo 'flags	: avx2 avx512f' >"$voxtype_cpuinfo"
-printf 'included=baseline avx512 vulkan onnx-avx2 onnx-avx512\n' >"$voxtype_builds/package-variants"
+mkdir -p "$voxtype_models"
+echo model >"$voxtype_models/parakeet-tdt-0.6b-v3-Q8_0.gguf"
+printf '#!/bin/sh\nexit 0\n' >"$TMP_ROOT/entry-bin/voxtype"
+chmod +x "$TMP_ROOT/entry-bin/voxtype"
 printf '#!/bin/sh\nexit 0\n' >"$voice_root/venv/bin/python"
 chmod +x "$voice_root/venv/bin/python"
 echo '{}' >"$TMP_ROOT/voice/.local/state/vgshell/jarvis/local-ready.json"
@@ -2286,15 +2280,13 @@ entry() {
     mkdir -p -- "$tree/scripts/shots"
     cp -R -- "$repo/scripts/shots/scenes" "$tree/scripts/shots/"
   fi
-  python3 - "$tree/scripts/$name" "$voxtype_builds" "$voxtype_cpuinfo" "$name" "$tree/NIXOS" <<'PY'
-import re, sys
-path, builds, cpuinfo, name, marker = sys.argv[1:]
+  python3 - "$tree/scripts/$name" "$name" "$tree/NIXOS" <<'PY'
+import sys
+path, name, marker = sys.argv[1:]
 text = open(path).read()
 if name == "qml-smoke.sh":
     assert text.count("/etc/NIXOS") == 1
     text = text.replace("/etc/NIXOS", marker)
-text = re.sub(r"^selftest_voxtype_builds=.*$", f"selftest_voxtype_builds={builds}", text, count=1, flags=re.M)
-text = re.sub(r"^selftest_cpuinfo=.*$", f"selftest_cpuinfo={cpuinfo}", text, count=1, flags=re.M)
 open(path, "w").write(text)
 PY
   if [[ $name == qml-smoke.sh && ${4:-} != non-nixos ]]; then : >"$tree/NIXOS"; fi
@@ -2355,7 +2347,7 @@ enters() {
       [[ $trace == "$tree/tmp/shader-cost/"gpu-processes-*.jsonl && -f $trace ]] || return 1
       declarations=(--vpn-state --out "$tree/tmp/shader-cost" --out "$tree/tmp/display-record" --out "$tree/tmp/qml-smoke" --keep
         -- env "VGS_SHADER_GPU_PROCESSES=$trace") ;;
-    jarvis-selftest.sh) declarations=(--vpn-state --net --out "$tree/tmp/display-record" --out "$tree/tmp/selftest-records" --out "$tree/tmp/qml-smoke" --out "$TMP_ROOT" --sign-in COPILOT_HOME "$TMP_ROOT/entry-account" --secrets) ;;
+    jarvis-selftest.sh) declarations=(--vpn-state --net --out "$tree/tmp/display-record" --out "$tree/tmp/selftest-records" --out "$tree/tmp/qml-smoke" --out "$TMP_ROOT/selftest-output" --input "$voxtype_models" --sign-in COPILOT_HOME "$TMP_ROOT/entry-account" --secrets) ;;
     qml-unit.sh|test-smoke-sink.sh) ;;
   esac
   want="$(check_line "$2" "${3:-}")"$'\n'run

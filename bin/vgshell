@@ -615,10 +615,11 @@ Subcommands:
 EOF_HELP
       ;;
     dictation) cat <<'EOF_HELP'
-Usage: vgshell dictation setup
+Usage: vgshell dictation setup|migrate
 
-Copy dictation defaults when no voxtype config exists, enable the speech
-engine through the system setup step, and download the configured model.
+  setup    Set up dictation or ask before updating an old speech model.
+  migrate  Switch Parakeet v3 to GGUF without a prompt. This can download
+           740 MB and change the model in your voxtype settings.
 EOF_HELP
       ;;
     system) cat <<'EOF_HELP'
@@ -3087,7 +3088,7 @@ case "$cmd" in
     ;;
   dictation)
     case "${1:-}" in
-      setup) exec "$root/bin/vgshell-dictation" "$@" ;;
+      setup|migrate) exec "$root/bin/vgshell-dictation" "$@" ;;
       *) printf 'vgshell: refused: dictation-subcommand=%s\nVGS does not recognize this action. Check the command help for the accepted actions.\n' "${1:-missing}" >&2; try_help; exit 2 ;;
     esac
     ;;

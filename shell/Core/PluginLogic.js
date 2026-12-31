@@ -292,7 +292,7 @@ var LAUNCHER_ROW_KEYS = ["id", "label", "icon", "description", "aliases", "menu"
 // manifest's own `tui` key the core opens in a floating terminal;
 // `system`, a step of the manifest's own `systemSteps` the core applies in
 // its `core/system` TUI (D081); `undo`, such a step the core undoes there;
-// `dictation`, `setup` for a holder of that capability; or `file`, a
+// `dictation`, `setup` or `migrate` for a holder of that capability; or `file`, a
 // path the core opens as a cited file is opened (editRoute): a file in the
 // core editor TUI, whose run is the plugin's own, read in its
 // `shell.tui.state` under STATUS_FILE_TUI, and a folder, ending in `/`, in
@@ -353,7 +353,7 @@ var STATUS_SOURCE_ACTION = "source";
 // prints them, and the states a probe reads each one in. The script is the
 // table's owner; scripts/test-vgshell-system.sh reads its status back against
 // this list.
-var SYSTEM_STEPS = ["apple-displays", "disk-sleep", "i2c-dev", "service-bluetooth", "service-avahi", "service-tailscaled", "service-cups", "service-sshd", "tailscale-operator", "tailscale-account-add", "greeter", "bandwhich-capture", "reboot-notice", "voxtype-engine", "vgs-quickshell-repository", "wake-sources", "dns-cloudflare", "dns-google", "dns-custom", "vpn-kill-switch", "power-key", "lid-switch", "wifi-hotspot", "airplay-send-ports", "airplay-ports", "unattended-restart"];
+var SYSTEM_STEPS = ["apple-displays", "disk-sleep", "i2c-dev", "service-bluetooth", "service-avahi", "service-tailscaled", "service-cups", "service-sshd", "tailscale-operator", "tailscale-account-add", "greeter", "bandwhich-capture", "reboot-notice", "vgs-quickshell-repository", "wake-sources", "dns-cloudflare", "dns-google", "dns-custom", "vpn-kill-switch", "power-key", "lid-switch", "wifi-hotspot", "airplay-send-ports", "airplay-ports", "unattended-restart"];
 var SYSTEM_STATES = ["ready", "needed", "denied", "absent", "unknown", "nixos"];
 // A probe's reason: a short key of lower case letters and dashes.
 var SYSTEM_REASON_PATTERN = /^[a-z][a-z-]{0,39}$/;
@@ -1118,8 +1118,8 @@ function statusActionError(type, action, at, tui, system, capabilities) {
     if (action.handler !== undefined)
         return action.handler === true ? "" : at + ".handler must be true";
     if (action.dictation !== undefined) {
-        if (action.dictation !== "setup")
-            return at + ".dictation must be setup";
+        if (action.dictation !== "setup" && action.dictation !== "migrate")
+            return at + ".dictation must be setup or migrate";
         if (capabilities.indexOf("dictation") === -1)
             return at + ".dictation needs capability dictation";
         return "";
@@ -2186,7 +2186,7 @@ function statusActionRequest(manifest, id, enabled, values, key, row, rowAction)
     if (action === null)
         return { ok: false, answer: statusActionRefusal(key, "not-offered") };
     if (action.dictation !== undefined)
-        return { ok: true, kind: "core", name: "dictation-setup" };
+        return { ok: true, kind: "core", name: "dictation-" + action.dictation };
     if (action.system !== undefined) {
         if (values[key].actionValue !== undefined)
             return { ok: true, kind: "system", args: ["apply", action.system, values[key].actionValue] };
@@ -2925,8 +2925,6 @@ function requirementsError(requirements) {
                 return at + ".install needs a required entry: an optional one's package is an optional dependency already";
             if (requirement.packages === undefined)
                 return at + ".install needs packages, the package the recipes carry on request";
-            if (requirement.floor !== undefined)
-                return at + ".install cannot stand beside a floor, which is checked before the package can be installed on request";
         }
     }
     return "";
@@ -3764,13 +3762,13 @@ var TUI_RUN_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 // rest as a normalized manifest `tui` entry has them. coreTuiTable judges
 // the table when this file loads. The package pickers run in the default
 // size.
-// `edit`, `requirements-install`, `requirements-update`, `requirements-retry`, `dictation-setup`, `system`,
+// `edit`, `requirements-install`, `requirements-update`, `requirements-retry`, `dictation-setup`, `dictation-migrate`, `system`,
 // `plugin-update`, `plugin-remove` and `sudo-revoke` are not listed. The
 // first opens a cited file from a surface, the requirement notice opens the
 // install and update rows with
 // the arguments PluginLogic.noticeView names, the `manager` capability's
 // act opens `system` with `apply <step>` for a status action that names a
-// system step (D081) or `dictation-setup` for a holder of `dictation`,
+// system step (D081) or a dictation action for a holder of `dictation`,
 // the plugin manager opens update and remove with one
 // plugin id (MANAGER_TUIS), and the `sudo` capability opens `sudo-grant`
 // with a duration and `sudo-revoke`, which asks nothing while a grant is
@@ -3780,6 +3778,13 @@ var CORE_TUIS = coreTuiTable({
     "dictation-setup": {
         argv: ["vgshell", "dictation", "setup"],
         title: "Set up dictation",
+        size: "default",
+        presentation: "full",
+        entry: null
+    },
+    "dictation-migrate": {
+        argv: ["vgshell", "dictation", "migrate"],
+        title: "Update speech model",
         size: "default",
         presentation: "full",
         entry: null

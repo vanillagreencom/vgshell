@@ -278,6 +278,12 @@ function faultKind(fault) {
 // the company of a refused key.
 function faultText(fault, engine, voice) {
     var kind = faultKind(fault);
+    // A start can be refused after the last hello. Use the same cause and
+    // recovery link the Voice step shows for the new setup reading.
+    if (Object.prototype.hasOwnProperty.call(Gate.DICTATION_REPAIRS, fault.reason)) {
+        var repair = Gate.DICTATION_REPAIRS[fault.reason];
+        return { title: repair.text, action: repair.hint };
+    }
     var held = /^brain=harness-account-refused provider=claude position=(\d+)$/.exec(fault.reason);
     if (kind === "account" && held !== null)
         return Session.accountRefusal("Claude Code", Number(held[1]), "[AI model](page:vgs.jarvis/Settings/brain)");

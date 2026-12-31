@@ -3,7 +3,7 @@
 // The plugin id the `dictation` capability names as a recording's holder.
 var HOLDER = "vgs.voice";
 var DEFAULT_ENGINE = "parakeet";
-var DEFAULT_MODEL = "parakeet-tdt-0.6b-v3";
+var DEFAULT_MODEL = "parakeet-tdt-0.6b-v3-Q8_0.gguf";
 
 function isObject(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -29,7 +29,7 @@ function ownDictation(state, own) {
     return { own: after, phase: after ? "transcribing" : "idle" };
 }
 
-// The version `voxtype --version` prints, as `voxtype 1.1.0`, or "".
+// The version `voxtype --version` prints, as `voxtype 2.0.0`, or "".
 function versionOf(text) {
     var found = /\b(\d+\.\d+(?:\.\d+)?)\b/.exec(String(text));
     return found === null ? "" : found[1];
@@ -51,11 +51,10 @@ var DAEMON_LINES = {
 // false while voxtype is not found, and DAEMON, the capability's
 // `daemon` word: { tone, text, lines, action, engine, model }, or
 // { hidden, lines, action, engine, model } without voxtype, which
-// setupPublished states as a step that voxtype's own row installs. Ready reads the version and the model; otherwise each line
-// names one thing that is missing. `action` names the manifest's step
-// that applies: `stop` while another voxtype holds the daemon's place,
-// whatever else is missing, since the core's setup cannot free it,
-// `setup` while another line stands, "" once ready and without voxtype.
+// setupPublished states as a step that voxtype's own row installs. A
+// foreign daemon takes precedence over a model change. The core identifies
+// the one migration it can perform and leaves other retired models to the
+// picker.
 function setupState(reads, daemon) {
     if (reads !== null && reads.present === false)
         return { hidden: true, lines: [], action: "", engine: DEFAULT_ENGINE, model: DEFAULT_MODEL };
@@ -69,8 +68,19 @@ function setupState(reads, daemon) {
     }
     var engine = reads.engine || DEFAULT_ENGINE;
     var model = reads.model || DEFAULT_MODEL;
+    if (reads.update) return { tone: "info", text: "Update voxtype", lines: [], action: "update", engine: "", model: "" };
+    if (daemon === "failed" && reads.loadFailed) {
+        return { tone: "warning", text: "To do", engine: engine, model: model, action: "model",
+            lines: ["voxtype could not load the " + model + " speech model."] };
+    }
+    if (daemon !== "elsewhere" && (reads.migration || reads.retired)) {
+        return { tone: "warning", text: "To do", engine: engine, model: model,
+            hint: "voxtype 2 cannot use your old speech model",
+            action: reads.migration ? "migrate" : "model",
+            lines: reads.migration ? ["The update can download about 740 MB and changes one setting to use the new model.",
+                "Your old model stays on disk."] : [] };
+    }
     var lines = [];
-    // Set up is offered on every path but `stop`, whose row offers no action.
     if (!reads.compiled) lines.push("The installed dictation tool cannot use this speech engine." + (daemon === "elsewhere" ? "" : " Press Set up."));
     if (!reads.installed) lines.push("The " + model + " speech model is not installed.");
     if (DAEMON_LINES[daemon] !== "" && (daemon !== "absent" || lines.length === 0)) lines.push(DAEMON_LINES[daemon]);
@@ -86,12 +96,16 @@ function setupState(reads, daemon) {
 // While another voxtype holds the daemon's place the step reads Not
 // available (`available: false`). Its hint names the Other dictation
 // service step. Stop the other voxtype is the one action for that cause.
-// Otherwise the step offers Set up while setupState names it.
-function setupPublished(state) {
+// Only the required tool row offers Update. A completed step leaves Needs
+// attention, so the same version problem never draws a second row.
+function setupPublished(state, outdated) {
     if (state.hidden) return { tone: "warning", text: "Not installed", hint: "Install the dictation tool to use Voice", action: "tools" };
+    if (outdated) return { tone: "ok", text: "Update voxtype" };
+    if (state.action === "update") return { tone: "info", text: "Checking", pending: true };
     var value = { tone: state.tone, text: state.text };
+    if (state.hint !== undefined) value.hint = state.hint;
     if (state.lines !== undefined && state.lines.length > 0) value.lines = state.lines;
-    value.action = state.action === "setup";
+    if (state.action !== "" && state.action !== "stop") value.action = state.action;
     if (state.action === "stop") {
         value.available = false;
         value.hint = "Stop the other voxtype on the Other dictation service step first";

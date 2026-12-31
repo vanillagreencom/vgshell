@@ -1,6 +1,19 @@
 # Sourced by scripts/sandbox-shots.sh.
 
-scene_voice-setup_ships() { ships_plugin vgs.voice vgs.settings; }
+scene_voice-setup_ships() { ships_plugin vgs.voice vgs.settings && tree_has shell/plugins/vgs.voice/manifest.json '"dictation"'; }
+
+# Keep the same fixture for both pictures. A before tree asks the follower
+# for extended JSON. It needs the phase and model in each line, which the
+# fixture's status reader already emits for the one-shot extended query.
+voice_scene_stand_ins() {
+  voice_stand_ins
+  if tree_has bin/vgshell-dictation 'status --follow --extended --format json'; then
+    local fixture="$repo/scripts/smoke/fixtures/voxtype/voxtype"
+    sed -e "s/'status --follow --format json')/'status --follow --extended --format json')/" \
+        -e 's/state_json "$now" plain/state_json "$now" extended/' "$fixture" >"$sandbox/voice-shot-voxtype"
+    sed -i "s|^\\. .*|. $(printf '%q' "$sandbox/voice-shot-voxtype")|" "$shim/voxtype"
+  fi
+}
 
 # Voice's Set up as a first-time user meets it. A tree whose Voice requires
 # voxtype and its bridge raises their requirement notice when the scene
@@ -15,28 +28,24 @@ scene_voice-setup_ships() { ships_plugin vgs.voice vgs.settings; }
 # capability toasts is shot once the core toast for that end shows; one
 # whose Voice names notify once Voice's card shows in vgs.notifications,
 # which the scene enables with Silence off for it; an older one after a
-# bounded wait. Voice's Settings page is shot without voxtype and once the
-# stand-ins report the model installed and a systemctl stand-in the
-# service enabled and running. The page shows Needs attention in full
-# while work remains. A tree whose Voice dictates through the core
-# (voice_dictates) has no Set up screen of its own: its setup entry's step
-# raises the notice without voxtype and opens the core's dictation setup
-# with it, over the smoke's voxtype stand-in. The ready page drops the
-# group, while a before tree retains its Done steps. Enablement, stand-ins
+# bounded wait. The voxtype stand-in reports the model missing
+# and then installed. The page shows Needs attention in full while work
+# remains. The ready page drops the group, while a before tree retains its
+# Done steps. Enablement, stand-ins
 # and the package script are put back, and the Settings window is hidden again.
 scene_voice-setup() { # MODE
   local voice_scene_failures="$failures"
-  local voice_found settings_found notes_found=True silence_found=false pkg_real="$sandbox/voice-setup-vgshell-pkg.real" systemctl_saved="$sandbox/voice-setup-systemctl.saved" stood=() command before notifies=false
-  voice_setup_key=vgs.voice/setup
-  if voice_dictates; then
-    voice_setup_key=core/dictation-setup
-  fi
+  local voice_found settings_found notes_found=True silence_found=false pkg_real="$sandbox/voice-setup-vgshell-pkg.real" stood=() command before completion=daemon
+  devices_ready voice-setup || return
+  voice_setup_key=core/dictation-setup
   voice_found="$(plugin_enabled vgs.voice)" || voice_found=unread
   settings_found="$(plugin_enabled vgs.settings)" || settings_found=unread
   [[ $voice_found == True || $voice_found == False ]] || fail "vgs.voice's enablement is unreadable before the Voice setup scene: $voice_found"
   [[ $settings_found == True || $settings_found == False ]] || fail "vgs.settings' enablement is unreadable before the Voice setup scene: $settings_found"
-  if grep -qF '"notify"' "$tree/shell/plugins/vgs.voice/manifest.json"; then
-    notifies=true
+  if grep -qF '"toasts"' "$tree/shell/plugins/vgs.voice/manifest.json"; then
+    completion=toast
+  elif grep -qF '"notify"' "$tree/shell/plugins/vgs.voice/manifest.json"; then
+    completion=notification
     notes_found="$(plugin_enabled vgs.notifications)" || notes_found=unread
     [[ $notes_found == True || $notes_found == False ]] || fail "vgs.notifications' enablement is unreadable before the Voice setup scene: $notes_found"
     if [[ $notes_found == False ]]; then
@@ -87,47 +96,30 @@ scene_voice-setup() { # MODE
   expect_poll "Escape closes Voice's notice" 0 layer_count vgs:notice
   voice_setup_page "Voice's page without voxtype" "voice-setup-$1-page-missing" missing
 
-  if voice_dictates; then
-    voice_stand_ins
-  else
-    cat >"$shim/voxtype" <<'EOF'
-#!/usr/bin/env bash
-case "$*" in
-  'status --follow --extended --format json') printf '{"state":"idle"}\n'; exec sleep infinity ;;
-  'config get engine --json') printf '{"value":"parakeet"}\n' ;;
-  'config get parakeet.model --json') printf '{"value":"parakeet-tdt-0.6b-v3"}\n' ;;
-  'info models --json') printf '{"engines":{"parakeet":{"models":[{"name":"parakeet-tdt-0.6b-v3","installed":false,"downloadable":true,"download_arg":"parakeet-tdt-0.6b-v3"}],"default":"parakeet-tdt-0.6b-v3"}},"verified":true}\n' ;;
-  'info engines --json') printf '[{"name":"parakeet","compiled":true,"active":true}]\n' ;;
-esac
-EOF
-    chmod 755 "$shim/voxtype"
-  fi
+  voice_scene_stand_ins
   voice_bridge_stand_in
   rescan "the voxtype stand-ins are scanned"
   expect_poll "Voice finds the voxtype stand-in" true ipc smoke readInstance service vgs.voice voxtypePresent
-  if voice_dictates; then
-    expect_poll "the core waits for the missing fixture model" "absent idle" voice_daemon
-    expect_poll "Voice offers Set up while the model is missing" setup voice_setup_wanted
-    voice_setup_page "Voice's page with Set up offered" "voice-setup-$1-page-needed" needed
-  fi
+  expect_poll "the core waits for the missing fixture model" "absent idle" voice_daemon
+  expect_poll "Voice offers Set up while the model is missing" setup voice_setup_wanted
+  voice_setup_page "Voice's page with Set up offered" "voice-setup-$1-page-needed" needed
   terminal_stand_in
   capture_terminal_ready
   before="$(voice_setup_run)" || before=unread
   : >"$voice_model_installed"
   voice_setup_press "the Voice setup run"
+  # The after capture must show a ready page even if the before tree could
+  # not reach it.
+  if [[ $baseline_side == after ]]; then local shots_baseline_assertions=false; fi
   expect_poll "the Set up run ends with code 0" 0 voice_setup_code "$before"
-  if grep -qF '"toasts"' "$tree/shell/plugins/vgs.voice/manifest.json"; then
+  if [[ $completion == toast ]]; then
     expect_poll "the finished Set up shows Voice's toast" 1 voice_setup_toasts
-  elif [[ $notifies == true ]]; then
+  elif [[ $completion == notification ]]; then
     expect_poll "the finished Set up shows Voice's notification" 1 voice_setup_cards
-  elif voice_dictates; then
+  else
     # The run's end with code 0 starts the core's daemon again, and Voice
     # sends no message of its own.
     expect_poll "the core's daemon is ready after the Set up run" "ready idle" voice_daemon
-  else
-    # A tree from before the toast: a short bounded wait, 2 s, for the
-    # page and the bar to settle after the run.
-    for _ in $(seq 1 10); do [[ $(voice_setup_toasts) == 0 ]] || break; sleep 0.2; done
   fi
   park_pointer
   voice_take "voice-setup-$1-done"
@@ -135,45 +127,16 @@ EOF
   # The toast or the notification goes before the page's shot and the next
   # mode's dialog, so no shot holds it twice; the notification leaves the
   # History too, so no later shot shows it there.
-  if [[ $notifies == true ]]; then
+  if [[ $completion == notification ]]; then
     expect "Voice's notification is dismissed" ok notes dismiss-all
     expect_poll "Voice's notification is gone after the Voice setup run" 0 on_screen
     expect "the history clears after the Voice setup run" ok notes clear-history
-  elif ! voice_dictates; then
+  elif [[ $completion == toast ]]; then
     expect_poll "Voice's toast is gone after the Voice setup run" 0 voice_setup_toasts
   fi
-  # Ready: the stand-in reports its version and the model installed, and,
-  # for a tree whose Voice probes a user unit, a systemctl stand-in, over
-  # whichever the sandbox holds, the service enabled and running.
-  if voice_dictates; then
-    : >"$voice_model_installed"
-    rescan "the ready stand-in is scanned"
-    expect_poll "Voice reads its setup ready" none voice_setup_wanted
-  else
-    cat >"$shim/voxtype" <<'EOF'
-#!/usr/bin/env bash
-case "$*" in
-  '--version') printf 'voxtype 1.1.0\n' ;;
-  'status --follow --extended --format json') printf '{"state":"idle"}\n'; exec sleep infinity ;;
-  'config get engine --json') printf '{"value":"parakeet"}\n' ;;
-  'config get parakeet.model --json') printf '{"value":"parakeet-tdt-0.6b-v3"}\n' ;;
-  'info models --json') printf '{"engines":{"parakeet":{"models":[{"name":"parakeet-tdt-0.6b-v3","installed":true,"downloadable":true,"download_arg":"parakeet-tdt-0.6b-v3"}],"default":"parakeet-tdt-0.6b-v3"}},"verified":true}\n' ;;
-  'info engines --json') printf '[{"name":"parakeet","compiled":true,"active":true}]\n' ;;
-esac
-EOF
-    rm -f -- "$systemctl_saved"
-    if [[ -e $shim/systemctl ]]; then mv -- "$shim/systemctl" "$systemctl_saved"; fi
-    cat >"$shim/systemctl" <<'EOF'
-#!/usr/bin/env bash
-case "$*" in
-  '--user is-enabled voxtype') printf 'enabled\n' ;;
-  '--user is-active voxtype') printf 'active\n' ;;
-esac
-EOF
-    chmod 755 "$shim/voxtype" "$shim/systemctl"
-    rescan "the ready stand-ins are scanned"
-    expect_poll "Voice reads its setup ready" False voice_setup_wanted
-  fi
+  : >"$voice_model_installed"
+  rescan "the ready stand-in is scanned"
+  expect_poll "Voice reads its setup ready" none voice_setup_wanted
   voice_setup_page "Voice's page once set up" "voice-setup-$1-page-ready" ready
   if [[ $voice_found == False ]]; then
     expect "disabling vgs.voice after the Voice setup scene is allowed" ok ipc shell setPluginEnabled vgs.voice false
@@ -190,10 +153,6 @@ EOF
   fi
   voice_stand_ins_removed
   rm -f -- "${shim:?}/voxtype-audio-bridge"
-  if ! voice_dictates; then
-    rm -f -- "${shim:?}/systemctl"
-    if [[ -e $systemctl_saved ]]; then mv -- "$systemctl_saved" "$shim/systemctl"; fi
-  fi
   for command in "${stood[@]}"; do rm -f -- "${shim:?}/$command"; done
   cp -- "$pkg_real" "$repo/bin/vgshell-pkg.next" && mv -T -- "$repo/bin/vgshell-pkg.next" "$repo/bin/vgshell-pkg"
   rescan "the Voice setup scene's stand-ins are removed"

@@ -14,7 +14,7 @@ failures=0
 ok() { printf '  ok    %s\n' "$*"; }
 fail() { failures=$((failures + 1)); printf '  FAIL  %s\n' "$*"; }
 
-for tool in bash sleep python3 paste grep script gum; do
+for tool in bash sleep python3 node paste grep script gum; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     printf 'test-voice-tui: status=not-measured missing=%s\n' "$tool"
     exit 77
@@ -24,26 +24,31 @@ gum_bin="$(command -v gum)"
 gum_bin="$(readlink -f -- "$gum_bin")"
 
 # The screens' whole world: a gum that prints, an rm, a voxtype that
-# records its call and answers `status` with the `alt` word in
-# `voxtype-alt`, failing when a case wrote none, and a systemctl that
+# records its calls and reads the daemon PID from the case's inventory,
+# and a systemctl that
 # records every call, answers `show` with the file `show` a case writes,
 # and exits with the status in `exit-<verb>`, 0 when a case wrote none.
 # Only Stop the other voxtype may call systemctl: the core runs voxtype,
 # and no user unit does.
 tools="$TMP_ROOT/tools"
 mkdir -p -- "$tools"
-for tool in bash sleep python3 rm; do ln -s -- "$(command -v "$tool")" "$tools/$tool"; done
+for tool in bash sleep python3 node rm; do ln -s -- "$(command -v "$tool")" "$tools/$tool"; done
+printf 'voxtype 2.0.0\n' >"$TMP_ROOT/version"
 cat >"$tools/gum" <<SH
 #!/usr/bin/env bash
 if [[ \$1 == choose ]]; then
   choices="\$(</dev/stdin)"
   printf '%s\n' "\$choices" >"$TMP_ROOT/choices"
   [[ ! -f $TMP_ROOT/choose-exit ]] || exit "\$(<"$TMP_ROOT/choose-exit")"
+  if [[ -f $TMP_ROOT/forged ]]; then
+    printf '%s\n' "\$(<"$TMP_ROOT/forged")"
+    exit 0
+  fi
   wanted="\$(<"$TMP_ROOT/chosen")"
   # gum 2.0.2 choose/command.go uses label, value = strings.Cut(option,
   # LabelDelimiter), then maps each displayed label to its returned value.
   while IFS=\$'\t' read -r label key; do
-    [[ \$key == "\$wanted":* ]] || continue
+    [[ \$key == "\$wanted" ]] || continue
     printf '%s\n' "\$key"
     exit 0
   done <<<"\$choices"
@@ -54,12 +59,13 @@ SH
 cat >"$tools/voxtype" <<SH
 #!/usr/bin/env bash
 printf 'voxtype %s\n' "\$*" >>"$TMP_ROOT/calls"
-if [[ \$1 == status ]]; then
-  [[ -f $TMP_ROOT/voxtype-alt ]] || exit 1
-  printf '{"text": "", "alt": "%s", "class": "%s"}\n' "\$(<"$TMP_ROOT/voxtype-alt")" "\$(<"$TMP_ROOT/voxtype-alt")"
+if [[ \$1 == --version ]]; then
+  printf '%s\n' "\$(<"$TMP_ROOT/version")"
+  exit 0
 fi
 if [[ \$1 == info ]]; then
   [[ ! -f $TMP_ROOT/info-exit-\$2 ]] || exit "\$(<"$TMP_ROOT/info-exit-\$2")"
+  [[ -f $TMP_ROOT/\$2.json ]] || exit 1
   printf '%s\n' "\$(<"$TMP_ROOT/\$2.json")"
 fi
 if [[ \$1 == setup ]]; then
@@ -87,21 +93,18 @@ run_screen() { # HOME SCRIPT [PATH]
 
 # Configure runs voxtype's screen. The core restarts its own daemon when
 # the screen ends; a copy that restarts a user unit must turn this red.
-declare -A screen_call=([configure]='voxtype configure')
-for screen in configure; do
-  run_screen "$TMP_ROOT/home-$screen-run" "$plugin/tui/$screen.sh"
-  if [[ $status == 0 && $calls == "${screen_call[$screen]}" ]]; then ok "$screen runs voxtype's screen and no systemctl"; else fail "$screen: status=$status calls=[$calls] err=$(cat "$TMP_ROOT/err")"; fi
+screen_call='voxtype --version|voxtype configure'
+run_screen "$TMP_ROOT/home-configure" "$plugin/tui/configure.sh"
+if [[ $status == 0 && $calls == "$screen_call" ]]; then ok "configure runs voxtype's screen and no systemctl"; else fail "configure: status=$status calls=[$calls]"; fi
 
-  control="$TMP_ROOT/$screen-restarts.sh"
-  cp -- "$plugin/tui/$screen.sh" "$control"
-  printf '%s\n' 'systemctl --user restart voxtype' >>"$control"
-  run_screen "$TMP_ROOT/home-$screen-restarts" "$control"
-  if [[ $status == 0 && $calls == "${screen_call[$screen]}" ]]; then fail "control systemctl: the $screen copy that restarts a user unit still passed"; else ok "control systemctl turns the $screen case red (calls=[$calls])"; fi
-done
+control="$TMP_ROOT/configure-restarts.sh"
+cp -- "$plugin/tui/configure.sh" "$control"
+printf '%s\n' 'systemctl --user restart voxtype' >>"$control"
+run_screen "$TMP_ROOT/home-configure-restarts" "$control"
+if [[ $status == 0 && $calls == "$screen_call" ]]; then fail "control systemctl: the configure copy that restarts a user unit still passed"; else ok "control systemctl turns the configure case red (calls=[$calls])"; fi
 
 # Without voxtype on PATH, each Voice screen refuses with its keyed line
-# before it changes anything, and no shell error reaches the terminal. Each
-# screen's control is a copy without its check.
+# before it changes anything, and no shell error reaches the terminal.
 no_voxtype="$TMP_ROOT/tools-no-voxtype"
 mkdir -p -- "$no_voxtype"
 for tool in "$tools"/*; do
@@ -111,67 +114,50 @@ missing_refused() { # HOME
   [[ $status == 1 && $(head -n 1 "$TMP_ROOT/err") == 'vgs-voice: refused: voxtype=missing' ]] &&
     ! grep -q 'command not found' "$TMP_ROOT/err" && [[ ! -e $1/.config/voxtype && -z $calls ]]
 }
-for screen in configure model; do
+for screen in configure model stop-other; do
   run_screen "$TMP_ROOT/home-$screen" "$plugin/tui/$screen.sh" "$no_voxtype"
   if missing_refused "$TMP_ROOT/home-$screen"; then ok "$screen without voxtype refuses with one keyed line and changes nothing"; else fail "$screen without voxtype: status=$status err=$(cat "$TMP_ROOT/err")"; fi
 
-  control="$TMP_ROOT/$screen-nocheck.sh"
-  python3 - "$plugin/tui/$screen.sh" "$control" <<'PY'
-import sys
-source = open(sys.argv[1]).read()
-needle = 'if ! command -v voxtype >/dev/null; then'
-if source.count(needle) != 1:
-    raise SystemExit('voxtype check count')
-open(sys.argv[2], 'w').write(source.replace(needle, 'if false; then'))
-PY
-  chmod 755 "$control"
-  run_screen "$TMP_ROOT/home-$screen-control" "$control" "$no_voxtype"
-  if missing_refused "$TMP_ROOT/home-$screen-control"; then fail "control voxtype check: the $screen copy without the check still refused cleanly"; else ok "control voxtype check turns the missing-voxtype $screen case red (status=$status)"; fi
+  printf 'voxtype 1.4.5\n' >"$TMP_ROOT/version"
+  run_screen "$TMP_ROOT/home-$screen-old" "$plugin/tui/$screen.sh"
+  if [[ $status == 1 && $calls == 'voxtype --version' ]]; then ok "$screen refuses the old version before changes"; else fail "$screen old version: status=$status calls=[$calls]"; fi
+  printf 'voxtype 2.0.0\n' >"$TMP_ROOT/version"
 done
 
-# The picker runs on script(1)'s terminal, with the real TUI and voxtype
-# reading libraries. Its sibling core step and every voxtype are stand-ins.
-model_lib="$TMP_ROOT/core/lib"
-mkdir -p -- "$model_lib" "$TMP_ROOT/onnx"
-cp -- "$repo/bin/lib/tui.sh" "$repo/bin/lib/voxtype.sh" "$model_lib/"
-cat >"$TMP_ROOT/onnx/voxtype-onnx-avx2" <<SH
-#!/usr/bin/env bash
-printf 'onnx %s\n' "\$*" >>"$TMP_ROOT/calls"
-[[ ! -f $TMP_ROOT/info-exit-onnx ]] || exit "\$(<"$TMP_ROOT/info-exit-onnx")"
-printf '%s\n' "\$(<"$TMP_ROOT/onnx-engines.json")"
-SH
-cat >"$TMP_ROOT/core/vgshell-system" <<SH
-#!/usr/bin/env bash
-printf 'system %s engine=%s\n' "\$*" "\${VOXTYPE_ENGINE:-}" >>"$TMP_ROOT/calls"
-[[ ! -f $TMP_ROOT/system-exit ]] || exit "\$(<"$TMP_ROOT/system-exit")"
-# Like the core probe, an apply with the current Whisper engine is ready
-# and changes nothing. The picker must hand it the selected engine.
-[[ \${VOXTYPE_ENGINE:-whisper} != whisper && ! -f $TMP_ROOT/system-no-change ]] || exit 0
-printf '%s\n' "\$(<"$TMP_ROOT/onnx-engines.json")" >"$TMP_ROOT/engines.json"
-SH
-chmod 755 "$TMP_ROOT/core/vgshell-system" "$TMP_ROOT/onnx/voxtype-onnx-avx2"
+# The picker uses voxtype's local engine and model inventories. The
+# selected argument can differ from its config name (src/app/info.rs).
 model_screen="$plugin/tui/model.sh"
-model_world() { # whisper|onnx|missing|cpu|gpu|absent
-  rm -f -- "$TMP_ROOT/choose-exit" "$TMP_ROOT/download-exit" "$TMP_ROOT/system-exit" "$TMP_ROOT/system-no-change" "$TMP_ROOT"/info-exit-*
-  python3 - "$TMP_ROOT" "$1" <<'PY'
+model_world() {
+  rm -f -- "$TMP_ROOT/choose-exit" "$TMP_ROOT/download-exit" "$TMP_ROOT"/info-exit-*
+  python3 - "$TMP_ROOT" <<'PY'
 import json, pathlib, sys
-root, build = pathlib.Path(sys.argv[1]), sys.argv[2]
+root = pathlib.Path(sys.argv[1])
+engines = [
+    dict(name="whisper", compiled=True, location="local", retired_onnx=False),
+    dict(name="parakeet", compiled=True, location="local", retired_onnx=False),
+    dict(name="gguf", compiled=True, location="local", retired_onnx=False),
+    dict(name="cloud", compiled=True, location="cloud", retired_onnx=False),
+    dict(name="retired", compiled=True, location="local", retired_onnx=True),
+    dict(name="missing", compiled=False, location="local", retired_onnx=False),
+]
+def model(name, arg, **options):
+    return dict(dict(name=name, download_arg=arg, installed=False, downloadable=True), **options)
+
 rows = {
-    "whisper": [dict(name="base.en", installed=True, downloadable=True, download_arg="base.en")],
-    "parakeet": [dict(name="parakeet-tdt-0.6b-v3", installed=False, downloadable=True, download_arg="parakeet-tdt-0.6b-v3")],
-    "moonshine": [dict(name="base", installed=False, downloadable=True, download_arg="moonshine-base")],
-    "sensevoice": [dict(name="small", installed=False, downloadable=True, download_arg="sensevoice-small")],
+    "whisper": [model("base.en", "base.en", installed=True)],
+    "parakeet": [model("parakeet-tdt-0.6b-v3-Q8_0.gguf", "parakeet-tdt-0.6b-v3-Q8_0.gguf"),
+                 model("legacy", "legacy", legacy=True)],
+    "gguf": [model("new-model.gguf", "download-new.gguf"), model("blocked", None, downloadable=False),
+             model("path", "../outside"), model("option", "--activate"), model("command", "a;test")],
+    "cloud": [model("cloud", "cloud")],
+    "retired": [model("retired", "retired")],
+    "missing": [model("missing", "missing")],
 }
-engines = [dict(name=name, compiled=build == "onnx" or name == "whisper", active=name == "whisper") for name in rows]
-all_engines = [dict(row, compiled=True) for row in engines]
-inventory = dict(install_kind="package", package_lib_dir=str(root / "onnx"), variants=[])
-if build != "missing":
-    inventory["variants"] = [dict(variant="onnx-avx2", binary_name="voxtype-onnx-avx2", installed=build != "absent", runs_on_this_cpu=build != "cpu", gpu_available=build != "gpu")]
-for name, value in [("models",dict(engines={engine:dict(models=items) for engine,items in rows.items()})), ("engines",engines), ("onnx-engines",all_engines), ("variants",inventory)]:
-    (root / (name + ".json")).write_text(json.dumps(value))
+(root / "engines.json").write_text(json.dumps(engines))
+(root / "models.json").write_text(json.dumps(dict(engines={name: dict(models=items) for name, items in rows.items()})))
 PY
 }
-model_run() { # NAME SCRIPT ENGINE:DOWNLOAD_ARG
+model_run() { # NAME SCRIPT DOWNLOAD_ARG
   local home="$TMP_ROOT/home-model-$1" script="$2"
   mkdir -p -- "$home"
   : >"$TMP_ROOT/calls"
@@ -179,7 +165,7 @@ model_run() { # NAME SCRIPT ENGINE:DOWNLOAD_ARG
   rm -f -- "$TMP_ROOT/choices"
   printf '%s\n' "$3" >"$TMP_ROOT/chosen"
   status=0
-  env -i PATH="$tools" HOME="$home" XDG_CONFIG_HOME="$home/.config" SHELL="$BASH" VGS_TUI_UNATTENDED=1 VGS_TUI_LIB="$model_lib/tui.sh" VGS_PLUGIN_DIR="$plugin" "$(command -v script)" -qec "$(printf '%q ' "$BASH" "$script")" /dev/null </dev/null >"$TMP_ROOT/out" 2>&1 || status=$?
+  env -i PATH="$tools" HOME="$home" XDG_CONFIG_HOME="$home/.config" SHELL="$BASH" VGS_TUI_UNATTENDED=1 VGS_TUI_LIB="$repo/bin/lib/tui.sh" VGS_PLUGIN_DIR="$plugin" "$(command -v script)" -qec "$(printf '%q ' "$BASH" "$script")" /dev/null </dev/null >"$TMP_ROOT/out" 2>&1 || status=$?
   calls="$(paste -sd '|' "$TMP_ROOT/calls")"
 }
 model_copy() { # NAME NEEDLE REPLACEMENT
@@ -193,112 +179,81 @@ assert changed != source
 pathlib.Path(sys.argv[2]).write_text(changed)
 PY
 }
-model_read='voxtype info models --json|voxtype info engines --json|voxtype info variants --json'
+model_read='voxtype --version|voxtype info models --json|voxtype info engines --json'
 download='voxtype setup --download --model'
-for build in whisper onnx; do
-  for choice in whisper:base.en parakeet:parakeet-tdt-0.6b-v3 moonshine:moonshine-base sensevoice:sensevoice-small; do
-    model_world "$build"
-    model_run "$build-${choice%%:*}" "$model_screen" "$choice"
-    expected="$model_read|onnx info engines --json"
-    if [[ $build == whisper && $choice != whisper:* ]]; then
-      expected+="|system apply voxtype-engine engine=${choice%%:*}|voxtype info engines --json"
-    fi
-    expected+="|$download ${choice#*:} --no-post-install --activate"
-    if [[ $status == 0 && $calls == "$expected" ]] && ! grep -Eiq 'rebuild|--features' "$TMP_ROOT/out"; then
-      ok "model $build selects $choice with required engine before download and activation"
-    else fail "model $build $choice: status=$status calls=[$calls] out=$(cat "$TMP_ROOT/out")"; fi
-    # gum prints the key after TAB. The displayed cells carry model data;
-    # check the sizes and distinct language/download states, not full copy.
-    if python3 - "$TMP_ROOT/choices" <<'PY'
-import pathlib, sys
-rows = {key: label for label, key in (line.split("\t",1) for line in pathlib.Path(sys.argv[1]).read_text().splitlines())}
-values = {key.split(":",1)[0]:label.split(" · ") for key,label in rows.items()}
-assert all(len(fields)==4 and all(fields) for fields in values.values())
-assert values["whisper"][1] == "142 MB"
-assert values["parakeet"][1] == "2600 MB"
-assert values["moonshine"][1] == "237 MB"
-assert values["sensevoice"][1] == "239 MB"
-assert values["whisper"][2] != values["sensevoice"][2]
-assert values["whisper"][3] != values["parakeet"][3]
-PY
-    then ok "model $build offers model data to gum"; else fail "model $build data"; fi
-  done
+model_world
+for choice in base.en parakeet-tdt-0.6b-v3-Q8_0.gguf download-new.gguf; do
+  model_run "$choice" "$model_screen" "$choice"
+  expected="$model_read|$download $choice --no-post-install --activate"
+  if [[ $status == 0 && $calls == "$expected" ]]; then
+    ok "model selects $choice from the current catalog"
+  else fail "model $choice: status=$status calls=[$calls] out=$(cat "$TMP_ROOT/out")"; fi
 done
+model_choices() {
+  python3 - "$TMP_ROOT/choices" <<'PY'
+import pathlib, sys
+rows = [line.split("\t") for line in pathlib.Path(sys.argv[1]).read_text().splitlines()]
+assert {key for label, key in rows} == {"base.en", "parakeet-tdt-0.6b-v3-Q8_0.gguf", "download-new.gguf"}
+labels = {key: label.split(" · ") for label, key in rows}
+assert all(len(fields) == 3 and all(fields) for fields in labels.values())
+assert labels["download-new.gguf"][1] == "new-model.gguf"
+assert labels["base.en"][2] != labels["download-new.gguf"][2]
+PY
+}
+if model_choices; then ok "the picker shows only safe local downloads and distinguishes installed models"; else fail "model choices"; fi
 model_key_returned() {
   local row selected
   IFS= read -r row <"$TMP_ROOT/choices" || return
-  # Exercise the real parser on a row the production picker emitted.
-  # model.sh consumes this structured value after gum choose returns it.
   selected="$("$gum_bin" choose --label-delimiter=$'\t' --select-if-one -- "$row")" || return
-  [[ $selected == whisper:base.en:1 ]]
+  [[ $selected == base.en ]]
 }
-model_world onnx
-model_run protocol "$model_screen" whisper:base.en
-if model_key_returned; then ok "real gum returns the production row's structured model key"; else fail "real gum returned a different model value"; fi
-model_copy reversed-columns 'print(f"{display}\t{value}")' 'print(f"{value}\t{display}")'
-model_run reversed-columns "$control" whisper:base.en
+if model_key_returned; then ok "real gum returns the model argument"; else fail "real gum returned a different value"; fi
+model_copy reversed-columns 'print(f"{display}\t{arg}")' 'print(f"{arg}\t{display}")'
+model_run reversed-columns "$control" base.en
 if model_key_returned; then fail "control reversed columns still returns the model key"; else ok "control reversed columns turns the real-gum value assertion red"; fi
-for reason in missing absent cpu gpu; do
-  model_world "$reason"
-  model_run "$reason" "$model_screen" whisper:base.en
-  if [[ $status == 0 && $calls == "$model_read|$download base.en --no-post-install --activate" ]] && ! grep -q $'\tparakeet:' "$TMP_ROOT/choices"; then
-    ok "model excludes ONNX models when its shipped build is $reason"
-  else fail "model unsupported $reason: status=$status calls=[$calls]"; fi
-done
-for flag in installed runs_on_this_cpu gpu_available; do
-  case "$flag" in installed) reason=absent ;; runs_on_this_cpu) reason=cpu ;; gpu_available) reason=gpu ;; esac
-  model_world "$reason"
-  model_copy "no-$flag" " and row[\"$flag\"]" ''
-  model_run "control-$flag" "$control" whisper:base.en
-  if [[ $status == 0 ]] && ! grep -q $'\tparakeet:' "$TMP_ROOT/choices"; then fail "control model $flag still excludes ONNX"; else ok "control model $flag turns unsupported-build case red"; fi
-done
-# shellcheck disable=SC2016 # source text, not an expansion in this test
-model_copy no-override '  VOXTYPE_ENGINE="$engine" ' '  '
-model_world whisper
-model_run no-override "$control" parakeet:parakeet-tdt-0.6b-v3
-if [[ $status == 0 && $calls == *"$download"* ]]; then fail "control model missing selected engine still downloads"; else ok "control selected-engine override turns switching case red"; fi
-model_world whisper
-printf '1\n' >"$TMP_ROOT/system-no-change"
-model_run no-change "$model_screen" parakeet:parakeet-tdt-0.6b-v3
-if [[ $status == 1 && $calls != *"$download"* ]]; then ok "model refuses a system step that did not enable its engine"; else fail "model unchanged engine: status=$status calls=[$calls]"; fi
-# shellcheck disable=SC2016
-model_copy no-verify '  [[ $compiled == yes ]] || {' '  true || {'
-model_run no-verify "$control" parakeet:parakeet-tdt-0.6b-v3
-if [[ $status == 1 && $calls != *"$download"* ]]; then fail "control model skipped verification still refuses"; else ok "control enabled-engine verification turns unchanged-engine case red"; fi
-for failure in choose system download models engines variants onnx; do
-  model_world whisper
+model_copy cloud 'engine.get("location") != "local" or ' ''
+model_run cloud "$control" base.en
+if model_choices 2>/dev/null; then fail "control still excludes cloud"; else ok "control detects an exposed cloud engine"; fi
+for failure in choose download models engines; do
+  model_world
   case "$failure" in
     choose) printf '130\n' >"$TMP_ROOT/choose-exit"; expected_status=130 ;;
-    system) printf '1\n' >"$TMP_ROOT/system-exit"; expected_status=1 ;;
     download) printf '1\n' >"$TMP_ROOT/download-exit"; expected_status=1 ;;
     *) printf '1\n' >"$TMP_ROOT/info-exit-$failure"; expected_status=1 ;;
   esac
-  model_run "failed-$failure" "$model_screen" parakeet:parakeet-tdt-0.6b-v3
+  model_run "failed-$failure" "$model_screen" base.en
   if [[ $status == "$expected_status" && ( $failure == download || $calls != *"$download"* ) ]]; then ok "model $failure failure stops before further changes"; else fail "model $failure: status=$status calls=[$calls]"; fi
 done
+model_world
+printf '[]\n' >"$TMP_ROOT/engines.json"
+model_run empty "$model_screen" base.en
+if [[ $status == 1 && $calls == "$model_read" && ! -e $TMP_ROOT/choices ]]; then ok "the empty catalog refuses activation"; else fail "empty catalog: status=$status calls=[$calls]"; fi
+model_world
+printf 'outside.gguf\n' >"$TMP_ROOT/forged"
+model_run forged "$model_screen" base.en
+if [[ $status == 1 && $calls == "$model_read" ]]; then ok "an unlisted picker result cannot activate a model"; else fail "unlisted model: status=$status calls=[$calls]"; fi
 
 # Stop the other voxtype. Each case writes what `systemctl --user show`
 # answers, plants the unit file it names, sets what the stand-ins answer,
 # and runs the screen, which confirms unattended. Each control is a copy of
 # the screen with one rule taken out, and must turn its case red.
 stop_screen="$plugin/tui/stop-other.sh"
-show_call='systemctl --user show voxtype.service --property=LoadState,ActiveState,FragmentPath'
+show_call='voxtype --version|systemctl --user show voxtype.service --property=LoadState,ActiveState,FragmentPath'
 disable_call='systemctl --user disable --now voxtype.service'
 reload_call='systemctl --user daemon-reload'
-status_call='voxtype status --format json'
+status_call='voxtype info variants --json'
 package_unit="$TMP_ROOT/usr/lib/systemd/user/voxtype.service"
 own_unit() { printf '%s\n' "$TMP_ROOT/home-stop-$1/.config/systemd/user/voxtype.service"; } # NAME
 stop_world() { # LOAD ACTIVE FRAGMENT [SETTING...]
-  # SETTING: alt=WORD, the `alt` voxtype status reads (the read fails when
-  # absent); VERB=CODE, systemctl VERB's exit status.
+  # SETTING: pid=NUMBER or null, or VERB=CODE for a systemctl exit.
   local setting
-  rm -f -- "${TMP_ROOT:?}"/exit-* "${TMP_ROOT:?}/voxtype-alt"
+  rm -f -- "${TMP_ROOT:?}"/exit-* "${TMP_ROOT:?}/variants.json"
   printf 'LoadState=%s\nActiveState=%s\nFragmentPath=%s\n' "$1" "$2" "$3" >"$TMP_ROOT/show"
   if [[ -n $3 ]]; then mkdir -p -- "${3%/*}"; printf '[Unit]\n' >"$3"; fi
   shift 3
   for setting; do
     case "$setting" in
-      alt=*) printf '%s\n' "${setting#alt=}" >"$TMP_ROOT/voxtype-alt" ;;
+      pid=*) printf '{"daemon_pid":%s}\n' "${setting#pid=}" >"$TMP_ROOT/variants.json" ;;
       *=*) printf '%s\n' "${setting#*=}" >"$TMP_ROOT/exit-${setting%%=*}" ;;
       *) printf 'test-voice-tui: setting=%s\n' "$setting" >&2; exit 2 ;;
     esac
@@ -345,40 +300,40 @@ if package_kept; then fail "control path check: the copy that removes any unit f
 # while one still answers.
 inactive_unit="$(own_unit inactive)"
 inactive_refused() {
-  [[ $status == 1 && $first_err == 'vgs-voice: refused: unit=not-running load=loaded active=inactive daemon=idle' && $calls == "$show_call|$status_call" && -f $inactive_unit ]]
+  [[ $status == 1 && $first_err == 'vgs-voice: refused: unit=not-running load=loaded active=inactive daemon=elsewhere' && $calls == "$show_call|$status_call" && -f $inactive_unit ]]
 }
-stop_run inactive "$stop_screen" loaded inactive "$inactive_unit" alt=idle
+stop_run inactive "$stop_screen" loaded inactive "$inactive_unit" pid=123
 if inactive_refused; then ok "stop-other keeps an inactive own unit and refuses while another daemon answers"; else fail "stop-other inactive unit: status=$status calls=[$calls] err=$(cat "$TMP_ROOT/err")"; fi
 
 stop_copy noactive 'active | activating | reloading) service_runs=true ;;' '*) service_runs=true ;;'
 inactive_unit="$(own_unit inactive-control)"
-stop_run inactive-control "$control" loaded inactive "$inactive_unit" alt=idle
+stop_run inactive-control "$control" loaded inactive "$inactive_unit" pid=123
 if inactive_refused; then fail "control active check: the copy that acts on an inactive unit still kept its file"; else ok "control active check turns the inactive-unit case red (calls=[$calls])"; fi
 
-# No voxtype unit at all: once the daemon reads stopped the place is free,
+# No voxtype unit at all: once the inventory reports no daemon the place is free,
 # and exit 0 has the core start its own; while a daemon answers, or its
 # status cannot be read, the screen refuses.
-stop_run gone "$stop_screen" not-found inactive "" alt=stopped
+stop_run gone "$stop_screen" not-found inactive "" pid=null
 if [[ $status == 0 && $calls == "$show_call|$status_call" ]]; then ok "stop-other with no unit and no daemon running ends with 0 and changes nothing"; else fail "stop-other no unit, stopped: status=$status calls=[$calls] err=$(cat "$TMP_ROOT/err")"; fi
 
 elsewhere_refused() { # DAEMON
   [[ $status == 1 && $first_err == "vgs-voice: refused: unit=not-running load=not-found active=inactive daemon=$1" && $calls == "$show_call|$status_call" ]]
 }
-stop_run elsewhere "$stop_screen" not-found inactive "" alt=idle
-if elsewhere_refused idle; then ok "stop-other with no unit refuses with one keyed line while another daemon answers"; else fail "stop-other no unit, idle: status=$status calls=[$calls] err=$(cat "$TMP_ROOT/err")"; fi
+stop_run elsewhere "$stop_screen" not-found inactive "" pid=123
+if elsewhere_refused elsewhere; then ok "stop-other with no unit refuses with one keyed line while another daemon answers"; else fail "stop-other no unit, elsewhere: status=$status calls=[$calls] err=$(cat "$TMP_ROOT/err")"; fi
 
 stop_run unanswered "$stop_screen" not-found inactive ""
 if elsewhere_refused unread; then ok "stop-other with no unit refuses with one keyed line when the daemon's status cannot be read"; else fail "stop-other no unit, unread status: status=$status calls=[$calls] err=$(cat "$TMP_ROOT/err")"; fi
 
 # shellcheck disable=SC2016 # the needle and its replacement are source text
 stop_copy noread 'if [[ $service_runs != true ]]; then' $'if [[ $service_runs != true ]]; then\n  exit 0'
-stop_run elsewhere-noread "$control" not-found inactive "" alt=idle
-if elsewhere_refused idle; then fail "control status read: the copy that ends with 0 unread still refused"; else ok "control status read turns the no-unit idle case red (status=$status)"; fi
+stop_run elsewhere-noread "$control" not-found inactive "" pid=123
+if elsewhere_refused elsewhere; then fail "control status read: the copy that ends with 0 unread still refused"; else ok "control status read turns the no-unit live daemon case red (status=$status)"; fi
 
 # shellcheck disable=SC2016 # the needle and its replacement are source text
 stop_copy nogate 'if [[ $service_runs != true ]]; then' 'if false; then'
-stop_run elsewhere-nogate "$control" not-found inactive "" alt=idle
-if elsewhere_refused idle; then fail "control unit check: the copy without the check still refused cleanly"; else ok "control unit check turns the no-unit idle case red (status=$status calls=[$calls])"; fi
+stop_run elsewhere-nogate "$control" not-found inactive "" pid=123
+if elsewhere_refused elsewhere; then fail "control unit check: the copy without the check still refused cleanly"; else ok "control unit check turns the no-unit idle case red (status=$status calls=[$calls])"; fi
 
 stop_run unread "$stop_screen" "" "" "" show=1
 if [[ $status == 1 && $first_err == 'vgs-voice: refused: unit=unread' && $calls == "$show_call" ]]; then ok "stop-other refuses with one keyed line when systemctl cannot answer"; else fail "stop-other unread: status=$status calls=[$calls] err=$(cat "$TMP_ROOT/err")"; fi
@@ -454,6 +409,18 @@ SH
 chmod 755 "$asked_no/gum"
 script_bin="$(command -v script)"
 bash_bin="$(command -v bash)"
+for screen in configure model; do
+  home="$TMP_ROOT/home-link-$screen"
+  mkdir -p -- "$home/.config/voxtype"
+  ln -s -- "$TMP_ROOT/linked" "$home/.config/voxtype/config.toml"
+  : >"$TMP_ROOT/calls"
+  rm -f -- "$TMP_ROOT/asked"
+  status=0
+  env -i PATH="$asked_no" HOME="$home" XDG_CONFIG_HOME="$home/.config" SHELL="$bash_bin" VGS_TUI_LIB="$repo/bin/lib/tui.sh" VGS_PLUGIN_DIR="$plugin" "$script_bin" -qec "$(printf '%q ' "$bash_bin" "$plugin/tui/$screen.sh")" /dev/null </dev/null >"$TMP_ROOT/out" 2>&1 || status=$?
+  if [[ $status == 0 && $(cat "$TMP_ROOT/calls") == 'voxtype --version' && -f $TMP_ROOT/asked && -L $home/.config/voxtype/config.toml ]]; then
+    ok "$screen stops before a symlink change when declined"
+  else fail "$screen symlink: status=$status calls=[$(cat "$TMP_ROOT/calls")]"; fi
+done
 stop_on_terminal() { # NAME SCRIPT FRAGMENT
   local home="$TMP_ROOT/home-stop-$1"
   stop_world loaded active "$3"
