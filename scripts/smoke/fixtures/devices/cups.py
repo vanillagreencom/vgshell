@@ -42,7 +42,7 @@ printer and no subscription on a network where nothing announces itself:
    "subscriptions": {"next": 1, "live": [], "cancelled": [],
                      "owners": {"<id>": "<user>"}}}
 
-lpstat takes `-r` alone and prints lpstat.c's line for the scheduler.
+lpstat takes `-r -d` and prints lpstat.c's scheduler and default lines.
 ipptool takes the plugin's ipp/ test files by name, with their -d variables,
 and prints what ipptool.c writes: the CUPS test report under -t, and under
 -c a header row and one row per printer or job. ipp/list.test is the world's
@@ -50,11 +50,12 @@ printers, default and jobs, where no printer and no default are an answer
 with no row. ipp/settings.test is a printer's settings; a paper size or
 two-sided default of the queue's own comes before the driver's under the same
 name, which ipptool reports as a failure and prints whole. ipp/online.test
-goes to a printer, which answers unless it is unreachable. The others are a
-subscription's id from "next", a renewal of a live id, and a cancel that
+goes to a printer, which answers unless it is unreachable. As in ipptool
+2.4.21, a socket path in the URI host is a bad address.
+
+The printers-subscription stand-in gives a subscription's id from "next", a renewal of a live id, and a cancel that
 moves a live id to "cancelled"; any other id fails. A subscription's owner
-is the caller when its test file sends requesting-user-name $user, else
-"anonymous", as cupsd records it, and a renewal or cancel passes only for
+is the caller, and a renewal or cancel passes only for
 its owner over the domain socket, where cupsd authenticates the peer by
 PeerCred: the stock policy's `Require user @OWNER @SYSTEM`. With "down" a
 request to the scheduler fails as a refused connection.
@@ -122,10 +123,15 @@ def append(path, value):
 # ---------------------------------------------------------------- lpstat
 
 def lpstat(state, argv):
-    if argv != ["-r"]:
+    if argv != ["-r", "-d"]:
         print(f"stand-in: name=lpstat argv={json.dumps(argv)} reason=unsupported", file=sys.stderr)
         sys.exit(1)
-    print("scheduler is not running" if load(state)["down"] else "scheduler is running")
+    doc = load(state)
+    if doc["down"]:
+        print("scheduler is not running")
+        return
+    print("scheduler is running")
+    print(f'system default destination: {doc["default"]}' if doc["default"] else "no system default destination")
 
 
 # ---------------------------------------------------------------- ippfind
@@ -164,8 +170,12 @@ def ipptool(state, argv):
     if len(positional) != 2:
         print("stand-in: name=ipptool usage=URI FILE", file=sys.stderr)
         sys.exit(1)
+    uri, file = positional
+    if uri.lower().startswith(("ipp://%2f", "ipp:///")):
+        print(f'ipptool: Bad URI "{uri}".', file=sys.stderr)
+        sys.exit(1)
     doc = load(state)
-    test = os.path.basename(positional[1])
+    test = os.path.basename(file)
     if test == "online.test":
         online(doc, positional[0])
         return
@@ -176,46 +186,42 @@ def ipptool(state, argv):
         list_tables(doc)
         return
     print(f'"{test}":')
-    subs = doc["subscriptions"]
-    owners = subs.setdefault("owners", {})
-    # cupsd authenticates a peer by PeerCred only on its domain socket; a
-    # TCP client is no user the owner rule admits.
-    peer = getpass.getuser() if positional[0].lower().startswith(("ipp://%2f", "ipp:///")) else ""
     if test == "settings.test":
         printer_settings(doc, names.get("printer", ""))
         return
-    if test == "subscribe.test":
-        if names.get("recipient") != "dbus://":
-            report("Create a printer subscription", False)
+    print(f"stand-in: name=ipptool test={test} reason=unknown", file=sys.stderr)
+    sys.exit(1)
+
+
+def subscription(state, argv):
+    """The disposable copy's printers-subscription, with no host socket."""
+    append(os.path.join(state, "calls", "printers-subscription.calls"), argv)
+    socket, seconds, action, identifier, lease = argv
+    doc = load(state)
+    if doc["down"] or socket != "/run/cups/cups.sock" or int(seconds) <= 0 or int(lease) <= 0:
+        sys.exit("connect failed")
+    subs = doc["subscriptions"]
+    owners = subs.setdefault("owners", {})
+    peer = getpass.getuser()
+    sub_id = int(identifier)
+    if action == "create" and sub_id == 0:
         sub_id = subs["next"]
         subs["next"] += 1
         subs["live"].append(sub_id)
-        # cupsd records requesting-user-name as an unauthenticated
-        # subscription's owner, else "anonymous".
-        sends_user = "ATTR name requesting-user-name $user" in open(positional[1]).read()
-        owners[str(sub_id)] = getpass.getuser() if sends_user else "anonymous"
+        owners[str(sub_id)] = peer
         save(state, doc)
-        report("Create a printer subscription", True)
-        print(f"        notify-subscription-id (integer) = {sub_id}")
+        print(sub_id)
         return
-    sub_id = int(names.get("id", "0"))
-    # The stock policy's `Require user @OWNER @SYSTEM` for Renew and Cancel.
-    if test in ("renew.test", "cancel.test") and (peer == "" or owners.get(str(sub_id)) != peer):
-        report("Renew the subscription" if test == "renew.test" else "Cancel the subscription", False)
-    if test == "renew.test":
-        report("Renew the subscription", sub_id in subs["live"])
+    if sub_id not in subs["live"] or owners.get(str(sub_id)) != peer:
+        sys.exit("subscription refused")
+    if action == "renew":
         return
-    if test == "cancel.test":
-        if sub_id in subs["live"]:
-            subs["live"].remove(sub_id)
-            subs["cancelled"].append(sub_id)
-            save(state, doc)
-            report("Cancel the subscription", True)
-        else:
-            report("Cancel the subscription", False)
+    if action == "cancel":
+        subs["live"].remove(sub_id)
+        subs["cancelled"].append(sub_id)
+        save(state, doc)
         return
-    print(f"stand-in: name=ipptool test={test} reason=unknown", file=sys.stderr)
-    sys.exit(1)
+    sys.exit("unknown subscription request")
 
 
 def attribute_text(value):
@@ -450,6 +456,12 @@ def uninstalled(source, dest):
 
 
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == "ipptool":
+        ipptool(sys.argv[2], json.loads(sys.argv[3]))
+        return
+    if len(sys.argv) == 8 and sys.argv[1] == "subscription":
+        subscription(sys.argv[2], sys.argv[3:])
+        return
     if len(sys.argv) == 4 and sys.argv[1] == "uninstalled":
         uninstalled(sys.argv[2], sys.argv[3])
         return

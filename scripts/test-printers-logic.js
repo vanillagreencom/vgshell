@@ -6,6 +6,8 @@
 // for the search, over the text ippAttributeString writes. bin/printers-change
 // runs against a bus this test serves. Each control below plants one defect
 // in a copy of the logic; the suite must turn red on every one.
+// loads: scripts/smoke/fixtures/devices/cups.py -- the test executes the CUPS stand-in directly
+// loads: shell/plugins/vgs.printers/ipp/list.test -- ipptool reads this file inside the private network namespace
 // loads: bin/lib/dbus_wire.py -- the served bus and bin/printers-change import it from a folder they are given
 "use strict";
 const fs = require("fs");
@@ -84,7 +86,7 @@ function suite(logic) {
                 target: "ipp://localhost/printers/Lab", shared: "no-value", uri: "usb://Brother/HL", isDefault: false, jobs: [{ id: 7, title: "Two lines", owner: "ana", held: false, kb: 1 }] }, hall] }],
         ["a state CUPS does not name", 0, list([HALL.replace(",idle,", ",7,")], [], []), { state: "failed", running: true, reason: "printer" }]
     ]) assert.deepEqual(plain(logic.listReading(code, text)), want, name);
-    for (const [line, want] of [["scheduler is running\n", "running"], ["scheduler is not running\n", "down"], ["", "failed"], ["lpstat: other\n", "failed"]])
+    for (const [line, want] of [["scheduler is running\nno system default destination\n", "running"], ["scheduler is running\nsystem default destination: Lab\n", "running"], ["scheduler is not running\n", "down"], ["", "failed"], ["lpstat: other\n", "failed"]])
         assert.equal(logic.schedulerReading(line).state, want, JSON.stringify(line));
 
     // A printer's settings.
@@ -353,6 +355,97 @@ async function changes(scratch) {
     assert.match(none.stdout, /^change=failed problem=failed call=connect /, "no bus");
 }
 
+// A private socket receives lpstat's request before the loopback listener
+// can answer ipptool. The queue is idle, with no default or waiting jobs.
+const LIST_SERVER = String.raw`
+import http.server, json, os, pathlib, socketserver, struct, subprocess, sys, threading
+
+pathlib.Path("/etc/hosts").write_text("127.0.0.1 localhost\n")
+subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
+
+def attribute(tag, name, value):
+    return bytes([tag]) + struct.pack("!H", len(name)) + name + struct.pack("!H", len(value)) + value
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def address_string(self):
+        return "private"
+
+    def do_POST(self):
+        req = self.rfile.read(int(self.headers["Content-Length"]))
+        operation = int.from_bytes(req[2:4], "big")
+        if self.server is socket_server and not active.is_set():
+            listener.server_activate()
+            threading.Thread(target=listener.serve_forever, daemon=True).start()
+            active.set()
+        status = b"\4\6" if operation == 0x4001 else b"\0\0"
+        body = req[:2] + status + req[4:8] + b"\1"
+        body += attribute(0x47, b"attributes-charset", b"utf-8")
+        body += attribute(0x48, b"attributes-natural-language", b"en")
+        if operation == 0x4002:
+            body += b"\4" + attribute(0x42, b"printer-name", b"Lab")
+            body += attribute(0x23, b"printer-state", b"\0\0\0\3")
+            body += attribute(0x22, b"printer-is-accepting-jobs", b"\1")
+            body += attribute(0x45, b"printer-uri-supported", b"ipp://localhost/printers/Lab")
+        body += b"\3"
+        self.send_response(200)
+        self.send_header("Content-Type", "application/ipp")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+# A socket-activated service can accept a connection before it starts
+# listening on TCP. Open TCP only on the first actual IPP request.
+active = threading.Event()
+socket_path = pathlib.Path(os.environ["CUPS_SERVER"])
+socket_path.parent.mkdir(parents=True, exist_ok=True)
+with socketserver.UnixStreamServer(str(socket_path), Handler) as socket_server, \
+        http.server.HTTPServer(("127.0.0.1", 631), Handler, bind_and_activate=False) as listener:
+    listener.server_bind()
+    threading.Thread(target=socket_server.serve_forever, daemon=True).start()
+    scheduler = subprocess.run(json.loads(sys.argv[1]), capture_output=True, text=True, timeout=4)
+    print(scheduler.stdout, scheduler.stderr, file=sys.stderr)
+    if scheduler.returncode or not scheduler.stdout.startswith("scheduler is running\n"):
+        sys.exit("scheduler check failed")
+    if not active.is_set():
+        sys.exit("scheduler check returned before an IPP request opened the listener")
+    sys.exit(subprocess.run(sys.argv[2:], timeout=5).returncode)
+`;
+
+function address(logic, scratch) {
+    const test = path.join(plugin, "ipp/list.test");
+    const argv = plain(logic.ippArgv("-c", test, {}));
+    const fixture = path.join(repo, "scripts/smoke/fixtures/devices/cups.py");
+    const bad = "ipp://%2Frun%2Fcups%2Fcups.sock/";
+    const fake = args => spawnSync("python3", ["-I", fixture, "ipptool", scratch, JSON.stringify(args)], { encoding: "utf8" });
+    const refused = fake(["-c", bad, test]);
+    assert.equal(refused.status, 1);
+    assert.equal(refused.stderr.trim(), 'ipptool: Bad URI "' + bad + '".');
+    assert.equal(logic.CUPS_URI, "ipp://localhost/");
+    const accepted = fake(argv.slice(1));
+    assert.equal(logic.listReading(accepted.status, accepted.stdout).state, "read", accepted.stderr);
+    if (!fs.existsSync("/usr/bin/ipptool") || !fs.existsSync("/usr/bin/lpstat")) {
+        console.log("printers-logic: installed ipptool or lpstat unavailable");
+        return;
+    }
+    const run = spawnSync("/usr/bin/bwrap", [
+        "--unshare-user", "--uid", "0", "--gid", "0", "--unshare-net", "--die-with-parent",
+        "--cap-add", "CAP_NET_ADMIN", "--cap-add", "CAP_NET_BIND_SERVICE",
+        "--clearenv", "--setenv", "PATH", "/usr/bin", "--setenv", "HOME", "/run", "--setenv", "LC_ALL", "C",
+        "--setenv", "CUPS_SERVER", logic.CUPS_SOCKET, "--ro-bind", "/usr", "/usr",
+        "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib", "/lib64", "--symlink", "usr/bin", "/bin",
+        "--dev", "/dev", "--dir", "/etc", "--dir", "/run", "--ro-bind", test, test,
+        "python3", "-I", "-c", LIST_SERVER, JSON.stringify(logic.SCHEDULER_ARGV), ...argv
+    ], { encoding: "utf8", timeout: 15000 });
+    assert.equal(run.status, 0, run.stderr);
+    const result = logic.listReading(run.status, run.stdout);
+    assert.equal(result.state, "read", run.stdout);
+    assert.deepEqual(plain(result.printers.map(printer => printer.name)), ["Lab"]);
+    assert.equal(result.printers[0].isDefault, false);
+    console.log("printers-logic: real lpstat activated the listener, ipptool read Lab with no default, stand-in rejected the socket URI");
+}
+
 // The limit of the question to a printer, against an ipptool that ignores
 // TERM and would end by itself long after it.
 function online(logic, scratch) {
@@ -367,6 +460,7 @@ assert.equal(judged.manifest.capabilities.includes("run"), false, "the core refu
 
 suite(load(file));
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "printers-logic-"));
+address(load(file), scratch);
 online(load(file), scratch);
 changes(scratch).then(() => {
     const source = fs.readFileSync(file, "utf8");

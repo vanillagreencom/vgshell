@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""One IPP subscription request for printers-watch, over cupsd’s Unix socket."""
+
+import ctypes as c
+import os
+import pwd
+import socket
+import sys
+
+try:
+    cups = c.CDLL("libcups.so.2")
+except OSError:
+    raise SystemExit("printers-subscription: missing=libcups.so.2")
+
+P, S, I = c.c_void_p, c.c_char_p, c.c_int
+# Signatures and enum values from CUPS 2.4.21 cups/{http,ipp,cups}.h.
+for name, result, args in [
+    ("httpConnect2", P, [S, I, P, I, I, I, I, P]),
+    ("httpSetTimeout", None, [P, c.c_double, P, P]),
+    ("httpClose", None, [P]),
+    ("ippNewRequest", P, [I]),
+    ("ippAddString", P, [P, I, I, S, S, S]),
+    ("ippAddStrings", P, [P, I, I, S, I, S, c.POINTER(S)]),
+    ("ippAddInteger", P, [P, I, I, S, I]),
+    ("cupsDoRequest", P, [P, P, S]),
+    ("ippGetStatusCode", I, [P]),
+    ("ippFindAttribute", P, [P, S, I]),
+    ("ippGetInteger", I, [P, I]),
+    ("ippDelete", None, [P]),
+    ("cupsLastErrorString", S, []),
+]:
+    function = getattr(cups, name)
+    function.restype = result
+    function.argtypes = args
+
+path, seconds, action, identifier, lease = sys.argv[1:]
+if not path.startswith("/"):
+    raise SystemExit("expected a Unix socket path")
+operation = {"create": 0x16, "renew": 0x1a, "cancel": 0x1b}[action]
+sub_id = int(identifier)
+http = cups.httpConnect2(os.fsencode(path), 631, None, socket.AF_UNIX, 0, 1, int(seconds) * 1000, None)
+if not http:
+    raise SystemExit("connect failed")
+cups.httpSetTimeout(http, float(seconds), None, None)
+req = cups.ippNewRequest(operation)
+if not req:
+    raise SystemExit("request allocation failed")
+cups.ippAddString(req, 1, 0x45, b"printer-uri", None, b"ipp://localhost/")
+cups.ippAddString(req, 1, 0x42, b"requesting-user-name", None, pwd.getpwuid(os.getuid()).pw_name.encode())
+if sub_id:
+    cups.ippAddInteger(req, 1, 0x21, b"notify-subscription-id", sub_id)
+else:
+    cups.ippAddString(req, 6, 0x45, b"notify-recipient-uri", None, b"dbus://")
+    events = [b"printer-added", b"printer-deleted", b"printer-modified", b"printer-state-changed",
+              b"job-created", b"job-completed", b"job-stopped"]
+    cups.ippAddStrings(req, 6, 0x44, b"notify-events", len(events), None, (S * len(events))(*events))
+if action != "cancel":
+    cups.ippAddInteger(req, 6, 0x21, b"notify-lease-duration", int(lease))
+reply = cups.cupsDoRequest(http, req, b"/")
+if not reply or cups.ippGetStatusCode(reply):
+    raise SystemExit(cups.cupsLastErrorString().decode())
+if action == "create":
+    attr = cups.ippFindAttribute(reply, b"notify-subscription-id", 0x21)
+    if not attr or (sub_id := cups.ippGetInteger(attr, 0)) <= 0:
+        raise SystemExit("missing subscription id")
+    print(sub_id)
+cups.ippDelete(reply)
+cups.httpClose(http)

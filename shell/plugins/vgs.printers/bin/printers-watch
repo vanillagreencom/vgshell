@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # printers-watch: vgs.printers's change listener, run by the service as
-#   printers-watch URI
-# while the Printers section is shown. URI is the scheduler ipptool asks,
-# PrintersLogic.CUPS_URI: cupsd's domain socket, where it authenticates
+#   printers-watch SOCKET
+# while the Printers section is shown. SOCKET is PrintersLogic.CUPS_SOCKET,
+# cupsd's domain socket, where it authenticates
 # the subscription's owner for the renewal and the cancel.
 # It asks CUPS for one subscription to printer and job events whose
 # recipient is `dbus://`, CUPS's dbus notifier, and listens on the system
@@ -18,7 +18,7 @@
 # CUPS ends by itself. Its EXIT trap cancels the subscription and ends
 # dbus-monitor, which also runs under pdeathsig TERM from the watch, so a
 # closed section or a disable leaves neither behind; a cancel CUPS refuses
-# prints `printers-watch: cancel=failed id=<id>` and ipptool's output on
+# prints `printers-watch: cancel=failed id=<id>` and the CUPS error on
 # stderr, which the service logs.
 #
 # A socket-activated cupsd (`cupsd -l`) exits after IdleExitTimeout with no
@@ -30,7 +30,7 @@
 #
 # Quickshell ends a removed service's child with SIGKILL, which runs no
 # trap (the comment at vgs.network's joinHelper states it), so the watch
-# runs one level down, `printers-watch --held PARENT URI`, under setpriv's
+# runs one level down, `printers-watch --held PARENT SOCKET`, under setpriv's
 # pdeathsig TERM from this first process: the SIGKILL of the first ends
 # the second with TERM, and its trap runs. The first forwards TERM, INT and
 # HUP and exits with the second's status. A second whose parent is gone
@@ -46,7 +46,7 @@
 # bus's NameAcquired, which dbus-monitor prints only once its match is
 # added; then it asks CUPS for the subscription, and `ready` follows.
 #
-# Refusals, one keyed line on stderr, then ipptool's own output where it
+# Refusals, one keyed line on stderr, then the CUPS error where it
 # has one:
 #   printers-watch: refused: parent=gone           exit 1
 #   printers-watch: refused: monitor=silent        exit 1, no first line in 2 s
@@ -59,11 +59,10 @@
 set -euo pipefail
 
 self="$(readlink -f -- "${BASH_SOURCE[0]}")"
-tests="${self%/bin/*}/ipp"
 lease_s=600
 
 if [[ ${1-} != --held ]]; then
-  setpriv --pdeathsig TERM -- "$self" --held "$$" "${1:?printers-watch: URI}" </dev/null &
+  setpriv --pdeathsig TERM -- "$self" --held "$$" "${1:?printers-watch: SOCKET}" </dev/null &
   held=$!
   # An explicit redirection keeps the pipe, not /dev/null, on its stdin.
   cat <&0 >/dev/null &
@@ -90,18 +89,24 @@ if [[ ${1-} != --held ]]; then
 fi
 
 [[ $PPID == "${2-}" ]] || { printf 'printers-watch: refused: parent=gone\n' >&2; exit 1; }
-uri="$3"
+socket="$3"
+
+# ipptool 2.4.21 rejects an encoded socket host. Use libcups directly:
+# the URI names the scheduler, the connection carries the owner's PeerCred.
+# One process per request also closes the connection across cupsd idle exits.
+subscription_request() {
+  env --block-signal=TERM,INT,HUP -- timeout --foreground -s KILL "$1" python3 -I "${self%/*}/printers-subscription" "$socket" "$1" "$2" "$3" "$lease_s"
+}
 
 subscription=""
 monitor_pid=""
 cleanup() {
   local reply
-  # ipptool installs its own TERM handler, replacing inherited SIG_IGN.
   # An exec preserves the signal mask (signal(7)); block cleanup signals
   # only in the cancel command. Its four-second timeout leaves room for
   # the result before the engine's five-second group KILL.
   trap '' TERM INT HUP
-  if [[ -n $subscription ]] && ! reply="$(env --block-signal=TERM,INT,HUP -- ipptool -T 4 -t -d "id=$subscription" "$uri" "$tests/cancel.test" 2>&1)"; then
+  if [[ -n $subscription ]] && ! reply="$(subscription_request 4 cancel "$subscription" 2>&1)"; then
     printf 'printers-watch: cancel=failed id=%s\n%s\n' "$subscription" "$reply" >&2
   fi
   # MONITOR is this held watch's only asynchronous job. It may already
@@ -134,12 +139,12 @@ if ! IFS= read -r -t 2 line <&"$monitor_fd"; then
   exit 1
 fi
 
-if ! reply="$(ipptool -T 10 -t -d recipient=dbus:// -d "lease=$lease_s" "$uri" "$tests/subscribe.test" 2>&1)" ||
-  [[ ! $reply =~ notify-subscription-id\ \(integer\)\ =\ ([0-9]+) ]]; then
+if ! reply="$(subscription_request 10 create 0 2>&1)" ||
+  [[ ! $reply =~ ^[1-9][0-9]*$ ]]; then
   printf 'printers-watch: refused: subscribe=failed\n%s\n' "$reply" >&2
   exit 2
 fi
-subscription="${BASH_REMATCH[1]}"
+subscription="$reply"
 echo "ready subscription=$subscription"
 
 renew_at=$((SECONDS + lease_s / 2))
@@ -156,7 +161,7 @@ while :; do
     # Past 128 the wait timed out; below it dbus-monitor's output ended.
     ((status > 128)) || monitor_exit
   fi
-  if ! reply="$(ipptool -T 10 -t -d "id=$subscription" -d "lease=$lease_s" "$uri" "$tests/renew.test" 2>&1)"; then
+  if ! reply="$(subscription_request 10 renew "$subscription" 2>&1)"; then
     printf 'printers-watch: refused: renew=failed id=%s\n%s\n' "$subscription" "$reply" >&2
     exit 3
   fi

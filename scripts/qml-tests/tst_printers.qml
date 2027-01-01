@@ -16,7 +16,8 @@ TestCase {
     }
 
     function answerRead() {
-        process("lpstat").finish(0, 0, "scheduler is running\n");
+        compare(process("lpstat").command, ["lpstat", "-r", "-d"]);
+        process("lpstat").finish(0, 0, "scheduler is running\nno system default destination\n");
         process("ipptool").finish(0, 0,
             "printer-name,printer-info,printer-state,printer-state-reasons,printer-state-message,printer-is-accepting-jobs,printer-uri-supported,printer-dns-sd-name,device-uri\n" +
             "printer-name\njob-id,job-name,job-originating-user-name,job-printer-uri,job-state,job-k-octets\n");

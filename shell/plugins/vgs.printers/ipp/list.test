@@ -2,7 +2,7 @@
 # this order: a header row, then one row per printer or job. CUPS answers
 # not-found for no printer and for no default.
 #
-#   ipptool -c ipp://%2Frun%2Fcups%2Fcups.sock/ list.test
+#   ipptool -c ipp://localhost/ list.test
 {
 	NAME "List the printers"
 	OPERATION CUPS-Get-Printers

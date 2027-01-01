@@ -17,6 +17,7 @@
     {"command": "ippfind", "packages": {"pacman": "cups", "apt": "cups-ipp-utils", "dnf": "cups-ipptool", "nix": "cups"}, "optional": true, "purpose": "Finds the printers on your network"},
     {"command": "dbus-monitor", "packages": {"pacman": "dbus", "apt": "dbus-bin", "dnf": "dbus-tools", "nix": "dbus"}, "purpose": "Receives the printer changes the printing service reports"},
     {"dbus": {"bus": "system", "name": "org.opensuse.CupsPkHelper.Mechanism", "label": "Printer helper"}, "packages": {"pacman": "cups-pk-helper", "apt": "cups-pk-helper", "dnf": "cups-pk-helper", "nix": "cups-pk-helper"}, "optional": true, "purpose": "The printer helper, which adds, removes and changes printers after you give permission"},
+    {"command": "python3", "packages": {"pacman": "python", "apt": "python3", "dnf": "python3", "nix": "python3"}, "optional": true, "purpose": "Keeps the printer list up to date while you have it open"},
     {"command": "ipp-usb", "packages": {"pacman": "ipp-usb", "apt": "ipp-usb", "dnf": "ipp-usb", "nix": "ipp-usb"}, "optional": true, "purpose": "Finds printers connected by USB"}
   ],
   "systemSteps": ["service-cups"],

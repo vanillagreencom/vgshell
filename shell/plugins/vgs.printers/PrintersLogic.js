@@ -14,14 +14,15 @@ var CUPS_COMMANDS = ["lpstat", "ipptool", "ippfind"];
 // cupsd's local domain socket, CUPS's own default server: every read asks
 // this computer's service, whatever server the user's environment names.
 var CUPS_SOCKET = "/run/cups/cups.sock";
-// The socket as an ipp URI: ipptool decodes the host (httpSeparateURI with
-// HTTP_URI_CODING_ALL) and connects to a host that starts with `/` as a
-// domain socket (httpAddrGetList). There cupsd authenticates the peer by
-// PeerCred, so the subscription's owner may renew and cancel it under the
-// stock `Require user @OWNER @SYSTEM` policy, which refuses an
-// unauthenticated TCP client; the same socket starts a socket-activated
-// cupsd.
-var CUPS_URI = "ipp://%2Frun%2Fcups%2Fcups.sock/";
+// ipptool 2.4.21 rejects a socket path encoded as a URI host. The list
+// and settings need only a local read. The watch connects to CUPS_SOCKET
+// directly so cupsd can authenticate the subscription owner by PeerCred.
+var CUPS_URI = "ipp://localhost/";
+// lpstat -r only connects to CUPS_SERVER (lpstat.c, show_scheduler).
+// A socket-activated cupsd can accept that connection before its TCP
+// listener is ready. -d asks for the default over the socket first. Its
+// answer is immaterial: list.test reads the system default with the queues.
+var SCHEDULER_ARGV = ["lpstat", "-r", "-d"];
 // How long one ipptool request to CUPS may take, in seconds.
 var IPP_TIMEOUT_S = 10;
 // How long a printer may take to answer before it reads Offline, and how
@@ -138,7 +139,7 @@ var LIST_TABLES = [
 ];
 var PRINTER_STATES = { "idle": "idle", "processing": "printing", "stopped": "stopped" };
 
-// What `lpstat -r` printed: { state: "running" }, { state: "down" }, or a
+// What the first line of `lpstat -r -d` says: { state: "running" }, { state: "down" }, or a
 // failed reading for any other line.
 function schedulerReading(stdout) {
     var line = String(stdout).split("\n")[0];

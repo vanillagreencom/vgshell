@@ -36,7 +36,7 @@ import "PrintersLogic.js" as Logic
 // process but one that ends by itself; the last lease's end stops the watcher, whose own trap
 // cancels the subscription.
 //
-// A read is `lpstat -r` for whether the service runs, then ipptool over
+// A read is `lpstat -r -d` for whether the service runs, then ipptool over
 // ipp/list.test for the printers, the default one and the waiting jobs. The
 // list is never polled. The service reads once when a view opens, when the
 // Settings page shows the plugin (`status.viewed`), after the watcher's
@@ -68,7 +68,7 @@ Item {
 
     readonly property var missing: shell === null ? [] : shell.requirements.missing
     readonly property bool cupsMissing: Logic.CUPS_COMMANDS.some(command => missing.indexOf(command) !== -1)
-    readonly property bool watchMissing: missing.indexOf("dbus-monitor") !== -1
+    readonly property bool watchMissing: missing.indexOf("dbus-monitor") !== -1 || missing.indexOf("python3") !== -1
     readonly property bool helperMissing: missing.indexOf(Logic.HELPER) !== -1
     readonly property int scans: shell === null ? 0 : shell.requirements.revision
     readonly property string step: {
@@ -170,7 +170,7 @@ Item {
             scheduler.again = true;
             return;
         }
-        scheduler.begin(["lpstat", "-r"]);
+        scheduler.begin(Logic.SCHEDULER_ARGV);
     }
 
     function readEnded(next) {
@@ -399,7 +399,7 @@ Item {
         id: watcher
         property var completion: null
         stdinEnabled: true
-        command: [root.file("bin/printers-watch"), Logic.CUPS_URI]
+        command: [root.file("bin/printers-watch"), Logic.CUPS_SOCKET]
         clearEnvironment: true
         environment: scheduler.environment
         stdout: SplitParser {

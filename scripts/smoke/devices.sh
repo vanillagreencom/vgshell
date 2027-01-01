@@ -143,6 +143,31 @@ if helper.read_text() != script:
     sys.exit("devices: Clock location fixture unavailable")
 PY
   fi
+  # The watch runs its subscription helper by path. Replace the disposable
+  # copy before the plugin snapshot so it never opens the host's CUPS socket.
+  local subscription="$repo/shell/plugins/vgs.printers/bin/printers-subscription"
+  if [[ -f $subscription ]]; then
+    [[ $repo == "$sandbox/repo" && ! -L $repo && ! -L $subscription ]] || return 1
+    "$python" - "$subscription" "$devices_fixtures/cups.py" "$devices_dir" <<'PY' || return 1
+import pathlib, sys
+helper, fixture, state = map(pathlib.Path, sys.argv[1:])
+if any(part.is_symlink() for part in helper.parents):
+    sys.exit("devices: subscription fixture requires a copied tree")
+# The service clears the environment before starting the watch.
+script = f"""#!/usr/bin/env python3
+import runpy, sys
+sys.argv[:1] = [{str(fixture)!r}, "subscription", {str(state)!r}]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+replacement = helper.with_suffix(".fixture")
+with replacement.open("x") as out:
+    out.write(script)
+replacement.chmod(0o755)
+replacement.replace(helper)
+if helper.read_text() != script:
+    sys.exit("devices: subscription fixture unavailable")
+PY
+  fi
   rm -f -- "${devices_dir:?}/cups.json"
   for name in "${device_stand_in_names[@]}"; do
     printf '#!/usr/bin/env bash\nexec %q %q %q %q "$@"\n' "$python" "$devices_fixtures/stand-in.py" "$name" "$devices_dir" >"$shim/$name"
