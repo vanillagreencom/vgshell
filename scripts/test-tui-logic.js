@@ -887,6 +887,7 @@ function sshSuite(source, compositorSource, summonHostSource, logic, check) {
         const failed = reason => ({ code: null, reason });
         const rows = [
             ["attached", { attached: true }, 0, [focus], 1, good],
+            ["attached minimized terminal", { attached: true, minimized: true }, 0, [load(path.join(CORE, "Dispatch.js")).revealFocusRequest("0xa1", true).request], 1, good],
             ["unattached", {}, 1, [], 0, good],
             ["attached with cached missing launcher", { attached: true, launcher: "missing" }, 0, [focus], 1, good],
             ["attached with unknown launcher", { attached: true, launcher: "unknown" }, 0, [focus], 1, good],
@@ -945,7 +946,8 @@ function sshSuite(source, compositorSource, summonHostSource, logic, check) {
                 Quickshell: { processId: 8111, screens: [screen] }, OverlayState: overlays, keyboardLayers: [], revealing: null,
                 Qt: { callLater: callback => calls.jobs.push(callback) }, focusedScreen: () => screen,
                 readWindows: callback => calls.jobs.push(() => callback({ ok: true,
-                    clients: [{ address: "0xa1", mapped: true, monitor: 1 }], monitors: [{ id: 1, name: screen.name }] })),
+                    clients: [{ address: "0xa1", mapped: true, monitor: 1,
+                        workspace: row.minimized ? { type: "special", name: "special:vgs-away" } : { type: "normal", name: "1" } }], monitors: [{ id: 1, name: screen.name }] })),
                 Plugins: { yieldToWindow: output => {
                     host.yieldToWindow(output);
                     if (row.releaseLayer) releaseLayer();

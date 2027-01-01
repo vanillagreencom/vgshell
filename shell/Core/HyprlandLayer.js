@@ -2134,6 +2134,11 @@ function render(sections, theme, themeName, highestScale, touchpads, touchpadFai
     }
     if (theme.groups.surfaceBlur === true) lines = lines.concat([""], surfaceBlurLines());
     lines = lines.concat([""], freezeLines());
+    // REVISIT(D171): Hyprland 0.57.2 (arrangeLayersForMonitor) gives higher
+    // orders space first. The bar still briefly narrows on remap beside a
+    // side window before it takes its place ahead of EdgeHost.
+    lines.push("", "-- The bar takes its place before every other layer that reserves space.",
+        "hl.layer_rule({ name = \"vgs:bar-order\", match = { namespace = \"^vgs:bar$\" }, order = 1 })");
     if (tapTrackerWanted(plan)) lines = lines.concat([""], tapTrackerLines());
     lines = lines.concat([""], userBindLines(theme.layerGlass === true ? theme.layerGlassConfigPath : null), [""], overlayCaptureLines(plan), [""], keyPassthroughLines(), [""], sessionLockLines());
     lines = lines.concat(textKeyboardLines(sections));

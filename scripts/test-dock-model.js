@@ -68,7 +68,9 @@ const kept = [{ name: "app-1", app: "firefox" }, { name: "app-2", app: "codium" 
 const client = (address, windowClass, rank, workspace, more) => Object.assign({ address, class: windowClass,
     title: `Title ${address}`, mapped: true, workspace: { name: workspace || "1" }, focusHistoryID: rank }, more);
 const AWAY = "special:vgs-away";
-const items = (clients, more, before) => model.items(Object.assign({ kept, clients, active: "", index }, more), before || []);
+// The core lends the classification. These fixtures name the hidden workspace.
+const isMinimized = window => window.workspace.name === AWAY;
+const items = (clients, more, before) => model.items(Object.assign({ kept, clients, active: "", index, isMinimized }, more), before || []);
 const keys = list => Array.from(list, item => item.key);
 const at = (list, key) => list.find(item => item.key === key);
 
@@ -166,7 +168,22 @@ for (const [label, clients, active, key, left, middle, menu] of [
     const item = at(items(clients, { active }), key);
     check(`left click: ${label}`, model.click(item), left);
     check(`middle click: ${label}`, model.middleClick(item), middle);
-    check(`menu: ${label}`, model.menu(item), menu);
+    check(`menu: ${label}`, model.menu(item, [], false), menu);
+}
+
+check("a display name alone does not minimize a window",
+    keys(items([client("0xa", "firefox", 0, AWAY)], { kept: [], isMinimized: () => false })), ["app:firefox"]);
+for (const [label, clients, key, target] of [
+    ["last used window", two, "app:firefox", "0xb"],
+    ["open window beside a minimized one", [one[0], allAway[1]], "app:firefox", "0xa"],
+    ["unlisted app", unlisted, "class:acme.unlisted", "0xa"],
+    ["kept app with no open window", allAway, "app:firefox", ""],
+    ["minimized window", allAway, "window:0xa", ""]
+]) {
+    const list = items(clients);
+    const actions = model.menu(at(list, key), list, true).reduce((all, group) => all.concat(group), []);
+    check("minimize: " + label, actions.filter(action => action.id === "minimize"),
+        target ? [{ id: "minimize", address: target }] : []);
 }
 
 const keptSite = items([], { kept: [{ name: "app-1", app: web }] })[0];
@@ -275,6 +292,20 @@ for (const [label, list, room, want] of [
     ["whole pixels below the room", row(5), 290, { icon: 45, gap: 9, padding: 11, separator: 4, length: 283 }],
     ["nothing", [], 1000, { icon: 48, gap: 10, padding: 12, separator: 5, length: 0 }]
 ]) check(`length: ${label}`, model.layout(list, measures, room), want);
+
+// A full-screen overlay releases the pointer over a centred edge window.
+// Hyprland's j/monitors counts the bar and a reserving dock in `reserved`.
+const output = { width: 1200, height: 800 };
+for (const [edge, reserved, x, y, want] of [
+    ["bottom", [0, 40, 0, 60], 485, 760, { x: 35, y: 20 }],
+    ["top", [0, 100, 0, 0], 485, 60, { x: 35, y: 20 }],
+    ["left", [60, 40, 0, 0], 20, 305, { x: 20, y: 35 }],
+    ["right", [0, 40, 60, 0], 1160, 305, { x: 20, y: 35 }]
+]) {
+    check("grid release on " + edge, model.gridPoint(edge, output, reserved, 300, 60, true, x, y), want);
+    check("grid release without reservation on " + edge,
+        model.gridPoint(edge, output, [0, 40, 0, 0], 300, 60, false, x, y), want);
+}
 
 const pose = model.spread(row(3), measures, 94, 10, 20);
 check("growth: the middle app grows most", pose.sizes, [53, 58, 53]);

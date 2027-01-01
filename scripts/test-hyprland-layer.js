@@ -501,6 +501,10 @@ const FREEZE_SECTION = [
     "-- The screen freeze draws its still frame at once and leaves at once.",
     "hl.layer_rule({ name = \"vgs:freeze\", match = { namespace = \"^vgs:freeze$\" }, no_anim = true })"
 ];
+const BAR_ORDER_SECTION = [
+    "-- The bar takes its place before every other layer that reserves space.",
+    "hl.layer_rule({ name = \"vgs:bar-order\", match = { namespace = \"^vgs:bar$\" }, order = 1 })"
+];
 // The index of the last line of the core's sections in LINES.
 const coreEnd = lines => lines.indexOf(LOCK_SECTION[0]) + LOCK_SECTION.length - 1;
 
@@ -1395,7 +1399,7 @@ function verify(logic, configLogic, layer, shellText) {
     const gapsOther = lines(layer.render([gapsSection(true)], otherTheme, "dusk", 1));
     same(gapsOther.slice(gapsOther.indexOf(NO_GAPS_SECTION[0]), gapsOther.indexOf(NO_GAPS_SECTION[0]) + NO_GAPS_SECTION.length), NO_GAPS_SECTION, "another theme leaves the gap rule as it was");
     assert.ok(bareLines.indexOf(TUI_SECTION[0]) < bareLines.indexOf(APP_SECTION[0]), "floating TUIs are before application windows");
-    same(bareLines.slice(bareLines.indexOf(TUI_SECTION[0])), [...TUI_SECTION, "", ...APP_SECTION, "", ...FREEZE_SECTION, "", ...USER_BINDS_SECTION, "", ...captureSection([]), "", ...PASSTHROUGH_SECTION, "", ...LOCK_SECTION, "", ...SWEEP_SECTION, ""], "a layer with no plugin section ends with the floating TUIs window rules, the application window rule, the screen freeze's layer rule, the user binds' recorder, overlay capture, the key capture pass-through, the session lock's restore, then the pads' sweep");
+    same(bareLines.slice(bareLines.indexOf(TUI_SECTION[0])), [...TUI_SECTION, "", ...APP_SECTION, "", ...FREEZE_SECTION, "", ...BAR_ORDER_SECTION, "", ...USER_BINDS_SECTION, "", ...captureSection([]), "", ...PASSTHROUGH_SECTION, "", ...LOCK_SECTION, "", ...SWEEP_SECTION, ""], "a layer with no plugin section ends with the floating TUIs window rules, the application window rule, the freeze and bar layer rules, the user binds' recorder, overlay capture, the key capture pass-through, the session lock's restore, then the pads' sweep");
     // Pads: the section of the first plugin by id whose pads are declared,
     // after its binds, its motion from the theme.
     same(layer.PADS, { table: "__vgs_pads", verb: "toggle", workspace: "special:vgs-pad-", curve: "vgsPad", answers: ["no-pad", "no-window", "no-screen"] }, "the pads name their Lua table, toggle, workspace prefix, curve and the keys of their refusals");
@@ -1603,6 +1607,8 @@ function verify(logic, configLogic, layer, shellText) {
         ...APP_SECTION,
         "",
         ...FREEZE_SECTION,
+        "",
+        ...BAR_ORDER_SECTION,
         "",
         ...USER_BINDS_SECTION,
         "",

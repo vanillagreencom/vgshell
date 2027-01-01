@@ -58,6 +58,27 @@ Singleton {
     property var inputExecutables: []
     property int inputExecutableEpoch: 0
 
+    // The registry and the startup clients reply can arrive in either order.
+    // Keep only the one bit needed before the executable index is truncated.
+    property var startupAway: null
+    property var minimizeEnabled: null
+    property bool minimizeStarted: false
+    // https://quickshell.org/docs/v0.3.1/types/Quickshell.Hyprland/Hyprland/#usingLua
+    readonly property bool canMinimize: Hyprland.usingLua
+    onCanMinimizeChanged: checkStartupAway()
+    onMinimizeEnabledChanged: checkStartupAway()
+
+    function checkStartupAway() {
+        if (!canMinimize || minimizeEnabled === null || startupAway === null) return;
+        if (!minimizeEnabled && (minimizeStarted || startupAway))
+            enqueueRequest(Dispatch.restoreAllRequest(), null);
+        minimizeStarted = true;
+    }
+
+    function minimize(address) {
+        return enqueueRequest(Dispatch.minimizeRequest(address, canMinimize), null);
+    }
+
     function refreshInputExecutables() {
         ++inputExecutableEpoch;
         inputExecutables = [];
@@ -117,7 +138,12 @@ Singleton {
         onReadDone: (epoch, text, failure) => {
             if (epoch !== root.inputExecutableEpoch || failure !== "") return;
             const read = Dispatch.inputExecutableClients(text);
-            if (!read.ok || read.clients.length === 0) return;
+            if (!read.ok) return;
+            if (!root.minimizeStarted) {
+                root.startupAway = read.away;
+                root.checkStartupAway();
+            }
+            if (read.clients.length === 0) return;
             // GNU readlink -m emits a path for every argument, even after a
             // client exits. One process resolves the set; unresolved /proc
             // paths are removed before publication below (readlink --help).
@@ -554,11 +580,13 @@ Singleton {
             if (!state.ok) { done({ ok: false, reason: "focus-unread", error: state.error }); return; }
             const target = state.clients.find(client => client.mapped && client.address === address);
             const monitor = target && state.monitors.find(output => output.id === target.monitor);
-            const screen = monitor && Array.from(Quickshell.screens).find(output => output.name === monitor.name);
+            const away = Hyprland.usingLua && Dispatch.minimized(target);
+            const screen = away ? root.focusedScreen()
+                : monitor && Array.from(Quickshell.screens).find(output => output.name === monitor.name);
             if (!screen) { done({ ok: false, reason: "focus-unread", error: "refused: focus=target-screen" }); return; }
             unobservableGrab = unobservableGrab || OverlayState.grabs > 0;
             Plugins.yieldToWindow(screen);
-            const focused = root.enqueueRequest(request, answer => {
+            const focused = root.enqueueRequest(away ? Dispatch.revealFocusRequest(address, true) : request, answer => {
                 if (answer !== "ok") { done({ ok: false, reason: "focus-failed", error: answer }); return; }
                 const queued = root.enqueue(["hyprctl", "--batch", Dispatch.FOCUS_STATE_REQUEST], text => {
                     done(Dispatch.focusWindowState(text, address, namespaces.concat(root.keyboardLayers.map(layer => layer.namespace)),
@@ -690,7 +718,8 @@ Singleton {
     // With `awaitSender`, after the caller delivered an action to the
     // application, the shell first waits up to Dispatch.SENDER_WAIT_MS for
     // Hyprland to report that the application focused one of those windows
-    // itself, and then moves nothing, so the view never switches twice.
+    // itself. Read its place even then, since focusing a minimized window
+    // opens the whole special workspace and it still needs bringing back.
     // While a shell layer holds the keyboard exclusively, the read and the
     // focus wait until the last such layer goes, which its host reports;
     // a layer that never goes keeps the reveal waiting until a newer one
@@ -703,7 +732,7 @@ Singleton {
             return judged.error;
         }
         if (revealing !== null) endReveal("superseded", "");
-        revealing = { addresses: judged.addresses, named: "", reading: false };
+        revealing = { addresses: judged.addresses, named: "", sender: false, reading: false };
         if (awaitSender === true) revealWait.restart();
         else readState();
         return "ok";
@@ -790,13 +819,17 @@ Singleton {
                 root.layersMoved = true;
                 Hyprland.refreshMonitors();
             }
+            // REVISIT(D171): Hyprland opens the special workspace before
+            // focusing the requested window. Resolve focus when the queued
+            // move runs, after the transient focus of a sibling has passed.
+            if (root.minimizeEnabled !== null && root.canMinimize && Dispatch.awayOpened(event.name, event.data))
+                root.enqueueRequest(Dispatch.recoverAwayRequest(), null);
             if (root.revealing === null || !revealWait.running) return;
             const seen = Dispatch.revealEvent(root.revealing.addresses, event.name, event.data);
-            if (seen.by === "sender") {
-                root.endReveal("sender", seen.address);
-            } else if (seen.by === "named") {
+            if (seen.by === "sender" || seen.by === "named") {
                 revealWait.stop();
                 root.revealing.named = seen.address;
+                root.revealing.sender = seen.by === "sender";
                 root.readState();
             }
         }
@@ -854,6 +887,10 @@ Singleton {
         if (!state.ok) {
             console.error("compositor: " + state.error);
             endReveal("none", "");
+            return;
+        }
+        if (revealing.sender && (!Dispatch.minimized(state.active) || state.active.address !== revealing.named)) {
+            endReveal("sender", revealing.named);
             return;
         }
         const target = Dispatch.revealTarget(state, revealing.addresses, revealing.named);

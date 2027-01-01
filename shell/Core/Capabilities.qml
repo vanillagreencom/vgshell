@@ -208,6 +208,12 @@ Singleton {
     }
 
     readonly property var factories: ({
+        minimize: ctx => ({
+            workspace: Dispatch.MINIMIZED,
+            isMinimized: client => Dispatch.minimized(client),
+            get available() { return Compositor.canMinimize; },
+            window: address => ctx.active ? Compositor.minimize(address) : "refused: minimize=released"
+        }),
         compositor: ctx => {
             const out = {};
             for (const name of Dispatch.PLUGIN_DISPATCHERS)

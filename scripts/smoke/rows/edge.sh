@@ -8,8 +8,9 @@
 # scale, over an application window, and the pixel beside them does not. A
 # pointer that rests on the strip brings the window out and passes to it.
 # The layers fixture's content stands clear of a shown window at each edge,
-# once, and comes back when the window goes in or is released; only a window
-# at the bottom reserves its space. A fullscreen window leaves nothing
+# once, and comes back when the window goes in or is released. A reserving
+# window at each edge moves the passive surface itself. The bar keeps its
+# place and width when it comes back beside the window. A fullscreen window leaves nothing
 # mapped until it ends or closes, a maximized one does not. A monitor added
 # or removed gains or loses its window. Both windows stay mapped, undrawn,
 # while the bar's calendar holds the keyboard grab, so the calendar's keys
@@ -76,7 +77,7 @@ strip_idle() {
     "$(cpu_some_pct "$cpu" "$(cpu_some_us)" $(($(now_ms) - start)))" >&2
   echo $((after - before))
 }
-# edge_box EDGE DEPTH: `ok` when the one edge window the compositor lists is
+# edge_box EDGE DEPTH [TOP]: `ok` when the one edge window the compositor lists is
 # DEPTH deep and 400 long, touches EDGE of the area the bar leaves, and is
 # centred on it within the pixel an odd remainder leaves; else the windows.
 edge_box() {
@@ -90,7 +91,7 @@ flat = edge in ("bottom", "top")
 size = (bw, bh) == ((400, depth) if flat else (depth, 400))
 touch = {"bottom": y + bh == h, "top": y == top, "left": x == 0, "right": x + bw == w}[edge]
 off = 2 * x + bw - w if flat else 2 * y + bh - (h + top)
-print("ok" if size and touch and abs(off) <= 1 else json.dumps(boxes))' "$1" "$2" "$mon_w" "$mon_h" "$bar_reserved"
+print("ok" if size and touch and abs(off) <= 1 else json.dumps(boxes))' "$1" "$2" "$mon_w" "$mon_h" "${3:-$bar_reserved}"
 }
 # edge_points EDGE: `in X Y` for each of the strip two pixels, then `out X Y`
 # for the pixel beside them. The virtual pointer sends a position as a share
@@ -249,25 +250,29 @@ expect "the fixture registers its content again" ok edged draw
 expect "the fixture hides the new window" ok edged shown 0
 
 # Reserved space moves the passive surface itself, so the content adds no
-# clearance of its own. A window at another edge reserves none and is stood
-# clear of.
+# clearance of its own. The bar takes its place first even when it comes
+# back after the window mapped (HyprlandLayer's vgs:bar-order rule).
 expect "the fixture reserves its space" ok edged reserve 1
-expect "the fixture takes the bottom edge to reserve" ok edged edge bottom
-expect "the reserving window comes out" ok edged shown 1
-expect_poll "the bottom window reserves its depth" "[0, $bar_reserved, 0, 60]" reserved_edges
-expect_poll "the passive surface ends above the reserving window" "[[0, $bar_reserved, $mon_w, $((free_h - 60))]]" layers_of vgs:layer
-expect_poll "the passive layer moves clear of the reserving window once" "0 0 $mon_w $((free_h - 60))" layer_box
-expect "the reserving window goes in" ok edged shown 0
-expect_poll "the hidden window reserves nothing" "[0, $bar_reserved, 0, 0]" reserved_edges
-for clearance in "left 60 0 $((mon_w - 60)) $free_h" "right 0 0 $((mon_w - 60)) $free_h" "top 0 60 $mon_w $((free_h - 60))"; do
-  read -r edge want <<<"$clearance"
-  expect "the fixture asks to reserve at the $edge edge" ok edged edge "$edge"
-  expect "the $edge window that asks to reserve comes out" ok edged shown 1
-  geometry expect_poll "the $edge window that asks to reserve stands beside the bar" ok edge_box "$edge" 60
-  expect "a window at the $edge edge reserves nothing" "[0, $bar_reserved, 0, 0]" reserved_edges
-  expect "the passive layer keeps clear of the $edge window that asks to reserve" "$want" layer_box
-  expect "the $edge window that asks to reserve goes in" ok edged shown 0
-  expect_poll "no $edge window that asks to reserve is mapped" 0 layer_count vgs:edge
+bar_box="$(layers_of vgs:bar)"
+for clearance in "bottom 0 0 0 60" "left 60 0 0 0" "right 0 0 60 0" "top 0 60 0 0"; do
+  read -r edge left top right bottom <<<"$clearance"
+  width=$((mon_w - left - right))
+  height=$((free_h - top - bottom))
+  expect "the fixture reserves at the $edge edge" ok edged edge "$edge"
+  expect "the reserving $edge window comes out" ok edged shown 1
+  geometry expect_poll "the $edge window stands beside the bar" ok edge_box "$edge" 60
+  expect_poll "the $edge window reserves its depth" "[$left, $((bar_reserved + top)), $right, $bottom]" reserved_edges
+  expect_poll "the passive surface clears the $edge window" "[[$left, $((bar_reserved + top)), $width, $height]]" layers_of vgs:layer
+  expect_poll "the passive content fills that surface" "0 0 $width $height" layer_box
+  expect "the bar hides beside the $edge window" ok ipc vgs.bar invoke hide ''
+  expect_poll "the bar goes away" '[]' layers_of vgs:bar
+  geometry expect_poll "the $edge window uses the area without the bar" ok edge_box "$edge" 60 0
+  expect "the bar comes back beside the $edge window" ok ipc vgs.bar invoke reveal ''
+  geometry expect_poll "the bar returns to its full box beside the $edge window" "$bar_box" layers_of vgs:bar
+  geometry expect_poll "the $edge window clears the returning bar" ok edge_box "$edge" 60
+  expect "the reserving $edge window goes in" ok edged shown 0
+  expect_poll "the hidden $edge window reserves nothing" "[0, $bar_reserved, 0, 0]" reserved_edges
+  expect_poll "no $edge window is mapped" 0 layer_count vgs:edge
 done
 expect "the fixture stops reserving" ok edged reserve 0
 

@@ -46,10 +46,7 @@ function entryOf(index, windowClass) {
     return index.ids.get(name) || index.classes.get(name) || index.appIds.get(name) || (site ? site.entry : null);
 }
 
-// Minimized windows wait in the first of these special workspaces; a
-// scratchpad's window stands in one that starts with the second
-// (shell/Core/HyprlandLayer.js, PADS). The dock shows no scratchpad.
-var MINIMIZED = "special:vgs-away";
+// The dock shows no scratchpad (shell/Core/HyprlandLayer.js, PADS).
 var SCRATCHPAD = "special:vgs-pad-";
 
 // NOW in the order BEFORE had, with what is new at the end. Hyprland's own
@@ -107,7 +104,8 @@ function appItem(key, group, kept, active, before) {
 
 // items(STATE, BEFORE): the dock's items in order. STATE holds `kept`, the
 // setting's list; `clients`, Hyprland's j/clients reply; `active`, the
-// address of the window that has the focus or ""; and `index`. BEFORE is the
+// address of the window that has the focus or ""; `isMinimized`, the core's
+// decision for a client; and `index`. BEFORE is the
 // last answer, which gives running apps, windows and minimized windows their
 // order. The three sections are the kept apps, the other apps with an open
 // window and the minimized windows. An item is one of
@@ -128,9 +126,10 @@ function items(state, before) {
         const key = entry === null ? "class:" + client.class.toLowerCase() : "app:" + entry.id;
         if (!groups.has(key)) groups.set(key, emptyGroup(entry, client.class));
         const group = groups.get(key);
-        (place === MINIMIZED ? group.away : group.open).push(client);
-        if (place === MINIMIZED)
+        if (state.isMinimized(client)) {
+            group.away.push(client);
             away.push({ key: "window:" + client.address, kind: "window", entry: group.entry, name: client.title || group.name, address: client.address });
+        } else group.open.push(client);
     });
     const drawn = before.map(item => item.key);
     const kept = [];
@@ -155,6 +154,7 @@ function items(state, before) {
 //   remove      Remove from dock
 //   focus       go to the window
 //   bring-back  show a minimized window again
+//   minimize    Minimize window
 //   close       Close window
 // click(ITEM), middleClick(ITEM) and menu(ITEM) answer them for an app or a
 // minimized window.
@@ -176,7 +176,7 @@ function middleClick(item) {
 
 // The menu's groups in order, a separator between two. With several windows
 // it speaks of the one used last.
-function menu(item, visible) {
+function menu(item, visible, available) {
     if (item.kind === "window") return [[{ id: "bring-back", address: item.address }, { id: "close", address: item.address }]];
     const app = item.entry === "" ? [] : [{ id: item.kept ? "remove" : "keep", entry: item.entry }];
     if (item.kept && visible) {
@@ -185,7 +185,11 @@ function menu(item, visible) {
     }
     const open = middleClick(item);
     if (open !== null) app.unshift(open);
-    const windows = item.windows.length === 0 ? [] : [{ id: "close", address: item.recent }];
+    const windows = [];
+    if (item.windows.length > 0) {
+        if (available) windows.push({ id: "minimize", address: item.recent });
+        windows.push({ id: "close", address: item.recent });
+    }
     return [app, windows].filter(group => group.length > 0);
 }
 
@@ -277,6 +281,23 @@ function spread(items, sizes, x, amount, room) {
     });
     return { extra, offsets, sizes: widths.map((width, i) =>
         (items[i].kind === "separator" ? sizes.separator : sizes.icon) + width * scale) };
+}
+
+// The grid spans the screen. Hyprland centres the dock in the space
+// left by other panels (EdgeHost.qml). Subtract the dock's own zone
+// from j/monitors before mapping the release into the edge window.
+function gridPoint(edge, screen, reserved, length, depth, reserve, x, y) {
+    const own = reserve ? depth : 0;
+    const [left, top, right, bottom] = reserved;
+    const centreX = (screen.width + left - right - length) / 2;
+    const centreY = (screen.height + top - bottom - length) / 2;
+    switch (edge) {
+    case "top": return { x: x - centreX, y: y - top + own };
+    case "bottom": return { x: x - centreX, y: y - screen.height + bottom + depth - own };
+    case "left": return { x: x - left + own, y: y - centreY };
+    case "right": return { x: x - screen.width + right + depth - own, y: y - centreY };
+    }
+    throw new Error("dock: unknown edge " + edge);
 }
 
 // presence(STATE): what the edge window does, { shown, strip, reserve } of

@@ -1297,6 +1297,7 @@ function suite(ctx, configLogic, check) {
         ["startsOff on an alwaysOn plugin", { id: "vgs.asked", kinds: ["service"], entryPoints: { service: "S.qml" }, startsOff: true, alwaysOn: true }, "alwaysOn needs the first-party rule"],
         ["defaultSection unknown", { kinds: ["bar-widget"], entryPoints: { "bar-widget": "W.qml" }, defaultSection: "top" }, "defaultSection must be one of"],
         ["known capability", { capabilities: ["compositor"] }, null],
+        ["a dock can request Minimize", { capabilities: ["minimize"] }, null],
         ["a tap bind", { capabilities: ["shortcut"], hyprland: { binds: [{ shortcut: "tap", key: "code:108", tap: true }] } }, null],
         ["a null default key", { capabilities: ["shortcut"], hyprland: { binds: [{ shortcut: "tap", key: null, tap: true }] } }, null],
         ["a bind with an explanation", { capabilities: ["shortcut"], hyprland: { binds: [{ shortcut: "tap", key: null, info: "Tap to talk." }] } }, null],

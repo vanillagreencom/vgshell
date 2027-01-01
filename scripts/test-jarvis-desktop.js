@@ -184,6 +184,14 @@ world(async () => {
         ["float-toggle-noop", "windows.float", { window: "0xa1", action: "toggle" }, d => { d.modes["compositor.floatWindow"] = "noop"; }, "failed", /floating=true/],
         ["float-set-kept", "windows.float", { window: "0xa1", action: "set" }, d => { d.modes["compositor.floatWindow"] = "noop"; }, "completed", /floating=true/],
         ["to-workspace", "windows.workspace", { window: "0xa1", workspace: 3 }, null, "completed", /workspace="3"/],
+        ["to-workspace-pending-pin", "windows.workspace", { window: "0xa1", workspace: 3 }, d => {
+            const s = d.read();
+            const w = s.clients.find(c => c.address === "0xa1");
+            w.workspace = { address: "special:vgs-away", name: "special:vgs-away", type: "special" };
+            w.tags = ["vgs-repin"];
+            d.write(s);
+        }, "failed", /^Bring the pinned window back before moving it to another workspace\.$/,
+            d => assert.deepEqual(d.requests, [])],
         ["to-workspace-noop", "windows.workspace", { window: "0xa1", workspace: 3 }, d => { d.modes["compositor.moveWindowToWorkspace"] = "noop"; }, "failed", /workspace="1"/],
         ["workspace", "workspaces.focus", { workspace: 4 }, null, "completed", /workspace 4 is shown/],
         ["workspace-noop", "workspaces.focus", { workspace: 4 }, d => { d.modes["compositor.focusWorkspace"] = "noop"; }, "failed", /workspace 1 is shown/],

@@ -18,6 +18,15 @@ Item {
     property bool registered: false
     readonly property var settings: shell === null ? null : shell.settings
     readonly property var kept: settings === null ? [] : Model.keptRows(settings.kept)
+    // Plugins.qml assigns shell before the settings binding settles.
+    // EdgeHost checks the edge at creation, so register from the settled
+    // position and replace the window only when that position changes.
+    readonly property string position: settings === null ? "" : settings.position
+    property var releaseEdge: null
+    onPositionChanged: {
+        if (releaseEdge !== null) releaseEdge();
+        releaseEdge = position === "" ? null : shell.layers.showEdge(dock);
+    }
 
     // The last reading of Hyprland's windows and monitors.
     property var clients: []
@@ -27,11 +36,13 @@ Item {
     property var active: null
     property var items: []
     property string gridScreen: ""
-    signal gridDrop(string output, string app, real x, real y)
+    signal gridDrop(string output, string app, real x, real y, var reserved)
     signal starting(string app)
 
-    readonly property var facts: ({ kept: kept, clients: clients, active: active || "", index: index })
-    onFactsChanged: items = Model.items(facts, items)
+    readonly property var facts: shell === null ? null : ({
+        kept: kept, clients: clients, active: active || "", index: index, isMinimized: shell.minimize.isMinimized
+    })
+    onFactsChanged: if (facts !== null) items = Model.items(facts, items)
 
     // DesktopEntries.applications leaves out the NoDisplay entries. An app
     // that runs or is kept can have one, and byId and heuristicLookup read
@@ -91,7 +102,9 @@ Item {
             if (reply === "ok") starting(entry.id);
             return reply;
         }
-        case "focus": return shell.compositor.reveal([action.address], false);
+        case "focus":
+        case "bring-back": return shell.compositor.reveal([action.address], false);
+        case "minimize": return shell.minimize.window(action.address);
         case "close": return shell.compositor.closeWindow(action.address);
         case "keep": return save(Model.keep(kept, action.entry, action.before));
         case "move": return save(Model.move(kept, action.entry, action.before));
@@ -129,7 +142,21 @@ Item {
         if (action.id === "open" || action.id === "keep") return perform({ id: action.id, entry: action.entry });
         if (action.id !== "drop" || !Number.isFinite(action.x) || !Number.isFinite(action.y))
             return "refused: grid action";
-        gridDrop(gridScreen, action.entry, action.x, action.y);
+        const output = gridScreen;
+        const registration = releaseEdge;
+        // The bar can hide without a window event. Read its reservation
+        // on release only where it affects the drop. The service owns the
+        // callback so an edge window can disappear while the read runs.
+        if (position === "bottom") gridDrop(output, action.entry, action.x, action.y, null);
+        else shell.compositor.readWindows(state => {
+            if (registration !== releaseEdge || gridScreen !== output) return;
+            if (!state.ok) {
+                console.warn("dock: " + state.error);
+                return;
+            }
+            const monitor = state.monitors.find(m => m.name === output);
+            if (monitor) gridDrop(output, action.entry, action.x, action.y, monitor.reserved);
+        });
         return "ok";
     }
 
@@ -137,8 +164,8 @@ Item {
         if (shell === null || registered) return;
         registered = true;
         shell.shortcut.register("all-apps", "All apps", root.toggleGrid);
+        shell.shortcut.register("minimize", "Minimize window", () => root.run({ id: "minimize" }));
         shell.ipc.handle("grid", root.gridAction);
-        shell.layers.showEdge(dock);
         read();
     }
 
@@ -175,7 +202,8 @@ Item {
             case "windowtitlev2": {
                 const address = "0x" + data.slice(0, data.indexOf(",")).toLowerCase();
                 const title = data.slice(data.indexOf(",") + 1);
-                if (root.clients.some(client => client.address === address && Model.entryOf(root.index, client.class) === null))
+                if (root.clients.some(client => client.address === address &&
+                    (root.shell.minimize.isMinimized(client) || Model.entryOf(root.index, client.class) === null)))
                     root.clients = root.clients.map(client => client.address === address ? Object.assign({}, client, { title: title }) : client);
                 break;
             }

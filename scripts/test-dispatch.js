@@ -27,7 +27,13 @@ const formRows = [
     ["focusWorkspace", [2], "hl.dsp.focus({ workspace = \"2\" })", "workspace 2"],
     ["focusWorkspace", ["e+1"], "hl.dsp.focus({ workspace = \"e+1\" })", "workspace e+1"],
     ["focusWindow", ["0x55d0ac920c60"], "hl.dsp.focus({ window = \"address:0x55d0ac920c60\" })", "focuswindow address:0x55d0ac920c60"],
-    ["moveWindowToWorkspace", ["0xabc", 3], "hl.dsp.window.move({ workspace = \"3\", window = \"address:0xabc\", follow = false })", "movetoworkspacesilent 3,address:0xabc"],
+    ["moveWindowToWorkspace", ["0xabc", 3],
+        'function() local w = hl.get_window("address:0xabc")'
+        + ' if w then for _, tag in ipairs(w.tags) do if tag == "vgs-repin" then'
+        + ' return { ok = false, error = "refused: moveWindowToWorkspace=restore-pin-first Bring the pinned window back before moving it to another workspace." }'
+        + ' end end end'
+        + ' return hl.dispatch(hl.dsp.window.move({ workspace = "3", window = "address:0xabc", follow = false })) end',
+        "movetoworkspacesilent 3,address:0xabc"],
     ["toggleSpecialWorkspace", ["magic"], "hl.dsp.workspace.toggle_special(\"magic\")", "togglespecialworkspace magic"],
     ["closeWindow", ["0xabc"], "hl.dsp.window.close({ window = \"address:0xabc\" })", "closewindow address:0xabc"],
     ["fullscreenWindow", ["fullscreen", "set"], 'hl.dsp.window.fullscreen({ mode = "fullscreen", action = "set" })', "fullscreen 0 set"],
@@ -134,6 +140,27 @@ function verifyDispatch(lib, report, forms = formRows) {
     return bad;
 }
 verifyDispatch(ctx, true);
+
+// A silent move cannot repin a window on an arbitrary destination. Read
+// the tag at dispatch time, including when the window changed in the queue.
+const workspaceMove = ctx.request("moveWindowToWorkspace", ["0xabc", 3], true).request;
+const moveRun = spawnSync("lua", ["-"], { encoding: "utf8", timeout: 10000, input: [
+    'local w = { workspace = "special:vgs-away", tags = { "other", "vgs-repin" } }',
+    'hl = { dsp = { window = {} } }',
+    'function hl.get_window(a) if a == "address:0xabc" then return w end end',
+    'function hl.dispatch(f) return f() end',
+    'function hl.dsp.window.move(a) return function()',
+    '    assert(a.window == "address:0xabc" and a.follow == false)',
+    '    w.workspace = a.workspace; return { ok = true }',
+    'end end',
+    'local move = ' + workspaceMove,
+    'local refused = hl.dispatch(move)',
+    'assert(not refused.ok and refused.error:find("Bring the pinned window back", 1, true))',
+    'assert(w.workspace == "special:vgs-away" and w.tags[2] == "vgs-repin")',
+    'w.tags = { "other" }; assert(hl.dispatch(move).ok and w.workspace == "3")'
+].join("\n") });
+check("the silent move preserves a pending pin and moves ordinary windows", moveRun.stderr, "");
+check("the silent workspace move callbacks ran", moveRun.status, 0);
 // These replies come from the queue, including transport failure words.
 for (const [text, want] of [
     ['[{"dpmsStatus":true},{"dpmsStatus":true}]', { ok: true, on: true, off: false }],
@@ -238,11 +265,61 @@ function verifyReveal(lib, report) {
     ];
     for (const [name, addresses, want] of requests) row("reveal request: " + name, lib.revealRequest(addresses), want);
     const focusRequests = [
-        ["a Lua target observed before it closes", "0xabc", true, { ok: true, request: 'function() if hl.get_window("address:0xabc") ~= nil then return hl.dispatch(hl.dsp.focus({ window = "address:0xabc" })) end end' }],
         ["a classic focus", "0xabc", false, { ok: true, request: "focuswindow address:0xabc" }],
         ["an unchecked address cannot reach Lua", "0xzz", true, { ok: false, error: 'refused: dispatcher=focusWindow argument=0 value="0xzz"' }]
     ];
     for (const [name, address, lua, want] of focusRequests) row("reveal focus: " + name, lib.revealFocusRequest(address, lua), want);
+    row("a classic session refuses Minimize", lib.minimizeRequest("0xabc", false).ok, false);
+    row("a selector cannot reach Minimize", lib.minimizeRequest("class:all", true).ok, false);
+    row("an empty address cannot minimize the focused window", lib.minimizeRequest("", true).ok, false);
+    row("the hidden workspace opening needs recovery", lib.awayOpened("activespecial", "special:vgs-away,DP-2"), true);
+    row("a pad opening needs no recovery", lib.awayOpened("activespecial", "special:vgs-away-other,DP-2"), false);
+    row("avoid a second recovery for the same opening", lib.awayOpened("activespecialv2", "special:vgs-away,special:vgs-away,DP-2"), false);
+    const hidden = { mapped: true, workspace: { type: "special", name: "special:vgs-away" } };
+    row("startup finds minimized windows outside the executable index",
+        lib.inputExecutableClients(JSON.stringify([hidden])).away, true);
+    row("a regular workspace with the same display name stays put",
+        lib.inputExecutableClients(JSON.stringify([{ workspace: { type: "normal", name: "special:vgs-away" } }])).away, false);
+    // Exercise the emitted callbacks. Only the window and its tags survive
+    // between Minimize and the fresh callback that brings it back.
+    const program = [
+        'local front = { name = "docs" }',
+        'local w = { workspace = front, pinned = true, tags = {} }',
+        'local sibling = { workspace = { name = "special:vgs-away", addressable_name = "special:vgs-away" }, tags = {} }',
+        'local active = w',
+        'hl = { dsp = { window = {} }, get_active_window = function() return active end,',
+        '    get_active_monitor = function() return { active_workspace = front } end,',
+        '    get_window = function(a) if a == "address:0xabc" then return w end end }',
+        'function hl.dispatch(f) return f() or { ok = true } end',
+        'function hl.dsp.window.tag(a) return function() a.window.tags = a.tag:sub(1,1) == "+" and { a.tag:sub(2) } or {} end end',
+        'function hl.dsp.window.pin(a) return function() a.window.pinned = a.action == "enable" end end',
+        'function hl.dsp.window.move(a) return function()',
+        '    assert(not a.window.pinned)',
+        '    a.window.workspace = type(a.workspace) == "string" and { name = a.workspace, addressable_name = a.workspace } or a.workspace',
+        '    if a.follow then active = a.window end',
+        'end end',
+        'function hl.dsp.focus(a) return function() active = hl.get_window(a.window); assert(active) end end',
+        'local minimize = ' + lib.minimizeRequest(undefined, true).request,
+        'local reveal = ' + lib.revealFocusRequest("0xabc", true).request,
+        'local recover = ' + lib.recoverAwayRequest().request,
+        'local restore = ' + lib.restoreAllRequest().request,
+        'minimize(); assert(w.workspace.name == "special:vgs-away" and not w.pinned and #w.tags == 1)',
+        'active = sibling; reveal(); assert(active == w and w.workspace == front and w.pinned and #w.tags == 0)',
+        'assert(sibling.workspace.name == "special:vgs-away")',
+        'recover(); assert(sibling.workspace.name == "special:vgs-away")',
+        'active = sibling; recover(); assert(sibling.workspace == front and active == sibling)',
+        'active = sibling; reveal(); assert(active == w)',
+        'minimize(); active = sibling; hl.get_windows = function() return { w, sibling } end',
+        'restore(); assert(w.pinned and w.workspace == front and #w.tags == 0 and active == sibling)',
+        'active = w; hl.dsp.window.move = function() return function() return { ok = false } end end',
+        'assert(not minimize().ok and w.pinned and #w.tags == 0)',
+        'hl.dsp.window.pin = hl.dsp.window.move',
+        'assert(not minimize().ok and w.pinned and #w.tags == 0)',
+        'w = nil; reveal(); assert(active ~= nil)'
+    ].join("\n");
+    const run = spawnSync("lua", ["-"], { input: program, encoding: "utf8", timeout: 10000 });
+    row("Lua Minimize, restore, recovery and close race", run.stderr, "");
+    row("Lua callbacks executed", run.status, 0);
     row("a direct Lua focus still reaches Hyprland's refusal", lib.request("focusWindow", ["0xabc"], true), { ok: true, request: 'hl.dsp.focus({ window = "address:0xabc" })' });
     // rows: [name, event, data, want]
     const events = [
@@ -271,6 +348,7 @@ function verifyReveal(lib, report) {
         ["the active window whose workspace its monitor does not show", state([client("0xabc", 0)], { address: "0xabc" }, [monitor(0, 5, "")]), "", { state: "reveal", address: "0xabc" }],
         ["the active window under a special workspace", state([client("0xabc", 0)], { address: "0xabc" }, [monitor(0, 1, "scratch")]), "", { state: "reveal", address: "0xabc" }],
         ["the active window on a special workspace a monitor shows", state([client("0xabc", 0, { workspace: { id: -98, name: "special:scratch" } })], { address: "0xabc" }, [monitor(1, 1, "scratch")]), "", { state: "shown", address: "0xabc" }],
+        ["the active window on the open minimized workspace still needs bringing back", state([client("0xabc", 0, { workspace: { type: "special", name: "special:vgs-away" } })], { address: "0xabc" }, [monitor(0, 1, "vgs-away")]), "0xabc", { state: "reveal", address: "0xabc" }],
         ["the active window on a hidden special workspace", state([client("0xabc", 0, { workspace: { id: -98, name: "special:scratch" } })], { address: "0xabc" }), "", { state: "reveal", address: "0xabc" }],
         ["the active window its own monitor does not show", state([client("0xabc", 0, { monitor: 1 })], { address: "0xabc" }, [monitor(0, 1, ""), monitor(1, 7, "")]), "", { state: "reveal", address: "0xabc" }],
         ["the active window on a 0.57.0 monitor with no special workspace id", state([client("0xabc", 0)], { address: "0xabc" }, [{ id: 0, activeWorkspace: { address: "1", id: 1, type: "normal", name: "1" }, specialWorkspace: { address: "", type: "", name: "" } }]), "", { state: "shown", address: "0xabc" }],
@@ -687,6 +765,30 @@ verifyWindowMapping(compositorSource, true);
     check("a confirmed unset ends cleanup", [owner.captureState, pending.length], [null, 0]);
 }
 
+// The initial clients read and the enabled plugin set can arrive in either
+// order. Rebuilding an enabled dock must leave its minimized windows alone.
+function startupRestore(steps) {
+    const queued = [];
+    const owner = {
+        Dispatch: ctx, minimizeEnabled: null, startupAway: null, minimizeStarted: false, canMinimize: true,
+        enqueueRequest: request => queued.push(request.request)
+    };
+    vm.runInNewContext(qmlMethods(compositorSource, ["checkStartupAway"]), owner);
+    return steps.map(step => {
+        Object.assign(owner, step);
+        owner.checkStartupAway();
+        return queued.length;
+    });
+}
+check("startup with no minimized windows costs no dispatch",
+    startupRestore([{ minimizeEnabled: false }, { startupAway: false }]), [0, 0]);
+check("a disabled dock restores after the registry catches up",
+    startupRestore([{ startupAway: true }, { minimizeEnabled: false }]), [0, 1]);
+check("an enabled dock keeps minimized windows until switched off",
+    startupRestore([{ minimizeEnabled: true }, { startupAway: true }, { minimizeEnabled: false }]), [0, 0, 1]);
+check("a classic session never sends Lua",
+    startupRestore([{ canMinimize: false, startupAway: true }, { minimizeEnabled: false }]), [0, 0]);
+
 // Run the production host methods with explicit IPC and configure delivery.
 // In Hyprland v0.57.2, the centred resize at y=-411 can round a 401-pixel
 // request from 400 to an applied size of 402 before moving the top back.
@@ -788,7 +890,7 @@ else check("ignoring the manual size lets the delayed fit shrink the window",
     runManualFit(appWindowSource.replace(manualGuard, "null")), { phase: "ready", reason: null, size: [616, 350] });
 
 const revealControls = [
-    ["an observed window is checked at focus execution", 'if hl.get_window(\\\"address:" + address + "\\\") ~= nil then', 'if true then'],
+    ["an observed window is checked at focus execution", 'if w ~= nil then', 'if true then'],
     ["the window bound", "addresses.length > REVEAL_WINDOWS_MAX)", "false)"],
     ["an address is checked", "!ADDRESS.test(addresses[i]))", "false)"],
     ["each window once", "if (out.indexOf(address) === -1) out.push(address);", "out.push(address);"],
@@ -798,10 +900,10 @@ const revealControls = [
     ["the window focused last", "return rank(b) < rank(a) ? b : a;", "return a;"],
     ["a window never focused comes last", "return c.focusHistoryID < 0 ? Infinity : c.focusHistoryID;", "return c.focusHistoryID;"],
     ["the named window first", "if (target === undefined) target =", "target ="],
-    ["the active window on the screen moves nothing", "state: focused && onScreen(target, state.monitors) ? \"shown\" : \"reveal\"", "state: \"reveal\""],
-    ["the old rule: the window focused last is shown", "state: focused && onScreen(target, state.monitors) ? \"shown\" : \"reveal\"", "state: target.focusHistoryID === 0 ? \"shown\" : \"reveal\""],
-    ["the active window alone is shown", "state: focused && onScreen(target, state.monitors) ? \"shown\" : \"reveal\"", "state: onScreen(target, state.monitors) ? \"shown\" : \"reveal\""],
-    ["only a window on the screen is shown", "state: focused && onScreen(target, state.monitors) ? \"shown\" : \"reveal\"", "state: focused ? \"shown\" : \"reveal\""],
+    ["the active window on the screen moves nothing", "state: focused && onScreen(target, state.monitors) && !minimized(target) ? \"shown\" : \"reveal\"", "state: \"reveal\""],
+    ["the old rule: the window focused last is shown", "state: focused && onScreen(target, state.monitors) && !minimized(target) ? \"shown\" : \"reveal\"", "state: target.focusHistoryID === 0 ? \"shown\" : \"reveal\""],
+    ["the active window alone is shown", "state: focused && onScreen(target, state.monitors) && !minimized(target) ? \"shown\" : \"reveal\"", "state: onScreen(target, state.monitors) ? \"shown\" : \"reveal\""],
+    ["only a window on the screen is shown", "state: focused && onScreen(target, state.monitors) && !minimized(target) ? \"shown\" : \"reveal\"", "state: focused ? \"shown\" : \"reveal\""],
     ["a background group tab is not on the screen", "if (client.visible === false) return false;", ""],
     ["the window state keeps the clients and the monitors apart", "return { ok: true, clients: read.values[0], monitors: read.values[1] };", "return { ok: true, clients: read.values[1], monitors: read.values[0] };"],
     ["a special workspace shows on some monitor", "return monitors.some(function (m) { return m.specialWorkspace && m.specialWorkspace.name === name; });", "return false;"],

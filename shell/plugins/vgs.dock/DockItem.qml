@@ -4,10 +4,10 @@ import qs.Commons
 import qs.Ui
 import "DockModel.js" as Model
 
-// One place in the dock: an app's icon with its mark under it, or the line
+// One place in the dock: an app's icon with its mark, a minimized window or the line
 // between two sections. A left click goes to the app or starts it, a middle
 // click opens a new window and a right click asks for the menu; the name
-// shows above the icon while the pointer rests on it.
+// shows beside the icon while the pointer rests on it.
 Item {
     id: root
 
@@ -16,6 +16,9 @@ Item {
     property string source: ""
     property int size: 0
     property int iconSize: 0
+    property bool vertical: false
+    property bool reversed: false
+    property int thickness: 0
     property int imageSize: iconSize
     property int iconTop: 0
     property int drawnSize: size
@@ -24,7 +27,10 @@ Item {
     property int hop: 0
     property real bounce: 0
     readonly property bool bouncing: jump.running
-    readonly property real drawnTop: iconTop + iconSize - drawnSize - lift - bounce
+    // Grow and bounce toward the middle of the screen on every edge.
+    readonly property real drawnTop: reversed ? iconTop + lift + bounce : iconTop + iconSize - drawnSize - lift - bounce
+    readonly property real centre: size / 2 + offset
+    readonly property real iconCentre: drawnTop + drawnSize / 2
     property var before: []
     // The plate's room under the icon, where the mark stands in the middle.
     property int room: 0
@@ -33,6 +39,7 @@ Item {
     property bool bare: false
     readonly property bool line: item !== null && item.kind === "separator"
     readonly property bool app: item !== null && !line
+    readonly property bool minimized: app && item.kind === "window"
     readonly property string mark: app && item.kind === "app" ? item.mark : "none"
 
     signal ran(var action)
@@ -41,10 +48,11 @@ Item {
     signal dropped(point at)
     signal canceled()
 
-    width: size
+    width: vertical ? thickness : size
+    height: vertical ? size : thickness
     Accessible.ignored: !app
     Accessible.role: Accessible.Button
-    Accessible.name: app ? item.name : ""
+    Accessible.name: minimized ? "Minimized " + item.name : app ? item.name : ""
 
     // Only a successful launch starts motion. The first new address
     // stops it, even when the app already had an open window.
@@ -79,26 +87,57 @@ Item {
     component Ink: Rectangle {
         property int across: 0
         property int along: 0
-        width: across + 2 * border.width
-        height: along + 2 * border.width
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.horizontalCenterOffset: root.offset
+        property real depth: 0
+        width: (root.vertical ? along : across) + 2 * border.width
+        height: (root.vertical ? across : along) + 2 * border.width
+        x: (root.vertical ? depth : root.centre) - width / 2
+        y: (root.vertical ? root.centre : depth) - height / 2
         border.width: root.bare ? Theme.border.thin : 0
         border.color: Theme.contrastOf(color)
     }
 
+    Rectangle {
+        id: frame
+        objectName: "dockWindowFrame"
+        visible: root.minimized
+        x: (root.vertical ? root.iconCentre : root.centre) - width / 2
+        y: (root.vertical ? root.centre : root.iconCentre) - height / 2
+        width: root.drawnSize
+        height: Math.max(0, width - Theme.space.md)
+        radius: Theme.radius.md
+        color: "transparent"
+        border.width: Theme.border.thin
+        border.color: Theme.color.borderControl
+        Rectangle {
+            visible: root.bare
+            anchors.fill: parent
+            anchors.margins: -frame.border.width
+            radius: frame.radius
+            color: "transparent"
+            border.width: frame.border.width
+            border.color: Theme.contrastOf(frame.border.color)
+        }
+        Rectangle {
+            x: frame.border.width
+            y: Theme.space.sm
+            width: Math.max(0, frame.width - 2 * x)
+            height: frame.border.width
+            color: frame.border.color
+        }
+    }
+
     // IconImage requests pixels at its own size. Keep that size fixed
-    // through a pointer pass and scale from the bottom centre instead.
+    // through a pointer pass and scale about the moving centre instead.
     // https://quickshell.org/docs/v0.3.1/types/Quickshell.Widgets/IconImage/
     Item {
         visible: root.app
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.horizontalCenterOffset: root.offset
-        y: root.drawnTop + root.drawnSize - height
-        width: root.imageSize
+        x: (root.vertical ? root.iconCentre : root.centre) - width / 2
+        y: (root.vertical ? root.centre : root.iconCentre) - height / 2
+        readonly property int inset: root.minimized ? Theme.space.lg : 0
+        width: Math.max(0, root.imageSize - inset)
         height: width
-        transformOrigin: Item.Bottom
-        scale: root.imageSize > 0 ? root.drawnSize / root.imageSize : 1
+        transformOrigin: Item.Center
+        scale: Math.max(0, root.drawnSize - inset) / Math.max(1, width)
 
         IconImage {
             visible: root.source !== ""
@@ -111,14 +150,14 @@ Item {
         Icon {
             visible: root.source === ""
             name: "app-window"
-            size: root.imageSize
+            size: parent.width
         }
     }
     Ink {
         visible: root.mark !== "none"
         along: Theme.space.xs
         across: root.mark === "in-use" ? Theme.space.xl + Theme.space.xxs : along
-        y: root.iconTop + root.iconSize + (root.room - height) / 2
+        depth: root.reversed ? root.iconTop - root.room / 2 : root.iconTop + root.iconSize + root.room / 2
         radius: Theme.radius.full
         color: root.mark === "in-use" ? Theme.color.accent : Theme.color.text
     }
@@ -126,7 +165,7 @@ Item {
         visible: root.line
         across: Theme.divider.thickness
         along: root.iconSize - Theme.space.md
-        y: root.iconTop + (root.iconSize - height) / 2
+        depth: root.iconTop + root.iconSize / 2
         color: root.bare ? Theme.color.text : Theme.color.borderRest
     }
 
@@ -134,11 +173,11 @@ Item {
     MouseArea {
         id: hit
         // At large sizes the ink crosses the next resting slot. Match
-        // the icon's width and centre, but keep the full edge depth.
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.horizontalCenterOffset: root.offset
-        width: root.drawnSize
-        height: root.height
+        // the icon's size and centre, but keep the full edge depth.
+        x: root.vertical ? 0 : root.centre - width / 2
+        y: root.vertical ? root.centre - height / 2 : 0
+        width: root.vertical ? root.thickness : root.drawnSize
+        height: root.vertical ? root.drawnSize : root.thickness
         enabled: root.app
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
         property point start
@@ -177,11 +216,12 @@ Item {
         PointerCursor {}
     }
 
-    // Above the plate: under the item only the screen's edge is left, so the
-    // tooltip flips to the box's top, where its own gap is not added.
+    // When the popup flips, its own gap is not added.
     Tooltip {
         anchorItem: hit
         text: root.app ? root.item.name : ""
-        box: Qt.rect(0, -Theme.tooltip.gap, hit.width, hit.height)
+        side: root.vertical ? "right" : "below"
+        readonly property int gap: root.reversed ? 0 : Theme.tooltip.gap
+        box: Qt.rect(root.vertical ? -gap : 0, root.vertical ? 0 : -gap, hit.width, hit.height)
     }
 }

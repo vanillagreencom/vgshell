@@ -16,7 +16,7 @@ import qs.Core
 //   shown      whether the window is out
 //   strip      whether a strip at the edge reports the pointer meanwhile
 //   reserve    whether applications keep clear of the window while it is
-//              out, at the bottom edge alone
+//              out
 // and reads `screen`, its copy's screen, and `atEdge`: the pointer has
 // rested on the strip, or is on the window.
 //
@@ -111,14 +111,8 @@ Scope {
                         return workspace !== null && workspace.toplevels.values.some(t => t.wayland !== null && t.wayland.fullscreen);
                     }
                     readonly property bool usable: content !== null && !fullscreen
-                    // At the bottom alone. Hyprland 0.57.2
-                    // (arrangeLayersForMonitor) gives each reserving layer
-                    // the area the earlier ones left, sorted by the layer
-                    // rule `order` and then by when they were made. The bar
-                    // gets a new surface each time it shows, so beside a
-                    // reserving window at another edge it would lose its
-                    // place or its width until an `order` ranks it first.
-                    readonly property bool reserving: wanted && content.reserve === true && edge === "bottom"
+                    // HyprlandLayer ranks the bar first even when it maps again.
+                    readonly property bool reserving: wanted && content.reserve === true
                     // What the passive layers keep clear of. They already
                     // stand clear of reserved space.
                     readonly property var covers: wanted && !reserving && output !== null

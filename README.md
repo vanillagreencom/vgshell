@@ -99,7 +99,7 @@ VGS starts with Hyprland and draws the bar, panels and windows on each screen. E
 | [Clock](shell/plugins/vgs.clock/README.md) | Shows the date and time on the bar. Click to open the calendar. |
 | [Dev Tools](shell/plugins/vgs.devtools/README.md) | Install and update developer tools. |
 | [Displays](shell/plugins/vgs.displays/README.md) | Set each display's mode, scale, orientation and brightness. |
-| [Dock](shell/plugins/vgs.dock/README.md) | Open and switch apps from a row of icons at the bottom of the screen. |
+| [Dock](shell/plugins/vgs.dock/README.md) | Open and switch apps from a row of icons at the edge of the screen. |
 | [Fonts](shell/plugins/vgs.fonts/README.md) | Set the font of the shell and of your terminals. |
 | [VGS Components](shell/plugins/vgs.gallery/README.md) | Preview VGS controls in the current theme. |
 | [Glass](shell/plugins/vgs.glass/README.md) | Choose where glass appears and how it looks. |

@@ -55,7 +55,7 @@ const expect = {
     field: (address, name, met, show = value => JSON.stringify(value)) => state => {
         const client = clientOf(state, address);
         if (client === undefined) return { met: false, seen: "window " + address + " is not open" };
-        return { met: met(client[name]), seen: "window " + address + " " + name + "=" + show(client[name])
+        return { met: met(client[name]), seen: "window " + address + " " + name + "=" + show(client[name], client)
             + (name === "at" || name === "size" ? " floating=" + client.floating : "") };
     },
     closed: address => state => {
@@ -122,8 +122,12 @@ const PLANS = {
         const want = wanted(a.action, clientOf(before, address).floating);
         return [step("compositor.floatWindow", [address, a.action], expect.field(address, "floating", value => value === want))];
     }),
-    "windows.workspace": (a, before) => targetWindow(a.window, before, address => [step("compositor.moveWindowToWorkspace",
-        [address, String(a.workspace)], expect.field(address, "workspace", ws => ws.id === a.workspace, ws => JSON.stringify(ws.name)))]),
+    "windows.workspace": (a, before, Dispatch) => targetWindow(a.window, before, address => {
+        if (Dispatch.pendingRepin(clientOf(before, address))) throw failed(Dispatch.PIN_MOVE_HINT);
+        return [step("compositor.moveWindowToWorkspace", [address, String(a.workspace)],
+            expect.field(address, "workspace", ws => ws.id === a.workspace, (ws, client) =>
+                JSON.stringify(ws.name) + (Dispatch.pendingRepin(client) ? ". " + Dispatch.PIN_MOVE_HINT.slice(0, -1) : "")))];
+    }),
     "windows.monitor": (a, before) => {
         const monitor = before.monitors.find(m => m.name === a.monitor || String(m.id) === a.monitor);
         if (monitor === undefined) throw failed("No monitor is named " + JSON.stringify(a.monitor) + ".");
@@ -247,7 +251,7 @@ function create({ Dispatch, Launch, request, environment, clock, bounds = BOUNDS
         const before = await state();
         const resolved = call.args.window === undefined ? call.args
             : { ...call.args, window: resolveWindow(call.args.window, before, Dispatch) };
-        const plan = PLANS[call.id](resolved, before);
+        const plan = PLANS[call.id](resolved, before, Dispatch);
         let seen = "";
         for (const { kind, args, judge } of plan.steps) {
             await ask(kind, args);

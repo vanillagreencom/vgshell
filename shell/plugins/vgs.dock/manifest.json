@@ -4,20 +4,21 @@
   "name": "Dock",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Open and switch apps from a row of icons at the bottom of the screen.",
+  "description": "Open and switch apps from a row of icons at the edge of the screen.",
   "license": "MIT",
   "icon": "dock",
   "kinds": ["service", "overlay"],
   "entryPoints": { "service": "Service.qml", "overlay": "AppGrid.qml" },
   "glassMaterial": true,
-  "capabilities": ["compositor", "configure", "ipc", "layers", "run", "screens", "shortcut", "surfaces"],
+  "capabilities": ["compositor", "configure", "ipc", "layers", "minimize", "run", "screens", "shortcut", "surfaces"],
   "capabilityKinds": {
-    "compositor": ["service"], "configure": ["service"], "layers": ["service"],
+    "compositor": ["service"], "configure": ["service"], "layers": ["service"], "minimize": ["service"],
     "run": ["service"], "shortcut": ["service"], "screens": ["overlay"]
   },
   "startsOff": true,
   "settings": {
     "when": "until-window",
+    "position": "bottom",
     "size": 48,
     "background": true,
     "allApps": true,
@@ -31,7 +32,13 @@
       { "value": "always", "label": "Always" },
       { "value": "until-window", "label": "Until a window opens" },
       { "value": "edge", "label": "Only at the edge" }
-    ], "info": "While the dock is hidden, rest the pointer at the bottom edge of the screen to bring it out." },
+    ], "info": "While the dock is hidden, rest the pointer at its edge to bring it out." },
+    "position": { "type": "enum", "label": "Position", "options": [
+      { "value": "bottom", "label": "Bottom" },
+      { "value": "left", "label": "Left" },
+      { "value": "right", "label": "Right" },
+      { "value": "top", "label": "Top" }
+    ] },
     "size": { "type": "number", "label": "Size (px)", "min": 32, "max": 80, "step": 4 },
     "background": { "type": "boolean", "label": "Background", "description": "Its glass is on the [Glass page](page:vgs.glass)" },
     "allApps": { "type": "boolean", "label": "All apps button" },
@@ -41,7 +48,10 @@
     "bounce": { "type": "boolean", "label": "Bounce on launch", "group": "Motion" }
   },
   "hyprland": {
-    "binds": [{ "shortcut": "all-apps", "key": "SUPER+ALT+SPACE" }],
+    "binds": [
+      { "shortcut": "all-apps", "key": "SUPER+ALT+SPACE" },
+      { "shortcut": "minimize", "key": "SUPER+Z" }
+    ],
     "layerRules": [
       { "namespace": "^vgs:edge$", "blur": true, "ignoreAlpha": 0.7 },
       { "namespace": "^vgs:overlay-glass$", "blur": true, "ignoreAlpha": 0.7 }

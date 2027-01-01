@@ -332,13 +332,15 @@ function applicationChecks(dispatch) {
 function executableChecks(dispatch) {
     const window = { address: "0xabc", pid: 123, class: "scratchpad", mapped: true };
     const identity = { address: "0xabc", pid: 123, class: "scratchpad" };
-    same(dispatch.inputExecutableClients(JSON.stringify([window])), { ok: true, clients: [identity] }, "only client identity is retained");
+    same(dispatch.inputExecutableClients(JSON.stringify([window])), { ok: true, away: false, clients: [identity] }, "only client identity is retained per window");
     for (const input of ["not json", "null", "{}"])
         same(dispatch.inputExecutableClients(input), { ok: false }, "unread clients: " + input);
     for (const extra of [{ pid: 0 }, { pid: -1 }, { pid: "123" }, { pid: 1.5 }, { mapped: false }, { address: "bad" }, { class: null }])
-        same(dispatch.inputExecutableClients(JSON.stringify([{ ...window, ...extra }])), { ok: true, clients: [] }, "invalid client: " + JSON.stringify(extra));
+        same(dispatch.inputExecutableClients(JSON.stringify([{ ...window, ...extra }])), { ok: true, away: false, clients: [] }, "invalid client: " + JSON.stringify(extra));
     const crowded = Array.from({ length: 257 }, (_, i) => ({ ...window, pid: i + 1, address: "0x" + (i + 1).toString(16) }));
+    crowded[256].workspace = { address: "special:vgs-away", name: "special:vgs-away", type: "special" };
     const read = dispatch.inputExecutableClients(JSON.stringify(crowded));
+    assert.equal(read.away, true, "startup sees minimized windows beyond the executable cache ceiling");
     assert.equal(read.clients.length, 256, "the retained client set has a fixed ceiling");
     assert.equal(read.clients[255].pid, 256, "the last admitted client survives");
     same(dispatch.inputExecutableReply([identity], "/usr/bin/ghostty\n"), { ok: true, clients: [{ ...identity, executable: "/usr/bin/ghostty" }] }, "readlink result retains client identity");
@@ -353,7 +355,7 @@ function executableOwnerChecks(source) {
     assert.equal(method.length, 1, "one production cache invalidator");
     assert.equal(handlers.length, 2, "both production cache readers are exercised");
     const reads = [], paths = [];
-    const root = { inputExecutableEpoch: 1, inputExecutables: ["old"] };
+    const root = { inputExecutableEpoch: 1, inputExecutables: ["old"], minimizeStarted: true };
     const scope = vm.createContext({ root, inputExecutableEpoch: 1, inputExecutables: root.inputExecutables,
         Dispatch: load(dispatchFile), executableClients: { read: (...args) => reads.push(args) },
         executablePaths: { read: (...args) => paths.push(args) } });

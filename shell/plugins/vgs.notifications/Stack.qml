@@ -37,11 +37,15 @@ Item {
     readonly property real bottomInset: cardInsets.bottom
     // A top stack starts below a box a bar widget draws under the bar on
     // this screen across the column's span, such as Jarvis's reply card,
-    // its top gap below that box's bottom: both count from the bar's
-    // bottom edge, where this layer starts (Layers.barCovers).
-    readonly property real coverBottom: fromBottom || service === null || screen === null ? 0
-        : service.barCovers.filter(c => c.output === screen.name && c.x < column.x + column.width && c.x + c.width > column.x)
-            .reduce((low, c) => Math.max(low, c.bottom), 0)
+    // its top gap below that box's bottom. Layers.barCovers counts from
+    // the bar's bottom left. LayerHost can move the stack clear of an
+    // edge window inside its surface, so read the covers from the stack.
+    readonly property real coverBottom: {
+        if (fromBottom || service === null || screen === null) return 0;
+        const left = stack.x + column.x;
+        return service.barCovers.filter(c => c.output === screen.name && c.x < left + column.width && c.x + c.width > left)
+            .reduce((low, c) => Math.max(low, c.bottom - stack.y), 0);
+    }
     readonly property real stackTop: topInset + coverBottom
 
     ColumnLayout {

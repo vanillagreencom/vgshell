@@ -58,7 +58,17 @@ var DISPATCHERS = {
     },
     moveWindowToWorkspace: {
         args: [ADDRESS, WORKSPACE],
-        lua: function (a) { return "hl.dsp.window.move({ workspace = \"" + a[1] + "\", window = \"address:" + a[0] + "\", follow = false })"; },
+        // Pinning assigns the monitor's current workspace (Hyprland 0.57.2
+        // ConfigActions.cpp, pinWindow). A silent move cannot restore the
+        // pin at an arbitrary destination. Check at execution, before moving.
+        lua: function (a) {
+            var window = '"address:' + a[0] + '"';
+            return 'function() local w = hl.get_window(' + window + ')'
+                + ' if w then for _, tag in ipairs(w.tags) do if tag == "' + REPIN_TAG + '" then'
+                + ' return { ok = false, error = "refused: moveWindowToWorkspace=restore-pin-first ' + PIN_MOVE_HINT + '" }'
+                + ' end end end'
+                + ' return hl.dispatch(hl.dsp.window.move({ workspace = "' + a[1] + '", window = ' + window + ', follow = false })) end';
+        },
         classic: function (a) { return "movetoworkspacesilent " + a[1] + ",address:" + a[0]; }
     },
     toggleSpecialWorkspace: {
@@ -293,6 +303,76 @@ function groupLockState(answer) {
 // the windows of one application: at most REVEAL_WINDOWS_MAX of them.
 var REVEAL_WINDOWS_MAX = 16;
 
+var MINIMIZED = "special:vgs-away";
+var REPIN_TAG = "vgs-repin";
+var PIN_MOVE_HINT = "Bring the pinned window back before moving it to another workspace.";
+
+// Both j/clients and the Lua window expose the same static tags in Hyprland
+// 0.57.0–0.57.2 (ipc/s1/Commands.cpp, config/lua/objects/LuaWindow.cpp).
+function pendingRepin(client) {
+    return !!(client && Array.isArray(client.tags) && client.tags.indexOf(REPIN_TAG) !== -1);
+}
+
+function minimized(client) {
+    return !!(client && client.workspace && client.workspace.name === MINIMIZED && client.workspace.type === "special");
+}
+
+function awayOpened(name, data) {
+    return name === "activespecial" && data.indexOf(MINIMIZED + ",") === 0;
+}
+
+// A static tag follows the window across shell restarts. Hyprland 0.57.2,
+// src/config/lua/objects/LuaWindow.cpp and bindings/LuaBindingsDispatchers.cpp.
+function minimizeRequest(address, usingLua) {
+    if (!usingLua) return { ok: false, error: "refused: minimize=requires-lua" };
+    if (address !== undefined && (typeof address !== "string" || !ADDRESS.test(address)))
+        return { ok: false, error: "refused: minimize=address" };
+    var lookup = address === undefined ? "hl.get_active_window()" : 'hl.get_window("address:' + address + '")';
+    return { ok: true, request: "function() local w = " + lookup
+        + ' if not w or not w.workspace or w.workspace.addressable_name == "' + MINIMIZED + '" then return end'
+        + ' local wasPinned = w.pinned if wasPinned then'
+        + ' local tagged = hl.dispatch(hl.dsp.window.tag({ window = w, tag = "+' + REPIN_TAG + '" }))'
+        + ' if not tagged.ok then return tagged end'
+        + ' local unpinned = hl.dispatch(hl.dsp.window.pin({ window = w, action = "disable" }))'
+        + ' if not unpinned.ok then ' + clearPinTag() + ' return unpinned end end'
+        + ' local moved = hl.dispatch(hl.dsp.window.move({ window = w, workspace = "' + MINIMIZED + '", follow = false }))'
+        + ' if wasPinned and not moved.ok then ' + repin() + ' end return moved end' };
+}
+
+function clearPinTag() {
+    return 'hl.dispatch(hl.dsp.window.tag({ window = w, tag = "-' + REPIN_TAG + '" }))';
+}
+
+function repin() {
+    return 'local pinned = hl.dispatch(hl.dsp.window.pin({ window = w, action = "enable" }))'
+        + ' if not pinned.ok then return pinned end local cleared = ' + clearPinTag()
+        + ' if not cleared.ok then return cleared end';
+}
+
+// Pass the workspace object so named workspaces and duplicate display names
+// work too (Hyprland 0.57.2 LuaBindingsInternal.cpp, workspaceSelectorFromLuaSelectorOrObject).
+function bringBack(follow) {
+    return 'local dest = hl.get_active_monitor().active_workspace'
+        + ' local moved = hl.dispatch(hl.dsp.window.move({ window = w, workspace = dest, follow = ' + follow + ' }))'
+        + ' if not moved.ok then return moved end'
+        + ' for _, tag in ipairs(w.tags) do if tag == "' + REPIN_TAG + '" then'
+        + ' ' + repin() + ' end end'
+        + ' return moved';
+}
+
+function recoverAwayRequest() {
+    return { ok: true, request: 'function() local w = hl.get_active_window()'
+        + ' if w and w.workspace and w.workspace.addressable_name == "' + MINIMIZED + '" then '
+        + bringBack(true) + ' end end' };
+}
+
+function restoreAllRequest() {
+    return { ok: true, request: 'function() local function restore(w) ' + bringBack(false)
+        + ' end for _, w in ipairs(hl.get_windows()) do'
+        + ' if w.workspace and w.workspace.addressable_name == "' + MINIMIZED + '" then'
+        + ' local result = restore(w) if not result.ok then return result end end end end' };
+}
+
 // Compositor.stateRead found this address in j/clients, but the window can
 // close before the queue sends its focus. In Lua, hl.get_window and the
 // focus run in the same dispatcher callback, so no close can land between
@@ -303,7 +383,9 @@ var REVEAL_WINDOWS_MAX = 16;
 function revealFocusRequest(address, usingLua) {
     var focus = request("focusWindow", [address], usingLua);
     if (!focus.ok || !usingLua) return focus;
-    return { ok: true, request: "function() if hl.get_window(\"address:" + address + "\") ~= nil then return hl.dispatch(" + focus.request + ") end end" };
+    return { ok: true, request: 'function() local w = hl.get_window("address:' + address + '") if w ~= nil then'
+        + ' if w.workspace and w.workspace.addressable_name == "' + MINIMIZED + '" then ' + bringBack(true)
+        + ' end return hl.dispatch(' + focus.request + ') end end' };
 }
 
 // How long a reveal that follows an action the caller delivered waits for
@@ -549,7 +631,7 @@ function inputExecutableClients(text) {
     var clients;
     try { clients = JSON.parse(text); } catch (e) { return { ok: false }; }
     if (!Array.isArray(clients)) return { ok: false };
-    return { ok: true, clients: clients.filter(function (c) {
+    return { ok: true, away: clients.some(minimized), clients: clients.filter(function (c) {
         return c && c.mapped && Number.isInteger(c.pid) && c.pid > 0
             && typeof c.address === "string" && /^0x[0-9a-f]+$/.test(c.address)
             && typeof c.class === "string";
@@ -770,7 +852,7 @@ function revealTarget(state, addresses, named) {
     if (target === undefined) target = mapped.reduce(function (a, b) { return rank(b) < rank(a) ? b : a; });
     var address = String(target.address).toLowerCase();
     var focused = String(state.active.address || "").toLowerCase() === address;
-    return { state: focused && onScreen(target, state.monitors) ? "shown" : "reveal", address: address };
+    return { state: focused && onScreen(target, state.monitors) && !minimized(target) ? "shown" : "reveal", address: address };
 }
 
 // Whether a bar click finds the window at ADDRESS in front, so its toggle

@@ -30,6 +30,13 @@ ShellRoot {
     // The runner reads its tree once per child; IPC keeps that start reading.
     readonly property string startedVersion: guarded ? (Quickshell.env("VGSHELL_VERSION") || "") : ""
 
+    // An enabled service can rebuild without giving up its minimized windows.
+    // Wait for both inputs before treating an empty set as a switch-off.
+    readonly property var minimizeEnabled: guarded && Config.ready && Registry.scanned
+        ? Registry.enabledIds.some(id => Registry.manifests[id].capabilities.indexOf("minimize") !== -1)
+        : null
+    onMinimizeEnabledChanged: if (guarded) Compositor.minimizeEnabled = minimizeEnabled
+
     // IpcHandler returns synchronously; only the callback's readback may
     // publish success. Repeating the address polls and consumes its result.
     // https://quickshell.org/docs/v0.3.1/types/Quickshell.Io/IpcHandler/
