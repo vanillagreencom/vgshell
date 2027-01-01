@@ -1,0 +1,254 @@
+#!/usr/bin/env node
+// The dock's decisions, shell/plugins/vgs.dock/DockModel.js, under node:
+// which app a window belongs to, the items and their order, the marks, the
+// clicks and the menus, the list of kept apps, when the dock is out and how
+// long it is. Every expected value is written out by hand; the web app's
+// entry and its window class come from the plugin that makes them.
+"use strict";
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { load } = require("../bin/lib/qml-library.js");
+
+const plugins = path.join(__dirname, "..", "shell", "plugins");
+const model = load(path.join(plugins, "vgs.dock", "DockModel.js"));
+const WebApps = load(path.join(plugins, "vgs.webapps", "WebApps.js"));
+
+let failures = 0;
+// The model runs in its own context, whose arrays and objects are not this
+// one's; values are compared as JSON.
+function check(label, got, want) {
+    try {
+        assert.deepEqual(got === undefined ? got : JSON.parse(JSON.stringify(got)), want);
+    } catch (e) {
+        failures += 1;
+        console.log(`not ok ${label}\n  got  ${JSON.stringify(got)}\n  want ${JSON.stringify(want)}`);
+    }
+}
+
+const entry = (id, name, more) => Object.assign({ id, name, startupClass: "", comment: "", command: [id] }, more);
+
+// ------------------------------------------------------------ the entries
+
+const mail = WebApps.apps([{ name: "mail", url: "https://mail.example.test:8443/inbox/new?folder=1" }]).good[0];
+const mailText = WebApps.desktopEntry(mail, "Mail", "/icon.png", "/usr/bin/vgshell");
+const mailLine = key => mailText.split("\n").find(line => line.startsWith(key + "=")).slice(key.length + 1);
+const ENTRIES = [
+    entry("firefox", "Firefox"),
+    entry("org.gnome.Nautilus", "Files"),
+    entry("codium", "VSCodium", { startupClass: "VSCodium" }),
+    entry("codium-links", "VSCodium links", { startupClass: "VSCodium" }),
+    entry("vgs-webapp-mail", mailLine("Name"), { comment: mailLine("Comment"), command: mailLine("Exec").split(" ") }),
+    entry("calendar", "Calendar", { command: ["chromium", "--app=https://calendar.example.test"] }),
+    entry("com.mitchellh.ghostty", "Ghostty"),
+    entry("btop", "btop", { command: ["xdg-terminal-exec", "--app-id=org.vgs.app.btop", "btop"] }),
+    entry("first-tool", "First", { command: ["xdg-terminal-exec", "--app-id=TUI.tile", "first"] }),
+    entry("second-tool", "Second", { command: ["ghostty", "--class=TUI.tile", "-e", "second"] })
+];
+const index = model.index(ENTRIES);
+
+for (const [label, windowClass, want] of [
+    ["class equal to the id", "firefox", "firefox"],
+    ["StartupWMClass, the first of two entries", "VSCodium", "codium"],
+    ["the id in another letter case", "org.gnome.nautilus", "org.gnome.Nautilus"],
+    ["StartupWMClass in another letter case", "vscodium", "codium"],
+    ["a VGS web app's window", `chrome-${WebApps.classKey(mail.url)}-Default`, "vgs-webapp-mail"],
+    ["a browser's own web app, in another profile", "brave-calendar.example.test__-Profile_1", "calendar"],
+    ["a site whose host only starts alike", "chrome-my-calendar.example.test.org__-Default", ""],
+    ["a terminal", "com.mitchellh.ghostty", "com.mitchellh.ghostty"],
+    ["a terminal program with its own app id", "org.vgs.app.btop", "btop"],
+    ["an app id two programs share", "TUI.tile", ""],
+    ["no entry", "acme.unlisted", ""],
+    ["no class", "", ""]
+]) check(`entry: ${label}`, (model.entryOf(index, windowClass) || { id: "" }).id, want);
+
+// -------------------------------------------------------------- the items
+
+const kept = [{ name: "app-1", app: "firefox" }, { name: "app-2", app: "codium" }];
+// A client of Hyprland's j/clients reply; RANK is its focusHistoryID.
+const client = (address, windowClass, rank, workspace, more) => Object.assign({ address, class: windowClass,
+    title: `Title ${address}`, mapped: true, workspace: { name: workspace || "1" }, focusHistoryID: rank }, more);
+const AWAY = "special:vgs-away";
+const items = (clients, more, before) => model.items(Object.assign({ kept, clients, active: "", index }, more), before || []);
+const keys = list => Array.from(list, item => item.key);
+const at = (list, key) => list.find(item => item.key === key);
+
+check("items: kept apps alone", items([]), [
+    { key: "app:firefox", kind: "app", entry: "firefox", name: "Firefox", kept: true, mark: "none", windows: [], recent: "" },
+    { key: "app:codium", kind: "app", entry: "codium", name: "VSCodium", kept: true, mark: "none", windows: [], recent: "" }
+]);
+
+const mixed = [client("0xa", "acme.unlisted", 2), client("0xb", "firefox", 1), client("0xc", "btop", 3, AWAY), client("0xd", "firefox", 0),
+    client("0xe", "firefox", 4, AWAY)];
+check("items: each section, an app once, a separator between", items(mixed, { active: "0xd" }), [
+    { key: "app:firefox", kind: "app", entry: "firefox", name: "Firefox", kept: true, mark: "in-use", windows: ["0xb", "0xd"], recent: "0xd" },
+    { key: "app:codium", kind: "app", entry: "codium", name: "VSCodium", kept: true, mark: "none", windows: [], recent: "" },
+    { key: "separator:running", kind: "separator" },
+    { key: "class:acme.unlisted", kind: "app", entry: "", name: "Title 0xa", kept: false, mark: "running", windows: ["0xa"], recent: "0xa" },
+    { key: "separator:minimized", kind: "separator" },
+    { key: "window:0xc", kind: "window", entry: "btop", name: "Title 0xc", address: "0xc" },
+    { key: "window:0xe", kind: "window", entry: "firefox", name: "Title 0xe", address: "0xe" }
+]);
+
+for (const [label, state, want] of [
+    ["nothing kept and nothing open", { kept: [], clients: [] }, []],
+    ["running apps alone take no separator", { kept: [], clients: [client("0xa", "btop", 0)] }, ["app:btop"]],
+    ["minimized windows alone take no separator", { kept: [], clients: [client("0xa", "btop", 0, AWAY)] }, ["window:0xa"]],
+    ["a scratchpad's window is nowhere", { kept: [], clients: [client("0xa", "btop", 0, "special:vgs-pad-notes")] }, []],
+    ["the user's own special workspace holds running apps", { kept: [], clients: [client("0xa", "btop", 0, "special:magic")] }, ["app:btop"]],
+    ["an unmapped window is nowhere", { kept: [], clients: [client("0xa", "btop", 0, "1", { mapped: false })] }, []],
+    ["a kept app stands once, and one with no entry not at all",
+        { kept: [{ name: "a", app: "firefox" }, { name: "b", app: "Firefox" }, { name: "c", app: "gone" }, { name: "d", app: "" }], clients: [] }, ["app:firefox"]]
+]) check(`items: ${label}`, keys(items(state.clients, { kept: state.kept })), want);
+
+check("items: windows no entry matches show the title of the one used last",
+    items([client("0xa", "org.vgs.shell", 1), client("0xb", "org.vgs.shell", 0)], { kept: [] })[0].name, "Title 0xb");
+check("items: a window with neither an entry nor a title shows its class", items([client("0xa", "acme.unlisted", 0, "1", { title: "" })], { kept: [] })[0].name, "acme.unlisted");
+check("items: a minimized window without a title shows its app", items([client("0xa", "btop", 0, AWAY, { title: "" })], { kept: [] })[0].name, "btop");
+
+// The order holds while windows, focus and Hyprland's list order change.
+const orderSteps = [
+    ["the first reading", [client("0xa", "btop", 1), client("0xb", "org.gnome.Nautilus", 0)], ["app:btop", "app:org.gnome.Nautilus"]],
+    ["a focus change that reorders the list", [client("0xb", "org.gnome.Nautilus", 1), client("0xa", "btop", 0)], ["app:btop", "app:org.gnome.Nautilus"]],
+    ["another window and a new app", [client("0xd", "calendar", 0), client("0xc", "org.gnome.Nautilus", 1), client("0xa", "btop", 2), client("0xb", "org.gnome.Nautilus", 3)],
+        ["app:btop", "app:org.gnome.Nautilus", "app:calendar"]],
+    ["the oldest window closed", [client("0xc", "org.gnome.Nautilus", 0), client("0xd", "calendar", 1), client("0xa", "btop", 2)],
+        ["app:btop", "app:org.gnome.Nautilus", "app:calendar"]],
+    ["two windows minimized", [client("0xc", "org.gnome.Nautilus", 0, AWAY), client("0xd", "calendar", 1), client("0xa", "btop", 2, AWAY)],
+        ["app:calendar", "separator:minimized", "window:0xc", "window:0xa"]],
+    ["the minimized windows listed the other way", [client("0xa", "btop", 2, AWAY), client("0xc", "org.gnome.Nautilus", 0, AWAY), client("0xd", "calendar", 1)],
+        ["app:calendar", "separator:minimized", "window:0xc", "window:0xa"]]
+];
+let before = [];
+for (const [label, clients, want] of orderSteps) {
+    before = items(clients, { kept: [] }, before);
+    check(`order: ${label}`, keys(before), want);
+}
+
+for (const [label, clients, active, want] of [
+    ["not open", [], "", "none"],
+    ["open", [client("0xa", "firefox", 1)], "0xb", "running"],
+    ["in use", [client("0xa", "firefox", 0)], "0xa", "in-use"],
+    ["the last focus, on an empty workspace", [client("0xa", "firefox", 0)], "", "running"],
+    ["every window minimized", [client("0xa", "firefox", 0, AWAY)], "", "running"],
+    ["only in a scratchpad", [client("0xa", "firefox", 0, "special:vgs-pad-web")], "0xa", "none"]
+]) check(`mark: ${label}`, at(items(clients, { active }), "app:firefox").mark, want);
+
+// -------------------------------------------------- the clicks and the menu
+
+const one = [client("0xa", "firefox", 0)];
+const two = [client("0xa", "firefox", 1), client("0xb", "firefox", 0)];
+const allAway = [client("0xa", "firefox", 3, AWAY), client("0xb", "firefox", 1, AWAY), client("0xc", "firefox", -1, AWAY)];
+const unlisted = [client("0xa", "acme.unlisted", 0)];
+const open = { id: "open", entry: "firefox" };
+const web = "vgs-webapp-mail";
+const webWindow = client("0xa", `chrome-${WebApps.classKey(mail.url)}-Default`, 0);
+for (const [label, clients, active, key, left, middle, menu] of [
+    ["a running Web Apps site", [webWindow], "0xa", "app:" + web, { id: "focus", address: "0xa" }, null,
+        [[{ id: "keep", entry: web }], [{ id: "close", address: "0xa" }]]],
+    ["a browser's own web app", [client("0xa", "brave-calendar.example.test__-Profile_1", 0)], "", "app:calendar",
+        { id: "focus", address: "0xa" }, { id: "open", entry: "calendar" },
+        [[{ id: "open", entry: "calendar" }, { id: "keep", entry: "calendar" }], [{ id: "close", address: "0xa" }]]],
+    ["a kept app that is not open", [], "", "app:firefox", open, open, [[open, { id: "remove", entry: "firefox" }]]],
+    ["a kept app with one window", one, "", "app:firefox", { id: "focus", address: "0xa" }, open,
+        [[open, { id: "remove", entry: "firefox" }], [{ id: "close", address: "0xa" }]]],
+    ["several windows, the app not in use", two, "", "app:firefox", { id: "focus", address: "0xb" }, open,
+        [[open, { id: "remove", entry: "firefox" }], [{ id: "close", address: "0xb" }]]],
+    ["a kept app with every window minimized", allAway, "", "app:firefox", { id: "bring-back", address: "0xb" }, open, [[open, { id: "remove", entry: "firefox" }]]],
+    ["a running app that is not kept", [client("0xa", "btop", 0)], "0xa", "app:btop", { id: "focus", address: "0xa" }, { id: "open", entry: "btop" },
+        [[{ id: "open", entry: "btop" }, { id: "keep", entry: "btop" }], [{ id: "close", address: "0xa" }]]],
+    ["a window no entry matches", unlisted, "", "class:acme.unlisted", { id: "focus", address: "0xa" }, null,
+        [[{ id: "close", address: "0xa" }]]],
+    ["a minimized window", allAway, "", "window:0xa", { id: "bring-back", address: "0xa" }, open,
+        [[{ id: "bring-back", address: "0xa" }, { id: "close", address: "0xa" }]]],
+    ["a minimized window no entry matches", [client("0xa", "acme.unlisted", 0, AWAY)], "", "window:0xa", { id: "bring-back", address: "0xa" }, null,
+        [[{ id: "bring-back", address: "0xa" }, { id: "close", address: "0xa" }]]]
+]) {
+    const item = at(items(clients, { active }), key);
+    check(`left click: ${label}`, model.click(item), left);
+    check(`middle click: ${label}`, model.middleClick(item), middle);
+    check(`menu: ${label}`, model.menu(item), menu);
+}
+
+const keptSite = items([], { kept: [{ name: "app-1", app: web }] })[0];
+check("a kept site opens by ordinary click", model.click(keptSite), { id: "open", entry: web });
+check("a kept site has no middle-click action", model.middleClick(keptSite), null);
+check("a kept site's menu offers removal alone", model.menu(keptSite), [[{ id: "remove", entry: web }]]);
+
+// From the most recent window through every one and around, while each
+// focus reorders Hyprland's list and its focus history.
+let ring = [client("0xa", "firefox", 2), client("0xb", "firefox", 0), client("0xc", "firefox", 1)];
+let shown = items(ring);
+const visited = [];
+for (let press = 0; press < 5; press += 1) {
+    const address = model.click(at(shown, "app:firefox")).address;
+    visited.push(address);
+    const target = ring.find(window => window.address === address);
+    if (target === undefined) break;
+    ring = model.focused(ring.filter(window => window !== target).concat([target]), address);
+    shown = items(ring, { active: address }, shown);
+}
+check("left click: several windows in a fixed cycle", visited, ["0xb", "0xc", "0xa", "0xb", "0xc"]);
+
+check("focused: the window goes first in the history, and one never focused stays out", model.focused(
+    [client("0xa", "firefox", 0), client("0xb", "firefox", 2), client("0xc", "firefox", 1), client("0xd", "firefox", -1)], "0xb").map(window => window.focusHistoryID), [1, 0, 2, -1]);
+check("focused: no window has the focus", model.focused(two, "").map(window => window.focusHistoryID), [1, 0]);
+
+// A focused Firefox title change reposts activewindowv2. Only a real
+// change publishes new clients and triggers the service's facts binding.
+const repost = model.focusEvent(two, "0xb", "B");
+check("a title repost publishes nothing", repost, null);
+check("a new focus updates history", model.focusEvent(two, "0xb", "a"),
+    { active: "0xa", clients: [client("0xa", "firefox", 0), client("0xb", "firefox", 1)] });
+check("a focus loss clears the address", model.focusEvent(two, "0xb", ""), { active: "", clients: two });
+check("the first empty focus still settles the initial state", model.focusEvent(two, null, ""), { active: "", clients: two });
+check("a stale read still corrects the active window's rank", model.focused(two, "0xa").map(window => window.focusHistoryID), [0, 1]);
+
+// ------------------------------------------------------- the kept apps
+
+check("kept: only whole rows of the setting count", model.keptRows([null, "firefox", { name: "a" }, { name: "b", app: 3 }, { app: "btop" }, { name: "c", app: "btop" }]),
+    [{ name: "c", app: "btop" }]);
+
+check("keep: an app goes to the end under a free name", model.keep([{ name: "app-2", app: "firefox" }], "btop"),
+    [{ name: "app-2", app: "firefox" }, { name: "app-1", app: "btop" }]);
+check("keep: the first app", model.keep([], "btop"), [{ name: "app-1", app: "btop" }]);
+check("keep: an app already there", model.keep(kept, "firefox"), kept);
+check("remove: an app leaves, in whatever letter case it stands", model.remove([{ name: "a", app: "Firefox" }, { name: "b", app: "codium" }], "firefox"),
+    [{ name: "b", app: "codium" }]);
+check("remove: an app that is not there", model.remove(kept, "btop"), kept);
+
+// ------------------------------------------------- when the dock is out
+
+const OUT = { shown: true, strip: false, reserve: false };
+const WAITS = { shown: false, strip: true, reserve: false };
+const PULLED = { shown: true, strip: true, reserve: false };
+const GONE = { shown: false, strip: false, reserve: false };
+for (const [label, state, want] of [
+    ["always, with a window", { when: "always", occupied: true }, { shown: true, strip: false, reserve: true }],
+    ["until a window opens, on an empty workspace", { when: "until-window" }, PULLED],
+    ["until a window opens, with a window", { when: "until-window", occupied: true }, WAITS],
+    ["until a window opens, the pointer at the edge", { when: "until-window", occupied: true, atEdge: true }, PULLED],
+    ["until a window opens, its menu open", { when: "until-window", occupied: true, menuOpen: true }, PULLED],
+    ["only at the edge, on an empty workspace", { when: "edge" }, WAITS],
+    ["only at the edge, the pointer there", { when: "edge", atEdge: true }, PULLED],
+    ["only at the edge, its menu open", { when: "edge", menuOpen: true }, PULLED],
+    ["always, with nothing to show", { when: "always", empty: true }, GONE],
+    ["at the edge, with nothing to show", { when: "edge", empty: true, atEdge: true }, GONE]
+]) check(`out: ${label}`, model.presence(Object.assign({ empty: false, occupied: false, atEdge: false, menuOpen: false }, state)), want);
+
+// ------------------------------------------------------------ the length
+
+const app = { kind: "app" }, line = { kind: "separator" }, away = { kind: "window" };
+const row = (count, more) => Array(count).fill(app).concat(more || []);
+const measures = { icon: 48, gap: 10, padding: 12, separator: 5 };
+for (const [label, list, room, want] of [
+    ["five apps", row(5), 1000, { icon: 48, gap: 10, padding: 12, separator: 5, length: 304 }],
+    ["three sections", row(2, [line, app, app, line, away]), 1000, { icon: 48, gap: 10, padding: 12, separator: 5, length: 334 }],
+    ["one app has no gap", row(1), 1000, { icon: 48, gap: 10, padding: 12, separator: 5, length: 72 }],
+    ["exactly the room", row(5), 304, { icon: 48, gap: 10, padding: 12, separator: 5, length: 304 }],
+    ["half the room: everything gives way alike", row(5), 152, { icon: 24, gap: 5, padding: 6, separator: 2, length: 152 }],
+    ["whole pixels below the room", row(5), 290, { icon: 45, gap: 9, padding: 11, separator: 4, length: 283 }],
+    ["nothing", [], 1000, { icon: 48, gap: 10, padding: 12, separator: 5, length: 0 }]
+]) check(`length: ${label}`, model.layout(list, measures, room), want);
+
+if (failures > 0) { console.log(`test-dock-model: ${failures} failing`); process.exit(1); }
+console.log("test-dock-model: ok");

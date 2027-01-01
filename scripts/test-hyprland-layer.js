@@ -2460,7 +2460,7 @@ function verifyAppearanceLayer(layer) {
     // and their popups, and the bar's popups alone, each below a pixel alpha
     // of 0.7, above the scrim's 0.6 and under the glass fill's 0.8; the
     // windows' own glass alone does none of it.
-    const SURFACE_RULE = "hl.layer_rule({ name = \"vgs:glass\", match = { namespace = \"^vgs:(panel|menu|overlay|layer|notice|dialog)$\" }, blur = true, blur_popups = true, ignore_alpha = 0.7 })";
+    const SURFACE_RULE = "hl.layer_rule({ name = \"vgs:glass\", match = { namespace = \"^vgs:(panel|menu|overlay|layer|edge|notice|dialog)$\" }, blur = true, blur_popups = true, ignore_alpha = 0.7 })";
     const BAR_RULE = "hl.layer_rule({ name = \"vgs:glass-bar\", match = { namespace = \"^vgs:bar$\" }, blur_popups = true, ignore_alpha = 0.7 })";
     const surfaceLines = out => block(out).filter(line => /popups/.test(line)).concat(out.text.split("\n").filter(line => /^hl\.layer_rule\(\{ name = "vgs:glass/.test(line)));
     same(surfaceLines(render({ glassSurfaces: { windows: "on", tooltips: "on", flyouts: "on", menus: "on", dialogs: "on", indicators: "on", clipboard: "on" } })), ["            popups = true,", "            popups_ignorealpha = 0.7,", SURFACE_RULE, BAR_RULE], "glass on everywhere blurs toplevel popups and, at the top level, the shell's own layers, their popups and the bar's popups");

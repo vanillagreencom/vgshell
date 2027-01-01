@@ -437,6 +437,11 @@ f share/vgshell/shell/plugins/vgs.displays/TrialBanner.qml
 f share/vgshell/shell/plugins/vgs.displays/Widget.qml
 f share/vgshell/shell/plugins/vgs.displays/helper/brightness.py
 f share/vgshell/shell/plugins/vgs.displays/manifest.json
+f share/vgshell/shell/plugins/vgs.dock/Dock.qml
+f share/vgshell/shell/plugins/vgs.dock/DockItem.qml
+f share/vgshell/shell/plugins/vgs.dock/DockModel.js
+f share/vgshell/shell/plugins/vgs.dock/Service.qml
+f share/vgshell/shell/plugins/vgs.dock/manifest.json
 f share/vgshell/shell/plugins/vgs.fonts/FontsLogic.js
 f share/vgshell/shell/plugins/vgs.fonts/Pane.qml
 f share/vgshell/shell/plugins/vgs.fonts/manifest.json

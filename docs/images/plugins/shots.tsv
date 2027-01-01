@@ -20,6 +20,7 @@ vgs.screensaver-cover.webp	screensaver	screensaver-dark-cover	full
 vgs.screen-mirroring-panel.webp	screen-mirroring	screen-mirroring-dark-panel	content
 vgs.settings-window.webp	settings	settings-dark-list	content
 vgs.displays-pane.webp	system	system-dark-displays	content
+vgs.dock-row.webp	dock	dock-dark-windows	item
 vgs.keyboard-pane.webp	system	system-dark-keyboard	content
 vgs.mouse-pane.webp	system	system-dark-mouse	content
 vgs.sound-pane.webp	system	system-dark-sound	content

@@ -1599,7 +1599,7 @@ function verifyAppearance(judge) {
     }
     const surfaceRows = plain(judge.glassSurfaceRows());
     assert.deepEqual(surfaceRows.map(row => row.id).sort(), Object.keys(judge.GLASS_SURFACES).sort(), "every registered surface has a Settings row");
-    for (const [id, defaultOn] of [["launcher", true], ["windows", false]])
+    for (const [id, defaultOn] of [["launcher", true], ["dock", true], ["windows", false]])
         assert.deepEqual(surfaceRows.find(row => row.id === id), { id, defaultOn }, id + " publishes its shipped default");
     for (const [values, id, want] of [
         [{ glassEnabled: false }, "launcher", true],
@@ -1637,11 +1637,11 @@ function verifyAppearance(judge) {
         [{ glassSurfaces: { tooltips: "on" } }, "tooltips", ready, { on: true, style: "dark", drawable: false, themed: true }],
         [{ glassSurfaces: { tooltips: "on" } }, "controls", ready, { on: false, style: "dark", drawable: false, themed: true }]
     ]) assert.deepEqual(plain(judge.glassFor(values, surface, context)), want, "glassFor(" + JSON.stringify(values) + ", " + surface + ", " + JSON.stringify(context) + ")");
-    assert.throws(() => judge.glassFor({}, "dock", dark), /glass surface "dock" unknown/, "an unknown surface is a programming error");
+    assert.throws(() => judge.glassFor({}, "desk", dark), /glass surface "desk" unknown/, "an unknown surface is a programming error");
     assert.deepEqual(plain(over(shipped, { windowRadius: "hyprland" }).values), plain(shipped.values), "Use my Hyprland value leaves the shell's surfaces on the theme");
     // A member the judge refuses is left out, listed by key, and shows as
     // Set by theme.
-    const refused = over(shipped, { windowRadius: 40, controlRadius: "hyprland", motion: "yes", motionStyle: "bouncy", motionSpeed: 3, windowAnimations: false, corner: 4, borderWidth: -1, glassStyle: "frosted", glassSurfaces: { dock: "on" }, windowGlow: "on" });
+    const refused = over(shipped, { windowRadius: 40, controlRadius: "hyprland", motion: "yes", motionStyle: "bouncy", motionSpeed: 3, windowAnimations: false, corner: 4, borderWidth: -1, glassStyle: "frosted", glassSurfaces: { desk: "on" }, windowGlow: "on" });
     assert.deepEqual(plain(refused.refusals.map(row => row.key)), ["windowRadius", "controlRadius", "motion", "motionStyle", "motionSpeed", "windowAnimations", "corner", "borderWidth", "glassStyle", "glassSurfaces", "windowGlow"], "each bad member is refused by key");
     assert.ok(refused.refusals.every(row => row.line.startsWith("refused: ")), "each refusal is a keyed line");
     assert.deepEqual(plain(refused.values), plain(shipped.values), "refused members draw the theme");
@@ -1651,7 +1651,7 @@ function verifyAppearance(judge) {
         ["interfaceFont", "Inter Variable"], ["terminalFont", "JetBrainsMono Nerd Font"], ["terminalFont", "Noto Sans Mono CJK JP"], ["terminalFont", "M+ 1mn"], ["interfaceFont", "x".repeat(100)]])
         assert.equal(judge.appearanceRefusal(key, value), "", key + "=" + JSON.stringify(value) + " is accepted");
     for (const [key, value] of [["windowRadius", 33], ["windowRadius", "12"], ["windowRadius", 12.5], ["borderWidth", 0.5], ["controlRadius", 4.25], ["borderWidth", 21], ["controlRadius", 17], ["controlRadius", "hyprland"], ["motionSpeed", 0.25], ["motionSpeed", "hyprland"], ["motion", "hyprland"], ["windowAnimations", false], ["motionStyle", "none"], ["corner", 1], ["windowRadius", undefined], ["glass", "on"], ["windowGlass", true], ["glassEnabled", "off"], ["glassStyle", "frosted"], ["glassStyle", "hyprland"], ["glassSurfaces", "on"], ["glassSurfaces", { windows: true }],
-        ["glassSurfaces", { dock: "on" }], ["glassSurfaces", ["windows"]], ["glassSurfaces", { controls: "on" }], ["glassRememberedChoices", { launcher: false }], ["windowGlow", false], ["windowGlow", "on"], ["cardShape", "round"], ["cardShape", 0], ["cardShape", true],
+        ["glassSurfaces", { desk: "on" }], ["glassSurfaces", ["windows"]], ["glassSurfaces", { controls: "on" }], ["glassRememberedChoices", { launcher: false }], ["windowGlow", false], ["windowGlow", "on"], ["cardShape", "round"], ["cardShape", 0], ["cardShape", true],
         // A family: text, with nothing that ends or changes the terminal's
         // configuration line and nothing the resolver reads as a reference.
         ["terminalFont", ""], ["terminalFont", 12], ["terminalFont", ["Fira Code"]], ["terminalFont", " Fira Code"], ["terminalFont", "Fira Code "], ["terminalFont", "x".repeat(101)],

@@ -12,20 +12,29 @@ for _ in $(seq 1 100); do
   if plugins_json="$(ipc shell listPlugins)" && [[ $(py_reply 'import json,sys; ids={p["id"] for p in json.load(sys.stdin)["plugins"]}; print({"vgs.bar","acme.tick"} <= ids)' <<<"$plugins_json") == True ]]; then break; fi
   sleep 0.2
 done
-# A bundled plugin is enabled unless the harness's user file disables it.
-if python3 - "$plugins_json" "$home/.config/vgshell/shell.json" <<'PY'
-import json, sys
-d = json.loads(sys.argv[1])
-harness_disabled = json.load(open(sys.argv[2])).get("disabledPlugins", [])
-by = {p["id"]: p for p in d["plugins"]}
-missing = [i for i in ("vgs.bar", "acme.tick") if i not in by]
-bundled = [i for i in by if i.startswith("vgs.")]
-disabled = [i for i in bundled if not by[i]["enabled"] and i not in harness_disabled]
-if missing or disabled or d["errors"] or d["collisions"]:
-    print("missing=%s disabled=%s errors=%s collisions=%s" % (missing, disabled, d["errors"], d["collisions"]))
-    sys.exit(1)
-PY
-then ok "bundled plugins discovered, enabled and error-free"; else fail "bundled plugin state"; fi
+# A bundled plugin is enabled unless the harness disables it. For startsOff
+# (D166), compare the reported state with the judge's answer for this world.
+# loads: bin/lib/qml-library.js shell/Core/PluginLogic.js -- loads past the node process the row runs
+if node - "$repo" "$plugins_json" "$(ipc shell listShellConfig)" "$home/.config/vgshell/shell.json" <<'JS'
+const fs = require("fs");
+const [repo, listing, effective, userFile] = process.argv.slice(2);
+const logic = require(repo + "/bin/lib/qml-library.js").load(repo + "/shell/Core/PluginLogic.js");
+const d = JSON.parse(listing);
+const config = JSON.parse(effective);
+const disabled = JSON.parse(fs.readFileSync(userFile)).disabledPlugins || [];
+const missing = ["vgs.bar", "acme.tick"].filter(id => !d.plugins.some(p => p.id === id));
+const wrong = d.plugins.filter(p => {
+    if (!p.id.startsWith("vgs.")) return false;
+    const manifest = JSON.parse(fs.readFileSync(p.dir + "/manifest.json"));
+    if (manifest.startsOff) return p.enabled !== logic.isEnabled(config, manifest, "vgs.bar");
+    return !p.enabled && !disabled.includes(p.id);
+}).map(p => p.id);
+if (missing.length || wrong.length || d.errors.length || d.collisions.length) {
+    console.log(JSON.stringify({ missing, wrong, errors: d.errors, collisions: d.collisions }));
+    process.exit(1);
+}
+JS
+then ok "bundled plugins discovered with the expected state and no errors"; else fail "bundled plugin state"; fi
 
 bars=-1
 for _ in $(seq 1 50); do

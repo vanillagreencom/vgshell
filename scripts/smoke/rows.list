@@ -36,6 +36,7 @@ notices
 overlays
 # The windows at an edge; it reads no state another row leaves.
 edge
+dock
 launcher
 # After launcher, whose first enable reads the edge light compiled from
 # a fresh revision: this row enables the launcher to read the Dev Tools

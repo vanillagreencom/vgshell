@@ -1504,7 +1504,7 @@ PY
 jarvis_bubble_motion_rule_name='^[[:space:]]*hl\.layer_rule\(\{ name = "vgs:glass", '
 jarvis_bubble_motion_layer() { # [LAYER FILE]
   local rule status=0
-  local expected="${jarvis_bubble_motion_rule_name}"'match = \{ namespace = "\^vgs:\(panel\|menu\|overlay\|layer\|notice\|dialog\)\$" \}, blur = true, blur_popups = true, ignore_alpha = 0\.7 \}\)$'
+  local expected="${jarvis_bubble_motion_rule_name}"'match = \{ namespace = "\^vgs:\(panel\|menu\|overlay\|layer\|edge\|notice\|dialog\)\$" \}, blur = true, blur_popups = true, ignore_alpha = 0\.7 \}\)$'
   rule="$(grep -E -- "$jarvis_bubble_motion_rule_name" "${1:-$hypr_layer}")" || status=$?
   case "$status" in
     0) if [[ $rule =~ $expected ]]; then echo on; else echo "invalid rule: $rule"; fi ;;
