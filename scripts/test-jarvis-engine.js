@@ -5534,8 +5534,14 @@ async function dictationPause(root, server) {
                 w.runner.dispatch({ type: "talk-down" });
                 await until(() => w.s().capture.kind === "open", "open recorder");
                 if (rollover) {
+                    // The adapter counts its final before dictation.stop
+                    // answers. The first turn is still collecting then,
+                    // but its sink already drops frames.
+                    const firstSink = sink;
                     sink.write(Buffer.alloc(960));
-                    await until(() => control.finals === 1 && w.s().turn.kind === "collecting", "the history is full");
+                    await w.observed(() => sink !== firstSink && w.s().capture.kind === "open"
+                        && w.s().turn.kind === "collecting", "the next recording is open");
+                    assert.equal(control.finals, 1, "the history is full");
                     w.captions.length = 0;
                 }
                 w.dictation.text = final;
@@ -5545,7 +5551,7 @@ async function dictationPause(root, server) {
                     start(call, done) { w.executions.push(call); done({ outcome: "completed", content: "fixture volume" }); } });
                 server.replies.push(same ? text("Kept.") : calls({ id: "old", name: "screen_task", arguments: DAY }));
                 for (let i = 0; i < 3; i++) sink.write(Buffer.alloc(960));
-                await until(() => w.s().sending.kind === "soon", "the pause begins");
+                await w.observed(() => w.s().sending.kind === "soon", "the pause begins");
                 assert.deepEqual([w.s().capture.kind, w.s().turn.kind], ["open", "thinking"]);
                 assert.deepEqual(user(await requested(w, first + 1, "thinking before dictation ends")), [draft]);
                 await turn();

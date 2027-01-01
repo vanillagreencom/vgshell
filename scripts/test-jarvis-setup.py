@@ -51,7 +51,27 @@ def namespace_entry():
     raise SystemExit(child.returncode)
 
 
-class Setup(unittest.TestCase):
+class MachineFixture:
+    def plant_machine(self, gpu, ram_kib, threads):
+        """The machine the copy reads: GPU memory in MiB (None for no GPU),
+        MemTotal in kB and CPU threads. The double answers nvidia-smi; the
+        copy reads a planted /proc/meminfo and thread count in place of the
+        host's, through its own meminfo parser."""
+        meminfo, count = self.root / "meminfo", self.root / "threads"
+        meminfo.write_text(f"MemTotal:       {ram_kib} kB\nMemAvailable:   {ram_kib} kB\n")
+        count.write_text(str(threads))
+        self.card(gpu)
+        for name, needle, replacement in (
+                ("measure-local", 'Path("/proc/meminfo")', f"Path({str(meminfo)!r})"),
+                ("setup-local", '"threads": os.cpu_count()', f'"threads": int(Path({str(count)!r}).read_text())')):
+            path = self.plugin / name
+            text = path.read_text()
+            if needle in text:
+                self.assertEqual(text.count(needle), 1, needle)
+                path.write_text(text.replace(needle, replacement))
+
+
+class Setup(MachineFixture, unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory(prefix="setup-", dir=Path(os.environ["XDG_RUNTIME_DIR"]).parent)
         self.addCleanup(scratch.cleanup)
@@ -157,24 +177,9 @@ esac
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return result
 
-    def plant_machine(self, gpu, ram_kib, threads):
-        """The machine the copy reads: GPU memory in MiB (None for no GPU),
-        MemTotal in kB and CPU threads. The double answers nvidia-smi; the
-        copy reads a planted /proc/meminfo and thread count in place of the
-        host's, through its own meminfo parser."""
-        meminfo, count = self.root / "meminfo", self.root / "threads"
-        meminfo.write_text(f"MemTotal:       {ram_kib} kB\nMemAvailable:   {ram_kib} kB\n")
-        count.write_text(str(threads))
+    def card(self, gpu):
         self.config.update(gpu_memory=[] if gpu is None else [gpu], gpu_exit=9 if gpu is None else 0)
         self.write_config()
-        for name, needle, replacement in (
-                ("measure-local", 'Path("/proc/meminfo")', f"Path({str(meminfo)!r})"),
-                ("setup-local", '"threads": os.cpu_count()', f'"threads": int(Path({str(count)!r}).read_text())')):
-            path = self.plugin / name
-            text = path.read_text()
-            if needle in text:
-                self.assertEqual(text.count(needle), 1, needle)
-                path.write_text(text.replace(needle, replacement))
 
     def report(self):
         result = self.run_command("status")
@@ -2488,7 +2493,7 @@ class LibraryHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b'data: {"choices":[{"delta":{"content":"Done."}}]}\n\ndata: [DONE]\n\n')
 
 
-class Model(unittest.TestCase):
+class Model(MachineFixture, unittest.TestCase):
     """setup-local's `model` verbs and their windows. The graphics card, the
     port table, the Ollama server, bin/vgshell and gum are stand-ins, and the
     list of models is this suite's own."""
@@ -2570,13 +2575,13 @@ esac""", self.root / "bin")
             self.assertEqual(text.count(needle), 1, needle)
             text = text.replace(needle, replacement)
         (self.plugin / "setup-local").write_text(text)
+        self.plant_machine(32607, 33554432, 32)
         loader = importlib.machinery.SourceFileLoader("model_case", str(self.plugin / "setup-local"))
         self.module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
         loader.exec_module(self.module)
         self.judge = self.module.measurement()
         self.value = self.judge.manifest(self.plugin / "artifacts.json")
         self.data = self.root / "data/vgshell/jarvis/local"
-        self.card(32607)
         self.service("ready", "active")
         self.listen("0100007F")
         (self.root / "answers").write_text("0\n")
