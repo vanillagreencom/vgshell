@@ -705,11 +705,16 @@ function reviewedBuild(plan, reviewCommand, skipReview, config, buildCommand) {
     return plan;
 }
 
+// Attended upgrades take a snapshot before replacing system packages.
+function systemUpgrade(managers) {
+    return !!(managers && managers.primary) && managerRow(managers.primary.id).upgrade !== null;
+}
+
 // The detached presenter must match the grant's one absolute command.
 // Neither PATH nor an attended plan's exclusions or config can widen it.
-function autoSystem(onPath) {
-    var result = presentManager("pacman", onPath);
-    if (!result.ok) return result;
+function autoSystem(managers) {
+    if (!managers || !managers.primary || managers.primary.id !== "pacman")
+        return { ok: false, error: "auto-update=system-unavailable" };
     return { ok: true, argv: ["/usr/bin/sudo", "-n", "-k", "-u", "root", "--", "/usr/bin/pacman", "-Syu", "--noconfirm"] };
 }
 

@@ -809,6 +809,7 @@ Item {
                 delete raw.settings.autoUpdate;
                 delete raw.settings.autoTime;
                 delete raw.status.accessState.setting;
+                delete raw.status.autoSupport.setting;
                 for (const key of ["autoSystem", "autoMise", "autoAur", "autoVgs"]) {
                     delete raw.schema[key];
                     delete raw.settings[key];
@@ -827,7 +828,7 @@ Item {
             const grants = [];
             const facade = Object.assign({}, root.facade, {
                 autoUpdate: { run: () => { runs += 1; return "ok"; },
-                    autoGrantReport: PluginLogic.autoGrantReport, autoRight: PluginLogic.autoRight,
+                    autoGrantReport: PluginLogic.autoGrantReport, systemAvailable: true, autoRight: settings => PluginLogic.autoRight(settings, true),
                     access: { pending: false, result: "idle" },
                     retryAccess: () => { grants.push("retry"); return "ok"; } }
             });
@@ -934,10 +935,73 @@ Item {
             verify(service.autoDue > Time.now.getTime());
             Time.now = originalClock;
         }
+        function test_non_arch_schedule_data() {
+            return [{ tag: "Fedora" }, { tag: "Debian" }, { tag: "NixOS" }];
+        }
+        function test_non_arch_schedule(data) {
+            const request = new XMLHttpRequest();
+            request.open("GET", Qt.resolvedUrl("../../shell/plugins/vgs.updates/manifest.json"), false);
+            request.send();
+            const manifest = PluginLogic.validateManifest(JSON.parse(request.responseText), "/updates").manifest;
+            let runs = 0;
+            const facade = Object.assign({}, root.facade, {
+                requirements: { missing: ["checkupdates", "pacman-conf"] },
+                status: Object.assign({}, root.facade.status, { viewed: true }),
+                autoUpdate: { systemAvailable: false, systemUpgrade: true, autoRight: settings => PluginLogic.autoRight(settings, false),
+                    access: { pending: false, result: "idle" }, run: () => { runs += 1; return "ok"; } }
+            });
+            for (const enabled of [false, true]) {
+                const settings = Object.assign({}, manifest.settings, { autoUpdate: enabled, autoSystem: true });
+                service.shell = Object.assign({}, facade, { settings });
+                verify(service.registered, data.tag);
+                const hidden = PluginLogic.withheldFields(manifest, root.values, settings);
+                verify(hidden.includes("autoSystem"));
+                compare(hidden.includes("autoMise"), !enabled);
+                compare(service.rightDue, false);
+                compare(root.values.autoAccess.action, undefined);
+                verify(hidden.includes("aurCommand"));
+                verify(!hidden.includes("snapshot"));
+                compare(root.values.autoSupport.available, false);
+                compare(root.values.autoSupport.hint, "Your system installs these itself. VGS does not install them.");
+                compare(ProcessRegistry.processes.filter(row => row.running && row.command.includes("auto-status")).length, 0);
+            }
+            service.shell = Object.assign({}, service.shell, { autoUpdate: Object.assign({}, service.shell.autoUpdate, { systemUpgrade: false }) });
+            compare(root.values.snapshotOptions, "absent");
+            service.autoTick(service.autoDue);
+            compare(runs, 1);
+        }
+        function test_manager_detection_loses_and_recovers_access() {
+            const settings = { autoUpdate: true, autoSystem: true, autoTime: "03:00" };
+            const calls = [];
+            function deliver(available) {
+                service.shell = Object.assign({}, root.facade, { settings, autoUpdate: {
+                    systemAvailable: available, autoRight: value => PluginLogic.autoRight(value, available),
+                    autoGrantReport: PluginLogic.autoGrantReport, access: { pending: false, result: "idle" },
+                    retryAccess: () => { calls.push("repair"); return "ok"; }
+                } });
+            }
+            function finish(grant) {
+                while (service.grantState === "checking") process("auto-status").finish(0, 0, "auto-access=" + grant + "\n", "");
+            }
+            deliver(true);
+            finish("active");
+            compare(root.values.accessState.text, "Access active");
+            deliver(null);
+            finish("active");
+            compare([root.values.systemSchedule, root.values.autoAccess.action], ["absent", "remove"]);
+            compare(root.handlers.setup({ key: "autoAccess", action: "retry" }), "refused: action=autoAccess reason=unavailable");
+            compare(root.handlers.setup({ key: "autoAccess", action: "remove" }), "ok");
+            compare(calls, ["repair"]);
+            deliver(false);
+            compare(root.values.autoAccess.action, undefined);
+            deliver(true);
+            finish("inactive");
+            compare([root.values.systemSchedule, root.values.autoAccess.action], ["present", "retry"]);
+        }
         function test_auto_access_reads_only_when_needed_and_discards_old_answers() {
             const access = { pending: false, result: "idle" };
             const facade = Object.assign({}, root.facade, { settings: { autoUpdate: false },
-                autoUpdate: { access: access, autoGrantReport: PluginLogic.autoGrantReport, autoRight: PluginLogic.autoRight, retryAccess: () => "ok" } });
+                autoUpdate: { access: access, autoGrantReport: PluginLogic.autoGrantReport, systemAvailable: true, autoRight: settings => PluginLogic.autoRight(settings, true), retryAccess: () => "ok" } });
             service.shell = facade;
             compare(service.grantState, "unread");
             compare(ProcessRegistry.processes.filter(row => row.running && row.command.includes("auto-status")).length, 0);
@@ -948,11 +1012,11 @@ Item {
             reader.finish(1, 0, "", "sudo: a password is required");
             compare([service.grantState, root.values.accessState.tone, root.values.autoAccess.action], ["unknown", "info", undefined]);
             service.readAutoAccess();
-            service.shell = Object.assign({}, facade, { autoUpdate: { autoRight: PluginLogic.autoRight, access: { pending: true, result: "pending" } } });
+            service.shell = Object.assign({}, facade, { autoUpdate: { systemAvailable: true, autoRight: settings => PluginLogic.autoRight(settings, true), access: { pending: true, result: "pending" } } });
             reader.finish(0, 0, "auto-access=inactive\n", "");
             compare([reader.running, root.values.accessState.pending], [false, true]);
             service.shell = Object.assign({}, facade, { autoUpdate: { access: { pending: false, result: "unconfirmed" },
-                autoGrantReport: PluginLogic.autoGrantReport, autoRight: PluginLogic.autoRight, retryAccess: () => "ok" } });
+                autoGrantReport: PluginLogic.autoGrantReport, systemAvailable: true, autoRight: settings => PluginLogic.autoRight(settings, true), retryAccess: () => "ok" } });
             compare(reader.running, true);
             reader.failStart();
             compare([service.grantState, root.values.autoAccess.action], ["unknown", "remove"]);
@@ -977,7 +1041,7 @@ Item {
         function test_access_follows_the_system_switch(data) {
             service.shell = Object.assign({}, root.facade, { settings: Object.assign({ autoTime: "03:00" }, data.settings),
                 status: Object.assign({}, root.facade.status, { viewed: true }),
-                autoUpdate: { autoRight: PluginLogic.autoRight, autoGrantReport: PluginLogic.autoGrantReport,
+                autoUpdate: { systemAvailable: true, autoRight: settings => PluginLogic.autoRight(settings, true), autoGrantReport: PluginLogic.autoGrantReport,
                     access: { pending: false, result: "idle" }, retryAccess: () => "ok" } });
             // A later read replaces one that is still in flight.
             while (service.grantState === "checking") process("auto-status").finish(0, 0, "auto-access=" + data.grant + "\n", "");
@@ -1019,7 +1083,7 @@ Item {
                     }
                 },
                 tui: { state: {}, run: (name, args) => { opened.push([name, args]); return "ok"; } },
-                autoUpdate: { autoRight: PluginLogic.autoRight, state: { running: false, endedRun: "7-1", endedAt: "2026-11-21T12:00:00.000Z" } }
+                autoUpdate: { systemAvailable: true, autoRight: settings => PluginLogic.autoRight(settings, true), state: { running: false, endedRun: "7-1", endedAt: "2026-11-21T12:00:00.000Z" } }
             }, extra);
         }
         function record(lists) {
@@ -1057,7 +1121,7 @@ Item {
             endPrompt();
         }
         function test_prompt_opens_at_the_end_of_the_run() {
-            startPrompt(record({ run: null, open: false }), { autoUpdate: { autoRight: PluginLogic.autoRight, state: { running: true, startedAt: "2026-11-21T12:00:00.000Z", endedRun: null } } });
+            startPrompt(record({ run: null, open: false }), { autoUpdate: { systemAvailable: true, autoRight: settings => PluginLogic.autoRight(settings, true), state: { running: true, startedAt: "2026-11-21T12:00:00.000Z", endedRun: null } } });
             compare([panel, pending("prepared").length], [null, 0]);
             service.shell = promptShell();
             answerRecord(record({ ready: [clean] }));
@@ -1394,7 +1458,7 @@ Item {
             const opened = [];
             const facade = Object.assign({}, root.facade, {
                 tui: { state: {}, run: (name, args) => { opened.push([name, args]); return "ok"; } },
-                autoUpdate: { autoRight: PluginLogic.autoRight, state: { running: false, endedRun: "7-1", endedAt: "2026-11-21T12:00:00.000Z" } }
+                autoUpdate: { systemAvailable: true, autoRight: settings => PluginLogic.autoRight(settings, true), state: { running: false, endedRun: "7-1", endedAt: "2026-11-21T12:00:00.000Z" } }
             });
             service.shell = facade;
             view.shell = facade;
@@ -1426,7 +1490,7 @@ Item {
             const yesterday = { running: false, startedAt: null, endedRun: "7-1", endedAt: "2026-11-20T12:00:00.000Z" };
             const today = { run: "8-1", endedAt: 20, status: "failed", cause: "Quickshell needs a rebuild.", incomplete: false, unchanged: 0,
                 log: "8-1/update.log", packages: [], engine: { state: "mismatch", cause: "Quickshell needs a rebuild." } };
-            const deliver = state => { service.shell = Object.assign({}, root.facade, { autoUpdate: { autoRight: PluginLogic.autoRight, state: state } }); };
+            const deliver = state => { service.shell = Object.assign({}, root.facade, { autoUpdate: { systemAvailable: true, autoRight: settings => PluginLogic.autoRight(settings, true), state: state } }); };
             const answer = () => {
                 let named = null;
                 while (ProcessRegistry.processes.some(row => row.running && row.command.includes("auto-outcome"))) {
@@ -1461,10 +1525,10 @@ Item {
             readPackageLog(log);
             const started = new Date(2026, 10, 21, 3, 0).toISOString();
             const auto = { running: true, startedAt: started, endedAt: null, code: null };
-            service.shell = Object.assign({}, root.facade, { autoUpdate: { autoRight: PluginLogic.autoRight, state: auto } });
+            service.shell = Object.assign({}, root.facade, { autoUpdate: { systemAvailable: true, autoRight: settings => PluginLogic.autoRight(settings, true), state: auto } });
             compare(service.installing, true);
             const prior = Object.assign({}, auto, { endedAt: "2026-11-20T12:00:00.000Z", code: 0 });
-            service.shell = Object.assign({}, service.shell, { autoUpdate: { autoRight: PluginLogic.autoRight, state: prior } });
+            service.shell = Object.assign({}, service.shell, { autoUpdate: { systemAvailable: true, autoRight: settings => PluginLogic.autoRight(settings, true), state: prior } });
             compare(requests(), 0, "a previous day's ended record cannot release the live run");
             const refusal = service.updateAll();
             compare(refusal, "refused: auto-update=running since=" + Timestamp.clock(Date.parse(started)));
@@ -1477,7 +1541,7 @@ Item {
                 compare(requests(), 0);
             }
             const ended = { running: false, startedAt: null, endedAt: "2026-11-21T12:00:00.000Z", code: 0 };
-            service.shell = Object.assign({}, root.facade, { autoUpdate: { autoRight: PluginLogic.autoRight, state: ended } });
+            service.shell = Object.assign({}, root.facade, { autoUpdate: { systemAvailable: true, autoRight: settings => PluginLogic.autoRight(settings, true), state: ended } });
             compare(service.installing, false);
             readPackageLog(log);
             compare(requests(), 1);

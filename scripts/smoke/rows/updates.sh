@@ -56,8 +56,9 @@
 # The reboot notice: the sandbox's system-step tree holds no CachyOS reboot
 # hook, so the reboot-notice step reads absent, the service publishes the
 # row hidden and the Reboot notice setting no choice, and the Settings page
-# reads only the four status rows. The copy holds no capability autoUpdate,
-# so its system update access reads nothing to set up, offers no action and
+# reads the support and access rows alongside the check results. The copy
+# holds no autoUpdate capability, so the manager is unknown and its system
+# update access reads nothing to set up, offers no action and
 # is drawn neither in Needs attention nor under the switch. With the
 # hook planted in that tree the step reads needed and the first page visit
 # offers VGS only or keeping CachyOS notices. Closing alone offers again on the next visit; either
@@ -118,6 +119,7 @@ updates_notice_record="$devices_system_root/var/lib/vgshell/system/reboot-notice
 updates_fixture_paths=(
   "$updates_dir" "$updates_hiding" "$updates_control"
   "$updates_notice_hook" "$updates_notice_link" "$updates_notice_record" "$devices_system_root/usr/bin/stat"
+  "$devices_system_root/etc/pacman.conf" "$devices_system_root/usr/bin/pacman-conf"
   "$repo/bin/vgshell-tui" "$home/.local/state/vgshell/updates/status.json"
   "$tui_terminal" "$tui_terminal_written" "$tui_terminal.next"
 )
@@ -342,7 +344,7 @@ expect "the Settings window opens for the updates rows" ok ipc shell summon wind
 expect_poll "the Settings window is open for the updates rows" open settings_open
 expect "the Settings window opens the updates page" ok ipc smoke invokeInstance window vgs.settings openPlugin vgs.updates
 expect_poll "the reboot notice is hidden while its step reads absent" '{"hidden": true}' updates_field rebootNotice
-expect_poll "the Settings page reads the four status rows" '[["autoAccess", "reported"], ["pending", "reported"], ["lastCheck", "reported"], ["checkState", "reported"]]' updates_status_rows
+expect_poll "the Settings page reads support, access and check results" '[["autoSupport", "reported"], ["autoAccess", "reported"], ["pending", "reported"], ["lastCheck", "reported"], ["checkState", "reported"]]' updates_status_rows
 expect "the system update access has nothing to set up" '{"tone": "ok", "text": "Nothing to set up"}' updates_field autoAccess
 expect "the switch has no access reading" '{"hidden": true}' updates_field accessState
 expect_poll "the Settings page started no check" STEADY checks_settle_at 1
@@ -414,6 +416,17 @@ updates_reboot_cleanup_cases() {
 expect "Packages draws no Reboot notice field while its step reads absent" absent updates_reboot_field
 expect "an absent hook offers no panel" absent updates_offer
 mkdir -p -- "${updates_notice_hook%/*}"
+devices_system_stat
+printf '%s\n' '[options]' >"$devices_system_root/etc/pacman.conf"
+cat >"$devices_system_root/usr/bin/pacman-conf" <<'PACMAN'
+#!/bin/sh
+case "$3" in
+  RootDir) echo / ;;
+  HookDir) echo /etc/pacman.d/hooks/ ;;
+  *) exit 1 ;;
+esac
+PACMAN
+chmod +x "$devices_system_root/usr/bin/pacman-conf"
 printf '[Trigger]\nOperation = Upgrade\nType = Package\nTarget = linux\n\n[Action]\nWhen = PostTransaction\nExec = /usr/bin/true\n' >"$updates_notice_hook"
 rescan "the planted CachyOS hook is probed"
 expect_poll "the reboot notice offers the notice in place first" \

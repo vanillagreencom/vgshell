@@ -1186,7 +1186,7 @@ Singleton {
         const before = settings[choice.key];
         settings[choice.key] = choice.value;
         if (manifest !== choice.manifest || Registry.autoChoiceOwner(manifest.id) !== choice.owner ||
-                before !== choice.before || Logic.autoRight(settings) !== choice.wanted ||
+                before !== choice.before || Logic.autoRight(settings, Notices.autoSystem) !== choice.wanted ||
                 Config.compareUserFile(choice.userText) !== "") return "stale";
         if (choice.repair) return "repaired";
         if (setSetting(manifest.id, choice.key, choice.value) !== "ok") return "unconfirmed";

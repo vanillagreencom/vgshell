@@ -2,7 +2,6 @@
   "apt": {
     "vsys": "no official package",
     "mise": "no official package",
-    "checkupdates": "no official package",
     "ttfx": "no official package",
     "fd": "no official package",
     "rclone": "no official package",
@@ -22,7 +21,6 @@
     "gpu-screen-recorder": "no official package",
     "vsys": "no official package",
     "mise": "no official package",
-    "checkupdates": "no official package",
     "ttfx": "no official package",
     "voxtype": {
       "reason": "no dnf repository package",
@@ -42,7 +40,6 @@
   },
   "nix": {
     "vsys": "no official package",
-    "checkupdates": "no official package",
     "ttfx": "no official package"
   }
 }

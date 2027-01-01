@@ -642,6 +642,7 @@ Singleton {
     function autoChoice(ctx, manifest, key, value, repair) {
         const caller = ctx === undefined ? null : {
             id: ctx.id, kind: ctx.kind, active: ctx.active,
+            systemAvailable: Notices.autoSystem,
             bundled: Registry.sourceOf(ctx.manifest) === "bundled",
             enabled: Registry.isEnabled(ctx.id) && Registry.manifests[ctx.id].__revision === ctx.manifest.__revision
         };
@@ -652,7 +653,7 @@ Singleton {
         const choice = root.autoRetryPress;
         if (choice === null || !ctx.active || ctx.kind !== "service" || ctx.id !== choice.manifest.id ||
                 Registry.autoChoiceOwner(ctx.id) !== choice.owner ||
-                Logic.autoRight(Logic.deliveredSettings(Config.effective, choice.manifest).settings) !== choice.wanted)
+                Logic.autoRight(Logic.deliveredSettings(Config.effective, choice.manifest).settings, Notices.autoSystem) !== choice.wanted)
             return "refused: action=autoAccess reason=unavailable";
         root.autoRetryPress = null;
         return tuis.chooseAutoAccess(choice);

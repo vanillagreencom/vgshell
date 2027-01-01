@@ -959,8 +959,7 @@ function autoInstalled() {
     return versions;
 }
 
-async function autoPending(owner, result) {
-    const managers = table.detect(osRelease(), onPath);
+async function autoPending(owner, result, managers) {
     const aur = managers.overlays.find(entry => entry.id === "aur");
     const rows = await checkEntries([managers.primary, aur].filter(Boolean));
     const aurRow = rows.find(row => row.source === "aur") || null;
@@ -1055,12 +1054,21 @@ async function autoPackages(channel) {
     // the channel can hold only the package result, never a new request.
     replaceFile(file, "", "auto-channel", 0o600, Buffer.from(channel.channel));
     const result = ticket.result;
+    const managers = table.detect(osRelease(), onPath);
+    const system = table.autoSystem(managers);
+    if (!system.ok) {
+        // A saved Arch choice cannot authorize a different system's manager.
+        result.systemExit = null;
+        result.unchanged = 0;
+        replaceFile(file, JSON.stringify(result), "auto-result", 0o600);
+        return;
+    }
     const raw = file + ".output";
     const { judge } = require("./lib/pkg-review.js");
     // An unavailable inventory cannot authorize or block the full upgrade.
     let pending = new Map();
     try {
-        pending = await autoPending(owner, result);
+        pending = await autoPending(owner, result, managers);
     } catch (error) {
         result.incomplete = true;
         result.inventory.push({ source: "packages", error: judge.failureLines(error.message).join(" ") });
@@ -1076,8 +1084,6 @@ async function autoPackages(channel) {
             result.systemExit = null;
             return;
         }
-        const system = table.autoSystem(onPath);
-        if (!system.ok) throw new Error(system.error);
         autoAccess();
         // The inventory and grant checks may have outlived a Settings change.
         const { settings } = autoSettings();

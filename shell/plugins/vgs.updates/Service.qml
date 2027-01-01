@@ -103,6 +103,8 @@ Item {
     // ended record is still that of the run before it.
     readonly property string autoEnd: autoState?.running ? "" : autoState?.endedRun ?? ""
     readonly property bool autoEnabled: !!shell?.autoUpdate && shell.settings.autoUpdate === true
+    readonly property var systemAvailable: shell?.autoUpdate?.systemAvailable ?? null
+    readonly property bool systemUpgrade: shell?.autoUpdate?.systemUpgrade === true
     readonly property bool rightDue: !!shell?.autoUpdate && shell.autoUpdate.autoRight(shell.settings)
     readonly property string autoTime: autoEnabled ? shell.settings.autoTime : ""
     readonly property var accessOperation: shell?.autoUpdate?.access ?? null
@@ -138,6 +140,11 @@ Item {
         autoDue = Logic.nextAutoSlot(autoTime, Date.now());
         publishNow();
     }
+    onSystemAvailableChanged: {
+        if (!registered) return;
+        if (systemAvailable !== false && (autoEnabled || pageViewed || grantState === "active")) readAutoAccess();
+        else publishNow();
+    }
     onRightDueChanged: {
         if (!registered) return;
         if (rightDue && grantState !== "checking") readAutoAccess();
@@ -168,6 +175,7 @@ Item {
         // stored request or config edit is cleared without starting a step.
         if (rebootRequest !== "") Qt.callLater(clearRebootRequest);
     }
+    onSystemUpgradeChanged: publishNow()
     onAurCommandChanged: publishNow()
     // Only a run that ends after this instance first read the state starts
     // a check: `shell` arrives with every run an earlier instance saw end,
@@ -251,7 +259,7 @@ Item {
         shell.status.handleChoice("rebootNotice", value => root.takeRebootRequest(value));
         shell.status.handleActions(press => {
             if (press.key !== "autoAccess" || !root.accessOperation || !press.action ||
-                    Logic.autoAccess(root.rightDue, root.grantState, root.accessOperation).step.action !== press.action)
+                    Logic.scheduleAccess(root.systemAvailable, root.autoEnabled, root.rightDue, root.grantState, root.accessOperation).autoAccess.action !== press.action)
                 return "refused: action=autoAccess reason=unavailable";
             return root.shell.autoUpdate.retryAccess();
         });
@@ -260,7 +268,7 @@ Item {
         if (shell.autoUpdate) {
             readAutoOutcome();
             preparedProc.send(["prepared"]);
-            if (shell.autoUpdate.autoRight(shell.settings) || shell.status.viewed) readAutoAccess();
+            if (shell.autoUpdate.autoRight(shell.settings) || shell.status.viewed || (systemAvailable === null && autoEnabled)) readAutoAccess();
         }
         bootReader.path = bootPath;
         bootIdReader.path = bootIdPath;
@@ -683,7 +691,7 @@ Item {
     // A new press or page visit invalidates a previous listing. Only the
     // last requested read may answer, even when the presenter disappeared.
     function readAutoAccess() {
-        if (accessOperation === null) return;
+        if (accessOperation === null || systemAvailable === false) return;
         grantState = "checking";
         publishNow();
         if (grantReader.running) {
@@ -700,12 +708,16 @@ Item {
         // result has a successful process exit and a committed snapshot.
         const reading = checkSource === "" && checkStream?.rows !== undefined ? checkStream : partialReadings;
         const retry = { source: checkSource, failures: retryFailures };
-        const access = Logic.autoAccess(rightDue, grantState, accessOperation);
+        const access = Logic.scheduleAccess(systemAvailable, autoEnabled, rightDue, grantState, accessOperation);
         const values = Object.assign(Logic.publishValues(snapshot, completed !== true && checking, Date.now(), currentIntervalMs, checkFailure, aurCommand, admission, reading, retry),
             { lastRun: Logic.pendingOutcome(lastRun, shellStartedAt, bootedAt),
                 lastAuto: Logic.autoNamed(lastAuto, prepared, preparedUnread),
-                autoAccess: access.step,
-                accessState: access.reading,
+                systemSchedule: access.systemSchedule,
+                aurOptions: access.aurOptions,
+                snapshotOptions: systemUpgrade ? "present" : "absent",
+                autoSupport: access.autoSupport,
+                autoAccess: access.autoAccess,
+                accessState: access.accessState,
                 restartReading: { owed: restartOwed, unread: restartUnread || restartMarkerUnread, held: autoRepairHeld } },
             { rebootNotice: notice, rebootNotices: Logic.rebootNoticeChoices(notice), rebootNoticeOwner: Logic.rebootNoticeOwnerValue(rebootStep) });
         const writes = Logic.statusWrites(reported, values);

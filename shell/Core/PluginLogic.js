@@ -4373,8 +4373,8 @@ function autoChoiceKeys(manifest) {
     return manifest.capabilities.indexOf("autoUpdate") !== -1 ? AUTO_RIGHT_KEYS.slice() : [];
 }
 
-function autoRight(settings) {
-    return AUTO_RIGHT_KEYS.every(function (key) { return settings[key] === true; });
+function autoRight(settings, available) {
+    return available === true && AUTO_RIGHT_KEYS.every(function (key) { return settings[key] === true; });
 }
 
 // The manager's choice route alone can start an attended grant change.
@@ -4394,9 +4394,15 @@ function autoChoice(manifest, key, value, caller, owner, shipped, config, repair
     if (repair) value = before;
     if (typeof value !== "boolean" || settingRefusal(manifest, key, value) !== "")
         return { ok: false, answer: "refused: setting=autoUpdate want=boolean" };
-    var due = autoRight(settings);
+    if (caller.systemAvailable === false && (repair || key === "autoSystem"))
+        return { ok: false, answer: "refused: setting=autoSystem reason=unavailable" };
+    // A failed detection cannot prove a previously granted right absent.
+    // Off must still revoke it. Only a confirmed manager can grant it.
+    var due = autoRight(settings, caller.systemAvailable !== false);
     settings[key] = value;
-    var wanted = autoRight(settings);
+    var wanted = autoRight(settings, caller.systemAvailable);
+    if (caller.systemAvailable !== true && caller.systemAvailable !== false && !repair && autoRight(settings, true))
+        return { ok: false, answer: "refused: setting=autoUpdate reason=manager-unread" };
     return { ok: true, manifest: manifest, owner: owner, key: key, before: before, value: value, wanted: wanted,
         repair: repair, terminal: repair || wanted !== due };
 }

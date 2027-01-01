@@ -456,11 +456,17 @@ function verifyTable(t) {
     const onPathOf = list => command => list.includes(command);
     const daily = { ok: true, argv: ["/usr/bin/sudo", "-n", "-k", "-u", "root", "--", "/usr/bin/pacman", "-Syu", "--noconfirm"] };
     for (const commands of [["pacman"], ["pacman", "paru", "yay", "doas"]]) {
-        if (!same(t.autoSystem(onPathOf(commands)), daily))
+        if (!same(t.autoSystem(t.detect("ID=arch", onPathOf(commands))), daily))
             failures.push("Auto update must use the exact grant argv");
     }
-    if (t.autoSystem(onPathOf(["paru", "yay"])).ok || typeof t.autoAur !== "undefined")
+    if (t.autoSystem(t.detect("ID=arch", onPathOf(["paru", "yay"]))).ok || typeof t.autoAur !== "undefined")
         failures.push("Auto update must refuse AUR-only plans");
+    for (const [text, binary] of [["ID=fedora\nVERSION_ID=44", "dnf5"], ["ID=debian\nVERSION_CODENAME=forky", "apt-get"], ["ID=nixos", "nix"]]) {
+        for (const commands of [[binary], [binary, "pacman"]]) {
+            if (t.autoSystem(t.detect(text, onPathOf(commands))).ok)
+                failures.push("Auto update must not grant access on " + text);
+        }
+    }
     // The preparation installs nothing, and the press asks through sudo alone.
     const install = ["paru", "-S", "--redownload=yes", "--skipreview", "--noconfirm", "--nouseask", "--nosudoloop"];
     for (const [words, want] of [

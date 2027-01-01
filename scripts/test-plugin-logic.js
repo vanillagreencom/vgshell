@@ -646,11 +646,12 @@ function autoChoices(ctx, check) {
     const shipped = { manager: { id: page.id } };
     const manager = CAPABILITIES_SOURCE.match(/\n    function managerChoose\(id, key, value, ctx\) \{([\s\S]*?)\n    \}\n/);
     const choice = CAPABILITIES_SOURCE.match(/\n    function autoChoice\(ctx, manifest, key, value, repair\) \{([\s\S]*?)\n    \}\n/);
-    const select = (caller, target, owner, key, value, saved, source) => {
+    const select = (caller, target, owner, key, value, saved, source, systemAvailable = true) => {
         const calls = [];
         const config = { plugins: [{ id: target.id, autoUpdate: saved[0], autoSystem: saved[1] }] };
         const sandbox = vm.createContext({
             Logic: ctx, Config: { shipped, effective: config },
+            Notices: { autoSystem: systemAvailable },
             Registry: {
                 has: id => id === target.id, manifests: { [target.id]: target, [page.id]: page.manifest },
                 sourceOf: () => source, isEnabled: () => true, autoChoiceOwner: () => owner
@@ -680,7 +681,7 @@ function autoChoices(ctx, check) {
         check("Auto update choice: " + name, select(page, manifest, manifest, key, value, saved, "bundled"), [true, [call]]);
     // The way out of a right that outlived its setting, or of a missing one.
     for (const [name, saved, wanted] of [["both on", [true, true], true], ["Auto update off", [false, true], false], ["System packages off", [true, false], false]]) {
-        const caller = { ...page, bundled: true, enabled: true };
+        const caller = { ...page, bundled: true, enabled: true, systemAvailable: true };
         const choice = ctx.autoChoice(manifest, "autoUpdate", undefined, caller, manifest, shipped, { plugins: [{ id: manifest.id, autoUpdate: saved[0], autoSystem: saved[1] }] }, true);
         check("Auto update repair: " + name, [choice.terminal, choice.value, choice.wanted], [true, saved[0], wanted]);
     }
@@ -696,6 +697,20 @@ function autoChoices(ctx, check) {
     ]) check("Auto update choice: " + name, select(caller, manifest, owner, "autoUpdate", value, saved, source), want);
     check("another setting writes directly", select(page, manifest, manifest, "other", true, off, "bundled"),
         [true, [["write", "other", true]]]);
+    for (const available of [false, null]) {
+        check("a saved system choice cannot grant unsupported access: " + available,
+            select(page, manifest, manifest, "autoUpdate", true, off, "bundled", available), available === false ? [true, [["write", "autoUpdate", true]]] : denied);
+        check("a hidden system choice cannot open a terminal: " + available,
+            select(page, manifest, manifest, "autoSystem", true, [true, false], "bundled", available), denied);
+    }
+    check("a failed manager read still revokes on Off",
+        select(page, manifest, manifest, "autoUpdate", false, [true, true], "bundled", null),
+        [true, [["terminal", "autoUpdate", true, false, false]]]);
+    check("a known unsupported system saves Off directly",
+        select(page, manifest, manifest, "autoUpdate", false, [true, true], "bundled", false),
+        [true, [["write", "autoUpdate", false]]]);
+    check("an unresolved system cannot authorize a grant",
+        select(page, manifest, manifest, "autoUpdate", true, off, "bundled", null), denied);
     check("an unrelated setting with the same name writes directly",
         select(page, { ...manifest, capabilities: [] }, null, "autoUpdate", true, off, "bundled"),
         [true, [["write", "autoUpdate", true]]]);
@@ -4416,7 +4431,9 @@ openRoutes(load(LOGIC), report, bundled);
 // judge's own place in a temporary tree, beside the other judge, the icon
 // set, the package-manager table and the Hyprland layer's table they import.
 const CONTROLS = [
-    ["the right needs both settings", "return AUTO_RIGHT_KEYS.every(", "return AUTO_RIGHT_KEYS.some("],
+    ["the right needs both settings", "AUTO_RIGHT_KEYS.every(", "AUTO_RIGHT_KEYS.some("],
+    ["the right needs a supported manager", "return available === true && AUTO_RIGHT_KEYS.every(", "return AUTO_RIGHT_KEYS.every("],
+    ["a failed manager read cannot silently retain access", "autoRight(settings, caller.systemAvailable !== false)", "autoRight(settings, caller.systemAvailable)", "a failed manager read still revokes"],
     ["an unchanged right opens no terminal", "terminal: repair || wanted !== due", "terminal: true"],
     ["a failed access read cannot prove access", 'done.code !== 0 || done.status !== 0 || errors !== ""', 'done.status !== 0 || errors !== ""'],
     ["an unreadable grant cannot become an inactive grant", 'if (output === "auto-access=inactive\\n") return "inactive";', 'return "inactive";'],

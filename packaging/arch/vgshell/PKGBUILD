@@ -7,7 +7,7 @@
 
 pkgname=vgshell
 pkgver=0.1.4
-pkgrel=2
+pkgrel=3
 pkgdesc='Desktop shell for Hyprland, built on Quickshell'
 arch=('any')
 url='https://github.com/vanillagreencom/vgshell'
@@ -47,7 +47,6 @@ depends=(
   'libsecret'
   'mise'
   'networkmanager'
-  'pacman-contrib'
   'pipewire'
   'pipewire-audio'
   'playerctl'
@@ -70,6 +69,7 @@ depends=(
   'xdg-utils'
 )
 optdepends=(
+  'pacman-contrib: check for Arch system updates'
   'pacman: read Arch restart rules'
   'hyprpm: turn layer glass on or off in the Windows plugin'
   'cpio: install layer glass in the Windows plugin'

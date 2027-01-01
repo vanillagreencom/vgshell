@@ -268,6 +268,53 @@ function verify(logic) {
     ["03:00", local(21, 3, 1), local(22, 3, 0)],
     ["00:00", local(30, 23, 59), local(31, 0, 0)]
   ]) assert.equal(logic.nextAutoSlot(time, now), expected);
+  const manifestLogic = load(path.join(__dirname, "../shell/Core/PluginLogic.js"));
+  const managers = load(path.join(__dirname, "../shell/Core/PackageManagers.js"));
+  const steps = load(path.join(__dirname, "../shell/plugins/vgs.settings/Steps.js"), { "qs.Commons 1.0": {
+    SetupState: load(path.join(__dirname, "../shell/Commons/SetupState.js")),
+    SettingValues: load(path.join(__dirname, "../shell/Commons/SettingValues.js"))
+  } });
+  const manifest = manifestLogic.validateManifest(JSON.parse(fs.readFileSync(path.join(path.dirname(file), "manifest.json"))), "/updates").manifest;
+  assert.equal(manifest.requirements.find(row => row.name === "checkupdates").optional, true);
+  for (const [os, binary] of [["ID=fedora\nVERSION_ID=44", "dnf5"], ["ID=debian\nVERSION_CODENAME=forky", "apt-get"], ["ID=nixos", "nix"]]) {
+    const found = managers.detect(os, command => command === binary);
+    const available = managers.autoSystem(found).ok;
+    assert.equal(available, false);
+    for (const enabled of [false, true]) {
+      const settings = { ...manifest.settings, autoUpdate: enabled };
+      const values = logic.scheduleAccess(available, enabled, false, "unread", null);
+      values.snapshotOptions = managers.systemUpgrade(found) ? "present" : "absent";
+      for (const [key, value] of Object.entries(values))
+        assert.ok(manifestLogic.statusWrite(manifest, {}, key, value).ok, os + " " + key);
+      const withheld = manifestLogic.withheldFields(manifest, values, settings);
+      for (const key of ["autoSystem", "autoAur", "autoVgs", "aurCommand"]) assert.ok(withheld.includes(key), os + " " + key);
+      assert.equal(withheld.includes("snapshot"), binary === "nix");
+      assert.equal(withheld.includes("autoMise"), !enabled);
+      const support = manifestLogic.statusRows(manifest, values).find(row => row.key === "autoSupport");
+      assert.equal(support.setting, "autoUpdate");
+      assert.equal(support.action, null);
+      const view = steps.stepView(support, String, { enabled: true, startState: "running" }, []);
+      same([view.label, view.hint, view.text, view.tone], ["System updates", "Your system installs these itself. VGS does not install them.", "", ""]);
+      assert.equal(values.autoAccess.action, undefined);
+    }
+  }
+  for (const enabled of [false, true]) {
+    const values = logic.scheduleAccess(true, enabled, false, "unread", null);
+    const withheld = manifestLogic.withheldFields(manifest, values, { ...manifest.settings, autoUpdate: enabled });
+    assert.ok(!withheld.includes("aurCommand"));
+    assert.equal(withheld.includes("autoSystem"), !enabled);
+    assert.ok(!manifestLogic.statusRows(manifest, values).some(row => row.key === "autoSupport"));
+  }
+  for (const grant of ["active", "unknown", "unread", "inactive", "checking"]) {
+    const operation = { pending: false, result: "idle" };
+    const failed = logic.scheduleAccess(null, true, false, grant, operation);
+    assert.equal(failed.autoAccess.action, ["active", "unknown", "unread"].includes(grant) ? "remove" : undefined);
+    assert.equal(failed.systemSchedule, "absent");
+    assert.equal(logic.scheduleAccess(false, true, false, grant, operation).autoAccess.action, undefined);
+    const recovered = logic.scheduleAccess(true, true, true, grant, operation);
+    assert.equal(recovered.systemSchedule, "present");
+    assert.equal(recovered.autoAccess.action, ["unknown", "inactive"].includes(grant) ? "retry" : undefined);
+  }
   // The access stands in one place. PLACE is `step` for Needs attention,
   // `reading` for the row under the switch and "" for neither. Only a
   // change that did not finish has the danger tone, and its text says so.
@@ -973,9 +1020,8 @@ function verifyNoticeOwner(logic) {
     assert.equal(value.tone, "warning");
     assert.ok(value.text.length > 0);
     assert.equal(value.action, undefined, "the foreign hook offers no action");
-    const references = commons["qs.Commons 1.0"].PageReference.references(value.hint).links;
-    assert.equal(references.length, 1);
-    assert.equal(commons["qs.Commons 1.0"].PageReference.file(references[0].page), "/etc/pacman.d/hooks/cachyos-reboot-required.hook");
+    assert.ok(value.hint.includes("CachyOS"));
+    assert.ok(!value.hint.includes("/etc/pacman.d/hooks"));
     same(logic.rebootNoticeChoices(logic.rebootNoticeValue(step)), [], "a denied hook offers no Settings choice");
     same(logic.statusWrites({}, { rebootNoticeOwner: value }), [{ key: "rebootNoticeOwner", value: value }]);
   }

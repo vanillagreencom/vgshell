@@ -149,11 +149,11 @@
 #                        Undo of greeter refuses while the journal exists.
 #   vgs-quickshell-repository  enable vanillagreen/vgshell in Fedora COPR;
 #                        keep errornointernet/quickshell for cpptrace
-#   reboot-notice        link /etc/pacman.d/hooks/cachyos-reboot-required.hook to
+#   reboot-notice        link cachyos-reboot-required.hook in pacman's last HookDir to
 #                        /dev/null, pacman's own override of the CachyOS hook of
 #                        that name in /usr/share/libalpm/hooks, which turns its
-#                        reboot notice off; make /etc/pacman.d/hooks first while
-#                        it is missing
+#                        reboot notice off; make the default hook directory first
+#                        when it is missing
 #   dns-cloudflare       Omarchy's Cloudflare choice without its global DNS= line:
 #                        write /etc/systemd/resolved.conf.d/60-vgs-dns.conf with
 #                        Quad9 as FallbackDNS and DNSOverTLS=opportunistic, never
@@ -262,7 +262,8 @@
 # greeter's files, `enabled=1` when greetd.service was not enabled,
 # `target=<unit>` for the default target it replaced, and `dropin-dir=1`,
 # `greeter-dir=1`, `theme-dir=1`, `copy-dir=1` and `state-dir=1` for each
-# directory it made; `link=1` for the reboot notice's link and `hooks-dir=1`
+# directory it made; `link=1` for the reboot notice's link, `hook-path` for
+# a custom hook directory and `hooks-dir=1`
 # when it made the hooks directory. The three DNS steps share the record
 # `dns`: `provider=` the step's, `ipv4=` and `ipv6=` the custom servers,
 # `dropin=<sha256>`, `dropin-dir=1` when it made resolved.conf.d, and one
@@ -355,12 +356,10 @@ wake_rule_source="${bin_dir%/*}/config/system/udev/90-vgs-wake.rules"
 wake_rule_dest="$rules_dir/90-vgs-wake.rules"
 record_dir="$prefix/var/lib/vgshell/system"
 # The CachyOS reboot hook pacman runs from its system hook directory, and
-# the same name in /etc/pacman.d/hooks, pacman's default HookDir, which
-# replaces it.
+# the same name in the last HookDir, which takes precedence.
 notice_hook="$prefix/usr/share/libalpm/hooks/cachyos-reboot-required.hook"
 pacman_dir="$prefix/etc/pacman.d"
-hooks_dir="$pacman_dir/hooks"
-notice_link="$hooks_dir/cachyos-reboot-required.hook"
+default_hooks=/etc/pacman.d/hooks
 # The greeter step's sources, read from the install tree beside this script,
 # and its destinations. greeter_home is the path the greeter reads at boot,
 # which the rendered files name; greeter_dir is the same directory under
@@ -1293,6 +1292,35 @@ probe_vpn_kill_switch() {
   set_probe ready granted
 }
 
+notice_directory() { # ABSOLUTE_HOOK_DIR
+  [[ $1 =~ ^/etc/[a-zA-Z0-9_./-]+$ && $1 != *//* && $1 != */./* && $1 != */../* &&
+     $1 != */. && $1 != */.. && $1 != */ ]] || return 1
+  hooks_dir="$prefix$1"
+  notice_link="$hooks_dir/cachyos-reboot-required.hook"
+}
+
+# pacman-conf resolves HookDir in configuration order, including the default.
+# libalpm/hook.c gives later directories priority. Never replace an existing
+# override, even in an earlier directory, or create a custom directory.
+notice_directories() {
+  local config="$prefix/etc/pacman.conf" conf="$prefix/usr/bin/pacman-conf" paths path root override=""
+  trusted "$prefix/etc" && trusted "$config" && [[ -f $config ]] || return 1
+  root="$("$conf" --config "$config" RootDir 2>/dev/null)" || return 1
+  [[ $root == / ]] || return 1
+  paths="$("$conf" --config "$config" HookDir 2>/dev/null)" || return 1
+  [[ -n $paths ]] || return 1
+  while IFS= read -r path; do
+    notice_directory "${path%/}" || return 1
+    [[ -d $hooks_dir || (${path%/} == "$default_hooks" && ! -e $hooks_dir && ! -L $hooks_dir) ]] || return 1
+    (owned_dir "$hooks_dir") 2>/dev/null || return 1
+    read_notice_link || return 1
+    if [[ $notice_state != none ]]; then override="${path%/}"; fi
+  done <<<"$paths"
+  if [[ -n $override ]]; then
+    notice_directory "$override" && read_notice_link || return 1
+  fi
+}
+
 # Sets notice_state to what is at the reboot notice's link path: none,
 # off for a link to /dev/null, or foreign for any other file or link; 1
 # when the link cannot be read.
@@ -1312,10 +1340,10 @@ read_notice_link() {
 # that cannot be read refuses, and that refusal makes the link foreign too.
 probe_reboot_notice() {
   [[ -f $notice_hook ]] || { set_probe absent hook-missing; return; }
-  read_notice_link || { set_probe unknown link-unreadable; return; }
+  notice_directories || { set_probe unknown hooks-unreadable; return; }
   case "$notice_state" in
     off)
-      if (read_record reboot-notice && [[ ${record[link]-} == 1 ]]) 2>/dev/null; then set_probe ready notice-off
+      if (read_record reboot-notice && [[ ${record[link]-} == 1 && ${record[hook-path]:-$default_hooks} == "${hooks_dir#"$prefix"}" ]]) 2>/dev/null; then set_probe ready notice-off
       else set_probe denied foreign-link
       fi
       ;;
@@ -1901,7 +1929,7 @@ read_record() { # STEP [probe]
     greeter) allowed=' uid config pam dropin enabled target deferred dropin-dir greeter-dir theme-dir copy-dir state-dir ' ;;
     vpn-kill-switch) allowed=' uid script sync-unit path-unit socket-unit status-unit recover-timer recover-unit state-dir cache-dir ' ;;
     bandwhich-capture) allowed=' uid binary hash ' ;;
-    reboot-notice) allowed=' uid link hooks-dir ' ;;
+    reboot-notice) allowed=' uid link hooks-dir hook-path ' ;;
     vgs-quickshell-repository) allowed=' uid enabled ' ;;
     airplay-send-ports|airplay-ports) allowed=' uid ufw-id ufw-stamp ' ;;
     wifi-hotspot) allowed=' uid boot phy ifindex wdev ufw-id ufw-stamp ' ;;
@@ -1918,6 +1946,7 @@ read_record() { # STEP [probe]
       rule|config|pam|dropin|prior-dropin|hash|ufw-stamp) [[ $value =~ ^$hex{64}$ ]] ;;
       script|sync-unit|path-unit|socket-unit|status-unit) [[ $value =~ ^$hex{64}$ ]] ;;
       binary) [[ $value == /* && $value != *$'\r'* ]] ;;
+      hook-path) (notice_directory "$value") ;;
       loaded|enabled|started|link|*-dir) [[ $value == 1 ]] ;;
       phy|ifindex) [[ $value =~ ^$digit+$ ]] ;;
       wdev) [[ $value =~ ^0x$hex+$ ]] ;;
@@ -2428,12 +2457,17 @@ undo_vpn_kill_switch() {
 apply_reboot_notice() {
   local ln install text="uid=$uid" made_dir=""
   trusted "$pacman_dir" || refuse 1 "untrusted=$pacman_dir"
+  notice_directories || refuse 1 "hooks=unreadable"
   owned_dir "$hooks_dir"
   read_notice_link || refuse 1 "link=unreadable path=$notice_link"
   [[ $notice_state == none ]] || refuse 1 "destination=foreign path=$notice_link" "a file VGS did not write is never replaced"
   program ln ln
   # A directory VGS made before stays VGS's to remove.
-  if read_record reboot-notice; then made_dir="${record[hooks-dir]-}"; fi
+  if read_record reboot-notice; then
+    [[ ${record[hook-path]:-$default_hooks} == "${hooks_dir#"$prefix"}" ]] || refuse 1 "hooks=changed"
+    made_dir="${record[hooks-dir]-}"
+  fi
+  [[ $hooks_dir == "$prefix$default_hooks" ]] || text+=$'\n'"hook-path=${hooks_dir#"$prefix"}"
   [[ -e $hooks_dir ]] || made_dir=1
   [[ -z $made_dir ]] || text+=$'\n'"hooks-dir=1"
   record_put reboot-notice "$text"$'\n'"link=1"
@@ -2446,7 +2480,8 @@ apply_reboot_notice() {
 
 undo_reboot_notice() {
   local rm rmdir
-  no_symlink "$hooks_dir"
+  notice_directory "${record[hook-path]:-$default_hooks}" || refuse 1 "hooks=invalid"
+  owned_dir "$hooks_dir"
   read_notice_link || refuse 1 "link=unreadable path=$notice_link"
   [[ $notice_state != foreign ]] || refuse 1 "destination=foreign path=$notice_link" "a file VGS did not write is never removed"
   if [[ $notice_state == off && -n ${record[link]+set} ]]; then

@@ -1855,9 +1855,11 @@ function autoRetrySuite(logic, check) {
         status: { autoAccess: { type: "state", setup: "optional", action: { handler: true } } } };
     const page = { id: "acme.settings", kind: "window", active: true, manifest: { __revision: "r1" } };
     const service = { id, kind: "service", active: true, manifest };
-    for (const [name, saved, caller, offered, target, want] of [
+    for (const [name, saved, caller, offered, target, want, manager = true] of [
         ["saved on", true, page, true, service, [true]],
         ["saved off", false, page, true, service, [false]],
+        ["failed detection can remove only", true, page, true, service, [false], null],
+        ["unsupported has no repair", true, page, true, service, [], false],
         ["unoffered", true, page, false, service, []],
         ["self press", true, service, true, service, []],
         ["released", true, page, true, { ...service, active: false }, []],
@@ -1867,6 +1869,7 @@ function autoRetrySuite(logic, check) {
         const owner = {};
         const sandbox = vm.createContext({
             Logic: logic, autoRetryPress: null,
+            Notices: { autoSystem: manager },
             Config: { shipped: { manager: { id: page.id } }, effective: { plugins: [{ id, autoUpdate: saved }] } },
             Registry: { has: () => true, manifests: { [id]: manifest, [page.id]: page.manifest },
                 sourceOf: () => "bundled", isEnabled: () => true, autoChoiceOwner: () => owner },
@@ -1884,7 +1887,7 @@ function autoRetrySuite(logic, check) {
         vm.runInContext(functions, sandbox);
         const provider = sandbox.autoUpdateProvider(target, sandbox.retryAutoAccess);
         check("the autoUpdate provider uses the core's judges of the right",
-            [provider.autoGrantReport === logic.autoGrantReport, provider.autoRight === logic.autoRight], [true, true]);
+            [provider.autoGrantReport === logic.autoGrantReport, provider.autoRight({ autoUpdate: true, autoSystem: true })], [true, manager === true]);
         const retry = provider.retryAccess;
         retry();
         sandbox.managerAct(id, "autoAccess", undefined, undefined, caller);
@@ -1915,6 +1918,7 @@ function autoAccessSuite(logic, check) {
         let done;
         const sandbox = vm.createContext({
             Logic: logic, coreBin: "/core/bin", autoRequest: null, autoWaitMissed: false, pending: [],
+            Notices: { autoSystem: true },
             runner: () => ({ run: "7-1", busy: sandbox.pending.map(row => row.key), launcher: "present" }),
             start: (launch, owner, callback) => { calls.push(launch.argv.at(-1)); done = callback; return "ok"; },
             Registry: { has: () => true, manifests: { [id]: manifest }, isEnabled: () => true,
@@ -1944,6 +1948,7 @@ function autoAccessSuite(logic, check) {
             [accepted, busy.endsWith("reason=busy"), sandbox.Config.effective.plugins[0][key], calls.length],
             ["ok", true, before, 1]);
         if (change === "disk") disk.bytes = "external";
+        if (change === "manager") sandbox.Notices.autoSystem = null;
         // The other half of the right moved while the terminal was open.
         if (change === "half") sandbox.Config.effective = { plugins: [{ id, autoUpdate: before, autoSystem: false }] };
         if (change === "choice") sandbox.Config.effective = { plugins: [{ id, autoUpdate: wanted }] };
@@ -1967,6 +1972,8 @@ function autoAccessSuite(logic, check) {
     for (const [name, wanted, end, result, grant, calls] of [
         ["on", true, { code: 0, reason: null }, "saved", "active", ["auto-on", ["save", true], ["chosen", true, false]]],
         ["off", false, { code: 0, reason: null }, "saved", "inactive", ["auto-off", ["save", false], ["chosen", false, true]]],
+        ["manager", true, { code: 0, reason: null }, "stale", "active", ["auto-on"]],
+        ["manager", false, { code: 0, reason: null }, "saved", "inactive", ["auto-off", ["save", false], ["chosen", false, true]]],
         ["system", false, { code: 0, reason: null }, "saved", "inactive", ["auto-off", ["save", false], ["chosen", false, true]]],
         ["half", true, { code: 0, reason: null }, "stale", "active", ["auto-on"]],
         ["retry", true, { code: 0, reason: null }, "repaired", "active", ["auto-on"]],

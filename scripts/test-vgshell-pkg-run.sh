@@ -494,6 +494,7 @@ const herdrCases = {
 for (const name of skipped) herdrCases[name] = "skipped";
 for (const name of refused) herdrCases[name] = "failed";
 const scenarios = [
+    ["fedora", "finished", 0], ["debian", "finished", 0], ["nixos", "finished", 0],
     ["only-mise", "finished", 0],
     ...Object.keys(herdrCases).filter(name => !name.includes("-")).map(name => [name, "finished", 1]),
     ["off", "inactive", 0],
@@ -529,6 +530,8 @@ const switchesOf = scenario => Object.fromEntries(["System", "Mise", "Aur", "Vgs
     ["auto" + name, scenario.startsWith("only-") ? scenario.split("-")[1] === name.toLowerCase() : ["System", "Mise"].includes(name)]));
 async function exercise() {
 for (const [scenario, expected, system] of scenarios) {
+    const nonArch = { fedora: ["ID=fedora\nVERSION_ID=44", "dnf5"], debian: ["ID=debian\nVERSION_CODENAME=forky", "apt-get"], nixos: ["ID=nixos", "nix"] }[scenario];
+    fs.writeFileSync(osRelease, (nonArch?.[0] || "ID=arch") + "\n");
     const root = fs.mkdtempSync(path.join(tmp, "auto-"));
     const w = world.create(root, { settings: { enabled: false, agent: "codex", command: "" } });
     const write = (name, text) => fs.writeFileSync(path.join(root, name), text);
@@ -675,6 +678,12 @@ case "$*" in
   *) echo forbidden >>"$REVIEW_WORLD/calls"; exit 1 ;;
 esac
 `);
+    if (nonArch) {
+        tool(nonArch[1], 'echo forbidden >>"$REVIEW_WORLD/calls"; exit 1');
+        fs.rmSync(path.join(root, "tools/checkupdates"));
+        if (scenario !== "fedora") fs.rmSync(path.join(root, "tools/pacman"));
+        else tool("pacman", 'echo forbidden >>"$REVIEW_WORLD/calls"; exit 1');
+    }
     const runner = ["auto-present", "--run", "auto-1"];
     const command = scenario === "busy" ? ["flock", path.join(w.env.XDG_RUNTIME_DIR, "vgs-tui-updates.lock"), app, ...runner] : [app, ...runner];
     // Plain JSON-RPC on a private socket. A post-restart terminal may end
@@ -710,6 +719,10 @@ esac
     assert.equal(run.signal, null, detail);
     assert.equal(calls.filter(line => line === "system").length, system, "system " + detail);
     assert.equal(calls.includes("forbidden"), false, detail);
+    if (nonArch) {
+        assert.deepEqual(calls, ["held", "mise"], detail);
+        assert.deepEqual([result.systemExit, result.packages, result.mise.status], [null, [], "finished"], detail);
+    }
     if (system) {
         assert.deepEqual(calls.slice(0, 4), ["held", "locked", "access", "system"], detail);
         const aur = JSON.parse(fs.readFileSync(path.join(root, "aur-row"), "utf8"));

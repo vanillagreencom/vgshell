@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Io
 import qs.Commons
 import "PluginLogic.js" as Logic
+import "PackageManagers.js" as PackageManagers
 
 // The core notice state: requirement notices for missing and outdated commands, the
 // restart notice for a shell whose own files changed under it, the reset
@@ -56,6 +57,8 @@ Singleton {
     // detect's answer, or null before the first detection and after one
     // failed.
     property var managers: null
+    readonly property var autoSystem: managers === null || managers.primary === null ? null : PackageManagers.autoSystem(managers).ok
+    readonly property bool systemUpgrade: PackageManagers.systemUpgrade(managers)
     // Recipe reads happen only on opening Settings, through its existing
     // viewPage report. Keep the last facts for notices and manager rows;
     // neither a scan nor an install refreshes metadata in the background.
@@ -381,7 +384,10 @@ Singleton {
         settleScreen(true);
     }
 
-    Component.onCompleted: resetRead.running = true
+    Component.onCompleted: {
+        resetRead.running = true;
+        detect(true);
+    }
 
     Connections {
         target: Config
@@ -915,13 +921,13 @@ Singleton {
     }
 
     // One detection at a time; one asked for while one runs follows it.
-    function detect() {
+    function detect(managersOnly) {
         if (detector.running) {
             detectAgain = true;
             return;
         }
         detector.completion = null;
-        detector.command = detectCommand();
+        detector.command = managersOnly === true ? [Quickshell.shellDir + "/../bin/vgshell-pkg", "detect", "--json"] : detectCommand();
         detector.running = true;
     }
 

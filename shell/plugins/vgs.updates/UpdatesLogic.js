@@ -547,7 +547,7 @@ function statusRecordBytes(values) {
 function statusWrites(previous, next) {
     var before = previous || {};
     var out = [];
-    var keys = ["restartReading", "lastRun", "lastAuto", "autoAccess", "accessState", "pending", "lastCheck", "checkState", "sources", "admission", "rebootNotice", "rebootNotices", "rebootNoticeOwner"];
+    var keys = ["restartReading", "lastRun", "lastAuto", "systemSchedule", "aurOptions", "snapshotOptions", "autoSupport", "autoAccess", "accessState", "pending", "lastCheck", "checkState", "sources", "admission", "rebootNotice", "rebootNotices", "rebootNoticeOwner"];
     // Readers see each write. Mask before entry and unmask only after all
     // fields belong to the complete accepted result or qualified history.
     if (next.checking === true) keys.unshift("checking");
@@ -649,6 +649,25 @@ function autoAccessNeeded(outcome) {
 // `step`, the required step that stands in Needs attention while the user
 // has something to do, and `reading`, the state under the Auto update
 // switch while there is nothing to do.
+function scheduleAccess(available, enabled, rightDue, grant, operation) {
+    var access = autoAccess(rightDue, grant, operation);
+    var support = { hidden: true };
+    if (available === false) {
+        access.step = { tone: "ok", text: "Nothing to set up" };
+        access.reading = { hidden: true };
+        support = { tone: "info", text: "Unavailable", available: false, hint: "Your system installs these itself. VGS does not install them." };
+    } else if (available !== true) {
+        support = { tone: "info", text: "VGS could not check your package manager.", hint: "Turn off Auto update to remove system update access" };
+        if (operation && !operation.pending && grant !== "checking" && grant !== "inactive") {
+            access.step = { tone: "warning", text: grant === "active" ? "Access active" : "Access unknown",
+                hint: "VGS could not check your package manager. You can still remove system update access.", action: "remove" };
+            access.reading = { hidden: true };
+        }
+    }
+    return { systemSchedule: available === true && enabled ? "present" : "absent", aurOptions: available === true ? "present" : "absent",
+        autoSupport: support, autoAccess: access.step, accessState: access.reading };
+}
+
 function autoAccess(enabled, grant, operation) {
     var settled = { tone: "ok", text: "Nothing to set up" };
     function quiet(reading) { return { step: settled, reading: reading }; }
@@ -904,7 +923,7 @@ function rebootNoticeValue(step) {
 function rebootNoticeOwnerValue(step) {
     if (!step || step.state !== "denied") return { hidden: true };
     return { tone: "warning", text: "Set by another file",
-        hint: "VGS did not write " + Commons.PageReference.fileReference("/etc/pacman.d/hooks/cachyos-reboot-required.hook", "/etc/pacman.d/hooks/cachyos-reboot-required.hook") + " and does not change it." };
+        hint: "Another file controls CachyOS reboot notices. VGS leaves it in place." };
 }
 
 // The `rebootNotices` choices of the Reboot notice setting for VALUE, the

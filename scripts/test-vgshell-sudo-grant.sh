@@ -982,7 +982,12 @@ rm -f -- "$tmp/unlisted"
 run_tty "retry verifies the existing rule" 0 auto-on
 check "retry retires the last refusal" test ! -s "$access_log"
 
-# Arch and CachyOS deliver these directives. The installed CachyOS variant
+# Stock pacman.conf directives read January 1, 2027 from the binary packages:
+# Arch linux pacman 7.1.0.r9.g54d9411-4, archlinux.org/packages/core/x86_64/pacman/download/
+# CachyOS 7.1.0.r9.g54d9411-6, mirror.cachyos.org/repo/x86_64/cachyos/
+# Manjaro stable 7.1.0.r9.g54d9411-4, mirror.freedif.org/Manjaro/stable/core/x86_64/
+# EndeavourOS ISO airootfs/etc/pacman.conf at 750a82d91df8ea08850d8a51818b5b9767b27b57.
+# The installed CachyOS variant
 # also includes its two repositories. The helper checks the original tree
 # with its prefix. Only pacman-conf needs the Include paths made absolute.
 if real_conf="$(command -v pacman-conf)"; then
@@ -993,10 +998,83 @@ if real_conf="$(command -v pacman-conf)"; then
 shift 2
 exec "$real_conf" --config "$tmp/query.conf" "\$@"
 EOF
-  for distribution in arch cachyos cachyos-installed; do
+  for distribution in arch cachyos cachyos-installed endeavour manjaro; do
     auto_world
-    printf '%s\n' '[options]' 'Architecture = auto' 'SigLevel = Required DatabaseOptional' 'LocalFileSigLevel = Optional' \
-      '[core]' 'Include = /etc/pacman.d/mirrorlist' '[extra]' 'Include = /etc/pacman.d/mirrorlist' >"$pacman_conf"
+    case $distribution in
+      arch) cat >"$pacman_conf" <<'PACMAN'
+[options]
+HoldPkg     = pacman glibc
+Architecture = auto
+CheckSpace
+ParallelDownloads = 5
+DownloadUser = alpm
+SigLevel    = Required DatabaseOptional
+LocalFileSigLevel = Optional
+[core]
+Include = /etc/pacman.d/mirrorlist
+[extra]
+Include = /etc/pacman.d/mirrorlist
+PACMAN
+        ;;
+      cachyos|cachyos-installed) cat >"$pacman_conf" <<'PACMAN'
+[options]
+HoldPkg     = pacman glibc
+Architecture = auto
+CheckSpace
+ParallelDownloads = 5
+DownloadUser = alpm
+SigLevel    = Required DatabaseOptional
+LocalFileSigLevel = Optional
+[core]
+Include = /etc/pacman.d/mirrorlist
+[extra]
+Include = /etc/pacman.d/mirrorlist
+PACMAN
+        ;;
+      endeavour) cat >"$pacman_conf" <<'PACMAN'
+[options]
+HoldPkg     = pacman glibc dracut kernel-install-for-dracut eos-dracut
+Architecture = auto
+Color
+ILoveCandy
+VerbosePkgLists
+ParallelDownloads = 5
+DownloadUser = alpm
+SigLevel    = Required DatabaseOptional
+LocalFileSigLevel = Optional
+[endeavouros]
+SigLevel = PackageRequired
+Include = /etc/pacman.d/endeavouros-mirrorlist
+[core]
+Include = /etc/pacman.d/mirrorlist
+[extra]
+Include = /etc/pacman.d/mirrorlist
+[multilib]
+Include = /etc/pacman.d/mirrorlist
+PACMAN
+        ;;
+      manjaro) cat >"$pacman_conf" <<'PACMAN'
+[options]
+HoldPkg      = pacman glibc manjaro-system
+Architecture = auto
+Color
+CheckSpace
+ParallelDownloads = 5
+DownloadUser = alpm
+SigLevel    = Required DatabaseOptional
+LocalFileSigLevel = Optional
+[core]
+Include = /etc/pacman.d/mirrorlist
+[extra]
+Include = /etc/pacman.d/mirrorlist
+[multilib]
+Include = /etc/pacman.d/mirrorlist
+PACMAN
+        ;;
+    esac
+    if [[ $distribution == endeavour ]]; then
+      cp -- "$root/etc/pacman.d/mirrorlist" "$root/etc/pacman.d/endeavouros-mirrorlist"
+    fi
     if [[ $distribution == cachyos-installed ]]; then
       printf '%s\n' '[cachyos-znver4]' 'Include = /etc/pacman.d/cachyos-v4-mirrorlist' \
         '[cachyos]' 'Include = /etc/pacman.d/cachyos-mirrorlist' >>"$pacman_conf"

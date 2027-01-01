@@ -16,6 +16,8 @@ FocusScope {
 
     property var shell: null
     readonly property var updateRow: shell === null ? null : shell.manager.plugins.find(row => row.id === "vgs.updates") || null
+    readonly property var autoSupport: updateRow?.status?.find(row => row.key === "autoSupport" && row.report === "reported") ?? null
+    readonly property bool showReview: autoSupport?.value.available !== false
     readonly property var review: shell === null ? ({}) : shell.manager.packageReview
     readonly property var agentChoices: {
         const choices = [{ value: "", label: "Automatic" }].concat(shell === null ? [] : shell.manager.packageReviewAgents);
@@ -48,6 +50,7 @@ FocusScope {
         && updateRow.withheldFields.indexOf(field.key) === -1
         && !(updateRow.schema[field.key].hideEmpty === true && (updateRow.settingChoices[field.key] || []).length === 0))
     readonly property bool usesYay: /^(?:[^\s]*\/)?yay(?:\s|$)/.test((updateRow?.settings.aurCommand || "").trim())
+    readonly property int scheduleStart: updateFields.findIndex(field => field.key === "autoUpdate") + 1
     readonly property var editors: [commandField].concat(updates.parent === null ? []
         : updates.parent.children.filter(child => child instanceof SettingField))
     readonly property bool dirty: editors.some(field => field.edited)
@@ -93,8 +96,9 @@ FocusScope {
         reader.command = [Quickshell.shellDir + "/../bin/vgshell-pkg", verb, query];
         reader.running = true;
     }
-    function readOffers() { readOwner(offersReader, "review-settings-accounts", offersQuery); }
+    function readOffers() { if (showReview) readOwner(offersReader, "review-settings-accounts", offersQuery); }
     function readSaved() {
+        if (!showReview) return;
         if ((review.account || "") !== "") readOwner(savedReader, "review-settings-account", savedQuery);
         else if (!savedReader.running) savedAccount = { state: "automatic" };
     }
@@ -125,6 +129,7 @@ FocusScope {
     // A new query's answer is unknown until its read ends.
     onOffersQueryChanged: { accountOffers = null; readOffers(); }
     onSavedQueryChanged: { savedAccount = null; readSaved(); }
+    onShowReviewChanged: if (showReview) { readOffers(); readSaved(); }
     Component.onCompleted: { readOffers(); readSaved(); }
 
     implicitWidth: Theme.size.window.width
@@ -212,10 +217,30 @@ FocusScope {
                 }
 
                 Repeater {
+                    model: ScriptModel { values: root.updateFields.slice(0, root.scheduleStart); objectProp: "key" }
+                    delegate: updateField
+                }
+
+                Field {
+                    width: parent.width
+                    visible: root.autoSupport !== null
+                    inline: true
+                    marksHelp: false
+                    label: root.autoSupport?.label ?? ""
+                    hint: root.autoSupport?.hint ?? ""
+                    stateLine: root.autoSupport?.value.available === false ? "" : root.autoSupport?.value.text ?? ""
+                }
+
+                Repeater {
                     id: updates
                     // Keyed ScriptModel keeps an editor's draft while another
                     // setting changes: https://quickshell.org/docs/v0.3.1/types/Quickshell/ScriptModel
-                    model: ScriptModel { values: root.updateFields; objectProp: "key" }
+                    model: ScriptModel { values: root.updateFields.slice(root.scheduleStart); objectProp: "key" }
+                    delegate: updateField
+                }
+
+                Component {
+                    id: updateField
                     SettingField {
                         required property var modelData
                         width: parent === null ? 0 : parent.width
@@ -237,6 +262,7 @@ FocusScope {
 
         Section {
             width: parent.width
+            visible: root.showReview
             title: "Agent review"
             description: root.usesYay ? "Yay uses its own review menus." : ""
             rowSpacing: Theme.stack.row

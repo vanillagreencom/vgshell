@@ -2648,6 +2648,18 @@ notice_fixture() {
   mkdir -p -- "${notice_hook%/*}" "$root/etc/pacman.d"
   chmod 0755 "$root/usr/share" "$root/usr/share/libalpm" "${notice_hook%/*}" "$root/etc/pacman.d"
   printf '[Trigger]\nOperation = Upgrade\nType = Package\nTarget = linux\n' >"$notice_hook"
+  printf '%s\n' '[options]' >"$root/etc/pacman.conf"
+  cat >"$bin/pacman-conf" <<EOF
+#!/bin/sh
+[ "\$1 \$2" = "--config $root/etc/pacman.conf" ] || exit 1
+case "\$3" in
+  RootDir) echo / ;;
+  HookDir) cat "$root/etc/pacman.d/fixture-hooks" ;;
+  *) exit 1 ;;
+esac
+EOF
+  chmod +x "$bin/pacman-conf"
+  printf '%s\n' /etc/pacman.d/hooks/ >"$root/etc/pacman.d/fixture-hooks"
 }
 hooks_fixture() { mkdir -p -- "$pacman_hooks"; chmod 0755 "$pacman_hooks"; }
 notice_links_null() { [[ -L $notice_link && "$(readlink -- "$notice_link")" == /dev/null ]]; }
@@ -2719,7 +2731,26 @@ check "undo after the link was removed removes the directory and the record" tes
   "-- $(p rmdir) --ignore-fail-on-non-empty -- $pacman_hooks" \
   "-- $(p rm) -f -- $records/reboot-notice")"
 fresh; notice_fixture; chmod 0777 "$root/etc/pacman.d"
-run "apply refuses a pacman directory others can write" 1 "vgs-system: refused: untrusted=$root/etc/pacman.d" apply reboot-notice
+run "apply refuses a pacman directory others can write" 1 "vgs-system: refused: state=unknown reason=hooks-unreadable step=reboot-notice" apply reboot-notice
+fresh; notice_fixture
+custom_hooks="$root/etc/pacman.d/custom"
+custom_link="$custom_hooks/cachyos-reboot-required.hook"
+mkdir -p -- "$custom_hooks"
+printf '%s\n' /etc/pacman.d/hooks/ /etc/pacman.d/custom/ >"$root/etc/pacman.d/fixture-hooks"
+run_tty "apply uses the last configured hook directory" 0 apply reboot-notice
+check "the last directory gets the only override" test -L "$custom_link" -a ! -L "$notice_link"
+check "the selected directory is recorded" grep -Fxq 'hook-path=/etc/pacman.d/custom' "$records/reboot-notice"
+printf '%s\n' /etc/pacman.d/hooks/ >"$root/etc/pacman.d/fixture-hooks"
+run_tty "undo uses the recorded path after a configuration change" 0 undo reboot-notice
+check "undo removes only the recorded override" test ! -L "$custom_link" -a -d "$custom_hooks"
+for invalid in /home/hooks /etc/../tmp /etc/pacman.d/missing ''; do
+  fresh; notice_fixture
+  printf '%s\n' "$invalid" >"$root/etc/pacman.d/fixture-hooks"
+  check "an unusable HookDir refuses $invalid" test "$(step_state reboot-notice)" == "unknown hooks-unreadable"
+done
+fresh; notice_fixture
+rm -f -- "$root/etc/pacman.d/fixture-hooks"
+check "a failed HookDir read refuses" test "$(step_state reboot-notice)" == "unknown hooks-unreadable"
 
 # The record: root's, of its step's keys, and the caller's own.
 fresh
@@ -3301,7 +3332,7 @@ check "the greeter-account-blind mutant reads another account's theme copy direc
 control notice-ready-any '    if [[ $target == /dev/null ]]; then notice_state=off; else notice_state=foreign; fi' '    notice_state=off'
 notice_fixture; hooks_fixture; ln -s -- "$notice_hook" "$notice_link"
 check "the notice-ready-any mutant reads another link as a link to /dev/null" test "$(step_state reboot-notice)" == "denied foreign-link"
-control notice-unrecorded-ready '      if (read_record reboot-notice && [[ ${record[link]-} == 1 ]]) 2>/dev/null; then set_probe ready notice-off' '      if true; then set_probe ready notice-off'
+control notice-unrecorded-ready '      if (read_record reboot-notice && [[ ${record[link]-} == 1 && ${record[hook-path]:-$default_hooks} == "${hooks_dir#"$prefix"}" ]]) 2>/dev/null; then set_probe ready notice-off' '      if true; then set_probe ready notice-off'
 notice_fixture; hooks_fixture; ln -s -- /dev/null "$notice_link"
 check "the notice-unrecorded-ready mutant reads a link VGS did not record ready" test "$(step_state reboot-notice)" == "ready notice-off"
 control notice-file-ready '  elif [[ -e $notice_link ]]; then notice_state=foreign' '  elif [[ -e $notice_link ]]; then notice_state=off'
