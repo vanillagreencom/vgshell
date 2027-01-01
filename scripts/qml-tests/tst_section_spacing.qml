@@ -505,7 +505,7 @@ Item {
                 compare(displayedText(first) === "Needs attention", missing, "the group stands first only while something needs the user");
                 const font = displayedTextRenderer(first).font;
                 compare(font.family, Theme.text.eyebrow.family);
-                compare(font.pixelSize, Theme.text.label.size);
+                compare(font.pixelSize, Theme.text.eyebrow.size);
                 compare(font.capitalization, Font.AllUppercase);
                 tops.push(first.mapToItem(tabs, 0, first.capTop()).y);
                 page.visible = false;

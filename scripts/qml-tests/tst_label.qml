@@ -200,7 +200,7 @@ Item {
                 { tag: "h2", family: sans, size: 20, weight: 600, spacing: 0, uppercase: false, lineHeight: 1.4 },
                 { tag: "h3", family: sans, size: 16, weight: 600, spacing: 0, uppercase: false, lineHeight: 1.5 },
                 { tag: "windowTitle", family: sans, size: 18, weight: 600, spacing: 0, uppercase: false, lineHeight: 1.333 },
-                { tag: "eyebrow", family: mono, size: 15, weight: 700, spacing: 0.18, uppercase: true, lineHeight: 1 },
+                { tag: "eyebrow", family: mono, size: 14, weight: 700, spacing: 0.18, uppercase: true, lineHeight: 1 },
                 { tag: "subheading", family: sans, size: 16, weight: 400, spacing: 0, uppercase: false, lineHeight: 1.75 },
                 { tag: "body", family: sans, size: 15, weight: 400, spacing: 0, uppercase: false, lineHeight: 1.6 },
                 { tag: "bodyStrong", family: sans, size: 15, weight: 600, spacing: 0, uppercase: false, lineHeight: 1.6 },

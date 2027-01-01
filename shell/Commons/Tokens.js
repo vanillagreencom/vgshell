@@ -118,7 +118,7 @@ var TEXT = {
     h3: role("sans", 1.07, 600, 0, 1.5, false, "textHeading"),
     // The title of every window: h3 2 px larger, on the same 24 px line box.
     windowTitle: role("sans", 1.2, 600, 0, 1.333, false, "textHeading"),
-    eyebrow: role("caps", 1, 700, 0.18, 1, true, "accent"),
+    eyebrow: role("caps", 0.93, 700, 0.18, 1, true, "accent"),
     // A heading under a section's title: a part of a group, a card's name
     // and a navigation list's group.
     subheader: role("sans", 0.93, 500, 0, 1.429, false, "textMuted"),
@@ -147,7 +147,9 @@ var TEXT = {
     // as "Performance" fits a third of a flyout.
     tileCaption: role("sans", 0.8, 500, 0, 1, false, "textMuted"),
     value: role("sans", 1, 400, 0, 1, false, "textMuted"),
-    hint: role("sans", 0.87, 400, 0, 1.55, false, "textMuted"),
+    hint: Object.assign(role("sans", 0.87, 400, 0, 1.55, false, "textMuted"), {
+        color: color("reachMix({color.textMuted}, mix({color.textMuted}, {palette.background}, 0.10), {color.surfaceRaised}, 4.5, {text.hint.weight})")
+    }),
     // One state in a Badge, which gives it its tone's ink.
     tag: role("sans", 0.87, 500, 0, 1, false, "textMuted"),
     tooltip: role("sans", 0.8, 500, 0, 1.333, false, "text"),

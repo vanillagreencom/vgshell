@@ -58,7 +58,7 @@ FocusScope {
             ValueSourceRow {
                 id: motionRow
                 width: parent.width
-                label: "Motion"
+                label: "Animations"
                 themeOffered: true
                 source: root.sourceOf("motion")
                 themeValue: root.themeOf("motion")
@@ -68,7 +68,7 @@ FocusScope {
                 Switch {
                     id: motionSwitch
                     size: "sm"
-                    Accessible.name: "Motion"
+                    Accessible.name: "Animations"
                     checked: motionRow.shownValue === true
                     onToggled: {
                         const wanted = checked;

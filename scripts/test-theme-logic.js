@@ -134,7 +134,7 @@ const DEFAULTS = [
     ["text.tag.weight", 500],
     ["text.tag.family", "Inter Variable"],
     ["text.tag.uppercase", false],
-    ["text.hint.color", "#aaaaabff"],
+    ["text.hint.color", "#99999aff"],
     ["text.itemHint.color", "#aaaaabff"],
     ["text.value.color", "#aaaaabff"],
     ["text.kbd.size", 12],
@@ -771,7 +771,7 @@ const CATALOG_REFUSED = [
 // A package a catalog entry names: theme.json with MODE and ACCENT over
 // CATALOG_PALETTE, under NAME.
 const catalogTheme = (name, mode, accent) => JSON.stringify({ schemaVersion: 1, name, tokens: { scheme: { mode }, palette: Object.assign({}, CATALOG_PALETTE, { accent }) } });
-const READABILITY_ROLES = ["color.text", "color.textHeading", "color.textMuted", "color.textFaint", "text.keyHint.color", "color.accent", "color.success", "color.warning", "color.danger", "color.info"];
+const READABILITY_ROLES = ["color.text", "color.textHeading", "color.textMuted", "color.textFaint", "text.hint.color", "text.keyHint.color", "color.accent", "color.success", "color.warning", "color.danger", "color.info"];
 const READABILITY_SURFACES = ["color.background", "color.surface", "color.surfaceRaised", "color.surfaceSunken"];
 const BOUNDARY_ROLES = ["checkbox.borderColor", "radio.borderColor", "textField.hover", "textField.focus", "segmented.border", "tileGroup.border", "toggle.off", "checkbox.checked", "radio.checked", "toggle.on"];
 const CALLOUT_INKS = [

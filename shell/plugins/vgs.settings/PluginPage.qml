@@ -224,9 +224,8 @@ FocusScope {
     readonly property int detailsGroupCount: 1 + statusSections.length + detailRows.length + Number(toolsStandalone)
 
     function settingsTitle(section) {
-        const rows = section.keys.length + section.rows.length + section.keys.reduce((count, key) => count + rowsUnder(key).length, 0);
-        const meaningful = section.builtin !== null || (section.lists ?? []).length > 0 || section.rows.some(beside => beside.kind === "keys");
-        return Steps.shortGroupTitle(section.group, settingsGroupCount, rows, meaningful);
+        const meaningful = section.group !== row?.name || section.builtin !== null || (section.lists ?? []).length > 0 || section.rows.some(beside => beside.kind === "keys");
+        return Steps.shortGroupTitle(section.group, settingsGroupCount, meaningful);
     }
 
     Component {
@@ -1195,7 +1194,7 @@ FocusScope {
                             id: extrasSection
                             readonly property Item besideRows: extrasPart
                             width: parent.width
-                            title: Steps.shortGroupTitle(Steps.EXTRAS_TITLE, page.settingsGroupCount, page.extras.length, page.extras.some(beside => beside.kind === "keys"))
+                            title: Steps.shortGroupTitle(Steps.EXTRAS_TITLE, page.settingsGroupCount, page.extras.some(beside => beside.kind === "keys"))
                             GroupList {
                                 rowStyle: "settings"
                                 width: extrasSection.width
@@ -1364,7 +1363,7 @@ FocusScope {
 
                     Section {
                         width: body.width
-                        title: Steps.shortGroupTitle("About", page.detailsGroupCount, about.groups.filter(child => child.visible && child.height > 0).length, about.added)
+                        title: Steps.shortGroupTitle("About", page.detailsGroupCount, about.added)
 
                         GroupList {
                             id: about

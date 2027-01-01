@@ -57,7 +57,7 @@ var FUNCTIONS = {
     // contrastMix, but COLOR itself where no mix meets RATIO: a margin over
     // the drawn floor that a mid-tone background cannot reach costs the
     // margin, never the theme. The readability floor still judges it.
-    reachMix: { args: ["color", "color", "color", "number"], result: "color" },
+    reachMix: { args: ["color", "color", "color", "number", "weight"], minArgs: 4, result: "color" },
     alpha: { args: ["color", "number"], result: "color" },
     contrast: { args: ["color"], result: "color" },
     readable: { args: ["color", "color", "color"], result: "color" },
@@ -364,6 +364,7 @@ var READABILITY_TEXT_ROLES = [
     "color.textHeading",
     "color.textMuted",
     "color.textFaint",
+    "text.hint.color",
     "text.keyHint.color",
     "color.accent",
     "color.success",
@@ -393,6 +394,7 @@ function readabilityWeights(values) {
         "color.textHeading": ["text.display.weight", "text.h1.weight", "text.h2.weight", "text.h3.weight", "text.windowTitle.weight"],
         "color.textMuted": ["text.subheading.weight", "text.subheader.weight", "text.tag.weight", "text.calendarWeekday.weight", "text.body.weight", "text.hint.weight", "text.itemHint.weight", "text.bar.weight", "text.value.weight", "text.bodyStrong.weight", "text.code.weight", "text.item.weight", "text.button.weight", "text.kbd.weight", "text.calloutDismiss.weight", tileWeight],
         "color.textFaint": ["text.menuItemHint.weight", "text.item.weight", "text.body.weight", "text.kbd.weight"],
+        "text.hint.color": ["text.hint.weight"],
         "text.keyHint.color": ["text.keyHint.weight"],
         "kbd.foreground": ["text.keyName.weight"],
         "kbd.valueForeground": ["text.kbd.weight"],
@@ -528,7 +530,7 @@ var GLASS_PLATE_PAIRS = [["listItem.selectedForeground", "listItem.selected"]];
 var READABILITY_NAMES = {
     "color.text": "Body text", "color.textHeading": "Headings",
     "color.textMuted": "Muted text", "color.textFaint": "Faint text",
-    "text.keyHint.color": "Key hints", "kbd.foreground": "Key names", "kbd.valueForeground": "Shortcut keys", "kbd.background": "key backgrounds",
+    "text.hint.color": "Hints", "text.keyHint.color": "Key hints", "kbd.foreground": "Key names", "kbd.valueForeground": "Shortcut keys", "kbd.background": "key backgrounds",
     "color.accent": "Accent text", "color.success": "Success text",
     "color.warning": "Warning text", "color.danger": "Error text", "color.info": "Information text",
     "color.background": "the main background", "color.surface": "panel backgrounds",

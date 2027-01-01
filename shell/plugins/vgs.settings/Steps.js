@@ -9,10 +9,9 @@ var CHECKING_LINE = Setup.CHECKING_LINE;
 // the page.
 var EXTRAS_TITLE = "Extras";
 
-// Two simple rows can name the only group on a tab themselves. A title
-// that carries help, a navigation target or a structure of its own stays.
-function shortGroupTitle(title, groups, rows, meaningful) {
-    return groups === 1 && rows > 0 && rows <= 2 && !meaningful ? "" : title;
+// A sole group needs its title only when it adds meaning.
+function shortGroupTitle(title, groups, meaningful) {
+    return groups === 1 && !meaningful ? "" : title;
 }
 // The rows Settings draws beside its fields, of STATUS and REQUIREMENTS,
 // each { slot, key, kind, setting, group }: KEY the page reference's key
