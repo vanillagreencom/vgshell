@@ -194,11 +194,20 @@ function keptRows(list) {
     return list.filter(row => row !== null && typeof row === "object" && typeof row.name === "string" && typeof row.app === "string");
 }
 
-function keep(list, app) {
+function keep(list, app, before) {
     if (remove(list, app).length < list.length) return list;
     let number = 1;
     while (list.some(row => row.name === "app-" + number)) number += 1;
-    return list.concat([{ name: "app-" + number, app: app }]);
+    const row = { name: "app-" + number, app: app };
+    const index = before ? list.findIndex(item => item.app.toLowerCase() === before.toLowerCase()) : -1;
+    return index < 0 ? list.concat([row]) : list.slice(0, index).concat([row], list.slice(index));
+}
+
+// The first arrow selects the first app. A step past the last cell of
+// a short row lands on its last app.
+function gridStep(current, step, count) {
+    if (count === 0) return -1;
+    return current < 0 ? 0 : Math.max(0, Math.min(count - 1, current + step));
 }
 
 function remove(list, app) {

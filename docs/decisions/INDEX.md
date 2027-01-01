@@ -154,6 +154,7 @@
 
 | 2026-12-31 | D165 | [VGS-3004](https://linear.app/vanillagreen/issue/VGS-3004) | A fresh Jarvis Voice call can use up to eight completed exchanges from the last twelve hours | The owner wants to continue after closing a call without carrying tool content or authority | The owner changes the lifetime or asks to carry tool results across calls | Active | [Full](D165-jarvis-voice-earlier-words.md) |
 | 2026-12-31 | D167 | [VGS-2999](https://linear.app/vanillagreen/issue/VGS-2999/tailscale-flyout-the-computers-of-a-second-tailscale-network-while-the) | Start a separate user Tailscale network for terminals with private state and no incoming access to desktop programs | Keep the first network's routes and names and isolate the second network's loopback | Web access, incoming services or routes to other networks | Active | [Full](D167-second-tailscale-network.md) |
+| 2026-12-31 | D169 | [VGS-3003](https://linear.app/vanillagreen/issue/VGS-3003) | The dock opens All apps as an overlay that keeps the drag until release and is destroyed on close | The edge window takes no keyboard focus and the overlay receives the release over the dock | The edge host can receive a drag across windows or rebuilding the grid makes opening it too slow | Active | [Full](D169-dock-grid-lifetime-and-drag.md) |
 
 ---
 

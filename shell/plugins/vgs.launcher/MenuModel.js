@@ -355,39 +355,9 @@ function swapAppMenus(items, itemOrder, loaded, apps) {
     var next = { items: items, itemOrder: itemOrder };
     for (var i = 0; i < menus.length; i++) {
         var menuId = menus[i];
-        next = swapProviderRows(next.items, next.itemOrder, menuId, apps.map(function (app) { return appRow(menuId, app); }));
+        next = swapProviderRows(next.items, next.itemOrder, menuId, apps.map(function (app) { return Commons.AppSearch.appRow(menuId, app); }));
     }
     return next;
-}
-
-// One application row under `menuId`, from a desktop entry's fields. Its
-// generic name and keywords are search aliases; app rows are never routes.
-function appRow(menuId, entry) {
-    var aliases = [];
-    if (entry.genericName) aliases.push(entry.genericName);
-    if (Array.isArray(entry.keywords)) aliases = aliases.concat(entry.keywords.filter(function (k) { return typeof k === "string" && k.length > 0; }));
-    return {
-        id: menuId + "." + slugify(entry.id),
-        parent: menuId,
-        kind: "app",
-        icon: "",
-        appIcon: entry.icon || "",
-        appId: entry.id,
-        label: entry.name || entry.id,
-        title: "",
-        target: "",
-        description: entry.genericName || entry.comment || "",
-        run: [],
-        provider: "",
-        aliases: aliases,
-        requires: [],
-        reason: "",
-        tui: "",
-        tuiGroup: "",
-        tuiKey: "",
-        shortcut: "",
-        order: 0
-    };
 }
 
 // One theme package row under `menuId`, from `vgshell theme list --json`'s
@@ -396,7 +366,7 @@ function appRow(menuId, entry) {
 function themeRow(menuId, pkg) {
     var refused = pkg.state !== "ok";
     return {
-        id: menuId + "." + slugify(pkg.name),
+        id: menuId + "." + Commons.AppSearch.slugify(pkg.name),
         parent: menuId,
         kind: refused ? "unavailable" : "theme",
         icon: pkg.current === true ? "check" : "palette",
@@ -444,10 +414,6 @@ function pluginRow(menuId, row) {
         item: row.item,
         order: 0
     };
-}
-
-function slugify(value) {
-    return String(value).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "item";
 }
 
 // A route names an id or an alias a menu file declares. An exact id wins
@@ -547,61 +513,10 @@ function missingFor(entry, missing) {
     return entry.requires.filter(function (command) { return missing.indexOf(command) !== -1; }).join(", ");
 }
 
-function searchableToken(value) {
-    return String(value || "").replace(/[._-]+/g, " ");
-}
-
-function nameSearchText(entry) {
-    var leaf = entry.id.split(".").pop();
-    var aliases = entry.aliases.map(searchableToken).join(" ");
-    return [entry.label, searchableToken(leaf), aliases].join(" ").toLowerCase();
-}
-
-function termInSearchWords(term, text) {
-    return String(text || "").toLowerCase().split(/\s+/).indexOf(term) !== -1;
-}
-
-function descriptionTextMatches(query, text) {
-    var terms = String(query || "").toLowerCase().trim().split(/\s+/);
-    for (var i = 0; i < terms.length; i++)
-        if (terms[i] && !termInSearchWords(terms[i], text)) return false;
-    return true;
-}
-
-// Every term of the query appears in the row's name, id leaf or aliases,
-// or as a whole word of its description.
-function matchesQuery(entry, query) {
-    if (entry.id === "root") return false;
-    var nameText = nameSearchText(entry);
-    var descriptionText = entry.description.toLowerCase();
-    var terms = String(query || "").toLowerCase().trim().split(/\s+/);
-    for (var i = 0; i < terms.length; i++) {
-        if (!terms[i]) continue;
-        if (nameText.indexOf(terms[i]) >= 0) continue;
-        if (termInSearchWords(terms[i], descriptionText)) continue;
-        return false;
-    }
-    return true;
-}
-
 // Lower is better: the match tier, then depth, then file order for menu
 // entries. DesktopEntries can reorder applications, so their ties use path.
 function searchScore(items, entry, query) {
-    var needle = String(query || "").toLowerCase().trim();
-    var label = entry.label.toLowerCase();
-    var score = 80;
-    if (label === needle) score = entry.parent === "root" ? 2 : 0;
-    // An installed app whose name holds the query as a whole word ("zen"
-    // for Zen Browser) beats an exact menu label.
-    else if (entry.kind === "app" && label.split(/\s+/).indexOf(needle) >= 0) score = 0;
-    else if (label.indexOf(needle) === 0) score = 10;
-    else if (label.indexOf(needle) >= 0) score = 30;
-    else if (nameSearchText(entry).indexOf(needle) >= 0) score = 40;
-    else if (descriptionTextMatches(needle, entry.description.toLowerCase())) score = 60;
-    if (entry.kind === "menu" || entry.kind === "link") score -= 2;
-    // App rows come last in file order, so they would lose every tie;
-    // they outrank an equal match inside their tier instead.
-    if (entry.kind === "app") score -= 5;
+    var score = Commons.AppSearch.matchTier(entry, query);
     return score * 1000 + depthFor(items, entry.id) * 25 + (entry.kind === "app" ? 0 : entry.order);
 }
 
@@ -616,14 +531,13 @@ function searchRows(items, itemOrder, active, query, missing) {
     for (var i = 0; i < itemOrder.length; i++) {
         var entry = items[itemOrder[i]];
         if (entry.id === "root" || !isDescendantOf(items, entry.id, active)) continue;
-        if (!isVisible(items, itemOrder, entry) || !matchesQuery(entry, query)) continue;
+        if (!isVisible(items, itemOrder, entry) || !Commons.AppSearch.matchesQuery(entry, query)) continue;
         var path = parentPathFor(items, entry.id);
         var row = displayRow(items, itemOrder, entry, path !== "" ? path : entry.description, searchScore(items, entry, query), "", missing);
         (entry.parent === active ? current : deeper).push(row);
     }
-    var bySearch = function (a, b) { return a.score !== b.score ? a.score - b.score : a.path.localeCompare(b.path) || (a.itemId < b.itemId ? -1 : a.itemId > b.itemId ? 1 : 0); };
-    current.sort(bySearch);
-    deeper.sort(bySearch);
+    current.sort(Commons.AppSearch.bySearch);
+    deeper.sort(Commons.AppSearch.bySearch);
     if (current.length > 0 && deeper.length > 0)
         for (var d = 0; d < deeper.length; d++) deeper[d].section = "drilldown";
     return current.concat(deeper);
@@ -638,11 +552,7 @@ function menuRows(items, itemOrder, active, missing) {
         if (child.parent !== active || !isVisible(items, itemOrder, child)) continue;
         rows.push(displayRow(items, itemOrder, child, child.description, child.order, "", missing));
     }
-    if (items[active] && items[active].provider === "apps")
-        rows.sort(function (a, b) {
-            var x = a.label.toLowerCase(), y = b.label.toLowerCase();
-            return x < y ? -1 : x > y ? 1 : (a.itemId < b.itemId ? -1 : a.itemId > b.itemId ? 1 : 0);
-        });
+    if (items[active] && items[active].provider === "apps") rows.sort(Commons.AppSearch.byLabel);
     return rows;
 }
 

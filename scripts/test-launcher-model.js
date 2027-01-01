@@ -15,7 +15,9 @@ const os = require("node:os");
 const path = require("node:path");
 const { load: loadLibrary } = require("../bin/lib/qml-library.js");
 const PageReference = loadLibrary(path.join(__dirname, "../shell/Commons/PageReference.js"));
-const load = file => loadLibrary(file, { "qs.Commons 1.0": { PageReference } });
+const searchFile = path.join(__dirname, "../shell/Commons/AppSearch.js");
+const AppSearch = loadLibrary(searchFile);
+const load = (file, search = AppSearch) => loadLibrary(file, { "qs.Commons 1.0": { PageReference, AppSearch: search } });
 
 const dir = path.join(__dirname, "..", "shell", "plugins", "vgs.launcher");
 const file = path.join(dir, "MenuModel.js");
@@ -104,6 +106,7 @@ const PAYLOAD_REFUSED = [
 ];
 
 function verify(model, menu = shippedMenu) {
+    const search = model.Commons.AppSearch;
     // Producer diagnostics never cross the display boundary.
     for (const diagnostic of ["file-search: missing=fd,fzf", "file-search: refresh=busy", "file-search: vanished=/file", "file-search: mime=x error=gio-status-1", "file-search: index=f error=unreadable", "file-search: start=failed", "unexpected: key=value"]) {
         const text = model.fileErrorText(diagnostic);
@@ -307,13 +310,13 @@ function verify(model, menu = shippedMenu) {
     assert.equal(model.resolveRoute(items, order, "nowhere"), "nowhere");
     const shadow = model.mergeMenuSources([], model.parseMenu(menuText({ a: { aliases: ["b"], run: ["true"] }, b: { run: ["true"] } })).entries);
     assert.equal(model.resolveRoute(shadow.items, shadow.itemOrder, "b"), "b", "an exact id wins over an alias");
-    const withApps = model.swapProviderRows(items, order, "apps", [model.appRow("apps", { id: "htop", name: "Htop", keywords: ["system", "monitor"], icon: "htop" })]);
+    const withApps = model.swapProviderRows(items, order, "apps", [search.appRow("apps", { id: "htop", name: "Htop", keywords: ["system", "monitor"], icon: "htop" })]);
     assert.equal(model.resolveRoute(withApps.items, withApps.itemOrder, "monitor"), "monitor", "an app keyword is never a route");
     assert.equal(withApps.items["apps.htop"].appId, "htop");
     assert.equal(items["apps.htop"], undefined, "the maps handed in are never written");
 
     // A provider's rows are swapped whole, and a taken id is listed once.
-    const again = model.swapProviderRows(withApps.items, withApps.itemOrder, "apps", [model.appRow("apps", { id: "zen", name: "Zen Browser" }), model.appRow("apps", { id: "zen", name: "Zen Twice" })]);
+    const again = model.swapProviderRows(withApps.items, withApps.itemOrder, "apps", [search.appRow("apps", { id: "zen", name: "Zen Browser" }), search.appRow("apps", { id: "zen", name: "Zen Twice" })]);
     assert.equal(again.items["apps.htop"], undefined);
     assert.equal(again.itemOrder.filter(id => id === "apps.zen").length, 1);
     assert.equal(again.items["apps.zen"].label, "Zen Browser");
@@ -354,7 +357,29 @@ function verify(model, menu = shippedMenu) {
     const found = model.searchRows(again.items, again.itemOrder, "root", "zen", []);
     same(found.map(r => [r.kind, r.label]), [["app", "Zen Browser"]]);
     const zen = model.mergeMenuSources([], model.parseMenu(menuText({ install: { label: "Install" }, "install.zen": { label: "Zen", run: ["true"] }, apps: { provider: "apps" } })).entries);
-    const zenApps = model.swapProviderRows(zen.items, zen.itemOrder, "apps", [model.appRow("apps", { id: "zen", name: "Zen Browser" })]);
+    // The grid and the launcher's Apps menu read the same DesktopEntries
+    // fields, even when launching an app changes the source order.
+    const desktop = [
+        { id: "org.zen", name: "Zen Browser", icon: "zen" },
+        { id: "a", name: "Zenith", keywords: ["web-client"] },
+        { id: "b", name: "Zen", genericName: "Web browser" },
+        { id: "c", name: "Fox", comment: "Browse the web" },
+        { id: "d", name: "Zen Browser" }
+    ];
+    for (const apps of [desktop, [...desktop].reverse()]) {
+        const menu = model.swapAppMenus(zen.items, zen.itemOrder, { apps: true }, apps);
+        for (const query of ["", "ze", "ZEN", "web", "web cl", "browse", "brow", "org zen", "absent"]) {
+            const shown = query ? model.searchRows(menu.items, menu.itemOrder, "apps", query, [])
+                : model.menuRows(menu.items, menu.itemOrder, "apps", []);
+            same(search.results(apps, query).map(row => [row.appId, row.label, row.appIcon]),
+                Array.from(shown, row => [menu.items[row.itemId].appId, row.label, row.appIcon]),
+                "grid order for " + JSON.stringify(query));
+        }
+    }
+    // Distinct desktop IDs can share the same launcher menu key.
+    const collisions = [{ id: "org.fox", name: "Fox" }, { id: "org-fox", name: "Fox Two" }];
+    same(search.results(collisions, "fo").map(row => row.appId), ["org.fox", "org-fox"]);
+    const zenApps = model.swapProviderRows(zen.items, zen.itemOrder, "apps", [search.appRow("apps", { id: "zen", name: "Zen Browser" })]);
     same(model.searchRows(zenApps.items, zenApps.itemOrder, "root", "zen", []).map(r => [r.kind, r.label]), [["app", "Zen Browser"], ["action", "Zen"]], "an app named with the whole word beats an exact menu label");
     const tiedApps = [
         { id: "sunshine", name: "Sunshine" },
@@ -363,7 +388,7 @@ function verify(model, menu = shippedMenu) {
         { id: "ssh-a", name: "SSH Client" }
     ];
     for (const apps of [tiedApps, [...tiedApps].reverse()]) {
-        const tied = model.swapProviderRows(zen.items, zen.itemOrder, "apps", apps.map(app => model.appRow("apps", app)));
+        const tied = model.swapProviderRows(zen.items, zen.itemOrder, "apps", apps.map(app => search.appRow("apps", app)));
         same(model.searchRows(tied.items, tied.itemOrder, "root", "sh", []).map(r => r.itemId),
             ["apps.avahi", "apps.ssh-a", "apps.ssh-b", "apps.sunshine"], "application ties ignore source order and use path, then id");
     }
@@ -372,9 +397,9 @@ function verify(model, menu = shippedMenu) {
     const re = model.searchRows(again.items, again.itemOrder, "root", "re", []);
     same(re.map(r => [r.label, r.section]), [["Reboot", ""], ["Screenshot", ""]]);
     same(model.searchRows(again.items, again.itemOrder, "system", "lock", []).map(r => r.label), ["Lock"]);
-    assert.equal(model.matchesQuery(alone.items.system, "power"), true, "an alias matches");
-    assert.equal(model.matchesQuery(again.items["tools.screenshot"], "region"), true, "a whole description word matches");
-    assert.equal(model.matchesQuery(again.items["tools.screenshot"], "regi"), false, "a part of a description word does not");
+    assert.equal(search.matchesQuery(alone.items.system, "power"), true, "an alias matches");
+    assert.equal(search.matchesQuery(again.items["tools.screenshot"], "region"), true, "a whole description word matches");
+    assert.equal(search.matchesQuery(again.items["tools.screenshot"], "regi"), false, "a part of a description word does not");
 
     // Menu rows: in file order, a menu with no visible row hidden, apps by
     // label, a missing command named.
@@ -385,7 +410,7 @@ function verify(model, menu = shippedMenu) {
     assert.equal(lacking.find(r => r.label === "Screenshot").kind, "action");
     const empty = model.mergeMenuSources([], model.parseMenu(menuText({ bare: {} })).entries);
     same(model.menuRows(empty.items, empty.itemOrder, "root", []), [], "a static menu with no row is hidden");
-    const sorted = model.swapProviderRows(again.items, again.itemOrder, "apps", [model.appRow("apps", { id: "b", name: "beta" }), model.appRow("apps", { id: "a", name: "Alpha" })]);
+    const sorted = model.swapProviderRows(again.items, again.itemOrder, "apps", [search.appRow("apps", { id: "b", name: "beta" }), search.appRow("apps", { id: "a", name: "Alpha" })]);
     same(model.menuRows(sorted.items, sorted.itemOrder, "apps", []).map(r => r.label), ["Alpha", "beta"]);
     assert.equal(model.pathFor(again.items, "system.reboot"), "Power \u203a Reboot");
     assert.equal(model.depthFor(again.items, "system.reboot"), 1);
@@ -454,7 +479,6 @@ verify(load(file));
 const CONTROLS = [
     ["a found row at the top names no description", 'path !== "" ? path : entry.description', "path"],
     ["application source order cannot rank a tie", '(entry.kind === "app" ? 0 : entry.order)', 'entry.order'],
-    ["equal application names use id", 'a.path.localeCompare(b.path) || (a.itemId < b.itemId ? -1 : a.itemId > b.itemId ? 1 : 0)', 'a.path.localeCompare(b.path)'],
     ["missing search tools open the group that installs them", "(page:vgs.launcher/Settings/Attention)", "(page:vgs.launcher/Details)"],
     ["a missing launcher needs installation repair", 'if (/reason=launcher-missing/.test(String(reason)))', 'if (false)'],
     ["diagnostics stay out of display text", 'function fileErrorText(reason) {', 'function fileErrorText(reason) { return String(reason);'],
@@ -506,7 +530,6 @@ const CONTROLS = [
         "var next = { items: items, itemOrder: itemOrder };\n    for (var i = 0; i < itemOrder.length; i++) {\n        var menuId = itemOrder[i];\n        if (!(next.items[menuId].provider === \"apps\" && loaded[menuId] === true)) continue;"],
     ["only loaded apps menus swap", "loaded[id] === true; });", "true; });"],
     ["only apps menus swap", 'return items[id].provider === "apps" && loaded', "return loaded"],
-    ["whole app word", 'else if (entry.kind === "app" && label.split(/\\s+/).indexOf(needle) >= 0) score = 0;', ""],
     ["drilldown section", 'for (var d = 0; d < deeper.length; d++) deeper[d].section = "drilldown";', ""],
     ["missing command", 'kind: lacking !== "" ? "unavailable" : entry.kind,', "kind: entry.kind,"],
     ["hidden empty menu", "if (child.parent === target && isVisible(items, itemOrder, child, guard + 1)) return true;", "return true;"],
@@ -525,26 +548,32 @@ const CONTROLS = [
     ["only success succeeds", '(result.state === "applied" || result.state === "unchanged")', '(result.state !== "failed")']
 ];
 
-const source = fs.readFileSync(file, "utf8");
+const SEARCH_CONTROLS = [
+    ["equal application names use id", 'a.path.localeCompare(b.path) || (a.itemId < b.itemId ? -1 : a.itemId > b.itemId ? 1 : 0)', 'a.path.localeCompare(b.path)'],
+    ["whole app word", 'else if (entry.kind === "app" && label.split(/\\s+/).indexOf(needle) >= 0) score = 0;', ""],
+];
 for (const id of ["tools.terminal", "tools.files"]) {
     const restored = Object.assign({}, JSON.parse(shippedMenu).items, { [id]: { label: id, run: ["true"] } });
     assert.throws(() => verify(load(file), menuText(restored)), { code: "ERR_ASSERTION", actual: true, expected: false, operator: "strictEqual" });
 }
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "launcher-model-control-"));
 try {
-    for (const [label, needle, replacement] of CONTROLS) {
-        assert.equal(source.split(needle).length, 2, `control "${label}": the text to replace must occur once`);
-        const mutant = path.join(temp, "MenuModel.js");
-        fs.writeFileSync(mutant, source.replace(needle, () => replacement));
-        let failed = false;
-        try {
-            verify(load(mutant));
-        } catch (e) {
-            failed = true;
+    for (const [target, controls] of [[file, CONTROLS], [searchFile, SEARCH_CONTROLS]]) {
+        const source = fs.readFileSync(target, "utf8");
+        for (const [label, needle, replacement] of controls) {
+            assert.equal(source.split(needle).length, 2, `control "${label}": the text to replace must occur once`);
+            const mutant = path.join(temp, path.basename(target));
+            fs.writeFileSync(mutant, source.replace(needle, () => replacement));
+            let failed = false;
+            try {
+                verify(target === searchFile ? load(file, loadLibrary(mutant)) : load(mutant));
+            } catch (e) {
+                failed = true;
+            }
+            assert.ok(failed, `control "${label}": the suite passed on a model without that rule`);
         }
-        assert.ok(failed, `control "${label}": the suite passed on a model without that rule`);
     }
 } finally {
     fs.rmSync(temp, { recursive: true, force: true });
 }
-console.log(`test-launcher-model: ok menus=${MENU_REFUSED.length} payloads=${PAYLOAD_REFUSED.length} controls=${CONTROLS.length}`);
+console.log(`test-launcher-model: ok menus=${MENU_REFUSED.length} payloads=${PAYLOAD_REFUSED.length} controls=${CONTROLS.length + SEARCH_CONTROLS.length}`);

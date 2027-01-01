@@ -26,20 +26,39 @@ Item {
     })
     // The plate and row can read sizes before the first layout runs (the
     // dock smoke row's startup log). Leave them empty until it answers.
-    readonly property var sizes: Model.layout(service.items, measures, screen === null ? 0 : screen.width - 2 * margin)
+    readonly property bool allApps: service.settings.allApps
+    readonly property bool gridOpen: screen !== null && service.gridScreen === screen.name
+    // With the button off, an empty dock still needs a place for the first
+    // drop. Only the screen with the grid gets that slot, until it closes.
+    readonly property bool firstDrop: gridOpen && !allApps && service.items.length === 0
+    readonly property var slots: allApps || firstDrop ? [{ kind: "button" }].concat(service.items) : service.items
+    readonly property var sizes: Model.layout(slots, measures, screen === null ? 0 : screen.width - 2 * margin)
     readonly property int iconSize: sizes ? sizes.icon : 0
     readonly property int thickness: plate.y + plate.height + margin
     readonly property int length: sizes ? sizes.length + 2 * plate.paintOutset : 0
 
     readonly property var presence: Model.presence({
-        when: service.settings.when, empty: service.items.length === 0,
-        occupied: screen === null || service.occupied(screen.name), atEdge: atEdge, menuOpen: menu.opened
+        when: service.settings.when, empty: slots.length === 0,
+        occupied: screen === null || service.occupied(screen.name), atEdge: atEdge,
+        menuOpen: menu.opened || gridOpen
     })
     readonly property bool shown: presence.shown
     readonly property bool strip: presence.strip
     readonly property bool reserve: presence.reserve
 
     function itemOf(key) { return service.items.find(item => item.key === key) || null; }
+
+    Connections {
+        target: dock.service
+        function onGridDrop(output, app, x, y) {
+            if (!dock.visible || !dock.screen || dock.screen.name !== output) return;
+            const local = x - (dock.screen.width - dock.length) / 2;
+            if (local < plate.x || local > plate.x + plate.width || y < dock.screen.height - dock.thickness) return;
+            const next = dock.service.items.find((item, i) => item.kept &&
+                local < row.x + entries.itemAt(i).x + dock.iconSize / 2);
+            dock.service.run({ id: "keep", entry: app, before: next ? next.entry : "" });
+        }
+    }
 
     // The edge light stays off: a dock stands for hours, and the light would
     // draw frames all that time.
@@ -59,8 +78,39 @@ Item {
         x: dock.sizes ? plate.x + dock.sizes.padding : 0
         spacing: dock.sizes ? dock.sizes.gap : 0
 
+        Icon {
+            objectName: "dockFirstDrop"
+            visible: dock.firstDrop
+            name: "pin"
+            size: dock.iconSize
+            y: plate.y + dock.above
+        }
+
+        Item {
+            objectName: "dockAllApps"
+            visible: dock.allApps
+            width: dock.iconSize
+            height: dock.thickness
+            Accessible.role: Accessible.Button
+            Accessible.name: "All apps"
+            Icon {
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: plate.y + dock.above + (dock.iconSize - size) / 2
+                name: "layout-grid"
+                size: Math.min(Theme.icon.size.xl, dock.iconSize)
+            }
+            // keyboard-path: the All apps shortcut opens the same grid
+            MouseArea {
+                anchors.fill: parent
+                onClicked: dock.service.toggleGrid()
+                PointerCursor {}
+            }
+            Tooltip { text: "All apps" }
+        }
+
         // Keyed by text, so a focus change or a new title rebuilds no item.
         Repeater {
+            id: entries
             model: ScriptModel { values: dock.service.items.map(item => item.key) }
 
             DockItem {

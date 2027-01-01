@@ -17,6 +17,7 @@ PageReference 1.0 PageReference.js
 Duration 1.0 Duration.js
 Timestamp 1.0 Timestamp.js
 AccountDirectories 1.0 AccountDirectories.js
+AppSearch 1.0 AppSearch.js
 Nmcli 1.0 Nmcli.js
 TextList 1.0 TextList.js
 TuiArguments 1.0 TuiArguments.js

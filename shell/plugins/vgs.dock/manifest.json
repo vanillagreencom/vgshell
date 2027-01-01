@@ -7,14 +7,20 @@
   "description": "Open and switch apps from a row of icons at the bottom of the screen.",
   "license": "MIT",
   "icon": "dock",
-  "kinds": ["service"],
-  "entryPoints": { "service": "Service.qml" },
-  "capabilities": ["compositor", "configure", "layers", "run"],
+  "kinds": ["service", "overlay"],
+  "entryPoints": { "service": "Service.qml", "overlay": "AppGrid.qml" },
+  "glassMaterial": true,
+  "capabilities": ["compositor", "configure", "ipc", "layers", "run", "screens", "shortcut", "surfaces"],
+  "capabilityKinds": {
+    "compositor": ["service"], "configure": ["service"], "layers": ["service"],
+    "run": ["service"], "shortcut": ["service"], "screens": ["overlay"]
+  },
   "startsOff": true,
   "settings": {
     "when": "until-window",
     "size": 48,
     "background": true,
+    "allApps": true,
     "kept": []
   },
   "schema": {
@@ -24,11 +30,14 @@
       { "value": "edge", "label": "Only at the edge" }
     ], "info": "While the dock is hidden, rest the pointer at the bottom edge of the screen to bring it out." },
     "size": { "type": "number", "label": "Size (px)", "min": 32, "max": 80, "step": 4 },
-    "background": { "type": "boolean", "label": "Background", "description": "Its glass is on the [Glass page](page:vgs.glass)" }
+    "background": { "type": "boolean", "label": "Background", "description": "Its glass is on the [Glass page](page:vgs.glass)" },
+    "allApps": { "type": "boolean", "label": "All apps button" }
   },
   "hyprland": {
+    "binds": [{ "shortcut": "all-apps", "key": "SUPER+ALT+SPACE" }],
     "layerRules": [
-      { "namespace": "^vgs:edge$", "blur": true, "ignoreAlpha": 0.7 }
+      { "namespace": "^vgs:edge$", "blur": true, "ignoreAlpha": 0.7 },
+      { "namespace": "^vgs:overlay-glass$", "blur": true, "ignoreAlpha": 0.7 }
     ]
   }
 }

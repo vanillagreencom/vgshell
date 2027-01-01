@@ -340,7 +340,7 @@ Item {
     }
 
     function mergeAppRows(menuId) {
-        swapRows(menuId, desktopApps().map(app => MenuModel.appRow(menuId, app)));
+        swapRows(menuId, desktopApps().map(app => AppSearch.appRow(menuId, app)));
     }
 
     function loadPluginRows(menuId) {

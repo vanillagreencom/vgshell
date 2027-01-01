@@ -26,6 +26,8 @@ Item {
     // an event or the first reading tells it.
     property var active: null
     property var items: []
+    property string gridScreen: ""
+    signal gridDrop(string output, string app, real x, real y)
 
     readonly property var facts: ({ kept: kept, clients: clients, active: active || "", index: index })
     onFactsChanged: items = Model.items(facts, items)
@@ -87,15 +89,47 @@ Item {
         }
         case "focus": return shell.compositor.reveal([action.address], false);
         case "close": return shell.compositor.closeWindow(action.address);
-        case "keep": return shell.configure.set("kept", Model.keep(kept, action.entry));
+        case "keep": {
+            const next = Model.keep(kept, action.entry, action.before);
+            return next === kept ? "ok" : shell.configure.set("kept", next);
+        }
         case "remove": return shell.configure.set("kept", Model.remove(kept, action.entry));
         }
         throw new Error("dock: action " + JSON.stringify(action.id) + " unknown");
     }
 
+    function toggleGrid() {
+        return shell.surfaces.toggle("overlay", "{}");
+    }
+
+    // The overlay owns the pointer. The edge copy alone knows the live
+    // positions of its kept apps, so it takes the drop on its own screen.
+    function gridAction(text) {
+        const action = JSON.parse(text);
+        if (!action || typeof action !== "object") return "refused: grid action";
+        if (action.id === "show" && typeof action.output === "string") {
+            gridScreen = action.output;
+            return "ok";
+        }
+        if (action.id === "hide") {
+            gridScreen = "";
+            return "ok";
+        }
+        if (gridScreen === "") return "refused: grid closed";
+        if (typeof action.entry !== "string" || DesktopEntries.byId(action.entry) === null)
+            return "refused: entry=gone";
+        if (action.id === "open" || action.id === "keep") return perform({ id: action.id, entry: action.entry });
+        if (action.id !== "drop" || !Number.isFinite(action.x) || !Number.isFinite(action.y))
+            return "refused: grid action";
+        gridDrop(gridScreen, action.entry, action.x, action.y);
+        return "ok";
+    }
+
     onShellChanged: {
         if (shell === null || registered) return;
         registered = true;
+        shell.shortcut.register("all-apps", "All apps", root.toggleGrid);
+        shell.ipc.handle("grid", root.gridAction);
         shell.layers.showEdge(dock);
         read();
     }

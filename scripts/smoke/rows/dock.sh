@@ -1,8 +1,10 @@
 # The dock (shell/plugins/vgs.dock), read back from the compositor's layer
 # list, its windows and an observer the probe loads. The plugin is off in a
-# new world and maps nothing until it is on. With nothing kept and nothing
-# open it maps no window; under a window it leaves the strip, and set to
-# Always it stands at the bottom. A right click opens the menu from a window
+# new world and maps nothing until it is on. The All apps button works on
+# an empty dock. The grid takes keys, launches the selected app, and saves
+# a keyboard pin and a dragged app in order across a restart. Under a window
+# the dock leaves the strip, and set to Always it stands at the bottom.
+# A right click opens the menu from a window
 # that never takes the keyboard: the menu holds the keys, gives them back and
 # runs its entries, by key and by pointer. A left click goes to an app and
 # through its windows, a middle click starts the app's entry. While the dock
@@ -13,8 +15,8 @@
 set -euo pipefail
 cp -- "$home/.config/vgshell/shell.json" "$sandbox/dock-user-config.json"
 mkdir -p -- "$home/.local/share/applications"
-for dock_app in one two; do
-  printf '[Desktop Entry]\nType=Application\nName=Dock %s\nExec=touch %s\n' "$dock_app" "$sandbox/dock-started-$dock_app" \
+for dock_app in one two zz; do
+  printf '[Desktop Entry]\nType=Application\nName=Zx Dock %s\nExec=touch %s\n' "$dock_app" "$sandbox/dock-started-$dock_app" \
     >"$home/.local/share/applications/smoke.dock-$dock_app.desktop"
 done
 dock_observer="$sandbox/DockObserver.qml"
@@ -58,6 +60,14 @@ QtObject {
     }
     function look(unused) {
         const found = {};
+        const button = reader.descendants(dock).find(child => child.objectName === "dockAllApps");
+        const centre = button.mapToItem(dock, button.width / 2, button.height / 2);
+        found.apps = [centre.x, centre.y];
+        const first = reader.descendants(dock).find(child => child.objectName === "dockFirstDrop" && child.visible);
+        if (first) {
+            const at = first.mapToItem(dock, first.width / 2, first.height / 2);
+            found.first = [at.x, at.y];
+        }
         for (const item of reader.descendants(dock).filter(child => child.modelData !== undefined && child.iconTop !== undefined)) {
             const at = item.mapToItem(dock, item.width / 2, item.iconTop + item.iconSize / 2);
             found[item.modelData] = [at.x, at.y];
@@ -110,6 +120,83 @@ print(json.dumps(config))
 PY
 }
 dock_kept() { ipc smoke readInstance service vgs.dock kept; }
+dock_grid() { ipc smoke readInstance overlay vgs.dock selectedId; }
+dock_bind() {
+  hypr -j binds | py_reply '
+import json, sys
+print(json.dumps([[b["modmask"], b["key"]] for b in json.load(sys.stdin)
+                  if b["description"] == "vgs.dock:all-apps" and b.get("submap", "") in ("", "default")]))'
+}
+dock_ready() {
+  local before=$failures
+  expect_poll "$1 holds the keyboard" true ipc smoke activeFocusIn overlay vgs.dock
+  (( failures == before ))
+}
+dock_shortcut() {
+  local before=$failures original bound line count
+  local pattern='summon host: toggle vgs.dock '
+  line="$(grep -F -- 'vgs.dock:all-apps' "$hypr_layer")" || { fail "the generated All apps binding is missing"; return 1; }
+  expect_poll "the original All apps bind is present: layer=$line" '[[72, "SPACE"]]' dock_bind
+  original="$(dock_bind)" || return 1
+  printf '  dock-shortcut before=%s layer=%s\n' "$original" "$line"
+  (( failures == before )) || return 1
+  # wtype uses its own keycodes. Resolve the nested bind by keysym for
+  # this press alone, as in the Hyprland and Scratchpads rows.
+  hypr_lua_save dock || return 1
+  printf '%s\n' 'hl.config({ input = { resolve_binds_by_sym = true } })' >>"$home/.config/hypr/hyprland.lua"
+  expect "the nested compositor reloads without errors" '[]' hypr_reload_errors
+  expect_poll "the All apps bind survives the reload: before=$original layer=$line" '[[72, "SPACE"]]' dock_bind
+  if bound="$(dock_bind)" && line="$(grep -F -- 'vgs.dock:all-apps' "$hypr_layer")" && count="$(log_lines "$pattern")"; then
+    printf '  dock-shortcut after=%s layer=%s toggles_before=%s\n' "$bound" "$line" "$count"
+    if (( failures == before )); then
+      if type_keys -M logo -M alt -k space -m alt -m logo; then
+        expect_poll "Super+Alt+Space opens the grid: before=$original after=$bound layer=$line" true ipc smoke activeFocusIn overlay vgs.dock
+        expect "one shortcut press toggles once: before=$original after=$bound layer=$line" "$((count + 1))" log_lines "$pattern"
+      else
+        fail "typing Super+Alt+Space failed: before=$original after=$bound layer=$line"
+      fi
+    fi
+  else
+    fail "the All apps bind or toggle log is unreadable: before=$original after=${bound:-unreadable} layer=$line"
+  fi
+  hypr_lua_restore dock || return 1
+  expect "the nested compositor restores its original configuration" ok hypr reload config-only
+  (( failures == before ))
+}
+dock_grid_closed() {
+  local before=$failures
+  expect_poll "$1 releases the grid" absent dock_grid
+  (( failures == before )) || return 1
+  expect_poll "$1 releases its window" 0 layer_count vgs:overlay
+  expect_poll "$1 releases its glass window" 0 layer_count vgs:overlay-glass
+  (( failures == before ))
+}
+dock_search_box() {
+  ipc smoke descendantGeometry overlay vgs.dock | py_reply '
+import json, sys
+print(json.dumps(next(r["box"] for r in json.load(sys.stdin) if r["name"] == "dockSearch" and r["visible"])))'
+}
+dock_first_marked() {
+  ipc smoke descendantGeometry overlay vgs.dock | py_reply '
+import json, sys
+rows = json.load(sys.stdin)
+first = next((r for r in rows if r["name"] == "dockApp:smoke.dock-one" and r["visible"]), None)
+print(bool(first and all(v > 0 for v in first["box"][2:]) and
+           any(r["type"] == "QQuickRectangle" and r["visible"] and r["box"] == first["box"] for r in rows)))'
+}
+dock_search() {
+  expect "an empty search has no selection" '""' dock_grid
+  type_keys zx || fail "typing two letters in the grid failed"
+  expect_poll "the first matching app is selected" '"smoke.dock-one"' dock_grid
+  expect_poll "the selection plate covers the first tile" True dock_first_marked
+}
+dock_grid_point() {
+  ipc smoke descendantGeometry overlay vgs.dock | py_reply '
+import json, sys
+x, y, w, h = next(row["box"] for row in json.load(sys.stdin)
+                  if row["name"] == "dockApp:" + sys.argv[1] and row["visible"])
+print(int(x + w / 2), int(y + h / 2))' "$1"
+}
 dock_keys() { grep -c '^key .* pressed$' "$1" || true; }
 dock_started() { if [[ -e $sandbox/dock-started-$1 ]]; then echo started; else echo absent; fi; }
 dock_two_windows() {
@@ -128,7 +215,98 @@ expect_poll "the dock's service is built" True record_exists vgs.dock
 expect "the observer loads" ok ipc smoke popupLoad dock "$dock_observer" service vgs.dock '{"reader":"@reader","service":"@instance"}'
 expect "the observer finds the dock" ok ipc smoke popupCallWith dock watch vgs.dock
 expect "nothing kept and nothing open gives no item" "" dock_read items
-expect "a dock with nothing in it maps no window" 0 layer_count vgs:edge
+geometry expect_poll "the button alone brings out the dock" out dock_box
+dock_press click apps
+dock_ready "the All apps button opens the grid" || return 1
+dock_field="$(dock_search_box)" || return 1
+dock_search
+expect "the search field stays in place after two letters" "$dock_field" dock_search_box
+type_keys qxv || fail "typing a query with no matches failed"
+expect_poll "the grid has no matches" '[]' ipc smoke readInstance overlay vgs.dock results
+expect "the search field stays in place with no matches" "$dock_field" dock_search_box
+type_keys -k BackSpace -k BackSpace -k BackSpace || fail "restoring the two-letter search failed"
+expect_poll "the first matching app is selected again" '"smoke.dock-one"' dock_grid
+type_keys -k Right || fail "moving to the next app failed"
+expect_poll "Right selects the second app" '"smoke.dock-two"' dock_grid
+type_keys -k Left || fail "moving back to the first app failed"
+expect_poll "Left returns to the first app" '"smoke.dock-one"' dock_grid
+type_keys -k Escape || fail "Escape in the grid failed"
+dock_grid_closed Escape || return 1
+
+expect_poll "the compositor has the All apps shortcut" 1 hold_native 'vgs.dock:all-apps'
+dock_shortcut || return 1
+dock_search
+type_keys -k Return || fail "launching the selected app failed"
+expect_poll "Enter starts the first app" started dock_started one
+dock_grid_closed Enter || return 1
+
+dock_press click apps
+dock_ready "the grid for a pointer launch" || return 1
+dock_search
+if read -r dock_x dock_y < <(dock_grid_point smoke.dock-zz); then
+  click "$dock_x" "$dock_y" || fail "clicking an app in the grid failed"
+else
+  fail "the grid has no third app to click"
+fi
+expect_poll "a click starts the app under the pointer" started dock_started zz
+dock_grid_closed "a click" || return 1
+
+dock_press click apps
+dock_ready "the grid for a keyboard pin" || return 1
+dock_search
+type_keys -k Menu || fail "opening the grid menu by key failed"
+expect_poll "the selected app's menu is open" true ipc smoke readShownDescendant overlay vgs.dock Menu opened
+type_keys -k Return || fail "keeping the selected app by key failed"
+expect_poll "the grid menu keeps the app" '[{"name":"app-1","app":"smoke.dock-one"}]' dock_kept
+expect_poll "the first app has a dock slot" "app:smoke.dock-one=none" dock_read items
+type_keys -k Escape || fail "closing the grid after keeping failed"
+dock_grid_closed "keeping by key" || return 1
+
+dock_press click apps
+dock_ready "the grid for a drag" || return 1
+dock_search
+if read -r dock_from_x dock_from_y < <(dock_grid_point smoke.dock-two) &&
+   read -r dock_to_x dock_to_y < <(dock_at '(p[a][0] - 12, p[a][1])' app:smoke.dock-one); then
+  drag "$dock_from_x" "$dock_from_y" "$dock_to_x" "$dock_to_y" || fail "dragging to the first slot failed"
+else
+  fail "the grid or the dock has no drag point"
+fi
+expect_poll "the dropped app precedes the first one" "app:smoke.dock-two=none app:smoke.dock-one=none" dock_read items
+type_keys -k Escape || fail "closing the grid after dropping failed"
+dock_grid_closed "dropping the app" || return 1
+expect "the observer detaches for restart" ok ipc smoke popupDrop dock
+stop_shell || return 1
+start_shell "$repo" "$smoke_log_dir/dock-restart.log" || return 1
+expect_poll "the dock restores the two apps in order" '[{"name":"app-2","app":"smoke.dock-two"},{"name":"app-1","app":"smoke.dock-one"}]' dock_kept
+expect "the observer loads again" ok ipc smoke popupLoad dock "$dock_observer" service vgs.dock '{"reader":"@reader","service":"@instance"}'
+expect "the observer finds the new dock" ok ipc smoke popupCallWith dock watch vgs.dock
+expect "the first drop starts with no kept apps" "" dock_set kept '[]'
+expect_poll "the dock is empty again" "" dock_read items
+expect "hide the All apps button" "" dock_set allApps false
+expect_poll "the empty dock has no window without the button" 0 layer_count vgs:edge
+dock_shortcut || return 1
+dock_search
+geometry expect_poll "the grid reveals a first drop slot" out dock_box
+type_keys -k Escape || fail "closing the grid without a drop failed"
+dock_grid_closed Escape || return 1
+expect_poll "closing the grid removes the unused slot" 0 layer_count vgs:edge
+dock_shortcut || return 1
+dock_search
+geometry expect_poll "the first slot comes back" out dock_box
+if read -r dock_from_x dock_from_y < <(dock_grid_point smoke.dock-one) &&
+   read -r dock_to_x dock_to_y < <(dock_at 'p[a]' first); then
+  drag "$dock_from_x" "$dock_from_y" "$dock_to_x" "$dock_to_y" || fail "dragging the first app failed"
+else
+  fail "the grid or the empty dock has no drag point"
+fi
+expect_poll "the first drop keeps the app without the button" "app:smoke.dock-one=none" dock_read items
+type_keys -k Escape || fail "closing the grid after the first drop failed"
+dock_grid_closed "the first drop" || return 1
+geometry expect_poll "the kept app stays on screen" out dock_box
+expect "restore the All apps button" "" dock_set allApps true
+expect "the remaining checks start with no kept apps" "" dock_set kept '[]'
+expect_poll "the dock is empty again" "" dock_read items
+hover "$((mon_w / 2))" "$((mon_h / 2))" || fail "parking after the grid failed"
 
 open_toplevel "$sandbox/dock-one.log" smoke.dock-one "First window" || { fail "the first app maps"; return 1; }
 dock_one_pid="$toplevel_pid"

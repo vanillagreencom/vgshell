@@ -216,6 +216,16 @@ check("remove: an app leaves, in whatever letter case it stands", model.remove([
     [{ name: "b", app: "codium" }]);
 check("remove: an app that is not there", model.remove(kept, "btop"), kept);
 
+const pins = [{ name: "app-1", app: "firefox" }, { name: "app-2", app: "codium" }];
+check("grid drop: insert before the second app", model.keep(pins, "btop", "codium"),
+    [pins[0], { name: "app-3", app: "btop" }, pins[1]]);
+check("grid drop: no duplicate", model.keep(pins, "Firefox", "codium"), pins);
+check("grid drop: after the last app", model.keep(pins, "btop", ""), pins.concat({ name: "app-3", app: "btop" }));
+check("grid: first arrow selects the first app", model.gridStep(-1, 8, 10), 0);
+check("grid: down stops in a short last row", model.gridStep(5, 8, 10), 9);
+check("grid: no selection without results", model.gridStep(-1, 1, 0), -1);
+check("grid: up from the last row", model.gridStep(9, -8, 10), 1);
+
 // ------------------------------------------------- when the dock is out
 
 const OUT = { shown: true, strip: false, reserve: false };

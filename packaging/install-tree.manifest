@@ -87,6 +87,7 @@ f share/vgshell/packaging/arch/vgshell-quickshell/.SRCINFO
 f share/vgshell/packaging/arch/vgshell/.SRCINFO
 f share/vgshell/shell/Commons/AccountDirectories.js
 f share/vgshell/shell/Commons/AnchorTracker.qml
+f share/vgshell/shell/Commons/AppSearch.js
 f share/vgshell/shell/Commons/ClearingInset.qml
 f share/vgshell/shell/Commons/DesktopLaunch.js
 f share/vgshell/shell/Commons/Duration.js
@@ -437,6 +438,7 @@ f share/vgshell/shell/plugins/vgs.displays/TrialBanner.qml
 f share/vgshell/shell/plugins/vgs.displays/Widget.qml
 f share/vgshell/shell/plugins/vgs.displays/helper/brightness.py
 f share/vgshell/shell/plugins/vgs.displays/manifest.json
+f share/vgshell/shell/plugins/vgs.dock/AppGrid.qml
 f share/vgshell/shell/plugins/vgs.dock/Dock.qml
 f share/vgshell/shell/plugins/vgs.dock/DockItem.qml
 f share/vgshell/shell/plugins/vgs.dock/DockModel.js
