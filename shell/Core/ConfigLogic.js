@@ -66,7 +66,9 @@ var HYPRLAND_KEY_NAME = /^[A-Za-z0-9_]+$/;
 // Version 11 moves a plugin's saved setting to another key.
 // Version 12 removes the retired NordVPN profile choice (D151).
 // Version 13 replaces Stay awake's duration and deadline with an on/off choice (D152).
-var CONFIG_VERSION = 13;
+// The review preset cutoff stays fixed when a later format takes its place.
+var REVIEW_COMMAND_MIGRATION_VERSION = 14;
+var CONFIG_VERSION = REVIEW_COMMAND_MIGRATION_VERSION;
 
 // A newer build produces whole-number versions this build cannot read.
 // Classify them before inspecting any fields of that unknown format.
@@ -537,12 +539,27 @@ function migrateSettingRenameV11(out, rename) {
     return { moved: moved };
 }
 
+// Retire the exact presets from UpdatesLogic and PackageReview.
+// A saved preset bypasses the current agent's launch policy as a custom
+// command. Keep intentional edits, even a single change of whitespace.
+var RETIRED_REVIEW_COMMANDS = [
+    "claude --model opus --effort medium",
+    "claude --model opus --effort medium --permission-mode default",
+    "claude --model opus --effort medium --tools Read,Glob,Grep,Write --strict-mcp-config --permission-mode dontAsk",
+    "claude --model opus --effort medium --tools Read,Glob,Grep,Write --strict-mcp-config --permission-mode dontAsk --no-chrome",
+    "codex -m gpt-6.1-sol -c model_reasoning_effort=medium",
+    "codex -m gpt-6.1-sol -c model_reasoning_effort=medium --sandbox workspace-write --ask-for-approval on-request",
+    "codex -m gpt-6.1-sol -c model_reasoning_effort=medium --sandbox workspace-write --ask-for-approval never",
+    "codex -m gpt-6.1-sol -c model_reasoning_effort=medium -c default_permissions=:workspace --ask-for-approval never"
+];
+
 // Select the retained chain by the saved version, since its converters
 // stamp CONFIG_VERSION. Only shipped data grants authority over a row.
 // Resolve automatic voice selection before removing the mode it used.
 function migrateConfig(config, shipped) {
     var same = { config: config, migrated: false };
-    if (!isPlainObject(config) || (config.version !== undefined && [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].indexOf(config.version) === -1)) return same;
+    if (!isPlainObject(config) || (config.version !== undefined &&
+            (!Number.isInteger(config.version) || config.version < 1 || config.version >= CONFIG_VERSION))) return same;
     var shortcutKeyMigrations = shipped.shortcutKeyMigrations;
     var previous = migrateShortcutKeysV5(config, shipped.packageReviewSettingsSource, shortcutKeyMigrations);
     if (previous.error !== undefined) return previous;
@@ -626,7 +643,7 @@ function migrateConfig(config, shipped) {
         });
     }
     var awake = shipped.stayAwakeMigrationV13;
-    if (awake !== undefined && Array.isArray(out.plugins)) {
+    if ((config.version === undefined || config.version < 13) && awake !== undefined && Array.isArray(out.plugins)) {
         out.plugins.forEach(function (row) {
             if (!isPlainObject(row) || row.id !== awake.id) return;
             if (hasOwn(row, awake.until)) {
@@ -640,6 +657,12 @@ function migrateConfig(config, shipped) {
                 moved = true;
             }
         });
+    }
+    var review = isPlainObject(out.packages) ? out.packages.review : undefined;
+    if ((config.version === undefined || config.version < REVIEW_COMMAND_MIGRATION_VERSION) &&
+            isPlainObject(review) && RETIRED_REVIEW_COMMANDS.indexOf(review.command) !== -1) {
+        delete review.command;
+        moved = true;
     }
     if (config.version === undefined && !moved) return same;
     out.version = CONFIG_VERSION;

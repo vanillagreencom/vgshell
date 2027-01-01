@@ -374,6 +374,38 @@ function settingRemoval(configLogic, check) {
     check("setting removal: unrelated unversioned file needs no rewrite", migrate(untouched), { config: untouched, migrated: false });
 }
 
+function reviewCommandMigration(configLogic, check) {
+    const shipped = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "config", "shell.json")));
+    const retired = [
+        "claude --model opus --effort medium",
+        "claude --model opus --effort medium --permission-mode default",
+        "claude --model opus --effort medium --tools Read,Glob,Grep,Write --strict-mcp-config --permission-mode dontAsk",
+        "claude --model opus --effort medium --tools Read,Glob,Grep,Write --strict-mcp-config --permission-mode dontAsk --no-chrome",
+        "codex -m gpt-6.1-sol -c model_reasoning_effort=medium",
+        "codex -m gpt-6.1-sol -c model_reasoning_effort=medium --sandbox workspace-write --ask-for-approval on-request",
+        "codex -m gpt-6.1-sol -c model_reasoning_effort=medium --sandbox workspace-write --ask-for-approval never",
+        "codex -m gpt-6.1-sol -c model_reasoning_effort=medium -c default_permissions=:workspace --ask-for-approval never"
+    ];
+    const current = load(path.join(__dirname, "..", "shell", "Core", "PackageReview.js")).REVIEW_AGENTS.map(row => row.command.join(" "));
+    const choices = { enabled: false, agent: "codex", account: "/fixture/account" };
+    const migrate = config => configLogic.migrateConfig(config, shipped);
+    for (const command of retired) {
+        const saved = { version: 13, packages: { review: { ...choices, command } } };
+        const result = migrate(saved);
+        check("retired command removed: " + command, result, { config: { version: configLogic.CONFIG_VERSION, packages: { review: choices } }, migrated: true });
+        check("retired command leaves input intact: " + command, saved.packages.review.command, command);
+        check("retired command migration runs once: " + command, migrate(result.config), { config: result.config, migrated: false });
+        const old = { version: 2, plugins: [{ id: shipped.packageReviewSettingsSource, reviewCommand: command }] };
+        check("retired command after transfer: " + command, migrate(old).config.packages.review, {});
+        const recent = { ...saved, version: configLogic.CONFIG_VERSION };
+        check("current deliberate selection: " + command, migrate(recent), { config: recent, migrated: false });
+    }
+    for (const command of [...current, "", "codex exec", ...retired.map(value => value + " "), ...retired.map(value => value + " --custom")]) {
+        const saved = { version: 13, packages: { review: { ...choices, command } } };
+        check("current or edited command kept: " + command, migrate(saved).config.packages.review, saved.packages.review);
+    }
+}
+
 function stayAwakeMigration(configLogic, check) {
     const shipped = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "config", "shell.json")));
     const source = shipped.stayAwakeMigrationV13;
@@ -680,6 +712,7 @@ function suite(ctx, configLogic, check) {
     settingRename(configLogic, check);
     settingRemoval(configLogic, check);
     stayAwakeMigration(configLogic, check);
+    reviewCommandMigration(configLogic, check);
     unplacedMounts(ctx, check);
     nmVpnRequirements(ctx, check);
     libraryRequirements(ctx, check);
@@ -4992,6 +5025,7 @@ const CONFIG_CONTROLS = [
     ["retired microphone keys leave", "delete row.keys[migration.retiredKey];", "row.keys[migration.retiredKey] = row.keys[migration.retiredKey];", "conversation migration:"],
     ["automatic voice keeps the prior Always mode", "oldMode !== \"always\" && typeof account === \"string\"", "typeof account === \"string\"", "conversation migration:"],
     ["the review settings keep an account", '["enabled", "agent", "command", "account"]', '["enabled", "agent", "command"]', "review account saved"],
+    ["retired review commands match exactly", "RETIRED_REVIEW_COMMANDS.indexOf(review.command)", "RETIRED_REVIEW_COMMANDS.indexOf(review.command.trim())", "current or edited command kept:"],
     ["review destination presence wins", "if (!hasOwn(out.packages.review, key)) out.packages.review[key] = row[old];", "if (!out.packages.review[key]) out.packages.review[key] = row[old];", "review transfer:"],
     ["a split always records its target", "        rows.push(target);", "        if (source) rows.push(target);", "splitPlugins:"],
     ["a split decides target presence before renaming", "var split = splitPlugins(renamed.config, splits, false, config);",

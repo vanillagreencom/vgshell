@@ -262,6 +262,8 @@ FocusScope {
                     width: parent.width
                     inline: true
                     label: "AI agent"
+                    info: root.review.enabled === false || root.review.command ? ""
+                        : "In the daily update, the agent reviews by itself. Without one, AUR packages wait."
                     Select {
                         id: agent
                         model: root.agentChoices

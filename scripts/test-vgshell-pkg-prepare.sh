@@ -57,7 +57,8 @@ control build-repeated $prepare 'if (judged && known.state === "ready"' 'if (fal
 control offline-drops-work $prepare 'if (!blocked && !entry.tree &&' 'if (false &&' kept
 control blocked-stays-offered $prepare 'if (!blocked && !entry.tree &&' 'if (!entry.tree &&' command
 control left-out-returns $prepare 'if (known?.left) return;' '' answers
-control choice-taken-for-off $review 'if (judge.initialChoice(settings, found).ask) throw' 'if (false) throw' review
+control automatic-unreviewed $review 'if (settings.enabled === false) return result;' 'if (!settings.enabled) return result;' automatic
+control cancelled-review $review 'if (status.kind === "cancelled") throw new Error("The review stopped before it ended.");' '' cancelledReview
 control unreviewed-stays $prepare 'known?.concerns && (known.reviewed ||' 'known?.concerns && (true ||' review
 control any-setting bin/lib/pkg-config.js 'if (prepares && key !== "Include"' 'if (false && key !== "Include"' settings
 control engine-always-owed $prepare 'if (entry.rebuild && require("./engine.js").checkArchQt().state !== "mismatch") return "rebuild";' '' engine

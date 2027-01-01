@@ -26,9 +26,10 @@ function commit(world, base, files) {
     return worlds.git(dir, "rev-parse", "HEAD^{tree}");
 }
 let count = 0;
-function create({ recipes, review = REVIEWED, plan = {}, conf = "Devel\n" }) {
-    const root = path.join(scratch, "world-" + count++), world = worlds.create(root, { settings: review });
+function create({ recipes, review = REVIEWED, plan = {}, conf = "Devel\n", agents = true }) {
+    const root = path.join(scratch, "world-" + count++), world = worlds.create(root, { settings: review, agents });
     for (const tool of TOOLS) {
+        if (tool === "codex" && !agents) continue;
         fs.rmSync(path.join(root, "tools", tool), { force: true });
         fs.symlinkSync(path.join(__dirname, "prepare-tools.js"), path.join(root, "tools", tool));
     }
@@ -58,16 +59,28 @@ const configure = (world, { review = REVIEWED, aurCommand = "" }) => fs.writeFil
     JSON.stringify({ version: 6, disabledPlugins: ["vgs.updates"], plugins: [{ id: "vgs.updates", aurCommand }], packages: { review } }));
 const env = world => ({ ...world.env, PATH: path.join(world.root, "tools") });
 // One night's preparation as Auto update calls it, with what it logged.
-function night(world, run, { battery = false, rebuild = [], names = world.pending, command = "", at = tree } = {}) {
+function night(world, run, { battery = false, rebuild = [], names = world.pending, command = "", at = tree, cancelCheck = 0 } = {}) {
     save(world);
     const before = logged(world).length;
     const ran = cp.spawnSync(process.execPath, ["-e", `
         const { prepare } = require(process.argv[1]), fs = require("node:fs");
         const versions = () => new Map(fs.readFileSync(process.env.REVIEW_WORLD + "/installed", "utf8").trim().split("\\n").map(row => row.split(" ")));
-        const { run, wanted, command, battery } = JSON.parse(process.argv[2]);
+        const { run, wanted, command, battery, cancelCheck } = JSON.parse(process.argv[2]);
+        // Deliver a stop to the fixture owner after it has taken ownership
+        // of the selected status child. No signal goes to an outside PID.
+        if (cancelCheck) {
+            const cp = require("node:child_process"), spawn = cp.spawn;
+            let checks = 0;
+            cp.spawn = function (file, args, options) {
+                const child = spawn(file, args, options);
+                if (args.at(-1) === "status" && ++checks === cancelCheck)
+                    child.once("spawn", () => process.emit("SIGTERM"));
+                return child;
+            };
+        }
         process.umask(0o077);
         prepare(run, wanted, command, versions, () => battery).catch(error => { console.error(error); process.exit(1); });`,
-    path.join(at, "bin/lib/pkg-prepare.js"), JSON.stringify({ run, battery, command, wanted: names.map(name => ({ name, rebuild: rebuild.includes(name) })) })],
+    path.join(at, "bin/lib/pkg-prepare.js"), JSON.stringify({ run, battery, command, cancelCheck, wanted: names.map(name => ({ name, rebuild: rebuild.includes(name) })) })],
     { env: env(world), encoding: "utf8", timeout: 120000, input: "typed by nobody" });
     assert.equal(ran.status, 0, run + ": " + ran.stderr);
     return logged(world).slice(before);
@@ -197,6 +210,53 @@ const ROWS = {
         assert.match(refused.stderr, /^vgshell: refused: prepared=unparseable /m);
     },
     // Who may judge a recipe with nobody at the desk.
+    cancelledReview() {
+        for (const cancelCheck of [1, 2]) {
+            const world = create({ recipes: { foo: {} }, review: {}, plan: { signedOut: true } });
+            fs.rmSync(path.join(world.root, "tools/claude"));
+            fs.mkdirSync(path.join(world.root, "home/.codex-work"));
+            fs.writeFileSync(path.join(world.root, "home/.codex-work/auth.json"), "{}");
+            const calls = night(world, "night-1", { cancelCheck });
+            assert.deepEqual([bases(calls, "codex"), bases(calls, "makepkg"), report(world).ready], [[], [], []]);
+            assert.match(waits(world, "foo"), /review stopped/);
+        }
+    },
+    automatic() {
+        const recipes = { foo: {}, "vgshell-git": {} }, expected = ["foo", "vgshell-git"];
+        const automatic = create({ recipes, review: {} });
+        fs.rmSync(path.join(automatic.root, "tools/claude"));
+        const calls = night(automatic, "night-1");
+        assert.deepEqual(bases(calls, "codex"), expected);
+        assert.deepEqual(bases(calls, "makepkg"), expected);
+        assert.deepEqual(listed(report(automatic).ready), expected);
+        assert.ok(report(automatic).ready.every(row => row.reviewed));
+        for (const row of calls.filter(row => row.name === "codex")) {
+            assert.deepEqual([row.terminal, row.input], [false, 0]);
+            assert.ok(row.args.includes("read-only"));
+            assert.ok(row.args.includes("--output-last-message=verdict"));
+        }
+        assert.ok(!calls.some(row => row.name === "pacman" && row.args.includes("-U")));
+        const first = create({ recipes, review: {} });
+        first.env.REVIEW_STATUS = JSON.stringify({ "claude/default": true });
+        fs.mkdirSync(path.join(first.root, "home/.claude"));
+        fs.writeFileSync(path.join(first.root, "home/.claude/.credentials.json"), "{}");
+        assert.deepEqual(bases(night(first, "night-1"), "codex"), []);
+        assert.deepEqual(first.calls().filter(row => row.kind === "agent").map(row => row.name), ["claude", "claude"]);
+        assert.deepEqual(listed(report(first).ready), expected);
+        const alternate = create({ recipes: { foo: {} }, review: {} });
+        alternate.env.REVIEW_STATUS = JSON.stringify({ "claude/default": false });
+        fs.mkdirSync(path.join(alternate.root, "home/.claude"));
+        fs.writeFileSync(path.join(alternate.root, "home/.claude/.credentials.json"), "{}");
+        assert.deepEqual(bases(night(alternate, "night-1"), "codex"), ["foo"]);
+        assert.deepEqual(listed(report(alternate).ready), ["foo"]);
+        for (const [name, agents, reason] of [["absent", false, /No review agent is installed/], ["signed out", true, /not signed in/]]) {
+            const waiting = create({ recipes, review: {}, agents, plan: { signedOut: true } });
+            if (agents) fs.rmSync(path.join(waiting.root, "tools/claude"));
+            const tried = night(waiting, "night-1");
+            assert.deepEqual([bases(tried, "codex"), bases(tried, "makepkg"), report(waiting).ready], [[], [], []], name);
+            for (const base of expected) assert.match(waits(waiting, base), reason, name);
+        }
+    },
     review() {
         const world = create({ recipes: { foo: { text: "UNEXPECTED" } }, review: { ...REVIEWED, enabled: false } });
         let calls = night(world, "night-1");
@@ -213,7 +273,6 @@ const ROWS = {
         night(mixed, "night-2", { names: ["bar"] });
         assert.deepEqual([Object.fromEntries(report(mixed).ready.map(row => [row.base, row.reviewed])), report(mixed).reviewed], [{ foo: false, bar: true }, true]);
         for (const [why, review, plan] of [
-            ["an unanswered choice", { agent: "codex", command: "" }, {}],
             ["a custom command", { enabled: true, agent: "", command: "codex exec" }, {}],
             ["a signed-out agent", REVIEWED, { signedOut: true }],
             ["a failed agent", REVIEWED, { agentFails: true }]

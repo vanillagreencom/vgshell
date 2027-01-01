@@ -1097,20 +1097,26 @@ async function reviewAlone(view, start) {
         const version = (epoch ? epoch + ":" : "") + field("pkgver") + "-" + field("pkgrel");
         const result = { version, sources: develSources(base.fields), concerns: [], reviewed: false };
         if (settings.enabled === false) return result;
-        const found = foundAgents(settings);
-        let plan = judge.reviewPlan(settings, found);
-        if (judge.initialChoice(settings, found).ask) throw new Error("Choose in the package review settings if an AI agent reviews AUR packages.");
+        // Automatic still asks at an attended install. Here it selects the
+        // first available agent for review alone, with no authority to install.
+        let plan = judge.reviewPlan(settings, foundAgents(settings));
         if (plan.state === "command") throw new Error("The review command in your settings needs a terminal.");
+        if (plan.state === "none") throw new Error("No review agent is installed.");
         if (plan.state !== "agent") throw new Error(NO_AGENT);
         const risks = recipeEvidence([base], effectiveConfig(undefined, "paru"), pristine);
         const discovery = discoveredFolders(), deadline = performance.now() + ACCOUNT_SCAN_MS;
         let account = judge.reviewAccount(plan.agent, settings.account || "", discovery.folders);
         dropReviewAuthorizations();
         // The attended review's silent move to the next signed-in account.
-        if (["found", "missing"].includes((await accountStatus(plan, account, deadline)).kind)) {
+        const status = await accountStatus(plan, account, deadline);
+        if (status.kind === "cancelled") throw new Error("The review stopped before it ended.");
+        if (["found", "missing", "unavailable"].includes(status.kind)) {
             const agents = [plan.agent, ...judge.REVIEW_AGENTS.map(row => row.id).filter(id => id !== plan.agent)];
             const next = await signedInAccounts(discovery, agents, [{ agent: plan.agent, directory: account.directory }], deadline, true);
-            if (next.kind !== "accounts") throw new Error(failureSentence(plan, account, "unrun"));
+            if (next.kind === "cancelled") throw new Error("The review stopped before it ended.");
+            if (next.kind !== "accounts" && (status.kind === "unavailable" || next.kind === "unavailable"))
+                throw new Error("VGS could not confirm a signed-in review account because " + UNREAD_CAUSES[status.reason || next.reason] + ".");
+            if (next.kind !== "accounts") throw new Error(status.kind === "found" ? signedOutSentence(plan, account) : failureSentence(plan, account, "unrun"));
             ({ plan, account } = next.found[0]);
         }
         const attempt = await agentAttempt(run, pristine, plan, base.names, account, start);
