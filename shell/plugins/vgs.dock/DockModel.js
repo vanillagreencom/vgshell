@@ -176,9 +176,13 @@ function middleClick(item) {
 
 // The menu's groups in order, a separator between two. With several windows
 // it speaks of the one used last.
-function menu(item) {
+function menu(item, visible) {
     if (item.kind === "window") return [[{ id: "bring-back", address: item.address }, { id: "close", address: item.address }]];
     const app = item.entry === "" ? [] : [{ id: item.kept ? "remove" : "keep", entry: item.entry }];
+    if (item.kept && visible) {
+        if (neighbour(visible, item.entry, -1)) app.push({ id: "left", entry: item.entry });
+        if (neighbour(visible, item.entry, 1)) app.push({ id: "right", entry: item.entry });
+    }
     const open = middleClick(item);
     if (open !== null) app.unshift(open);
     const windows = item.windows.length === 0 ? [] : [{ id: "close", address: item.recent }];
@@ -212,6 +216,67 @@ function gridStep(current, step, count) {
 
 function remove(list, app) {
     return list.filter(row => row.app.toLowerCase() !== app.toLowerCase());
+}
+
+// Drop before an existing pin or at the end. Keep the original row name
+// and any other data on it, even if the entry's spelling has changed.
+function move(list, app, before) {
+    const id = app.toLowerCase();
+    const from = list.findIndex(row => row.app.toLowerCase() === id);
+    if (from < 0) return keep(list, app, before);
+    const target = before ? list.findIndex(row => row.app.toLowerCase() === before.toLowerCase()) : -1;
+    const to = target < 0 ? list.length : target;
+    if (to === from || to === from + 1) return list;
+    const next = list.slice();
+    const row = next.splice(from, 1)[0];
+    next.splice(to > from ? to - 1 : to, 0, row);
+    return next;
+}
+
+// The visible kept section is contiguous. A saved row whose desktop entry
+// has gone is absent from this section and keeps its place in the file.
+function neighbour(visible, app, direction) {
+    const index = visible.findIndex(item => item.kept && item.entry === app);
+    const other = visible[index + direction];
+    return index >= 0 && other && other.kept ? other.entry : "";
+}
+
+function shift(list, visible, app, direction) {
+    const other = neighbour(visible, app, direction);
+    if (!other) return list;
+    const index = list.findIndex(row => row.app.toLowerCase() === app.toLowerCase());
+    const target = list.findIndex(row => row.app.toLowerCase() === other.toLowerCase());
+    if (index < 0 || target < 0) return list;
+    const next = list.slice();
+    next[index] = list[target];
+    next[target] = list[index];
+    return next;
+}
+
+// X is measured from the resting row's left edge, including its padding.
+// The pointer's influence falls to zero two slots away. The extra widths
+// move the icons apart symmetrically without moving their hit boxes.
+function spread(items, sizes, x, amount, room) {
+    let centre = sizes.padding;
+    let total = 0;
+    const widths = items.map(item => {
+        const width = item.kind === "separator" ? sizes.separator : sizes.icon;
+        const distance = Math.abs(x - centre - width / 2);
+        centre += width + sizes.gap;
+        const weight = item.kind === "app" ? Math.max(0, 1 - distance / (2 * (sizes.icon + sizes.gap))) : 0;
+        total += amount * weight;
+        return amount * weight;
+    });
+    const scale = total > room ? room / total : 1;
+    const extra = Math.min(total, room);
+    let offset = -extra / 2;
+    const offsets = widths.map(width => {
+        const middle = offset + width * scale / 2;
+        offset += width * scale;
+        return middle;
+    });
+    return { extra, offsets, sizes: widths.map((width, i) =>
+        (items[i].kind === "separator" ? sizes.separator : sizes.icon) + width * scale) };
 }
 
 // presence(STATE): what the edge window does, { shown, strip, reserve } of

@@ -226,6 +226,22 @@ check("grid: down stops in a short last row", model.gridStep(5, 8, 10), 9);
 check("grid: no selection without results", model.gridStep(-1, 1, 0), -1);
 check("grid: up from the last row", model.gridStep(9, -8, 10), 1);
 
+check("drag: move to the front", model.move(pins, "codium", "firefox"), [pins[1], pins[0]]);
+check("drag: move to the end", model.move(pins, "firefox", ""), [pins[1], pins[0]]);
+check("drag: stay in place", model.move(pins, "firefox", "firefox"), pins);
+check("drag: pin a running app", model.move(pins, "btop", "codium"), [pins[0], { name: "app-3", app: "btop" }, pins[1]]);
+const removed = { name: "app-3", app: "removed-web-app" };
+const saved = [pins[0], removed, pins[1]];
+const visible = items([], { kept: saved });
+check("menu: skip a removed app but keep its saved slot", model.shift(saved, visible, "firefox", 1), [pins[1], removed, pins[0]]);
+check("menu: first cannot move left", model.shift(saved, visible, "firefox", -1), saved);
+check("menu: first app can move right only", model.menu(visible[0], visible)[0].map(a => a.id),
+    ["open", "remove", "right"]);
+check("menu: final app can move left only", model.menu(visible[1], visible)[0].map(a => a.id),
+    ["open", "remove", "left"]);
+const trailing = items([], { kept: [pins[0], removed] });
+check("menu: a missing last pin offers no move", model.menu(trailing[0], trailing)[0].map(a => a.id), ["open", "remove"]);
+
 // ------------------------------------------------- when the dock is out
 
 const OUT = { shown: true, strip: false, reserve: false };
@@ -259,6 +275,13 @@ for (const [label, list, room, want] of [
     ["whole pixels below the room", row(5), 290, { icon: 45, gap: 9, padding: 11, separator: 4, length: 283 }],
     ["nothing", [], 1000, { icon: 48, gap: 10, padding: 12, separator: 5, length: 0 }]
 ]) check(`length: ${label}`, model.layout(list, measures, room), want);
+
+const pose = model.spread(row(3), measures, 94, 10, 20);
+check("growth: the middle app grows most", pose.sizes, [53, 58, 53]);
+check("growth: the neighbours part around it", pose.offsets, [-7.5, 0, 7.5]);
+check("growth: fits the available space", model.spread(row(3), measures, 94, 10, 4).extra, 4);
+check("growth: no movement without room", model.spread(row(3), measures, 94, 10, 0).extra, 0);
+check("growth: separators stay narrow", model.spread([app, line, app], measures, 94, 10, 20).sizes[1], 5);
 
 if (failures > 0) { console.log(`test-dock-model: ${failures} failing`); process.exit(1); }
 console.log("test-dock-model: ok");

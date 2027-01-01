@@ -21,6 +21,9 @@
     "size": 48,
     "background": true,
     "allApps": true,
+    "grow": true,
+    "grownSize": 120,
+    "bounce": true,
     "kept": []
   },
   "schema": {
@@ -31,7 +34,11 @@
     ], "info": "While the dock is hidden, rest the pointer at the bottom edge of the screen to bring it out." },
     "size": { "type": "number", "label": "Size (px)", "min": 32, "max": 80, "step": 4 },
     "background": { "type": "boolean", "label": "Background", "description": "Its glass is on the [Glass page](page:vgs.glass)" },
-    "allApps": { "type": "boolean", "label": "All apps button" }
+    "allApps": { "type": "boolean", "label": "All apps button" },
+    "grow": { "type": "boolean", "label": "Icons grow under the pointer", "group": "Motion" },
+    "grownSize": { "type": "number", "label": "Grown size", "group": "Motion", "min": 110, "max": 200, "step": 10, "unit": "%",
+      "shownWhen": { "setting": "grow", "in": [true] } },
+    "bounce": { "type": "boolean", "label": "Bounce on launch", "group": "Motion" }
   },
   "hyprland": {
     "binds": [{ "shortcut": "all-apps", "key": "SUPER+ALT+SPACE" }],

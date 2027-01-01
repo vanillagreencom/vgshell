@@ -26,6 +26,26 @@ import json, sys
 print(" ".join(item["entry"] + "=" + item["mark"] for item in json.load(sys.stdin) if item["kind"] == "app"))'
 }
 
+# Before and after use the same app, even if its slot moves when the
+# window reserves room for the grown icons.
+dock_ghostty_point() {
+  local box
+  box="$(one_layer vgs:edge)" || return 1
+  ipc smoke layerItemGeometry vgs.dock DockItem modelData app:trace.com.mitchellh.ghostty | py_reply '
+import json, sys
+left, top, width, height = json.loads(sys.argv[1])
+x, y, w, h = json.load(sys.stdin)
+print(int(left + x + w / 2), int(top + height - 30))' "$box"
+}
+
+dock_shot_growth() {
+  ipc smoke layerItems vgs.dock DockItem modelData,drawnSize,iconSize | py_reply '
+import json, sys
+icons = {v["modelData"]: v for _, _, v in json.load(sys.stdin)}
+ghostty = icons["app:trace.com.mitchellh.ghostty"]
+print(ghostty["drawnSize"] > ghostty["iconSize"])'
+}
+
 dock_grid_box() {
   ipc smoke descendantGeometry overlay vgs.dock | py_reply '
 import json, sys
@@ -43,7 +63,7 @@ print(bool(rows and rows[0]["appId"] == json.loads(sys.argv[1]) and rows[0]["lab
 }
 
 scene_dock() { # MODE
-  local saved="$sandbox/dock-shot-$1.json" shot="dock-$1-windows" app pid pids=()
+  local saved="$sandbox/dock-shot-$1.json" shot="dock-$1-windows" app pid x y pids=()
   cp -- "$home/.config/vgshell/shell.json" "$saved"
   expect "the dock turns on for the shot" ok ipc shell setPluginEnabled vgs.dock true
   expect_poll "the dock service is built" True record_exists vgs.dock
@@ -67,6 +87,17 @@ PY
   expect_poll "the dock has one window" 1 layer_count vgs:edge
   record_item "$shot" "$(one_layer vgs:edge)"
   take "$shot"
+  if read -r x y < <(dock_ghostty_point); then
+    hover "$x" "$y" || fail "the pointer misses Ghostty"
+    if grep -qF '"grownSize"' "$tree/shell/plugins/vgs.dock/manifest.json"; then
+      expect_poll "Ghostty grows under the pointer" True dock_shot_growth
+    fi
+    record_item "dock-$1-grown" "$(one_layer vgs:edge)"
+    take_posed "dock-$1-grown"
+    park_pointer
+  else
+    fail "the dock has no Ghostty slot"
+  fi
   # The before revision has only the dock. Its resting shot pairs with
   # the one above, and the new grid gets its own shot on the after tree.
   if [[ -f $tree/shell/plugins/vgs.dock/AppGrid.qml ]]; then

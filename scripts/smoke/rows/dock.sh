@@ -2,7 +2,10 @@
 # list, its windows and an observer the probe loads. The plugin is off in a
 # new world and maps nothing until it is on. The All apps button works on
 # an empty dock. The grid takes keys, launches the selected app, and saves
-# a keyboard pin and a dragged app in order across a restart. Under a window
+# a keyboard pin and a dragged app in order across a restart. Dock drags
+# rearrange kept apps, unpin on leaving, and keep a running app. The motion
+# checks read actual icon sizes, bounce state and the dock window's swaps
+# under the pointer, away from it and with motion off. Under a window
 # the dock leaves the strip, and set to Always it stands at the bottom.
 # A right click opens the menu from a window
 # that never takes the keyboard: the menu holds the keys, gives them back and
@@ -16,7 +19,7 @@ set -euo pipefail
 cp -- "$home/.config/vgshell/shell.json" "$sandbox/dock-user-config.json"
 mkdir -p -- "$home/.local/share/applications"
 for dock_app in one two zz; do
-  printf '[Desktop Entry]\nType=Application\nName=Zx Dock %s\nExec=touch %s\n' "$dock_app" "$sandbox/dock-started-$dock_app" \
+  printf '[Desktop Entry]\nType=Application\nName=Zx Dock %s\nIcon=firefox\nExec=touch %s\n' "$dock_app" "$sandbox/dock-started-$dock_app" \
     >"$home/.local/share/applications/smoke.dock-$dock_app.desktop"
 done
 dock_observer="$sandbox/DockObserver.qml"
@@ -43,6 +46,25 @@ QtObject {
     // has swapped since it mapped.
     property int readings: 0
     property int frames: 0
+    readonly property real growth: dock === null ? 0 : dock.growth
+    readonly property bool bouncing: dock !== null && reader.descendants(dock).some(child => child.bouncing === true)
+    readonly property var dockWindow: dock === null ? null : dock.Window.window
+    property int dockFrames: 0
+    property var icons: []
+    property var requests: []
+    readonly property var sizes: icons.map(icon => [icon.sourceSize.width, icon.sourceSize.height])
+    property int passFrames: 0
+    function beginPass(unused) {
+        const items = reader.descendants(dock).filter(child => child.modelData === "app:smoke.dock-one" || child.modelData === "app:smoke.dock-two");
+        icons = items.map(item => reader.descendants(item).find(child => child.visible && child.sourceSize !== undefined));
+        requests = [sizes];
+        passFrames = dockFrames;
+    }
+    onSizesChanged: if (requests.length) requests = requests.concat([sizes])
+    readonly property Connections dockSwaps: Connections {
+        target: observer.dockWindow
+        function onFrameSwapped() { observer.dockFrames += 1; }
+    }
     readonly property var stripWindow: strip === null ? null : strip.contentItem.Window.window
     onStripWindowChanged: frames = 0
     readonly property Connections swaps: Connections {
@@ -110,6 +132,63 @@ dock_press() { # CLICK KEY
   # PointerController.cpp and InputManager.cpp in Hyprland 0.57.2).
   hover "$((x + 1))" "$y" && "$1" "$x" "$y" || fail "pressing $2 at $x,$y failed"
   printf '  dock-trace step=%s item=%s target=%s,%s cursor=%s atEdge=%s\n' "$1" "$2" "$x" "$y" "$(hypr cursorpos)" "$(dock_read atEdge)"
+}
+dock_drag() { # SOURCE TARGET-EXPRESSION TARGET-KEY
+  local x y tx ty
+  read -r x y < <(dock_at 'p[a]' "$1") && read -r tx ty < <(dock_at "$2" "$3") ||
+    { fail "the dock has no drag point for $1"; return; }
+  drag "$x" "$y" "$tx" "$ty" || fail "dragging $1 to $tx,$ty failed"
+}
+dock_grown() {
+  ipc smoke layerItems vgs.dock DockItem modelData,drawnSize,iconSize | py_reply '
+import json, sys
+icons = {v["modelData"]: v for _, _, v in json.load(sys.stdin)}
+first, second = (icons["app:smoke.dock-" + name] for name in ("one", "two"))
+print(first["drawnSize"] > second["drawnSize"] > second["iconSize"])'
+}
+dock_pass_advanced() {
+  local frames start
+  frames="$(dock_read dockFrames)" && start="$(dock_read passFrames)" || return 1
+  if (( frames > start )); then echo advanced; else echo stopped; fi
+}
+dock_requests_stable() {
+  dock_read requests | py_reply '
+import json, sys
+requests = json.load(sys.stdin)
+print(bool(requests and len(requests[0]) == 2 and all(w > 0 and h > 0 for w, h in requests[0])
+           and all(sizes == requests[0] for sizes in requests)))'
+}
+dock_still() { # LABEL
+  local before after pressure started
+  # Let the last hover and tooltip frames finish before measuring the hold.
+  sleep 1
+  pressure="$(cpu_some_us)" started="$(now_ms)" before="$(dock_read dockFrames)"
+  sleep 5
+  after="$(dock_read dockFrames)"
+  printf '  dock-still state=%s secs=5 frames_before=%s frames_after=%s cpu_some_pct=%s\n' "$1" "$before" "$after" \
+    "$(cpu_some_pct "$pressure" "$(cpu_some_us)" $(($(now_ms) - started)))"
+  expect "$1 draws no frame at rest" "$before" printf '%s\n' "$after"
+}
+dock_motion() { # JSON OVERRIDES
+  local file="$home/.config/vgshell/theme.json" name
+  name="$(ipc smoke themeValue name)" || return 1
+  if [[ -f $file ]]; then cp -- "$file" "$sandbox/dock-theme-before" || return 1; fi
+  python3 - "$file" "$name" "$1" <<'PY'
+import json, os, sys
+path, name, overrides = sys.argv[1:]
+theme = json.load(open(path)) if os.path.exists(path) else {"schemaVersion": 1, "name": json.loads(name)}
+theme.setdefault("tokens", {}).setdefault("motion", {}).update(json.loads(overrides))
+with open(path + ".tmp", "w") as f:
+    json.dump(theme, f)
+os.replace(path + ".tmp", path)
+PY
+}
+dock_motion_restore() {
+  if [[ -f $sandbox/dock-theme-before ]]; then
+    mv -T -- "$sandbox/dock-theme-before" "$home/.config/vgshell/theme.json"
+  else
+    rm -f -- "$home/.config/vgshell/theme.json"
+  fi
 }
 dock_set() { # KEY JSON
   user_config_write python3 - "$home/.config/vgshell/shell.json" "$1" "$2" <<'PY'
@@ -274,10 +353,14 @@ fi
 expect_poll "the dropped app precedes the first one" "app:smoke.dock-two=none app:smoke.dock-one=none" dock_read items
 type_keys -k Escape || fail "closing the grid after dropping failed"
 dock_grid_closed "dropping the app" || return 1
+expect "turn growth off for fixed drag targets" "" dock_set grow false
+dock_drag app:smoke.dock-two '(p[a][0] + 12, p[a][1])' app:smoke.dock-one
+expect_poll "a dock drag moves the second app to the end" "app:smoke.dock-one=none app:smoke.dock-two=none" dock_read items
+expect "restore growth" "" dock_set grow true
 expect "the observer detaches for restart" ok ipc smoke popupDrop dock
 stop_shell || return 1
 start_shell "$repo" "$smoke_log_dir/dock-restart.log" || return 1
-expect_poll "the dock restores the two apps in order" '[{"name":"app-2","app":"smoke.dock-two"},{"name":"app-1","app":"smoke.dock-one"}]' dock_kept
+expect_poll "the dock restores the drag order" '[{"name":"app-1","app":"smoke.dock-one"},{"name":"app-2","app":"smoke.dock-two"}]' dock_kept
 expect "the observer loads again" ok ipc smoke popupLoad dock "$dock_observer" service vgs.dock '{"reader":"@reader","service":"@instance"}'
 expect "the observer finds the new dock" ok ipc smoke popupCallWith dock watch vgs.dock
 expect "the first drop starts with no kept apps" "" dock_set kept '[]'
@@ -329,6 +412,33 @@ expect "a focus change asks for no reading" "$dock_readings" dock_read readings
 
 expect "the dock is set to Always" "" dock_set when '"always"'
 geometry expect_poll "the dock stands at the bottom" out dock_box
+expect "ask for larger icons" "" dock_set grownSize 150
+expect "watch both icon requests before moving the pointer" ok ipc smoke popupCallWith dock beginPass now
+dock_press hover app:smoke.dock-one
+expect_poll "the hovered icon grows more than its neighbour" True dock_grown
+expect_poll "growth presents a new frame" advanced dock_pass_advanced
+dock_still hovered
+hover "$((mon_w / 2))" "$((mon_h / 2))" || fail "moving away from the dock failed"
+expect_poll "leaving the dock restores its size" 0 dock_read growth
+printf '  dock-icon-requests sizes=%s\n' "$(dock_read requests)"
+expect "each icon keeps its source size through the pointer pass" True dock_requests_stable
+dock_still away
+expect "turn off growth" "" dock_set grow false
+dock_press hover app:smoke.dock-one
+expect "the growth switch keeps icons small" 0 dock_read growth
+expect "turn off bounce" "" dock_set bounce false
+dock_press middle_click app:smoke.dock-one
+expect "the bounce switch keeps the icon still" false dock_read bouncing
+expect "restore growth" "" dock_set grow true
+expect "restore bounce" "" dock_set bounce true
+expect "request reduced motion" "" dock_motion '{"scale":0}'
+expect_poll "the theme disables motion" 0 ipc smoke themeValue motion.scale
+dock_press middle_click app:smoke.dock-one
+expect "reduced motion prevents growth" 0 dock_read growth
+expect "reduced motion prevents bounce" false dock_read bouncing
+expect "restore motion" "" dock_motion_restore
+expect_poll "the theme restores motion" 1 ipc smoke themeValue motion.scale
+expect "keep drag targets still for menu and drag checks" "" dock_set grow false
 
 # The menu opens from a window that never takes the keyboard.
 dock_press right_click app:smoke.dock-one
@@ -350,16 +460,29 @@ expect "the choice closes the menu" false dock_read menuOpen
 
 dock_press click app:smoke.dock-two
 expect_poll "a left click goes to the app" '["smoke.dock-two", "Second window"]' active_window
+expect "nothing started the second app's entry yet" absent dock_started two
+dock_press middle_click app:smoke.dock-two
+expect_poll "a middle click starts the app's entry" started dock_started two
+expect_poll "the app bounces as it starts" true dock_read bouncing
 open_toplevel "$sandbox/dock-more.log" smoke.dock-two "Third window" || { fail "the second app opens a second window"; return 1; }
 dock_more_pid="$toplevel_pid"
 expect_poll "a new window has the focus" '["smoke.dock-two", "Third window"]' active_window
 expect_poll "the dock sees both windows of the second app" 2 dock_read secondAppWindows
+expect_poll "the new window stops the bounce" false dock_read bouncing
 printf '  dock-trace step=second-window cursor=%s target=%s\n' "$(hypr cursorpos)" "$(dock_at 'p[a]' app:smoke.dock-two)"
 dock_press click app:smoke.dock-two
 expect_poll "a click on the app in use goes to its other window" '["smoke.dock-two", "Second window"]' active_window
-expect "nothing started the second app's entry yet" absent dock_started two
+# The theme scales its 3000 ms token to 12000 ms. Without the independent
+# launch timeout, even the first round trip would outlast the normal bounce.
+dock_slow="$(ipc smoke themeValue motion.duration.slow)"
+expect "request the slow theme" "" dock_motion '{"scale":4,"duration":{"slow":3000}}'
+expect_poll "the slow duration reaches the dock" 12000 ipc smoke themeValue motion.duration.slow
 dock_press middle_click app:smoke.dock-two
-expect_poll "a middle click starts the app's entry" started dock_started two
+expect_poll "the app bounces for another launch" true dock_read bouncing
+expect_poll "the launch timeout stops the bounce under the slow theme" false dock_read bouncing
+expect "no new window ended the bounce" 2 dock_read secondAppWindows
+expect "restore the original theme" "" dock_motion_restore
+expect_poll "the normal duration returns" "$dock_slow" ipc smoke themeValue motion.duration.slow
 
 # The menu's last entry by pointer: its middle stands the menu's inset and
 # half an entry above the menu's foot, which stands on the menu's place.
@@ -378,6 +501,12 @@ else
 fi
 expect_poll "the click closes the menu" false dock_read menuOpen
 expect_poll "Close window leaves only the third window of the second app" "$dock_more_address" dock_two_windows
+
+dock_drag app:smoke.dock-two '(p[a][0] - 12, p[a][1])' app:smoke.dock-one
+expect_poll "dragging the running app into the kept section pins it" '[{"name":"app-2","app":"smoke.dock-two"},{"name":"app-1","app":"smoke.dock-one"}]' dock_kept
+dock_drag app:smoke.dock-two '(p[a][0], p[a][1] - 180)' app:smoke.dock-two
+expect_poll "dragging out unpins the app without closing it" '[{"name":"app-1","app":"smoke.dock-one"}]' dock_kept
+expect "the running app still has its window" "$dock_more_address" dock_two_windows
 
 for dock_pid in "$dock_one_pid" "$dock_two_pid" "$dock_more_pid"; do close_toplevel "$dock_pid" "a dock client is released" cleanup; done
 expect_poll "a kept app stays once its window closed" "app:smoke.dock-one=none" dock_read items

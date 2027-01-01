@@ -28,6 +28,7 @@ Item {
     property var items: []
     property string gridScreen: ""
     signal gridDrop(string output, string app, real x, real y)
+    signal starting(string app)
 
     readonly property var facts: ({ kept: kept, clients: clients, active: active || "", index: index })
     onFactsChanged: items = Model.items(facts, items)
@@ -85,17 +86,24 @@ Item {
         switch (action.id) {
         case "open": {
             const entry = DesktopEntries.byId(action.entry);
-            return entry === null ? "refused: entry=" + action.entry + " gone" : shell.run.detached(DesktopLaunch.entry(entry));
+            if (entry === null) return "refused: entry=" + action.entry + " gone";
+            const reply = shell.run.detached(DesktopLaunch.entry(entry));
+            if (reply === "ok") starting(entry.id);
+            return reply;
         }
         case "focus": return shell.compositor.reveal([action.address], false);
         case "close": return shell.compositor.closeWindow(action.address);
-        case "keep": {
-            const next = Model.keep(kept, action.entry, action.before);
-            return next === kept ? "ok" : shell.configure.set("kept", next);
-        }
+        case "keep": return save(Model.keep(kept, action.entry, action.before));
+        case "move": return save(Model.move(kept, action.entry, action.before));
+        case "left": return save(Model.shift(kept, items, action.entry, -1));
+        case "right": return save(Model.shift(kept, items, action.entry, 1));
         case "remove": return shell.configure.set("kept", Model.remove(kept, action.entry));
         }
         throw new Error("dock: action " + JSON.stringify(action.id) + " unknown");
+    }
+
+    function save(next) {
+        return next === kept ? "ok" : shell.configure.set("kept", next);
     }
 
     function toggleGrid() {
