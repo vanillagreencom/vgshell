@@ -300,6 +300,15 @@ Singleton {
             nextMissing[r.manifest.id] = entry.missing;
             nextDrivers[r.manifest.id] = entry.drmDrivers;
         }
+        const scannedManifests = Object.assign({}, next);
+        for (const id of Object.keys(next)) {
+            const error = Logic.settingPageError(next[id], scannedManifests);
+            if (error === "") continue;
+            errs.push({ dir: next[id].__sourceDir, error: error });
+            delete next[id];
+            delete nextMissing[id];
+            delete nextDrivers[id];
+        }
         for (const e of errs) console.error("plugins: " + e.dir + ": " + e.error);
         const current = root.publishedScan;
         const mapChanged = JSON.stringify(next) !== JSON.stringify(current.manifests);

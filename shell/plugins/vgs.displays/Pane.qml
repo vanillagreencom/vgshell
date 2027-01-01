@@ -8,7 +8,7 @@ import "DisplaysLogic.js" as Logic
 // it from being ready; under a display the helper could not place, or one
 // placed by the user's choice, the screen it shows on, picked from the
 // outputs Hyprland reads, and Identify, which shows each screen's name and
-// flashes that display; Link displays; Dimming; the saved
+// flashes that display; Link displays; the saved
 // choices whose display or screen is gone, each with Forget; and, while a
 // step is needed, the access entries that need one (`accessNeeded`), each
 // as one line with its action while offered, or Install for a missing
@@ -66,8 +66,6 @@ FocusScope {
     readonly property var accessRows: shell === null ? [] : shell.status.rows.filter(r => Logic.ACCESS_KEYS.indexOf(r.key) !== -1 && r.report === "reported" && Logic.accessNeeded(r.value))
     // The refusal the last step was answered with, "" for none.
     property string problem: ""
-    // The refusal the last Dimming write was answered with, "" for none.
-    property string dimProblem: ""
     readonly property Item initialFocus: arrangement
     readonly property Item footer: SaveBar {
         parent: null
@@ -90,7 +88,6 @@ FocusScope {
     function open(payloadJson) {
         opened = true;
         problem = "";
-        dimProblem = "";
         syncTrialDialog();
     }
     function close() {
@@ -142,14 +139,6 @@ FocusScope {
         const reply = shell.requirements.offer([command]);
         return answered(reply === "satisfied" ? "ok" : reply);
     }
-    // Write the plugin's setting KEY; answers the core's reply.
-    function configure(key, value) {
-        const reply = shell.configure.set(key, value);
-        dimProblem = Logic.replyText(reply);
-        if (reply !== "ok") console.warn("displays pane: " + key + " " + reply);
-        return reply;
-    }
-
     function setVrr(value) {
         const reply = shell.configure.set("vrr", value);
         vrrProblem = Logic.replyText(reply);
@@ -276,7 +265,7 @@ FocusScope {
         // height, as FirstView's own `cap` reads it. In a shown window the
         // pane completes before the core assigns `shell`, and its
         // display section is then shorter than the window, so a first view
-        // measured there builds the Dimming block, and once the displays
+        // measured there builds the saved choices, and once the displays
         // list lands, every brightness row above it, all before the first
         // frame and below it.
         cap: root.shell === null ? Infinity : Window.window !== null && Window.window.height > 0 ? Window.window.height : Infinity
@@ -673,79 +662,6 @@ FocusScope {
                 text: root.problem
                 wrapMode: Text.Wrap
             }
-        }
-
-        // Dimming: how long without input before the displays dim, and the
-        // level they dim to, each a Select over its schema entry's presets,
-        // written through `configure`; a custom value, set on the plugin's
-        // settings page, shows as one more choice.
-        FirstView.Block {
-        Column {
-            id: dimColumn
-            readonly property var schema: root.shell === null ? ({}) : root.shell.manifest.schema
-            readonly property int after: root.shell === null ? 0 : root.shell.settings.dimAfterSeconds
-            readonly property int percent: root.shell === null ? 0 : root.shell.settings.dimPercent
-            readonly property var afterChoices: root.shell === null ? [] : Logic.presetChoices(schema.dimAfterSeconds, after, SettingValues.presetText)
-            readonly property var percentChoices: root.shell === null ? [] : Logic.presetChoices(schema.dimPercent, percent, SettingValues.presetText)
-            width: parent.width
-            spacing: Theme.stack.group
-
-            function indexOf(choices, value) {
-                for (let i = 0; i < choices.length; i++) if (choices[i].value === value) return i;
-                return 0;
-            }
-
-            SectionHeader {
-                width: parent.width
-                text: "Dimming"
-                description: "Any input brings each display back to its level."
-            }
-
-            GroupList {
-                rowStyle: "settings"
-                FormRow {
-                    width: parent.width
-                    label: dimColumn.schema.dimAfterSeconds === undefined ? "" : dimColumn.schema.dimAfterSeconds.label
-
-                    Select {
-                        model: dimColumn.afterChoices
-                        textRole: "label"
-                        currentIndex: dimColumn.indexOf(dimColumn.afterChoices, dimColumn.after)
-                        Accessible.name: dimColumn.schema.dimAfterSeconds === undefined ? "" : dimColumn.schema.dimAfterSeconds.label
-                        onActivated: index => {
-                            const value = dimColumn.afterChoices[index].value;
-                            if (value !== dimColumn.after) root.configure("dimAfterSeconds", value);
-                        }
-                    }
-                }
-
-                FormRow {
-                    width: parent.width
-                    label: dimColumn.schema.dimPercent === undefined ? "" : dimColumn.schema.dimPercent.label
-
-                    Select {
-                        enabled: dimColumn.after > 0
-                        model: dimColumn.percentChoices
-                        textRole: "label"
-                        currentIndex: dimColumn.indexOf(dimColumn.percentChoices, dimColumn.percent)
-                        Accessible.name: dimColumn.schema.dimPercent === undefined ? "" : dimColumn.schema.dimPercent.label
-                        onActivated: index => {
-                            const value = dimColumn.percentChoices[index].value;
-                            if (value !== dimColumn.percent) root.configure("dimPercent", value);
-                        }
-                    }
-                }
-            }
-
-            Label {
-                width: parent.width
-                visible: text !== ""
-                role: "hint"
-                color: Theme.color.danger
-                text: root.dimProblem
-                wrapMode: Text.Wrap
-            }
-        }
         }
 
         FirstView.Block {

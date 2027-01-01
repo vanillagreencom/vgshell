@@ -127,6 +127,24 @@ Item {
             compare(root.written, [600]);
         }
 
+        function test_custom_minutes_round_trip_seconds() {
+            const made = make({ type: "number", label: "Lock after", min: 0, max: 86400, step: 30,
+                unit: "seconds", allowCustom: true, presets: [{ value: 0, label: "Never" }] }, 450, 600);
+            made.inMinutes = true;
+            const input = inputOf(made);
+            compare(input.text, "7.5");
+            for (const [minutes, seconds] of [["2.5", 150], ["0.02", 1], ["0.98", 59], ["7.5", 450], ["1440", 86400]]) {
+                enter(input, minutes);
+                compare(root.written.pop(), seconds);
+                compare(input.text, minutes);
+            }
+            for (const minutes of ["1441", "1440.001", "-0.001", "0.001"]) {
+                enter(input, minutes);
+                compare(root.written, []);
+                compare(made.value, 86400);
+            }
+        }
+
         function test_range_help_keeps_bound_precision() {
             const made = make({ type: "number", label: "Level", min: 0.125, max: 1000.125, step: 1 }, 0.125, 600);
             verify(hintOf(made).plain.includes("0.125 to 1,000.125"));

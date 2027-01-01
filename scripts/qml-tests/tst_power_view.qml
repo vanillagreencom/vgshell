@@ -40,6 +40,7 @@ Item {
                 status: { values: { power: { battery: battery, profile: { available: true, active: "balanced", choices: ["power-saver", "balanced", "performance"] } } }, rows: [],
                     requirements: [], setupLifecycle: { enabled: true, startState: "running", failureExplanation: "" } },
                 idle: { stages: [] }, idleSettings: { fields: [] }, manifest: { id: "vgs.power", schema: {} },
+                settings: { wakeOnLan: false },
                 manager: { plugins: [] }, requirements: { missing: [] },
                 hyprland: { displayWake: { keyPress: "enabled", pointerMovement: "enabled" } }
             };
@@ -47,6 +48,46 @@ Item {
         function battery(state) {
             return { present: true, level: 64, charging: state === "charging", state: state, secondsToEmpty: 7200, secondsToFull: 3600 };
         }
+        function test_replacing_an_idle_owner_drops_its_draft_at_the_same_time() {
+            const scope = shell(battery("discharging"));
+            const writes = [];
+            const spec = { type: "number", label: "Dim after", min: 0, max: 3600, step: 30, unit: "seconds" };
+            const dim = { stage: "dim", plugin: "vgs.displays", setting: "dimAfterSeconds", identity: "displays",
+                reason: "", immediately: 0, value: 120, spec: spec };
+            const brightness = { type: "number", label: "Dimmed brightness", page: "vgs.power",
+                min: 1, max: 90, step: 1, unit: "%", presets: [{ value: 30 }], allowCustom: true };
+            scope.manager.plugins = [{ id: dim.plugin, schema: { dimPercent: brightness }, settings: { dimPercent: 30 } }];
+            scope.idleSettings = { fields: [dim], set: (stage, seconds, identity) => {
+                writes.push([stage, seconds, identity]);
+                return "ok";
+            } };
+            const view = createTemporaryObject(section, root, { shell: scope });
+            verify(view !== null && renderedFrame(view));
+            const time = () => descendants(view).find(item => item instanceof IdleTimeField && item.visible);
+            const companion = () => descendants(view).find(item => item instanceof SettingField && item.key === "dimPercent" && item.visible);
+            const old = time();
+            verify(old !== undefined && companion() !== undefined);
+            old.chooseCustom();
+            const draft = descendants(old).find(item => item instanceof TextInput && item.visible);
+            verify(draft !== undefined);
+            draft.text = "3.5";
+            verify(old.edited);
+
+            const replacement = Object.assign({}, dim, { plugin: "acme.power-dim", setting: "dimAfter", identity: "fixture" });
+            view.shell = Object.assign({}, scope, { idleSettings: Object.assign({}, scope.idleSettings, { fields: [replacement] }) });
+            tryVerify(() => time() !== undefined && time().field.identity === "fixture");
+            verify(time() !== old);
+            compare(time().value, 120);
+            compare(time().edited, false);
+            compare(time().customVisible, false);
+            verify(companion() === undefined);
+            time().save();
+            compare(writes, []);
+            const select = descendants(time()).find(item => item instanceof Select);
+            select.choose(1);
+            compare(writes, [["dim", 60, "fixture"]]);
+        }
+
         function test_focused_menu_draws_the_window_border_and_hold_hint() {
             const scope = shell(battery("discharging"));
             scope.status.values.actions = { state: "ready", offered: ["logout", "suspend", "poweroff"] };
@@ -98,6 +139,22 @@ Item {
             compare(warning.setupBlock[0].pageReference, null);
             if (data.cause !== "") compare(warning.setupBlock[0].explanation, data.cause);
         }
+        function test_absence_hides_only_the_wake_row() {
+            const scope = shell(battery("discharging"));
+            scope.status.rows = [{ key: "wakeSources", label: "Wake sources", type: "state", placement: "setup", setup: "required",
+                report: "reported", tone: "success", value: { text: "No wake devices" }, info: "", hint: "" }];
+            scope.status.values.power.wakeAbsent = true;
+            const view = createTemporaryObject(section, root, { shell: scope });
+            verify(view !== null && renderedFrame(view));
+            const wake = descendants(view).find(item => item instanceof Field && item.label === "Wake sources");
+            verify(wake !== undefined && !wake.visible);
+            scope.status.values.power.wakeAbsent = false;
+            scope.status.rows[0] = Object.assign({}, scope.status.rows[0], { tone: "info", action: { offered: true } });
+            view.shell = Object.assign({}, scope);
+            tryCompare(wake, "visible", true);
+            verify(descendants(wake).some(item => item instanceof Button && item.visible));
+        }
+
         function test_wake_retry_names_the_exact_setup_step() {
             const scope = shell(battery("discharging"));
             let finish;

@@ -195,7 +195,7 @@ function verify(logic) {
 // Like the Dev Tools handler test, execute the QML source under Node with
 // capability doubles. No second implementation or QML parsing library.
 function windowContext(logic, source) {
-    const names = ["stepKey", "replyOf", "keep", "secretStep", "listStep", "addPlugin", "resetVgs", "storeSecret", "clearSecret", "actSource", "sourceKey", "tuiKey", "openTui", "openPage", "openPane"];
+    const names = ["stepKey", "replyOf", "keep", "secretStep", "listStep", "addPlugin", "resetVgs", "storeSecret", "clearSecret", "actSource", "sourceKey", "tuiKey", "openTui", "settingPage", "openPage", "openPane"];
     const functions = names.map(name => {
         const found = [...source.matchAll(new RegExp("^    function " + name + "\\([^\\n]*\\) \\{\\n[\\s\\S]*?^    \\}", "gm"))];
         assert.equal(found.length, 1, `extractor: one actual Window.${name}`);
@@ -326,6 +326,21 @@ function verifyPageRoutes(logic, source) {
         assert.equal(ctx.openPage(id, tab), reply);
         same(calls, route === "pane" ? [["pane", id]] : [["settings", id, "other", tab === "" ? null : tab]]);
         if (route === "pane") assert.equal(ctx.replyOf(id), logic.line(reply));
+    }
+    const owner = { id: "acme.source", kinds: ["service"], schema: { volume: { page: "acme.sound" } } };
+    const target = { id: "acme.sound", kinds: ["pane"], schema: {}, enabled: true, paneHolder: "acme.system" };
+    ctx.rowOf = id => ctx.plugins.find(plugin => plugin.id === id) ?? null;
+    for (const [destination, expected] of [
+        [target, ["pane", target.id]],
+        [{ ...target, enabled: false }, ["settings", owner.id, "other", "Settings/volume"]],
+        [null, ["settings", owner.id, "other", "Settings/volume"]]
+    ]) {
+        ctx.plugins = destination === null ? [owner] : [owner, destination];
+        const calls = [];
+        ctx.shell.manager.openPane = id => { calls.push(["pane", id]); return "ok"; };
+        ctx.openPlugin = (id, reason, tab) => { calls.push(["settings", id, reason, tab]); return "ok"; };
+        assert.equal(ctx.openPage(owner.id, "Settings/volume"), "ok");
+        same(calls, [expected]);
     }
     // A file reference opens through the core edit route and no page.
     const filed = pages.parse("Shorten [AGENTS.md](file:~%2Fvgs%2FAGENTS.md).");
@@ -475,11 +490,14 @@ fs.mkdirSync(path.join(temp, "Commons"));
 fs.symlinkSync(path.join(path.dirname(file), "SettingValues.js"), path.join(temp, "Commons", "SettingValues.js"));
 let controls = 0;
 try {
-    const paneRoute = '        if (row !== null && row.kinds.indexOf("pane") !== -1 && !ownRow) return openPane(id);\n';
+    const paneRoute = '        if (row !== null && row.kinds.indexOf("pane") !== -1 && !ownRow && row.schema[place.key]?.page === undefined) return openPane(id);\n';
     assert.equal(windowSource.split(paneRoute).length, 2);
     assert.throws(() => verifyPageRoutes(logic, windowSource.replace(paneRoute, "")));
     assert.throws(() => verifyPageRoutes(logic, windowSource.replace(paneRoute, paneRoute.replace(" && !ownRow", ""))));
-    controls += 2;
+    const fieldRoute = "        if (target !== \"\") return openPane(target);";
+    assert.equal(windowSource.split(fieldRoute).length, 2);
+    assert.throws(() => verifyPageRoutes(logic, windowSource.replace(fieldRoute, "")));
+    controls += 3;
     const patterns = source.match(/^    \[\/.*$/gm);
     assert.ok(patterns.length >= 30, "extractor: mapper pattern table incomplete");
     for (const row of patterns) {

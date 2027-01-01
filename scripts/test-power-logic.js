@@ -141,8 +141,18 @@ function verify(logic) {
     }
     for (const state of ["needed", "nixos"])
         assert.equal(logic.wakeSourcesValue({ state, reason: "wake-mismatch" }, { state: "ready" }).action, true, "Wake setup offers the declared action: " + state);
-    for (const state of ["absent", "denied", "unknown"])
-        assert.equal(logic.wakeSourcesValue({ state, reason: "sysfs-unreadable" }, { state: "ready" }).available, false, "Wake setup preserves unavailable probe: " + state);
+    const absent = { state: "absent", reason: "no-device" };
+    assert.equal(logic.wakeAbsent(absent), true);
+    const empty = logic.wakeSourcesValue(absent, { state: "checking" });
+    same([empty.tone, empty.action], ["ok", false], "A completed probe without wake devices needs no action");
+    assert.equal(logic.wakeAbsent(null), false);
+    for (const [state, reason] of [["denied", "permission-denied"], ["unknown", "sysfs-unreadable"]]) {
+        const step = { state, reason };
+        assert.equal(logic.wakeAbsent(step), false);
+        const result = logic.wakeSourcesValue(step, { state: "ready" });
+        assert.equal(result.available, false, "Wake setup preserves unavailable probe: " + state);
+        assert.ok(result.hint.length > 0);
+    }
     for (const error of ["Error: GDBus.Error:org.freedesktop.DBus.Error.AccessDenied: Rejected send message", "GDBus.Error:org.bluez.Error.NotAuthorized: Not authorized"])
         same(logic.bluetoothWakeFailure("write-failed", error), { state: "failed", reason: "permission-denied" }, "Bluetooth wake: explicit denial category");
     same(logic.bluetoothWakeFailure("read-invalid", ""), { state: "failed", reason: "read-invalid" }, "Bluetooth wake: invalid read keeps its cause");

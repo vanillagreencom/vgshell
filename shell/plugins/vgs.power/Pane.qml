@@ -4,29 +4,8 @@ import Quickshell
 import qs.Commons
 import qs.Ui
 
-// System → Power: the section the panes holder mounts, a body alone from
-// x 0, its height its implicitHeight; the holder draws its title, inset and
-// scrolling. It takes no payload keys.
-//
-// From the top: Stay awake's control (StayAwake.qml), the one the flyout
-// draws; the idle timeline, one row per stage of the core's record
-// (`shell.idle.stages`, D109) in its order, each with its time and a page
-// reference to the field that sets it, built from the record's `plugin` and
-// `setting`, and the record's `before` verdict as the row's warning. A
-// stage of the manifest's `idleSettingRows`, the lock, draws its owner's
-// editor instead (`shell.idleSettings`, IdleTimeField), in its place in
-// the order whether its owner is on, off or absent, and writes through
-// it; then
-// this plugin's own settings, one section per schema group in manifest
-// order, each field drawn while its `shownWhen` presence reads present, as
-// the Settings page draws it, with its info, and written through
-// `configure`. A field whose setting the service applies elsewhere also
-// shows the service's last failure through the schema's `problem`, as
-// the Settings page does. Under Turn displays off, a row per input that
-// can turn the displays on shows whether Hyprland lets it
-// (`hyprland.displayWake`). While the last scan misses the optional power profiles service,
-// the section offers its install, which raises the core's requirement
-// notice.
+// Power draws each idle stage in the core's order. The borrowed editors
+// keep their owners' identity and seconds, including the lock snapshot.
 FocusScope {
     id: root
 
@@ -34,11 +13,10 @@ FocusScope {
     property string problem: ""
     readonly property var stages: shell === null ? [] : shell.idle.stages
     readonly property var editors: shell === null ? [] : shell.idleSettings.fields
-    // The timeline's stages in order: each one the record holds or the pane
-    // edits. Each row reads its record entry and editor by stage, so a
-    // change of a time keeps every row and its control in place.
-    readonly property var timelineStages: Object.keys(stageText).filter(stage => stageRowOf(stage) !== null || editorOf(stage) !== null)
-    // The last refusal of a timeline editor's write, by stage.
+    // A replacement owner can have the same time. Keep drafts only while
+    // the core lends the same identity, including its manifest revision.
+    readonly property var timelineStages: Object.keys(stageText).map(stage => editorOf(stage))
+        .filter(field => field !== null && field.reason !== "none")
     property var editorProblems: ({})
     readonly property var schema: shell === null ? ({}) : shell.manifest.schema
     readonly property var presence: shell === null ? ({}) : shell.status.values
@@ -52,11 +30,6 @@ FocusScope {
         { label: "Key press wake", state: displayWake.keyPress, path: "misc.key_press_enables_dpms" },
         { label: "Pointer movement wake", state: displayWake.pointerMovement, path: "misc.mouse_move_enables_dpms" }
     ]
-    readonly property var wakeStates: ({
-        enabled: { label: "Enabled", tone: "success" },
-        disabled: { label: "Disabled", tone: "warning" },
-        unreadable: { label: "Unreadable", tone: "neutral" }
-    })
     readonly property string profilesService: "org.freedesktop.UPower.PowerProfiles"
     readonly property bool profilesMissing: shell !== null && shell.requirements.missing.indexOf(profilesService) !== -1
     readonly property var diskSleep: shell === null ? null : shell.status.rows.find(row => row.key === "diskSleep" && row.report === "reported") || null
@@ -66,24 +39,29 @@ FocusScope {
         const out = [];
         for (const key of Object.keys(schema)) {
             const name = schema[key].group;
+            if (name === "When idle" || name === "During Stay awake" || name === "Wake") continue;
             let group = out.find(g => g.name === name);
             if (group === undefined) out.push(group = { name: name, keys: [] });
             group.keys.push(key);
         }
         return out;
     }
-    readonly property var stayAwakeFields: groups.find(group => group.name === "Stay awake")?.keys ?? []
+    readonly property var stayAwakeFields: Object.keys(schema).filter(key => schema[key].group === "During Stay awake")
+    readonly property var companionKeys: ({ dim: "dimPercent", screensaver: "idleEnabled" })
+    readonly property bool showWakeSources: wakeRow !== null && presence.power?.wakeAbsent !== true
+    readonly property bool showWakeOnLan: schema.wakeOnLan !== undefined && shown("wakeOnLan")
+    readonly property var buttons: ({ powerKeyAction: "powerKey", lidAction: "lidSwitch" })
     readonly property Item initialFocus: content
 
     // Each stage's row label, what it does as a verb for its own row, and
     // as a clause for a row it fires before, in the record's order. The
     // record holds no other stage (PluginLogic.IDLE_STAGES).
     readonly property var stageText: ({
-        dim: { label: "Dim", verb: "Dims", clause: "the displays dim" },
-        screensaver: { label: "Screensaver", verb: "Starts", clause: "the screensaver starts" },
-        lock: { label: "Lock", verb: "Locks", clause: "the screen locks" },
-        displayOff: { label: "Display off", verb: "Turns off", clause: "the displays turn off" },
-        sleep: { label: "Sleep", verb: "Sleeps", clause: "the computer sleeps" }
+        dim: { label: "Dim displays after", verb: "Dims", clause: "the displays dim" },
+        screensaver: { label: "Screensaver after", verb: "Starts", clause: "the screensaver starts" },
+        lock: { label: "Lock after", verb: "Locks", clause: "the screen locks" },
+        displayOff: { label: "Turn displays off after", verb: "Turns off", clause: "the displays turn off" },
+        sleep: { label: "Sleep after", verb: "Sleeps", clause: "the computer sleeps" }
     })
 
     function open(payloadJson) {}
@@ -94,29 +72,31 @@ FocusScope {
         if (reply !== "ok") console.warn("power pane: edit " + reply);
     }
 
-    // INFO with each reference to this section reduced to its words: the
-    // help names this section for the Settings page, which opens it, and
-    // `surfaces.openPage` here would open the Settings page instead
-    // (Plugins.openSettingsPage). Other references keep their links.
-    function infoHere(info) {
-        let out = info;
-        for (const link of PageReference.references(info).links)
-            if (link.page === shell.manifest.id) out = out.replace(link.reference, () => link.words);
-        return out;
-    }
-
     // STAGE's entry of the core's record, or null.
     function stageRowOf(stage) {
         return stages.find(entry => entry.stage === stage) || null;
     }
-    // STAGE's editor (`shell.idleSettings.fields`), or null.
     function editorOf(stage) {
-        return editors.find(entry => entry.stage === stage) || null;
+        const entry = shell?.manifest.idleStages?.[stage];
+        if (entry === undefined) return editors.find(field => field.stage === stage) ?? null;
+        const key = entry.seconds;
+        return { stage: stage, plugin: shell.manifest.id, setting: key, spec: schema[key],
+            value: shell.settings[key], reason: "", immediately: 0, identity: stage };
     }
 
-    function timeReference(stage) {
-        const words = stage.seconds === 0 ? "Never" : "After " + SettingValues.quantityText(stage.seconds, "seconds");
-        return "[" + words + "](page:" + stage.plugin + "/Settings/" + stage.setting + ")";
+    function turnOn(field) {
+        const reply = shell.manager.setEnabled(field.plugin, true);
+        problem = Reply.line(reply, shell.manager.plugins);
+    }
+
+    function writeBorrowed(owner, key, value) {
+        const reply = shell.manager.setSetting(owner.id, key, value);
+        problem = Reply.line(reply, shell.manager.plugins);
+    }
+
+    function applyAction(key) {
+        const reply = shell.status.act(key);
+        problem = Reply.line(reply, shell.manager.plugins);
     }
 
     function beforeText(stage) {
@@ -128,6 +108,7 @@ FocusScope {
 
     function shown(key) {
         const when = schema[key].shownWhen;
+        if (schema[key].hideEmpty && !(settingChoices[key]?.length > 0)) return false;
         return when === undefined || presence[when] === "present";
     }
 
@@ -160,7 +141,7 @@ FocusScope {
     function configure(key, value) {
         if (value === shell.settings[key]) return "ok";
         const reply = shell.configure.set(key, value);
-        problem = reply === "ok" ? "" : "VGS could not save this setting.";
+        problem = Reply.line(reply, shell.manager.plugins);
         if (reply !== "ok") console.warn("power pane: configure " + key + " " + reply);
         return reply;
     }
@@ -168,6 +149,7 @@ FocusScope {
     // Writes SECONDS as FIELD's stage time through the stage's owner,
     // keeping a refusal for the row.
     function writeStage(field, seconds) {
+        if (field.plugin === shell.manifest.id) return configure(field.setting, seconds);
         const reply = shell.idleSettings.set(field.stage, seconds, field.identity);
         const next = Object.assign({}, editorProblems);
         if (reply === "ok") delete next[field.stage];
@@ -201,20 +183,19 @@ FocusScope {
         width: root.width
         spacing: Theme.stack.group
 
-        Section {
-            id: stayAwakeSection
+        StayAwake {
             width: content.width
-            title: "Idle prevention"
+            switchSize: "sm"
+            shell: root.shell
+        }
+
+        Section {
+            visible: root.stayAwakeFields.length > 0
+            width: content.width
+            title: "During Stay awake"
 
             GroupList {
                 rowStyle: "settings"
-                StayAwake {
-                    id: stayAwake
-                    switchSize: "sm"
-                    width: parent.width
-                    shell: root.shell
-                }
-
                 Repeater {
                     model: root.stayAwakeFields
 
@@ -232,37 +213,33 @@ FocusScope {
         }
 
         Section {
-            id: timeline
             width: content.width
-            title: "Idle timeline"
-            description: stayAwake.active ? "Displays and locking follow your Stay awake settings." : "Each time counts from your last input."
+            title: "When idle"
 
             GroupList {
                 rowStyle: "settings"
-                // Rows keyed by stage name (a ScriptModel) keep each row while the record
-                // and the editors are replaced whole on every change.
                 FirstView.Rows {
                     values: root.timelineStages
+                    objectProp: "identity"
 
                     Loader {
                         id: stageRow
-                        required property string modelData
-                        readonly property var row: root.stageRowOf(modelData)
-                        readonly property var field: root.editorOf(modelData)
+                        required property var modelData
+                        readonly property var row: root.stageRowOf(modelData.stage)
+                        readonly property var field: modelData
                         width: parent === null ? 0 : parent.width
-                        sourceComponent: field === null ? timeRow : editorRow
+                        sourceComponent: field === null ? null : field.reason === "off" ? enableRow : editorRow
 
                         Component {
-                            id: timeRow
-                            FormRow {
+                            id: enableRow
+                            Field {
                                 width: stageRow.width
-                                label: root.stageText[stageRow.modelData].label
-                                warning: stageRow.row === null ? "" : root.beforeText(stageRow.row)
-
-                                LinkText {
-                                    role: "value"
-                                    text: stageRow.row === null ? "" : root.timeReference(stageRow.row)
-                                    onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
+                                label: root.stageText[stageRow.field.stage].label
+                                inline: true
+                                Button {
+                                    text: "Turn on"
+                                    variant: "secondary"
+                                    onClicked: root.turnOn(stageRow.field)
                                 }
                             }
                         }
@@ -272,8 +249,10 @@ FocusScope {
                             IdleTimeField {
                                 width: stageRow.width
                                 field: stageRow.field
+                                inMinutes: field.spec?.unit === "seconds"
+                                label: root.stageText[stageRow.field.stage].label
                                 warning: stageRow.row === null ? "" : root.beforeText(stageRow.row)
-                                problem: root.editorProblems[stageRow.modelData] ?? ""
+                                problem: root.editorProblems[stageRow.field.stage] ?? (field.spec?.problem === undefined ? "" : root.presence[field.spec.problem] ?? "")
                                 onApply: value => root.writeStage(field, value)
                                 onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
                             }
@@ -281,18 +260,49 @@ FocusScope {
                     }
                 }
 
-                Label {
-                    visible: root.timelineStages.length === 0
-                    width: parent.width
-                    role: "hint"
-                    text: "Nothing happens when you stop using the computer."
-                    wrapMode: Text.Wrap
+                FirstView.Rows {
+                    values: root.timelineStages.filter(field => field.reason === "" && root.companionKeys[field.stage] !== undefined)
+                    objectProp: "identity"
+
+                    Loader {
+                        id: companion
+                        required property var modelData
+                        readonly property var owner: root.shell?.manager.plugins.find(plugin => plugin.id === modelData.plugin) ?? null
+                        readonly property string key: root.companionKeys[modelData.stage]
+                        readonly property var entry: owner?.schema[key]
+                        width: parent === null ? 0 : parent.width
+                        active: entry !== undefined && entry.page === root.shell?.manifest.id
+                        sourceComponent: SettingField {
+                            pluginId: companion.modelData.plugin
+                            key: companion.key
+                            spec: companion.entry ?? ({})
+                            value: companion.owner?.settings[key]
+                            onApply: value => root.writeBorrowed(companion.owner, key, value)
+                        }
+                    }
+                }
+
+                Repeater {
+                    model: root.displayWakeRows.filter(row => row.state !== "enabled")
+
+                    ValueSourceRow {
+                        id: wakeInput
+                        required property var modelData
+                        width: parent === null ? 0 : parent.width
+                        label: modelData.label
+                        path: modelData.path
+                        hyprland: ({ values: {}, userValues: [], overridden: modelData.state === "disabled" ? [modelData.path] : [] })
+                        warning: modelData.state === "unreadable" ? "Could not check" : wakeInput.messageText(wakeInput.messageKind)
+                        onOpenHyprlandConfig: root.openHyprlandConfig()
+                        tag: modelData.state === "disabled" ? "Disabled" : ""
+                        tagTone: "warning"
+                    }
                 }
             }
         }
 
         FirstView.Rows {
-            values: root.groups.filter(group => group.name !== "Stay awake")
+            values: root.groups
             objectProp: "name"
 
             Section {
@@ -312,13 +322,15 @@ FocusScope {
                             id: field
                             required property string modelData
                             readonly property var entry: root.schema[modelData]
+                            readonly property var action: root.shell?.status.rows.find(row => row.key === root.buttons[modelData]) ?? null
                             readonly property var choices: root.shell === null ? [] : root.choicesOf(modelData)
                             readonly property int current: root.shell === null ? -1 : choices.findIndex(choice => choice.value === root.shell.settings[modelData])
                             width: parent === null ? 0 : parent.width
                             inline: true
                             label: entry.label
-                            hint: choices[current]?.missing === true ? SettingValues.CHOICE_MISSING : entry.description ?? ""
-                            info: root.shell === null ? "" : root.infoHere(entry.info ?? "")
+                            hint: action?.value?.available === false ? action.hint
+                                : choices[current]?.missing === true ? SettingValues.CHOICE_MISSING : entry.description ?? ""
+                            info: entry.info ?? ""
                             error: entry.problem === undefined ? "" : root.presence[entry.problem] ?? ""
                             onHintPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
                             onInfoPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
@@ -340,50 +352,39 @@ FocusScope {
                                 }
                             }
 
-                            Select {
-                                visible: field.entry.type === "enum" || field.entry.type === "number" || field.entry.type === "string"
+                            Flow {
+                                visible: field.entry.type !== "boolean"
                                 height: visible ? implicitHeight : 0
-                                model: field.choices
-                                textRole: "label"
-                                currentIndex: field.current
-                                Accessible.name: field.entry.label
-                                onOpened: {
-                                    if (field.entry.optionsFrom !== undefined)
-                                        root.shell.manager.refreshChoices(root.shell.manifest.id, field.entry.optionsFrom);
+                                spacing: Theme.stack.inline
+                                width: parent.width
+                                // Allocate the Select through InputWidth. If the button
+                                // would crowd the choice, Flow puts it on the next line.
+                                readonly property real buttonRoom: applyButton.visible ? applyButton.width + spacing : 0
+                                readonly property real inputWidth: width - buttonRoom >= Theme.field.minWidth ? width - buttonRoom : width
+
+                                Select {
+                                    model: field.choices
+                                    textRole: "label"
+                                    currentIndex: field.current
+                                    Accessible.name: field.entry.label
+                                    onOpened: {
+                                        if (field.entry.optionsFrom !== undefined)
+                                            root.shell.manager.refreshChoices(root.shell.manifest.id, field.entry.optionsFrom);
+                                    }
+                                    onActivated: index => root.configure(field.modelData, field.choices[index].value)
                                 }
-                                onActivated: index => root.configure(field.modelData, field.choices[index].value)
+                                Button {
+                                    id: applyButton
+                                    visible: field.action?.action?.offered === true
+                                    text: "Apply"
+                                    variant: "secondary"
+                                    size: "md"
+                                    onClicked: root.applyAction(field.action.key)
+                                }
                             }
                         }
                     }
 
-                    Repeater {
-                        model: group.keys.includes("displayOffSeconds") ? root.displayWakeRows : []
-
-                        // The core layer writes both options true
-                        // (HyprlandLayer.js sessionLockLines), so a disabled
-                        // reading is a later line of the user's own Hyprland
-                        // config: the row's override message and its link to
-                        // that file, as Hyprland reading back another value
-                        // than VGS wrote reads in every ValueSourceRow.
-                        ValueSourceRow {
-                            id: wakeInput
-                            required property var modelData
-                            width: parent === null ? 0 : parent.width
-                            label: modelData.label
-                            path: modelData.path
-                            hyprland: ({ values: {}, userValues: [], overridden: modelData.state === "disabled" ? [modelData.path] : [] })
-                            warning: modelData.state === "unreadable" ? "Could not check if this turns displays on" : wakeInput.messageText(wakeInput.messageKind)
-                            onOpenHyprlandConfig: root.openHyprlandConfig()
-
-                            tag: modelData.state === "disabled" ? root.wakeStates[modelData.state].label : ""
-                            tagTone: root.wakeStates[modelData.state].tone
-                            Label {
-                                visible: modelData.state === "enabled"
-                                text: root.wakeStates[modelData.state].label
-                                role: "value"
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -399,10 +400,10 @@ FocusScope {
                     width: parent.width
                     inline: true
                     label: root.diskSleep === null ? "" : root.diskSleep.label
-                    hint: root.diskSleep === null ? "" : root.diskSleep.hint
-                    info: root.diskSleep === null ? "" : root.diskSleep.info
+                    hint: root.presence.diskSleepInstall === "present" ? root.diskSleep?.hint ?? "" : ""
+                    info: root.diskSleep === null ? "" : root.diskSleep.value.available === false ? root.diskSleep.hint : root.diskSleep.info
 
-                    tag: root.diskSleep !== null && root.diskSleep.tone === "warning" && root.diskSleep.value.available !== false ? root.diskSleep.value.text : ""
+                    tag: root.diskSleep !== null && root.diskSleep.tone === "warning" ? root.diskSleep.value.text : ""
                     tagTone: "warning"
                     Label {
                         visible: root.diskSleep !== null && root.diskSleep.tone === "success"
@@ -422,37 +423,74 @@ FocusScope {
             visible: root.profilesMissing
             width: content.width
             title: "Power profiles"
-            description: "Install power profiles to switch between power saver, balanced and performance."
-
-            RowAction {
-                text: "Install power profiles"
-                onClicked: root.installProfiles()
+            GroupList {
+                rowStyle: "settings"
+                Field {
+                    width: parent.width
+                    inline: true
+                    label: "Power profiles"
+                    Button {
+                        text: "Install"
+                        variant: "secondary"
+                        onClicked: root.installProfiles()
+                    }
+                }
             }
         }
 
         Section {
+            visible: root.showWakeOnLan || root.showWakeSources
             width: content.width
             title: "Wake"
 
             GroupList {
                 rowStyle: "settings"
                 Field {
+                    id: wakeOnLan
+                    width: parent.width
+                    visible: root.showWakeOnLan
+                    inline: true
+                    label: root.schema.wakeOnLan?.label ?? ""
+                    hint: root.schema.wakeOnLan?.description ?? ""
+                    info: root.schema.wakeOnLan?.info ?? ""
+                    error: root.presence.wakeOnLanProblem ?? ""
+                    Switch {
+                        size: "sm"
+                        Accessible.name: wakeOnLan.label
+                        checked: root.shell?.settings.wakeOnLan === true
+                        onToggled: {
+                            root.configure("wakeOnLan", checked);
+                            checked = Qt.binding(() => root.shell?.settings.wakeOnLan === true);
+                        }
+                    }
+                }
+
+                Field {
                     width: parent.width
                     inline: true
+                    visible: root.showWakeSources
                     label: "Wake sources"
-                    setupBlock: root.wakeBlock
+                    setupBlock: root.wakeRow?.action?.offered ? null : root.wakeBlock
                     setupEditor: wakeReading
-                    info: root.wakeRow === null ? "" : root.wakeRow.info
-                    hint: root.wakeBlocker !== null && root.wakeBlocker.state === "unavailable" ? root.wakeBlocker.explanation
-                        : root.wakeBlocker === null && root.wakeRow !== null ? root.wakeRow.hint : ""
+                    info: root.wakeRow?.info ?? ""
+                    hint: root.wakeBlocker?.state === "unavailable" ? root.wakeBlocker.explanation : ""
                     onSetupActivated: (page, tab) => root.openWakeSetup(page, tab)
+
+                    Button {
+                        visible: root.wakeRow?.action?.offered === true
+                        height: visible ? implicitHeight : 0
+                        text: "Allow"
+                        variant: "secondary"
+                        onClicked: root.applyAction("wakeSources")
+                    }
 
                     // This reading has no editor. It can receive returned focus
                     // without becoming a tab stop of its own.
                     T.Control {
                         id: wakeReading
-                        visible: root.wakeBlocker === null || root.wakeBlocker.state !== "unavailable"
+                        visible: root.wakeRow?.action?.offered !== true && (root.wakeBlocker === null || root.wakeBlocker.state !== "unavailable")
                         focusPolicy: Qt.NoFocus
+                        height: visible ? implicitHeight : 0
                         implicitWidth: implicitContentWidth
                         implicitHeight: implicitContentHeight
                         contentItem: Label {

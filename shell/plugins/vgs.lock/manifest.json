@@ -35,6 +35,7 @@
   },
   "schema": {
     "idleLockSeconds": {
+      "page": "vgs.power",
       "type": "number",
       "label": "Lock after",
       "min": 0,

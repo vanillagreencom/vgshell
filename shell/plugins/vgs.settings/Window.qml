@@ -280,6 +280,7 @@ FocusScope {
         // starts when it ends, so `ok` and `busy` both mean a fresh one.
         shell.manager.rescan();
         const place = () => {
+            let result = "ok";
             sliding = false;
             // The summoned page takes the keyboard, so a question that
             // stands over it goes unanswered.
@@ -289,8 +290,14 @@ FocusScope {
             else if (rowOf(payload.plugin) === null) {
                 showList(Qt.OtherFocusReason);
                 notice = "No plugin named " + payload.plugin + " is available.";
-            } else show(payload.plugin, Qt.OtherFocusReason, payload.tab);
+                result = "unknown: " + payload.plugin;
+            } else {
+                const target = settingPage(payload.plugin, payload.tab ?? "");
+                if (target !== "") result = openPane(target);
+                else show(payload.plugin, Qt.OtherFocusReason, payload.tab);
+            }
             Qt.callLater(() => { root.sliding = true; });
+            return result;
         };
         // A bare summon of the current plugin refreshes it in place.
         if (done === undefined && payload.tab === undefined && payload.plugin === page) {
@@ -299,9 +306,8 @@ FocusScope {
             return "ok";
         }
         leave(() => {
-            const missing = payload.plugin !== undefined && rowOf(payload.plugin) === null;
-            place();
-            if (done !== undefined) done(missing ? "unknown: " + payload.plugin : "ok");
+            const result = place();
+            if (done !== undefined) done(result);
         }, done === undefined ? undefined : reason => done("refused: page-open=" + reason));
         return "ok";
     }
@@ -505,6 +511,11 @@ FocusScope {
     // (Steps.ownPageRow).
     // A reference to a plugin that is not
     // listed opens nothing.
+    function settingPage(id, tab) {
+        const place = PageReference.place(tab);
+        return place.tab === "Settings" ? Steps.settingPage(rowOf(id), place.key, plugins) : "";
+    }
+
     function openPage(id, tab, reason = Qt.OtherFocusReason) {
         const file = PageReference.file(id);
         if (file !== "") {
@@ -514,8 +525,10 @@ FocusScope {
         }
         const row = rowOf(id);
         const place = PageReference.place(tab);
+        const target = settingPage(id, tab);
+        if (target !== "") return openPane(target);
         const ownRow = row !== null && place.tab === "Settings" && Steps.ownPageRow(row, place.key);
-        if (row !== null && row.kinds.indexOf("pane") !== -1 && !ownRow) return openPane(id);
+        if (row !== null && row.kinds.indexOf("pane") !== -1 && !ownRow && row.schema[place.key]?.page === undefined) return openPane(id);
         const destination = ownRow ? { page: id, tab: tab } : undefined;
         const reply = openPlugin(id, reason, tab === "" ? undefined : tab, (source, outcome) => {
             if (destination !== undefined) keep(stepKey(source, actionKey("row-link")), outcome, destination);

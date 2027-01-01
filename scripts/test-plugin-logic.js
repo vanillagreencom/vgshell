@@ -796,6 +796,16 @@ function suite(ctx, configLogic, check) {
         const judged = ctx.validateManifest(withPageRows(keys), "/p");
         check("pageRows: " + name, judged.ok ? "" : refusal === "" ? judged.error : judged.error.slice(0, refusal.length), refusal);
     }
+    for (const [page, kinds, valid] of [
+        ["acme.pane", ["pane"], true], ["acme.pane", ["service"], false],
+        ["acme.pane", null, true], ["", null, false], ["file:local", null, false], [false, null, false]
+    ]) {
+        const mode = { ...rowsBase.schema.mode, page };
+        const result = ctx.validateManifest(withPageRows({ schema: { mode } }), "/p");
+        const targets = kinds === null ? {} : { "acme.pane": { kinds } };
+        check("schema page: " + page + " with " + kinds,
+            result.ok && result.manifest.schema.mode.page === page && ctx.settingPageError(result.manifest, targets) === "", valid);
+    }
     const drawn = ctx.validateManifest(withPageRows({
         schema: { other: { type: "boolean", label: "Other" } }, settings: { other: true },
         status: { fact: { type: "state", label: "Fact", action: { label: "Fix", tui: "fix" } }, gone: { type: "data", label: "Data" } }
@@ -4333,7 +4343,7 @@ const CONTROLS = [
     ["a schema field may be an action", 'var SETTING_TYPES = ["string", "number", "boolean", "enum", "color", "list"];', 'var SETTING_TYPES = ["string", "number", "boolean", "enum", "color", "list", "action"];'],
     ["a required tool may sit beside a field", "if (requirement.optional !== true || requirement.requestOnly === true)", "if (false)"],
     ["a listed screen may sit beside a field", 'var TUI_ENTRY_KEYS = ["label", "icon", "group", "settings"];', 'var TUI_ENTRY_KEYS = ["label", "icon", "group", "setting", "settings"];'],
-    ["a field may read its hint from a status entry", 'var SCHEMA_ENTRY_KEYS = ["type", "label", "description", "info",', 'var SCHEMA_ENTRY_KEYS = ["type", "label", "description", "hintFrom", "info",'],
+    ["a field may read its hint from a status entry", 'var SCHEMA_ENTRY_KEYS = ["page", "type", "label", "description", "info",', 'var SCHEMA_ENTRY_KEYS = ["page", "type", "label", "description", "hintFrom", "info",'],
 
     ["a hint's sentences end where a mark meets a space", "var parts = text.split(/([.?!]) +/);", "var parts = [text];"],
     ["a one-sentence hint ends with no full stop", "return !/\\.$/.test(text);", "return true;"],

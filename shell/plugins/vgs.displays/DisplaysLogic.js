@@ -1041,16 +1041,6 @@ function restoreChanges(displays, kept) {
     }).map(function (k) { return { id: k.id, percent: k.percent }; });
 }
 
-// The choices of a Select over the number setting ENTRY, its schema entry,
-// holding VALUE: [{ label, value }], one per preset, TEXT(entry, preset)
-// naming it, and VALUE last when it is none of them, since a custom value
-// is set on the plugin's settings page.
-function presetChoices(entry, value, text) {
-    var choices = entry.presets.map(function (preset) { return { label: text(entry, preset), value: preset.value }; });
-    if (!choices.some(function (c) { return c.value === value; })) choices.push({ label: text(entry, { value: value }), value: value });
-    return choices;
-}
-
 // --- Status ---------------------------------------------------------------------
 
 // The `displays` value: every display as the surfaces draw it, its percent

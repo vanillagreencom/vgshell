@@ -41,6 +41,7 @@ Column {
 
     property var spec: ({})
     property var value
+    property bool inMinutes: false
     property bool editable: true
     property string problem: ""
     property string label: spec.label !== undefined ? String(spec.label) : ""
@@ -71,7 +72,7 @@ Column {
     readonly property int selectedOfferIndex: SettingValues.presetIndex(spec, value)
     readonly property bool customVisible: allowCustom && (customChosen || selectedOfferIndex < 0)
     // What the configuration holds, as a text field shows it.
-    readonly property string heldText: value === undefined ? "" : String(value)
+    readonly property string heldText: value === undefined ? "" : inMinutes ? SettingValues.idleMinutes(value) : String(value)
     readonly property bool edited: editing(loader.item) || editing(customLoader.item)
     readonly property bool subText: !customVisible && primary.subText
     // A key/value row: the row under it stands by ink (Field).
@@ -108,12 +109,15 @@ Column {
         Qt.callLater(root.revealCustom);
     }
 
-    function displayNumber(v) { return spec.unit === undefined ? String(v) : SettingValues.quantityText(v, spec.unit); }
+    function displayNumber(v) {
+        if (inMinutes) return SettingValues.idleMinutes(v) + " min";
+        return spec.unit === undefined ? String(v) : SettingValues.quantityText(v, spec.unit);
+    }
 
     function sliderWidth(width, readout) { return Math.max(0, width - readout - Theme.field.labelGap); }
 
     function usesSlider(width) {
-        if (!bounded) return false;
+        if (!bounded || inMinutes) return false;
         // QQuickSliderPrivate::positionAt maps the pointer across the
         // available width minus the handle. Leave two logical pixels per step.
         // https://github.com/qt/qtdeclarative/blob/v6.11.2/src/quicktemplates/qquickslider.cpp
@@ -132,6 +136,7 @@ Column {
     }
 
     function rangeSpan() {
+        if (inMinutes) return SettingValues.idleMinutes(spec.min) + " to " + SettingValues.idleMinutes(spec.max) + " min";
         const unit = spec.unit === undefined ? "" : spec.unit;
         const suffix = unit === "" || unit === "%" || unit === "×" ? unit : " " + unit;
         return rangeAmount(spec.min) + " to " + rangeAmount(spec.max) + suffix;
@@ -175,9 +180,9 @@ Column {
     // `apply` returns, so the value is the typed one exactly when the write
     // was accepted; the field then shows what the configuration holds.
     function commit(input) {
-        const typed = SettingValues.typedNumber(input.text);
-        if (bounded && !(typed >= spec.min && typed <= spec.max)) {
-            input.refusal = "Enter a number from " + rangeSpan() + ".";
+        const typed = inMinutes ? SettingValues.idleSeconds(input.text, spec) : SettingValues.typedNumber(input.text);
+        if ((inMinutes && !Number.isFinite(typed)) || (bounded && !(typed >= spec.min && typed <= spec.max))) {
+            input.refusal = bounded ? "Enter a number from " + rangeSpan() + "." : "Enter a valid time in minutes.";
             return;
         }
         input.refusal = "";
@@ -286,6 +291,7 @@ Column {
             width: parent.width
             model: root.presetModel
             textRole: "label"
+            Accessible.name: root.inMinutes ? root.label : currentText
             currentIndex: shownIndex
             enabled: root.editable
             disabledReason: root.disabledReason

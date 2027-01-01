@@ -132,6 +132,7 @@ Item {
     readonly property bool batteryCritical: shell !== null && Logic.batteryCritical(battery.level, Logic.batteryDischarging(battery), shell.settings.criticalThreshold)
     readonly property bool stayAwakeOn: stayAwakeHold !== null
     readonly property var view: ({ battery: battery, profile: profile, chargeLimit: chargeLimit, stayAwake: { active: stayAwakeOn },
+        wakeAbsent: Logic.wakeAbsent(wakeStep),
         soleBattery: systemBattery !== null, health: Logic.batteryHealth(systemBattery), lastSleep: systemBattery === null ? null : lastSleep })
     readonly property string viewKey: JSON.stringify(view)
     readonly property string noticeKey: JSON.stringify({

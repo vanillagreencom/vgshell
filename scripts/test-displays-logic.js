@@ -507,12 +507,6 @@ function verify(logic) {
     "input brings back each kept display still ready, at its kept level; one gone or not ready is skipped");
   same(logic.releaseKept(kept, [XDR, "ddc:HDMI-A-1"]), [{ id: STUDIO_B, percent: 95 }, { id: "hidraw:gone", percent: 40 }],
     "a display set while dimmed is no longer brought back");
-  const presetText = (entry, preset) => preset.label !== undefined ? preset.label : preset.value + " " + entry.unit;
-  const after = { unit: "seconds", presets: [{ value: 0, label: "Never" }, { value: 60 }, { value: 120 }] };
-  same(logic.presetChoices(after, 60, presetText), [{ label: "Never", value: 0 }, { label: "60 seconds", value: 60 }, { label: "120 seconds", value: 120 }],
-    "one choice per preset, in order");
-  same(logic.presetChoices(after, 45, presetText).slice(-1), [{ label: "45 seconds", value: 45 }], "a custom value is the last choice");
-
   // --- Status ----------------------------------------------------------------
   let waiting = logic.queueSet(logic.emptyRuns(), XDR, 80);
   assert.equal(logic.displaysValue(resolved, waiting)[0].percent, 80, "a display shows the level waiting for it");
@@ -667,7 +661,6 @@ const CONTROLS = [
   ["a level set while dimmed is brought back over", "return ids.indexOf(k.id) === -1;", "return true;"],
   ["a display gone is brought back", "return display !== null && display.state === \"ready\";", "return display === null || display.state === \"ready\";"],
   ["a display no longer ready is brought back", "return display !== null && display.state === \"ready\";", "return display !== null;"],
-  ["a custom value has no choice", "if (!choices.some(function (c) { return c.value === value; }))", "if (false)"],
   ["a step with no reading reads unknown", "    if (step === null || step === undefined) return null;\n    var state = step.state;", "    var state = step === null || step === undefined ? \"unknown\" : step.state;"]
   ,["mode choices do not group sizes", "if (seen[key]) return;", ""],
   ["scale choices allow fractional logical pixels", "if (!scaleFits(mode, scale)) return;", ""],

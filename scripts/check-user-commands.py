@@ -151,6 +151,7 @@ FIELDS = (
 # The keys the judge admits that the check does not read, and why: an
 # identifier, a path or a value no one reads as prose.
 EXEMPT = (
+    ("schema", "*", "page"),  # The destination plugin id.
     ("schema", "*", "blockedBySetup"),
     ("schema", "*", "searchable"),  # A choice field's search flag.
     ("schema", "*", "summary"),  # Names of item fields, never prose.

@@ -131,21 +131,55 @@ var IDLE_STAGE_TEXT = {
     sleep: { label: "Sleep after", owner: "puts the computer to sleep" }
 };
 
-// FIELD's schema entry as its idle time editor offers it
-// (PluginLogic.idleSettingFields): while FIELD.immediately holds a time,
-// "Immediately (<time>)" holds it, after the presets at 0 and in place of
-// a preset of the same time, so it is the choice that reads that time. A
-// spec with no presets offers none. Nothing stores the choice: it is the
-// time it holds.
-function idleTimeSpec(field) {
+// Two decimal places distinguish adjacent whole seconds. Keep the seconds
+// on the choice and round only when a typed minute value comes back.
+function idleMinutes(seconds) {
+    return String(Math.round(seconds * 100 / 60) / 100);
+}
+
+// Validate the entered delay before rounding. A positive delay must never
+// turn into Never. The shortest displayed minute value for one second is 0.02.
+function idleSeconds(text, spec) {
+    var seconds = typedNumber(text) * 60;
+    if (!(seconds >= spec.min) || (spec.max !== undefined && seconds > spec.max)) return NaN;
+    var rounded = Math.round(seconds);
+    return rounded === 0 && seconds !== 0 ? NaN : rounded;
+}
+
+// The pane supplies offers for a stage with no presets. Respect each
+// owner's bounds and any restriction to its declared presets.
+function idleTimeSpec(field, inMinutes) {
     var spec = field.spec;
-    if (field.immediately <= 0 || spec.presets === undefined) return spec;
-    var out = {};
-    Object.keys(spec).forEach(function (key) { out[key] = spec[key]; });
-    var kept = Array.prototype.filter.call(spec.presets, function (preset) { return preset.value !== field.immediately; });
+    if (!inMinutes && (spec.presets === undefined || field.immediately <= 0)) return spec;
+    var out = Object.assign({}, spec);
+    var offers = spec.presets;
+    if (offers === undefined) {
+        out.allowCustom = true;
+        offers = [60, 120, 150, 300, 600, 900, 1800, 3600].filter(function (seconds) {
+            return seconds >= spec.min && (spec.max === undefined || seconds <= spec.max);
+        }).map(function (seconds) { return { value: seconds }; });
+    }
+    var kept = Array.prototype.filter.call(offers, function (preset) {
+        return field.immediately <= 0 || preset.value !== field.immediately;
+    });
+    if (inMinutes) {
+        if (spec.min === 0 && !kept.some(function (preset) { return preset.value === 0; }) && out.allowCustom)
+            kept.unshift({ value: 0, label: "Never" });
+        if (!kept.some(function (preset) { return preset.value === field.value; }) && field.value !== field.immediately)
+            kept.push({ value: field.value });
+        kept = kept.map(function (preset) {
+            if (preset.value === 0) return { value: 0, label: "Never" };
+            return { value: preset.value, label: idleMinutes(preset.value) + " min" };
+        });
+    }
+    if (field.immediately <= 0) {
+        out.presets = kept;
+        return out;
+    }
     var never = kept.filter(function (preset) { return preset.value === 0; });
     var times = kept.filter(function (preset) { return preset.value !== 0; });
-    var words = spec.unit === undefined ? String(field.immediately) : quantityText(field.immediately, spec.unit);
+    var words = inMinutes ? idleMinutes(field.immediately) + " min"
+        : spec.unit === undefined ? String(field.immediately) : quantityText(field.immediately, spec.unit);
     out.presets = never.concat([{ value: field.immediately, label: "Immediately (" + words + ")" }], times);
     return out;
 }

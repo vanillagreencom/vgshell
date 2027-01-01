@@ -22,9 +22,13 @@ function shortGroupTitle(title, groups, rows, meaningful) {
 // once it is installed, since nothing is left to set. SETTING is the field
 // the row stands under, "" for none, and GROUP then the group it stands
 // in: its own, else Extras (PluginLogic.pagePlacementError).
-function besideRows(status, requirements) {
+function besideRows(status, requirements, row, plugins) {
     var place = function (kind, key, entry) {
-        return { slot: kind + " " + key, key: key, kind: kind, setting: entry.setting, group: entry.setting !== "" ? "" : entry.group === "" ? EXTRAS_TITLE : entry.group };
+        // A pane takes the setting. The plugin still owns its setup actions
+        // and tools, so a row losing its anchor stands in Extras.
+        var moved = row !== undefined && entry.setting !== "" && settingPage(row, entry.setting, plugins) !== "";
+        var setting = moved ? "" : entry.setting;
+        return { slot: kind + " " + key, key: key, kind: kind, setting: setting, group: setting !== "" ? "" : entry.group === "" ? EXTRAS_TITLE : entry.group };
     };
     var rows = [];
     status.forEach(function (entry) {
@@ -34,10 +38,28 @@ function besideRows(status, requirements) {
     Setup.toolGroup(requirements, true).filter(Setup.requirementApplies).forEach(function (tool) { rows.push(place("tool", Setup.toolKey(tool.name), tool)); });
     return rows;
 }
-// Whether KEY, a key a page reference names a Settings row by, is a row
-// plugin ROW's own page draws apart from its schema fields: a step, a list,
-// a tool, or the reserved groups. A pane plugin's Settings app page draws
-// its fields alone, so a link to any other row opens the plugin's page.
+// An installed, enabled pane with a holder takes its fields. Otherwise
+// their plugin keeps the editors available.
+function settingPage(row, key, plugins) {
+    if (row === null || !Object.prototype.hasOwnProperty.call(row.schema, key)) return "";
+    var id = row.schema[key].page;
+    if (id === undefined) return "";
+    var target = plugins.find(function (plugin) { return plugin.id === id && plugin.enabled && plugin.paneHolder; });
+    if (!target) return "";
+    if (row.id === id || !target.capabilities || !target.capabilities.includes("idleSettings")) return id;
+
+    // A borrowed stage and its companion settings travel together. A
+    // competing owner can replace the stage without owning these keys.
+    var stage = row.fieldRows.find(function (field) {
+        return !field.reference && field.idleStage !== "" && row.schema[field.key].page === id;
+    });
+    if (!stage) return id;
+    var editor = target.idleFields.find(function (field) { return field.stage === stage.idleStage; });
+    if (!editor || editor.plugin !== row.id || editor.setting !== stage.key) return "";
+    return key === stage.key || editor.reason === "" ? id : "";
+}
+
+// A pane's settings link can still name a plugin-only step, tool or key.
 function ownPageRow(row, key) {
     return key !== "" && !Object.prototype.hasOwnProperty.call(row.schema, key);
 }

@@ -30,7 +30,7 @@ NumberSettingField {
 
     // With no owner there is no schema entry: an empty list under the
     // stage's own label, locked with the reason.
-    spec: field.spec === null ? ({ type: "number", label: stageText.label, presets: [] }) : SettingValues.idleTimeSpec(field)
+    spec: field.spec === null ? ({ type: "number", label: stageText.label, presets: [] }) : SettingValues.idleTimeSpec(field, inMinutes)
     value: field.value === null ? undefined : field.value
     hint: ownerHint !== "" ? ownerHint
         : immediately ? stageText.immediately

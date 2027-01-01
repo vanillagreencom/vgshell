@@ -123,6 +123,31 @@ Item {
             return made;
         }
 
+        function test_minutes_keep_the_seconds_of_the_selected_offer() {
+            const made = make({ value: 450 }, { inMinutes: true });
+            const select = selectOf(made);
+            compare(made.heldText, "7.5");
+            compare(labels(select), ["Never", "Immediately (2.5 min)", "1 min", "5 min", "7.5 min", "Custom…"]);
+            compare(select.currentText, "7.5 min");
+            verify(!made.customVisible);
+            select.choose(1);
+            compare(root.written, [150]);
+            select.choose(0);
+            compare(root.written, [150, 0]);
+        }
+
+        function test_minutes_supply_a_list_for_owners_without_presets() {
+            const made = make({ stage: "dim", immediately: 0, value: 150,
+                spec: { type: "number", label: "Dim after", min: 0, max: 300, unit: "seconds" } }, { inMinutes: true });
+            const select = selectOf(made);
+            compare(labels(select), ["Never", "1 min", "2 min", "2.5 min", "5 min", "Custom…"]);
+            select.choose(2);
+            compare(root.written, [120]);
+            made.field = root.fieldOf({ stage: "screensaver", immediately: 0, value: 150,
+                spec: { type: "number", label: "Screensaver after", min: 1, max: 300, unit: "seconds" } });
+            compare(labels(select), ["1 min", "2 min", "2.5 min", "5 min", "Custom…"]);
+        }
+
         function test_immediately_follows_never_in_place_of_its_time() {
             const made = make({});
             compare(labels(selectOf(made)), ["Never", "Immediately (150 seconds)", "1 minute", "5 minutes", "Custom…"]);

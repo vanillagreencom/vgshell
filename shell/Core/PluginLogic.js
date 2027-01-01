@@ -67,7 +67,7 @@ var EXCLUSIVE_CAPABILITIES = ["lock", "polkit", "bluetoothAgent", "panes", "auto
 var SETTING_TYPES = ["string", "number", "boolean", "enum", "color", "list"];
 // The stored form of a `color` setting, the code the colour field writes.
 var COLOR_CODE = /^#[0-9a-fA-F]{6}$/;
-var SCHEMA_ENTRY_KEYS = ["type", "label", "description", "info", "tooltip", "link", "options", "optionsFrom", "presets", "separator", "allowCustom", "format", "unit", "min", "max", "step", "group", "shownWhen", "problem", "items", "defaults", "noun", "summary", "placeholder", "hideEmpty", "addChoice", "preview", "blockedBySetup", "searchable"];
+var SCHEMA_ENTRY_KEYS = ["page", "type", "label", "description", "info", "tooltip", "link", "options", "optionsFrom", "presets", "separator", "allowCustom", "format", "unit", "min", "max", "step", "group", "shownWhen", "problem", "items", "defaults", "noun", "summary", "placeholder", "hideEmpty", "addChoice", "preview", "blockedBySetup", "searchable"];
 // A status-fed select's last entry, which opens the plugin's own screen
 // that adds an offer, such as a key, and stores nothing itself.
 var ADD_CHOICE_KEYS = ["label", "tui", "handler"];
@@ -493,6 +493,8 @@ function schemaError(schema, settings, status, requirements) {
         }
         if (SETTING_TYPES.indexOf(entry.type) === -1)
             return at + ".type must be one of " + SETTING_TYPES.join(", ") + ", got " + JSON.stringify(entry.type);
+        if (entry.page !== undefined && (requirements === undefined || typeof entry.page !== "string" || !ConfigLogic.PLUGIN_ID_PATTERN.test(entry.page)))
+            return at + ".page must name a plugin id on a top-level setting";
         if (entry.blockedBySetup !== undefined) {
             var blockers = entry.blockedBySetup;
             if (requirements === undefined || entry.type === "list" || !Array.isArray(blockers) || blockers.length === 0 ||
@@ -7237,6 +7239,18 @@ function setupGuideRow(manifest, readme) {
     var guide = manifest.setupGuide;
     if (guide === undefined) return null;
     return { step: guide.step, title: guide.title, text: guide.text, link: guide.link, url: readme === "" ? "" : readme + "#" + guide.readme };
+}
+
+// An installed destination must draw a pane. An absent destination leaves
+// the field on its owner's page, as does a disabled one.
+function settingPageError(manifest, manifests) {
+    var keys = Object.keys(manifest.schema);
+    for (var i = 0; i < keys.length; i++) {
+        var page = manifest.schema[keys[i]].page;
+        if (page !== undefined && hasOwn(manifests, page) && manifests[page].kinds.indexOf("pane") === -1)
+            return "schema." + keys[i] + ".page needs a pane: " + page;
+    }
+    return "";
 }
 
 // The rows a plugin's Settings page draws for SCHEMA, one per field in

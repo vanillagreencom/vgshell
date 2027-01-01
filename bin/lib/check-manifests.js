@@ -201,6 +201,7 @@ const seen = {};
 const defaultKeys = {};
 const formerClaims = {};
 let padsOwner = null;
+const checked = Object.create(null);
 for (const { dir, text } of manifests()) {
     let raw;
     try {
@@ -214,6 +215,7 @@ for (const { dir, text } of manifests()) {
     if (!r.ok) { console.log("refused  " + dir + ": " + r.error); refused += 1; continue; }
     if (seen[r.manifest.id]) { console.log("refused  " + dir + ": id " + r.manifest.id + " already used by " + seen[r.manifest.id]); refused += 1; continue; }
     seen[r.manifest.id] = dir;
+    checked[r.manifest.id] = r.manifest;
     let missing = false;
     // Either order of a former id and a live id refuses the later manifest.
     if (formerClaims[r.manifest.id] !== undefined) {
@@ -310,6 +312,12 @@ for (const { dir, text } of manifests()) {
     }
     if (missing) continue;
     console.log("ok       " + r.manifest.id + " " + r.manifest.version + " kinds=" + r.manifest.kinds.join(","));
+}
+for (const id of Object.keys(checked)) {
+    const error = ctx.settingPageError(checked[id], checked);
+    if (error === "") continue;
+    console.log("refused  " + seen[id] + ": " + error);
+    refused += 1;
 }
 if (refused > 0) { console.log("check-manifests: refused=" + refused); process.exit(1); }
 console.log("check-manifests: ok");

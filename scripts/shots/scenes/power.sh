@@ -276,14 +276,16 @@ power_shot_pages() { # MODE SUFFIX
 # off and clears the error.
 # NAME at the section's top, then steps of the measured view height minus
 # 40 px, clamped to its end: NAME-middle, NAME-middle-2, ... and NAME-end.
-# "Wake sources" selects the view, not a frame. Each frame overlaps the one
+# "Stay awake" selects the view, not a frame. Each frame overlaps the one
 # before by at least 40 px, as page shots do, so the set shows every row.
 power_shot_pane_pages() { # NAME AWAKE_TYPE AWAKE_TEXT
   local name="$1" from=0 reach to middle=0 frame reply first=(FormRow Dim)
+  local view_anchor="Wake sources"
+  if [[ -f ${tree:-}/shell/plugins/vgs.power/StayAwake.qml ]]; then view_anchor="Stay awake"; fi
   # The System window has separate navigation and content scroll areas.
   # Revealing a content field selects the latter without a new probe API.
   # The section's first field is Stay awake's where the tree ships it.
-  if [[ -f $tree/shell/plugins/vgs.power/StayAwake.qml ]]; then first=("$2" "$3"); fi
+  if [[ -f ${tree:-}/shell/plugins/vgs.power/StayAwake.qml ]]; then first=("$2" "$3"); fi
   if ! reply="$(ipc smoke revealText window vgs.system "${first[@]}")" || ! power_revealed "$reply"; then
     fail "Power's section did not reveal its first field: ${reply:-no reply}"
     return 1
@@ -295,7 +297,7 @@ power_shot_pane_pages() { # NAME AWAKE_TYPE AWAKE_TEXT
     case $reach in True|False) ;; *) fail "Power's section scroll is unreadable: ${reach:-no reply}"; return ;; esac
     to="$(power_shot_pane_coverage step "$from")" || to=""
     power_revealed "$to" || { fail "Power's section scroll step is unreadable: ${to:-no reply}"; return; }
-    to="$(ipc smoke setViewY window vgs.system "Wake sources" "$to")" || to=""
+    to="$(ipc smoke setViewY window vgs.system "$view_anchor" "$to")" || to=""
     power_revealed "$to" || { fail "Power's section did not scroll to its next frame: ${to:-no reply}"; return; }
     if [[ $reach == True ]]; then
       expect_poll "Power's end shot reaches the section's end and overlaps the shot before" True power_shot_pane_coverage end "$from"
@@ -321,7 +323,7 @@ power_shot_pane_pages() { # NAME AWAKE_TYPE AWAKE_TEXT
 # FROM (end). The next position (step) uses the measured view's scroll and
 # height, clamped to its end.
 power_shot_pane_coverage() { # top|reach|next|end|step FROM
-  ipc smoke viewHolding window vgs.system "Wake sources" | py_reply 'import json,sys
+  ipc smoke viewHolding window vgs.system "${view_anchor:-Wake sources}" | py_reply 'import json,sys
 d=json.load(sys.stdin)
 if not isinstance(d,dict) or not all(k in d for k in ("contentY","contentHeight","height")):
     print("unreadable")
@@ -339,7 +341,16 @@ power_shot_display_wake() { # MODE
     expect "the display wake $state shot loads later user values" ok power_display_wake_set "$key" "$pointer"
     expect_poll "the display wake $state shot has effective values" "[$key, $pointer]" power_display_wake_effective
     expect_poll "Power draws the effective $state prerequisites" "[\"$key_state\", \"$pointer_state\"]" power_display_wake_read
-    power_revealed "$(ipc smoke revealText window vgs.system ValueSourceRow "Key press wake")" || fail "Power's display wake prerequisites were not revealed"
+    if grep -qF 'displayWakeRows.filter' "$tree/shell/plugins/vgs.power/Pane.qml" && [[ $key_state == enabled ]]; then
+      if [[ $pointer_state == enabled ]]; then
+        echo "power: both enabled wake rows are hidden, framing their place below Sleep after"
+        power_revealed "$(ipc smoke revealText window vgs.system Field "Sleep after")" || fail "Power's Sleep after anchor was not revealed"
+      else
+        power_revealed "$(ipc smoke revealText window vgs.system ValueSourceRow "Pointer movement wake")" || fail "Power's pointer wake row was not revealed"
+      fi
+    else
+      power_revealed "$(ipc smoke revealText window vgs.system ValueSourceRow "Key press wake")" || fail "Power's display wake prerequisites were not revealed"
+    fi
     park_pointer
     take "power-$mode-pane-display-wake-$state"
   done <<'DISPLAY_WAKE_SHOTS'
@@ -354,7 +365,7 @@ DISPLAY_WAKE_SHOTS
   park_pointer
   take "power-$mode-pane-display-wake-unreadable"
   expect "the display wake shots restore the private compositor configuration" ok power_display_wake_end
-  power_revealed "$(ipc smoke revealText window vgs.system FormRow Dim)" || fail "Power's section did not return to its top after the prerequisite shots"
+  power_revealed "$(ipc smoke revealText window vgs.system Field "Stay awake")" || fail "Power's section did not return to its top after the prerequisite shots"
 }
 
 power_shot_pane() { # MODE [AWAKE_ON AWAKE_OFF AWAKE_TYPE AWAKE_TEXT]
@@ -383,7 +394,7 @@ power_shot_pane() { # MODE [AWAKE_ON AWAKE_OFF AWAKE_TYPE AWAKE_TEXT]
     take "power-$1-pane-stay-awake"
     expect "Stay awake ends for the section shot" ok ipc vgs.power invoke stay-awake "${3:-end}"
     expect_poll "Power publishes Stay awake off for the section" False power_shot_stay_awake
-    power_revealed "$(ipc smoke revealText window vgs.system FormRow Dim)" || fail "Power's section did not return to its timeline"
+    power_revealed "$(ipc smoke revealText window vgs.system Field "Stay awake")" || fail "Power's section did not return to its timeline"
   fi
   if grep -qF displayWake "$tree/shell/plugins/vgs.power/Pane.qml"; then power_shot_display_wake "$1"; fi
   if [[ $wake == yes ]]; then
@@ -406,7 +417,7 @@ power_shot_pane() { # MODE [AWAKE_ON AWAKE_OFF AWAKE_TYPE AWAKE_TEXT]
     take "power-$1-pane-wake-error"
     click_scoped_in "window:System Settings" window vgs.power Field "Wake on LAN" Switch "" || fail "the second click on Wake on LAN's switch failed"
     expect_poll "Wake on LAN's error clears after a write the stand-in takes" clear power_wol_error
-    power_revealed "$(ipc smoke revealText window vgs.system FormRow Dim)" || fail "the System page does not scroll back to the timeline"
+    power_revealed "$(ipc smoke revealText window vgs.system Field "Stay awake")" || fail "the System page does not scroll back to the timeline"
   fi
   power_stage_setting "$home/.config/vgshell/shell.json" lockAfter 120
   expect_poll "Power's section warns on the lock row" "complete 1" power_shot_timeline
@@ -433,10 +444,14 @@ power_shot_pane() { # MODE [AWAKE_ON AWAKE_OFF AWAKE_TYPE AWAKE_TEXT]
   printf 'no\n' >"$power_sleep_replies/CanHibernate"
   printf 'no\n' >"$power_sleep_replies/CanSuspendThenHibernate"
   expect "the shot refreshes the lost hibernation capabilities" ok ipc smoke invokeInstanceArgs window vgs.settings refreshChoices '{"args":["vgs.power","sleepActions"]}'
-  expect_poll "Settings preserves the unavailable saved sleep choice" '"Saved choice"' ipc smoke readMatchingDescendant window vgs.settings Select currentText "Saved choice" currentText
-  power_revealed "$(ipc smoke revealScopedText window vgs.settings Field "Sleep action" Select "Saved choice")" || fail "Settings does not reveal its sleep repair"
-  park_pointer
-  take "power-$1-page-sleep-unavailable"
+  if grep -qF '"page": "vgs.power"' "$tree/shell/plugins/vgs.power/manifest.json"; then
+    echo "power: skipped page-sleep-unavailable because Power owns Sleep action"
+  else
+    expect_poll "Settings preserves the unavailable saved sleep choice" '"Saved choice"' ipc smoke readMatchingDescendant window vgs.settings Select currentText "Saved choice" currentText
+    power_revealed "$(ipc smoke revealScopedText window vgs.settings Field "Sleep action" Select "Saved choice")" || fail "Settings does not reveal its sleep repair"
+    park_pointer
+    take "power-$1-page-sleep-unavailable"
+  fi
   expect "Power's pane opens for the saved sleep choice" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
   expect_poll "the pane preserves the unavailable saved sleep choice" '"Saved choice"' ipc smoke readMatchingDescendant window vgs.power Select currentText "Saved choice" currentText
   power_revealed "$(ipc smoke revealScopedText window vgs.system Field "Sleep action" Select "Saved choice")" || fail "the pane does not reveal its sleep repair"
@@ -481,7 +496,11 @@ else:
 
 power_shot_install() {
   local box
-  box="$(ipc smoke windowGeometry window vgs.power RowAction "Install power profiles")" || return
+  if grep -qF '"page": "vgs.power"' "$tree/shell/plugins/vgs.power/manifest.json"; then
+    box="$(ipc smoke scopedWindowGeometry window vgs.power Field "Power profiles" Button "Install")" || return
+  else
+    box="$(ipc smoke windowGeometry window vgs.power RowAction "Install power profiles")" || return
+  fi
   [[ $box == \[* ]] && echo shown || echo hidden
 }
 

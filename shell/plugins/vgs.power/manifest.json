@@ -49,7 +49,7 @@
     "tui": ["pane"]
   },
   "idleStages": { "displayOff": { "seconds": "displayOffSeconds" }, "sleep": { "seconds": "sleepAfterSeconds" } },
-  "idleSettingRows": ["lock"],
+  "idleSettingRows": ["dim", "screensaver", "lock"],
   "systemSteps": ["disk-sleep", "wake-sources", "power-key", "lid-switch"],
   "defaultSection": "right",
   "pane": {
@@ -165,40 +165,40 @@
   },
   "schema": {
     "stayAwakeKeepDisplaysAwake": {
+      "page": "vgs.power",
       "type": "boolean",
       "label": "Keep displays awake",
-      "description": "Pause the screensaver, dimming and display off during Stay awake",
-      "group": "Stay awake"
+      "group": "During Stay awake"
     },
     "stayAwakeKeepLockingOn": {
+      "page": "vgs.power",
       "type": "boolean",
       "label": "Keep locking on",
-      "description": "Lock after you stop using the computer, even during Stay awake",
-      "group": "Stay awake"
+      "group": "During Stay awake"
     },
     "powerKeyAction": {
+      "page": "vgs.power",
       "type": "string",
       "label": "Power button",
-      "description": "Save a choice, then press [Apply](page:vgs.power/Settings/powerKey)",
       "optionsFrom": "keyActions",
       "placeholder": "Choose action",
-      "group": "Buttons"
+      "group": "Buttons and sleep"
     },
     "lidAction": {
+      "page": "vgs.power",
       "type": "string",
       "label": "Close the lid",
-      "description": "Save a choice, then press [Apply](page:vgs.power/Settings/lidSwitch)",
       "info": "The login service handles the lid. A dock, an external display or an application can prevent the selected lid action.",
       "optionsFrom": "lidActions",
       "placeholder": "Choose action",
       "shownWhen": "lid",
-      "group": "Buttons"
+      "group": "Buttons and sleep"
     },
     "displayOffSeconds": {
+      "page": "vgs.power",
       "type": "number",
-      "label": "Turn displays off",
-      "description": "After you stop using the computer",
-      "info": "While locked, displays turn off after 10 seconds without input. Never keeps them on.\nWhile the screensaver covers the lock, displays turn off at this setting instead.\nKey presses or pointer movement wake displays only if [your Hyprland config](file:hypr%2Fhyprland.lua) allows it.\n[Power in System Settings](page:vgs.power) shows both options. Some displays do not wake.",
+      "label": "Turn displays off after",
+      "info": "While locked, displays turn off after 10 seconds without input. Never keeps them on.\nWhile the screensaver covers the lock, displays turn off at this setting instead.\nKey presses or pointer movement wake displays only if [your Hyprland config](file:hypr%2Fhyprland.lua) allows it.\nSome displays do not wake.",
       "unit": "seconds",
       "min": 0,
       "max": 7200,
@@ -214,9 +214,10 @@
         { "value": 3600 }
       ],
       "allowCustom": true,
-      "group": "Displays"
+      "group": "When idle"
     },
     "sleepAfterSeconds": {
+      "page": "vgs.power",
       "type": "number",
       "label": "Sleep after",
       "unit": "seconds",
@@ -232,18 +233,21 @@
         { "value": 10800 }
       ],
       "allowCustom": true,
-      "group": "Sleep",
+      "group": "When idle",
       "problem": "sleepProblem"
     },
     "sleepAction": {
+      "page": "vgs.power",
       "type": "string",
       "label": "Sleep action",
+      "hideEmpty": true,
       "optionsFrom": "sleepActions",
       "placeholder": "No action",
-      "group": "Sleep",
+      "group": "Buttons and sleep",
       "shownWhen": "hibernate"
     },
     "lowThreshold": {
+      "page": "vgs.power",
       "type": "number",
       "label": "Low battery alert",
       "unit": "%",
@@ -265,6 +269,7 @@
       "shownWhen": "battery"
     },
     "criticalThreshold": {
+      "page": "vgs.power",
       "type": "number",
       "label": "Critical battery alert",
       "unit": "%",
@@ -286,6 +291,7 @@
       "shownWhen": "battery"
     },
     "chargerProfile": {
+      "page": "vgs.power",
       "type": "enum",
       "label": "When charging",
       "options": [
@@ -297,6 +303,7 @@
       "shownWhen": "profiles"
     },
     "batteryProfile": {
+      "page": "vgs.power",
       "type": "enum",
       "label": "On battery",
       "options": [
@@ -308,17 +315,19 @@
       "shownWhen": "profiles"
     },
     "barProfile": {
+      "page": "vgs.power",
       "type": "boolean",
       "label": "Show profile in bar",
       "group": "Power profiles",
       "shownWhen": "profiles"
     },
     "wakeOnLan": {
+      "page": "vgs.power",
       "type": "boolean",
       "label": "Wake on LAN",
       "description": "A connection in use gets the change the next time it connects",
       "info": "Another device on the same wired network can wake this computer from sleep.",
-      "group": "Network",
+      "group": "Wake",
       "shownWhen": "ethernet",
       "problem": "wakeOnLanProblem"
     }

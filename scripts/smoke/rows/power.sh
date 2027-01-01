@@ -46,52 +46,32 @@
 # one Field, lists the profiles the daemon offers as icon tiles with the
 # active one marked, and follows the daemon to a shorter list; keyboard
 # selection in the panel chooses Performance and writes the current source setting;
-# Power's section in System Settings draws the idle timeline of two stage
-# owner fixtures built at run time, acme.power-dim and acme.power-away,
-# one row per stage of the core's record in its order with its default
-# time and a page reference to the field that sets it, which a real click
-# opens in Settings at that field, save the lock, whose row is the lock
-# owner's Lock after editor with the screensaver's time offered as
-# Immediately; it warns once the lock is set below the screensaver and no
-# other row does; Immediately picked by keys stores the screensaver's time
-# in the lock owner's row, which the owner's page and Screensaver's
-# reference row read, a write through Screensaver's row reaches the
-# timeline, a later screensaver time moves only the offer, a field drawn
-# before its owner's manifest changed is refused as stale, and an owner
-# turned off keeps the row locked with its write refused; with the
-# fixtures gone and the shipped lock on, a custom time and Never picked
-# by keys in each of the lock's three editors, the timeline row, Lock's
-# own page and Screensaver's Lock after row, read the same on the other
-# two and in the saved file, and a value past the lock's maximum and a
-# write the read-only file refuses, through the pane's and the Settings
-# page's routes, each draw the shared error under the row and change no
-# saved byte or plugin setting; the section
-# draws Power's display field and four battery fields with the profiles
+# Power draws the five idle stages and writes a borrowed time through its
+# owner. The lock snapshots the screensaver time, warns about early locking,
+# refuses stale and disabled owners, and offers Turn on when the owner is off.
+# The shipped lock accepts fractional minutes, Never and custom times. A
+# direct reference opens Power, and a disabled destination returns the field
+# to the plugin. Refused writes leave the saved bytes and settings intact.
+# The section draws Power's display field and four battery fields with the profiles
 # service, and no install offer for it; a click on an On battery segment
 # and Down and Return in Low battery alert's list store the value picked
 # and the control marks it; a
 # plug change applies the remembered charger profile; with a battery a
-# click on barProfile's Settings switch shows the
-# widget's profile item beside the battery with no restart, and a second
-# click hides it; removing the display
-# battery hides the widget's battery part again; Power's Settings tab draws
-# its four battery fields and barProfile's field with a battery,
-# none of them with no battery and all four again once the display battery is back; with a battery and no
-# profiles service the section and the Settings tab draw the two alert
-# fields alone, and no barProfile field; once a scan misses the service the section offers its
-# install, whose press raises the requirement notice for it; all four show
-# once a profiles service starts; with no
+# click on barProfile's switch shows the profile beside the battery and a
+# second click hides it. Power shows four battery fields with a battery,
+# none without it, and only the alerts without the profiles service.
+# A missing service offers Install and a press raises the requirement notice.
+# All four show once a profiles service starts; with no
 # battery a bar pick
 # sets the profile and remembers no setting, a source change keeps that
 # pick, and with a battery a pick remembers the current source's; a
 # profile service that starts after the plugin is read; and so is one a
 # scan finds while the watch reports nothing, as after a package install;
-# with no wired device the service publishes ethernet absent and neither
-# the section nor the Settings tab draws Wake on LAN; with the mock's wired
-# devices it draws in both and writes nothing until a click on its switch,
+# with no wired device the service publishes ethernet absent and hides
+# Wake on LAN. With wired devices the switch appears in Power alone,
 # which writes magic only to a wired connection the nmcli stand-in reads
 # another value from, never the Wi-Fi one; a write the stand-in refuses
-# shows under the switch in both views until a later pass succeeds; a second click
+# shows under the switch until a later pass succeeds; a second click
 # writes none to each wired connection; and the field hides again once
 # NetworkManager no longer manages the devices. Two orders of a profile write
 # are held with the barrier: a profile asked for while a write runs is
@@ -153,7 +133,7 @@
 # battery and deliberate disable clear it. The other preferences stay
 # unchanged. Scope cases observe every stage under the two options.
 # power_stay_awake_controls plants missed release, missed persistence and unrelated writes.
-# Power button and lid choices write only Settings until Apply opens the
+# Power button and lid choices save in Power until Apply opens the
 # core terminal. The terminal records argv, and fake systemd replies test
 # the fresh applied reading without sending power events.
 # loads: scripts/smoke/rows/device-fakes.sh -- state another row leaves
@@ -367,19 +347,7 @@ power_wake_writes() { [[ -s $power_gdbus_calls ]] && py_reply 'import json,sys
 runs=[json.loads(line) for line in sys.stdin]
 print(json.dumps(sorted({(run[run.index("--object-path")+1], run[-1]) for run in runs if "org.freedesktop.DBus.Properties.Set" in run and "WakeAllowed" in run})))' <"$power_gdbus_calls" || echo '[]'; }
 power_exists() { [[ -e $1 ]] && echo yes || echo no; }
-# power_battery_fields: which of the four battery settings Power's Settings
-# tab draws, as the sorted schema keys whose label a Field of the Settings
-# window shows. The keys are listed here, not read from the manifest's
-# shownWhen, so a field that loses its condition still counts. The same
-# read must hold a field with no condition, drawn for Power with or
-# without a battery, else it prints page-absent: an empty list then means a drawn Settings tab without the
-# battery fields, not a blank page or another tab.
 power_battery_keys='["batteryProfile", "chargerProfile", "criticalThreshold", "lowThreshold"]'
-power_battery_fields() { ipc smoke itemTexts window vgs.settings Field | py_reply 'import json,re,sys
-schema = json.load(open(sys.argv[1]))["schema"]
-anchors = {s["label"].lower() for s in schema.values() if "shownWhen" not in s and "label" in s}
-drawn = {t.lower() for row in json.load(sys.stdin) for t in row}
-print(json.dumps(sorted(k for k in json.loads(sys.argv[2]) if schema[k]["label"].lower() in drawn)) if anchors & drawn else "page-absent")' "$repo/shell/plugins/vgs.power/manifest.json" "$power_battery_keys"; }
 power_alert_keys='["criticalThreshold", "lowThreshold"]'
 # power_pane_fields: which of the same four settings Power's section in
 # System Settings draws, as the sorted keys whose label a Field of the
@@ -388,24 +356,28 @@ power_pane_fields() { ipc smoke itemTexts window vgs.power Field | py_reply 'imp
 schema = json.load(open(sys.argv[1]))["schema"]
 drawn = {t.lower() for row in json.load(sys.stdin) for t in row}
 print(json.dumps(sorted(k for k in json.loads(sys.argv[2]) if schema[k]["label"].lower() in drawn)))' "$repo/shell/plugins/vgs.power/manifest.json" "$power_battery_keys"; }
-# Indexes of the display, sleep, alert and profile lists under test, in
-# the order drawn. Other choices have their own checks.
+# Read each visible list by setting key. When idle stands above Battery
+# alerts, but its loaded editors can come last in the descendant walk.
 power_pane_choices() { ipc smoke itemValues window vgs.power Select currentIndex,visible,Accessible.name | py_reply 'import json,sys
 schema = json.load(open(sys.argv[1]))["schema"]
 keys = ("displayOffSeconds", "sleepAfterSeconds", "lowThreshold", "criticalThreshold", "chargerProfile", "batteryProfile")
-labels = {schema[key]["label"] for key in keys}
-print(json.dumps([r["currentIndex"] for r in json.load(sys.stdin) if r["visible"] and r["Accessible.name"] in labels]))' "$repo/shell/plugins/vgs.power/manifest.json"; }
+labels = {schema[key]["label"]: key for key in keys}
+choices = {}
+for row in json.load(sys.stdin):
+    key = labels.get(row["Accessible.name"])
+    if row["visible"] and key is not None:
+        if key in choices:
+            sys.exit("duplicate Power choice: " + key)
+        choices[key] = row["currentIndex"]
+print(json.dumps(choices, sort_keys=True))' "$repo/shell/plugins/vgs.power/manifest.json"; }
 power_pane_list_open() { ipc smoke itemValues window vgs.power Select listOpen | py_reply 'import json,sys; print(any(r["listOpen"] for r in json.load(sys.stdin)))'; }
 
 # The message kind (ValueSourceRow) of Power's Key press wake and Pointer
 # movement wake rows.
 power_display_wake_messages() {
-  local label kind kinds=()
-  for label in "Key press wake" "Pointer movement wake"; do
-    kind="$(ipc smoke readMatchingDescendant window vgs.power ValueSourceRow label "$label" messageKind)" || return
-    kinds+=("$kind")
-  done
-  printf '[%s, %s]\n' "${kinds[@]}"
+  ipc smoke itemValues window vgs.power ValueSourceRow label,messageKind,visible | py_reply 'import json,sys
+rows = {r["label"]: r["messageKind"] for r in json.load(sys.stdin) if r["visible"]}
+print(json.dumps([rows.get(label, "hidden") for label in ("Key press wake", "Pointer movement wake")]))'
 }
 
 power_display_wake_check() {
@@ -418,10 +390,10 @@ power_display_wake_check() {
     expect_poll "Power reads each effective prerequisite ($key_state/$pointer_state)" "[\"$key_state\", \"$pointer_state\"]" power_display_wake_read
     expect_poll "only a disabled prerequisite names the user's Hyprland config ($key_state/$pointer_state)" "[$key_kind, $pointer_kind]" power_display_wake_messages
   done <<'DISPLAY_WAKE'
-true true enabled enabled "" ""
+true true enabled enabled "hidden" "hidden"
 false false disabled disabled "overridden" "overridden"
-true false enabled disabled "" "overridden"
-false true disabled enabled "overridden" ""
+true false enabled disabled "hidden" "overridden"
+false true disabled enabled "overridden" "hidden"
 DISPLAY_WAKE
   expect "the user's disabled prerequisites reload before the transport refusal" ok power_display_wake_set false false
   expect_poll "Power reads both disabled before another reload" '["disabled", "disabled"]' power_display_wake_read
@@ -470,16 +442,9 @@ power_field_pick() {
   (( now > frames )) || { echo "power_field_pick: the window drew no frame after the reveal" >&2; return 1; }
   click_scoped_in "window:$1" window "$3" Field "$4" "$5" "$6"
 }
-power_install_shown() { [[ $(ipc smoke windowGeometry window vgs.power RowAction "Install power profiles") == \[* ]] && echo yes || echo no; }
+power_install_shown() { [[ $(ipc smoke scopedWindowGeometry window vgs.power Field "Power profiles" Button "Install") == \[* ]] && echo yes || echo no; }
 power_wake_lifecycle() {
   ipc smoke setupLifecycleRead "$1" | jq -r 'if .manager == .scoped then .manager.startState else "disagrees" end'
-}
-power_wake_plain() { # ID READING
-  local label badge action
-  label="$(ipc smoke scopedWindowGeometry window "$1" Field 'Wake sources' Label "$2")" || return 1
-  badge="$(ipc smoke scopedWindowGeometry window "$1" Field 'Wake sources' Badge "$2")" || return 1
-  action="$(ipc smoke scopedWindowGeometry window "$1" Field 'Wake sources' Button Allow)" || return 1
-  [[ $label == \[* && $badge == absent && $action == absent ]] && echo plain || echo mismatch
 }
 # power_wake_unavailable ID: `reason` while pane ID's Wake sources field
 # draws its label and the blocker's cause under it, and no other text: no
@@ -492,13 +457,6 @@ blocker, texts = map(json.loads, sys.argv[1:])
 fields = [row for row in texts if row and row[0] == "Wake sources"]
 cause = "" if blocker is None or blocker["state"] != "unavailable" else blocker["explanation"]
 print("reason" if cause and fields == [["Wake sources", cause]] else json.dumps([cause, fields]))' "$blocker" "$texts"
-}
-power_wake_modal_link() {
-  ipc smoke setupWarningModal window vgs.power 'Wake sources' | jq -ce '.links[] | select(.[2]>0 and .[3]>0)'
-}
-power_wake_modal_ready() { power_wake_modal_link >/dev/null && echo yes || echo no; }
-power_wake_destination() {
-  ipc smoke setupWarningDestination vgs.settings wakeSources | jq -c '.key == "wakeSources" and .referenced'
 }
 power_fake_usb_permission() {
   local attribute="$devices_sysfs_root/bus/usb/devices/usb99/power/wakeup" value
@@ -516,29 +474,34 @@ power_wake_failure_reason_matches() {
     '$blocker.state == "unavailable" and $blocker.explanation != "" and $blocker.pageReference == null and ($hint | startswith("[")) and
      any($rows[]; .key == "wakeSources" and (.lines | index($blocker.explanation) != null) and all(.buttons[]; .enabled | not))'
 }
+power_wake_visible() {
+  ipc smoke itemValues window vgs.power Field label,visible | py_reply 'import json,sys; print(sum(row["visible"] and row["label"] == "Wake sources" for row in json.load(sys.stdin)))'
+}
+power_wake_attention() {
+  ipc smoke setupRows window vgs.settings | py_reply 'import json,sys; print(sum(row["key"] == "wakeSources" for row in json.load(sys.stdin)))'
+}
+power_wake_allow() {
+  [[ $(ipc smoke scopedWindowGeometry window vgs.power Field "Wake sources" Button Allow) == \[* ]] && echo true || echo false
+}
 power_wake_setup_guidance() {
-  local point x y tree="$sandbox/power-wake-failure"
+  local tree="$sandbox/power-wake-failure"
   devices_usb_wake disabled
   rescan "Power rereads the disabled permission on the fake USB hub"
   expect_poll "Wake sources has a reported setup step" needed power_wake_step
   expect_poll "the mounted Power pane agrees with the manager service lifecycle" running power_wake_lifecycle vgs.power
-  expect_poll "Wake sources has a plain readiness reading, no chip or duplicate Allow" plain power_wake_plain vgs.power 'Not allowed yet'
-  terminal_stand_in
-  terminal_ready "Wake Setup navigation"
+  expect_poll "Wake sources offers Allow in the pane" true power_wake_allow
   expect "the fake hub starts with wake permission disabled" disabled power_fake_usb_permission
-  expect "there is no system action in flight" idle key_idle core/system
-  forget_record
-  power_pane_pick 'Wake sources' IconButton 'Setup needed for Wake sources' || { fail "the Wake sources warning could not be opened"; return 1; }
-  expect_poll "the warning dialog offers a laid-out Setup link" yes power_wake_modal_ready
-  point="$(at_centre vgs:dialog "$(power_wake_modal_link)")" || { fail "the Wake sources link has no position"; return 1; }
-  read -r x y <<<"$point"
-  click "$x" "$y" || fail "clicking the Wake sources link failed"
-  expect_poll "the warning opens Power's own page, not System Settings" '"vgs.power/Settings"' ipc smoke readInstance window vgs.settings shownPage
-  expect_poll "the exact Wake sources row receives the reveal mark" true power_wake_destination
-  expect "following the link starts no system action" idle key_idle core/system
-  expect "no Allow terminal was launched" absent recorded
-  expect "following the link leaves the actual fake USB permission disabled" disabled power_fake_usb_permission
-  expect "the Settings window closes without running Allow" ok ipc shell hide window vgs.settings
+  devices_usb_wake remove
+  rescan "Power sees the empty USB inventory"
+  expect_poll "the completed probe finds no wake device" absent power_wake_step
+  expect_poll "the pane hides the absent device" 0 power_wake_visible
+  expect "Plugins opens Power for the wake check" ok ipc shell summon window vgs.settings '{"plugin":"vgs.power","tab":"Settings"}'
+  expect_poll "the absent device needs no setup" 0 power_wake_attention
+  devices_usb_wake disabled
+  rescan "the new USB device needs permission"
+  expect_poll "the new device restores the required step" 1 power_wake_attention
+  expect_poll "the pane offers Allow again" true power_wake_allow
+  expect "Plugins closes after the wake check" ok ipc shell hide window vgs.settings
   devices_usb_wake remove
   rescan "Power restores the prior fake USB inventory"
 
@@ -590,25 +553,23 @@ power_disk_allow_shown() { [[ $(ipc smoke scopedWindowGeometry window vgs.power 
 # The published Disk sleep value: [available, carries a hint].
 power_disk_unavailable() { ipc smoke statusValues vgs.power | py_reply 'import json,sys; v=json.load(sys.stdin).get("diskSleep") or {}; print(json.dumps([v.get("available", True), bool(v.get("hint"))]))'; }
 power_profiles_presence() { ipc smoke statusValues vgs.power | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin).get("profiles")))'; }
-# power_timeline: the idle timeline as the pane draws it, top to bottom:
-# each row's page reference, which LinkText reads as the link's words and
-# target, and whether the row draws a warning. A timeline row is the
-# FormRow holding its LinkText in its control slot.
-power_timeline() { ipc smoke itemValues window vgs.power LinkText text,role,parent.parent.warning | py_reply 'import json,sys
-rows = [r for r in json.load(sys.stdin) if r["role"] == "value" and "](page:" in r["text"]]
-print("warning-unreadable" if any("parent.parent.warning" not in r for r in rows) else json.dumps([[r["text"], r["parent.parent.warning"] != ""] for r in rows]))'; }
+# Each stage has its own list, including owners with no preset declarations.
+power_time_lists() {
+  ipc smoke itemValues window vgs.power Select Accessible.name,currentText,visible | py_reply 'import json,sys
+labels = {"Dim displays after", "Screensaver after", "Lock after", "Turn displays off after", "Sleep after"}
+print(json.dumps([row["currentText"] for row in json.load(sys.stdin) if row["visible"] and row["Accessible.name"] in labels]))'
+}
+# The ordered stages report their stored seconds and whether a warning shows.
+power_timeline() { ipc smoke itemValues window vgs.power IdleTimeField field.stage,value,warning | py_reply 'import json,sys
+print(json.dumps([[r["field.stage"], r["value"], bool(r["warning"])] for r in json.load(sys.stdin)]))'; }
 # power_lock_editor HOST ID: each Lock after editor the surface draws, as
 # [value, the warning it reads, the Immediately time, the owner's reason,
-# the owner]; Settings draws one per page row of the lock stage.
+# the owner].
 power_lock_editor() { ipc smoke itemValues "$1" "$2" IdleTimeField value,warning,field.immediately,field.reason,field.plugin,field.stage | py_reply 'import json,sys
 print(json.dumps([[r["value"], r["warning"], r["field.immediately"], r["field.reason"], r["field.plugin"]] for r in json.load(sys.stdin) if r["field.stage"] == "lock"]))'; }
-# power_lock_owner HOST ID: each Lock after editor as [value, the owner's
-# reason, the owner], whatever another screensaver stage owner offers.
-power_lock_owner() { ipc smoke itemValues "$1" "$2" IdleTimeField value,field.reason,field.plugin,field.stage | py_reply 'import json,sys
-print(json.dumps([[r["value"], r["field.reason"], r["field.plugin"]] for r in json.load(sys.stdin) if r["field.stage"] == "lock"]))'; }
 # The text the timeline's Lock after list reads, and whether it is locked.
 power_lock_list() { ipc smoke itemValues window vgs.power Select currentText,lock.locked,Accessible.name | py_reply 'import json,sys
-rows = [r for r in json.load(sys.stdin) if r["Accessible.name"] == r["currentText"]]
+rows = [r for r in json.load(sys.stdin) if r["Accessible.name"] == "Lock after"]
 print(json.dumps([[r["currentText"], r["lock.locked"]] for r in rows]))'; }
 # power_saved_setting ID KEY: plugin ID's KEY as the saved file holds it,
 # null when unset.
@@ -629,7 +590,7 @@ power_lock_problem() { ipc smoke itemValues "$1" "$2" IdleTimeField value,proble
 print(json.dumps([[r["value"], r["problem"]] for r in json.load(sys.stdin) if r["field.stage"] == "lock"]))'; }
 # power_lock_problem_want SECONDS REPLY: power_lock_problem's reading of one
 # editor at SECONDS that draws the line the shared mapper (Reply.line) gives
-# REPLY, as both the Settings page and Power's pane map a refusal.
+# REPLY, as Power maps a refusal.
 power_lock_problem_want() {
   local line
   line="$(node -e 'const { load } = require(process.argv[1]); console.log(load(process.argv[2]).line(process.argv[3]));' "$repo/bin/lib/qml-library.js" "$repo/shell/Commons/Reply.js" "$2")" || return 1
@@ -654,11 +615,11 @@ power_lock_choose() {
   type_keys "${keys[@]}" -k Return || { fail "typing in $id's Lock after list failed"; return 0; }
   expect_poll "Return closes $id's Lock after list" False power_list_open_in "$id"
 }
-# power_lock_custom ID SECONDS: Tab from the Lock after list of ID to the
-# custom number field, replace its text with SECONDS and commit it.
+# power_lock_custom ID MINUTES: Tab from Lock after to the custom field,
+# replace its text with MINUTES and commit it.
 # Each Tab waits for the keys to move, so none is sent past the field.
 power_lock_custom() {
-  local id="$1" seconds="$2" focus next
+  local id="$1" minutes="$2" focus next
   focus="$(ipc smoke activeFocusItem window "$id")" || { fail "the keys in $id are unreadable"; return 0; }
   for _ in 1 2 3 4 5 6; do
     [[ $focus == '["DraftField",'* ]] && break
@@ -672,28 +633,18 @@ power_lock_custom() {
     focus="$next"
   done
   [[ $focus == '["DraftField",'* ]] || { fail "Tab from $id's Lock after list reached no custom field: $focus"; return 0; }
-  type_keys -M ctrl -k a -m ctrl "$seconds" -k Return || fail "typing in $id's custom Lock after field failed"
+  type_keys -M ctrl -k a -m ctrl "$minutes" -k Return || fail "typing in $id's custom Lock after field failed"
 }
-# power_lock_drawn HOST ID: power_lock_owner's readings, each once, so it
-# reads one entry exactly when every editor the surface draws agrees.
-power_lock_drawn() { ipc smoke itemValues "$1" "$2" IdleTimeField value,field.reason,field.plugin,field.stage | py_reply 'import json,sys
-rows = {json.dumps([r["value"], r["field.reason"], r["field.plugin"]]) for r in json.load(sys.stdin) if r["field.stage"] == "lock"}
-print(json.dumps([json.loads(r) for r in sorted(rows)]))'; }
-# power_lock_seen WHAT SECONDS: after WHAT, SECONDS is the lock's time on
-# Power's timeline, Lock's own page, Screensaver's Lock after row and in the
-# saved file. It leaves Settings on Screensaver's page.
+power_reference_count() {
+  ipc smoke readDescendant window vgs.settings PluginPage fieldRows | py_reply 'import json,sys; print(sum(row["reference"] for row in json.load(sys.stdin)))'
+}
+power_local_lock_count() {
+  ipc smoke itemValues window vgs.settings IdleTimeField field.stage,visible,inMinutes | py_reply 'import json,sys; print(sum(row["visible"] and row["inMinutes"] and row["field.stage"] == "lock" for row in json.load(sys.stdin)))'
+}
 power_lock_seen() {
-  local want="[[$2, \"\", \"vgs.lock\"]]"
-  expect_poll "$1: the timeline reads $2" "$want" power_lock_drawn window vgs.power
-  expect "$1: Settings opens on Lock's page" ok ipc shell summon window vgs.settings '{"plugin":"vgs.lock","tab":"Settings/idleLockSeconds"}'
-  expect_poll "$1: Settings shows Lock's Lock after field" '"vgs.lock" "idleLockSeconds"' power_settings_reveal
-  expect_poll "$1: Lock's page reads $2" "$want" power_lock_drawn window vgs.settings
-  expect "$1: Settings opens on Screensaver's page" ok ipc shell summon window vgs.settings '{"plugin":"vgs.screensaver","tab":"Settings/stage:lock"}'
-  expect_poll "$1: Settings shows Screensaver's Lock after row" '"vgs.screensaver" "stage:lock"' power_settings_reveal
-  expect_poll "$1: Screensaver's row reads $2" "$want" power_lock_drawn window vgs.settings
+  expect_poll "$1: Power reads $2" "[[$2, \"\", 0, \"\", \"vgs.lock\"]]" power_lock_editor window vgs.power
   expect_poll "$1: the saved file holds $2" "$2" power_saved_setting vgs.lock idleLockSeconds
 }
-power_settings_reveal() { echo "$(ipc smoke readInstance window vgs.settings page) $(ipc smoke readDescendant window vgs.settings PluginPage revealing)"; }
 power_battery_presence() { ipc smoke statusValues vgs.power | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin).get("battery")))'; }
 power_hold_next_set() {
   power_unlink "$power_set_held"
@@ -764,25 +715,7 @@ for c in json.load(sys.stdin)[int(sys.argv[1]):]:
 print(json.dumps(dict(sorted(out.items()))))' "$1"; }
 # power_wol_written FROM: the connections written since nmcli call FROM.
 power_wol_written() { power_wol_writes "$1" | py_reply 'import json,sys; print(json.dumps(sorted(json.load(sys.stdin))))'; }
-# power_page_field KEY: whether Power's Settings tab draws the field of
-# schema KEY, by its manifest label, anchored on a field with no condition
-# as power_battery_fields is.
-power_page_field() { ipc smoke itemTexts window vgs.settings Field | py_reply 'import json,re,sys
-schema = json.load(open(sys.argv[1]))["schema"]
-anchors = {s["label"].lower() for s in schema.values() if "shownWhen" not in s and "label" in s}
-label = schema[sys.argv[2]]["label"].lower()
-drawn = {t.lower() for row in json.load(sys.stdin) for t in row}
-print(("shown" if label in drawn else "hidden") if anchors & drawn else "page-absent")' "$repo/shell/plugins/vgs.power/manifest.json" "$1"; }
 power_wol_click() { power_pane_pick "Wake on LAN" Switch ""; }
-# power_page_switch_click KEY: a click on the switch of schema KEY's field
-# on Power's Settings tab, found by its manifest label.
-power_page_switch_click() {
-  local label
-  label="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["schema"][sys.argv[2]]["label"])' "$repo/shell/plugins/vgs.power/manifest.json" "$1")" || return 1
-  power_revealed "$(ipc smoke revealScopedText window vgs.settings Field "$label" Switch "")" || return 1
-  click_scoped_in "window:Plugins" window vgs.settings Field "$label" Switch ""
-}
-
 power_wake_on_lan() {
   local base conn
   device_reply nmcli 0 $'wol-wired-a:802-3-ethernet\nwol-wifi:802-11-wireless\nwol-wired-b:802-3-ethernet' -t -f UUID,TYPE connection show
@@ -800,15 +733,9 @@ power_wake_on_lan() {
   power_wol_net wired >/dev/null || return
   expect_poll "with a wired device the service publishes ethernet present" '"present"' power_wol_presence
   expect_poll "with a wired device the section draws Wake on LAN off" off power_wol_field
-  expect "Settings opens on Power's Settings tab with a wired device" ok ipc shell summon window vgs.settings '{"plugin":"vgs.power","tab":"Settings"}'
-  expect_poll "with a wired device Settings draws Wake on LAN" shown power_page_field wakeOnLan
-  power_page_switch_click wakeOnLan || fail "the click on Wake on LAN's Settings switch failed"
+  power_wol_click || fail "the click on Wake on LAN failed"
   expect_poll "a click on Wake on LAN's switch stores it on" true power_setting wakeOnLan
-  expect_poll "the refused write shows under the Settings switch" error power_wol_error vgs.settings
-  expect "System Settings opens on the refused Wake on LAN write" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
   expect_poll "the refused write shows under the System Settings switch" error power_wol_error
-  expect "Settings hides before the second Wake on LAN click" ok ipc shell hide window vgs.settings
-  expect_poll "Settings unmaps before the second Wake on LAN click" 0 window_count Plugins
   # The error is published once the pass ends, so every write before it,
   # those the devices' arrival would have made included, is on record.
   expect "nothing is written before the switch is set, and on writes magic only where a connection holds another value" \
@@ -820,14 +747,9 @@ power_wake_on_lan() {
   expect "off writes none to each wired connection and nothing to the Wi-Fi one" \
     '{"wol-wired-a": ["none"], "wol-wired-b": ["none"]}' power_wol_writes "$base"
   expect_poll "the section draws Wake on LAN off again" off power_wol_field
-  expect "Settings opens on Power's Settings tab after the successful write" ok ipc shell summon window vgs.settings '{"plugin":"vgs.power","tab":"Settings"}'
-  expect_poll "with a wired device Settings draws Wake on LAN" shown power_page_field wakeOnLan
-  expect_poll "a pass the stand-in takes clears the Settings error" clear power_wol_error vgs.settings
   power_wol_net unmanage >/dev/null || fail "power: the mock marks its wired devices unmanaged"
   expect_poll "with only unmanaged wired devices the service publishes ethernet absent" '"absent"' power_wol_presence
-  expect_poll "with only unmanaged wired devices Settings draws no Wake on LAN" hidden power_page_field wakeOnLan
   expect_poll "with only unmanaged wired devices the section draws no Wake on LAN" hidden power_wol_field
-  expect "the Settings window hides after Wake on LAN" ok ipc shell hide window vgs.settings
   expect "System Settings hides after Wake on LAN" ok ipc shell hide window vgs.system
   expect "disabling vgs.power after Wake on LAN is allowed" ok ipc shell setPluginEnabled vgs.power false
 
@@ -945,13 +867,14 @@ power_buttons_check() {
   local action_failures hash
   local override="$devices_system_root/etc/systemd/logind.conf.d/60-vgs-power-key.conf"
   local record="$devices_system_root/var/lib/vgshell/system/power-key"
-  expect "Settings opens Power's saved button choices" ok ipc shell summon window vgs.settings '{"plugin":"vgs.power","tab":"Settings"}'
+  expect "Power opens its saved button choices" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
+  expect_poll "Power is mounted for button choices" '["vgs.power"]' window_panes
   expect_poll "the default power button choice needs no Apply" '[false, null]' power_button_action
-  expect_poll "an input lid exposes its Settings field" shown power_sleep_field vgs.settings lidAction
+  expect_poll "an input lid exposes its field" shown power_sleep_field vgs.power lidAction
   terminal_stand_in
   terminal_ready "power button choice"
   forget_record
-  settings_press --type Select "Shut down" Field "Power button" || fail "the power button choice did not open"
+  power_pane_pick "Power button" Select "Shut down" || fail "the power button choice did not open"
   type_keys -k Home -k Down -k Return || fail "choosing Sleep for the power button failed"
   expect_poll "choosing Sleep saves suspend" '"suspend"' power_setting powerKeyAction
   expect_poll "the saved change offers Apply with its current value" '[true, "suspend"]' power_button_action
@@ -960,7 +883,7 @@ power_buttons_check() {
   expect "saving a choice writes no privileged override" absent power_button_override
   hold_runs
   action_failures="$failures"
-  settings_press --type Button Apply Field "Power button choice" || fail "the Apply press failed"
+  power_pane_pick "Power button" Button Apply || fail "the Apply press failed"
   expect_poll "Apply opens the existing core TUI with the saved suspend value" \
     "$(core_words core/system "System setup" org.vgs.tui system apply power-key suspend)" recorded
   expect_poll "the saved choice terminal stays live until released" busy key_idle core/system
@@ -972,21 +895,21 @@ power_buttons_check() {
   expect_run_end "the button choice core/system run ends" core/system
   expect_poll "terminal completion refreshes the core's applied button policy" '"suspend"' lent system.steps.power-key.value
   expect_poll "fresh applied state withdraws Apply" '[false, null]' power_button_action
-  settings_details
+  expect "Settings opens for the read-only button policy" ok ipc shell summon window vgs.settings '{"plugin":"vgs.power","tab":"Details"}'
   expect_poll "Details reports the applied power button choice read-only" '"Sleep"' \
     ipc smoke readMatchingDescendant window vgs.settings StatusLine label "Power button applied" text
-  settings_tab_click Settings || fail "the click on Power's Settings tab failed"
-  expect_poll "the saved button controls return to Settings" Settings settings_tab_text
+  expect "Settings hides after the applied reading" ok ipc shell hide window vgs.settings
+  expect_poll "System Settings is available for the remaining choices" '["vgs.power"]' window_panes
   forget_record
-  settings_press --type Select "Sleep" Field "Power button" || fail "the saved power button choice did not open"
+  power_pane_pick "Power button" Select "Sleep" || fail "the saved power button choice did not open"
   type_keys -k Home -k Return || fail "reselecting Shut down for the power button failed"
   expect_poll "reselecting Shut down saves the explicit poweroff value" '"poweroff"' power_setting powerKeyAction
   expect_poll "the default power button choice remains applicable" '[true, "poweroff"]' power_button_action
-  settings_press --type Select "Sleep" Field "Close the lid" || fail "the lid choice did not open"
+  power_pane_pick "Close the lid" Select "Sleep" || fail "the lid choice did not open"
   type_keys -k End -k Return || fail "choosing Do nothing for the lid failed"
   expect_poll "choosing Do nothing saves ignore for the lid" '"ignore"' power_setting lidAction
   expect_poll "the saved lid choice offers Apply" '[true, "ignore"]' power_button_action lidSwitch
-  settings_press --type Select "Do nothing" Field "Close the lid" || fail "the saved lid choice did not open"
+  power_pane_pick "Close the lid" Select "Do nothing" || fail "the saved lid choice did not open"
   type_keys -k Home -k Return || fail "reselecting Sleep for the lid failed"
   expect_poll "reselecting Sleep saves the explicit suspend value" '"suspend"' power_setting lidAction
   expect_poll "the default lid choice matches its live value" '[false, null]' power_button_action lidSwitch
@@ -1000,13 +923,14 @@ power_buttons_check() {
   hash="$(sha256sum -- "$override")" || { fail "the fake Power override could not be hashed"; return 1; }
   (set -o noclobber; printf 'uid=%s\nvalue=suspend\ndropin=%s\n' "$UID" "${hash%% *}" >"$record")
   system_logind_fixture
-  expect "Power requests a fresh policy reading" ok ipc smoke invokeInstanceArgs window vgs.settings refreshChoices '{"args":["vgs.power","keyActions"]}'
+  power_pane_pick "Power button" Select "Shut down" || fail "the action list could not refresh"
+  type_keys -k Escape || fail "closing the refreshed action list failed"
   expect_poll "the core reports the default live with policy still to reconcile" '"reconcile"' lent system.steps.power-key.reason
   expect "the ready default is live before recovery" poweroff power_button_live
   expect_poll "the matching live value still offers Apply for owned recovery" '[true, "poweroff"]' power_button_action
   hold_runs
   action_failures="$failures"
-  settings_press --type Button Apply Field "Power button choice" || fail "the default Apply press failed"
+  power_pane_pick "Power button" Button Apply || fail "the default Apply press failed"
   expect_poll "Apply sends the explicit default through the existing core TUI" \
     "$(core_words core/system "System setup" org.vgs.tui system apply power-key poweroff)" recorded
   expect_poll "the default choice terminal stays live until released" busy key_idle core/system
@@ -1017,7 +941,7 @@ power_buttons_check() {
   expect_run_end "the default button choice core/system run ends" core/system
   expect_poll "default completion refreshes the core's reconciled button policy" '"live"' lent system.steps.power-key.reason
   expect_poll "the restored default matches without Apply" '[false, null]' power_button_action
-  settings_page_close vgs.power
+  expect "Power hides after the button checks" ok ipc shell hide window vgs.system
 }
 power_sleep_problem() { ipc smoke statusValues vgs.power | py_reply 'import json,sys; value=json.load(sys.stdin).get("sleepProblem"); print("reported" if isinstance(value,str) and value.strip() else "clear")'; }
 power_sleep_field() { # PLUGIN KEY: a drawn field, with the timer anchoring the page
@@ -1046,11 +970,12 @@ power_sleep_after_idle() {
   expect "Settings opens for the sleep setting" ok ipc shell summon window vgs.settings '{"plugin":"vgs.power","tab":"Settings"}'
   : >"$power_gdbus_calls"
   expect "Power enables behind its sleep transport fence" ok ipc shell setPluginEnabled vgs.power true
+  expect_poll "Power's plugin page holds no second idle editor" '[]' ipc smoke itemValues window vgs.settings IdleTimeField field.stage
+  expect_poll "Power offers one destination for all its fields" '["vgs.power"]' ipc smoke readDescendant window vgs.settings PluginPage destinations
   expect "the display timer is Never during sleep checks" ok power_idle_set vgs.power displayOffSeconds 0
   expect_poll "only suspend is offered without hibernation support" '["suspend"]' power_sleep_choices
   expect_poll "button choices omit hibernate without a yes from logind" '[["poweroff", "suspend", "ignore"], ["suspend", "ignore"]]' power_button_choices
   expect_poll "hibernation support reads absent" absent power_sleep_presence
-  expect_poll "Settings hides the unsupported action field" hidden power_sleep_field vgs.settings sleepAction
   expect "System Settings opens the Sleep section" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
   expect_poll "the pane hides the unsupported action field" hidden power_sleep_field vgs.power sleepAction
   expect "the System window hides before timer checks" ok ipc shell hide window vgs.system
@@ -1078,7 +1003,6 @@ power_sleep_after_idle() {
   expect_poll "each yes capability offers its action" '["suspend", "hibernate", "suspend-then-hibernate"]' power_sleep_choices
   expect_poll "button choices offer hibernate only after logind answers yes" '[["poweroff", "suspend", "hibernate", "ignore"], ["suspend", "hibernate", "ignore"]]' power_button_choices
   expect_poll "hibernation support reads present" present power_sleep_presence
-  expect_poll "Settings shows the supported action field" shown power_sleep_field vgs.settings sleepAction
   expect "the pane opens with hibernation supported" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
   expect_poll "the pane shows the supported action field" shown power_sleep_field vgs.power sleepAction
   expect "the pane hides before the remaining idle periods" ok ipc shell hide window vgs.system
@@ -1092,8 +1016,8 @@ power_sleep_after_idle() {
     expect "$action uses its exact noninteractive logind method" "[[\"call\", \"--system\", \"--dest\", \"org.freedesktop.login1\", \"--object-path\", \"/org/freedesktop/login1\", \"--method\", \"org.freedesktop.login1.Manager.$method\", \"false\"]]" power_sleep_calls
     expect "the $action watch stops between cases" ok power_idle_set vgs.power sleepAfterSeconds 0
   done
-  # A saved method can outlive its capability. Both existing field owners
-  # must keep that choice repairable without choosing a substitute.
+  # A saved method can outlive its capability. Power keeps it repairable
+  # without choosing a substitute.
   for action in hibernate suspend-then-hibernate; do
     expect "the supported $action is saved before capability loss" ok power_idle_set vgs.power sleepAction "\"$action\""
     printf 'no\n' >"$power_sleep_replies/CanHibernate"
@@ -1101,7 +1025,6 @@ power_sleep_after_idle() {
     expect "the existing choices refresh reads $action capability loss" ok ipc smoke invokeInstanceArgs window vgs.settings refreshChoices '{"args":["vgs.power","sleepActions"]}'
     expect_poll "only Suspend is supported after $action capability loss" '["suspend"]' power_sleep_choices
     expect "capability loss preserves the saved $action" "\"$action\"" power_setting sleepAction
-    expect_poll "Settings keeps the unsupported $action repairable" shown power_sleep_field vgs.settings sleepAction
     expect "the pane opens on the unsupported $action" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
     expect_poll "the pane keeps the unsupported $action repairable" shown power_sleep_field vgs.power sleepAction
     expect "the pane hides before the unsupported $action idle period" ok ipc shell hide window vgs.system
@@ -1112,23 +1035,11 @@ power_sleep_after_idle() {
     expect "no method substitutes for the unsupported $action" 0 power_sleep_no_call_for 2500
     expect "the refused $action remains saved" "\"$action\"" power_setting sleepAction
     expect "Never stops the unsupported $action period" ok power_idle_set vgs.power sleepAfterSeconds 0
-    if [[ $action == hibernate ]]; then
-      expect "the pane opens to repair the unsupported $action" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
-      power_pane_pick "Sleep action" Select "Saved choice" || fail "the unsupported $action chooser does not open in the pane"
-      expect_poll "the pane's existing sleep chooser opens" True power_pane_list_open
-    else
-      expect "Settings hides before mapping its repair above the pane" ok ipc shell hide window vgs.settings
-      expect_poll "the old Settings window unmaps before repair" 0 window_count Plugins
-      expect "the pane opens beside Settings' repair" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
-      expect_poll "the pane maps before the new Settings window" 1 window_count "System Settings"
-      expect "Settings opens to repair the unsupported $action" ok ipc shell summon window vgs.settings '{"plugin":"vgs.power","tab":"Settings"}'
-      expect_poll "the new Settings window maps above the pane" 1 window_count Plugins
-      settings_press --type Select "Saved choice" Field "Sleep action" || fail "the unsupported $action chooser does not open in Settings"
-      expect_poll "Settings' existing sleep chooser opens" true ipc smoke readMatchingDescendant window vgs.settings Select currentText "Saved choice" listOpen
-    fi
+    expect "the pane opens to repair the unsupported $action" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
+    power_pane_pick "Sleep action" Select "Saved choice" || fail "the unsupported $action chooser does not open in the pane"
+    expect_poll "the pane's sleep chooser opens" True power_pane_list_open
     type_keys -k Home -k Return || fail "the explicit supported sleep choice failed"
     expect_poll "the explicit choice replaces $action with Suspend" '"suspend"' power_setting sleepAction
-    expect_poll "Settings hides the repaired supported sleep choice" hidden power_sleep_field vgs.settings sleepAction
     expect_poll "the pane hides the repaired supported sleep choice" hidden power_sleep_field vgs.power sleepAction
     expect "the pane hides before the repaired sleep period" ok ipc shell hide window vgs.system
     : >"$power_gdbus_calls"
@@ -1163,6 +1074,12 @@ power_sleep_after_idle() {
   cp -- "$sandbox/power-sleep-config.json" "$config.power-sleep"
   mv -T -- "$config.power-sleep" "$config"
   expect_poll "the sleep checks restore Power disabled" False plugin_enabled vgs.power
+  expect "Power's disabled page opens" ok ipc shell summon window vgs.settings '{"plugin":"vgs.power","tab":"Settings"}'
+  expect_poll "disabled Power offers no borrowed editors" 0 power_reference_count
+  expect "a Lock reference opens the local field while Power is off" ok ipc shell summon window vgs.settings '{"plugin":"vgs.lock","tab":"Settings/idleLockSeconds"}'
+  expect_poll "the local field is available when its destination is off" '"idleLockSeconds"' ipc smoke readDescendant window vgs.settings PluginPage revealing
+  expect_poll "one local editor draws the time in minutes" 1 power_local_lock_count
+  expect "the local field closes before the display checks" ok ipc shell hide window vgs.settings
 }
 
 # The plugins row installs the fixture. A standalone Power run has no
@@ -1556,15 +1473,10 @@ power_stay_awake_controls() {
   power_move_away "$power_writes_dir"
 }
 
-# The shipped lock's one Lock after time, edited from each of its three
-# editors: Power's timeline row, Lock's own page and Screensaver's
-# reference row. Each picks a custom time and Never as a user does, and the
-# other two and the saved file read it. Then a value the owner refuses and
-# a write the disk refuses, through the pane's idleSettings route and the
-# Settings page's manager route, each draw the shared error under the row,
-# report no success and change no setting. Power is on, with no
-# screensaver stage owner on, so no Immediately is offered; times stay at
-# 300 seconds or more, or Never, so the idle lock never fires here.
+power_lock_open_visible() {
+  [[ $(ipc smoke scopedWindowGeometry window vgs.settings Field "More settings" Button Open) == \[* ]] && echo true || echo false
+}
+# The shipped lock's one editor, its saved seconds and both refusal paths.
 power_lock_shared() {
   local config="$home/.config/vgshell/shell.json" field reply settings
   cp -- "$config" "$sandbox/power-lock-config.json"
@@ -1572,48 +1484,43 @@ power_lock_shared() {
   # the lock is enabled. The saved file returns below.
   jq '.plugins = ((.plugins // [] | map(select(.id != "vgs.lock"))) + [{"id":"vgs.lock","idleLockSeconds":300,"lockBeforeSleep":false}])' "$config" >"$config.power-lock"
   mv -T -- "$config.power-lock" "$config"
-  expect "Settings opens on Lock's page for the shared edits" ok ipc shell summon window vgs.settings '{"plugin":"vgs.lock","tab":"Settings/idleLockSeconds"}'
+  expect "Settings opens on Lock's page" ok ipc shell summon window vgs.settings '{"plugin":"vgs.lock","tab":"Settings"}'
+  expect_poll "Lock has no second editor" '[]' power_lock_editor window vgs.settings
+  expect_poll "Lock offers Power once" '["vgs.power"]' ipc smoke readDescendant window vgs.settings PluginPage destinations
+  expect_poll "Lock shows an enabled Open button under More settings" true power_lock_open_visible
+  settings_press Open Field "More settings" || { fail "Lock's More settings button could not be pressed"; return 1; }
+  expect_poll "Open on Lock's page mounts Power" '["vgs.power"]' window_panes
+  expect "System Settings closes before the field reference" ok ipc shell hide window vgs.system
+  expect_poll "no pane remains before the field reference" '[]' window_panes
   expect_poll "the disabled lock reads its test inputs before it is enabled" '[300, false]' power_idle_lock_inputs
-  expect "the lock enables for the shared edits" ok ipc shell setPluginEnabled vgs.lock true
+  expect "a Lock field reference opens Power" ok ipc smoke invokeInstanceArgs window vgs.settings openPage '{"args":["vgs.lock","Settings/idleLockSeconds"]}'
+  expect_poll "the reference reaches Power" '["vgs.power"]' window_panes
+  power_pane_pick "Lock after" Button "Turn on" || fail "Lock could not be enabled"
+  expect_poll "Turn on enables Lock" True plugin_enabled vgs.lock
   expect "Settings hides before the timeline's edits" ok ipc shell hide window vgs.settings
-  expect "System Settings opens on Power's section for the shared edits" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
+  expect "Settings opens beside Power to read the effective settings" ok ipc shell summon window vgs.settings '{"plugin":"vgs.lock","tab":"Settings"}'
+  expect "Power takes focus for the shared edits" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
   expect_poll "Power's section is mounted for the shared edits" '["vgs.power"]' window_panes
   expect_poll "the timeline's Lock after row reads the stored time, with no Immediately" '[[300, "", 0, "", "vgs.lock"]]' power_lock_editor window vgs.power
 
   # The list reads Never, the seven presets and Custom…, in that order.
-  power_lock_choose "System Settings" vgs.system vgs.power "5 minutes" Down Down Down Down Down
-  power_lock_custom vgs.power 330
+  power_lock_choose "System Settings" vgs.system vgs.power "5 min" Down Down Down Down Down
+  power_lock_custom vgs.power 5.5
   power_lock_seen "a custom time on the timeline" 330
-  expect "Settings hides before the timeline's Never" ok ipc shell hide window vgs.settings
-  power_lock_choose "System Settings" vgs.system vgs.power "Custom…" Up Up Up Up Up Up Up Up
+  power_lock_choose "System Settings" vgs.system vgs.power "5.5 min" Up Up Up Up Up Up Up Up
   power_lock_seen "Never on the timeline" 0
 
-  expect "Settings opens on Lock's page for its custom time" ok ipc shell summon window vgs.settings '{"plugin":"vgs.lock","tab":"Settings/idleLockSeconds"}'
-  expect_poll "Settings shows Lock's field for its custom time" '"vgs.lock" "idleLockSeconds"' power_settings_reveal
-  power_lock_choose Plugins vgs.settings vgs.settings Never Down Down Down Down Down Down Down Down
-  power_lock_custom vgs.settings 86400
-  power_lock_seen "a custom time on Lock's page" 86400
-  expect "Settings opens on Lock's page for its Never" ok ipc shell summon window vgs.settings '{"plugin":"vgs.lock","tab":"Settings/idleLockSeconds"}'
-  expect_poll "Settings shows Lock's field for its Never" '"vgs.lock" "idleLockSeconds"' power_settings_reveal
-  power_lock_choose Plugins vgs.settings vgs.settings "Custom…" Up Up Up Up Up Up Up Up
-  power_lock_seen "Never on Lock's page" 0
+  power_lock_choose "System Settings" vgs.system vgs.power Never Down Down Down Down Down Down Down Down
+  power_lock_custom vgs.power 1439.5
+  power_lock_seen "a custom time near the maximum" 86370
+  power_lock_choose "System Settings" vgs.system vgs.power "1439.5 min" Up Up Up Up Up Up Up Up
+  power_lock_seen "Never after the custom time" 0
 
-  power_lock_choose Plugins vgs.settings vgs.settings Never Down Down Down Down Down Down Down Down
-  power_lock_custom vgs.settings 86370
-  power_lock_seen "a custom time on Screensaver's row" 86370
-  power_lock_choose Plugins vgs.settings vgs.settings "Custom…" Up Up Up Up Up Up Up Up
-  power_lock_seen "Never on Screensaver's row" 0
-
-  # Refusals: Settings stays on Screensaver's page. Each refused write
-  # leaves the saved bytes and every plugin's settings as they were.
   cp -- "$config" "$sandbox/power-lock-refused.json"
   settings="$(power_all_settings)" || { fail "power: the settings before the refused writes are unreadable"; settings=unreadable; }
   field="$(power_lock_field window vgs.power)"
   expect "the timeline's write of a time past the lock's maximum is refused by its owner" "refused: setting=idleLockSeconds want=at-most:86400" ipc smoke invokeInstanceArgs window vgs.power writeStage "{\"args\":[$field,90000]}"
   expect_poll "the timeline's row draws the shared error and keeps Never" "$(power_lock_problem_want 0 "refused: setting=idleLockSeconds want=at-most:86400")" power_lock_problem window vgs.power
-  field="$(power_lock_field window vgs.settings)"
-  expect "Screensaver's write of a time past the lock's maximum is refused by its owner" "refused: setting=idleLockSeconds want=at-most:86400" ipc smoke invokeInstanceArgs window vgs.settings writeIdleSetting "{\"args\":[\"vgs.screensaver\",\"stage:lock\",$field,90000]}"
-  expect_poll "Screensaver's row draws the shared error and keeps Never" "$(power_lock_problem_want 0 "refused: setting=idleLockSeconds want=at-most:86400")" power_lock_problem window vgs.settings
   expect "the refused values leave the saved file's bytes" same bash -c 'cmp -s -- "$1" "$2" && echo same' _ "$sandbox/power-lock-refused.json" "$config"
   expect "the refused values change no plugin's settings" "$settings" power_all_settings
   expected_errors+=('config: user file not written at ')
@@ -1622,10 +1529,6 @@ power_lock_shared() {
   reply="$(ipc smoke invokeInstanceArgs window vgs.power writeStage "{\"args\":[$field,600]}")" || reply="power: the timeline's write did not answer"
   expect "the timeline's write the disk refuses answers the unwritable refusal" keyed power_unwritable "$reply"
   expect_poll "the timeline's row draws the shared error for the disk's refusal and keeps Never" "$(power_lock_problem_want 0 "$reply")" power_lock_problem window vgs.power
-  field="$(power_lock_field window vgs.settings)"
-  reply="$(ipc smoke invokeInstanceArgs window vgs.settings writeIdleSetting "{\"args\":[\"vgs.screensaver\",\"stage:lock\",$field,900]}")" || reply="power: Screensaver's write did not answer"
-  expect "Screensaver's write the disk refuses answers the unwritable refusal" keyed power_unwritable "$reply"
-  expect_poll "Screensaver's row draws the shared error for the disk's refusal and keeps Never" "$(power_lock_problem_want 0 "$reply")" power_lock_problem window vgs.settings
   chmod 644 -- "$config"
   expect "the refused disk writes leave the saved file's bytes" same bash -c 'cmp -s -- "$1" "$2" && echo same' _ "$sandbox/power-lock-refused.json" "$config"
   expect "the refused disk writes change no plugin's settings" "$settings" power_all_settings
@@ -1872,8 +1775,9 @@ EOF_STAND
   expect_poll "Power's section is mounted" '["vgs.power"]' window_panes
   power_wake_setup_guidance || return 1
   power_display_wake_check
-  power_timeline_defaults='[["[After 2 minutes](page:acme.power-dim/Settings/dimAfter)", false], ["[After 150 seconds](page:acme.power-away/Settings/saverAfter)", false], ["[After 450 seconds](page:vgs.power/Settings/displayOffSeconds)", false], ["[Never](page:vgs.power/Settings/sleepAfterSeconds)", false]]'
-  expect_poll "the timeline reads each other stage in order with its default time, a link to its field and no warning" "$power_timeline_defaults" power_timeline
+  power_timeline_defaults='[["dim", 120, false], ["screensaver", 150, false], ["lock", 300, false], ["displayOff", 450, false], ["sleep", 0, false]]'
+  expect_poll "the timeline reads each stage in order with its default time and no warning" "$power_timeline_defaults" power_timeline
+  expect_poll "all five stage times use a list" '["2 min", "2.5 min", "5 min", "7.5 min", "Never"]' power_time_lists
   expect_poll "the lock row is the lock owner's Lock after editor at its default, offering the screensaver's time" '[[300, "", 150, "", "acme.power-away"]]' power_lock_editor window vgs.power
   expect_poll "with a battery and the profiles service the section draws Power's four battery fields" "$power_battery_keys" power_pane_fields
   expect "with the profiles service present the section offers no install" no power_install_shown
@@ -1939,34 +1843,22 @@ EOF_STAND
     mv -T -- "$power_hdparm_saved/hdparm" "$shell_host_path/hdparm"
     rmdir -- "$power_hdparm_saved"
   fi
-  power_revealed "$(ipc smoke revealText window vgs.system LinkText "[After 150 seconds](page:acme.power-away/Settings/saverAfter)")" || fail "the pane did not reveal the screensaver row's time"
-  click_in "window:System Settings" window vgs.power LinkText "[After 150 seconds](page:acme.power-away/Settings/saverAfter)" || fail "the click on the screensaver row's time failed"
-  expect_poll "the screensaver row's link opens Settings at its owner's field" '"acme.power-away" "saverAfter"' power_settings_reveal
-  expect_poll "the owner's own page draws the same Lock after time" '[[300, "", 150, "", "acme.power-away"]]' power_lock_editor window vgs.settings
-  expect "Settings hides after the timeline link" ok ipc shell hide window vgs.settings
   power_stage_setting "$home/.config/vgshell/shell.json" lockAfter 120
-  expect_poll "with the lock set below the screensaver no other row warns" "$power_timeline_defaults" power_timeline
+  expect_poll "only Lock warns below the screensaver" '[["dim", 120, false], ["screensaver", 150, false], ["lock", 120, true], ["displayOff", 450, false], ["sleep", 0, false]]' power_timeline
   expect_poll "and the Lock after row warns in its hint" '[[120, "Locks before the screensaver starts", 150, "", "acme.power-away"]]' power_lock_editor window vgs.power
   power_stage_setting "$home/.config/vgshell/shell.json" lockAfter null
   expect_poll "the lock's default time clears the warning" '[[300, "", 150, "", "acme.power-away"]]' power_lock_editor window vgs.power
-  # Shared writes: Immediately picked by keys in the timeline's list stores
-  # the screensaver's time in the lock owner's setting, which its own
-  # Settings page and the Screensaver page then read.
-  expect_poll "the Lock after list reads the default and is not locked" '[["5 minutes", false]]' power_lock_list
-  power_pane_pick "Lock after" Select "5 minutes" || fail "the click on the Lock after list failed"
+  # Immediately snapshots the screensaver's time in the lock owner's setting.
+  expect_poll "the Lock after list reads the default and is not locked" '[["5 min", false]]' power_lock_list
+  power_pane_pick "Lock after" Select "5 min" || fail "the click on the Lock after list failed"
   expect_poll "the Lock after list opens" True power_pane_list_open
   type_keys -k Up -k Up -k Return || fail "typing Up, Up and Return in the Lock after list failed"
   expect_poll "Return closes the Lock after list" False power_pane_list_open
   expect_poll "Immediately stores the screensaver's 150 seconds in the lock owner's row" 150 power_saved_setting acme.power-away lockAfter
-  expect_poll "the list reads Immediately with its time" '[["Immediately (150 seconds)", false]]' power_lock_list
-  expect "Settings opens on Screensaver's Lock after row" ok ipc shell summon window vgs.settings '{"plugin":"vgs.screensaver","tab":"Settings/stage:lock"}'
-  expect_poll "the reference opens Screensaver's page at its Lock after row" '"vgs.screensaver" "stage:lock"' power_settings_reveal
-  expect_poll "Screensaver's page reads the same time from the lock owner" '[[150, "", 150, "", "acme.power-away"]]' power_lock_editor window vgs.settings
-  power_lock_settings_field="$(power_lock_field window vgs.settings)"
-  expect "Screensaver's row writes 10 minutes through the stage write" ok ipc smoke invokeInstanceArgs window vgs.settings writeIdleSetting "{\"args\":[\"vgs.screensaver\",\"stage:lock\",$power_lock_settings_field,600]}"
+  expect_poll "the list reads Immediately with its time" '[["Immediately (2.5 min)", false]]' power_lock_list
+  power_lock_choose "System Settings" vgs.system vgs.power "Immediately (2.5 min)" Down Down Down
   expect_poll "the lock owner's row holds 600" 600 power_saved_setting acme.power-away lockAfter
-  expect_poll "the timeline reads the time Screensaver's row wrote" '[[600, "", 150, "", "acme.power-away"]]' power_lock_editor window vgs.power
-  expect "Settings hides after the shared write" ok ipc shell hide window vgs.settings
+  expect_poll "the timeline reads the new time" '[[600, "", 150, "", "acme.power-away"]]' power_lock_editor window vgs.power
   # The screensaver's own time changing leaves the lock's saved time alone.
   power_stage_setting "$home/.config/vgshell/shell.json" saverAfter 300
   expect_poll "a later screensaver time moves the Immediately offer only" '[[600, "", 300, "", "acme.power-away"]]' power_lock_editor window vgs.power
@@ -1986,38 +1878,38 @@ PY_REVISE
   expect_poll "the revised owner lends a new identity" yes power_lock_identity_changed
   expect "a write of the field drawn before the revision is refused as stale" "refused: idle-setting=lock reason=stale" ipc smoke invokeInstanceArgs window vgs.power writeStage "{\"args\":[$power_lock_pane_field,60]}"
   expect "the stale write changed nothing" 600 power_saved_setting acme.power-away lockAfter
-  # An owner that is off keeps the row, locked with its reason, and its
-  # write is refused.
+  # An off owner offers Turn on and refuses a write from its old editor.
+  power_lock_before_off="$(power_lock_field window vgs.power)"
   expect "turning the lock owner off is allowed" ok ipc shell setPluginEnabled acme.power-away false
-  expect_poll "the Lock after row stays with the owner off" '[[600, "off", "acme.power-away"]]' power_lock_owner window vgs.power
-  expect_poll "and its list is locked" '[["10 minutes", true]]' power_lock_list
-  expect "a write with the owner off is refused" "refused: idle-setting=lock owner=acme.power-away reason=off" ipc smoke invokeInstanceArgs window vgs.power writeStage "{\"args\":[$(power_lock_field window vgs.power),60]}"
-  expect "turning the lock owner on again is allowed" ok ipc shell setPluginEnabled acme.power-away true
+  expect_poll "Lock has no editable row with its owner off" '[]' power_lock_editor window vgs.power
+  expect "a write with the owner off is refused" "refused: idle-setting=lock owner=acme.power-away reason=off" ipc smoke invokeInstanceArgs window vgs.power writeStage "{\"args\":[$power_lock_before_off,60]}"
+  power_pane_pick "Lock after" Button "Turn on" || fail "the Turn on button did not enable the owner"
+  expect_poll "the owner's time returns" '[[600, "", 150, "", "acme.power-away"]]' power_lock_editor window vgs.power
   power_stage_setting "$home/.config/vgshell/shell.json" lockAfter null
   expect_poll "the lock owner's default time returns" '[[300, "", 150, "", "acme.power-away"]]' power_lock_editor window vgs.power
   # The section's own writes: list entries picked as a user picks them,
   # then the profile back, so the battery profile the later
   # bar picks are judged against is the one the panel stored.
   expect "before the pane's pick the battery profile is Performance" '"performance"' power_setting batteryProfile
-  expect "before the pane's pick both profile Selects mark Performance" '[3, 0, 1, 1, 2, 2]' power_pane_choices
+  expect "before the pane's pick both profile Selects mark Performance" '{"batteryProfile": 2, "chargerProfile": 2, "criticalThreshold": 1, "displayOffSeconds": 3, "lowThreshold": 1, "sleepAfterSeconds": 0}' power_pane_choices
   power_pane_pick "On battery" Select "Performance" || fail "the click on On battery's list failed"
   expect_poll "On battery's list opens" True power_pane_list_open
   type_keys -k Home -k Return || fail "choosing Power saver in On battery's list failed"
   expect_poll "choosing On battery's Power saver stores it" '"power-saver"' power_setting batteryProfile
-  expect_poll "On battery marks Power saver and When charging keeps Performance" '[3, 0, 1, 1, 2, 0]' power_pane_choices
+  expect_poll "On battery marks Power saver and When charging keeps Performance" '{"batteryProfile": 0, "chargerProfile": 2, "criticalThreshold": 1, "displayOffSeconds": 3, "lowThreshold": 1, "sleepAfterSeconds": 0}' power_pane_choices
   power_pane_pick "On battery" Select "Power saver" || fail "the second click on On battery's list failed"
   expect_poll "On battery's list reopens" True power_pane_list_open
   type_keys -k End -k Return || fail "choosing Performance in On battery's list failed"
   expect_poll "choosing On battery's Performance stores it" '"performance"' power_setting batteryProfile
-  expect_poll "On battery marks Performance again" '[3, 0, 1, 1, 2, 2]' power_pane_choices
+  expect_poll "On battery marks Performance again" '{"batteryProfile": 2, "chargerProfile": 2, "criticalThreshold": 1, "displayOffSeconds": 3, "lowThreshold": 1, "sleepAfterSeconds": 0}' power_pane_choices
   expect "before the pane's pick the low alert holds no stored value" null power_setting lowThreshold
-  expect "before the pane's pick the display and alert lists mark their defaults" '[3, 0, 1, 1, 2, 2]' power_pane_choices
+  expect "before the pane's pick the display and alert lists mark their defaults" '{"batteryProfile": 2, "chargerProfile": 2, "criticalThreshold": 1, "displayOffSeconds": 3, "lowThreshold": 1, "sleepAfterSeconds": 0}' power_pane_choices
   power_pane_pick "Low battery alert" Select "20%" || fail "the click on Low battery alert's list failed"
   expect_poll "Low battery alert's list opens" True power_pane_list_open
   type_keys -k Down -k Return || fail "typing Down and Return in Low battery alert's list failed"
   expect_poll "Return closes Low battery alert's list" False power_pane_list_open
   expect_poll "Down and Return in the list store 25 percent" 25 power_setting lowThreshold
-  expect_poll "Low battery alert marks 25 percent while the other lists keep their defaults" '[3, 0, 2, 1, 2, 2]' power_pane_choices
+  expect_poll "Low battery alert marks 25 percent while the other lists keep their defaults" '{"batteryProfile": 2, "chargerProfile": 2, "criticalThreshold": 1, "displayOffSeconds": 3, "lowThreshold": 2, "sleepAfterSeconds": 0}' power_pane_choices
   expect "System Settings hides after Power's section" ok ipc shell hide window vgs.system
   power_buttons_check
   expect "disabling the dim owner fixture is allowed" ok ipc shell setPluginEnabled acme.power-dim false
@@ -2027,22 +1919,23 @@ PY_REVISE
   rescan "rescan after removing the stage owner fixtures answers ok"
   power_lock_shared
 
-  expect "Settings opens on Power's Settings tab" ok ipc shell summon window vgs.settings '{"plugin":"vgs.power","tab":"Settings"}'
-  expect_poll "with a battery Settings draws Power's four battery fields" "$power_battery_keys" power_battery_fields
-  expect_poll "with a battery Settings draws barProfile's field" shown power_page_field barProfile
+  expect "System Settings opens on Power" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
+  expect_poll "Power is mounted for the battery fields" '["vgs.power"]' window_panes
+  expect_poll "with a battery Power draws its four battery fields" "$power_battery_keys" power_pane_fields
+  expect_poll "with a battery Power draws barProfile's field" shown power_sleep_field vgs.power barProfile
   expect "with barProfile off the widget shows the battery item alone" 1 power_item_count
-  power_page_switch_click barProfile || fail "the click on barProfile's Settings switch failed"
+  power_pane_pick "Show profile in bar" Switch "" || fail "the click on barProfile's switch failed"
   expect_poll "a click on barProfile's switch stores it on" true power_setting barProfile
   expect_poll "with barProfile on the widget shows the profile item beside the battery, with no restart" 2 power_item_count
-  power_page_switch_click barProfile || fail "the second click on barProfile's Settings switch failed"
+  power_pane_pick "Show profile in bar" Switch "" || fail "the second click on barProfile's switch failed"
   expect_poll "a second click stores barProfile off" false power_setting barProfile
   expect_poll "with barProfile off again the widget hides the profile item" 1 power_item_count
   power_no_battery
   expect_poll "removing the display battery hides the widget battery text" '[[], [], []]' power_texts
   expect_poll "removing the display battery leaves the profile icon" '["zap"]' power_icons
   expect_poll "with no battery the service publishes the battery absent" '"absent"' power_battery_presence
-  expect_poll "with no battery Settings draws none of Power's battery fields" '[]' power_battery_fields
-  expect_poll "with no battery Settings draws no barProfile field" hidden power_page_field barProfile
+  expect_poll "with no battery Power draws none of its battery fields" '[]' power_pane_fields
+  expect_poll "with no battery Power draws no barProfile field" hidden power_sleep_field vgs.power barProfile
   expect "with no battery a bar pick is taken" power-saver ipc vgs.power invoke profile power-saver
   expect_poll "with no battery the daemon holds the bar pick" power-saver power_profile_get
   power_discharging 64.0 7200
@@ -2052,14 +1945,14 @@ PY_REVISE
   # an applied profile at once, so by this read the remembered battery
   # profile, Performance, would show in place of the bar pick.
   expect "a source change with no battery keeps the bar pick" power-saver power_status_active
-  expect_poll "with the battery back Settings draws Power's four battery fields again" "$power_battery_keys" power_battery_fields
+  expect_poll "with the battery back Power draws its four battery fields again" "$power_battery_keys" power_pane_fields
   # Writes to the configuration land in order, so once this pick is stored
   # a store of the no-battery pick would be too.
   expect "with a battery a bar pick is taken" balanced ipc vgs.power invoke profile balanced
   expect_poll "with a battery a bar pick remembers the battery profile" '"balanced"' power_setting batteryProfile
   expect "with no battery the bar pick remembered no charger profile" null power_setting chargerProfile
-  expect "the Settings window hides after Power's fields" ok ipc shell hide window vgs.settings
-  expect_poll "the Settings window is gone after Power's fields" 0 window_count Plugins
+  expect "the System window hides after Power's fields" ok ipc shell hide window vgs.system
+  expect_poll "the System window is gone after Power's fields" 0 window_count "System Settings"
   power_stay_awake
   power_stay_scope
 
@@ -2159,14 +2052,9 @@ PY_REVISE
   expect "System Settings opens on Power's section with no profiles service" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
   expect_poll "Power's section is mounted with no profiles service" '["vgs.power"]' window_panes
   expect_poll "with no profiles service the section draws the alert fields and no profile field" "$power_alert_keys" power_pane_fields
-  expect "Settings opens on Power's Settings tab with no profiles service" ok ipc shell summon window vgs.settings '{"plugin":"vgs.power","tab":"Settings"}'
-  expect_poll "with no profiles service Settings draws the alert fields and no profile field" "$power_alert_keys" power_battery_fields
-  expect_poll "with no profiles service Settings draws no barProfile field" hidden power_page_field barProfile
-  expect "the Settings window hides after the profile fields" ok ipc shell hide window vgs.settings
   rescan "rescan after the profile mock stops answers ok"
   expect_poll "with the profiles service missing the section offers its install" yes power_install_shown
-  power_revealed "$(ipc smoke revealText window vgs.system RowAction "Install power profiles")" || fail "the pane did not reveal Install power profiles"
-  click_in "window:System Settings" window vgs.power RowAction "Install power profiles" || fail "the click on Install power profiles failed"
+  power_pane_pick "Power profiles" Button "Install" || fail "the click on Install power profiles failed"
   expect_poll "Install power profiles raises the requirement notice for the service" '["vgs.power", ["org.freedesktop.UPower.PowerProfiles"], ["org.freedesktop.UPower.PowerProfiles"], false]' notice_shown
   expect_poll "the profiles service notice holds the keyboard" true ipc smoke noticeFocused
   type_keys -k Escape || fail "sending Escape to the profiles service notice failed"

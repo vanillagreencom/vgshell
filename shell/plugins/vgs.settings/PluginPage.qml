@@ -32,20 +32,37 @@ FocusScope {
     readonly property alias initialFocus: back
     readonly property alias stickyTabs: tabs.tabs
     property Item stickyTabsSurface: null
-    // The manager row of the panes holder that shows this plugin's page,
-    // or null.
-    readonly property var paneHolder: row === null || row.paneHolder === "" ? null : panel.plugins.find(p => p.id === row.paneHolder) || null
+    readonly property var destinations: {
+        const current = row;
+        if (current === null) return [];
+        const ids = current.paneHolder !== "" && panel.plugins.some(p => p.id === current.paneHolder) ? [current.id] : [];
+        for (const key of Object.keys(current.schema)) {
+            const id = Steps.settingPage(current, key, panel.plugins);
+            if (id !== "" && !ids.includes(id)) ids.push(id);
+        }
+        return ids;
+    }
+    // Changing pages can run a binding before another binding has caught
+    // up. Keep the schema and the fields filtered from it in one snapshot.
+    readonly property var fieldSet: {
+        const current = row;
+        const fields = current === null ? [] : current.fieldRows.filter(field => {
+            if (field.reference) return !current.capabilities.includes("idleSettings");
+            return Steps.settingPage(current, field.key, panel.plugins) === "";
+        });
+        return { owner: current, fields: fields };
+    }
+    readonly property var fieldRows: fieldSet.fields
     // Whether the plugin has nothing for the Settings page. It reads the
     // schema's rows before placed(), so a plugin whose fields only wait, on
     // a `shownWhen` entry or a `hideEmpty` offer, never reads as having no
     // settings.
-    readonly property bool bare: row !== null && row.builtins.length === 0 && row.fieldRows.length === 0 && row.binds.length === 0 && paneHolder === null
+    readonly property bool bare: row !== null && row.builtins.length === 0 && fieldRows.length === 0 && row.binds.length === 0 && destinations.length === 0
         && settingsContent.empty && moreSettings.length === 0 && problems.length === 0
     // Shortcut descriptions come from live registrations. While the plugin
     // is off, the section would show internal names for keys it cannot edit.
     readonly property bool keysDrawn: editable && (row.binds.length > 0 || keyFields.length > 0)
-    readonly property var keyFields: row === null ? []
-        : row.fieldRows.filter(field => field.section === "Keys" && !field.list && placed(field)).map(field => field.key)
+    readonly property var keyFields: fieldSet.fields.filter(field => field.section === "Keys" && !field.list && placed(field)).map(field => field.key)
     // Whether a field of the page holds an unsaved edit.
     readonly property bool dirty: unsaved.edited
 
@@ -110,7 +127,7 @@ FocusScope {
     // Count the declared rows for bare even when the switch hides them.
     readonly property var settingsContent: {
         if (row === null) return { beside: [], lists: [], empty: true };
-        const beside = Steps.besideRows(row.status, row.requirements);
+        const beside = Steps.besideRows(row.status, row.requirements, row, panel.plugins);
         const lists = Steps.rowsEntries(row.status, "Settings").map(entry => entry.key);
         return {
             beside: editable ? beside : beside.filter(item => item.kind !== "step"),
@@ -124,24 +141,31 @@ FocusScope {
     }
     function placed(field) {
         if (field.reference) return true;
-        return !field.list && !(row.schema[field.key].shownWhen !== undefined && row.withheldFields.indexOf(field.key) !== -1)
-            && !(row.schema[field.key].hideEmpty === true && (row.settingChoices[field.key] || []).length === 0 && rowsUnder(field.key).length === 0);
+        const owner = fieldSet.owner;
+        const spec = owner.schema[field.key];
+        return !field.list && !(spec.shownWhen !== undefined && owner.withheldFields.indexOf(field.key) !== -1)
+            && !(spec.hideEmpty === true && (owner.settingChoices[field.key] || []).length === 0 && rowsUnder(field.key).length === 0);
     }
     function fieldRow(key) {
-        return row === null ? null : row.fieldRows.find(field => field.key === key) || null;
+        return fieldSet.fields.find(field => field.key === key) || null;
     }
     // What the editor of field KEY reads when it holds an idle stage's
     // time, as the core lends it, else null (ChoiceField `idleField`).
     function idleFieldOf(key) {
         const field = fieldRow(key);
         if (field === null || field.idleStage === "") return null;
-        return row.idleFields.find(idle => idle.stage === field.idleStage) || null;
+        const owner = fieldSet.owner;
+        const lent = owner.idleFields.find(idle => idle.stage === field.idleStage);
+        if (lent !== undefined) return lent;
+        // A competing owner holds the stage. The plugin still edits its
+        // own saved delay through writeSetting, with the same minute list.
+        return { stage: field.idleStage, spec: owner.schema[key], value: owner.settings[key], immediately: 0, reason: "" };
     }
-    readonly property var fields: row === null ? [] : row.fieldRows.filter(field => field.section === "" && placed(field)).map(field => field.key)
+    readonly property var fields: fieldSet.fields.filter(field => field.section === "" && placed(field)).map(field => field.key)
     readonly property var sections: {
-        if (row === null) return [];
-        const out = row.builtins.map(builtin => ({ group: builtin.name, keys: [], builtin: builtin, rows: [] }));
-        for (const field of row.fieldRows.filter(field => field.section !== "" && field.section !== "Keys" && placed(field))) {
+        if (fieldSet.owner === null) return [];
+        const out = fieldSet.owner.builtins.map(builtin => ({ group: builtin.name, keys: [], builtin: builtin, rows: [] }));
+        for (const field of fieldSet.fields.filter(field => field.section !== "" && field.section !== "Keys" && placed(field))) {
             let section = out.find(s => s.group === field.section);
             if (section === undefined) {
                 section = { group: field.section, keys: [], builtin: null, rows: [] };
@@ -157,7 +181,7 @@ FocusScope {
             }
             section.rows.push(beside);
         }
-        for (const field of row.fieldRows.filter(field => field.list && field.section !== "")) {
+        for (const field of fieldSet.fields.filter(field => field.list && field.section !== "")) {
             const section = out.find(s => s.group === field.section);
             if (section !== undefined) {
                 if (section.lists === undefined) section.lists = [];
@@ -170,7 +194,7 @@ FocusScope {
     readonly property var lists: {
         if (row === null) return [];
         const groups = page.sections.map(section => section.group);
-        return row.fieldRows.filter(field => field.list && (field.section === "" || groups.indexOf(field.section) === -1)).map(field => field.key);
+        return fieldSet.fields.filter(field => field.list && (field.section === "" || groups.indexOf(field.section) === -1)).map(field => field.key);
     }
     // The extras that name no group, the page's last one.
     readonly property var extras: besideRows.filter(beside => beside.group === Steps.EXTRAS_TITLE)
@@ -190,7 +214,7 @@ FocusScope {
     readonly property var settingsRows: settingsContent.lists
     readonly property var detailRows: row === null ? [] : Steps.rowsEntries(row.status, "Details").map(entry => entry.key)
     readonly property int settingsGroupCount: sections.length + lists.length + settingsRows.length + Number(fields.length > 0)
-        + Number(extras.length > 0) + Number(keysDrawn) + Number(problems.length > 0) + Number(paneHolder !== null || moreSettings.length > 0)
+        + Number(extras.length > 0) + Number(keysDrawn) + Number(problems.length > 0) + Number(destinations.length > 0 || moreSettings.length > 0)
     readonly property var tools: Steps.toolsView(row === null ? [] : row.requirements)
     readonly property bool toolsStandalone: tools.tools.length > 0 && (statusSections.length === 0 || detailRows.length > 0)
     // About always has Version. Tools and other sections depend on the plugin.
@@ -449,16 +473,23 @@ FocusScope {
     component ChoiceField: GroupList {
         id: choiceField
         required property string modelData
-        property string pluginId: page.row.id
+        // A delegate can outlive its field during page teardown.
+        readonly property var source: {
+            const current = page.fieldSet;
+            const field = current.fields.find(entry => entry.key === modelData);
+            return field === undefined ? null : { owner: current.owner, field: field };
+        }
+        property string pluginId: source === null ? "" : source.owner.id
         property string key: modelData
         // The key a page reference names the row by (revealField).
         readonly property string fieldKey: key
-        property bool reference: page.fieldRow(modelData).reference
+        property bool reference: source !== null && source.field.reference
         property var idleField: page.idleFieldOf(modelData)
-        property var spec: reference ? ({}) : page.row.schema[modelData]
-        property var value: reference ? undefined : page.row.settings[modelData]
-        property var choices: page.row.settingChoices[modelData] || []
-        property string problem: reference ? page.panel.replyOf(page.row.id, modelData) : spec.problem === undefined ? "" : page.row.fieldProblems[modelData]
+        property var spec: source === null || source.field.reference ? ({}) : source.owner.schema[modelData]
+        property var value: source === null || source.field.reference ? undefined : source.owner.settings[modelData]
+        property var choices: source === null ? [] : source.owner.settingChoices[modelData] || []
+        property string problem: source === null ? "" : source.field.reference ? page.panel.replyOf(source.owner.id, modelData)
+            : spec.problem === undefined ? "" : source.owner.fieldProblems[modelData]
         property bool editable: page.editable || reference
         property var edits: unsaved
         signal apply(var value)
@@ -480,7 +511,7 @@ FocusScope {
             id: editor
             readonly property bool keyValueRow: item !== null && item.keyValueRow === true
             width: parent.width
-            sourceComponent: choiceField.idleField === null ? settingEditor : idleEditor
+            sourceComponent: choiceField.source === null ? null : choiceField.idleField === null ? settingEditor : idleEditor
         }
         Component {
             id: settingEditor
@@ -511,6 +542,7 @@ FocusScope {
                 width: editor.width
                 referenced: page.revealedRow === choiceField
                 field: choiceField.idleField
+                inMinutes: field?.spec?.unit === "seconds"
                 reference: choiceField.reference
                 problem: choiceField.problem
                 editable: choiceField.editable
@@ -1175,21 +1207,25 @@ FocusScope {
                     // The ways to the plugin's other settings: its page in
                     // the panes holder, and its own configuration screens.
                     FirstView.Block {
-                        visible: page.paneHolder !== null || page.moreSettings.length > 0
+                        visible: page.destinations.length > 0 || page.moreSettings.length > 0
                         GroupList {
                             rowStyle: "settings"
                             width: parent.width
 
-                            Field {
-                                width: parent.width
-                                visible: page.paneHolder !== null
-                                label: SettingValues.PAGE_LABELS.moreSettings
-                                inline: true
-                                Button {
-                                    text: "Open"
-                                    variant: "secondary"
-                                    enabled: page.editable
-                                    onClicked: page.panel.openPane(page.row.id)
+                            Repeater {
+                                model: page.destinations
+                                Field {
+                                    required property string modelData
+                                    width: parent === null ? 0 : parent.width
+                                    label: SettingValues.PAGE_LABELS.moreSettings
+                                    hint: page.destinations.length > 1 ? page.panel.rowOf(modelData)?.name ?? "" : ""
+                                    inline: true
+                                    Button {
+                                        text: "Open"
+                                        variant: "secondary"
+                                        enabled: modelData !== page.row?.id || page.editable
+                                        onClicked: page.panel.openPane(modelData)
+                                    }
                                 }
                             }
                             Repeater {

@@ -728,7 +728,21 @@ probe_apple_displays() {
 
 probe_wake_sources() {
   local entry interface class wake interface_class subclass protocol expected found=0
-  for entry in "$sys"/bus/usb/devices/*; do
+  local buses="$sys/bus" usb="$sys/bus/usb" inventory="$sys/bus/usb/devices"
+  # Under nullglob, an inaccessible directory looks empty.
+  if [[ ! -d $buses || ! -r $buses || ! -x $buses ]]; then
+    set_probe unknown sysfs-unreadable
+    return
+  fi
+  if [[ ! -e $usb && ! -L $usb ]]; then
+    set_probe absent no-device
+    return
+  fi
+  if [[ ! -d $inventory || ! -r $inventory || ! -x $inventory ]]; then
+    set_probe unknown sysfs-unreadable
+    return
+  fi
+  for entry in "$inventory"/*; do
     # Interfaces have no bDeviceClass; empty wakeup means no wake support.
     [[ -f $entry/bDeviceClass && -f $entry/power/wakeup ]] || continue
     [[ -r $entry/bDeviceClass && -r $entry/power/wakeup ]] || { set_probe unknown sysfs-unreadable; return; }

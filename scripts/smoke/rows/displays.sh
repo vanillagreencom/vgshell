@@ -29,8 +29,8 @@
 # file and come back after the service is rebuilt, and the second Studio
 # Display still waits for its own; the service holds one dim-stage watch at
 # the default 120 s and none at 0, which the rest of the row keeps, so no
-# dim lands between its readings; System → Displays draws the Dimming
-# section with the settings' values; after 3 s without input every display
+# dim lands between its readings; System → Power draws the two dim
+# controls with the settings' values; after 3 s without input every display
 # brighter than the dim level, 20 %, dims to it and a darker one takes no
 # write, a level set while dimmed stays, and a key brings each other
 # display back to its level; disabling the service during a dim and during
@@ -213,9 +213,8 @@ import json, re, sys
 dim = json.load(sys.stdin)
 print(json.dumps([dim["state"]] + ([[re.search(r"hidraw\d+", k["id"]).group(0), k["percent"]] for k in dim["kept"]] if dim["state"] == "dimmed" else [])))'; }
 disp_items_dim() { echo "$(disp_items) $(disp_dim)"; }
-# True when System → Displays shows a Select at each of the two values
-# given: the Dimming section's, since every other Select names a screen.
-disp_dim_drawn() { ipc smoke itemTexts window vgs.displays Select | py_reply 'import json,sys; t=json.load(sys.stdin); print(all(any(v in texts for texts in t) for v in sys.argv[1:]))' "$1" "$2"; }
+# True when System → Power shows both dim controls at the given values.
+disp_dim_drawn() { ipc smoke itemTexts window vgs.power Select | py_reply 'import json,sys; t=json.load(sys.stdin); print(all(any(v in texts for texts in t) for v in sys.argv[1:]))' "$1" "$2"; }
 disp_all_sets() { echo "$(disp_sets hidraw0) $(disp_sets hidraw1) $(disp_sets hidraw2)"; }
 disp_file_entries() { python3 -c 'import json,sys; print(json.dumps(sorted([e["device"], e["output"]] for e in json.load(open(sys.argv[1]))["assignments"])))' "$disp_file"; }
 
@@ -307,11 +306,12 @@ disp_modal_focus() { disp_modal_read PaneLayout | py_reply 'import json,sys; pri
 disp_modal_matches() {
   disp_modal_read "$1" | py_reply 'import json,sys; value=json.load(sys.stdin); print(value.get("loaded") is True and value.get("card") is True and value.get("modal") is True and value.get("centered") is True and value.get("screen")==sys.argv[1])' "$disp_main"
 }
-disp_bottom="$(ipc smoke revealText window vgs.system FormRow "Dimmed brightness")" || { fail "the System page cannot scroll for the modal test"; return 0; }
+disp_bottom="$(ipc smoke revealText window vgs.system LinkRow "Link displays")" || { fail "the System page cannot scroll for the modal test"; return 0; }
 [[ $disp_bottom =~ ^[0-9.]+$ ]] || fail "the System page scroll is unavailable: $disp_bottom"
 disp_page_at_bottom() {
-  ipc smoke viewHolding window vgs.system "Dimmed brightness" | py_reply 'import json,sys; value=json.load(sys.stdin); print(value["contentY"] > 0 and abs(value["contentY"] - max(0,value["contentHeight"] - value["height"])) < 0.5)'
+  ipc smoke viewHolding window vgs.system "Link displays" | py_reply 'import json,sys; value=json.load(sys.stdin); print(value["contentY"] > 0 and abs(value["contentY"] - max(0,value["contentHeight"] - value["height"])) < 0.5)'
 }
+printf '  displays-before-modal=%s\n' "$(ipc smoke viewHolding window vgs.system 'Link displays')"
 geometry expect_poll "the System page reaches its bottom before the modal test" True disp_page_at_bottom
 disp_scrim_matches() {
   disp_modal_read "$1" | py_reply 'import json,sys; v=json.load(sys.stdin); print(v.get("loaded") is True and v.get("card") is True and v.get("scrim") is True and v.get("inputAll") is True)'
@@ -354,9 +354,9 @@ for disp_layout in PaneLayout PaneNotModal PaneNotCentered PaneVrrOutside PaneNo
     click "$disp_bg_x" "$disp_bg_y" || fail "clicking the trial scrim failed"
     expect "clicking the trial scrim does not activate the sidebar" 0 window_count Plugins
     expect "clicking the trial scrim calls neither Keep nor Revert" 0 ipc smoke popupRead displays-layout-PaneLayout trialActionCalls
-    disp_page_before="$(ipc smoke viewHolding window vgs.system 'Dimmed brightness')"
+    disp_page_before="$(ipc smoke viewHolding window vgs.system 'Link displays')"
     # Use the blank left gutter. The former bottom-right point landed on
-    # Dimmed brightness's Select, not a blank part of the scrolling page.
+    # the Link displays switch, not a blank part of the scrolling page.
     disp_wheel_evidence="$(py_dumps "$disp_page_before" "$(surface_box 'window:System Settings')" "$(surface_box vgs:dialog)" "$(disp_modal_read PaneLayout)" "$(ipc smoke descendantGeometry window vgs.displays)" <<'PY'
 import json,sys
 page,window,surface,card,items=[json.loads(a) for a in sys.argv[1:]]
@@ -373,7 +373,7 @@ PY
     read -r disp_wheel_x disp_wheel_y < <(py_reply 'import json,sys; print(*json.load(sys.stdin)["point"])' <<<"$disp_wheel_evidence")
     wheel "$disp_wheel_x" "$disp_wheel_y" -2 || fail "wheeling behind the trial failed"
     sleep 0.2
-    expect "the trial scrim blocks the Settings page wheel" "$disp_page_before" ipc smoke viewHolding window vgs.system 'Dimmed brightness'
+    expect "the trial scrim blocks the Settings page wheel" "$disp_page_before" ipc smoke viewHolding window vgs.system 'Link displays'
     disp_copy_holding() { ipc smoke popupRead displays-layout-PaneLayout trialState | py_reply 'import json,sys; print(json.load(sys.stdin)["phase"])'; }
     expect "the trial remains holding after background input" holding disp_copy_holding
 
@@ -382,16 +382,16 @@ PY
     expect_poll "control: $disp_layout fails the scrim and full input contract" False disp_scrim_matches "$disp_layout"
     if [[ $disp_layout == PaneMasked ]]; then
       expect "the masked copy hides its disposable body for real-page input" ok ipc smoke popupCall "displays-layout-$disp_layout" hideCopyBody
-      disp_masked_before="$(ipc smoke viewHolding window vgs.system 'Dimmed brightness')"
+      disp_masked_before="$(ipc smoke viewHolding window vgs.system 'Link displays')"
       hover "$((disp_wheel_x+1))" "$disp_wheel_y" || fail "entering the masked wheel gutter failed"
       hover "$disp_wheel_x" "$disp_wheel_y" || fail "resting on the masked wheel gutter failed"
       geometry expect_poll "control: the masked modal remains mapped before its wheel" True disp_modal_matches "$disp_layout"
       wheel "$disp_wheel_x" "$disp_wheel_y" -2 || fail "the masked modal wheel control failed"
       disp_masked_page_moved() {
-        ipc smoke viewHolding window vgs.system 'Dimmed brightness' | py_reply 'import json,sys; before=json.load(open(3)); after=json.load(sys.stdin); print(abs(before["contentY"]-after["contentY"])>=1)' 3<<<"$disp_masked_before"
+        ipc smoke viewHolding window vgs.system 'Link displays' | py_reply 'import json,sys; before=json.load(open(3)); after=json.load(sys.stdin); print(abs(before["contentY"]-after["contentY"])>=1)' 3<<<"$disp_masked_before"
       }
       expect_poll "control: a card-only input region lets the same wheel move the page" True disp_masked_page_moved
-      ipc smoke revealText window vgs.system FormRow 'Dimmed brightness' >/dev/null
+      ipc smoke revealText window vgs.system LinkRow 'Link displays' >/dev/null
       geometry expect_poll "control: the masked modal retains its real card after scrolling" True disp_modal_matches "$disp_layout"
       printf '  modal-evidence expected-screen=%s copy=%s before-sidebar-action=' "$disp_main" "$disp_layout"
       disp_modal_read "$disp_layout"
@@ -655,17 +655,22 @@ expect "the rebuilt service puts the XDR on the main output from the file" "[\"h
 expect "the second Studio Display still waits after the rebuild" '["hidraw2", "ready", 70, [], false]' disp_item hidraw2
 
 # The idle dim over the three displays: the XDR at 10 %, below the dim
-# level, Studio A at 60 % and Studio B at 70 %. System → Displays draws
-# the Dimming section with the settings' values.
+# level, Studio A at 60 % and Studio B at 70 %. System → Power draws
+# both dim controls with the settings' values.
 expect "the XDR is set to 10 % for the dim" ok ipc vgs.displays invoke set "{\"id\":\"$disp_xdr\",\"percent\":10}"
 expect_poll "the helper is idle before the dim" True disp_idle
-expect "the deep link opens System → Displays for the dim" ok ipc shell summon window vgs.system '{"pane":"vgs.displays"}'
-expect_poll "the System window mounts the displays pane for the dim" '["vgs.displays"]' window_panes
-expect_poll "the Dimming section draws the dim off at the default level" True disp_dim_drawn Never 30%
+disp_power_was="$(plugin_enabled vgs.power)" || return 1
+expect "Power enables for the dim controls" ok ipc shell setPluginEnabled vgs.power true
+expect "the deep link opens System → Power for the dim" ok ipc shell summon window vgs.system '{"pane":"vgs.power"}'
+expect_poll "the System window mounts Power for the dim" '["vgs.power"]' window_panes
+expect_poll "Power draws the dim off at the default level" True disp_dim_drawn Never 30%
 disp_setting dimPercent 20
-expect_poll "the Dimming section follows the dim level" True disp_dim_drawn Never 20%
+expect_poll "Power follows the dim level" True disp_dim_drawn Never 20%
 expect "hiding the System window before the dim is allowed" ok ipc shell hide window vgs.system
 expect_poll "the System window is gone before the dim" 0 window_count "System Settings"
+if [[ $disp_power_was == False ]]; then
+  expect "Power returns to its disabled state" ok ipc shell setPluginEnabled vgs.power false
+fi
 expect_poll "the helper is idle before the dim's watch" True disp_idle
 disp_xdr_sets="$(disp_sets hidraw0)"
 disp_setting dimAfterSeconds 3

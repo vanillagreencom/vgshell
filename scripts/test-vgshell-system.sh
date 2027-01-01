@@ -1690,6 +1690,20 @@ check "the installed rule uses the absolute sbin path without its fake prefix" g
 check "disk sleep reads the rendered sbin bytes ready" test "$(step_state disk-sleep)" == "ready granted"
 run_tty "disk sleep undo owns the rendered sbin rule" 0 undo disk-sleep
 check "sbin undo removes its rule and record" test ! -e "$disk_rule" -a ! -e "$records/disk-sleep"
+# A status read must distinguish an empty USB inventory from a failed read.
+fresh
+check "a readable bus with no USB folder has no wake device" test "$(step_state wake-sources)" == "absent no-device"
+chmod 0000 "$root/sys/bus"
+check "an unreadable bus cannot prove absence" test "$(step_state wake-sources)" == "unknown sysfs-unreadable"
+chmod 0755 "$root/sys/bus"
+mkdir "$root/sys/bus/usb"
+check "a missing USB inventory cannot prove absence" test "$(step_state wake-sources)" == "unknown sysfs-unreadable"
+mkdir "$root/sys/bus/usb/devices"
+check "an empty readable USB inventory has no wake device" test "$(step_state wake-sources)" == "absent no-device"
+chmod 0000 "$root/sys/bus/usb/devices"
+check "an unreadable USB inventory cannot prove absence" test "$(step_state wake-sources)" == "unknown sysfs-unreadable"
+chmod 0755 "$root/sys/bus/usb/devices"
+
 # Wake probes read the live USB attributes, including a composite keyboard's
 # second interface and a hub with no keyboard behind it, with no rule installed.
 fresh

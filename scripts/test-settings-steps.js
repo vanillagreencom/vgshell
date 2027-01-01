@@ -92,14 +92,25 @@ const STEP_PLACES = {
 function verifyPlaces(logic, producer, readiness) {
     const base = path.join(root, "shell", "plugins");
     const seen = {};
+    const manifests = {};
     for (const id of fs.readdirSync(base).filter(name => fs.existsSync(path.join(base, name, "manifest.json")))) {
         const judged = producer.validateManifest(JSON.parse(fs.readFileSync(path.join(base, id, "manifest.json"), "utf8")), path.join(base, id));
         assert.ok(judged.ok, id + ": " + judged.error);
-        const manifest = judged.manifest;
+        manifests[id] = judged.manifest;
+    }
+    const ids = Object.keys(manifests);
+    const config = { plugins: [] };
+    const stages = producer.idleStages(manifests, ids, config).stages;
+    const idleFields = Object.values(producer.idleSettingFields(manifests, ids, config, stages));
+    const plugins = ids.map(id => ({ ...manifests[id], enabled: true, idleFields,
+        paneHolder: manifests[id].kinds.includes("pane") ? "vgs.system" : "" }));
+    for (const manifest of plugins) {
+        const id = manifest.id;
         const rows = producer.statusRows(manifest, {});
         const owner = producer.requirementOwner(manifest, { nvidia: { state: "present" } });
         const missing = producer.requirementRows(owner, manifest.requirements.map(row => row.name), {});
-        const beside = logic.besideRows(rows, missing);
+        const beside = logic.besideRows(rows, missing, manifest, plugins);
+        const moved = entry => entry.setting !== "" && logic.settingPage(manifest, entry.setting, plugins) !== "";
         const placeOf = key => beside.filter(row => row.key === key).map(row => row.setting === "" ? row.group : row.setting);
         const steps = rows.filter(readiness.isStep);
         // Every step once its plugin runs and reads it as undone.
@@ -107,7 +118,10 @@ function verifyPlaces(logic, producer, readiness) {
         for (const step of steps) {
             const own = placeOf(step.key);
             const places = own.length > 0 ? own : open.includes(step.key) ? ["Attention"] : [];
-            same(places, [(STEP_PLACES[id] || {})[step.key] || "no place"], id + ": step " + step.key + " has the place the design gives it");
+            const declared = (STEP_PLACES[id] || {})[step.key] || "no place";
+            if (moved(step)) same(step.setting, declared, id + ": step " + step.key + " names its field");
+            const expected = moved(step) ? "Extras" : declared;
+            same(places, [expected], id + ": step " + step.key + " has the place the design gives it");
             same(open.includes(step.key), step.setup === "required", id + ": step " + step.key + " needs attention only while the plugin needs it");
             if (step.setup === "optional" && step.type === "state") {
                 const value = { tone: "warning", text: "Unavailable", available: false, hint: "Choose a device" };
@@ -121,6 +135,8 @@ function verifyPlaces(logic, producer, readiness) {
             const drawn = placeOf(readiness.toolKey(tool.name));
             const wanted = readiness.setupProblems([], missing, on).some(row => row.key === readiness.toolKey(tool.name));
             same([drawn.length, wanted], [tool.optional && !tool.requestOnly ? 1 : 0, !tool.optional], id + ": tool " + tool.name + " stands in one place");
+            if (tool.optional && !tool.requestOnly && moved(tool))
+                same(drawn, ["Extras"], id + ": tool " + tool.name + " stays reachable when its setting moves");
         }
         same(logic.besideRows([], producer.requirementRows(owner, [], {})), [], id + ": an installed tool leaves Settings");
     }
@@ -165,7 +181,38 @@ function verifyEntries(logic, producer) {
         same([read.text, read.secondary], [name, line], `entries: ${id} reads ${JSON.stringify(fields)}`);
     }
 }
+function verifyStageRoutes(logic, producer) {
+    const manifests = {};
+    for (const id of ["vgs.power", "vgs.displays", "vgs.screensaver", "vgs.lock"]) {
+        const dir = path.join(root, "shell", "plugins", id);
+        const result = producer.validateManifest(JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"))), dir);
+        assert.ok(result.ok, result.error);
+        manifests[id] = result.manifest;
+    }
+    const config = { plugins: [] };
+    const enabled = Object.keys(manifests);
+    const fields = producer.idleSettingFields(manifests, enabled, config, producer.idleStages(manifests, enabled, config).stages);
+    const pane = { ...manifests["vgs.power"], enabled: true, paneHolder: "vgs.system", idleFields: Object.values(fields) };
+    for (const [id, stage, keys] of [
+        ["vgs.displays", "dim", ["dimAfterSeconds", "dimPercent"]],
+        ["vgs.screensaver", "screensaver", ["idleSeconds", "idleEnabled"]],
+        ["vgs.lock", "lock", ["idleLockSeconds"]]
+    ]) {
+        const source = manifests[id];
+        const route = target => keys.map(key => logic.settingPage(source, key, target ? [target] : []));
+        const local = keys.map(() => "");
+        same(route(pane), keys.map(() => pane.id), id + ": Power draws each winning field");
+        same(route(null), local, id + ": a missing destination leaves fields local");
+        same(route({ ...pane, enabled: false }), local, id + ": an off destination leaves fields local");
+        const withStage = changes => ({ ...pane, idleFields: pane.idleFields.map(field =>
+            field.stage === stage ? { ...field, ...changes } : field) });
+        same(route(withStage({ plugin: "acme.other", setting: "after" })), local, id + ": a competitor leaves both fields local");
+        same(route(withStage({ reason: "off" })), [pane.id, ...local.slice(1)], id + ": only the time offers Turn on");
+    }
+}
+
 function verify(logic, producer, readiness = setup) {
+    verifyStageRoutes(logic, producer);
     verifyEntries(logic, producer);
     const manifest = {
         status: status, tui: tui,
@@ -270,6 +317,15 @@ function verify(logic, producer, readiness = setup) {
     same(logic.besideRows(rows(allDone), requirements([])).map(row => row.key), ["account", "extra", "loose", "keys", "accountKeys"], "beside: a done extra and a done choice keep their rows, an installed tool has none");
     same(["feature", "Keys", "Attention", "extra", T("loose-tool"), "gone", ""].map(key => logic.ownPageRow({ schema: { feature: {} } }, key)), [false, true, true, true, true, true, false],
         "links: only a schema field can stand on a Settings app page");
+    const source = { schema: { feature: { page: "acme.pane" } } };
+    const pane = { id: "acme.pane", enabled: true, paneHolder: "acme.host" };
+    const places = plugins => logic.besideRows(rows({}), [extraTool], source, plugins)
+        .filter(row => ["extra", "keys", T("optional-tool")].includes(row.key))
+        .map(row => [row.setting, row.group]);
+    const local = [["feature", ""], ["feature", ""], ["feature", ""]];
+    same(places([pane]), [["", "Extras"], ["", "Extras"], ["", "Extras"]], "beside: a moved field leaves its step, keys and tool in Extras");
+    same(places([{ ...pane, enabled: false }]), local, "beside: a disabled pane leaves the rows under their field");
+    same(places([]), local, "beside: a missing pane leaves the rows under their field");
     verifyPlaces(logic, producer, readiness);
 
     // An extra's or a choice's own row: [name, entry, values, plugin, what it
@@ -525,7 +581,8 @@ const controls = [
     ["a Settings key draws a chip", 'return { tone: "", text: KEY_WORDS[item.value]', 'return { tone: item.tone, text: KEY_WORDS[item.value]', "Settings: a present key reads plain text"],
     ["an installed tool keeps its row", 'Setup.toolGroup(requirements, true).filter(Setup.requirementApplies)', 'Setup.toolGroup(requirements, true)', "beside: a done extra and a done choice keep their rows"],
     ["a done choice loses its row", ' || entry.setup === "required" && entry.settings) rows.push', ') rows.push', "beside: a choice in its group"],
-    ["an extra stands under no field", 'setting: entry.setting, group: entry.setting !== "" ? "" : ', 'setting: "", group: ', "beside: a choice in its group"],
+    ["an extra stands under no field", 'var setting = moved ? "" : entry.setting;', 'var setting = "";', "beside: a choice in its group"],
+    ["a moved extra stays under a missing field", 'var setting = moved ? "" : entry.setting;', 'var setting = entry.setting;', "beside: a moved field leaves its step, keys and tool in Extras"],
     ["good news keeps a chip", 'return tone === "warning" || tone === "danger" ? tone : "";', 'return tone;', "row: not added"],
     ["a row of a plugin that is off takes a press", 'entry !== null && plugin.enabled && plugin.startState === "running"', 'entry !== null', "row: could not start"],
     ["a reading nobody published stands on Details", '(entry.report === "reported" || awaited(entry, plugin))', 'true', "Details: a reading stands once published"],
