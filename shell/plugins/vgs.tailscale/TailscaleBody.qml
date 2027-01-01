@@ -174,7 +174,7 @@ FocusScope {
     // Stars network device KEY, or clears its star.
     function star(key) {
         const reply = shell.configure.set("starred", Logic.starToggled(starred, key));
-        localProblem = reply === "ok" ? "" : "Could not save. Try again.";
+        localProblem = Reply.line(reply);
         if (reply !== "ok") console.warn("tailscale: star " + reply);
     }
     // Opens the user's terminal on ssh to network device KEY. A refusal,
@@ -849,7 +849,7 @@ FocusScope {
                         currentIndex: root.shell === null ? 1 : root.pollChoices.indexOf(root.shell.settings.pollSeconds)
                         onActivated: index => {
                             const reply = root.shell.configure.set("pollSeconds", root.pollChoices[index]);
-                            root.saveProblem = reply === "ok" ? "" : "Could not save. Try again.";
+                            root.saveProblem = Reply.line(reply);
                         }
                     }
                 }

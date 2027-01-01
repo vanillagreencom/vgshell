@@ -49,7 +49,8 @@ Column {
     spacing: Theme.stack.group
 
     function save(key, value) {
-        replied(shell.configure.set(key, value), "Could not save. Try again.");
+        const reply = shell.configure.set(key, value);
+        replied(reply, Reply.line(reply));
     }
 
     ModalDialog {

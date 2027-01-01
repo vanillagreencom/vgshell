@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Networking
+import qs.Commons
 import "VpnLogic.js" as Logic
 
 // One owner of the NetworkManager profile readers, actions and deadlines,
@@ -585,10 +586,8 @@ Item {
             return;
         }
         const reply = shell.configure.set("trustedNetworks", Logic.trustedChange(shell.settings.trustedNetworks, capture.value, true));
-        if (reply !== "ok") {
-            wiredProblem = "VGS could not save this setting.";
-            console.warn("vpn: operation=trust-wired completion=" + reply);
-        }
+        wiredProblem = Reply.line(reply);
+        if (reply !== "ok") console.warn("vpn: operation=trust-wired completion=" + reply);
     }
     // The connect Connect automatically started ended, FAILED with the
     // problem line TEXT or not.

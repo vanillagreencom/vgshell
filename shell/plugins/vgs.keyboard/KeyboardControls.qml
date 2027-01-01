@@ -70,7 +70,7 @@ Column {
 
     function setValue(key, value) {
         const reply = shell.configure.set(key, value);
-        problem = reply === "ok" ? "" : "Could not save. Try again.";
+        problem = Reply.line(reply);
         if (reply !== "ok") console.warn("keyboard: configure " + reply);
         return reply;
     }
@@ -93,7 +93,7 @@ Column {
         // Variants share the source-list editor, outside this read-only row.
         if (key === "variants") firstFocus.forceActiveFocus(Qt.TabFocusReason);
         const reply = shell.configure.unset(key);
-        problem = reply === "ok" ? "" : "Could not save. Try again.";
+        problem = Reply.line(reply);
         if (reply !== "ok") console.warn("keyboard: configure " + reply);
         return reply;
     }

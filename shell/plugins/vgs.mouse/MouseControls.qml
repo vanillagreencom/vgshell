@@ -20,7 +20,7 @@ Column {
 
     function setValue(key, value) {
         const reply = shell.configure.set(key, value);
-        problem = reply === "ok" ? "" : "Could not save. Try again.";
+        problem = Reply.line(reply);
         if (reply !== "ok") console.warn("mouse: configure " + reply);
         return reply;
     }
@@ -28,7 +28,7 @@ Column {
     // Stop setting KEY, so the user's own Hyprland value applies again.
     function useHyprlandValue(key) {
         const reply = shell.configure.unset(key);
-        problem = reply === "ok" ? "" : "Could not save. Try again.";
+        problem = Reply.line(reply);
         if (reply !== "ok") console.warn("mouse: configure " + reply);
     }
 

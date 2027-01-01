@@ -44,7 +44,7 @@ FocusScope {
 
     function choose(row, offer) {
         const reply = sounds.choose(row.id, row.event, offer.value);
-        problem = reply === "ok" ? "" : "Could not save. Try again.";
+        problem = Reply.line(reply);
         if (reply !== "ok") console.warn("sounds: choose " + reply);
         else if (offer.playable) test(offer.value);
     }

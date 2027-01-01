@@ -21,16 +21,47 @@ const same = (got, want) => assert.deepEqual(JSON.parse(JSON.stringify(got)), wa
 const CASES = [
     ["unknown: acme.missing", /plugin is no longer available/],
     ["refused: user-config=pending path=/fixture", /loading your settings/],
-    ["refused: user-config=unparseable path=/fixture", /saved settings are invalid/],
-    ["refused: user-config=malformed path=/fixture", /saved settings are invalid/],
-    ["refused: user-config=unreadable path=/fixture", /could not read your settings/],
-    ["refused: user-config=unwritable path=/fixture error=permission denied\nsecond line", /could not save this change/],
+    ["refused: user-config=unparseable path=/fixture", /shell\.json.*invalid.*kept the last working settings/],
+    ["refused: user-config=malformed path=/fixture", /shell\.json.*invalid.*kept the last working settings/],
+    ["refused: user-config=unreadable path=/fixture", /could not read your settings file.*shell\.json.*Try again/],
+    ["refused: user-config=unwritable path=/fixture error=permission denied\nsecond line", /could not save this change.*why.*Try again/],
+    ["refused: user-config=newer path=/fixture", /newer.*Update VGS/],
+    ["refused: user-config=migration-blocked path=/fixture", /backup.*Try again/],
+    ["refused: user-config=future path=/fixture", /could not save this setting.*why.*Try again/],
     ...["refused: disabled=acme.example", ...["action", "secret", "placed", "tui"].map(kind => `refused: ${kind}=example reason=disabled`)].map(raw => [raw, /Turn on this plugin/]),
     ["refused: bundled=acme.example", /included with VGS/],
     ["refused: setting=example undeclared", /setting is no longer available/],
     ["refused: setting=example want=number", /Enter a number/],
     ["refused: setting=example want=string", /Enter text/],
     ["refused: setting=example want=boolean", /Use the switch/],
+    ["refused: setting=starred want=list", /list.*try again/],
+    ["refused: setting=example want=object", /invalid.*Try again/],
+    ["refused: setting=example want=null", /Clear.*value/],
+    ["refused: setting=example want=color-code", /color.*#3366FF/],
+    ["refused: setting=trustedNetworks item=1 name=fixture want=unique", /different name/],
+    ["refused: setting=trustedNetworks item=0 want=name", /name.*entry/],
+    ["refused: setting=trustedNetworks item=0 field=network missing", /missing.*entry/],
+    ["refused: setting=trustedNetworks item=0 field=network want=string", /invalid.*entry/],
+    ["refused: setting=trustedNetworks item=0 want=object", /invalid.*entry/],
+    ["refused: setting=trustedNetworks item=0 field=network undeclared", /unsupported.*entry/],
+    ["refused: setting=example want=future", /could not save this setting.*why.*Try again/],
+    ["refused: setting=x want=number trailing", /could not save this setting.*why.*Try again/],
+    ["refused: setting=trustedNetworks item=0 field=network want=future", /could not save this setting.*why.*Try again/],
+    // ThemeLogic.appearanceRefusal, Sounds.choose and Voice's feedback holder.
+    ["refused: appearance=example unknown", /setting is no longer available/],
+    ["refused: interfaceFont=\"fixture\" want=family", /font.*list/],
+    ["refused: windowRadius=1.5 want=whole 0..32|hyprland", /whole number.*0.*32/],
+    ["refused: motionSpeed=3 want=0.5..2", /number.*0.5.*2/],
+    ["refused: motion=\"fixture\" want=boolean", /Use the switch/],
+    ["refused: windowGlow=false want=true", /system.*setting/],
+    ["refused: glassStyle=\"fixture\" want=auto|light|dark|clear", /Choose.*list/],
+    ["refused: glassSurfaces={\"fixture\":true} want={windows|tooltips: on|off}", /glass.*Try again/],
+    ["refused: sound=fixture reason=undeclared", /sound.*no longer available/],
+    ["refused: sound=fixture reason=value", /sound.*list/],
+    ["refused: sound=fixture reason=unheld", /plugin.*try again/],
+    ["refused: sound=fixture reason=reply", /could not save this setting.*why.*Try again/],
+    ["refused: feedback=\"fixture\" reason=value", /sound.*list/],
+    ["refused: feedback=\"fixture\" reason=voxtype-missing", /Voice.*try again/],
     ...["one-of-presets", "one-of:a|b"].map(want => [`refused: setting=example want=${want}`, /Choose a value from the list/]),
     ...["empty", "multiline", "too-long", "unclosed-quote", "no-field"].map(reason => [`refused: setting=example want=datetime-format reason=${reason}`, /date or time format is invalid/]),
     ["refused: setting=example want=at-least:0", /at least 0/],
@@ -157,7 +188,7 @@ const UNKNOWN = [
     "hyprland: input.repeat_rate for acme.hyprland:repeatRate skipped: want=at-most:unknown",
     "hyprland: device.touchpad.enabled for acme.hyprland:touchpad skipped: touchpads unread: want=boolean",
     "someone quoted hyprland: input.repeat_rate for acme.hyprland:repeatRate skipped: want=number",
-    "", "unexpected diagnostic=failed", "refused: secret=x reason=future", "refused: tui=core/x reason=launcher-missing-extra", "refused: setting=x want=number trailing", "someone quoted refused: user-config=unwritable", "build failed: service: script says reason=launcher-missing"];
+    "", "unexpected diagnostic=failed", "refused: secret=x reason=future", "refused: tui=core/x reason=launcher-missing-extra", "someone quoted refused: user-config=unwritable", "build failed: service: script says reason=launcher-missing"];
 
 function verify(logic) {
     for (const raw of ["ok", "ok hidden=acme.widget"]) assert.equal(logic.line(raw), "");
@@ -165,6 +196,7 @@ function verify(logic) {
         const text = logic.line(raw);
         assert.match(text, cause, raw);
         assert.notEqual(text, raw);
+        assert.doesNotMatch(text, /fixture|permission denied|second line/, raw);
         assert.doesNotMatch(text, /(?:refused:|build failed:|hyprland:|\b[a-z][a-z-]*=|file:\/\/)/, raw);
     }
     for (const raw of UNKNOWN.slice(0, -1)) {
@@ -299,6 +331,103 @@ function verifyCallers(logic, source, page) {
         const drawn = vm.runInNewContext(bindings[0][1], { Reply: logic, modelData, page: { panel: { plugins: [] } }, ShortcutLabels: { shortcutText } });
         assert.equal(drawn, logic.line(modelData, [], shortcutText), "the actual delegate maps its current error with the shared formatter");
     }
+}
+
+// Save handlers must show the cause returned by their own write. A stale
+// message or the first result of a two-write reset can hide a failed save.
+const saveSources = {};
+saveSources["vgs.fonts/Pane.qml"] = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.fonts/Pane.qml"), "utf8");
+saveSources["vgs.glass/Pane.qml"] = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.glass/Pane.qml"), "utf8");
+saveSources["vgs.keyboard/KeyboardControls.qml"] = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.keyboard/KeyboardControls.qml"), "utf8");
+saveSources["vgs.motion/Pane.qml"] = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.motion/Pane.qml"), "utf8");
+saveSources["vgs.mouse/MouseControls.qml"] = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.mouse/MouseControls.qml"), "utf8");
+saveSources["vgs.sounds/Pane.qml"] = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.sounds/Pane.qml"), "utf8");
+saveSources["vgs.tailscale/TailscaleBody.qml"] = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.tailscale/TailscaleBody.qml"), "utf8");
+saveSources["vgs.ui/Pane.qml"] = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.ui/Pane.qml"), "utf8");
+saveSources["vgs.vpn/AutoConnect.qml"] = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/AutoConnect.qml"), "utf8");
+saveSources["vgs.vpn/Service.qml"] = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/Service.qml"), "utf8");
+saveSources["vgs.vpn/VpnBody.qml"] = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.vpn/VpnBody.qml"), "utf8");
+saveSources["vgs.windows/Pane.qml"] = fs.readFileSync(path.join(__dirname, "../shell/plugins/vgs.windows/Pane.qml"), "utf8");
+const saveCommons = { "qs.Commons 1.0": { SettingValues: load(path.join(core, "..", "Commons", "SettingValues.js")) } };
+const keyboard = load(path.join(__dirname, "../shell/plugins/vgs.keyboard/KeyboardLogic.js"));
+const tailscale = load(path.join(__dirname, "../shell/plugins/vgs.tailscale/TailscaleLogic.js"), saveCommons);
+const vpn = load(path.join(__dirname, "../shell/plugins/vgs.vpn/VpnLogic.js"), saveCommons);
+
+function verifySaves(logic, sources) {
+    const ctx = { Reply: logic, console: { warn() {} }, pollChoices: [60], starred: [],
+        wiredIdentity: { value: [{ subnet: "192.0.2.0/24", router: "00:11:22:33:44:55" }] },
+        shell: { settings: { trustedNetworks: [] } } };
+    ctx.root = ctx;
+    vm.createContext(ctx);
+    function handler(file, name) {
+        const blocks = [...sources[file].matchAll(new RegExp("^    function " + name + "\\([^\\n]*\\) \\{\\n[\\s\\S]*?^    \\}", "gm"))];
+        assert.equal(blocks.length, 1, file + ": " + name);
+        vm.runInContext(blocks[0][0], ctx);
+        return ctx[name];
+    }
+    const keys = "vgs.keyboard/KeyboardControls.qml";
+    const mouse = "vgs.mouse/MouseControls.qml";
+    const tail = "vgs.tailscale/TailscaleBody.qml";
+    const body = "vgs.vpn/VpnBody.qml";
+    const resetLayout = handler(keys, "useSystemLayout");
+    ctx.firstFocus = { forceActiveFocus() {} };
+    ctx.Qt = { TabFocusReason: "tab" };
+    function poll(file) {
+        const action = sources[file].match(/objectName: "(?:vpn|tailscale)-poll"[^{}]*onActivated: (index => [^\n]+(?:\n[\s\S]*?\n                        \})?)/);
+        assert.ok(action, file + ": poll choice");
+        return vm.runInContext(action[1], ctx);
+    }
+    ctx.replied = handler(body, "answered");
+    const saves = [
+        ...["fonts", "glass", "motion", "ui", "windows"].map(id => [handler("vgs." + id + "/Pane.qml", "answer"), null]),
+        [handler("vgs.sounds/Pane.qml", "choose"), [{ id: "fixture", event: "ping" }, { value: "off" }]],
+        [handler(mouse, "setValue"), ["sensitivity", 0]],
+        [handler(mouse, "useHyprlandValue"), ["sensitivity"]],
+        [handler(keys, "setValue"), ["layouts", "us"]],
+        [handler(keys, "useHyprlandValue"), ["repeatRate"]],
+        [resetLayout, []],
+        [handler(tail, "star"), ["fixture"], "localProblem", tailscale],
+        [poll(tail), [0], "saveProblem"],
+        [handler("vgs.vpn/AutoConnect.qml", "save"), ["autoConnect", ""], "localProblem"],
+        [poll(body), [0], "saveProblem"],
+        [handler("vgs.vpn/Service.qml", "captured"), [], "wiredProblem", vpn]
+    ];
+    const refused = "refused: user-config=newer path=/fixture";
+    const future = "refused: setting=fixture want=future";
+    for (const [reply, expected] of [[refused, /newer.*Update VGS/], [future, /could not save this setting.*why.*Try again/], ["ok", /^$/]]) {
+        const write = () => reply;
+        ctx.shell.configure = { set: write, unset: write };
+        ctx.sounds = { choose: write };
+        for (const [save, args, field = "problem", Logic] of saves) {
+            ctx.Logic = Logic;
+            ctx[field] = "stale";
+            save(...(args || [reply]));
+            assert.match(ctx[field], expected, save.name + ": " + reply);
+            assert.doesNotMatch(ctx[field], /fixture/);
+        }
+    }
+    ctx.Logic = keyboard;
+    ctx.sources = [];
+    ctx.held = null;
+    const saveLayouts = handler(keys, "saveSources");
+    for (const [method, action] of [["set", () => saveLayouts([{ code: "us", variant: "" }])], ["unset", resetLayout]]) {
+        for (const [results, keys, expected] of [
+            [[refused], ["variants"], /newer.*Update VGS/],
+            [["ok", future], ["variants", "layouts"], /could not save this setting.*why.*Try again/],
+            [["ok", "ok"], ["variants", "layouts"], /^$/]
+        ]) {
+            const calls = [];
+            ctx.shell.configure[method] = key => {
+                calls.push(key);
+                return results[calls.length - 1];
+            };
+            ctx.problem = "stale";
+            action();
+            same(calls, keys);
+            assert.match(ctx.problem, expected, method + " " + keys.at(-1));
+        }
+    }
+    return saves.length;
 }
 
 function verifyPageRoutes(logic, source) {
@@ -479,6 +608,7 @@ function verifyKeys(shots, key) {
 }
 verifyKeys(shotsSource, keySource);
 const logic = load(file);
+const saves = verifySaves(logic, saveSources);
 verify(logic);
 verifyCallers(logic, windowSource, pageSource);
 verifyPageRoutes(logic, windowSource);
@@ -490,6 +620,12 @@ fs.mkdirSync(path.join(temp, "Commons"));
 fs.symlinkSync(path.join(path.dirname(file), "SettingValues.js"), path.join(temp, "Commons", "SettingValues.js"));
 let controls = 0;
 try {
+    const reset = 'useHyprlandValue("layouts")';
+    const keys = "vgs.keyboard/KeyboardControls.qml";
+    assert.equal(saveSources[keys].split(reset).length, 2);
+    const mutantKeys = saveSources[keys].replace(reset + ";", '{ ' + reset + '; problem = ""; }');
+    assert.throws(() => verifySaves(logic, { ...saveSources, [keys]: mutantKeys }), /unset layouts/);
+    controls++;
     const paneRoute = '        if (row !== null && row.kinds.indexOf("pane") !== -1 && !ownRow && row.schema[place.key]?.page === undefined) return openPane(id);\n';
     assert.equal(windowSource.split(paneRoute).length, 2);
     assert.throws(() => verifyPageRoutes(logic, windowSource.replace(paneRoute, "")));
@@ -559,4 +695,4 @@ try {
 } finally {
     fs.rmSync(temp, { recursive: true, force: true });
 }
-console.log(`test-settings-reply: ok causes=${CASES.length} unknown=${UNKNOWN.length} hyprland=${HYPRLAND.length} controls=${controls} keys=actual-Probe-windowGeometry actual-callers=keep,add,secret,tui,errors`);
+console.log(`test-settings-reply: ok causes=${CASES.length} unknown=${UNKNOWN.length} hyprland=${HYPRLAND.length} controls=${controls} saves=${saves} keys=actual-Probe-windowGeometry actual-callers=keep,add,secret,tui,errors`);

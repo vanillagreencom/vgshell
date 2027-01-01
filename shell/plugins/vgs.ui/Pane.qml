@@ -27,7 +27,7 @@ FocusScope {
     function close() {}
 
     function answer(reply) {
-        problem = reply === "ok" ? "" : "Could not save. Try again.";
+        problem = Reply.line(reply);
         if (reply !== "ok") console.warn("ui: appearance " + reply);
     }
 
