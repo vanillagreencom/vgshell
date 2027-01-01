@@ -172,4 +172,4 @@ function cover(a, b) {
     return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
 }
 
-module.exports = { plan, masks, cover };
+module.exports = { plan, masks, cover, patterns };

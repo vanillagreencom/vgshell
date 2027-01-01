@@ -271,6 +271,81 @@ Item {
             }
         }
 
+        function skydive(op, tool, phase) {
+            const values = root.ready({
+                gen: 1, conversation: { kind: "active", purpose: "conversation" },
+                turn: { kind: "thinking", gen: 1, op: 4, origin: 4, deadline: 70 },
+                action: { kind: "running", gen: 1, op: op, tool: tool, brain: 4,
+                    limit: { kind: "pending", deadline: 90 }, cancellation: { kind: "available" } }
+            });
+            values.screenTask = { name: "Fill in the expense form", phase: phase, sharedWith: "OpenAI" };
+            return values;
+        }
+
+        function test_skydive_pointer_and_microphone() {
+            const values = skydive(7, "screen.task", "working");
+            widget.shell = root.shellWith(values);
+            compare(icon().name, "mouse-pointer");
+            compare(tooltip().text, "Skydive is using your mouse and keyboard");
+            compare(tooltip().details[0], values.screenTask.name);
+            tryCompare(icon(), "color", Qt.color(Theme.color.info));
+            compare(button().stateDotForm, "arc");
+            const spinner = find(button().stateDotItem, n => n instanceof Spinner);
+            tryCompare(spinner, "running", true);
+            compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
+            tryCompare(spinner, "running", false);
+            compare(icon().name, "mouse-pointer");
+            const listening = skydive(7, "screen.task", "working");
+            listening.detail.state.capture = { kind: "open", gen: 1, op: 2, mode: "conversation" };
+            widget.shell = root.shellWith(listening);
+            compare(icon().name, "mouse-pointer");
+            compare(tooltip().details[0], values.screenTask.name);
+            compare(button().stateDot, "success");
+            compare(button().stateDotForm, "full");
+            compare(widget.presentationKey, "1:listening");
+            for (const ended of [skydive(7, "screen.task", "ending"), skydive(7, "screen.task", "starting"),
+                    skydive(7, "screen.show", "working"), root.ready({})]) {
+                widget.shell = root.shellWith(ended);
+                compare(icon().name, "vgs-letter-j");
+                compare(tooltip().details.includes(values.screenTask.name), false);
+            }
+        }
+
+        function test_skydive_menu_data() {
+            return [{ tag: "working" }, { tag: "ended" }, { tag: "replaced" }, { tag: "restarted" }];
+        }
+        function test_skydive_menu(data) {
+            widget.frame = {
+                hide: () => "ok",
+                describe: () => ({ name: "Jarvis", page: "", readme: "", keys: [], stops: false, builtin: false, owner: "" })
+            };
+            widget.shell = root.shellWith(skydive(7, "screen.task", "working"));
+            mouseClick(button(), button().width / 2, button().height / 2, Qt.RightButton);
+            tryCompare(widget, "frameMenuOpen", true);
+            const menu = frameMenu();
+            verify(renderedFrame(menu.surface.scope));
+            const stop = menu.items()[1];
+            compare(menu.items()[0].text, "Hide");
+            compare(stop.text, "Stop Skydive");
+            const labels = JSON.stringify(widget.frameMenuEntries);
+            if (data.tag !== "working") {
+                widget.shell = root.shellWith(root.ready({}));
+                compare(icon().name, "vgs-letter-j");
+                if (data.tag === "replaced") widget.shell = root.shellWith(skydive(8, "screen.task", "working"));
+                if (data.tag === "restarted") {
+                    widget.shell = root.shellWith({ detail: null });
+                    widget.shell = root.shellWith(skydive(7, "screen.task", "working"));
+                }
+                verify(renderedFrame(menu.surface.scope));
+                compare(JSON.stringify(widget.frameMenuEntries), labels);
+                compare(menu.items()[1], stop);
+            }
+            mouseClick(stop);
+            tryCompare(widget, "frameMenuOpen", false);
+            compare(JSON.stringify(root.calls), data.tag === "working" ? '[["stop",""]]' : "[]");
+            if (data.tag === "ended") compare(widget.frameActions[0].label, "Mute Jarvis's voice");
+        }
+
         function test_empty_effect_leaves_the_letter_drawn() {
             const values = root.ready({ turn: { kind: "thinking", gen: 1, op: 3, origin: 3, deadline: 70 } });
             widget.shell = root.shellWith(values);

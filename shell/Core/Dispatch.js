@@ -853,6 +853,22 @@ function switchLayoutRequest(target) {
     return { ok: true, argv: ["hyprctl", "switchxkblayout", "all", value] };
 }
 
+// Hyprland 0.57.2 hlWindowRule reuses a named rule, and its RE2 matcher
+// takes the whole field. Escape each literal before quoting the Lua string.
+function captureRulesRequest(patterns, usingLua) {
+    if (usingLua !== true) return { ok: false, error: "refused: capture-rules=session=classic" };
+    if (!Array.isArray(patterns) || patterns.some(p => typeof p !== "string" || !p || /[\x00-\x1f\x7f,]/.test(p))
+            || patterns.join(",").length > 1024)
+        return { ok: false, error: "refused: capture-rules=patterns" };
+    var regex = JSON.stringify("(?is).*(" + patterns.map(HyprlandLayer.windowTitlePattern).join("|") + ").*");
+    var rules = ["class", "initial_class", "title", "initial_title"].map(function (field) {
+        var name = 'hl.window_rule({ name = "vgs-capture-' + field + '", ';
+        return name + (patterns.length ? "enabled = true, match = { " + field + " = " + regex + " }, no_screen_share = true" : "enabled = false") + " })";
+    });
+    rules.push("hl.exec_scheduled_prop_refresh_immediately()");
+    return { ok: true, argv: ["hyprctl", "eval", rules.join("\n")] };
+}
+
 function monitorEvalRequest(lua, usingLua) {
     if (usingLua !== true)
         return { ok: false, error: "refused: monitor-eval=session=classic" };

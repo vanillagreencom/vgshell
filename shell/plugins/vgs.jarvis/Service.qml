@@ -374,6 +374,13 @@ Item {
             if (serial === childSerial && lifetime.kind === "ready" && child.running && !destroying)
                 reply(message, { answer: answer, data: null });
         };
+        if (message.kind === "screen.rules") {
+            const refusal = Protocol.lockedRefusal(message.kind, lockObservation(), message.args);
+            if (refusal !== "") return done(refusal);
+            const answer = shell.compositor.captureRules(message.args.slice(1), done);
+            if (answer !== "ok") done(answer);
+            return;
+        }
         const task = showTask;
         const s = sessionState;
         if (task === null || lockObservation() || message.gen !== s.gen || message.args[0] !== task.monitor
@@ -1756,7 +1763,7 @@ Item {
     }
 
     function serve(message) {
-        if (message.kind === "screen.ready" || message.kind === "screen.blank" || message.kind === "screen.restore") {
+        if (message.kind === "screen.rules" || message.kind === "screen.ready" || message.kind === "screen.blank" || message.kind === "screen.restore") {
             screenRequest(message);
             return;
         }
@@ -2224,6 +2231,7 @@ Item {
         helloDeadline.stop();
         stopDeadline.stop();
         if (lifetime.kind === "stopped") return;
+        shell.compositor.releaseCaptureRules();
         unconfirmOwnerAsk();
         if (outputTail !== "") cause = "jarvis: protocol=unterminated-line";
         if (errorTail !== "") cause = errorTail;
@@ -2300,6 +2308,8 @@ Item {
     Connections {
         target: Hyprland
         function onRawEvent(event) {
+            if (event.name === "configreloaded" && root.lifetime.kind === "ready" && child.running && root.cause === "" && !root.destroying)
+                root.send({ type: "screen-reloaded" });
             if (event.name === "focusedmon") {
                 root.outputFocus = event.parse(2)[0];
             } else if (event.name === "monitorremoved" && event.data === root.focusedOutput) {

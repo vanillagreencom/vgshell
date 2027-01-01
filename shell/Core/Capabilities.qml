@@ -15,6 +15,9 @@ import "../Commons/ThemeLogic.js" as ThemeLogic
 Singleton {
     id: root
 
+    // The runner owns this shell (shell.qml); recover even with no services enabled.
+    Component.onCompleted: if (Quickshell.env("VGSHELL_RUNNER_PID") === String(Quickshell.processId)) Compositor.captureRules([], null)
+
     // Capability name -> { plugin id -> number of live instances holding
     // it }, replaced whole on every change so bindings re-evaluate once.
     property var held: ({})
@@ -213,6 +216,17 @@ Singleton {
             out.reveal = (addresses, awaitSender) => Compositor.reveal(addresses, awaitSender);
             out.padWorkspace = name => Dispatch.padWorkspace(name);
             out.onScreen = (window, monitors) => Dispatch.onScreen(window, monitors);
+            if (ctx.kind === "service") {
+                let release = null;
+                out.captureRules = (patterns, done) => {
+                    if (!ctx.active || typeof done !== "function") return "refused: capture-rules=caller";
+                    const answer = Compositor.captureRules(patterns, value => { if (ctx.active) done(value); });
+                    if (answer === "ok" && patterns.length !== 0 && release === null)
+                        release = ctx.onDispose(() => Compositor.captureRules([], null));
+                    return answer;
+                };
+                out.releaseCaptureRules = () => { if (ctx.active && release !== null) { release(); release = null; } };
+            }
             out.togglePad = (name, screen, done) => Compositor.togglePad(name, screen, typeof done !== "function" ? null : answer => { if (ctx.active) done(answer); });
             // A DONE that is no function reaches Compositor unwrapped, which refuses it.
             out.readGroupLock = done => !ctx.active ? "refused: group-lock=released"

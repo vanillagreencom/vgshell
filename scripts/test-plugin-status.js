@@ -472,6 +472,7 @@ function continuationChecks(logic, check, sourceChanges = {}) {
             check("continuation: " + state + " retry starts no retired child", root.child.running, live);
 
             world = make({});
+            world.shell.compositor = { releaseCaptureRules: () => {} };
             let retried = 0;
             const stoppedTimer = { stop: () => {} };
             root = loadReader({ ...SERVICE_IMPORTS, shell: world.shell, Gate: GATE, lifetime: { kind: "ready" },

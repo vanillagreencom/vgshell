@@ -12,7 +12,7 @@ const file = path.join(__dirname, "../shell/plugins/vgs.jarvis/JarvisProtocol.js
 const Protocol = load(file);
 const hello = { v: 1, type: "hello", gen: 0, settings: { home: "", sounds: false, holdToTalk: false, microphone: "", speaker: "", brain: "", model: "", effort: "", fallbacks: [], taskTerminal: "auto", voiceProvider: "local", voiceAccount: "", voice: "", clonedVoice: false, dictation: "",
     safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask",
-        skydive: true,
+        skydive: true, skydiveDisplays: "focused",
         privateWindows: "bitwarden, incognito", weeklyOpenaiCap: 25, alwaysAllow: [] }, directories: {
     state: "/private/state", data: "/private/data", runtime: "/private/runtime"
 }, revision: "a".repeat(64), locked: false,
@@ -51,6 +51,12 @@ const manifest = JSON.parse(fs.readFileSync(path.join(path.dirname(file), "manif
 // (SessionStart.qml): the daemon reads no session. The overlay alone reads
 // the orb's style and place.
 const kept = ["localTier", "startAtBoot", "bootSession", "orbStyle", "orbPlace"];
+const skydive = ["skydive", "skydiveDisplays"];
+assert.deepEqual(skydive.map(key => manifest.settings[key]), [true, "focused"]);
+assert.deepEqual(Object.keys(manifest.schema).filter(key => manifest.schema[key].group === "Skydive"), skydive);
+assert.deepEqual(manifest.schema.skydiveDisplays.options.map(option => option.value), ["focused", "all"]);
+assert.equal(Protocol.accept(JSON.stringify({ ...hello, settings: { ...hello.settings, skydiveDisplays: "all" } }), "shell").settings.skydiveDisplays, "all");
+assert.equal(manifest.status.screenSetup.setting, "skydive");
 for (const weeklyOpenaiCap of [0, 25, 10000])
     assert.equal(Protocol.accept(JSON.stringify({ ...hello, settings: { ...hello.settings, weeklyOpenaiCap } }), "shell").settings.weeklyOpenaiCap, weeklyOpenaiCap);
 for (const weeklyOpenaiCap of [-1, 10001, "25", null])
@@ -311,6 +317,7 @@ const cases = [
     ["audio-fault", changed(audioFault, { reason: "" }), "daemon", "audio-fault"],
     ["device-setting", changed(hello, { settings: { ...hello.settings, microphone: 1 } }), "shell", "setting-microphone"],
     ["skydive-setting", changed(hello, { settings: { ...hello.settings, skydive: "on" } }), "shell", "setting-skydive"],
+    ["skydive-displays", changed(hello, { settings: { ...hello.settings, skydiveDisplays: "other" } }), "shell", "setting-skydiveDisplays"],
     ["devices-direction", JSON.stringify(devices), "shell", "direction-devices"],
     ["echo-direction", JSON.stringify(echoCancel), "shell", "direction-echo-cancel"],
     ["echo-refresh-retired", changed(intent, { type: "echo-cancel-refresh", intent: undefined }), "shell", "type"],
@@ -820,7 +827,7 @@ for (const message of [request, { ...request, kind: "run.detached", args: ["gio"
 for (const kind of Object.keys(Protocol.REQUESTS)) {
     const rule = Protocol.REQUESTS[kind].args;
     const args = kind === "dictation.state" ? ["idle"] : rule === "argv" ? ["program"] : rule === "task-spec" ? ["/private/task.json"] : rule === "input-point" ? [1, 2]
-        : rule.map(type => type === "text" ? "value" : 1);
+        : rule === "capture-rules" ? ["set", "vault"] : rule.map(type => type === "text" ? "value" : 1);
     assert.equal(Protocol.accept(changed(request, { kind, args }), "daemon").kind, kind);
 }
 assert.equal(Protocol.accept(changed(request, { kind: "dictation.state", args: ["recording"] }), "daemon").kind, "dictation.state");
@@ -854,7 +861,7 @@ assert.equal(Protocol.desktopEntry(shellEntry("tool"), true).terminal, false);
 const acting = ["compositor.focusWorkspace", "compositor.focusWindow", "compositor.moveWindowToWorkspace",
     "compositor.toggleSpecialWorkspace", "compositor.closeWindow", "compositor.fullscreenWindow", "compositor.floatWindow",
     "compositor.moveWindow", "compositor.moveCursor", "compositor.resizeWindow", "compositor.focusMonitor", "compositor.hideFromCapture", "compositor.reveal", "run.detached", "desktop.launch", "tui.run",
-    "screen.ready", "screen.blank", "screen.restore"];
+    "screen.ready", "screen.blank", "screen.restore", "screen.rules"];
 function lockedRows(logic) {
     assert.deepEqual(Object.keys(logic.REQUESTS).sort(), [...acting, "desktop.list", "input.observe", "input.keys",
         "dictation.start", "dictation.stop", "dictation.cancel", "dictation.state"].sort(), "the request kinds");
@@ -870,6 +877,15 @@ const show = { name: "Show width", phase: "working", sharedWith: "OpenAI", monit
 const box = { x: 80, y: 30, w: 20, h: 10 };
 const report = { ...show, phase: "ending", size: [100, 40], inset: [0, 10], marks: [box] };
 function screenRows(logic) {
+    const kind = "screen.rules";
+    for (const args of [["set"], ["set", "one", "two"], ["unset"]])
+        assert.equal(logic.accept(changed(request, { kind, args }), "daemon").kind, kind);
+    for (const args of [[], ["unset", "one"], ["set", ""], ["set", "a,b"], ["set", "a\n"], ["set", "a".repeat(1025)]])
+        assert.throws(() => logic.accept(changed(request, { kind, args }), "daemon"), /protocol=request-args/);
+    assert.equal(logic.lockedRefusal(kind, true, ["unset"]), "");
+    const reload = { v: 1, type: "screen-reloaded", gen: 3, revision: hello.revision };
+    assert.equal(logic.accept(JSON.stringify(reload), "shell").type, reload.type);
+    assert.throws(() => logic.accept(JSON.stringify(reload), "daemon"), /protocol=direction-screen-reloaded/);
     const read = screenTask => logic.accept(JSON.stringify({ v: 1, type: "screen-task", gen: 3,
         revision: hello.revision, screenTask }), "daemon").screenTask;
     for (const value of [null, show, report, { ...report, marks: [box, box] }])

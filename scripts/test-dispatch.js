@@ -161,6 +161,29 @@ function verifyMonitorEval(lib, report) {
 }
 failures += verifyMonitorEval(ctx, true);
 
+// Exercise the Lua boundary with quotes, regex operators and a literal backslash.
+const patterns = ['a.b[1]"\\', "vault (2)"];
+const on = ctx.captureRulesRequest(patterns, true);
+const off = ctx.captureRulesRequest([], true);
+const rules = spawnSync("lua", ["-"], { encoding: "utf8", env: { PATH: "/usr/bin:/bin", LANG: "C" }, input: `
+hl = { window_rule = function(r)
+    local field, pattern = next(r.match or {})
+    print(r.name, tostring(r.enabled), field or "-", pattern or "-", tostring(r.no_screen_share))
+end, exec_scheduled_prop_refresh_immediately = function() print("refresh") end }
+${on.argv[2]}
+${off.argv[2]}
+` });
+const fields = ["class", "initial_class", "title", "initial_title"];
+const literal = '(?is).*(a\\.b\\[1\\]"\\\\|vault \\(2\\)).*';
+check("capture rules eval", on.argv.slice(0, 2), ["hyprctl", "eval"]);
+check("capture rules literal and cleanup", rules.stdout.trim().split("\n"), [
+    ...fields.map(field => ["vgs-capture-" + field, "true", field, literal, "true"].join("\t")), "refresh",
+    ...fields.map(field => ["vgs-capture-" + field, "false", "-", "-", "nil"].join("\t")), "refresh"
+]);
+for (const bad of [null, ["a\nb"], ["a,b"], [""], [1], ["x".repeat(1025)]])
+    check("invalid capture pattern", ctx.captureRulesRequest(bad, true).ok, false);
+check("classic session refuses capture rules", ctx.captureRulesRequest(patterns, false).ok, false);
+
 // The group lock read: its argv, which runs the core's own Lua chunk, the
 // classic refusal, and the queue answers it takes as a state or refuses.
 function verifyGroupLock(lib, report) {
@@ -650,6 +673,19 @@ function verifyWindowMapping(compositorSource, verbose) {
 
 const compositorSource = fs.readFileSync(path.join(__dirname, "..", "shell", "Core", "Compositor.qml"), "utf8");
 verifyWindowMapping(compositorSource, true);
+{
+    const pending = [], warnings = [];
+    const owner = { Dispatch: ctx, Hyprland: { usingLua: true }, captureState: null, captureReset: { running: false, stop() {} },
+        queue: [], windowsWaiting: [], windowsReader: { read() {} }, console: { warn: key => warnings.push(key) },
+        enqueue(argv, done) { pending.push({ argv, done }); return "ok"; } };
+    vm.runInNewContext(qmlMethods(compositorSource, ["captureRules", "captureAnswer", "cancelCaptureSets", "readWindows"]), owner);
+    owner.captureRules(patterns, () => {}); pending.shift().done("ok");
+    owner.captureRules([], () => {}); pending.shift().done("refused");
+    owner.readWindows(() => {});
+    check("a refused unset retries on the next window read", [warnings.length, pending.map(item => item.argv)], [1, [off.argv]]);
+    pending.shift()?.done("ok"); owner.readWindows(() => {});
+    check("a confirmed unset ends cleanup", [owner.captureState, pending.length], [null, 0]);
+}
 
 // Run the production host methods with explicit IPC and configure delivery.
 // In Hyprland v0.57.2, the centred resize at y=-411 can round a 401-pixel

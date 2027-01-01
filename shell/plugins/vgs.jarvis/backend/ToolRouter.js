@@ -39,8 +39,10 @@ function sameRoute(a, b) {
 
 // grant is the live-session binding a session grant request names. details
 // is what the card leaves for its More: a screen task's whole words.
-function sentence(call, scope, grant) {
-    const template = Tools.TABLE[call.id].sentence;
+function sentence(call, scope, grant, screen) {
+    const scopeText = screen?.displays === "all" ? "OpenAI sees all displays" : "OpenAI sees this screen";
+    const template = screen === undefined ? Tools.TABLE[call.id].sentence
+        : Tools.TABLE[call.id].sentence.replace("OpenAI sees this screen", scopeText + " (" + screen.connectors + ")");
     let verb = template.split(" ", 1)[0];
     const filled = field => {
         const value = call.args[field];
@@ -285,8 +287,9 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
      * The satellite executor reads the package's route through readForwardRoute()
      * and returns its current token through forwardRoute(). A forward receives
      * its own request row in the fifth argument and any accepted consent.
-     * The screen executor's preflight() reads local readiness before a card.
-     * It resolves to null when ready or a function that records the failure.
+     * The screen executor's preflight(call) reads local readiness before a card.
+     * It returns the screen task's scope, an empty object for a show, or a
+     * failure function that records the end.
      * Its correct(call, words, done) hands the running client a change.
      */
     function register(id, executor) {
@@ -393,7 +396,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         const decision = judge(value);
         if (value.executor.preflight !== undefined && decision.kind === "confirm") {
             pending = value;
-            return value.executor.preflight().then(failure => resumed(value, undefined, failure));
+            return value.executor.preflight(value.call).then(result => resumed(value, undefined, result));
         }
         if (row.outbound !== undefined) {
             // Release asks before an action occupies Session's serial slot.
@@ -428,7 +431,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
     }
 
     // Asynchronous admissions resume through the same live-turn judge.
-    function resumed(value, decision, failure) {
+    function resumed(value, decision, preflight) {
         if (closed) return { kind: "refuse", reason: "router-closed" };
         // Only sync retires a pending admission while the router is open:
         // a replacement turn took the slot.
@@ -439,19 +442,20 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         const current = state();
         if (current.gen !== turn.gen || current.turn.kind !== "thinking" || current.turn.op !== turn.op)
             return refuse(value, { reason: "stale-turn" });
-        if (failure !== undefined) {
+        if (preflight !== undefined) {
             if (!session.canPropose(current)) return refuse(value, { reason: "busy" });
             if (available(value.refined) !== value.executor)
                 return refuse(value, { reason: "executor-unavailable", message: value.executor.withheld });
             decision = decide(value);
-            if (decision.kind === "confirm" && failure !== null) {
+            if (decision.kind === "confirm" && preflight.failure !== undefined) {
                 value.decision = decision;
-                value.answer = failure();
+                value.answer = preflight.failure();
                 const written = record(value, "refuse", "failed");
                 if (written.kind === "refuse") return refuse(value, written);
                 deliver(value, "failed", value.answer.content, [], true, undefined, value.answer.line);
                 return { kind: "refuse", reason: value.answer.screenTask.end };
             }
+            value.screen = preflight.screen;
         }
         if (value.forwardRoute !== undefined) {
             // D134's revocable session binding is separate from the chosen
@@ -482,7 +486,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         if (Tools.TABLE[value.call.id].once === "admission") spent.add(spendKey(turn, value.call.id));
         routed(turn);
         const proposal = { gen: turn.gen, op: turn.op, id, tool: value.call.id,
-            timeoutMs: value.executor.timeoutMs, cancellable: value.executor.cancellable };
+            timeoutMs: value.screen?.timeoutMs ?? value.executor.timeoutMs, cancellable: value.executor.cancellable };
         switch (decision.kind) {
         case "allow":
             dispatch({ type: "tool", ...proposal });
@@ -490,8 +494,9 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
         case "confirm": {
             const digest = crypto.createHash("sha256").update(value.call.id + "\n" + canonical(value.call.args)
                 + (decision.inputTarget === undefined ? "" : "\n" + decision.inputTarget)
+                + (value.screen === undefined ? "" : "\n" + canonical(value.screen))
                 + (value.binding === undefined ? "" : "\n" + canonical(value.binding))).digest("hex");
-            const { text: summary, verb, details } = sentence(value.call, decision.scope, value.grantRequested ? value.binding : undefined);
+            const { text: summary, verb, details } = sentence(value.call, decision.scope, value.grantRequested ? value.binding : undefined, value.screen);
             // Outside content could have written the short text of a tainted
             // turn's request, so there the card shows all of it.
             const text = details && taint.kind === "tainted" ? summary + "\n" + details : summary;
@@ -644,7 +649,7 @@ function create({ session, state, dispatch, context, audit, result, routed = () 
                     const answer = authorize(value, e, decide(value, input));
                     if (answer.kind === "refuse") value.refusal = answer;
                     return answer;
-                }, origin, forward);
+                }, value.screen ?? origin, forward);
             } catch (error) {
                 value.answer = { outcome: "failed", content: "executor-failed" };
                 done("failed");

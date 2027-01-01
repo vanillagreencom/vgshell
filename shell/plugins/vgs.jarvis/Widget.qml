@@ -5,7 +5,7 @@ import qs.Ui
 import "WidgetView.js" as View
 import "AccountProviders.js" as Providers
 
-// The Jarvis icon in the bar. WidgetView decides the J's state from the
+// The Jarvis icon in the bar. WidgetView decides the icon's state from the
 // same Session phases and voice levels as the orb. The tooltip
 // names the current status. A click,
 // Space (which the button turns into a click), Return and keypad Enter
@@ -38,9 +38,19 @@ BarWidget {
     // neither acknowledges a frame nor sends an admission grant.
     presentationItem: item
     presentationKey: detail === null ? "" : detail.state.gen + ":" + (view.state === "listening" ? "listening" : "present")
-    frameActions: View.menuEntries(root.microphoneMuted, root.voiceMuted, detail === null ? null : detail.state)
+    // BarWidget looks up the clicked index before it closes the menu. Hold
+    // the task's rows until then, even if the menu itself ends the task.
+    property var taskMenu: null
+    onFrameMenuOpenChanged: taskMenu = frameMenuOpen && view.skydive !== null ? frameActions : null
+    // A new daemon can reuse operation numbers. Retire the old click
+    // on withdrawal, before a replacement publishes its first Session.
+    onDetailChanged: if (detail === null && taskMenu !== null) taskMenu[0].action = () => {}
+    frameActions: taskMenu ?? View.menuEntries(root.microphoneMuted, root.voiceMuted, detail === null ? null : detail.state, view.skydive)
         .map(entry => {
-            const action = entry.intent !== undefined ? () => root.offer(entry.intent)
+            const action = entry.intent !== undefined ? () => {
+                const intent = View.menuIntent(entry, root.detail?.state, root.view.skydive);
+                if (intent !== "") root.offer(intent);
+            }
                 : () => root.shell.surfaces.openPage(entry.page, entry.tab);
             return { label: entry.label, icon: entry.icon, disabledReason: entry.disabledReason || "",
                 action: action };
@@ -77,9 +87,9 @@ BarWidget {
         id: item
         anchors.centerIn: parent
         label: root.view.tooltip + (root.openTasksText === "" ? "" : ", " + root.openTasksText)
-        // Hide changes the tooltip. The same full-strength J stays on the
-        // bar throughout capture, including when it supplies the mask.
-        iconName: "vgs-letter-j"
+        // Hide changes the tooltip. The bar keeps the full-strength J
+        // except while Skydive controls the pointer.
+        iconName: root.view.skydive === null ? "vgs-letter-j" : root.view.icon
         tone: {
             const color = Qt.color(root.toneColor(root.meter.tone));
             if (root.meter.key === "listening" || root.meter.key === "hearing") {
@@ -109,8 +119,8 @@ BarWidget {
         onTooltipPageActivated: (page, tab) => root.frame.openPage(page, tab)
         onClicked: root.openConsole()
 
-        // BarItem draws the base J throughout. Only the moving colours
-        // depend on the mask, so an empty layer leaves the letter visible.
+        // BarItem draws the base icon throughout. Only the moving colours
+        // depend on the mask, so an empty layer leaves the icon visible.
         Item {
             id: ink
             objectName: "jarvis-ink"

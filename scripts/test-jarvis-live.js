@@ -3196,7 +3196,7 @@ setInterval(() => {
             const hello = { type: "hello", settings: { home, sounds: false, holdToTalk: !["unheard", "aggregate", "noisy-tail", "pause-trace"].includes(only), microphone: "", speaker: "", brain, model: native === null ? "fixture-model" : "", effort: "",
                 fallbacks: only === "failover" ? [{ name: "backup", brain, model: "fixture-model" }] : [], taskTerminal: "auto",
                 safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask",
-                    skydive: true,
+                    skydive: true, skydiveDisplays: "focused",
                     privateWindows: "", weeklyOpenaiCap: 25, alwaysAllow: [], voiceProvider: P.setting, voiceAccount: live, voice: only === "preview" ? P.previewVoice : "", clonedVoice: false, dictation: "" }, directories, locked: false,
                 keys: { talk: "SUPER+J", stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y", deny: null, "confirm-always": null,
                     console: "SUPER+ALT+C", "voice-mute": "SUPER+CTRL+M" } };

@@ -4449,7 +4449,7 @@ try {
                     ({ argv: ['hyprctl', 'fixture'], done: null, judged: false })) : [] };
             Object.defineProperty(state, 'completion', { configurable: true,
                 get: () => completion, set: value => { completion = value; if (value !== null) completions++; } });
-            context(source, ['monitorEval', 'enqueue', 'drain'], 4, state);
+            context(source, ['monitorEval', 'describe', 'enqueue', 'drain'], 4, state);
             let answer;
             if (row.operation === 'invalid') answer = state.monitorEval('not-monitor-lua', null);
             else if (row.operation === 'full') answer = state.enqueue(['hyprctl', 'fixture'], null, false);

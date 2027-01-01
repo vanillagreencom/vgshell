@@ -100,7 +100,9 @@ world(async () => {
                 cancel: () => {} });
         if (options.screen) {
             router.register("screen-task", { commands: [], timeoutMs: 1000, cancellable: false,
-                preflight: async () => options.screen.screenTask.end === "missing" ? () => options.screen : null,
+                preflight: async () => options.screen.screenTask.end === "missing"
+                    ? { failure: () => options.screen }
+                    : { screen: { displays: "focused", connectors: "FIX-1", timeoutMs: 1000 } },
                 start(call, done) { starts.push({ call }); done(options.screen); } });
             router.register("typing", { commands: ["wtype"], timeoutMs: 1000, cancellable: false,
                 observe: () => ({ target: { kind: "application", id: "mail", window: "0xa1" }, text: true }),

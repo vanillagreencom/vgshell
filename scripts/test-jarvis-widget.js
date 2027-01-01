@@ -79,6 +79,46 @@ function verifySpeechFaults(view) {
         }
     }
 }
+// The task title and Stop label are the bar's product output. A retained
+// Stop must keep its owner across status updates, even for a repeat by name.
+function verifySkydive(view) {
+    const task = { name: "Fill in the expense form", phase: "working", sharedWith: "OpenAI" };
+    const action = { kind: "running", gen: 1, op: 7, tool: "screen.task", brain: 4,
+        limit: { kind: "pending", deadline: 90 }, cancellation: { kind: "available" } };
+    const regions = { ...THINKING, conversation: OPEN.conversation, action };
+    const status = (overrides, screenTask) => up({ ...regions, ...overrides }, { screenTask });
+    const menu = (values, bar) => view.menuEntries(false, false, values.detail.state, bar.skydive);
+    const intent = (entry, values) => view.menuIntent(entry, values.detail.state, view.view(values, null).skydive);
+    for (const capture of [undefined, OPEN.capture]) {
+        const values = status(capture ? { capture } : {}, task);
+        const bar = view.view(values, null);
+        assert.equal(bar.icon, "mouse-pointer");
+        assert.ok(Object.hasOwn(Lucide.ICONS, bar.icon));
+        assert.equal(bar.tooltip, "Skydive is using your mouse and keyboard");
+        assert.deepEqual(copy(bar.tooltipDetails), [task.name]);
+        assert.deepEqual([bar.meter.key, bar.meter.tone, bar.meter.dot, bar.meter.form, bar.meter.motion],
+            ["acting", "info", ...(capture ? ["success", "full", "none"] : ["info", "arc", "turning"])]);
+        const entries = menu(values, bar);
+        const stop = entries[0];
+        assert.equal(stop.label, "Stop Skydive");
+        assert.equal(entries.filter(entry => entry.intent === "stop").length, 1);
+        assert.equal(intent(stop, values), "stop");
+        assert.equal(intent(stop, status({ capture: OPEN.capture }, task)), "stop", "a new reading of the same task");
+        for (const ended of [
+            status({}, null), status({}, { ...task, phase: "ending" }), status({}, { ...task, phase: "starting" }),
+            status({ action: { kind: "none" } }, task), status({ action: { ...action, tool: "screen.show" } }, task)
+        ]) {
+            const next = view.view(ended, null);
+            assert.equal(next.icon, "vgs-letter-j");
+            assert.equal(next.tooltipDetails.includes(task.name), false);
+            assert.equal(menu(ended, next)[2].label, "Stop Jarvis");
+            assert.equal(intent(stop, ended), "");
+        }
+        for (const replacement of [{ ...action, op: 8 }, { ...action, gen: 2 }])
+            assert.equal(intent(stop, status({ action: replacement }, task)), "", "a new owner cannot inherit Stop");
+    }
+}
+
 function verify(view) {
     const rows = [
         ["starting", {}, "loading", "info", "info", "Starting", 0],
@@ -609,6 +649,7 @@ if (process.argv.includes("--voice-fault-control")) {
     process.exit(0);
 }
 const source = fs.readFileSync(path.join(dir, "WidgetView.js"), "utf8");
+verifySkydive(load(path.join(dir, "WidgetView.js")));
 verify(load(path.join(dir, "WidgetView.js")));
 voiceFaultControls();
 // Execute the service's reset notification owner. Repeated state snapshots

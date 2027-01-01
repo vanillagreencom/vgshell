@@ -181,8 +181,8 @@ function rig(kit, server, options = {}) {
     // The guidance stand-in hands no request anywhere: fleet.request ends
     // with the case's result.
     if (options.unready) router.register("screen-task", { commands: [], timeoutMs: 30000, cancellable: false,
-        preflight: async () => () => ({ outcome: "failed", content: options.unready.text, line: options.unready.end,
-            screenTask: { end: options.unready.end } }),
+        preflight: async () => ({ failure: () => ({ outcome: "failed", content: options.unready.text, line: options.unready.end,
+            screenTask: { end: options.unready.end } }) }),
         start() { assert.fail("an unready screen task cannot start"); } });
     if (options.screenResult) router.register("screen-task", { commands: [], timeoutMs: 30000, cancellable: true,
         cancel(call) { held.push(call); },
@@ -869,7 +869,7 @@ async function loadingTalk(server, ending = "ready", edits = []) {
     const send = fields => child.stdin.write(JSON.stringify({ v: 1, gen: s()?.gen ?? 0, revision: "a".repeat(64), ...fields }) + "\n");
     const hello = (locked = false) => send({ type: "hello", locked,
         settings: { home: ending === "home-missing" ? "~/absent-" + path.basename(root) : "", sounds: false, holdToTalk: true, microphone: "", speaker: "", brain: ending === "brain" || ending.startsWith("check-") ? "" : "fixture-account", model: "", effort: "", fallbacks: [], taskTerminal: "auto", voiceProvider: "local", voiceAccount: "", voice: "", clonedVoice: false, dictation: "", safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask",
-            skydive: true,
+            skydive: true, skydiveDisplays: "focused",
             privateWindows: "bitwarden", weeklyOpenaiCap: 25, alwaysAllow: [] },
         keys: { talk: null, stop: null, confirm: null, deny: null, "confirm-always": null, console: null, "voice-mute": null }, directories: { state, data: root, runtime: process.env.XDG_RUNTIME_DIR } });
     const intent = name => send({ type: "intent", intent: name });
@@ -2113,6 +2113,7 @@ async function cases(kit, server, only = null, mutation = false) {
     // A request handed to the Jarvis session's mailbox: a completed one is
     // The tool result owns the fixed sentence even when the brain echoes it.
     for (const [end, line] of [
+        ["display", "The display could not be read, so the task did not start."],
         ["missing", "Skydive isn’t installed on this computer."],
         ["version", "This computer has the wrong version of Skydive."],
         ["signed-out", "Sign in to Codex to use Skydive."]
@@ -5506,12 +5507,14 @@ async function dictationPause(root, server) {
             ["First words", "Final words", false, true],
             ["Javis what time is it?", "Jarvis what time is it?", false],
             ["What time is it?", "What day is it?", false],
-            ["Tell me about the", "Tell me about the moon.", true]
+            ["Select the first Monday in June", "Select the first Monday in June or July?", true]
         ]) {
             Fixture.reset({ dictation: true });
             eleven.reset();
             const edits = rollover ? SHORT_HISTORY : [];
-            const w = rig(external ? elevenKit(root, edits) : Fixture.copy(root, edits), server, { holdToTalk: false,
+            // A draft that is not kept asks for a Skydive task, which must not start.
+            const same = draft.startsWith("Javis");
+            const w = rig(external ? elevenKit(root, edits) : Fixture.copy(root, edits), server, { holdToTalk: false, screenTask: !same,
                 ...(external ? { settings: ELEVEN_SETTINGS, accounts: elevenAccounts, later: true } : {}) });
             try {
                 await until(() => w.s().gate.kind === "up", "voice ready");
@@ -5540,14 +5543,14 @@ async function dictationPause(root, server) {
                 const command = final === "Jarvis volume up";
                 if (command) w.router.register("media", { commands: ["wpctl"], timeoutMs: 1000, cancellable: false,
                     start(call, done) { w.executions.push(call); done({ outcome: "completed", content: "fixture volume" }); } });
-                const same = draft.startsWith("Javis");
-                server.replies.push(same ? text("Kept.") : calls({ id: "old", name: "clipboard_read", arguments: {} }));
+                server.replies.push(same ? text("Kept.") : calls({ id: "old", name: "screen_task", arguments: DAY }));
                 for (let i = 0; i < 3; i++) sink.write(Buffer.alloc(960));
                 await until(() => w.s().sending.kind === "soon", "the pause begins");
                 assert.deepEqual([w.s().capture.kind, w.s().turn.kind], ["open", "thinking"]);
                 assert.deepEqual(user(await requested(w, first + 1, "thinking before dictation ends")), [draft]);
                 await turn();
                 assert.deepEqual([w.captions, control.spoken, eleven.posts(), w.executions, w.partials], [[], [], [], [], []]);
+                assert.equal(w.s().approval.kind, "none");
                 if (resumed) {
                     sink.write(Buffer.alloc(960));
                     await until(() => w.s().turn.kind === "collecting", "resumed speech cancels thinking");
@@ -5564,6 +5567,7 @@ async function dictationPause(root, server) {
                 if (!same) assert.deepEqual(user(server.requests.at(-1).body), rollover ? [final] : [draft, REPLACED + final]);
                 assert.deepEqual(w.captions.filter(row => row[1] === "user").map(row => row[4]), [final]);
                 assert.deepEqual(w.executions, []);
+                assert.equal(w.rows().some(row => row.kind === "action" && row.tool === "screen.task"), false);
                 await until(() => external ? eleven.posts().length > 0 : control.spoken.length > 0, "the voice answers");
                 assert.deepEqual(external ? eleven.posts().map(row => row.text) : control.spoken, ["Kept."]);
             } finally {

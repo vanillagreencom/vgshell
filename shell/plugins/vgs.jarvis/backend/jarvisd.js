@@ -91,6 +91,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
     let engine = null;
     let executors = null;
     let observeScreen = null;
+    let reloadScreen = null;
     let input = null;
     let browser = null;
     let memory = null;
@@ -736,6 +737,11 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                     void tasks.observe();
                     continue;
                 }
+                if (message.type === "screen-reloaded") {
+                    intentIdentity(message);
+                    reloadScreen?.();
+                    continue;
+                }
                 if (message.type === "requirements-scan") {
                     intentIdentity(message);
                     if (message.scan > requirementsScan) {
@@ -913,6 +919,7 @@ if (Number(process.versions.node.split(".")[0]) < 22) {
                         // Skydive's words may go to the brain with no question.
                         screen: { directory: path.join(context.directories.runtime, "screen"), data: context.directories.data,
                             bindSession: observe => { observeScreen = observe; },
+                            bindReload: reload => { reloadScreen = reload; },
                             state: () => runner.state, settings: () => context.settings, locked: () => context.locked !== false, request: requests.send,
                             released: item => engine.release.search()?.release(item).kind === "send",
                             publish: value => {

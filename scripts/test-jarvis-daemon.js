@@ -47,7 +47,7 @@ const daemon = path.join(tree, "shell/plugins/vgs.jarvis/backend/jarvisd.js");
 const source = fs.readFileSync(daemon, "utf8");
 const hello = { v: 1, type: "hello", gen: 0, settings: { home: "", sounds: false, holdToTalk: true, microphone: "", speaker: "", brain: "", model: "", effort: "", fallbacks: [], taskTerminal: "auto", voiceProvider: "local", voiceAccount: "", voice: "", clonedVoice: false, dictation: "",
     safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask",
-        skydive: true,
+        skydive: true, skydiveDisplays: "focused",
         privateWindows: "bitwarden", weeklyOpenaiCap: 25, alwaysAllow: [] }, directories: {
     state: "/private/state", data: "/private/data", runtime: "/private/runtime"
 }, revision: "a".repeat(64), locked: false,
@@ -1141,18 +1141,27 @@ async function inside() {
             encoding: "utf8", timeout: 3000 });
         assert.equal(fixture.status, 0, fixture.stdout + fixture.stderr);
         await conversation(file, async w => {
+            // At start the daemon retires any capture rules a task left.
+            let cleanup;
+            for (let attempts = 0; attempts < 300 && cleanup === undefined; attempts++) {
+                cleanup = w.messages.find(message => message.type === "request" && message.kind === "screen.rules");
+                if (cleanup === undefined) await new Promise(resolve => setTimeout(resolve, 5));
+            }
+            assert.deepEqual(cleanup?.args, ["unset"]);
+            w.raw({ v: 1, type: "reply", gen: cleanup.gen, revision: cleanup.revision,
+                id: cleanup.id, kind: cleanup.kind, answer: "ok", data: null });
             for (const [n, answer] of [[1, "ok"], [2, "refused: tui=task reason=busy"]]) {
                 fs.writeFileSync(path.join(gates, "request-" + n), "");
                 let request;
                 // The fixture crosses the daemon's pipe; poll its actual
                 // output, not a simulated request-owner result.
                 for (let attempts = 0; attempts < 300; attempts++) {
-                    request = w.messages.find(message => message.type === "request" && message.id === n);
+                    request = w.messages.filter(message => message.type === "request" && message.kind === "tui.run")[n - 1];
                     if (request !== undefined) break;
                     await new Promise(resolve => setTimeout(resolve, 5));
                 }
                 assert.deepEqual(request, { v: 1, type: "request", gen: w.last().gen,
-                    revision: hello.revision, id: n, kind: "tui.run", args: [path.join(gates, "spec-" + n + ".json")] });
+                    revision: hello.revision, id: cleanup.id + n, kind: "tui.run", args: [path.join(gates, "spec-" + n + ".json")] });
                 w.raw({ v: 1, type: "reply", gen: request.gen, revision: request.revision,
                     id: request.id, kind: request.kind, answer, data: null });
                 const replies = path.join(gates, "replies.jsonl");
@@ -2153,6 +2162,7 @@ async function inside() {
         + "                        // Skydive's words may go to the brain with no question.\n"
         + '                        screen: { directory: path.join(context.directories.runtime, "screen"), data: context.directories.data,\n'
         + "                            bindSession: observe => { observeScreen = observe; },\n"
+        + "                            bindReload: reload => { reloadScreen = reload; },\n"
         + "                            state: () => runner.state, settings: () => context.settings, locked: () => context.locked !== false, request: requests.send,\n"
         + '                            released: item => engine.release.search()?.release(item).kind === "send",\n'
         + "                            publish: value => {\n"
@@ -2185,8 +2195,10 @@ async function inside() {
             fs.rmSync(path.join(seamDriverRoot, "results.jsonl"), { force: true });
             await conversation(driverDaemon, async w => {
                 await write(seamDriverRoot, { id: "driver-" + tool, tool, arguments: arguments_ }, w);
-                await desktopUntil(() => w.messages.some(message => message.type === "request"), "the driver sent no desktop request");
-                const request = w.messages.find(message => message.type === "request");
+                // The daemon's start retires capture rules first; the driver's request follows.
+                const driven = message => message.type === "request" && message.kind !== "screen.rules";
+                await desktopUntil(() => w.messages.some(driven), "the driver sent no desktop request");
+                const request = w.messages.find(driven);
                 assert.equal(request.kind, kind);
                 w.reply(desk.serve(Protocol, request));
                 await desktopUntil(() => lines(path.join(seamDriverRoot, "results.jsonl")).some(result => result.outcome !== undefined),

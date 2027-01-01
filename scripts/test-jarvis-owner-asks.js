@@ -41,6 +41,7 @@ function service(source = serviceSource, values = {}, policy = publication) {
     // The Qt Timer surface the copied methods call: start, stop and restart.
     const timer = { start() {}, stop() {}, restart() {} };
     const root = { shell: { status, settings: { home: "" }, manifest: { ...manifest, __revision: "a".repeat(64) },
+            compositor: { releaseCaptureRules() {} },
             run: { detached(argv) { opened.push(plain(argv)); return "ok"; } } },
         ownerTasks: policy.tasksEmpty(), taskSection: "open",
         selectedHome: "", lifetime: { kind: "ready" }, cause: "", locked: false, roleReading: null,

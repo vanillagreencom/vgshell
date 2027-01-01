@@ -66,6 +66,51 @@ Singleton {
 
     Component.onCompleted: Qt.callLater(root.refreshInputExecutables)
 
+    // On startup or teardown, give a surviving screen client ScreenTask.BOUNDS.hard to leave.
+    // Qt 6 Timer.restart resets the interval, stop cancels it.
+    Timer {
+        id: captureReset
+        interval: 2500
+        onTriggered: if (Hyprland.usingLua) root.captureRules([], () => {})
+    }
+
+    function cancelCaptureSets() {
+        const canceled = queue.filter(item => item.capture === "set");
+        queue = queue.filter(item => item.capture !== "set");
+        for (const item of canceled) deliver(item.done, "refused: capture-rules=canceled", "capture-rules");
+    }
+
+    // Only a confirmed unset clears the state. A newer set owns the rules
+    // even if the old cleanup's answer is still in flight.
+    property var captureState: null
+    function captureAnswer(request, answer) {
+        if (captureState !== request || request.kind !== "unset") return;
+        if (answer === "ok") captureState = null;
+        else {
+            if (!request.warned) console.warn("compositor: capture-rules=unset-failed");
+            captureState = { kind: "retry", warned: true };
+        }
+    }
+
+    // Only the core passes null to defer cleanup. A later explicit unset supersedes it.
+    function captureRules(patterns, done) {
+        if (done === null) { cancelCaptureSets(); captureReset.restart(); return; }
+        const r = Dispatch.captureRulesRequest(patterns, Hyprland.usingLua);
+        if (!r.ok) return r.error;
+        if (patterns.length === 0) { captureReset.stop(); cancelCaptureSets(); }
+        else if (captureReset.running) return "refused: capture-rules=resetting";
+        const previous = captureState;
+        const request = { kind: patterns.length === 0 ? "unset" : "set", warned: previous?.warned === true };
+        captureState = request;
+        const queued = enqueue(r.argv, answer => {
+            captureAnswer(request, answer);
+            done(answer === "ok" ? answer : "refused: capture-rules=failed");
+        }, true, null, null, request.kind);
+        if (queued !== "ok" && request.kind === "set") captureState = previous;
+        else if (queued !== "ok") captureAnswer(request, queued);
+        return queued;
+    }
+
     HyprctlReader {
         id: executableClients
         label: "input-clients"
@@ -274,6 +319,7 @@ Singleton {
 
     function readWindows(done) {
         if (typeof done !== "function") throw new Error("refused: windows=callback");
+        if (captureState?.kind === "retry" && !captureReset.running) captureRules([], () => {});
         windowsWaiting = windowsWaiting.concat([done]);
         windowsReader.read(["hyprctl", "--batch", Dispatch.WINDOW_STATE_REQUEST], null);
     }
@@ -573,14 +619,19 @@ Singleton {
         }
     }
 
-    function enqueue(argv, done, judged, power, activation) {
-        if (queue.length >= Dispatch.QUEUE_LIMIT) {
-            const error = "refused: dispatch-queue=full limit=" + Dispatch.QUEUE_LIMIT + " request=" + JSON.stringify(argv);
+    // Never include private patterns in a queue refusal or a process diagnostic.
+    function describe(argv) { return argv[1] === "eval" ? "eval" : JSON.stringify(argv); }
+
+    function enqueue(argv, done, judged, power, activation, capture) {
+        // Reserve one extra slot for cleanup even during a burst of dispatches.
+        if (queue.length >= Dispatch.QUEUE_LIMIT + (capture === "unset" ? 1 : 0)) {
+            const error = "refused: dispatch-queue=full limit=" + Dispatch.QUEUE_LIMIT + " request=" + describe(argv);
             console.error("compositor: " + error);
             return error;
         }
         if (power && power.state === "off" && !acquirePowerObserver()) return "refused: display-power=wake-monitor-failed";
-        queue = queue.concat([{ argv: argv, done: typeof done === "function" ? done : null, judged: judged === true, power: power || null, activation: activation === undefined ? null : activation }]);
+        queue = queue.concat([{ argv: argv, done: typeof done === "function" ? done : null, judged: judged === true, power: power || null,
+            activation: activation === undefined ? null : activation, capture: capture }]);
         drain();
         return "ok";
     }
@@ -846,12 +897,12 @@ Singleton {
         onExited: (code, status) => {
             root.completion = { code: code, status: status };
             if (code !== 0)
-                console.error("compositor: hyprctl exited " + code + " for " + JSON.stringify(root.pending));
+                console.error("compositor: hyprctl exited " + code + " for " + root.describe(root.pending));
         }
         onRunningChanged: {
             if (running || root.pending === null) return;
             if (root.completion === null)
-                console.error("compositor: dispatch-start=failed request=" + JSON.stringify(root.pending));
+                console.error("compositor: dispatch-start=failed request=" + root.describe(root.pending));
             const done = root.pendingDone;
             const argv = root.pending;
             const transportOk = root.completion !== null && root.completion.code === 0 && root.completion.status === 0;
@@ -861,7 +912,7 @@ Singleton {
             root.pendingDone = null;
             root.pendingJudged = false;
             root.pendingPower = null;
-            if (done !== null) root.deliver(done, answer, JSON.stringify(argv));
+            if (done !== null) root.deliver(done, answer, root.describe(argv));
             root.drain();
         }
     }

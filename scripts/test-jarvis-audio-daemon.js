@@ -84,7 +84,7 @@ async function run(file, trigger) {
     const half = trigger.startsWith("speaking-");
     const hello = locked => JSON.stringify({ v: 1, type: "hello", gen: 0,
         settings: { home: "", sounds: false, holdToTalk: !half, microphone: "", speaker: "", brain: "", model: "", effort: "", fallbacks: [], taskTerminal: "auto", voiceProvider: "local", voiceAccount: "", voice: "", clonedVoice: false, dictation: "", safetyLevel: "standard", cloudVision: "ask", memoryNotes: "ask",
-            skydive: true,
+            skydive: true, skydiveDisplays: "focused",
             privateWindows: "bitwarden", weeklyOpenaiCap: 25, alwaysAllow: [] },
         keys: { talk: null, deny: null, "confirm-always": null, stop: null, confirm: null, console: null, "voice-mute": null }, locked,
         directories: { state: process.env.HOME, data: process.env.HOME, runtime: process.env.XDG_RUNTIME_DIR },

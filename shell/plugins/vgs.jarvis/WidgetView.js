@@ -471,13 +471,24 @@ function muteEntries(micMuted, voiceMuted) {
     ];
 }
 
-function menuEntries(micMuted, voiceMuted, state) {
+function menuEntries(micMuted, voiceMuted, state, skydive) {
     var entries = muteEntries(micMuted, voiceMuted);
-    if (Session.canStop(state)) entries.push(STOP);
+    if (Session.canStop(state)) {
+        if (skydive) entries.unshift({ label: "Stop Skydive", icon: STOP.icon, intent: STOP.intent, skydive: skydive });
+        else entries.push(STOP);
+    }
     if (Session.canClose(state)) entries.push(CLOSE);
     entries.push({ label: "New conversation", icon: "message-circle-plus", intent: "new-conversation" });
     return entries.concat(presentationEntries(state),
         [{ label: "Key hints", icon: "keyboard", page: "vgs.jarvis", tab: "Settings/Keys" }]);
+}
+
+// The bar can hold this entry past the task's end. Stop is a general intent,
+// so a different action must never inherit an earlier task's click.
+function menuIntent(entry, state, skydive) {
+    if (entry.skydive && (!skydive || !Session.live(state, entry.skydive, "action", ["running"]) || !Session.canStop(state)))
+        return "";
+    return entry.intent;
 }
 
 function faultWords(category) {
@@ -567,7 +578,12 @@ function openTasks(values) {
 function view(values, voice) {
     var out = stateView(values, voice);
     var detail = values.detail;
-    out.meter = meter(out.state, detail?.state, values.level);
+    var action = detail?.state.action;
+    var task = values.screenTask;
+    // ScreenTask publishes working for both tools. Only screen.task takes input.
+    out.skydive = task?.phase === "working" && action?.kind === "running" && action.tool === "screen.task"
+        ? { gen: action.gen, op: action.op } : null;
+    out.meter = meter(out.state, detail?.state, values.level, out.skydive);
     if (out.state === "listening" && ["listening", "hearing", "sending"].indexOf(out.meter.key) === -1)
         out.tooltip = "Jarvis: " + (out.meter.title || out.meter.name) + ", listening";
     else if (["waiting", "offline", "sending"].indexOf(out.meter.key) !== -1)
@@ -581,6 +597,11 @@ function view(values, voice) {
     if (detail !== undefined && detail !== null && detail.state.visibility.kind === "hidden") {
         out.icon = "vgs-letter-j-hidden";
         out.tooltip += " (hidden)";
+    }
+    if (out.skydive !== null) {
+        out.icon = "mouse-pointer";
+        out.tooltip = "Skydive is using your mouse and keyboard";
+        out.tooltipDetails.unshift(Commons.PageReference.plain(task.name));
     }
     return out;
 }
@@ -710,9 +731,10 @@ function orbName(state, fault, micMuted) {
 
 // A capture request needs the same steady green dot before admission and
 // while the microphone is open. The J still shows the work in progress.
-function meter(status, state, levels) {
+function meter(status, state, levels, skydive) {
     var key;
-    switch (status) {
+    if (skydive) key = "acting";
+    else switch (status) {
     case "loading": key = "starting"; break;
     case "off":
         key = state.gate.reason === "locked" ? "locked" : state.gate.reason === "lock-unknown" ? "down" : "unconfigured";

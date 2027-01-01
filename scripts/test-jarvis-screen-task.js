@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // The screen task executor (ScreenTask.js) through the real registration
 // seam, desktop reader, router, Session, Policy, Audit and bwrap in the J09
-// world. The client is a stand-in that prints the lines freefall v0.20.0
-// prints, taken from recorded sessions of 2026-12-28 and from its source at
-// commit 582e8af, and reaches only this suite's own loopback port. No
+// world. The client is a stand-in that prints the lines freefall prints.
+// The ready commands below use v0.27.1 session.rs (9a9f327).
+// The stand-in reaches only this suite's own loopback port. No
 // provider, compositor, display, sign-in or real client is reached.
 "use strict";
 const crypto = require("node:crypto");
@@ -65,6 +65,9 @@ say("[READY] Enter an instruction, /allow or /deny for confirmations, /overlay o
 for _ in range(2): tell(kind="input", line=sys.stdin.readline().rstrip("\\n"))
 if mode != "no-command":
     for batch in BATCHES:
+        if mode == "paced":
+            tell(kind="waiting")
+            suite.recv(1)
         say("[ 1.84s] [SKYDIVE -> CLIENT] computer.commands: " + batch[:500])
         say("[ 1.84s] [CLIENT -> SKYDIVE] computer.command.results (1 cmds)")
 def leave(line=None):
@@ -75,6 +78,7 @@ def report(line):
 def hangup():
     say("[DISCONNECTED] Remote hangup"); say("[DONE] Session ended by model"); leave()
 if mode == "finished": report("DONE: Sent the answer to Ann."); hangup()
+if mode == "paced": report("DONE: Selected the first Monday."); hangup()
 if mode == "end-key": report("DONE: Pressed the End key."); hangup()
 if mode == "blocked-crash": report("BLOCKED: Cannot send."); sys.exit(1)
 if mode == "blocked": report("BLOCKED: The mail asks for a password."); hangup()
@@ -86,8 +90,10 @@ if mode == "confirm":
     say("[CONFIRM] Type /allow (or y) to allow, or /deny (or n) to deny.")
 if mode == "stays-after-report": report("DONE: Sent the answer to Ann.")
 def capture():
-    ran = standin("grim", "-c", "-t", "jpeg", "-q", "75", "-o", "FIX-1", "-s", "1", "-")
-    tell(kind="frame", captured=ran[2] != "")
+    outputs = ["FIX-1", "FIX-2"] if "--monitors=all" in sys.argv else ["FIX-1"]
+    for output in outputs:
+        ran = standin("grim", "-c", "-t", "jpeg", "-q", "75", "-o", output, "-s", "1", "-")
+        tell(kind="frame", output=output, captured=ran[2] != "")
 while mode == "captures": capture(); time.sleep(0.05)
 def accepted(): say('[ 2.10s] [SKYDIVE -> CLIENT] input.accepted: {"type":"input.accepted"}')
 if mode.startswith("takes"): accepted()
@@ -236,24 +242,38 @@ async function main() {
     const MONITORS = [monitor(0, "FIX-1", { width: 320, height: 200, scale: 1 }), monitor(1, "FIX-2", { x: 320, width: 320, height: 200, scale: 1 })];
     // The windows whose no_screen_share is on, which hyprctl's getprop reads.
     const PROPS = path.join(runtime, "hidden.json");
-    const hidden = () => JSON.parse(fs.readFileSync(PROPS, "utf8"));
-    const show = clients => {
-        screen.set({ monitors: MONITORS, clients, outputs: [], colors: {} });
+    const RULES = path.join(runtime, "rules.json");
+    const properties = () => JSON.parse(fs.readFileSync(PROPS, "utf8"));
+    const hidden = () => [...new Set(properties().concat(JSON.parse(fs.readFileSync(RULES, "utf8"))))];
+    let active = false, windows = [];
+    function refresh() {
+        fs.writeFileSync(RULES, JSON.stringify(active ? windows.filter(c => c.class === "Bitwarden").map(c => c.address) : []));
+    }
+    const show = (clients, monitors = MONITORS) => {
+        windows = clients;
+        refresh();
+        screen.set({ monitors, clients, outputs: [], colors: {} });
         if (!fs.existsSync(PROPS)) fs.writeFileSync(PROPS, "[]");
     };
 
     // The shell's answer to input.observe, as Dispatch.inputTarget gives it.
     const MAIL = { target: { kind: "application", id: "mail", window: "0xb2" }, cursor: { x: 0, y: 0 } };
-    function observe(kind, args, { focus, hides, locked, onRestore }, done) {
-        if (kind === "compositor.hideFromCapture") {
+    function observe(kind, args, { focus, hides, locked, onRestore, onHide, onFocus }, done) {
+        if (kind === "compositor.hideFromCapture" || kind === "screen.rules") {
             const refused = Protocol.lockedRefusal(kind, locked, args);
             if (refused !== "") { setImmediate(() => done({ kind: "answer", answer: refused, data: null })); return; }
-            if (hides) fs.writeFileSync(PROPS, JSON.stringify(hidden().filter(address => address !== args[0]).concat(args[1] === "set" ? [args[0]] : [])));
-            if (args[1] === "unset") onRestore?.();
+            if (kind === "screen.rules") {
+                assert.deepEqual(args, args[0] === "set" ? ["set", "bitwarden"] : ["unset"]);
+                active = hides && args[0] === "set";
+                refresh();
+            } else if (hides) fs.writeFileSync(PROPS, JSON.stringify(properties().filter(address => address !== args[0]).concat(args[1] === "set" ? [args[0]] : [])));
+            if (args.includes("unset")) onRestore?.();
+            if (args.includes("set")) onHide?.();
             setImmediate(() => done({ kind: "answer", answer: "ok", data: null }));
             return;
         }
         assert.deepEqual([kind, args], ["input.observe", []], "the other shell request");
+        if (onFocus) return onFocus(done);
         setImmediate(() => done(typeof focus === "string" ? { kind: "answer", answer: focus, data: null }
             : { kind: "answer", answer: "ok", data: focus }));
     }
@@ -269,7 +289,7 @@ async function main() {
         const auditRoot = fs.mkdtempSync(path.join(root, "screen-audit-"));
         const audit = Audit.create({ state: auditRoot, now: () => Date.UTC(2026, 11, 28) });
         const waiters = [], published = [], observed = [], judged = [], answers = [];
-        const facts = { focus, hides, locked: false, skydive: true };
+        const facts = { focus, hides, locked: false, skydive: true, skydiveDisplays: "focused" };
         // Session refuses a Yes until the card was drawn for its time.
         let transcript, drawn = 0;
         const ports = { ...unavailable(), transcript() {},
@@ -289,8 +309,8 @@ async function main() {
             if (id === "screen-task") {
                 registered = true;
                 const { start } = executor;
-                executor = { ...executor, start(call, done, authorize) {
-                    start(call, answer => { answers.push(answer); done(answer); }, authorize);
+                executor = { ...executor, start(call, done, authorize, options) {
+                    start(call, answer => { answers.push(answer); done(answer); }, authorize, options);
                 } };
             }
             router.register(id, executor);
@@ -305,11 +325,13 @@ async function main() {
                 return { programs: installed.folder, pins: installed.pins };
             }, state: () => runner.state, locked: () => facts.locked,
                 bindSession: observe => { facts.observeSession = observe; },
+                bindReload: reload => { facts.reload = reload; },
                 request: (kind, args, ms, done) => {
                     if (facts.screenRequest && kind.startsWith("screen.")) return facts.screenRequest(kind, args, done);
                     observe(kind, args, facts, done);
                 },
-                settings: () => ({ skydive: facts.skydive, privateWindows: "bitwarden", cloudVision, safetyLevel: profile }), released: item => { judged.push(item.labels); return facts.sends ?? sends; },
+                settings: () => ({ skydive: facts.skydive, skydiveDisplays: facts.skydiveDisplays, privateWindows: "bitwarden", cloudVision, safetyLevel: profile }),
+                released: item => { judged.push(item.labels); return facts.sends ?? sends; },
                 publish: value => published.push(JSON.parse(JSON.stringify(value))) } });
         await until(() => registered, "registration");
         runner.dispatch({ type: "snapshot", locked: false, engine: duplex ? "duplex" : "chained", configured: true, settings: { holdToTalk } });
@@ -332,6 +354,10 @@ async function main() {
             async propose(args = CALL, tool = "screen.task") {
                 const answered = new Promise(resolve => waiters.push(resolve));
                 return { routed: await router.route({ kind: "tool-call", id: "model-1", tool, arguments: args }, w.turn), answered };
+            },
+            advance(ms) {
+                drawn += ms;
+                runner.dispatch({ type: "deadline", gen: runner.state.gen, op: runner.state.action.op });
             },
             expire() {
                 drawn += 61000;
@@ -432,7 +458,7 @@ async function main() {
         return value;
     }
     const ARGV = ["--mode", "linux", "--transport", "rust", "--interactive", "--no-mic", "--no-auto-update", "--no-wake-word",
-        "--no-planner", "--no-task-memory", "--no-hyprland-bindings", "--monitors=FIX-1", "--timeout", "130",
+        "--no-planner", "--no-task-memory", "--no-hyprland-bindings", "--monitors=FIX-1", "--timeout", "3610",
         "--prompt", "There is no sound. Wait for the next typed message, which contains the one task. Do not speak, act or end the session before it arrives."];
 
     const send = line => suite.client.write(line + "\n");
@@ -499,6 +525,22 @@ printf 'frame %s\n' "$$"
     }
 
     const cases = new Map([
+        ["show-limit", async folder => {
+            let expire;
+            const clock = { ...CLOCK, now: () => 0, set(fn, ms) {
+                if (ms > 60000) { expire = { fn, ms }; return null; }
+                return CLOCK.set(fn, ms);
+            } };
+            await drawing(folder, "show-hold", { clock }, async (w, { answered, card }) => {
+                assert.equal(expire.ms, 120000);
+                assert.equal(card.timeoutMs, 125500);
+                expire.fn();
+                const value = await answered;
+                assert.equal(value.outcome, "unknown");
+                const line = require(path.join(folder, "ScreenTask.js")).completionLine(value.outcome, value.results[0].item.content);
+                assert.match(line, /two minutes/);
+            });
+        }],
         ["show-consecutive", async folder => {
             // The scene asks twice with the same conversation and its held
             // microphone closed. The second turn needs its own card, client,
@@ -963,7 +1005,7 @@ printf 'frame %s\n' "$$"
                     assert.deepEqual([card.grantable, card.label], [false, ""], profile + ": no Always allow");
                     assert.deepEqual([card.text.split("\n")[0], card.text.includes(TASK), card.details.split("\n").slice(1).join("\n"), card.verb], [CALL.name + "?", false, TASK, "Start"],
                         "the card asks the task's name and leaves its words to details");
-                    assert.deepEqual(card.text.split("\n").slice(1), ["OpenAI sees this screen while Skydive works.", "Jarvis can’t tell if Skydive types in a password field."],
+                    assert.deepEqual(card.text.split("\n").slice(1), ["OpenAI sees this screen (FIX-1) while Skydive works.", "Jarvis can’t tell if Skydive types in a password field."],
                         "the card says what OpenAI sees and what Jarvis cannot tell");
                     assert.equal(card.details.split("\n").length, TASK.split("\n").length + 1, "how Skydive works leads the details");
                     assert.equal(Session.validate(w.runner.state), true, "details cross the state wire");
@@ -1069,13 +1111,13 @@ printf 'frame %s\n' "$$"
             const clock = { ...CLOCK, set: (fn, ms) => { if (ms === BOUNDS.quiet) quiet.push(ms); return CLOCK.set(fn, ms); } };
             await within(folder, "takes", { clock }, async w => {
                 await starts(w);
-                await until(() => quiet.length === 2, "the first command and its result");
+                await until(() => quiet.length === 3, "the request, first command and its result");
                 const deadline = w.runner.state.action.limit.deadline;
                 // Two in a row, and one with characters that end a line.
                 assert.deepEqual(await Promise.all([w.correct("No, the second one."), w.correct("No,\n the\u2028 third\r one.")]), ["accepted", "accepted"]);
                 await until(() => lines().length === 2, "the stand-in told both lines");
                 assert.deepEqual(lines(), ["The user's correction: No, the second one.", "The user's correction: No, the third one."]);
-                assert.equal(quiet.length, 4, "each acceptance gives the model its time again");
+                assert.equal(quiet.length, 5, "each acceptance gives the model its time again");
                 assert.deepEqual(w.rows(), [["sent", "pending"], ["sent", "pending"]]);
                 assert.deepEqual([w.runner.state.action.limit.deadline, w.runner.state.approval.kind, told("client").length], [deadline, "none", 1],
                     "one Yes, one time limit, one client");
@@ -1252,17 +1294,21 @@ printf 'frame %s\n' "$$"
                     const on = () => JSON.parse(fs.readFileSync(${JSON.stringify(PROPS)}, "utf8"));
                     const answer = (kind, args) => {
                         if (kind === "input.observe") return "refused: input=target";
-                        fs.writeFileSync(${JSON.stringify(PROPS)}, JSON.stringify(on().filter(address => address !== args[0]).concat(args[1] === "set" ? [args[0]] : [])));
+                        if (kind !== "screen.rules") throw new Error("unexpected request");
+                        fs.writeFileSync(${JSON.stringify(PROPS)}, JSON.stringify(args[0] === "set" ? ["0xa1"] : []));
                         return "ok";
                     };
                     require(${JSON.stringify(path.join(folder, "ScreenTask.js"))}).install({ data: "/unused", client: () => (${JSON.stringify({ programs: installed, pins })}),
                         session: { ready: Promise.resolve(true), read: async () => ({ kind: "state", state }), captureHidden: async addresses => addresses.map(address => on().includes(address)) },
                         router: { observe() {}, register(id, record) {
                             if (process.argv[2] === "next") fs.writeFileSync(${JSON.stringify(registered)}, "");
-                            else record.start({ id: "screen.task", args: ${JSON.stringify(CALL)} }, () => {}, () => ({ kind: "allow" }));
+                            else {
+                                const call = { id: "screen.task", args: ${JSON.stringify(CALL)} };
+                                record.preflight(call).then(({ screen }) => record.start(call, () => {}, () => ({ kind: "allow" }), screen));
+                            }
                         } },
                         environment: ${JSON.stringify(ENVIRONMENT)}, directory: ${JSON.stringify(directory)}, onScreen, workspaceKey,
-                        locked: () => false, state: () => ({ gate: { kind: "up" }, turn: { kind: "thinking", gen: 1, op: 1 }, action: { kind: "running", gen: 1, op: 2, brain: 1 } }), settings: () => ({ skydive: true, privateWindows: "bitwarden", cloudVision: "ask", safetyLevel: "standard" }),
+                        locked: () => false, state: () => ({ gate: { kind: "up" }, turn: { kind: "thinking", gen: 1, op: 1 }, action: { kind: "running", gen: 1, op: 2, brain: 1 } }), settings: () => ({ skydive: true, skydiveDisplays: "focused", privateWindows: "bitwarden", cloudVision: "ask", safetyLevel: "standard" }),
                         request: (kind, args, ms, done) => done({ kind: "answer", answer: answer(kind, args) }), released: () => false, publish() {},
                         clock: { now: () => performance.now(), set: setTimeout, clear: clearTimeout } });`);
                 const launch = role => cp.spawn(process.execPath, [owner, role], { stdio: ["ignore", "ignore", "inherit"] });
@@ -1307,9 +1353,250 @@ printf 'frame %s\n' "$$"
             await clean(w, "daemon-close");
         }],
         // The long bounds are driven, never waited for.
+        ["task-half-hour", async folder => {
+            show([plain()]);
+            const batches = Array.from({ length: 36 }, () => [ready("click")]);
+            let now = 0;
+            const clock = { ...CLOCK, now: () => now };
+            await within(folder, "paced", { clock, sends: true, installed: programs("paced", batches) }, async w => {
+                const { routed, answered } = await w.propose(DAY);
+                assert.equal(routed.kind, "held");
+                assert.equal(w.runner.state.approval.timeoutMs, 3605500);
+                w.yes();
+                await working(w);
+                const { argv } = told("client")[0];
+                assert.equal(argv[argv.indexOf("--timeout") + 1], "3610");
+                for (let i = 0; i < batches.length; i++) {
+                    await until(() => told("waiting").length === i + 1, "next batch");
+                    now += 50000;
+                    w.advance(50000);
+                    assert.equal(w.runner.state.action.kind, "running");
+                    assert.equal(w.runner.state.turn.kind, "thinking");
+                    assert.equal(Session.validate(w.runner.state), true);
+                    suite.client.write("1");
+                }
+                const value = await answered;
+                assert.equal(value.outcome, "completed");
+                assert.match(value.results[0].item.content, /Selected the first Monday/);
+                assert.equal(w.answers[0].screenTask.end, "done");
+                await clean(w, "task-half-hour");
+            });
+        }],
+        ["task-limit", async folder => {
+            show([plain()]);
+            let expire;
+            const clock = { ...CLOCK, now: () => 0, set(fn, ms) {
+                if (ms > 60000) { expire = { fn, ms }; return null; }
+                return CLOCK.set(fn, ms);
+            } };
+            await within(folder, "works", { clock }, async w => {
+                const { answered } = await w.propose();
+                w.yes();
+                await working(w);
+                assert.equal(expire.ms, 3600000);
+                expire.fn();
+                const value = await answered;
+                assert.equal(value.outcome, "unknown");
+                const sentence = "The task on the screen ran for an hour and was stopped.";
+                const content = value.results[0].item.content;
+                assert.equal(content, sentence + " Part of the task may be done. Do not repeat the task or any of its actions.");
+                assert.equal(require(path.join(folder, "ScreenTask.js")).completionLine(value.outcome, content), sentence);
+                await clean(w, "task-limit");
+            });
+        }],
+        ["task-settings", async folder => {
+            show([plain()]);
+            await within(folder, "finished", { profile: "trusted" }, async w => {
+                const { facts } = w;
+                for (const [displays, monitor] of [["all", "all"], ["focused", "FIX-1"]]) {
+                    facts.skydiveDisplays = displays;
+                    const count = told("client").length;
+                    const { routed, answered } = await w.propose();
+                    assert.equal(routed.kind, "held");
+                    const card = w.runner.state.approval;
+                    assert.equal(card.grantable, false);
+                    assert.equal(told("client").length, count, "each task needs its own Yes");
+                    w.yes();
+                    assert.equal((await answered).outcome, "completed");
+                    await clean(w, displays);
+                    const { argv, monitors } = told("client")[count];
+                    assert.equal(argv.find(arg => arg.startsWith("--monitors=")), "--monitors=" + monitor);
+                    assert.deepEqual(JSON.parse(monitors[1]).map(output => output.name), displays === "all" ? ["FIX-1", "FIX-2"] : ["FIX-1"]);
+                    assert.equal(argv[argv.indexOf("--timeout") + 1], "3610");
+                    assert.match(card.text, displays === "all" ? /OpenAI sees all displays \(FIX-1, FIX-2\)/ : /OpenAI sees this screen \(FIX-1\)/);
+                }
+            });
+        }],
+        ["task-scope", async folder => {
+            show([plain()]);
+            await within(folder, "finished", {}, async w => {
+                const { routed, answered } = await w.propose();
+                assert.equal(routed.kind, "held");
+                w.facts.skydiveDisplays = "all";
+                w.yes();
+                assert.notEqual((await answered).outcome, "completed");
+                assert.deepEqual(told("client"), [], "a Yes for the focused display cannot start sharing all displays");
+            });
+            const installed = programs("then-finished", [[ready("ink")]]);
+            await within(folder, "then-finished", { installed }, async w => {
+                w.facts.between = () => {
+                    w.facts.skydiveDisplays = "all";
+                    show([plain()], MONITORS.map(monitor => ({ ...monitor, focused: monitor.id === 1 })));
+                };
+                assert.equal((await w.run()).outcome, "completed");
+                assert.deepEqual(told("client").map(client => client.argv.find(arg => arg.startsWith("--monitors="))),
+                    ["--monitors=FIX-1", "--monitors=FIX-1"], "the retry keeps the approved scope and first display");
+                await clean(w, "task-scope");
+            });
+        }],
+        ["task-layout", async folder => {
+            const added = [...MONITORS, monitor(2, "FIX-3", { x: 640, width: 320, height: 200, scale: 1 })];
+            const resized = [{ ...MONITORS[0], width: 400 }, MONITORS[1]];
+            async function digest(displays, monitors) {
+                show([plain()], monitors);
+                return within(folder, "finished", {}, async w => {
+                    w.facts.skydiveDisplays = displays;
+                    const { routed } = await w.propose();
+                    assert.equal(routed.kind, "held");
+                    return routed.digest;
+                });
+            }
+            const all = await digest("all", MONITORS);
+            assert.equal(all, await digest("all", MONITORS.slice().reverse()));
+            assert.notEqual(all, await digest("all", added));
+            const focused = await digest("focused", MONITORS);
+            assert.notEqual(focused, await digest("focused", resized));
+            assert.notEqual(focused, await digest("focused", MONITORS.map(m => ({ ...m, focused: m.id === 1 }))));
+            for (const [stage, displays, next] of [["card", "all", added], ["hide", "all", added],
+                ["card", "focused", resized], ["retry", "focused", resized]]) {
+                const windows = stage === "hide" ? [plain(), secret()] : [plain()];
+                show(windows);
+                fs.writeFileSync(PROPS, "[]");
+                const retry = stage === "retry";
+                const mode = retry ? "then-finished" : "finished";
+                await within(folder, mode, { installed: programs(mode, [[ready("ink")]]) }, async w => {
+                    w.facts.skydiveDisplays = displays;
+                    const { routed, answered } = await w.propose();
+                    assert.equal(routed.kind, "held");
+                    const change = () => show(windows, next);
+                    if (stage === "card") change();
+                    if (stage === "hide") w.facts.onHide = change;
+                    if (retry) w.facts.between = change;
+                    w.yes();
+                    assert.equal((await answered).outcome, "unknown", stage);
+                    assert.equal(told("client").length, retry ? 1 : 0, stage);
+                    assert.deepEqual(hidden(), [], stage);
+                });
+            }
+            for (const next of [[{ ...MONITORS[0], transform: 1 }, MONITORS[1]], [MONITORS[1]]]) {
+                show([plain()]);
+                await within(folder, "works", {}, async w => {
+                    const { answered } = await w.propose();
+                    w.yes();
+                    await working(w);
+                    show([plain()], next);
+                    await clean(w, "focused layout changed");
+                    assert.equal((await answered).outcome, "unknown");
+                });
+            }
+        }],
+        ["task-outputs", async folder => {
+            const windows = [plain(), secret({ monitor: 1, workspace: { id: 2, name: "2" }, at: [340, 30] })];
+            show(windows);
+            // Keep silence out of the reading. A moved output must close
+            // the frames on its own, while the client is still asking.
+            const clock = { ...CLOCK, set(fn, ms) { return ms >= 10000 ? null : CLOCK.set(fn, ms); } };
+            await within(folder, "captures", { clock }, async w => {
+                w.facts.skydiveDisplays = "all";
+                const { answered } = await w.propose();
+                w.yes();
+                await until(() => told("frame").some(frame => frame.captured && frame.output === "FIX-2"), "the second display reaches grim");
+                assert.deepEqual(hidden(), ["0xa1"], "the private window on the second display is hidden");
+                assert.equal(told("frame").some(frame => frame.captured && frame.output === "FIX-1"), true);
+                const marker = path.join(directory, fs.readdirSync(directory)[0], "private");
+                let reply, restored = false;
+                w.facts.onFocus = done => { reply = done; };
+                await until(() => reply, "focus observation is pending");
+                active = false;
+                refresh();
+                w.facts.reload();
+                assert.equal(fs.existsSync(marker), true, "reload closes the frames before the focus reply");
+                const before = told("frame").length;
+                await until(() => told("frame").length >= before + 4, "both tiles are requested again");
+                assert.equal(told("frame").slice(before + 1).some(frame => frame.captured), false);
+                w.facts.onHide = () => { restored = true; };
+                w.facts.onFocus = null;
+                reply({ kind: "answer", answer: "ok", data: MAIL });
+                await until(() => restored && !fs.existsSync(marker), "rules are restored and checked");
+                assert.deepEqual(hidden(), ["0xa1"]);
+                show(windows, [MONITORS[0], { ...MONITORS[1], x: 400 }]);
+                await until(() => suite.live === 0, "changed layout ends the task");
+                assert.equal((await answered).outcome, "unknown");
+                await clean(w, "task-outputs");
+                assert.deepEqual(hidden(), []);
+            });
+        }],
+        // The client prints every batch and then its result. Advance only
+        // the silence clock, leaving the desktop and cleanup clocks live.
+        ...[["task-waits", "wait", 60000], ["task-silent", "click", 60000],
+            ["task-stop", "stop", 10000], ["task-hangup", "hangup", 10000],
+            ["task-correct-stop", "stop", 10000]].map(([name, command, limit]) => [name, async folder => {
+            show([plain()]);
+            const paced = command === "wait";
+            const mode = paced ? "paced" : name === "task-correct-stop" ? "takes" : "works";
+            const batches = paced ? [[ready("wait")], [ready("wait")], [ready("click")]] : [[ready(command)]];
+            let timer, now = 0, armed = 0;
+            const clock = { ...CLOCK, now: () => now, set(fn, ms) {
+                if (ms < 10000 || ms > 60000) return CLOCK.set(fn, ms);
+                armed++;
+                timer = { fn, at: now + ms };
+                return timer;
+            }, clear(key) {
+                if (key === timer) timer = undefined;
+                else CLOCK.clear(key);
+            } };
+            await within(folder, mode, { clock, installed: programs(mode, batches) }, async w => {
+                const { answered } = await w.propose(DAY);
+                w.yes();
+                for (let i = 0; i < batches.length; i++) {
+                    if (paced) {
+                        await until(() => told("waiting").length === i + 1, "client waiting for the next batch");
+                        suite.client.write("1");
+                    }
+                    if (paced && i === batches.length - 1) break;
+                    await until(() => armed >= 2 + 2 * i && timer !== undefined && timer.at > now, "silence timer");
+                    assert.equal(timer.at - now, limit, command);
+                    if (i + 1 < batches.length) now += 35000;
+                }
+                if (paced) {
+                    assert.equal(now, 70000);
+                    assert.equal((await answered).outcome, "completed");
+                    assert.equal(w.answers[0].screenTask.end, "done");
+                } else {
+                    if (mode === "takes") {
+                        now += 9000;
+                        assert.equal(await w.correct("No, the second one."), "accepted");
+                        assert.equal(timer.at - now, 60000, "the accepted correction clears the missing report");
+                    }
+                    now = timer.at - 1;
+                    assert.equal(w.runner.state.action.kind, "running");
+                    now++;
+                    timer.fn();
+                    const value = await answered;
+                    assert.equal(value.outcome, "unknown");
+                    assert.equal(w.answers[0].screenTask.end, "unconfirmed");
+                    if (command === "click") {
+                        const content = value.results[0].item.content;
+                        assert.match(content, /60 seconds/);
+                        assert.match(require(path.join(folder, "ScreenTask.js")).completionLine(value.outcome, content), /60 seconds/);
+                    }
+                }
+                await clean(w, name);
+            });
+        }]),
         ["bounds", async folder => {
             const { BOUNDS } = require(path.join(folder, "ScreenTask.js"));
-            for (const [mode, ms, outcome, words] of [["works", BOUNDS.limit, "unknown", /two minutes/], ["works", BOUNDS.quiet, "unknown", /do not know/],
+            for (const [mode, ms, outcome, words] of [["works", BOUNDS.quiet, "unknown", /60 seconds/],
                 ["stays-after-report", null, "completed", /finished/]]) {
                 show([plain()]);
                 const armed = [];
@@ -1368,6 +1655,17 @@ printf 'frame %s\n' "$$"
         // must still stop the task at the same end after a Yes.
         ["readiness", async folder => {
             show([plain()]);
+            for (const monitors of [[], ...["all", "primary", "focused", "FIX\n2", "FIX-1, FIX-2", "sk-" + "x".repeat(20), "X".repeat(129)]
+                .map(name => [{ ...MONITORS[0], name }]), [MONITORS[0], { ...MONITORS[1], name: "fix-1" }]]) {
+                await within(folder, "finished", {}, async w => {
+                    w.facts.skydiveDisplays = "all";
+                    show([plain()], monitors);
+                    const value = await logged(w, "display", undefined, undefined, { beforeCard: true });
+                    assert.equal(value.line, "display");
+                    assert.deepEqual(told("client"), []);
+                });
+            }
+            show([plain()]);
             const auth = path.join(process.env.HOME, ".codex/auth.json");
             for (const end of ["missing", "version", "signed-out"]) for (const beforeCard of [true, false]) {
                 const installed = programs("finished");
@@ -1407,6 +1705,7 @@ printf 'frame %s\n' "$$"
             const invalid = { folder: root, pins: { ["provider-secret-text".repeat(20)]: "" } };
             for (const [end, options, clients, words] of [["crashed", { installed: invalid }, [plain()], /before it did anything/],
                 ["never", { cloudVision: "never" }, [plain()], /Screen to cloud/],
+                ["private", {}, [plain(), secret({ hidden: true })], /could not be hidden/],
                 ["private", { hides: false }, [plain(), secret()], /could not be hidden/]]) {
                 show(clients);
                 await within(folder, "finished", options, async w => {
@@ -1435,7 +1734,6 @@ printf 'frame %s\n' "$$"
                 // It closes, and a new one takes its address with no property.
                 show([plain()]);
                 await pause(600);
-                fs.writeFileSync(PROPS, JSON.stringify(hidden().filter(address => address !== "0xa4")));
                 show([secret({ address: "0xa4" }), plain()]);
                 await until(() => hidden().includes("0xa4"), "a new private window at a closed one's address is hidden");
                 w.runner.dispatch({ type: "stop" });
@@ -1517,6 +1815,7 @@ printf 'frame %s\n' "$$"
             // private window comes.
             const gate = text => {
                 const box = fs.mkdtempSync(path.join(root, "gate-"));
+                fs.writeFileSync(path.join(box, "generation"), "first\n");
                 const run = body => {
                     fs.rmSync(path.join(box, "private"), { force: true });
                     fs.writeFileSync(path.join(box, "capture"), "#!/bin/sh\n" + body + "echo \"frame $*\"\n", { mode: 0o755 });
@@ -1525,9 +1824,13 @@ printf 'frame %s\n' "$$"
                 };
                 assert.deepEqual(run(""), [0, "frame -o FIX-1 -\n"]);
                 assert.deepEqual(run(": >" + box + "/private\n"), [1, ""], "a frame taken as the gate shut does not leave");
+                assert.deepEqual(run("echo second >" + box + "/generation\n"), [1, ""], "a reopened gate discards the older frame");
             };
             const last = () => told("frame").at(-1)?.captured;
-            for (const [name, change, words] of [["private", w => { w.facts.hides = false; show([plain(), secret()]); }, /opened and could not be hidden/], ["unread", () => fs.writeFileSync(path.join(runtime, "hyprctl.fail"), ""), null]]) {
+            for (const [name, change, words] of [
+                ["private", () => { active = false; show([plain(), secret()]); }, /opened and could not be hidden/],
+                ["hidden", () => show([plain(), secret({ hidden: true })]), /opened and could not be hidden/],
+                ["unread", () => fs.writeFileSync(path.join(runtime, "hyprctl.fail"), ""), null]]) {
                 show([plain()]);
                 await within(folder, "captures", {}, async w => {
                     const { answered } = await w.propose(); w.yes();
@@ -1547,8 +1850,10 @@ printf 'frame %s\n' "$$"
         }],
         ["focus", async folder => {
             const at = (kind, id) => ({ target: { kind, id, window: "0xc3" }, cursor: { x: 0, y: 0 } });
-            for (const [profile, focus, words] of [["standard", at("terminal", "foot"), /terminal window/], ["trusted", at("vgs", "keyboard"), /password prompt/],
-                ["trusted", at("lock", "lock"), /password prompt/], ["trusted", at("polkit", "polkit"), /password prompt/],
+            const protectedWords = /^Skydive stopped because the lock screen or a password prompt had the keyboard\./;
+            for (const [profile, focus, words] of [["standard", at("terminal", "foot"), /terminal window/],
+                ["trusted", at("vgs", "keyboard"), /^Skydive stopped because you opened a VGS window or menu\./],
+                ["trusted", at("lock", "lock"), protectedWords], ["trusted", at("polkit", "polkit"), protectedWords],
                 ["trusted", "refused: input=unknown-application", /cannot tell which application/],
                 // The active window states no class.
                 ["trusted", "refused: input=target", /cannot tell which application/]]) {
@@ -1684,6 +1989,8 @@ world(main, folder => {
 if all(read.startswith("getprop address:") and read.endswith(" no_screen_share") for read in reads):
     with open(os.path.join(run, "hidden.json")) as f:
         on = json.load(f)
+    with open(os.path.join(run, "rules.json")) as f:
+        on += json.load(f)
     open_now = [c["address"] for c in state["clients"]]
     gone = os.path.join(run, "getprop.gone")
     if os.path.exists(gone):

@@ -48,7 +48,8 @@ Manifest text must not become executable Lua. One layer gives user configuration
 
 - Dispatch only through `Compositor`. Build and validate both dialects in `Dispatch.js`, judge reply text and read state back before claiming an effect. `scripts/test-dispatch.js` checks builders and replies; `scripts/smoke/rows/compositor-dispatchers.sh` checks effects.
 - Route shell IPC `focusWindow <address>` through `Compositor.focusWindow`, preserving normal hide and window presentations; its pending/poll contract is in the [IPC reference](../../.agents/skills/vgs-plugin/references/api.md#ipc), and only focus-state proof permits `ok`.
-- Restrict plugin calls to `Dispatch.PLUGIN_DISPATCHERS`, `togglePad` and `placeWindow`. Keep key pass-through core-only. Review holds the API boundary.
+- Restrict plugin calls to `Dispatch.PLUGIN_DISPATCHERS`, `togglePad`, `placeWindow` and the service capture rules. Keep key pass-through core-only. Review holds the API boundary.
+- Do build the four named capture rules in `Dispatch.captureRulesRequest`. Quote literal matches for RE2 and Lua. Refuse classic sessions. `scripts/test-dispatch.js` checks the escaping and refusal.
 - Restore native keyboard input through `Compositor.activateWindow` after intentional menu close by trigger or Escape, preserving pointer position. Outside-click dismissal changes visibility alone. An active-window record is insufficient proof of keyboard focus. `scripts/smoke/rows/bluetooth.sh` checks native input.
 - Resize and restore a floating window's top-left through `placeWindow` in one batch. Read existing windows from `j/clients`, not `Hyprland.toplevels`; read state for one moment in one batch. A binding may follow a live property of an entry's `wayland` handle, such as `fullscreen`, where it treats a null handle as no window: a closed window has none. `scripts/test-dispatch.js` checks request construction.
 

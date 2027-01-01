@@ -1783,7 +1783,7 @@ esac
             ["digest", 'value.call.id + "\\n" + canonical(value.call.args)', 'value.call.id + "\\n" + "{}"', "immutable-digest"],
             ["held-harness-kind", "id, tool: value.call.id,", 'id, tool: "harness.command",', "harness-approval"],
             ["held-harness-path", 'value.call.id + "\\n" + canonical(value.call.args)', 'value.call.id + "\\n" + canonical({...value.call.args, write: []})', "harness-approval"],
-            ["sentence", 'sentence(value.call, decision.scope, value.grantRequested ? value.binding : undefined)',
+            ["sentence", 'sentence(value.call, decision.scope, value.grantRequested ? value.binding : undefined, value.screen)',
                 '({ text: "model text", verb: "Type" })', "typed-sentence"],
             ["window-active-sentence", 'if (field === "window" && value === "active") return "in focus";', "", "window-target-sentence"],
             ["window-class-sentence", 'if (field === "window" && value.startsWith("class:")) return "of class " + value.slice("class:".length);', "", "window-target-sentence"],

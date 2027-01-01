@@ -1,5 +1,5 @@
 // The screen task executor: one task the user confirmed, done by OpenAI's
-// Skydive model on the focused display through the freefall client. This
+// Skydive model through the freefall client. This
 // owner starts the client in its own sandbox, reads its end from its output
 // and ends it. The client owns its own network door, as a harness program
 // does. Policy, approval, audit and release stay with the router and the
@@ -25,8 +25,8 @@ const GRIM = "/usr/bin/grim";
 
 // Recovery bounds, not measured latency budgets. Both starts share limit.
 // A reply that states the end is followed by the client's own exit, so
-// report only ends a client that stays. quiet is the wait after the last
-// command for a model that neither reports nor hangs up. stop is the client's
+// report only ends a client that stays. quiet is the wait after the request
+// or last command, missing the wait after a ready stop or hangup. stop is the client's
 // time to leave by its own disconnect path, which releases held keys and
 // buttons; helper is its input helper's time to do so once the client is
 // gone, and clear a fresh helper's; hard is when the daemon ends a sandbox
@@ -35,7 +35,7 @@ const GRIM = "/usr/bin/grim";
 // the frames. accept is OpenAI's time to confirm a typed line that changes the
 // task. request is one answer of the shell; shown is Hyprland's time to
 // show a window hidden or not, read every step.
-const BOUNDS = Object.freeze({ limit: 120000, report: 500, quiet: 10000, accept: 3000, stop: 700, helper: 300, clear: 1000, hard: 2500,
+const BOUNDS = Object.freeze({ limit: 3600000, show: 120000, report: 500, quiet: 60000, missing: 10000, accept: 3000, stop: 700, helper: 300, clear: 1000, hard: 2500,
     poll: 250, late: 500, request: 2000, shown: 1000, step: 50 });
 // Session's own limit acts only after this owner's limit and its hard end.
 const SLACK_MS = 3000;
@@ -111,12 +111,14 @@ const HYPRCTL = "#!/bin/sh\ncase \"$*\" in\n"
 const SHOW_HYPRCTL = "#!/bin/sh\n[ \"$#\" = 2 ] && [ \"$1\" = monitors ] && [ \"$2\" = -j ] || exit 1\n"
     + "exec cat " + CONTROL + "/" + MONITORS + "\n";
 // The client captures a Hyprland display through grim alone
-// (src/backend/capture.rs capture_grim). A frame leaves only when the marker
-// is absent before the capture and after it: the last reading was in time and
-// found no private window.
+// (src/backend/capture.rs capture_grim). A shutdown and reopening during
+// grim invalidate the frame even if the marker is absent at both ends.
 const CAPTURE = "#!/bin/sh\nstop=" + CONTROL + "/" + MARKER + "\nframe=/tmp/frame.$$\n"
+    + "generation=" + CONTROL + "/generation\n"
+    + "read -r before <\"$generation\" || exit 1\n"
     + "[ -e \"$stop\" ] && exit 1\n"
     + GRIM + " \"$@\" >\"$frame\" || { rm -f \"$frame\"; exit 1; }\n"
+    + "read -r after <\"$generation\" && [ \"$before\" = \"$after\" ] || { rm -f \"$frame\"; exit 1; }\n"
     + "[ -e \"$stop\" ] && { rm -f \"$frame\"; exit 1; }\n"
     + "cat \"$frame\"; rm -f \"$frame\"\n";
 
@@ -236,7 +238,7 @@ function start({ programs, names, system, signIn, socket, control, monitor, trac
         "--mode", "linux", "--transport", "rust", "--interactive", "--no-mic", "--no-auto-update", "--no-wake-word",
         "--no-planner", "--no-task-memory", "--no-hyprland-bindings", "--monitors=" + monitor,
         // Without a value the client ends after 35 s. This owner's limit acts first.
-        "--timeout", String(BOUNDS.limit / 1000 + 10),
+        "--timeout", String((show ? BOUNDS.show : BOUNDS.limit) / 1000 + 10),
         "--prompt", "There is no sound. Wait for the next typed message, which contains the one task. Do not speak, act or end the session before it arrives.",
         "--context=" + (show ? SHOW_CONTEXT : CONTEXT));
     return { file: "/usr/bin/sh", args: ["-c", "exec \"$@\" <&3 3<&-", "screen-task", BWRAP, ...args] };
@@ -269,14 +271,19 @@ function cause(line) {
 const INPUT = new Set(["computer.text", "computer.click", "computer.press", "computer.hold", "computer.release",
     "computer.hotkey", "computer.drag", "computer.scroll", "computer.move"]);
 
-function mayHaveActed(raw, trace) {
+function commands(raw, trace) {
     let batch;
     try { batch = JSON.parse(raw); }
-    catch { trace?.("cut-batch"); return true; }
-    if (!Array.isArray(batch?.updates)) { trace?.("cut-batch"); return true; }
-    const inputs = batch.updates.filter(update => update?.op === "ready" && INPUT.has(update.command?.type));
-    if (trace) for (const input of inputs) trace(input.command.type);
-    return inputs.length !== 0;
+    catch { /* The printed prefix can end inside the batch. */ }
+    if (!Array.isArray(batch?.updates)) {
+        trace?.("cut-batch");
+        return { kind: "command", mayHaveActed: true };
+    }
+    const ready = batch.updates.filter(update => update?.op === "ready").map(update => update.command);
+    const inputs = ready.filter(command => INPUT.has(command?.type));
+    if (trace) for (const input of inputs) trace(input.type);
+    return { kind: "command", mayHaveActed: inputs.length !== 0,
+        finished: ready.some(command => ["computer.stop", "computer.hangup"].includes(command?.type)) };
 }
 
 // Hyprland's logical output box is Screen.plan's. Freefall capture.rs
@@ -323,7 +330,7 @@ function event(line, trace) {
         return { kind: "safety" };
     }
     const batch = /^\[\s*[\d.]+s\] \[SKYDIVE -> CLIENT\] computer\.commands:(.*)$/.exec(line);
-    if (batch !== null) return { kind: "command", mayHaveActed: mayHaveActed(batch[1], trace) };
+    if (batch !== null) return commands(batch[1], trace);
     if (/^\[\s*[\d.]+s\] \[CLIENT -> SKYDIVE\] computer\.command\.results /.test(line))
         return { kind: "command", mayHaveActed: false };
     if (line.startsWith("[READY] ")) return { kind: "ready" };
@@ -338,7 +345,10 @@ function event(line, trace) {
 const OWN_TOOLS = " First tell the user this in one short sentence. Then go on with your own tools if they can do it.";
 const NO_REPEAT = " Do not repeat the task or any of its actions.";
 const PART = " Part of the task may be done." + NO_REPEAT;
+const SILENT = "Skydive stopped after 60 seconds without a command.";
+const SHOW_LIMIT = "The task on the screen took longer than two minutes and was stopped.";
 const READINESS_LINES = Object.freeze({
+    display: "The display could not be read, so the task did not start.",
     missing: "Skydive isn’t installed on this computer.",
     version: "This computer has the wrong version of Skydive.",
     "signed-out": "Sign in to Codex to use Skydive."
@@ -354,15 +364,16 @@ const ENDS = Object.freeze({
     // The user's next words ask for something else, so no order not to
     // repeat may meet them.
     changed: ["unknown", "The task on the screen was stopped, because the user asked for a change that needs a new permission. Part of the task may be done."],
-    limit: ["unknown", "The task on the screen took longer than two minutes and was stopped." + PART],
+    limit: ["unknown", "The task on the screen ran for an hour and was stopped." + PART],
     private: ["failed", "A window that the user marked private could not be hidden from OpenAI, so nothing of the task ran. The user can close it and ask again."],
     "private-late": ["unknown", "A window that the user marked private opened and could not be hidden from OpenAI, so the task was stopped." + PART],
     terminal: ["unknown", "Skydive stopped at a terminal window, because the Safety level in the Jarvis settings does not let Jarvis type there." + PART],
-    protected: ["unknown", "Skydive stopped because a VGS window, the lock screen or a password prompt had the keyboard." + PART],
+    vgs: ["unknown", "Skydive stopped because you opened a VGS window or menu." + PART],
+    protected: ["unknown", "Skydive stopped because the lock screen or a password prompt had the keyboard." + PART],
     focus: ["unknown", "Skydive stopped: I cannot tell which application has the keyboard." + PART],
     off: ["failed", "Skydive is off, so nothing started. The user can turn it on in the Jarvis settings." + OWN_TOOLS],
     never: ["failed", "The Screen to cloud setting does not let Jarvis send the display to a cloud service, so nothing started. The user can change it in the Jarvis settings." + OWN_TOOLS],
-    display: ["failed", "The display could not be read, so the task did not start." + OWN_TOOLS],
+    display: ["failed", READINESS_LINES.display],
     missing: ["failed", READINESS_LINES.missing],
     version: ["failed", READINESS_LINES.version],
     "signed-out": ["failed", "The Codex sign-in is missing or has expired. The user must sign in to Codex again." + OWN_TOOLS],
@@ -377,6 +388,8 @@ const ENDS = Object.freeze({
 // Match the executor's own sentence, never the client's quoted report.
 function completionLine(outcome, content) {
     if (content === WITHHELD) return content;
+    if (outcome === "unknown" && content === SILENT + PART) return SILENT;
+    if (outcome === "unknown" && content === SHOW_LIMIT + PART) return SHOW_LIMIT;
     for (const [end, [status, message]] of Object.entries(ENDS)) {
         if (end === "stopped" || status !== outcome || !content.startsWith(message)) continue;
         // The first sentence states the outcome. Later sentences can be
@@ -419,7 +432,7 @@ function systemLinks() {
 }
 
 /**
- * The private windows a task hides from every capture, through the shell's
+ * The private windows screen.show hides from every capture, through the shell's
  * dispatch and Hyprland's own reading. The user's own hidden windows stay as
  * they are. FILE names the windows hidden here before each is hidden, so the
  * next daemon can take back what one that ended during a task left. gone is settled once the
@@ -493,12 +506,13 @@ function createVeil({ request, captureHidden, file, gone, clock }) {
  *   observe(turn, labels)  the router's
  *   publish(value)    null, or the task and any marks for the shell
  *   bindSession(fn)   subscribe to Session transitions for the drawing's lifetime
+ *   bindReload(fn)    close the active task's frames when Hyprland reloads
  *   clock             {now, set, clear}
  * A daemon that ended during a task leaves its client the supervisor's own
  * bound to leave. Its frames are shut here, and recover cleans up after it.
  */
 function create({ environment, read, captureHidden, directory, client, state, settings, locked, request, onScreen, workspaceKey,
-    released, observe, publish, clock, bindSession }) {
+    released, observe, publish, clock, bindSession, bindReload }) {
     let release;
     const gone = new Promise(resolve => { release = resolve; });
     const ended = new AbortController();
@@ -510,6 +524,18 @@ function create({ environment, read, captureHidden, directory, client, state, se
     for (const folder of left) fs.writeFileSync(path.join(directory, folder, MARKER), "");
     // The router runs one call at a time.
     let running = null;
+    bindReload?.(() => {
+        if (!running || running.show) return;
+        running.reload = true;
+        running.shut?.();
+    });
+
+    async function rules(task) {
+        const args = task ? ["set", ...Screen.patterns(task.privateWindows)] : ["unset"];
+        if (task) task.reload = false;
+        const reply = await Promise.race([gone, new Promise(resolve => request("screen.rules", args, BOUNDS.request, resolve))]);
+        return reply?.kind === "answer" && reply.answer === "ok";
+    }
     const verified = new Map();
     // Only the Skydive self-test consumes this companion to the brain trace.
     const file = environment.VGS_JARVIS_TRACE;
@@ -553,21 +579,35 @@ function create({ environment, read, captureHidden, directory, client, state, se
         return fs.existsSync(file) ? file : null;
     }
 
-    // One reading of the display named MONITOR, or of the focused one for
-    // null: {kind:"shared", monitor, window, bare} when every private window is
-    // hidden from captures, {kind:"private", addresses} with those that are
-    // not, on any workspace, or {kind:"unread"}. Screen.js judges which
-    // windows are private.
-    async function look(name) {
+    // REVISIT(D168): Freefall fixes its tile layout at launch. Bind the
+    // connector and capture geometry to Yes, independent of focus or workspace.
+    async function layout(name, all) {
         const value = await read();
         if (value.kind !== "state") return { kind: "unread" };
-        const { monitors, active } = value.state;
+        const { monitors } = value.state;
         const monitor = monitors.find(entry => name === null ? entry.focused === true : entry.name === name);
-        if (monitor === undefined) return { kind: "unread" };
+        if (monitor === undefined) return { kind: "changed" };
+        const outputs = all ? monitors : [monitor];
+        const topology = JSON.stringify(outputs.map(m => [m.id, m.name, m.x, m.y, m.width, m.height, m.scale,
+            m.transform, m.disabled, m.dpmsStatus, m.mirrorOf]).sort((a, b) => a[0] - b[0]));
+        return { kind: "layout", state: value.state, monitor, outputs, topology };
+    }
+
+    // Check the approved layout before any private-window handling. A hide
+    // or a retry can take another reading but cannot choose a new display.
+    async function look(name, options) {
+        const value = await layout(name, options?.displays === "all");
+        if (value.kind !== "layout") return value;
+        const { monitor, outputs, topology } = value;
+        if (options && topology !== options.topology) return { kind: "changed" };
+        const { monitors, active } = value.state;
         const plan = Screen.plan({ id: "vision.monitor", args: { monitor: monitor.name } }, value.state, settings().privateWindows, onScreen, workspaceKey);
         if (plan.kind !== "capture") return { kind: "unread" };
         const addresses = plan.hidden.map(hidden => hidden.address);
         if (addresses.length !== 0) {
+            // Hyprland 0.57.2 skips hidden windows in Engine.cpp updateAllRules.
+            if (options && value.state.clients.some(c => c.mapped && c.hidden && addresses.includes(String(c.address).toLowerCase())))
+                return { kind: "private", addresses };
             // Read at every turn: a window can close and another take its
             // address, which is a pointer of Hyprland's.
             const hidden = await captureHidden(addresses);
@@ -588,7 +628,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
             ? JSON.stringify([window, target.at, target.size, workspaceKey(target.workspace), monitor.id, monitor.name,
                 monitor.transform, monitor.reserved, plan.key])
             : null;
-        return { kind: "shared", monitor, window, bare: (active.address ?? "") === "", anchor, box: plan.box, target };
+        return { kind: "shared", monitor, outputs, window, bare: (active.address ?? "") === "", anchor, box: plan.box, target };
     }
 
     // Why the keyboard focus ends the task, or null. bare says that the same
@@ -606,7 +646,8 @@ function create({ environment, read, captureHidden, directory, client, state, se
         const decision = Policy.decide({ id: "input.text", args: { text: "x" } }, { profile: settings().safetyLevel, locked: false,
             taint: { kind: "clean" }, grants: [], input: { target: reply.data.target, text: true } });
         if (decision.kind !== "refuse") return null;
-        return { "terminal-text": "terminal", "protected-target": "protected" }[decision.reason] ?? "focus";
+        if (decision.reason === "protected-target") return reply.data.target.kind === "vgs" ? "vgs" : "protected";
+        return decision.reason === "terminal-text" ? "terminal" : "focus";
     }
 
     function put(control, name, value) {
@@ -620,7 +661,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
         fs.mkdirSync(path.join(control, "bin"), { recursive: true, mode: 0o700 });
         for (const [name, text] of [["hyprctl", show ? SHOW_HYPRCTL : HYPRCTL], ["grim", show ? SHOW_CAPTURE : CAPTURE]])
             fs.writeFileSync(path.join(control, "bin", name), text, { mode: 0o700, flag: "wx" });
-        put(control, MONITORS, [view.monitor]);
+        put(control, MONITORS, view.outputs);
         if (!show) put(control, WINDOW, view.window);
         fs.writeFileSync(path.join(control, MARKER), "");
     }
@@ -681,11 +722,10 @@ function create({ environment, read, captureHidden, directory, client, state, se
     function holds(task) {
         const now = state();
         const config = settings();
-        if (!config.skydive || locked() || now.gate.kind !== "up") return false;
+        if (!config.skydive || config.cloudVision === "never" || config.privateWindows !== task.privateWindows || locked() || now.gate.kind !== "up") return false;
         const thinking = now.turn.kind === "thinking" && now.turn.gen === task.action.gen && now.turn.op === task.action.brain;
         if (task.show) {
             if (task.abort.signal.aborted || now.stops !== task.stops || now.gen !== task.action.gen || now.conversation.kind !== "active"
-                    || config.cloudVision === "never" || config.privateWindows !== task.privateWindows
                     || (task.duplex && (now.speech.kind !== "open" || now.speech.op !== task.source))) return false;
             const player = now.playback;
             const waiting = player.reply?.kind === "waiting";
@@ -711,34 +751,45 @@ function create({ environment, read, captureHidden, directory, client, state, se
     async function watch(task, control, name, signal, acting, ended) {
         const marker = path.join(control, MARKER);
         const shut = () => fs.writeFileSync(marker, "");
+        task.shut = () => { if (!signal.aborted) shut(); };
         // A task that ended waits for no reading.
         const over = new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
         for (;;) {
-            const late = clock.set(() => { shut(); if (task.show) ended("stopped"); }, BOUNDS.late);
+            if (task.reload) {
+                if (!await rules(task)) { if (!signal.aborted) ended("private-late"); return; }
+                if (signal.aborted) return;
+                if (task.reload) continue;
+            }
+            let expired = false;
+            const late = clock.set(() => { expired = true; shut(); if (task.show) ended("stopped"); }, BOUNDS.late);
             let read;
             // The client sends no input before its first command.
-            try { read = await Promise.race([over, look(name).then(async view => [view, acting() ? await focus(view.bare === true) : null])]); }
+            try { read = await Promise.race([over, look(name, task.options).then(async view => {
+                if (signal.aborted) return;
+                if (view.kind !== "shared") shut();
+                return [view, view.kind === "shared" && acting() ? await focus(view.bare) : null];
+            })]); }
             finally { clock.clear(late); }
             if (signal.aborted) return;
             const [view, held] = read;
-            if (view.kind !== "shared") shut();
             if (!holds(task)) { ended("stopped"); return; }
             if (held !== null) { ended(held); return; }
+            if (view.kind === "changed" || task.all && view.kind === "unread") {
+                ended("stopped");
+                return;
+            }
             if (task.show && (view.kind !== "shared" || view.anchor !== task.view.anchor)) {
                 shut();
                 ended("stopped");
                 return;
             }
-            if (view.kind === "private") {
-                if (!await veil.hide(view.addresses)) { ended("private-late"); return; }
-                if (signal.aborted) return;
-                // The next reading, at once, opens the frames.
-                continue;
-            }
+            if (view.kind === "private") { ended("private-late"); return; }
+            if (task.reload || expired) continue;
             if (view.kind === "shared") {
                 if (!task.show) {
-                    put(control, MONITORS, [view.monitor]);
+                    put(control, MONITORS, view.outputs);
                     put(control, WINDOW, view.window);
+                    if (fs.existsSync(marker)) fs.writeFileSync(path.join(control, "generation"), crypto.randomUUID() + "\n");
                 }
                 fs.rmSync(marker, { force: true });
             }
@@ -751,7 +802,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
     // report carries the input precaution only to the router, never to audit.
     async function drive(task, command, control, monitor, deadline) {
         const seen = { created: false, ready: false, accepted: false, disconnected: false, commands: false, mayHaveActed: false,
-            denied: false, guard: null, report: null, cause: null };
+            denied: false, guard: null, report: null, cause: null, missing: false };
         const watching = new AbortController();
         const timers = { quiet: null, report: null, hard: null };
         const later = (name, ms, act) => {
@@ -850,6 +901,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
                 if (written.length !== 0) {
                     written.shift().settle("accepted");
                     // The model needs its time for the changed task too.
+                    seen.missing = false;
                     if (timers.quiet !== null) later("quiet", BOUNDS.quiet, () => end("quiet"));
                 }
                 break;
@@ -867,7 +919,12 @@ function create({ environment, read, captureHidden, directory, client, state, se
                 seen.mayHaveActed ||= found.mayHaveActed;
                 if (seen.report !== null) break;
                 seen.commands = true;
-                if (!task.show) later("quiet", BOUNDS.quiet, () => end("quiet"));
+                if (!task.show) {
+                    if (found.finished && !seen.missing) {
+                        seen.missing = true;
+                        later("quiet", BOUNDS.missing, () => end("missing"));
+                    } else if (!seen.missing) later("quiet", BOUNDS.quiet, () => end("quiet"));
+                }
                 break;
             // --no-overlay loses text1 (backend/mod.rs). The terminal awaits
             // /overlay off before submitting the task. Hidden redraw leaves
@@ -876,6 +933,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
                 if (seen.ready) break;
                 input.write("/overlay off\nThe user's request: " + task.call.args.task + "\n");
                 seen.ready = true;
+                if (!task.show && timers.quiet === null) later("quiet", BOUNDS.quiet, () => end("quiet"));
                 // A second client gets the request alone, so what the first one took goes in again.
                 for (const entry of task.changes) if (["accepted", "held"].includes(entry.state)) write(entry);
                 task.send = write;
@@ -975,7 +1033,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
         if (seen.created && !task.show) task.shared = true;
         if (task.show && seen.guard !== null) return { end: seen.guard, text: "" };
         if (task.show && (seen.report !== null || result.reason === "guard"))
-            return { end: result.reason === "timeout" ? "limit" : "stopped", text: "" };
+            return { end: result.reason === "timeout" ? "limit" : "stopped", show: true, text: "" };
         if (seen.report !== null) {
             const end = seen.report.state === "blocked" && seen.denied ? "denied" : seen.report.state;
             // A report alone cannot make a failed or interrupted client safe to repeat.
@@ -991,8 +1049,9 @@ function create({ environment, read, captureHidden, directory, client, state, se
         switch (result.kind) {
         case "stopped":
             switch (result.reason) {
-            case "timeout": return { end: "limit", text: "" };
-            case "quiet":
+            case "timeout": return { end: "limit", show: task.show, text: "" };
+            case "quiet": return { ...unreported, silent: true };
+            case "missing":
             case "ended": return unreported;
             default: return { end: started ? "crashed-late" : "crashed", text: "" };
             }
@@ -1018,16 +1077,35 @@ function create({ environment, read, captureHidden, directory, client, state, se
         return { programs, pins, auth };
     }
 
-    async function preflight() {
+    async function preflight(call) {
         // A second screen request cannot inherit a held drawing, even if
         // the model starts it before this turn finishes speaking.
         if (running?.delivered) {
             running.cancel();
             await running.settled;
         }
-        const value = await readiness().catch(() => ({ end: "crashed", cause: "internal", text: "" }));
-        // Only a live, still permitted call records an end.
-        return value.end === undefined ? null : () => finish(value);
+        try {
+            const value = await readiness();
+            // Only a live, still permitted call records an end.
+            if (value.end !== undefined) return { failure: () => finish(value) };
+            if (call.id === "screen.show") return {};
+            const displays = settings().skydiveDisplays;
+            const view = await layout(null, displays === "all");
+            // Freefall options.rs reserves these selectors, and capture.rs
+            // matches the first case-insensitive name. Only plain connector
+            // names may enter the card, never display descriptions or serials.
+            const unavailable = { failure: () => finish({ end: "display", text: "" }) };
+            if (view.kind !== "layout") return unavailable;
+            const names = view.outputs.filter(m => m.disabled !== true && (displays !== "all" || (m.mirrorOf ?? "none") === "none"))
+                .map(m => m.name);
+            if (names.length === 0 || names.some(name => typeof name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(name)
+                    || /^(all|focused|primary)$/i.test(name) || Redact.secret(name))
+                    || new Set(names.map(name => name.toLowerCase())).size !== names.length) return unavailable;
+            return { screen: Object.freeze({ displays, name: view.monitor.name, connectors: names.sort().join(", "), topology: view.topology,
+                timeoutMs: BOUNDS.limit + BOUNDS.hard + SLACK_MS }) };
+        } catch {
+            return { failure: () => finish({ end: "crashed", cause: "internal", text: "" }) };
+        }
     }
 
     async function attempt(task, authorize) {
@@ -1037,15 +1115,25 @@ function create({ environment, read, captureHidden, directory, client, state, se
         if (ready.end !== undefined) return ready;
         const { programs, pins, auth } = ready;
         const wayland = socket();
-        let view = wayland === null ? { kind: "unread" } : await look(null);
+        // A retry may follow a focus change. Keep the first display even
+        // when a different one now has the keyboard.
+        const name = task.options?.name ?? null;
+        // A Stop or a lock since the Yes ends the task before any rule is
+        // set, and a refusal it causes is no private window.
+        if (task.abort.signal.aborted || !holds(task)) return { end: "stopped", text: "" };
+        if (!task.show && !await rules(task))
+            return { end: task.abort.signal.aborted || !holds(task) ? "stopped" : "private", text: "" };
+        let view = wayland === null ? { kind: "unread" } : await look(name, task.options);
         if (view.kind === "private") {
-            if (!await veil.hide(view.addresses)) return { end: "private", text: "" };
-            view = await look(null);
+            if (!task.show || !await veil.hide(view.addresses)) return { end: "private", text: "" };
+            view = await look(name, task.options);
             // One more opened meanwhile. The user can ask again.
             if (view.kind === "private") return { end: "private", text: "" };
         }
-        if (view.kind === "unread" || (task.show && view.anchor === null)) return { end: "display", text: "" };
+        if (view.kind === "changed" && !task.show) return { end: "stopped", text: "" };
+        if (view.kind !== "shared" || (task.show && view.anchor === null)) return { end: "display", text: "" };
         if (task.abort.signal.aborted || !holds(task)) return { end: "stopped", text: "" };
+        if (!task.show && !task.shared && settings().skydiveDisplays !== task.options.displays) return { refusal: "policy-changed" };
         // The router's rejudge: a lock or a changed setting since the Yes.
         const verdict = authorize(undefined);
         if (verdict.kind !== "allow") return { refusal: verdict.reason };
@@ -1055,11 +1143,11 @@ function create({ environment, read, captureHidden, directory, client, state, se
             task.view = view;
             if (task.show) task.phase("working");
             const command = start({ programs, names: Object.keys(pins), system: systemLinks(), signIn: auth, socket: wayland, control,
-                monitor: view.monitor.name, trace: task.show ? null : trace, show: task.show });
+                monitor: task.all ? "all" : view.monitor.name, trace: task.show ? null : trace, show: task.show });
             const now = clock.now();
             task.deadline ??= now + BOUNDS.limit;
             const remaining = task.deadline - now;
-            if (remaining <= 0) return { end: "limit", text: "" };
+            if (remaining <= 0) return { end: "limit", show: task.show, text: "" };
             return await drive(task, command, control, view.monitor.name, remaining);
         } finally { fs.rmSync(control, { recursive: true, force: true }); }
     }
@@ -1083,6 +1171,8 @@ function create({ environment, read, captureHidden, directory, client, state, se
         if (value.cause === undefined && Object.hasOwn(READINESS_LINES, value.end))
             return { outcome, content: READINESS_LINES[value.end], line: value.end };
         const answer = { outcome, content: message };
+        if (value.end === "unconfirmed" && value.silent) answer.content = SILENT + PART;
+        if (value.end === "limit" && value.show) answer.content = SHOW_LIMIT + PART;
         if (value.end === "blocked" || value.end === "denied") {
             answer.mayHaveActed = value.mayHaveActed;
             if (value.mayHaveActed) answer.content += PART;
@@ -1110,16 +1200,17 @@ function create({ environment, read, captureHidden, directory, client, state, se
         return { ...answer(value), screenTask };
     }
 
-    function begin(call, done, authorize) {
+    function begin(call, done, authorize, options) {
         const show = call.id === "screen.show";
         if (ended.signal.aborted || running !== null || (!show && call.id !== "screen.task") || typeof authorize !== "function")
             throw new Error("jarvis: screen-task=call id=" + call.id);
         const { action, stops, engine, speech } = state();
         const duplex = show && engine.kind === "duplex";
         let phase = null;
-        const task = { call, action, stops, show, duplex, source: duplex ? speech.op : action.brain,
+        const task = { call, action, stops, show, duplex, options: show ? undefined : options, all: !show && options.displays === "all",
+            source: duplex ? speech.op : action.brain,
             privateWindows: settings().privateWindows, delivered: false, playback: null, marked: false,
-            abort: new AbortController(), shared: false, repeated: false, deadline: show ? clock.now() + BOUNDS.limit : null,
+            abort: new AbortController(), shared: false, repeated: false, deadline: show ? clock.now() + BOUNDS.show : null,
             // changes: what the user changed, in order; send: how one reaches
             // the client, undefined before it is ready and null once it takes
             // no more.
@@ -1176,7 +1267,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
             } };
         running = task;
         task.phase("starting");
-        task.settled = perform(task, authorize).finally(() => ended.signal.aborted ? undefined : veil.restore())
+        task.settled = perform(task, authorize).finally(() => ended.signal.aborted ? undefined : task.show ? veil.restore() : rules())
             .catch(() => ({ end: task.shared ? "crashed-late" : "crashed", cause: "internal", text: "" })).then(value => {
             // Stop can still arrive while the client drains or private windows return.
             if (task.abort.signal.aborted && value.refusal === undefined) value = { end: task.changed ? "changed" : "stopped", text: "" };
@@ -1187,7 +1278,7 @@ function create({ environment, read, captureHidden, directory, client, state, se
         });
     }
 
-    return { record: { commands: [], available: () => settings().skydive, withheld: ENDS.off[1], cancellable: true, preflight, start: begin, timeoutMs: BOUNDS.limit + BOUNDS.hard + SLACK_MS,
+    return { record: { commands: [], available: () => settings().skydive, withheld: ENDS.off[1], cancellable: true, preflight, start: begin, timeoutMs: BOUNDS.show + BOUNDS.hard + SLACK_MS,
         cancel: call => { if (running !== null && running.call === call) running.cancel(); },
         // The router alone calls this, with words it judged to be inside the
         // card. done hears once: "accepted", "refused" or "late".
@@ -1197,13 +1288,14 @@ function create({ environment, read, captureHidden, directory, client, state, se
         } },
     // Clean up after a daemon that ended during a task, before the first one.
     async recover() {
-        if (left.length !== 0) await pause(BOUNDS.stop + BOUNDS.helper + BOUNDS.clear, ended.signal);
+        if (left.length !== 0) await pause(BOUNDS.hard, ended.signal);
         if (ended.signal.aborted) return;
         fs.rmSync(directory, { recursive: true, force: true });
+        await rules();
         await veil.restore();
     },
-    // Resolves once no process of a task is left. No shell answers any more,
-    // so the next daemon shows the hidden windows again.
+    // The shell retires the task's rules after the exit bound. The next
+    // daemon restores any windows a show hid.
     close() {
         ended.abort();
         release(null);

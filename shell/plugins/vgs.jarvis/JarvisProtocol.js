@@ -50,6 +50,7 @@ var ROW_ID_UNPRINTABLE = /[\u0000-\u001f\u007f-\u009f]/;
 // which the service refuses while the session is locked.
 // Shell.compositor owns each dispatcher's argument rules.
 var REQUESTS = {
+    "screen.rules": { args: "capture-rules", data: "none", acts: true },
     "screen.ready": { args: ["text"], data: "none", acts: true },
     "screen.blank": { args: ["text"], data: "none", acts: true },
     "screen.restore": { args: ["text"], data: "none", acts: true },
@@ -403,6 +404,8 @@ function argv(value) {
 
 function requestArgs(kind, args) {
     var rule = REQUESTS[kind].args;
+    if (rule === "capture-rules") return Array.isArray(args) && (args[0] === "unset" && args.length === 1
+        || args[0] === "set" && args.slice(1).every(p => printable(p, 1, 1024) && !p.includes(",")) && args.slice(1).join(",").length <= 1024);
     if (rule === "input-point") return Array.isArray(args) && (args.length === 0
         || args.length === 1 && args[0] === "cursor"
         || args.length === 2 && (args.every(Number.isSafeInteger) || args[0] === "text" && text(args[1])));
@@ -451,6 +454,7 @@ function desktopEntries(entries) {
 // stops the requests that remain. A lock also ends the screen task that hid
 // a window from captures, so a locked session still takes that back.
 function lockedRefusal(kind, locked, args = []) {
+    if (kind === "screen.rules" && args[0] === "unset") return "";
     if (kind === "compositor.hideFromCapture" && args[1] === "unset") return "";
     return locked !== false && REQUESTS[kind].acts ? "refused: locked" : "";
 }
@@ -742,7 +746,7 @@ function accept(line, direction) {
         if (direction !== "shell") fail("direction-hello");
         keys(message, ["v", "type", "gen", "settings", "directories", "revision", "locked", "keys"], "hello");
         keys(message.settings, ["holdToTalk", "sounds", "microphone", "speaker", "brain", "model", "effort", "fallbacks", "taskTerminal", "safetyLevel", "cloudVision", "memoryNotes", "privateWindows", "voiceProvider", "voiceAccount", "voice", "clonedVoice", "home", "dictation", "weeklyOpenaiCap", "alwaysAllow",
-            "skydive"], "settings");
+            "skydive", "skydiveDisplays"], "settings");
         // A settings value the hello refuses names its plugin setting
         // (settingFail), so the service can name the setting to fix;
         // `sounds` and `dictation` are the service's own readings.
@@ -779,6 +783,7 @@ function accept(line, direction) {
         if (["cautious", "standard", "trusted"].indexOf(message.settings.safetyLevel) === -1) settingFail("safetyLevel");
         if (CLOUD_VISION.indexOf(message.settings.cloudVision) === -1) settingFail("cloudVision");
         if (typeof message.settings.skydive !== "boolean") settingFail("skydive");
+        if (["focused", "all"].indexOf(message.settings.skydiveDisplays) === -1) settingFail("skydiveDisplays");
         if (MEMORY_NOTES.indexOf(message.settings.memoryNotes) === -1) settingFail("memoryNotes");
         if (typeof message.settings.privateWindows !== "string"
                 || !/^[^\x00-\x1f\x7f]{0,1024}$/.test(message.settings.privateWindows)) settingFail("privateWindows");
@@ -799,6 +804,10 @@ function accept(line, direction) {
         for (var name of Object.keys(message.directories))
             if (!directory(message.directories[name])) fail("directory-" + name);
         if (typeof message.locked !== "boolean") fail("lock");
+        break;
+    case "screen-reloaded":
+        if (direction !== "shell") fail("direction-screen-reloaded");
+        keys(message, ["v", "type", "gen", "revision"], "screen-reloaded");
         break;
     case "requirements-scan":
         if (direction !== "shell") fail("direction-requirements-scan");
