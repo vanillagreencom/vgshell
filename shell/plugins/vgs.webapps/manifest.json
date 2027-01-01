@@ -21,8 +21,8 @@
     "status"
   ],
   "requirements": [
-    { "command": "curl", "packages": { "pacman": "curl", "apt": "curl", "dnf": "curl", "nix": "curl" }, "optional": false, "purpose": "Reads the name and icon of each site" },
-    { "command": "xdg-mime", "packages": { "pacman": "xdg-utils", "apt": "xdg-utils", "dnf": "xdg-utils", "nix": "xdg-utils" }, "optional": false, "purpose": "Finds the default browser" }
+    { "command": "curl", "packages": { "pacman": "curl", "apt": "curl", "dnf": "curl", "nix": "curl" }, "optional": false, "purpose": "Gets the name and icon of each site" },
+    { "command": "xdg-mime", "packages": { "pacman": "xdg-utils", "apt": "xdg-utils", "dnf": "xdg-utils", "nix": "xdg-utils" }, "optional": false, "purpose": "Finds your default browser" }
   ],
   "settings": {
     "apps": []
@@ -33,13 +33,12 @@
       "label": "Web apps",
       "noun": "web app",
       "summary": ["title", "url"],
-      "description": "Each appears in the launcher under its name",
       "items": {
         "url": {
           "type": "string",
           "label": "Address",
           "presets": [
-            { "value": "", "label": "No address" },
+            { "value": "", "label": "None" },
             { "value": "https://mail.google.com/", "label": "Gmail" },
             { "value": "https://calendar.google.com/", "label": "Google Calendar" },
             { "value": "https://web.whatsapp.com/", "label": "WhatsApp" },
@@ -76,7 +75,7 @@
     }
   },
   "status": {
-    "browser": { "type": "state", "label": "Browser", "hint": "Each web app opens in its own window of this browser" },
+    "browser": { "type": "state", "label": "Browser" },
     "apps": { "type": "state", "label": "Web apps" }
   }
 }

@@ -4,7 +4,7 @@
   "name": "Passwordless Sudo",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Turn passwordless sudo on and off from the bar.",
+  "description": "Run administrator commands without your password, for a time you choose.",
   "license": "MIT",
   "icon": "lock",
   "kinds": [
@@ -24,8 +24,8 @@
   "schema": {
     "defaultDuration": {
       "type": "string",
-      "label": "Default duration",
-      "info": "You can use a different duration each time you turn it on.\nWith Indefinitely, passwordless access stays on after a restart and lasts until you turn it off.",
+      "label": "Duration",
+      "info": "Any program you run can then change the whole computer. Indefinitely also stays on after a restart.",
       "group": "Turning it on",
       "presets": [
         {

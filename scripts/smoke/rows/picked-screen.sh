@@ -258,7 +258,7 @@ const notices = Array.isArray(rows) ? rows.filter(r => r[0] === "Capture" && r[1
 const link = reference.parse(notices.length === 1 ? notices[0][2] : "");
 const file = reference.file(link.page);
 const result = { cause: false, onlyLog: false, private: false };
-if (link.words === "Recorder log" && file !== "") {
+if (link.words === "Log of the recording" && file !== "") {
     try {
         const fd = fs.openSync(file, "r");
         try {

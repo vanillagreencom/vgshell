@@ -4,7 +4,7 @@
   "name": "Tray",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Show the tray icons of your apps in the bar, with their menus.",
+  "description": "The small icons of your apps, in the bar.",
   "license": "MIT",
   "icon": "inbox",
   "kinds": ["bar-widget", "service"],
@@ -20,23 +20,22 @@
   "schema": {
     "tint": {
       "type": "enum",
-      "label": "Icon tint",
-      "description": "Theme matches the other bar icons, and Off keeps each app's own colours",
+      "label": "Icon colour",
       "options": [
-        { "value": "theme", "label": "Theme" },
+        { "value": "theme", "label": "Like the bar" },
         { "value": "custom", "label": "Custom" },
-        { "value": "off", "label": "Off" }
+        { "value": "off", "label": "The app's own" }
       ]
     },
     "tintColor": {
       "type": "color",
-      "label": "Tint colour",
+      "label": "Your colour",
       "shownWhen": { "setting": "tint", "in": ["custom"] }
     },
     "pinned": {
       "type": "list",
-      "label": "Pinned icons",
-      "noun": "pinned icon",
+      "label": "Always shown",
+      "noun": "icon",
       "description": "The other icons wait behind the arrow",
       "items": {
         "item": { "type": "string", "label": "Icon", "optionsFrom": "items", "placeholder": "No app" }
@@ -45,8 +44,8 @@
     },
     "hidden": {
       "type": "list",
-      "label": "Hidden icons",
-      "noun": "hidden icon",
+      "label": "Never shown",
+      "noun": "icon",
       "items": {
         "item": { "type": "string", "label": "Icon", "optionsFrom": "items", "placeholder": "No app" }
       },

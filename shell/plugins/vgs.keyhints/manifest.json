@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "vgs.keyhints",
-  "name": "Key Hints",
+  "name": "Keyboard Shortcuts",
   "version": "0.1.0",
   "author": "VanillaGreen",
   "description": "See and change every shortcut VGS adds.",

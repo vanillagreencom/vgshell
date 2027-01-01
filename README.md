@@ -92,9 +92,9 @@ VGS starts with Hyprland and draws the bar, panels and windows on each screen. E
 | [Agent Warden](shell/plugins/vgs.agent-warden/README.md) | Keep your AI agents within their memory and process limits. |
 | [AI Usage](shell/plugins/vgs.ai-usage/README.md) | Show your Claude Code, Codex and Copilot plan use. |
 | [Automations](shell/plugins/vgs.automations/README.md) | Run your commands on a schedule. |
-| [Bar](shell/plugins/vgs.bar/README.md) | Shows plugin widgets at the top of each screen. |
+| [Bar](shell/plugins/vgs.bar/README.md) | The bar at the top of each display, with your widgets. |
 | [Bluetooth](shell/plugins/vgs.bluetooth/README.md) | Pair and connect your Bluetooth devices. |
-| [Capture](shell/plugins/vgs.capture/README.md) | Save screenshots, record the screen and copy text from an area. |
+| [Capture](shell/plugins/vgs.capture/README.md) | Take screenshots, record the screen and copy text from the screen. |
 | [Clipboard](shell/plugins/vgs.clipboard/README.md) | Find and paste anything you copied earlier. Your history is saved on disk, and Shift+Delete in the Clipboard list clears it. |
 | [Clock](shell/plugins/vgs.clock/README.md) | Shows the date and time on the bar. Click to open the calendar. |
 | [Dev Tools](shell/plugins/vgs.devtools/README.md) | Install and update developer tools. |
@@ -107,7 +107,7 @@ VGS starts with Hyprland and draws the bar, panels and windows on each screen. E
 | [Login screen](shell/plugins/vgs.greeter/README.md) | Log in on a screen that looks like your VGS. |
 | [Jarvis](shell/plugins/vgs.jarvis/README.md) | Talk to a voice assistant. |
 | [Keyboard](shell/plugins/vgs.keyboard/README.md) | Change keyboard layouts and key repeat. |
-| [Key Hints](shell/plugins/vgs.keyhints/README.md) | See and change every shortcut VGS adds. |
+| [Keyboard Shortcuts](shell/plugins/vgs.keyhints/README.md) | See and change every shortcut VGS adds. |
 | [Launcher](shell/plugins/vgs.launcher/README.md) | Find and open apps, files and system actions. |
 | [Local Sync](shell/plugins/vgs.local-sync/README.md) | Show the rsync and unison jobs on this computer. |
 | [Lock](shell/plugins/vgs.lock/README.md) | Lock your screen. |
@@ -116,30 +116,30 @@ VGS starts with Hyprland and draws the bar, panels and windows on each screen. E
 | [Network](shell/plugins/vgs.network/README.md) | Join Wi-Fi and see your network connections. |
 | [Notifications](shell/plugins/vgs.notifications/README.md) | Read and silence your notifications. |
 | [Packages](shell/plugins/vgs.packages/README.md) | Choose how packages are updated and when an AI checks them first. |
-| [Polkit](shell/plugins/vgs.polkit/README.md) | Enter your password when an app needs administrator access. |
+| [Password prompts](shell/plugins/vgs.polkit/README.md) | Enter your password when an app needs administrator access. |
 | [Power](shell/plugins/vgs.power/README.md) | Choose when the screen locks and the computer sleeps, and see your battery. |
 | [Printers](shell/plugins/vgs.printers/README.md) | Add or remove printers and set your default. |
 | [Remote desktop](shell/plugins/vgs.remote-desktop/README.md) | Use your other computers from this one. |
-| [Scratchpads](shell/plugins/vgs.scratchpads/README.md) | Show and hide an app with one key. |
+| [Scratchpads](shell/plugins/vgs.scratchpads/README.md) | Keep an app hidden, and show it with one shortcut. |
 | [Screen mirroring](shell/plugins/vgs.screen-mirroring/README.md) | Share your screen with a TV on this network. |
 | [Screensaver](shell/plugins/vgs.screensaver/README.md) | Moving text and pictures when you do not use the computer. |
 | [Plugins](shell/plugins/vgs.settings/README.md) | Manage your plugins, settings and shortcuts. |
 | [Sound](shell/plugins/vgs.sound/README.md) | Set the volume, the sound devices and each app's volume. |
 | [Sounds](shell/plugins/vgs.sounds/README.md) | Change or mute the sound of each event. |
-| [Passwordless Sudo](shell/plugins/vgs.sudo/README.md) | Turn passwordless sudo on and off from the bar. |
-| [System Monitor](shell/plugins/vgs.sysmon/README.md) | See CPU, memory and graphics card use. |
+| [Passwordless Sudo](shell/plugins/vgs.sudo/README.md) | Run administrator commands without your password, for a time you choose. |
+| [System Monitor](shell/plugins/vgs.sysmon/README.md) | See how busy your computer is. |
 | [System Settings](shell/plugins/vgs.system/README.md) | Sound, displays, network and other system settings in one window. |
 | [Tailscale](shell/plugins/vgs.tailscale/README.md) | Connect to your Tailscale network and route traffic through an exit node. |
 | [Themes](shell/plugins/vgs.themes/README.md) | Change the colours and the wallpaper of VGS and your apps. |
 | [Network Traffic](shell/plugins/vgs.traffic/README.md) | See network speed and traffic per app. |
-| [Tray](shell/plugins/vgs.tray/README.md) | Show the tray icons of your apps in the bar, with their menus. |
+| [Tray](shell/plugins/vgs.tray/README.md) | The small icons of your apps, in the bar. |
 | [UI](shell/plugins/vgs.ui/README.md) | Set the corners of controls, cards and panels, and the shape of the launcher and notifications. |
 | [Updates](shell/plugins/vgs.updates/README.md) | Update your system, VGS, plugins, themes and tools. |
 | [Voice](shell/plugins/vgs.voice/README.md) | Dictate into the focused field. |
 | [VPN](shell/plugins/vgs.vpn/README.md) | Connect your saved VPN and WireGuard profiles. |
 | [Web Apps](shell/plugins/vgs.webapps/README.md) | Turn a website into an app with its own window. |
 | [Windows](shell/plugins/vgs.windows/README.md) | Change window corners, borders and shadows. |
-| [Workspaces](shell/plugins/vgs.workspaces/README.md) | Workspace numbers on the bar. A click goes to that workspace. |
+| [Workspaces](shell/plugins/vgs.workspaces/README.md) | Your workspaces as numbers in the bar. Click one to go there. |
 
 ## Setup
 

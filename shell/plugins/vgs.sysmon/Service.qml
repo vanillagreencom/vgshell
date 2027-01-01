@@ -90,7 +90,7 @@ Item {
             devices = Logic.orderGpus(cards);
             publishChoices();
             if (!nvidiaSmiPresent) shell.requirements.suggest(["nvidia-smi"]);
-            shell.status.set("graphics", devices.length ? { text: "Available", tone: "ok" } : { text: "Not found", hint: "No supported graphics card found.", tone: "info" });
+            shell.status.set("graphics", devices.length ? { text: "Available", tone: "ok" } : { text: "Not found", hint: "VGS found no graphics card that it can read.", tone: "info" });
             discovered = true;
             if (leaseCount > 0) tick();
         }

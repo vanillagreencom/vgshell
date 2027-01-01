@@ -234,12 +234,15 @@ entry_lists_settings() { # MODE
   narrow_end
 
   if entry_lists_wide_window; then
+    local pinned="Always shown" hidden="Never shown" sources="More sound sources"
+    ! tree_has shell/plugins/vgs.tray/manifest.json '"label": "Pinned icons"' || pinned="Pinned icons" hidden="Hidden icons"
+    ! tree_has shell/plugins/vgs.capture/manifest.json '"label": "Extra audio sources"' || sources="Extra audio sources"
     entry_lists_window wide
     entry_lists_publish vgs.tray items '[{"value":"stand-in-sync","label":"Folder sync"},{"value":"stand-in-chat","label":"Chat"},{"value":"stand-in-updater","label":"Updater"},{"value":"stand-in-printer","label":"Printer"}]'
-    entry_lists_shot "$shots-wide-tray-pinned" vgs.tray "Pinned icons" pinned 2
+    entry_lists_shot "$shots-wide-tray-pinned" vgs.tray "$pinned" pinned 2
     entry_lists_publish vgs.capture audioSources '[{"value":"stand-in-desk","label":"Desk microphone"},{"value":"stand-in-lapel","label":"Lapel microphone"}]'
-    entry_lists_shot "$shots-wide-capture-audio" vgs.capture "Extra audio sources" audioSources 2
-    entry_lists_shot "$shots-wide-tray-hidden" vgs.tray "Hidden icons" hidden 2
+    entry_lists_shot "$shots-wide-capture-audio" vgs.capture "$sources" audioSources 2
+    entry_lists_shot "$shots-wide-tray-hidden" vgs.tray "$hidden" hidden 2
     entry_lists_networks "$shots-wide"
     entry_lists_computers "$shots-wide"
     entry_lists_shot "$shots-wide-scratchpads-pads" vgs.scratchpads Pads pads 2

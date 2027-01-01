@@ -4,7 +4,7 @@
   "name": "Bar",
   "version": "0.3.0",
   "author": "VanillaGreen",
-  "description": "Shows plugin widgets at the top of each screen.",
+  "description": "The bar at the top of each display, with your widgets.",
   "license": "MIT",
   "icon": "panel-top",
   "kinds": [
@@ -41,20 +41,19 @@
   "schema": {
     "hidden": {
       "type": "boolean",
-      "label": "Hide top bar",
-      "description": "Windows fill the bar's space on every screen",
+      "label": "Hide the bar",
       "group": "Bar"
     }
   },
   "status": {
-    "hiddenUntilReveal": { "type": "data", "label": "Hidden until reveal" }
+    "hiddenUntilReveal": { "type": "data", "label": "Hidden by an app" }
   },
   "hyprland": {
     "binds": [
-      { "shortcut": "toggle", "key": "SUPER+SHIFT+SPACE", "info": "Changes Hide top bar.\nIf another app hides the bar, that app controls when it returns." }
+      { "shortcut": "toggle", "key": "SUPER+SHIFT+SPACE" }
     ]
   },
   "menu": {
-    "style.bar": { "label": "Hide top bar", "icon": "panel-top-close", "aliases": ["bar"], "shortcut": "toggle", "toggle": { "setting": "hidden", "label": "Show top bar", "icon": "panel-top-open" } }
+    "style.bar": { "label": "Hide the bar", "icon": "panel-top-close", "aliases": ["bar"], "shortcut": "toggle", "toggle": { "setting": "hidden", "label": "Show the bar", "icon": "panel-top-open" } }
   }
 }

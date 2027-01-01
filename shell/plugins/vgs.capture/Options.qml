@@ -167,7 +167,7 @@ Item {
                 id: persistentOptions
                 width: parent.width
                 spacing: Theme.stack.row
-                SectionHeader { text: "Persistent options" }
+                SectionHeader { text: "Saved options" }
 
                 Column {
                     width: parent.width

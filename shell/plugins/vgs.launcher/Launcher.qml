@@ -697,7 +697,7 @@ Item {
     function requestRemove() {
         if (!cursorActive || selectedIndex < 0 || selectedIndex >= displayModel.count) return;
         if (displayModel.get(selectedIndex).kind !== "app") return;
-        notice = "Open Remove packages to review which packages to remove.";
+        notice = "Open Remove packages to choose what to remove.";
         rebuildDisplay();
     }
 

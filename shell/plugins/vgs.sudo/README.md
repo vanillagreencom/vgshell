@@ -16,7 +16,7 @@ While it is on, any program running as you can run anything as root without a pa
 
 ## Setup
 
-Open Plugins > Passwordless Sudo to choose the Default duration. Each time you turn it on, you can choose 15 minutes, 1 hour, 1 day or Indefinitely.
+Open Plugins > Passwordless Sudo to choose the Duration. Each time you turn it on, you can choose 15 minutes, 1 hour, 1 day or Indefinitely.
 
 The first use also sets up passwordless sudo in the same terminal. Sudo asks for your password.
 

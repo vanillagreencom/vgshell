@@ -3563,7 +3563,7 @@ settings_press --type RowAction "Add key" StatusLine "Acme Corp" || fail "the se
 expect_poll "Add key opens the masked field again" '[["TextField"]]' row_inputs
 type_keys "$typed_token" || fail "typing the token again failed"
 type_keys -k Return || fail "sending Enter to the field failed"
-expect_poll "Save stores the token through secret-tool store, naming the account" "store --label=VGS notifications Slack token slack:T0ACME service vgs-notifications account slack:T0ACME" last_secret_call
+expect_poll "Save stores the token through secret-tool store, naming the account" "store --label=Slack key for VGS notifications slack:T0ACME service vgs-notifications account slack:T0ACME" last_secret_call
 expect "the token reached secret-tool on stdin alone, whole, with no newline" "b'$typed_token'" acme_stdin
 # The write's end runs the photo helper at once, with no restart: the
 # token rows left no cache, so it asks Slack, which the stand-in curl
@@ -3580,7 +3580,7 @@ expect_poll "the field of Replace opens empty and holds the keyboard" '[[0, true
 type_keys "$changed_token" || fail "typing the second token failed"
 type_keys -k Return || fail "sending Enter to the field of Replace failed"
 expect_poll "Replace stores over the account through secret-tool store" "$((calls_before + 2))" secret_calls
-expect "the second store names the same account" "store --label=VGS notifications Slack token slack:T0ACME service vgs-notifications account slack:T0ACME" last_secret_call
+expect "the second store names the same account" "store --label=Slack key for VGS notifications slack:T0ACME service vgs-notifications account slack:T0ACME" last_secret_call
 expect "the second token replaced the first on stdin, whole, with no newline" "b'$changed_token'" acme_stdin
 expect_poll "the changed token's line still reads Saved with Replace" "$(want_rows drawn "slack:T0ACME,present;slack:T0GLOBEX,absent")" drawn_token_row
 expect_poll "the closed field of Replace leaves no input on the line" '[[]]' row_inputs
@@ -4961,7 +4961,7 @@ expect_poll "the pixel probe notifications leave" 0 on_screen
 
 # The act shortcut, vgs.notifications:act. The manifest binds it to
 # SUPER+SHIFT+N; the notifications' Settings page draws it in its Keys row
-# as "Act on last notification", whose edits go to the plugin's `keys`
+# as "Open the newest notification", whose edits go to the plugin's `keys`
 # in shell.json beside its inbox key, and the nested compositor holds the
 # bind each edit leaves. The row presses it as the bind does, through the
 # compositor's global dispatcher. It runs what a click on the newest
@@ -4979,7 +4979,7 @@ expect_poll "the pixel probe notifications leave" 0 on_screen
 # caption fails the delivery check and the caption-toast check.
 act_binds() { hypr -j binds | py_reply 'import json,sys; print(json.dumps([[b["modmask"], b["key"], b["description"]] for b in json.load(sys.stdin) if b["description"] == "vgs.notifications:act" and (b.get("submap", "") or "default") == "default"]))'; }
 act_keys() { python3 -c 'import json,sys; rows=[r for r in json.load(open(sys.argv[1])).get("plugins", []) if r["id"] == "vgs.notifications"]; k=rows[0].get("keys") if rows else None; print("absent" if k is None else json.dumps(k))' "$home/.config/vgshell/shell.json"; }
-act_row() { ipc smoke readInstance window vgs.settings plugins | py_reply 'import json,sys; b=[[x["description"], x["key"]] for p in json.load(sys.stdin) if p["id"] == "vgs.notifications" for x in p["binds"] if x["shortcut"] == "act"]; print(json.dumps(b[0]) if b else "absent")'; }
+act_row() { ipc smoke readInstance window vgs.settings plugins | py_reply 'import json,sys; b=[[x["shortcut"], x["key"]] for p in json.load(sys.stdin) if p["id"] == "vgs.notifications" for x in p["binds"] if x["shortcut"] == "act"]; print(json.dumps(b[0]) if b else "absent")'; }
 act_apply() { ipc smoke invokeInstance window vgs.settings applyKey "{\"id\":\"vgs.notifications\",\"shortcut\":\"act\"${1:+,\"key\":$1}}"; }
 press_act() { hypr dispatch 'hl.dsp.global("vgs.notifications:act")'; }
 act_stored() { printf '[%s, %s]\n' "$(live_summaries)" "$(history_summaries)"; }
@@ -4994,7 +4994,7 @@ for s, r, v in json.load(sys.stdin):
 l=list(c.values())
 print(json.dumps(l[0] if l and all(x == l[0] for x in l) else (c if l else [])))'; }
 expect "the notifications' Settings page opens for its keys" ok ipc shell summon window vgs.settings '{"plugin":"vgs.notifications"}'
-expect_poll "the page reads the act shortcut with its default key" '["Act on last notification", "SUPER+SHIFT+N"]' act_row
+expect_poll "the page reads the act shortcut with its default key" '["act", "SUPER+SHIFT+N"]' act_row
 expect_poll "the Keys row draws the act shortcut's default key" '"SUPER+SHIFT+N"' key_field vgs.notifications act key
 expect_poll "the compositor binds SUPER+SHIFT+N to the act shortcut" '[[65, "N", "vgs.notifications:act"]]' act_binds
 expect "the Keys row rebinds the act shortcut" applied act_apply '"SUPER+ALT+N"'
@@ -5703,7 +5703,7 @@ CONF
   expect_poll "the custom-service bootstrap has no loaded rule" absent notification_hold_version
   expect "the custom-service bootstrap enables notifications" ok ipc shell setPluginEnabled vgs.notifications true
   expect_poll "custom-service bootstrap reports unavailable" '"unavailable"' rule_phase
-  expect_poll "the unsupported custom-service bootstrap publishes the App notification sounds reading for Details" True notification_hold_notice
+  expect_poll "the unsupported custom-service bootstrap publishes the Sounds of apps reading for Details" True notification_hold_notice
   # Install the generated owned files only in this row's private
   # home; the real daemon receives the fragment through a private config copy.
   notification_hold_install

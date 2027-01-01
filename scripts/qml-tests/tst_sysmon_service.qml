@@ -106,7 +106,7 @@ Item {
             compare(JSON.stringify(paths), JSON.stringify(["/proc/stat", "/proc/meminfo"]));
         }
         function test_graphics_status_copy_data() {
-            return [{ tag: "absent", driver: "", text: "Not found", hint: "No supported graphics card found.", tone: "info" },
+            return [{ tag: "absent", driver: "", text: "Not found", hint: "VGS found no graphics card that it can read.", tone: "info" },
                 { tag: "supported-nvidia", driver: "nvidia", text: "Available", tone: "ok" }];
         }
         function test_graphics_status_copy(data) {

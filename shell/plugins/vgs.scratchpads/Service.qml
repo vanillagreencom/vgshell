@@ -291,7 +291,7 @@ Item {
 
     function publishScreens() {
         if (shell === null) return;
-        const choices = [{ label: "Focused screen", value: "focused" }].concat(screenNames.map(name => ({ label: name, value: name })));
+        const choices = [{ label: "Display in use", value: "focused" }].concat(screenNames.map(name => ({ label: name, value: name })));
         const reply = shell.status.set("screens", choices);
         if (!shell.status.isOk(reply)) console.warn("scratchpads: status screens " + reply);
     }

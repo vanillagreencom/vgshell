@@ -24,8 +24,8 @@
     "surfaces"
   ],
   "requirements": [
-    { "command": "wl-paste", "packages": { "pacman": "wl-clipboard", "apt": "wl-clipboard", "dnf": "wl-clipboard", "nix": "wl-clipboard" }, "optional": false, "purpose": "Reads each copy for the history" },
-    { "command": "wl-copy", "packages": { "pacman": "wl-clipboard", "apt": "wl-clipboard", "dnf": "wl-clipboard", "nix": "wl-clipboard" }, "optional": false, "purpose": "Puts an entry of the history back on the clipboard" }
+    { "command": "wl-paste", "packages": { "pacman": "wl-clipboard", "apt": "wl-clipboard", "dnf": "wl-clipboard", "nix": "wl-clipboard" }, "optional": false, "purpose": "Saves what you copy" },
+    { "command": "wl-copy", "packages": { "pacman": "wl-clipboard", "apt": "wl-clipboard", "dnf": "wl-clipboard", "nix": "wl-clipboard" }, "optional": false, "purpose": "Copies an entry again" }
   ],
   "settings": {},
   "hyprland": {
@@ -33,7 +33,7 @@
       { "shortcut": "toggle", "key": "SUPER+CTRL+V" },
       { "shortcut": "copy", "key": "SUPER+C" },
       { "shortcut": "paste", "key": "SUPER+V" },
-      { "shortcut": "cut", "key": "SUPER+X", "info": "Cuts the selection in an app or VGS field.\nTerminals do not support Cut." }
+      { "shortcut": "cut", "key": "SUPER+X", "info": "Does not work in terminals." }
     ]
   }
 }

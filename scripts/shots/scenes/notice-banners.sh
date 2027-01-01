@@ -47,11 +47,13 @@ notice_banner_pane() { # ID
 }
 
 notice_banner_settings_conflict() {
+  local holder="Keyboard Shortcuts"
+  ! tree_has shell/plugins/vgs.keyhints/manifest.json '"name": "Key Hints"' || holder="Key Hints"
   ipc smoke itemValues window vgs.settings Callout visible,text | py_reply '
 import json, re, sys
 rows = json.load(sys.stdin)
-pattern = r"Key Hints already uses [^\n]+\.\n\[Change shortcut\]\(page:vgs\.launcher/Settings/Keys\)"
-print(str(any(row["visible"] and re.fullmatch(pattern, row["text"]) for row in rows)).lower())'
+pattern = re.escape(sys.argv[1]) + r" already uses [^\n]+\.\n\[Change shortcut\]\(page:vgs\.launcher/Settings/Keys\)"
+print(str(any(row["visible"] and re.fullmatch(pattern, row["text"]) for row in rows)).lower())' "$holder"
 }
 
 notice_banner_tools() { # PLUGIN

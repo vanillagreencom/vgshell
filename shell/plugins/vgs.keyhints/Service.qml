@@ -18,7 +18,7 @@ Item {
     onShellChanged: {
         if (shell === null || registeredWith !== null) return;
         registeredWith = shell;
-        shell.shortcut.register("toggle", "Show every shortcut", () => root.toggle());
+        shell.shortcut.register("toggle", "Show all shortcuts", () => root.toggle());
     }
 
     // The window host's reply: `ok`, or its refusal.

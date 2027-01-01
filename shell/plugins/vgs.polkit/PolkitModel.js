@@ -147,7 +147,7 @@ var LINES_MAX = 32;
 function agentStatus(registered, check, polkitMissing) {
     if (registered === true) return { tone: "ok", text: READY };
     if (check === null) return null;
-    if (!check.ok) return { tone: "warning", text: "VGS could not check for another password app.", hint: "Turn Polkit off and on to check again.", available: false };
+    if (!check.ok) return { tone: "warning", text: "VGS could not check for another password app.", hint: "Turn Password prompts off and on to check again.", available: false };
     if (check.agents.length > 0) {
         var lines = check.agents.slice(0, LINES_MAX + 1).map(function (agent) { return "Another app is showing password prompts: " + agent.name + "."; });
         var value = { tone: "warning", text: lines[0], action: check.agents.every(function (agent) { return agent.removable; }) ? "uninstall" : "stop" };
@@ -155,7 +155,7 @@ function agentStatus(registered, check, polkitMissing) {
         return value;
     }
     if (polkitMissing === true) return { tone: "warning", text: "Install Polkit so apps can ask for your password.", action: "tools" };
-    return { tone: "warning", text: "Password prompts are not working.", hint: "Turn Polkit off and on. If this stays, restart the computer.", available: false };
+    return { tone: "warning", text: "Password prompts are not working.", hint: "Turn Password prompts off and on. If this stays, restart the computer.", available: false };
 }
 
 // Whether NEXT, an agentStatus value or null, differs from PREVIOUS, the

@@ -1,12 +1,12 @@
-# Key Hints
+# Keyboard Shortcuts
 
-Key Hints shows every shortcut VGS adds in one window and lets you change its keys there. It is for anyone who wants to see or change a shortcut without opening each plugin's page.
+Keyboard Shortcuts shows every shortcut VGS adds in one window and lets you change its keys there. It is for anyone who wants to see or change a shortcut without opening each plugin's page.
 
-![The Key Hints window](../../../docs/images/plugins/vgs.keyhints-window.webp)
+![The Keyboard Shortcuts window](../../../docs/images/plugins/vgs.keyhints-window.webp)
 
 ## Features
 
-- Opens with `SUPER+/` on the focused monitor and fits on it.
+- Opens with `SUPER+/` on the display in use and fits on it.
 - Lists the shortcuts of every plugin that is on, grouped by plugin.
 - Finds a shortcut as you type, by its plugin, what it does or its keys.
 - Changes a shortcut when you select its field and press the new keys. The keyboard button lets you type the keys instead.

@@ -56,7 +56,7 @@ set -euo pipefail
 
 cp -p -- "$home/.config/vgshell/shell.json" "$sandbox/keyhints-initial-config.json"
 ipc shell listPlugins >"$sandbox/keyhints-initial-plugins.json"
-kh_title="Key Hints"
+kh_title="Keyboard Shortcuts"
 kh_themes='{"id":"vgs.themes","shortcut":"themes"}'
 kh_own='{"id":"vgs.keyhints","shortcut":"toggle"}'
 # kh_rows: the drawn rows as "<plugin id>:<shortcut>", sorted, or the
@@ -238,7 +238,7 @@ type_keys "super+slash" || fail "typing the Themes key failed"
 type_keys -k Return || fail "Return in the Themes row's text entry failed"
 expect_poll "the typed key is written to the Themes keys in shell.json" '"SUPER+SLASH"' themes_key
 kh_written="$(themes_key)"
-expect_poll "the Themes row names this window's shortcut on the same key" '"Also used by Key Hints (toggle)."' kh_field "$kh_themes" conflict
+expect_poll "the Themes row names this window's shortcut on the same key" '"Also used by Keyboard Shortcuts (toggle)."' kh_field "$kh_themes" conflict
 expect_poll "this window's own row names the Themes shortcut" '"Also used by Themes (themes)."' kh_field "$kh_own" conflict
 kh_refusal="$(kh_refused)" || fail "the manager's key refusal could not be worded"
 [[ $kh_refusal != '""' ]] || fail "the shared reply line words the key refusal as nothing"
@@ -251,7 +251,7 @@ expect_poll "the saved key clears the refusal" '""' ipc smoke readInstance windo
 expect "Settings is summoned on the Themes page" ok ipc shell summon window vgs.settings '{"plugin":"vgs.themes"}'
 expect_poll "the Settings window shows the Themes page" '"vgs.themes"' ipc smoke readInstance window vgs.settings page
 expect_poll "the Settings Keys row shows the key written here" '"SUPER+SLASH"' settings_field key
-kh_settings_want='"Also used by Key Hints (toggle). [Settings/Keys](page:vgs.keyhints/Settings/Keys)"'
+kh_settings_want='"Also used by Keyboard Shortcuts (toggle). [Settings/Keys](page:vgs.keyhints/Settings/Keys)"'
 expect_poll "the Settings Keys row adds its holder page reference" "$kh_settings_want" settings_field conflict
 expect_poll "the Settings Keys row's field takes the focus" focused ipc smoke invokeInstance window vgs.settings focusKeyField "$kh_themes"
 type_keys -k Return || fail "Return on the Settings field failed"
@@ -266,7 +266,7 @@ expect_poll "the Settings page writes the value this window wrote" "$kh_written"
 expect_poll "the Themes row here shows the key the Settings page wrote" '"SUPER+SLASH"' kh_field "$kh_themes" key
 kh_settings_hint="$(settings_field conflict)" || kh_settings_hint=unread
 expect "the Settings Keys row keeps its holder page reference" "$kh_settings_want" printf '%s\n' "$kh_settings_hint"
-expect_poll "the Themes row here keeps the shared plain hint" '"Also used by Key Hints (toggle)."' kh_field "$kh_themes" conflict
+expect_poll "the Themes row here keeps the shared plain hint" '"Also used by Keyboard Shortcuts (toggle)."' kh_field "$kh_themes" conflict
 expect "the Settings window is hidden" ok ipc shell hide window vgs.settings
 expect_poll "the Settings window is gone" 0 window_count Plugins
 

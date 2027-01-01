@@ -57,7 +57,7 @@ function look(state) {
 function tooltip(state, timeOf) {
     switch (kind(state)) {
     case "off": return "Passwordless sudo is off";
-    case "nixos": return "Passwordless sudo is set in your NixOS configuration. VGS cannot read it";
+    case "nixos": return "Your NixOS configuration decides about passwordless sudo. VGS cannot read it";
     case "unknown": return "Passwordless sudo: VGS could not read whether it is on";
     }
     if (state.until === "indefinite")
@@ -78,7 +78,7 @@ function notice(action, before, result, nowMs, timeOf) {
     if (action === "revoke" && on)
         return { title: "Passwordless sudo is still on", message: "It could not be turned off. Click the lock to try again.", tone: "danger", icon: "lock-open" };
     if (before === "active" && !on)
-        return { title: "Passwordless sudo is off", message: "Sudo asks for your password again.", tone: "success", icon: "lock" };
+        return { title: "Passwordless sudo is off", message: "Administrator commands ask for your password again.", tone: "success", icon: "lock" };
     if (before === "active" || !on)
         return null;
     if (result.until === "indefinite")

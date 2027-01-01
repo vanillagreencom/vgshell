@@ -58,7 +58,7 @@ Item {
     // The actions whose selector holds the keyboard, which it gives back.
     readonly property var selections: ["screenshot-area", "screenshot-window", "screenshot-display", "record", "record-window", "record-display"]
     readonly property var descriptions: ({
-        "screenshot": "Screenshot this screen",
+        "screenshot": "Screenshot of this display",
         "screenshot-area": "Capture an area",
         "screenshot-window": "Capture a window",
         "screenshot-display": "Choose a display to capture",
@@ -66,8 +66,8 @@ Item {
         "record": "Record an area",
         "record-window": "Start or stop recording a window",
         "record-display": "Start or stop recording a chosen display",
-        "record-output": "Record this screen",
-        "record-portal": "Start or stop recording what the screen picker shares",
+        "record-output": "Record this display",
+        "record-portal": "Start or stop recording what you choose in the share window",
         "text": "Copy text from an area",
         "toggle": "Open or close Capture"
     })
@@ -452,7 +452,7 @@ Item {
     }
 
     function notice(title, message, log) {
-        const body = String(message).slice(0, 200) + (log ? "\n" + PageReference.fileReference("Recorder log", log) : "");
+        const body = String(message).slice(0, 200) + (log ? "\n" + PageReference.fileReference("Log of the recording", log) : "");
         const reply = shell.notify.send({ title: title, message: body, tone: "danger", icon: "camera" });
         if (reply !== "ok") console.error("capture: notice " + reply);
     }
@@ -468,7 +468,7 @@ Item {
         const recording = isRecord(job.actionName);
         const text = job.actionName === "text";
         let title = text ? "Text copied" : "Screenshot copied";
-        let message = text ? "" : "The screenshot is on the clipboard";
+        let message = "";
         let image = "";
         if (event.event === "saved") {
             title = recording ? "Recording saved" : "Screenshot saved";
@@ -477,7 +477,7 @@ Item {
             image = recording ? event.thumbnail : event.path;
             if (recording && event.processing === "failed") {
                 message = "Recording cleanup failed."
-                    + (event.log ? "\n" + PageReference.fileReference("Recorder log", event.log) : "");
+                    + (event.log ? "\n" + PageReference.fileReference("Log of the recording", event.log) : "");
             }
         }
         const hints = { "x-vgs-icon": "camera", "x-vgs-tone": "success" };

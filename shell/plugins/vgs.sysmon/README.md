@@ -14,6 +14,6 @@ System Monitor shows CPU, memory and graphics card use in the bar. Its flyout sh
 
 ## Setup
 
-Open Plugins > System Monitor to choose the bar readings, layout, refresh interval and temperature unit. Under GPU, Graphics card selects the card when the computer has more than one.
+Open Plugins > System Monitor to choose the bar readings, layout, speed and temperature unit. Under GPU, Graphics card selects the card when the computer has more than one.
 
 If See all is missing, select Install beside `btop` under Extras on the same page. btop shows the process list.

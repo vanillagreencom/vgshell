@@ -50,16 +50,16 @@
     "placement": "top"
   },
   "schema": {
-    "slackPhotos": {"type": "boolean", "label": "Slack photos", "group": "Slack", "info": "Each Slack workspace needs its own User OAuth Token.\nUse Create Slack app on the workspace row to create one."},
-    "duration": {"type": "number", "label": "Notification duration", "description": "Urgent notifications stay until you close them, and a sender can ask for more time", "min": 2, "max": 30, "step": 1, "unit": "seconds"},
+    "slackPhotos": {"type": "boolean", "label": "Slack photos", "group": "Slack", "info": "Each Slack workspace needs its own key. Choose Create Slack app beside the workspace to get one."},
+    "duration": {"type": "number", "label": "Duration", "description": "Urgent ones stay until you close them. An app can ask for more time.", "min": 2, "max": 30, "step": 1, "unit": "seconds"},
     "placement": {"type": "enum", "label": "Position", "options": [{"value": "top-left", "label": "Top left"}, {"value": "top", "label": "Top center"}, {"value": "top-right", "label": "Top right"}, {"value": "bottom-left", "label": "Bottom left"}, {"value": "bottom", "label": "Bottom center"}, {"value": "bottom-right", "label": "Bottom right"}]},
-    "customEmoji": {"type": "boolean", "label": "Slack custom emoji", "group": "Slack"}
+    "customEmoji": {"type": "boolean", "label": "Slack emoji", "group": "Slack"}
   },
   "status": {
-    "soundRuleSetup": {"type": "state", "label": "App notification sounds"},
+    "soundRuleSetup": {"type": "state", "label": "Sounds of apps"},
     "panelRevision": {"type": "count", "label": "Panel revision", "hidden": true},
     "bell": {"type": "data", "label": "Bar bell"},
-    "slackTokens": {"type": "presenceList", "label": "Slack workspaces", "hint": "Sign in to a workspace in the Slack desktop app. If you are already signed in, turn Notifications off and on to reload your workspaces.", "setting": "slackPhotos", "sourceAction": {"label": "Create Slack app", "tui": "setup-slack"}}
+    "slackTokens": {"type": "presenceList", "label": "Slack workspaces", "hint": "Sign in to a workspace in the Slack app. If it is missing here, turn Notifications off and on.", "setting": "slackPhotos", "sourceAction": {"label": "Create Slack app", "tui": "setup-slack"}}
   },
   "secrets": {
     "service": "vgs-notifications",
@@ -70,28 +70,28 @@
     "open": { "script": "tui/open.sh", "title": "Open notification file", "presentation": "plain", "requires": ["xdg-open", "gum"] }
   },
   "requirements": [
-    {"command": "pw-cli", "packages": {"pacman": "pipewire", "apt": "pipewire-bin", "dnf": "pipewire-utils", "nix": "pipewire"}, "optional": true, "purpose": "Mutes an app's own notification sound while Sound is off or Do Not Disturb is on"},
-    {"command": "pw-dump", "packages": {"pacman": "pipewire", "apt": "pipewire-bin", "dnf": "pipewire-utils", "nix": "pipewire"}, "optional": true, "purpose": "Finds app sounds a stopped shell left muted, and checks that notification sound muting runs"},
-    {"command": "pw-metadata", "packages": {"pacman": "pipewire", "apt": "pipewire-bin", "dnf": "pipewire-utils", "nix": "pipewire"}, "optional": true, "purpose": "Tells WirePlumber which apps to keep silent while Sound is off or Do Not Disturb is on"},
-    {"command": "systemctl", "packages": {"pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd"}, "optional": true, "purpose": "Activates notification sound muting with PipeWire and WirePlumber user services"},
+    {"command": "pw-cli", "packages": {"pacman": "pipewire", "apt": "pipewire-bin", "dnf": "pipewire-utils", "nix": "pipewire"}, "optional": true, "purpose": "Mutes the sounds of apps"},
+    {"command": "pw-dump", "packages": {"pacman": "pipewire", "apt": "pipewire-bin", "dnf": "pipewire-utils", "nix": "pipewire"}, "optional": true, "purpose": "Checks that the sounds of apps are muted"},
+    {"command": "pw-metadata", "packages": {"pacman": "pipewire", "apt": "pipewire-bin", "dnf": "pipewire-utils", "nix": "pipewire"}, "optional": true, "purpose": "Tells the sound service which apps to mute"},
+    {"command": "systemctl", "packages": {"pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd"}, "optional": true, "purpose": "Connects the muting to the sound service"},
     {"command": "xdg-open", "packages": {"pacman": "xdg-utils", "apt": "xdg-utils", "dnf": "xdg-utils", "nix": "xdg-utils"}, "optional": false, "purpose": "Opens files and Slack messages from notifications"},
-    {"command": "tail", "packages": {"pacman": "coreutils", "apt": "coreutils", "dnf": "coreutils", "nix": "coreutils"}, "optional": true, "purpose": "Finds the Slack message a notification opens"},
-    {"command": "node", "packages": {"pacman": "nodejs", "apt": "nodejs", "dnf": "nodejs", "nix": "nodejs"}, "optional": true, "setting": "slackPhotos", "purpose": "Shows Slack workspace icons, photos and custom emoji"},
-    {"command": "curl", "packages": {"pacman": "curl", "apt": "curl", "dnf": "curl", "nix": "curl"}, "optional": true, "setting": "slackPhotos", "purpose": "Downloads Slack photos and custom emoji"},
-    {"command": "secret-tool", "packages": {"pacman": "libsecret", "apt": "libsecret-tools", "dnf": "libsecret", "nix": "libsecret"}, "optional": true, "setting": "slackPhotos", "purpose": "Reads saved Slack credentials for sender photos"},
-    {"command": "convert", "packages": {"pacman": "imagemagick", "apt": "imagemagick", "dnf": "ImageMagick", "nix": "imagemagick"}, "optional": true, "setting": "slackPhotos", "purpose": "Prepares Slack emoji and photos for display"},
+    {"command": "tail", "packages": {"pacman": "coreutils", "apt": "coreutils", "dnf": "coreutils", "nix": "coreutils"}, "optional": true, "purpose": "Finds the Slack message behind a notification"},
+    {"command": "node", "packages": {"pacman": "nodejs", "apt": "nodejs", "dnf": "nodejs", "nix": "nodejs"}, "optional": true, "setting": "slackPhotos", "purpose": "Shows icons, photos and emoji from Slack"},
+    {"command": "curl", "packages": {"pacman": "curl", "apt": "curl", "dnf": "curl", "nix": "curl"}, "optional": true, "setting": "slackPhotos", "purpose": "Downloads photos and emoji from Slack"},
+    {"command": "secret-tool", "packages": {"pacman": "libsecret", "apt": "libsecret-tools", "dnf": "libsecret", "nix": "libsecret"}, "optional": true, "setting": "slackPhotos", "purpose": "Reads your saved Slack keys"},
+    {"command": "convert", "packages": {"pacman": "imagemagick", "apt": "imagemagick", "dnf": "ImageMagick", "nix": "imagemagick"}, "optional": true, "setting": "slackPhotos", "purpose": "Prepares photos and emoji from Slack"},
     {"command": "gum", "packages": {"pacman": "gum", "apt": "gum", "dnf": "gum", "nix": "gum"}, "optional": true, "setting": "slackPhotos", "purpose": "Shows the Slack photo setup steps"}
   ],
   "sounds": {
-    "notification": { "label": "New notification", "description": "Sound off and Do Not Disturb mute app alerts too. Calls and media may be silent for 15 seconds.", "default": "" }
+    "notification": { "label": "New notification", "description": "Do Not Disturb and Sound off also silence the sounds of other apps. After a notification, a call or music of the same app can be silent for up to 15 seconds.", "default": "" }
   },
   "appearance": "Appearance.js",
   "glassMaterial": true,
   "hyprland": {
     "binds": [
       { "shortcut": "inbox", "key": "SUPER+N" },
-      { "shortcut": "act", "key": "SUPER+SHIFT+N", "info": "Runs the newest notification's click action, even after it moves to History." },
-      { "shortcut": "mark-read", "key": "SUPER+CTRL+N", "info": "Closes all notification popups and the panel.\nThe notifications stay in History as read." }
+      { "shortcut": "act", "key": "SUPER+SHIFT+N" },
+      { "shortcut": "mark-read", "key": "SUPER+CTRL+N" }
     ],
     "layerRules": [
       { "namespace": "^vgs:layer$", "blur": true, "ignoreAlpha": 0.6 },

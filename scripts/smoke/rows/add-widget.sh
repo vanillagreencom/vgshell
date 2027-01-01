@@ -89,7 +89,7 @@ aw_open() {
   [[ $x =~ ^-?[0-9]+$ && $y =~ ^-?[0-9]+$ ]] || { fail "Manage widgets: no empty $1 bar point"; return 1; }
   hover "$x" "$y" && right_click "$x" "$y" || return 1
   expect_poll "the empty $1 bar opens its menu" true ipc smoke readInstance "$key" vgs.bar spacerMenuOpen
-  expect "the real menu includes Manage widgets before the spacer actions" '["Manage widgets","Add separator","Add gap"]' ipc smoke readInstance "$key" vgs.bar spacerMenuEntries
+  expect "the real menu includes Manage widgets before the spacer actions" '["Manage widgets","Add separator","Add space"]' ipc smoke readInstance "$key" vgs.bar spacerMenuEntries
   type_keys -k Down -k Return
   expect_poll "the chooser is a real Bar application window" 1 window_count Bar
   expect "the chooser keeps the clicked bar screen and coordinate" True aw_payload "$key" "$x"

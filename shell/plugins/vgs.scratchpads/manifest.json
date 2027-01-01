@@ -4,7 +4,7 @@
   "name": "Scratchpads",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Show and hide an app with one key.",
+  "description": "Keep an app hidden, and show it with one shortcut.",
   "license": "MIT",
   "icon": "app-window",
   "kinds": [
@@ -37,7 +37,7 @@
         "command": {
           "type": "string",
           "label": "App",
-          "info": "Use a terminal from the list or enter the app's launch command.",
+          "info": "Choose a terminal, or enter the command that starts your app.",
           "presets": [
             { "value": "xdg-terminal-exec --app-id=org.vgs.pad", "label": "Terminal" },
             { "value": "xdg-terminal-exec --app-id=org.vgs.pad.2", "label": "Second terminal" },
@@ -47,13 +47,12 @@
         },
         "class": {
           "type": "string",
-          "label": "Window class",
-          "description": "Each pad needs its own window class",
-          "info": "Use the window class reported by the app chosen under App.",
+          "label": "Window name",
+          "info": "Each pad needs its own. It is the window class that Hyprland shows for your app.",
           "presets": [
-            { "value": "org.vgs.pad", "label": "org.vgs.pad, for Terminal" },
-            { "value": "org.vgs.pad.2", "label": "org.vgs.pad.2, for Second terminal" },
-            { "value": "org.vgs.pad.3", "label": "org.vgs.pad.3, for Third terminal" }
+            { "value": "org.vgs.pad", "label": "For Terminal" },
+            { "value": "org.vgs.pad.2", "label": "For Second terminal" },
+            { "value": "org.vgs.pad.3", "label": "For Third terminal" }
           ],
           "allowCustom": true
         },
@@ -67,8 +66,8 @@
         "margin": { "type": "number", "label": "Margin", "min": 0, "max": 20, "step": 1, "unit": "%" },
         "entry": { "type": "enum", "label": "Comes in from", "options": [{ "value": "top", "label": "Top" }, { "value": "bottom", "label": "Bottom" }, { "value": "left", "label": "Left" }, { "value": "right", "label": "Right" }] },
         "motion": { "type": "enum", "label": "Motion", "options": [{ "value": "slide", "label": "Slide" }, { "value": "fade", "label": "Fade" }, { "value": "none", "label": "None" }] },
-        "screen": { "type": "string", "label": "Screen", "optionsFrom": "screens" },
-        "preload": { "type": "boolean", "label": "Start at login", "description": "The first press shows the app at once" }
+        "screen": { "type": "string", "label": "Display", "optionsFrom": "screens" },
+        "preload": { "type": "boolean", "label": "Start at login" }
       },
       "defaults": {
         "command": "xdg-terminal-exec --app-id=org.vgs.pad",
@@ -85,7 +84,7 @@
     }
   },
   "status": {
-    "screens": { "type": "choices", "label": "Screens", "hidden": true },
+    "screens": { "type": "choices", "label": "Displays", "hidden": true },
     "shown": { "type": "data", "label": "Shown pads" }
   },
   "requirements": [

@@ -2,8 +2,9 @@ import QtQuick
 import qs.Commons
 import qs.Ui
 
-// One tray icon in the manage popup: the app's icon and name, then its Pin
-// and Hide toggles, each checked while the setting names the app. A toggle
+// One tray icon in the manage popup: the app's icon and name, then its
+// Always and Never toggles, each checked while the setting names
+// the app. A toggle
 // asks its owner to change the setting and draws the setting again, so it
 // never shows a choice the setting does not hold. The icon draws with the
 // tint setting's reading for the popup, `tint` and `fullColor`
@@ -47,7 +48,7 @@ Item {
         spacing: Theme.control.gap
 
         ToggleButton {
-            text: "Pin"
+            text: "Always"
             size: "sm"
             checked: root.pinned
             onClicked: {
@@ -56,7 +57,7 @@ Item {
             }
         }
         ToggleButton {
-            text: "Hide"
+            text: "Never"
             size: "sm"
             checked: root.hidden
             onClicked: {

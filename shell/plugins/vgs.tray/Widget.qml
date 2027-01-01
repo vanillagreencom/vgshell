@@ -12,7 +12,7 @@ import "TrayLogic.js" as TrayLogic
 // Enter on the arrow holds it open until the next one; it slides open and
 // shut over motion.duration.slow. The frame menu, a right click on the
 // arrow or on an icon whose app has no menu, adds Manage tray icons, a
-// popover that lists every icon with its Pin and Hide toggles. The toggles
+// popover that lists every icon with its Always and Never toggles. The toggles
 // ask the service, the plugin's one writer, through its IPC calls; the
 // widget only reads its settings. Every icon, pinned, in the drawer or in
 // the manage popup, draws with the tint setting's reading
@@ -123,7 +123,7 @@ BarWidget {
 
         SectionHeader {
             text: "Tray icons"
-            description: "Pinned icons always show in the bar. Hidden icons never show."
+            description: "Choose when an icon shows in the bar. Without a choice, it is behind the arrow."
         }
         Label {
             visible: widget.buckets.listed.length === 0

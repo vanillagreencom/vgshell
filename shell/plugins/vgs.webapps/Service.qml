@@ -216,7 +216,7 @@ Item {
     readonly property var iconNotes: ({
         site: "",
         chosen: "",
-        default: " The site gave no icon, so it uses the default icon.",
+        default: " {name} has no icon of its own, so it uses the default one.",
         refused: " The icon you chose is not an image, so it uses the default icon. Give the full path or the web address of an image.",
         unsaved: " Its icon could not be saved, so it uses the default icon."
     })
@@ -233,13 +233,13 @@ Item {
         for (const app of applied.good) {
             const record = records[app.name];
             const name = app.title || record.title || app.url.host;
-            lines.push(name + ": Ready." + (iconNotes[record.iconFrom] || ""));
+            lines.push(name + ": Ready." + (iconNotes[record.iconFrom] || "").replace("{name}", () => name));
         }
         for (const bad of applied.bad)
             lines.push("Web app " + bad.name + ": Enter a web address that starts with https://.");
         const count = applied.good.length;
         const value = lines.length === 0
-            ? { tone: "info", text: "No web apps. Add one under Web apps." }
+            ? { tone: "info", text: "No web apps yet", hint: "Add one on the [Settings tab](page:vgs.webapps/Settings/apps)" }
             : { tone: applied.bad.length > 0 ? "warning" : "ok", text: count === 1 ? "1 web app is ready." : count + " web apps are ready.", lines: lines };
         const reply = shell.status.set("apps", value);
         if (!shell.status.isOk(reply)) console.warn("webapps: status=apps " + reply);

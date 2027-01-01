@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "vgs.polkit",
-  "name": "Polkit",
+  "name": "Password prompts",
   "version": "0.1.0",
   "author": "VanillaGreen",
   "description": "Enter your password when an app needs administrator access.",

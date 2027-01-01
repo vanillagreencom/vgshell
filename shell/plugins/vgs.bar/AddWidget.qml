@@ -123,7 +123,7 @@ FocusScope {
             width: layout.contentWidth
             visible: root.widgets.length === 0
             iconName: "puzzle"
-            text: "No widgets available"
+            text: "No plugin has a widget for the bar"
         }
         // The rows that fill the window's cap build before its first frame,
         // so it opens at its height; the rest build behind it.

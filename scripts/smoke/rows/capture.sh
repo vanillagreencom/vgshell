@@ -1912,7 +1912,7 @@ PY
 }
 capture_choices() { ipc smoke readDescendant window vgs.capture Options values | py_reply 'import json,sys; v=json.load(sys.stdin); print(json.dumps([v.get("audioSources"), v.get("cameras")]))'; }
 capture_languages() { ipc smoke readDescendant window vgs.capture Options languagesRow | py_reply 'import json,sys; r=json.load(sys.stdin); print("absent" if r is None or r["action"] is None else json.dumps([r["tone"], r["action"]["offered"]]))'; }
-# The published Language data value: [available, carries a hint].
+# The published Languages value: [available, carries a hint].
 capture_languages_unavailable() { ipc smoke statusValues vgs.capture | py_reply 'import json,sys; v=json.load(sys.stdin).get("languages") or {}; print(json.dumps([v.get("available", True), bool(v.get("hint"))]))'; }
 capture_titles() { capture_cards | py_reply 'import json,sys; print(json.load(sys.stdin).count(sys.argv[1]))' "$1"; }
 capture_log_holds() {
@@ -1928,7 +1928,7 @@ const notices = Array.isArray(rows) ? rows.filter(r => r[0] === "Capture" && r[1
 const link = reference.parse(notices.length === 1 ? notices[0][2] : "");
 const file = reference.file(link.page);
 let holds = false;
-if (link.words === "Recorder log" && file !== "") {
+if (link.words === "Log of the recording" && file !== "") {
     try {
         const fd = fs.openSync(file, "r");
         try {

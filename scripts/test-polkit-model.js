@@ -222,8 +222,8 @@ const CONTROLS = [
     ["the lines keep the status ceiling", "check.agents.slice(0, LINES_MAX + 1)", "check.agents"],
     ["another agent comes before a missing polkit", "    if (check.agents.length > 0) {", "    if (check.agents.length > 0 && polkitMissing !== true) {"],
     ["a missing polkit offers the install", ', action: "tools" };', " };"],
-    ["a failed check offers no step", 'hint: "Turn Polkit off and on to check again.", available: false };', "};"],
-    ["no other agent with polkit offers no step", 'hint: "Turn Polkit off and on. If this stays, restart the computer.", available: false };', "};"],
+    ["a failed check offers no step", 'hint: "Turn Password prompts off and on to check again.", available: false };', "};"],
+    ["no other agent with polkit offers no step", 'hint: "Turn Password prompts off and on. If this stays, restart the computer.", available: false };', "};"],
     ["a stop's end is a step's end", 'return ["uninstall", "stop"].map(', 'return ["uninstall"].map('],
     ["no state is never published", "    if (next === null) return false;\n", ""],
     ["an unregistered agent warns", 'if (registered === true) return { tone: "ok"', 'if (true) return { tone: "ok"']

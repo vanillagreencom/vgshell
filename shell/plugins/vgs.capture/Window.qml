@@ -145,7 +145,7 @@ FocusScope {
             Tabs {
                 id: tabs
                 width: pane.contentWidth
-                model: ["Screens", "Windows", "Area"]
+                model: ["Displays", "Windows", "Area"]
                 currentIndex: root.tab
                 onCurrentIndexChanged: if (currentIndex !== root.tab) root.switchTab(currentIndex)
             }
@@ -197,7 +197,7 @@ FocusScope {
                         anchors.centerIn: parent
                         role: "hint"
                         visible: !root.previewReady
-                        text: root.current === null ? "No sources available" : "Waiting for preview"
+                        text: root.current === null ? "Nothing to share" : "Loading the preview"
                     }
                     Rectangle {
                         visible: root.tab === 2 && root.current !== null
@@ -309,7 +309,7 @@ FocusScope {
             columns: root.joinedFooter ? 2 : 1
             verticalItemAlignment: Grid.AlignVCenter
             spacing: Theme.stack.group
-            Checkbox { id: rememberChoice; text: "Remember this choice"; checked: root.remember; onToggled: root.remember = checked }
+            Checkbox { id: rememberChoice; text: "Share the same thing next time"; checked: root.remember; onToggled: root.remember = checked }
             Row {
                 id: actions
                 spacing: Theme.stack.inline

@@ -253,7 +253,7 @@ expect_poll "Settings is built for the sharing status" True record_exists vgs.se
 expect "Settings opens Capture's page" ok ipc shell summon window vgs.settings '{"plugin":"vgs.capture"}'
 expect_poll "Settings shows Capture's page" '"vgs.capture"' ipc smoke readInstance window vgs.settings page
 settings_details
-expect_poll "Details reads the sharing picker Ready" '"Ready"' ipc smoke readMatchingDescendant window vgs.settings StatusLine label "Sharing picker" text
+expect_poll "Details reads the sharing picker Ready" '"Ready"' ipc smoke readMatchingDescendant window vgs.settings StatusLine label "Share window" text
 expect "Settings offers no setup action for a step VGS takes itself" absent ipc smoke readMatchingDescendant window vgs.settings Button text "Set up screen sharing" enabled
 share_setup_keys() { ipc smoke setupRows window vgs.settings | py_reply 'import json,sys; print(json.dumps([r["key"] for r in json.load(sys.stdin) if r["key"]=="sharing"]))'; }
 settings_settings
@@ -562,9 +562,9 @@ for share_choice in screens windows area; do
 done
 share_launch remember-off
 expect "Remember starts unchecked without a token flag" false share_read remember
-share_click Checkbox "Remember this choice"
+share_click Checkbox "Share the same thing next time"
 expect_poll "the user enables Remember" true share_read remember
-share_click Checkbox "Remember this choice"
+share_click Checkbox "Share the same thing next time"
 expect_poll "the user disables Remember" false share_read remember
 share_click Button Share
 expect_poll "the unchecked picker succeeds" 0 share_exit remember-off
@@ -695,15 +695,15 @@ share_settings_evidence="$(mktemp -d "$smoke_log_dir/tmp/share-picker-settings.X
 SHOT_DIR="$(shot_dir_under "$smoke_log_dir" "$share_settings_evidence")"
 share_portal_show=(--user show --property=LoadState --property=ActiveState xdg-desktop-portal-hyprland.service)
 # The Screen sharing group sits under the fold of a 933 px output: True
-# once its Sharing picker line is scrolled a third of the way down the page.
-share_settings_reveal() { [[ $(ipc smoke revealText window vgs.settings StatusLine "Sharing picker") =~ ^([0-9.]+|unscrolled)$ ]] && echo True || echo False; }
+# once its Share window line is scrolled a third of the way down the page.
+share_settings_reveal() { [[ $(ipc smoke revealText window vgs.settings StatusLine "Share window") =~ ^([0-9.]+|unscrolled)$ ]] && echo True || echo False; }
 share_sharing_shot() { # MODE NAME TONE TEXT
   expect "Settings opens Capture's page for its $2 picture" ok ipc shell summon window vgs.settings '{"plugin":"vgs.capture"}'
   expect_poll "Settings shows Capture's page for its $2 picture" '"vgs.capture"' ipc smoke readInstance window vgs.settings page
   expect_poll "the sharing picker reads $4" "[\"$3\", \"$4\"]" share_sharing_status
   settings_details
-  expect_poll "Details reads the sharing picker $4" "\"$4\"" ipc smoke readMatchingDescendant window vgs.settings StatusLine label "Sharing picker" text
-  expect_poll "Details scrolls its Sharing picker line into view for the $2 picture" True share_settings_reveal
+  expect_poll "Details reads the sharing picker $4" "\"$4\"" ipc smoke readMatchingDescendant window vgs.settings StatusLine label "Share window" text
+  expect_poll "Details scrolls its Share window line into view for the $2 picture" True share_settings_reveal
   rest_pointer || fail "share-picker: parking the $2 Settings pointer failed"
   shot "settings-$2-$1" || fail "share-picker: Settings $2 $1 failed"
   expect "Settings hides after its $2 picture" ok ipc shell hide window vgs.settings
@@ -1051,7 +1051,7 @@ for share_app in screen window area cancel; do
   expect_poll "the app's $share_app request opens a new VGS request" True share_new_request "$share_previous"
   case $share_app in
     screen)
-      share_click Checkbox "Remember this choice"
+      share_click Checkbox "Share the same thing next time"
       share_app_size="$(share_read current | py_reply 'import json,sys; d=json.load(sys.stdin); print(d["width"],d["height"])')"
       read -r share_app_w share_app_h <<<"$share_app_size"; share_app_type=1;;
     window)

@@ -5,7 +5,7 @@
   "name": "Workspaces",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Workspace numbers on the bar. A click goes to that workspace.",
+  "description": "Your workspaces as numbers in the bar. Click one to go there.",
   "license": "MIT",
   "icon": "layout-grid",
   "kinds": ["bar-widget"],
@@ -17,7 +17,7 @@
     "showEmpty": false
   },
   "schema": {
-    "thisDisplayOnly": { "type": "boolean", "label": "Split by display", "description": "Each display's bar shows only the workspaces on that display", "group": "Bar" },
-    "showEmpty": { "type": "boolean", "label": "Show empty workspaces", "description": "Adds the workspaces in your Hyprland workspace rules that have no windows", "group": "Bar" }
+    "thisDisplayOnly": { "type": "boolean", "label": "Split by display", "description": "Each bar shows only the workspaces of its own display", "group": "Bar" },
+    "showEmpty": { "type": "boolean", "label": "Show empty workspaces", "description": "Only those that your Hyprland config names", "group": "Bar" }
   }
 }

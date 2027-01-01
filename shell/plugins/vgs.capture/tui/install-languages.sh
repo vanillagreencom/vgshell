@@ -19,7 +19,7 @@ tree="${lib%/bin/lib/tui.sh}"
   refuse 2 "tui=missing" "Open this from Capture in Plugins."
 command -v tesseract >/dev/null || refuse 77 "missing command=tesseract" ""
 vgs_tui_lock capture-languages
-vgs_tui_header "Install text languages" "Capture uses this data to read text in these languages."
+vgs_tui_header "Install text languages" "Capture can then read text in these languages."
 
 [[ -n ${VGS_PLUGIN_DIR:-} ]] || refuse 2 "plugin-dir=missing" "Open this from Capture in Plugins."
 settings="$("$tree/bin/vgshell" plugin settings "$VGS_PLUGIN_ID")"
@@ -48,7 +48,7 @@ if row is None or row["package"] is None:
 print(row["package"]["manager"])
 ' "$rows")" || refuse 1 "plan" "Capture cannot tell which language packages this system needs."
 if [[ -z $codes ]]; then
-  vgs_tui_step "Every requested text language is installed"
+  vgs_tui_step "All these languages are installed"
   exit 0
 fi
 read -r -a codes <<<"$codes"
@@ -62,7 +62,7 @@ case "$manager" in
   nix)
     # A NixOS system changes through its own configuration.
     printf 'capture: languages=by-hand manager=nix codes=%s\n' "${codes[*]}" >&2
-    vgs_tui_warn "NixOS adds Tesseract languages through the system configuration. Add these there: ${codes[*]}."
+    vgs_tui_warn "On NixOS, add these Tesseract languages to your system configuration: ${codes[*]}."
     exit 1
     ;;
   *) refuse 1 "unsupported manager=$manager" "VGS has no language packages for this system." ;;

@@ -1886,15 +1886,15 @@ console.log(JSON.stringify([commands, shown]));
     styled = {"x-vgs-icon": "camera", "x-vgs-tone": "success"}
     pairs = [{"id": "default", "label": "Open"}, {"id": "edit", "label": "Edit"}]
     return (notice_shape(screenshot, {**styled, "image-path": "/pictures/a.png"}, pairs, "/pictures/a.png")
-            and notice_shape(failed, {**styled, "image-path": "/state/a.jpg", "x-vgs-page": "[Recorder log](file:%2Fvideos%2Fa.log)"}, pairs, None)
-            and failed["message"] == "Recording cleanup failed.\nRecorder log"
+            and notice_shape(failed, {**styled, "image-path": "/state/a.jpg", "x-vgs-page": "[Log of the recording](file:%2Fvideos%2Fa.log)"}, pairs, None)
+            and failed["message"] == "Recording cleanup failed.\nLog of the recording"
             and notice_shape(no_log, styled, [], None) and no_log["message"] == "Recording cleanup failed."
             and notice_shape(done, styled, pairs[:1], "/videos/b.mp4")
             and notice_shape(text, styled, [], None, empty_body=True)
-            and notice_shape(copied, styled, [], None)
+            and notice_shape(copied, styled, [], None, empty_body=True)
             and language["tone"] == crash["tone"] == "danger" and language["icon"] == crash["icon"] == "camera"
             and language["title"] != crash["title"]
-            and language["message"] == "no deu data" and crash["message"].endswith("[Recorder log](file:%2Fstate%2Frecorder.log)"))
+            and language["message"] == "no deu data" and crash["message"].endswith("[Log of the recording](file:%2Fstate%2Frecorder.log)"))
 
 
 def notice_shape(request, hints, actions, path, *, empty_body=False):

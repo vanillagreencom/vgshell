@@ -1,6 +1,6 @@
 # Sourced by scripts/sandbox-shots.sh.
 
-# The tray's icons on the bar under each Icon tint, and the colour picker
+# The tray's icons on the bar under each Icon colour, and the colour picker
 # open from the Tray page. Two stand-in tray apps from this checkout's
 # fixture (scripts/smoke/fixtures/tray/mock-sni.py) draw full-colour
 # icons, a coloured square around a light or a dark centre, on the
@@ -11,7 +11,7 @@
 # draws by default, under the Theme shot's name, the pair's before image.
 # A tree with the setting also takes Custom (#3b82f6, the setting's
 # default) and Off, and the picker opened by a click on the Tray page's
-# Tint colour field. Each mode ends with the user file it found, so the
+# Your colour field. Each mode ends with the user file it found, so the
 # tray's enablement, placement and tint are as found, after a failed step
 # too, and with the stand-in apps gone.
 
@@ -101,7 +101,7 @@ tray_tint_shots() { # MODE
   [[ $settings_surface == window:* ]] || { fail "the Settings surface is no window: $settings_surface"; return 1; }
   expect "Settings is summoned on the Tray page" ok ipc shell summon "$settings_kind" vgs.settings '{"plugin":"vgs.tray"}'
   expect_poll "the Settings window shows the Tray page" '"vgs.tray"' settings_page
-  click_item "$settings_surface" "$settings_kind" vgs.settings ColorField "#3b82f6" || { fail "the click on the Tint colour field failed"; return 1; }
+  click_item "$settings_surface" "$settings_kind" vgs.settings ColorField "#3b82f6" || { fail "the click on the custom colour field failed"; return 1; }
   expect_poll "the click opens the colour picker" true tray_tint_picker_open
   park_pointer
   take_posed "tray-tint-$1-picker"

@@ -316,8 +316,8 @@ Item {
         registered = true;
         restore();
         shell.status.set("panelRevision", panelRevision);
-        shell.shortcut.register("inbox", "Notification inbox", () => root.togglePanel());
-        shell.shortcut.register("act", "Act on last notification", () => root.actOnLast());
+        shell.shortcut.register("inbox", "Notifications", () => root.togglePanel());
+        shell.shortcut.register("act", "Open the newest notification", () => root.actOnLast());
         shell.shortcut.register("mark-read", "Mark all read", () => root.markRead());
         shell.ipc.handle("inbox", () => root.togglePanel());
         shell.ipc.handle("panel", () => root.showPanel("inbox"));

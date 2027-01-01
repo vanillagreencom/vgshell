@@ -29,7 +29,7 @@ slack_open_browser() {
 
 slack_header() {
   vgs_tui_clear
-  vgs_tui_header 'Create Slack app' "$slack_workspace" "Create the User OAuth Token used for this workspace's sender photos."
+  vgs_tui_header 'Create Slack app' "$slack_workspace" "This gives you the key that shows the photos of senders in $slack_workspace."
 }
 
 slack_steps() {
@@ -40,9 +40,9 @@ slack_steps() {
   vgs_tui_step '3. Install the app'
   vgs_tui_text 'Open OAuth & Permissions. Press Install to Workspace and allow access.'
   vgs_tui_step '4. Copy the token'
-  vgs_tui_text "Copy the User OAuth Token for $slack_workspace, not a Bot User OAuth Token."
+  vgs_tui_text "Copy the User OAuth Token for $slack_workspace, not the Bot User OAuth Token. This is the key."
   vgs_tui_step '5. Save it in Notifications'
-  vgs_tui_text "Return to Notifications. Paste the token in $slack_workspace's masked field and press Save."
+  vgs_tui_text "Go back to Notifications. Paste the key beside $slack_workspace and choose Save."
 }
 
 slack_state=intro
@@ -51,7 +51,7 @@ while :; do
   slack_header
   case "$slack_state" in
     intro)
-      vgs_tui_text "VGS fills the Slack app details. You choose $slack_workspace and approve access in your browser. The app reads sender photos, workspace details and custom emoji. It does not request message or channel access."$'\n\n''After installation, copy the User OAuth Token and paste it into the masked field in Notifications.'
+      vgs_tui_text "VGS fills in the details. You allow the app for $slack_workspace in your browser. It can read photos, workspace details and emoji, but no messages and no channels. Then copy the User OAuth Token and paste it in Notifications."
       slack_action="$(vgs_tui_choose -- 'Open Slack' 'Cancel')" || slack_action=Cancel
       ;;
     opening)
@@ -80,15 +80,15 @@ while :; do
       slack_action="$(vgs_tui_choose -- 'Close')" || slack_action=Cancel
       ;;
     approval)
-      vgs_tui_text "$slack_workspace needs an administrator to approve VGS notification photos. Ask its administrator to approve the app, then open these steps again to install it. Your saved token has not changed."
+      vgs_tui_text "An administrator of $slack_workspace must allow this app. Ask them, then open these steps again. Your saved key has not changed."
       slack_action="$(vgs_tui_choose -- 'Back to steps' 'Return to Notifications')" || slack_action=Cancel
       ;;
     return)
-      vgs_tui_text "In Notifications, paste $slack_workspace's User OAuth Token in its masked field and press Save. VGS stores it in your keyring."
+      vgs_tui_text "In Notifications, paste the key beside $slack_workspace and choose Save. VGS keeps it in your keyring."
       slack_action="$(vgs_tui_choose -- 'Close')" || slack_action=Cancel
       ;;
     cancelled)
-      vgs_tui_cancelled 'Setup cancelled. Your saved tokens have not changed.'
+      vgs_tui_cancelled 'Setup cancelled. Your saved keys have not changed.'
       exit 130
       ;;
     *)

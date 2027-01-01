@@ -459,7 +459,7 @@ function slackWorkspaceLabel(workspace) {
     return cut + "\u2026";
 }
 
-var SLACK_TOKEN_HINT = "User OAuth Token for sender photos, saved in your keyring";
+var SLACK_TOKEN_HINT = "Key for the photos of senders, saved in your keyring";
 
 // The Settings page's Slack token rows, one per listed workspace.
 // A missing probe result refuses publication until the next probe.
@@ -1068,10 +1068,10 @@ function soundRuleSetup(phase, problem) {
     if (phase === "running") return { hidden: true };
     if (["installing", "reading"].indexOf(phase) !== -1)
         return { text: "Checking…", tone: "info",
-            hint: "Notification sound muting is unavailable while the audio setup starts." };
+            hint: "VGS can mute the sounds of apps after the sound service has started." };
     if (phase === "pending")
         return { text: "After restart", tone: "info",
-            hint: "VGS does not restart your audio services because that stops calls, so notification sound muting starts when they next start or the computer restarts." };
+            hint: "Works after the next restart of the computer. VGS does not restart the sound service itself, because that ends calls." };
     var hints = {
         "not-loaded": "Your audio services started with the VGS setup and did not load notification sound muting. It stays unavailable until an update to VGS or to your audio services lets them load it.",
         "": "Notification sound muting is unavailable until your audio services load the VGS setup.",

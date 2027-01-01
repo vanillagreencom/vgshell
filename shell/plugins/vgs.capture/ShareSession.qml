@@ -476,7 +476,7 @@ Item {
             const again = "VGS tries again when you open this page.";
             if (status !== 0) root.publish({ tone: "danger", text: "Setup failed", hint: again });
             else if (code === 0) root.publish({ tone: "ok", text: "Ready" });
-            else if (code === 76) root.publish({ tone: "info", text: "Waiting for the screen share to end", hint: "VGS sets up the picker once no app shares your screen." });
+            else if (code === 76) root.publish({ tone: "info", text: "Waits until no app shares your screen" });
             else if (code === 75) root.publish({ tone: "warning", text: "Ready after you log in again", hint: "The screen sharing service did not restart. " + again });
             else if (code === 73) {
                 const said = configureSaid.text.trim().split("\n");

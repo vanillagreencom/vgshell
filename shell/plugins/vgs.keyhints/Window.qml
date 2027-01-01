@@ -118,7 +118,7 @@ FocusScope {
             visible: root.groups.length === 0
             width: layout.contentWidth
             iconName: "search-x"
-            text: root.query.trim() === "" ? "No plugin adds a shortcut" : "No shortcut matches " + JSON.stringify(root.query.trim())
+            text: root.query.trim() === "" ? "No shortcuts yet" : "No shortcut matches " + JSON.stringify(root.query.trim())
             actionText: root.query.trim() === "" ? "" : "Clear search"
             onActivated: {
                 search.clear();

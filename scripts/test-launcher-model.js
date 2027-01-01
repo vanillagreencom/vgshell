@@ -393,13 +393,13 @@ function verify(model, menu = shippedMenu) {
             ["apps.avahi", "apps.ssh-a", "apps.ssh-b", "apps.sunshine"], "application ties ignore source order and use path, then id");
     }
     const reboot = model.searchRows(again.items, again.itemOrder, "root", "reb", []);
-    same(reboot.map(r => [r.label, r.detail, r.section]), [["Reboot", "Power", ""]]);
+    same(reboot.map(r => [r.label, r.detail, r.section]), [["Restart", "Power", ""]]);
     const re = model.searchRows(again.items, again.itemOrder, "root", "re", []);
-    same(re.map(r => [r.label, r.section]), [["Reboot", ""], ["Screenshot", ""]]);
+    same(re.map(r => [r.label, r.section]), [["Restart", ""], ["Screenshot", ""]]);
     same(model.searchRows(again.items, again.itemOrder, "system", "lock", []).map(r => r.label), ["Lock"]);
     assert.equal(search.matchesQuery(alone.items.system, "power"), true, "an alias matches");
-    assert.equal(search.matchesQuery(again.items["tools.screenshot"], "region"), true, "a whole description word matches");
-    assert.equal(search.matchesQuery(again.items["tools.screenshot"], "regi"), false, "a part of a description word does not");
+    assert.equal(search.matchesQuery(again.items["tools.screenshot"], "area"), true, "a whole description word matches");
+    assert.equal(search.matchesQuery(again.items["tools.screenshot"], "are"), false, "a part of a description word does not");
 
     // Menu rows: in file order, a menu with no visible row hidden, apps by
     // label, a missing command named.
@@ -412,7 +412,7 @@ function verify(model, menu = shippedMenu) {
     same(model.menuRows(empty.items, empty.itemOrder, "root", []), [], "a static menu with no row is hidden");
     const sorted = model.swapProviderRows(again.items, again.itemOrder, "apps", [search.appRow("apps", { id: "b", name: "beta" }), search.appRow("apps", { id: "a", name: "Alpha" })]);
     same(model.menuRows(sorted.items, sorted.itemOrder, "apps", []).map(r => r.label), ["Alpha", "beta"]);
-    assert.equal(model.pathFor(again.items, "system.reboot"), "Power \u203a Reboot");
+    assert.equal(model.pathFor(again.items, "system.reboot"), "Power \u203a Restart");
     assert.equal(model.depthFor(again.items, "system.reboot"), 1);
     const cycle = model.mergeMenuSources([], model.parseMenu(menuText({ a: { parent: "b" }, b: { parent: "a" } })).entries);
     assert.equal(model.depthFor(cycle.items, "a"), 32, "a parent cycle stops at the depth limit");

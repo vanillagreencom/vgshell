@@ -11,11 +11,13 @@ scene_keyhints_setup() {
 
 # The Key Hints window, with the pointer parked.
 scene_keyhints() { # MODE
+  local title="Keyboard Shortcuts"
+  ! tree_has shell/plugins/vgs.keyhints/manifest.json '"name": "Key Hints"' || title="Key Hints"
   expect "the Key Hints window summons" ok ipc shell summon window vgs.keyhints '{}'
-  expect_poll "the Key Hints window maps" 1 window_count "Key Hints"
+  expect_poll "the Key Hints window maps" 1 window_count "$title"
   expect "the Key Hints window's root takes the focus" focused ipc smoke invokeInstance window vgs.keyhints focusInstance ""
   park_pointer
   take "keyhints-$1"
   expect "the Key Hints window hides" ok ipc shell hide window vgs.keyhints
-  expect_poll "the Key Hints window is gone" 0 window_count "Key Hints"
+  expect_poll "the Key Hints window is gone" 0 window_count "$title"
 }

@@ -13,7 +13,7 @@ Item {
     onShellChanged: {
         if (shell === null || registeredWith !== null) return;
         registeredWith = shell;
-        shell.shortcut.register("toggle", "Hide or show the top bar", () => root.toggle());
+        shell.shortcut.register("toggle", "Show or hide the bar", () => root.toggle());
         shell.ipc.handle("toggle", () => root.toggle());
         shell.ipc.handle("hide", () => root.hideUntilReveal(true));
         shell.ipc.handle("reveal", () => root.hideUntilReveal(false));

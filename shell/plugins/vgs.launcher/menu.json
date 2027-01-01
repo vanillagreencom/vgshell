@@ -5,11 +5,11 @@
     "system": { "icon": "power", "label": "System", "aliases": ["power-menu", "power"] },
     "system.lock": { "icon": "lock", "label": "Lock", "description": "Lock the screen", "requires": ["vgshell"], "run": ["vgshell", "lock"] },
     "system.logout": { "icon": "log-out", "label": "Log out", "requires": ["vgshell"], "run": ["vgshell", "power", "logout"] },
-    "system.reboot": { "icon": "rotate-ccw", "label": "Reboot", "requires": ["systemctl"], "run": ["vgshell", "power", "reboot"] },
+    "system.reboot": { "icon": "rotate-ccw", "label": "Restart", "requires": ["systemctl"], "run": ["vgshell", "power", "reboot"] },
     "system.shutdown": { "icon": "power-off", "label": "Shut down", "requires": ["systemctl"], "run": ["vgshell", "power", "poweroff"] },
     "tools": { "icon": "terminal", "label": "Tools" },
-    "tools.automations": { "icon": "calendar-clock", "label": "Automations", "description": "View schedules and run history", "run": ["vgshell", "ipc", "call", "vgs.automations", "invoke", "open", "{}"] },
-    "tools.automations-new": { "icon": "calendar-plus", "label": "New automation", "description": "Schedule a command", "run": ["vgshell", "ipc", "call", "vgs.automations", "invoke", "new", "{}"] },
-    "tools.screenshot": { "icon": "camera", "label": "Screenshot", "description": "Save a region and copy it", "run": ["vgshell", "ipc", "call", "vgs.capture", "invoke", "screenshot-area", "{}"] }
+    "tools.automations": { "icon": "calendar-clock", "label": "Automations", "aliases": ["schedules"], "description": "See what runs by itself, and when", "run": ["vgshell", "ipc", "call", "vgs.automations", "invoke", "open", "{}"] },
+    "tools.automations-new": { "icon": "calendar-plus", "label": "New automation", "aliases": ["schedule"], "description": "Run something at a set time", "run": ["vgshell", "ipc", "call", "vgs.automations", "invoke", "new", "{}"] },
+    "tools.screenshot": { "icon": "camera", "label": "Screenshot", "description": "Save an area and copy it", "run": ["vgshell", "ipc", "call", "vgs.capture", "invoke", "screenshot-area", "{}"] }
   }
 }

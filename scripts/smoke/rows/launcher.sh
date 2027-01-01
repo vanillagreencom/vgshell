@@ -291,11 +291,11 @@ expect_poll "Ctrl+B hides them again" '[]' launcher_rows
 expect_poll "the closed Categories glyph leaves the accent for the foreground" "$(launcher_colour "$(look_at text.foreground)")" launcher_glyph_colour
 expect "a route by alias opens its menu" ok ipc shell summon overlay vgs.launcher '{"menu":"power-menu"}'
 expect_poll "the alias resolved to the system menu" '"system"' read_launcher activeMenu
-expect_poll "the submenu lists its actions" True launcher_has_row action Reboot
+expect_poll "the submenu lists its actions" True launcher_has_row action Restart
 type_keys -k BackSpace || fail "sending BackSpace failed"
 expect_poll "BackSpace on an empty search goes back" '"root"' read_launcher activeMenu
 expect "a query payload opens with the search filled" ok ipc shell summon overlay vgs.launcher '{"query":"reb"}'
-expect_poll "the query searched the rows" True launcher_has_row action Reboot
+expect_poll "the query searched the rows" True launcher_has_row action Restart
 focused
 type_keys -k Escape -k Escape || fail "sending Escape failed"
 expect_poll "Escape clears the search, then closes" 0 layer_count vgs:overlay
@@ -1122,8 +1122,8 @@ hover "$launcher_x" "$launcher_y" || fail "putting the pointer back after the ba
 # A row shows the hand.
 expect "the launcher opens its System menu" ok ipc shell summon overlay vgs.launcher '{"menu":"system"}'
 focused
-expect_poll "the System menu lists the Reboot row" True launcher_has_row action Reboot
-expect_cursor "a launcher row shows the hand" pointer vgs:overlay "$(ipc smoke windowGeometry overlay vgs.launcher LauncherRow Reboot)"
+expect_poll "the System menu lists the Restart row" True launcher_has_row action Restart
+expect_cursor "a launcher row shows the hand" pointer vgs:overlay "$(ipc smoke windowGeometry overlay vgs.launcher LauncherRow Restart)"
 rest_pointer || fail "moving the pointer off the launcher's rows failed"
 expect "the host hides the System menu" ok ipc shell hide overlay vgs.launcher
 expect_poll "the System menu closed" 0 layer_count vgs:overlay

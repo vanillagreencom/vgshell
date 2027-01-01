@@ -155,7 +155,7 @@ function verifyPlaces(logic, producer, readiness) {
 const ENTRY_LINES = [
     ["vgs.webapps", "apps", {}, { url: "https://news.example/", title: "News" }, "News", "https://news.example/"],
     ["vgs.webapps", "apps", {}, { url: "https://mail.google.com/" }, "Gmail", ""],
-    ["vgs.webapps", "apps", {}, {}, "No address", ""],
+    ["vgs.webapps", "apps", {}, {}, "None", ""],
     ["vgs.scratchpads", "pads", {}, { command: "kitty --class notes", class: "notes", position: "bottom", preload: true }, "kitty --class notes", ""],
     ["vgs.scratchpads", "pads", {}, {}, "Terminal", ""],
     ["vgs.scratchpads", "pads", {}, { command: "", class: "" }, "Not set", ""],
