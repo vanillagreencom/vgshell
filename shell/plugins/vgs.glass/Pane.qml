@@ -51,16 +51,16 @@ FocusScope {
     ]
     // Copy and order only; an entry added to Theme still gets a switch.
     readonly property var rowCopy: ({
-        windows: { label: "Windows", info: "On: Hyprland draws your windows with blur and transparency. Glass adds a shadow when Shadows is set to Use theme shadows. Off: Hyprland keeps the window look from " + PageReference.fileReference("your own Hyprland config", "hypr/hyprland.lua") + "." },
-        tooltips: { label: "Tooltips", info: "Tooltips keep a solid ground in every style, so their text reads on any background." },
-        flyouts: { label: "Widget flyouts" },
-        menus: { label: "Menus", info: "Menus include the list a choice opens." },
+        windows: { label: "Windows", info: "Makes your windows see-through and blurs what is behind them.\nAlso adds a shadow if Use theme shadows is on under Shadows on the [Windows page](page:vgs.windows)." },
+        tooltips: { label: "Tooltips", info: "Only the edge changes. Tooltips are never see-through, so that you can always read them." },
+        flyouts: { label: "Bar panels" },
+        menus: { label: "Menus" },
         launcher: { label: "Launcher" },
         notifications: { label: "Notifications" },
-        jarvis: { label: "Jarvis", info: "Jarvis's cards take glass. The orb never does." },
+        jarvis: { label: "Jarvis" },
         dock: { label: "Dock" },
         dialogs: { label: "Dialogs" },
-        indicators: { label: "On-screen indicators", info: "On-screen indicators include the volume and brightness levels and the display messages." },
+        indicators: { label: "Volume and brightness", info: "Also the short messages about your displays." },
         clipboard: { label: "Clipboard" }
     })
     readonly property var rows: {
@@ -137,7 +137,6 @@ FocusScope {
             FormRow {
                 width: parent.width
                 label: "Glass"
-                info: "Off: every surface draws solid. Your choices below stay saved."
                 Switch {
                     id: mainSwitch
                     objectName: "glassMain"
@@ -155,7 +154,7 @@ FocusScope {
             FormRow {
                 width: parent.width
                 label: "Style"
-                info: "Style applies to the launcher, notifications and Jarvis. Auto follows your theme. When layer glass is ready, Clear shows the background behind white text."
+                info: "For the launcher, notifications and Jarvis. Everything else follows your theme.\nClear is see-through, and needs Lens effect."
                 Select {
                     objectName: "glassStyle"
                     Accessible.name: "Style"
@@ -174,7 +173,9 @@ FocusScope {
                 visible: root.clearWaits
                 width: parent.width
                 tone: "info"
-                text: "Clear needs layer glass."
+                text: root.layerGlass !== null && root.layerGlass.requested
+                    ? "Clear is not see-through yet. It will be when Lens effect is ready."
+                    : "Clear is not see-through yet. Turn on Lens effect below."
             }
 
             Disclosure {
@@ -216,12 +217,10 @@ FocusScope {
             FormRow {
                 width: parent.width
                 visible: Theme.glassFor("windows").on
-                label: "Glow"
-                info: "On: Hyprland draws a soft glow inside your focused window in your theme's colours while Windows has glass. Off: Hyprland keeps the glow from " + PageReference.fileReference("your own Hyprland config", "hypr/hyprland.lua") + "."
-                onInfoPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
+                label: "Window glow"
                 Switch {
                     size: "sm"
-                    Accessible.name: "Glow"
+                    Accessible.name: "Window glow"
                     checked: root.values.windowGlow === true
                     onToggled: {
                         const wanted = checked;
@@ -236,19 +235,19 @@ FocusScope {
                 width: parent.width
                 label: ""
                 RowAction {
-                    text: "Restore saved surface choices"
+                    text: "Restore earlier choices"
                     onClicked: root.restore()
                 }
             }
 
             FormRow {
                 width: parent.width
-                label: "Layer glass"
-                info: "When ready, layer glass bends the background at the edges of glass notification toasts and Jarvis's overlay cards in every style. In Clear, it also bends the background at the edges of the launcher and notification inbox and shades it behind white text."
+                label: "Lens effect"
+                info: "Bends what is behind the glass at its edges, like a real lens.\nYou see it on notifications and on Jarvis, and with the Clear style on the launcher too."
                 Switch {
                     size: "sm"
-                    Accessible.name: "Layer glass"
-                    disabledReason: root.layerGlassBusy && !root.layerGlassWaiting ? "Finish the current layer-glass request first."
+                    Accessible.name: "Lens effect"
+                    disabledReason: root.layerGlassBusy && !root.layerGlassWaiting ? "Wait until the current change is finished."
                         : root.layerGlassConfigProblem || (checked || root.layerGlass === null ? "" : root.layerGlass.disabledReason)
                     checked: root.layerGlass !== null && (root.layerGlass.requested || root.layerGlassWaiting)
                     onToggled: {
@@ -265,12 +264,12 @@ FocusScope {
                 label: "Status"
                 Label {
                     width: parent.width
-                    text: root.layerGlassWaiting ? "Waiting for a glass surface" : root.layerGlassBusy ? "Working…"
+                    text: root.layerGlassWaiting ? "Waiting for a notification" : root.layerGlassBusy ? "Working…"
                         : root.layerGlassConfigProblem !== "" ? "Needs attention"
                         : root.layerGlass === null || root.layerGlassChecking ? "Checking…"
                         : root.layerGlassIssue !== "" ? "Needs attention"
                         : root.layerGlass.observed.kind === "eligible" ? "On"
-                        : root.layerGlass.observed.kind === "not-loaded" ? "Off" : "Needs attention"
+                        : root.layerGlass.observed.kind === "not-loaded" ? "Off" : "Checking…"
                 }
             }
 
@@ -282,21 +281,21 @@ FocusScope {
                     width: Math.min(implicitWidth, parent.width)
                     RowAction {
                         text: "Check again"
-                        disabledReason: root.layerGlassBusy && !root.layerGlassWaiting ? "Finish the current layer-glass request first." : ""
+                        disabledReason: root.layerGlassBusy && !root.layerGlassWaiting ? "Wait until the current change is finished." : ""
                         onClicked: root.shell.hyprland.retryLayerGlass()
                     }
                     RowAction {
                         visible: root.layerGlass !== null && (root.layerGlass.requested || root.layerGlass.observed.loaded === true)
                             && root.layerGlass.observed.kind !== "eligible"
                         text: "Rebuild"
-                        disabledReason: root.layerGlassBusy ? "Finish the current layer-glass request first."
+                        disabledReason: root.layerGlassBusy ? "Wait until the current change is finished."
                             : root.layerGlassConfigProblem || (root.layerGlass === null ? "" : root.layerGlass.disabledReason)
                         onClicked: root.chooseLayerGlass(true, true)
                     }
                     RowAction {
                         visible: root.layerGlass !== null && root.layerGlass.observed.loaded === true && !root.layerGlass.requested
                         text: "Turn off"
-                        disabledReason: root.layerGlassBusy && !root.layerGlassWaiting ? "Finish the current layer-glass request first." : root.layerGlassConfigProblem
+                        disabledReason: root.layerGlassBusy && !root.layerGlassWaiting ? "Wait until the current change is finished." : root.layerGlassConfigProblem
                         onClicked: root.chooseLayerGlass(false, false)
                     }
                 }

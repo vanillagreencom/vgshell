@@ -309,6 +309,8 @@ notice_banner_updates() {
 
 notice_banner_glass() {
   local message='The plugin is paused. Rebuild it for this Hyprland version.'
+  local renamed='Lens effect is paused until it is rebuilt for your version of Hyprland. Choose Rebuild.'
+  ! tree_has shell/Core/HyprlandState.js "$renamed" || message="$renamed"
   # Only the shell sees this hyprctl shim. Every other read goes to the
   # normal nested compositor, and there is no plugin load or rebuild.
   {

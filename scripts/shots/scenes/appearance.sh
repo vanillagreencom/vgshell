@@ -12,7 +12,8 @@ appearance_window_radius() { ipc smoke themeValue hyprland.window.radius; }
 
 scene_appearance() { # MODE
   local user="$home/.config/vgshell/shell.json" saved="$sandbox/shell-before-appearance-shot.json" id at layer_type surfaces_at
-  local panes=(vgs.motion vgs.windows vgs.glass vgs.ui vgs.fonts) glass_was=absent
+  local panes=(vgs.motion vgs.windows vgs.glass vgs.ui vgs.fonts) glass_was=absent lens="Layer glass"
+  ! tree_has shell/plugins/vgs.glass/Pane.qml 'label: "Lens effect"' || lens="Lens effect"
   if ships_plugin vgs.glass; then glass_was="$(plugin_enabled vgs.glass)" || return 1; fi
   expect "enabling vgs.system for the Appearance shots is allowed" ok ipc shell setPluginEnabled vgs.system true
   for id in "${panes[@]}"; do
@@ -38,12 +39,12 @@ scene_appearance() { # MODE
       fi
       surfaces_at="$at"
       take "appearance-$1-glass-surfaces"
-      if ! at="$(ipc smoke revealText window vgs.system "$layer_type" "Layer glass")" || [[ ! $at =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
-        fail "the Glass page's Layer glass row could not be revealed"
+      if ! at="$(ipc smoke revealText window vgs.system "$layer_type" "$lens")" || [[ ! $at =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+        fail "the Glass page's $lens row could not be revealed"
         return 1
       fi
       if [[ $at == "$surfaces_at" ]]; then
-        ok "skipped appearance-$1-glass-layer: Layer glass is already in the surfaces frame"
+        ok "skipped appearance-$1-glass-layer: $lens is already in the surfaces frame"
       else
         take "appearance-$1-glass-layer"
       fi

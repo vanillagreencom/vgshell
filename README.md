@@ -102,7 +102,7 @@ VGS starts with Hyprland and draws the bar, panels and windows on each screen. E
 | [Dock](shell/plugins/vgs.dock/README.md) | Open and switch apps from a row of icons at the edge of the screen. |
 | [Fonts](shell/plugins/vgs.fonts/README.md) | Set the font of the shell and of your terminals. |
 | [VGS Components](shell/plugins/vgs.gallery/README.md) | Preview VGS controls in the current theme. |
-| [Glass](shell/plugins/vgs.glass/README.md) | Choose where glass appears and how it looks. |
+| [Glass](shell/plugins/vgs.glass/README.md) | See-through, blurred backgrounds for windows, menus and other parts of the screen. |
 | [Google Drive](shell/plugins/vgs.google-drive/README.md) | Keep folders in step with Google Drive. |
 | [Login screen](shell/plugins/vgs.greeter/README.md) | Log in on a screen in your VGS theme. |
 | [Jarvis](shell/plugins/vgs.jarvis/README.md) | Talk to a voice assistant. |

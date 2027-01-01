@@ -230,7 +230,7 @@ Scope {
     signal layerGlassVerificationRequested(bool reload, bool retry)
     readonly property bool layerGlassHeld: layerGlassOperation.phase !== "idle" || layerGlassIntent || layerGlassClaimed
     readonly property var layerGlass: ({ observed: layerGlassUserFailed && layerGlassIntent
-        ? Object.assign({}, layerGlassObserved, { kind: "unread", reason: "The plugin location could not be checked. Check again." })
+        ? Object.assign({}, layerGlassObserved, { kind: "unread", reason: "VGS could not check Lens effect. Choose Check again." })
         : layerGlassObserved.loaded === false && layerGlassIntent && layerGlassPermission.kind !== "allowed"
             ? Object.assign({}, layerGlassObserved, { kind: "permission", reason: layerGlassPermission.reason })
         : layerGlassObserved.kind === "shaders-pending" && layerGlassSetupDisabledReason !== ""
@@ -263,7 +263,7 @@ Scope {
     onLayerGlassIntentChanged: {
         if (layerGlassOperation.phase !== "idle" && layerGlassOperation.phase !== "committing"
                 && layerGlassOperation.intent !== layerGlassIntent)
-            finishLayerGlass(false, "The saved choice changed. Check the plugin state before retrying.");
+            finishLayerGlass(false, "This setting changed while VGS was working. Choose Check again.");
         if (layerGlassHeld) refreshLayerGlass();
     }
     function layerGlassValid(generation) {
@@ -315,7 +315,7 @@ Scope {
         layerGlassFacts = facts;
         let observed = State.layerGlassObservation(facts);
         if (layerGlassOperation.phase === "idle" && observed.loaded === true && layerGlassClaimed && !layerGlassIntent)
-            observed = { kind: "residual", loaded: true, reason: "The plugin is still loaded. Turn it off to finish cleanup." };
+            observed = { kind: "residual", loaded: true, reason: "Lens effect is still running. Choose Turn off." };
         layerGlassObserved = Object.assign({}, observed, { stale: false });
         advanceLayerGlass();
     }
@@ -350,7 +350,7 @@ Scope {
     }
     function runLayerGlassManager(verb) {
         const op = layerGlassOperation;
-        if (!layerGlassValid(op.generation)) { finishLayerGlass(false, "The requesting plugin or saved choice changed."); return; }
+        if (!layerGlassValid(op.generation)) { finishLayerGlass(false, "This setting changed while VGS was working. Choose Check again."); return; }
         layerGlassOperation = Object.assign({}, op, { phase: "manager", verb: verb });
         const name = verb === "enable" || verb === "disable" ? op.control : op.name;
         const answer = layerGlassRunner.request(op.id, Registry.manifests[op.id], { name: name, args: [verb], ctx: null,
@@ -359,7 +359,7 @@ Scope {
             root.layerGlassOperation = Object.assign({}, root.layerGlassOperation, { phase: "verifying-manager", managerResult: result });
             root.refreshLayerGlass();
         } });
-        if (answer !== "ok") finishLayerGlass(false, "The setup screen could not start. Check again.");
+        if (answer !== "ok") finishLayerGlass(false, "The setup window did not open. Try again.");
     }
     function failLayerGlass(reason) {
         const op = layerGlassOperation;
@@ -382,7 +382,7 @@ Scope {
             return;
         }
         if (op.phase === "idle" || layerGlassObserved.stale || optionsPending) return;
-        if (!layerGlassValid(op.generation)) { finishLayerGlass(false, "The requesting plugin or saved choice changed."); return; }
+        if (!layerGlassValid(op.generation)) { finishLayerGlass(false, "This setting changed while VGS was working. Choose Check again."); return; }
         // Let any started manager or apply finish and be read back first.
         // A first load that landed still needs the ordinary compensation.
         if (op.on && layerGlassSetupDisabledReason !== ""
@@ -396,7 +396,7 @@ Scope {
                 if (configErrorsState.error !== "") finishLayerGlass(false, configErrorsState.reason);
                 return;
             }
-            if (observed.loaded === null || !layerGlassFacts.username.ok) { finishLayerGlass(false, "The plugin could not be checked. Check again."); return; }
+            if (observed.loaded === null || !layerGlassFacts.username.ok) { finishLayerGlass(false, "VGS could not check Lens effect. Choose Check again."); return; }
             if (op.on && observed.loaded === false && layerGlassPermission.kind !== "allowed") {
                 finishLayerGlass(false, layerGlassPermission.reason);
                 return;
@@ -412,17 +412,17 @@ Scope {
             const result = op.managerResult;
             if (result.code !== 0) {
                 failLayerGlass(result.code === 10 || result.code === 130 || result.reason === "unstarted"
-                    ? "The request was canceled. Check the plugin state before retrying." : "Setup failed. Check the plugin state before retrying.");
+                    ? "The setup was canceled or did not start. Try again." : "The setup failed. Choose Check again, then try again.");
                 return;
             }
             if (op.verb === "enable") {
-                if (observed.loaded !== true) { failLayerGlass("The configured plugin is no longer loaded. Check again."); return; }
+                if (observed.loaded !== true) { failLayerGlass("Lens effect stopped during the setup. Choose Check again."); return; }
                 layerGlassOperation = Object.assign({}, op, { phase: "verifying" });
                 advanceLayerGlass();
                 return;
             }
             if (op.verb === "disable" ? observed.loaded !== false : observed.loaded === null) {
-                failLayerGlass("The plugin's loaded state could not be confirmed. Check again.");
+                failLayerGlass("VGS could not check Lens effect. Choose Check again.");
                 return;
             }
             if (configErrorsState.error !== "") { failLayerGlass(configErrorsState.reason); return; }
@@ -457,7 +457,7 @@ Scope {
             layerGlassOperation = Object.assign({}, op, { phase: "committing" });
             const answer = Config.writeUser(Logic.withAppearance(Config.user, Config.effective, "layerGlass", op.on ? true : undefined));
             if (answer !== "ok") {
-                failLayerGlass("The plugin changed, but the choice could not be saved. Check again before retrying.");
+                failLayerGlass("Lens effect changed, but VGS could not save your choice. Choose Check again.");
                 return;
             }
             finishLayerGlass(true, "");
@@ -467,8 +467,8 @@ Scope {
     function layerGlassLayerDone(generation, cycle, enabled, failure) {
         const op = layerGlassOperation;
         if ((op.phase !== "applying" && op.phase !== "arming") || generation !== op.generation || cycle !== layerGlassRequest.cycle) return;
-        if (failure !== "") { failLayerGlass("Layer glass could not be applied. Check your Hyprland configuration."); return; }
-        if (enabled !== op.on) { finishLayerGlass(false, "The layer-glass choice changed. Check again."); return; }
+        if (failure !== "") { failLayerGlass("VGS could not turn on Lens effect. Look for an error in your Hyprland config."); return; }
+        if (enabled !== op.on) { finishLayerGlass(false, "This setting changed while VGS was working. Choose Check again."); return; }
         if (op.phase === "arming") {
             if (layerGlassSetupDisabledReason !== "") failLayerGlass(layerGlassSetupDisabledReason);
             else runLayerGlassManager(op.verb);
@@ -491,7 +491,7 @@ Scope {
         target: Registry
         function onManifestsChanged() {
             const op = root.layerGlassOperation;
-            if (op.phase !== "idle" && !root.layerGlassValid(op.generation)) root.finishLayerGlass(false, "The requesting plugin changed. Check the plugin state before retrying.");
+            if (op.phase !== "idle" && !root.layerGlassValid(op.generation)) root.finishLayerGlass(false, "This setting changed while VGS was working. Choose Check again.");
         }
     }
     HyprctlReader {

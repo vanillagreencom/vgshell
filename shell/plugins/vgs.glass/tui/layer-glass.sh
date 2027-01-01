@@ -10,11 +10,11 @@ root=${VGS_TUI_LIB%/bin/lib/tui.sh}
 source "$VGS_TUI_LIB"
 verb=$1
 for tool in hyprpm hyprctl python3 node; do
-  command -v "$tool" >/dev/null || finish missing-tool 'Install the offered tools, then try again.'
+  command -v "$tool" >/dev/null || finish missing-tool 'A tool that this setup needs is missing. Turn on Lens effect again and install it.'
 done
 if [[ $verb == prepare || $verb == rebuild ]]; then
   for tool in cpio cmake pkg-config g++ gcc git; do
-    command -v "$tool" >/dev/null || finish missing-tool 'Install the offered tools, then try again.'
+    command -v "$tool" >/dev/null || finish missing-tool 'A tool that this setup needs is missing. Turn on Lens effect again and install it.'
   done
 fi
 
@@ -24,8 +24,8 @@ fi
 # plugin, so unrelated enabled and loaded sets must already agree.
 snapshot() {
   local manager loaded parsed
-  manager=$(hyprpm list) || finish manager-unread 'Could not read the plugin manager. Try Check again.'
-  loaded=$(hyprctl -j plugin list) || finish compositor-unread 'Could not read the running plugins. Try Check again.'
+  manager=$(hyprpm list) || finish manager-unread 'VGS could not read the list of your Hyprland plugins. Choose Check again in Appearance → Glass.'
+  loaded=$(hyprctl -j plugin list) || finish compositor-unread 'VGS could not see which Hyprland plugins are running. Choose Check again in Appearance → Glass.'
   loaded=$(node - "$root" "$loaded" <<'JS'
 const path = require("path");
 const root = process.argv[2];
@@ -34,7 +34,7 @@ const read = state.layerGlassRead("plugins", process.argv[3], "");
 if (!read.ok) process.exit(1);
 process.stdout.write(JSON.stringify(read.value.map(row => row.name)));
 JS
-  ) || finish compositor-format 'Could not read the running plugins. Try Check again.'
+  ) || finish compositor-format 'VGS could not see which Hyprland plugins are running. Choose Check again in Appearance → Glass.'
   parsed=$(python3 - "$manager" "$loaded" <<'PY'
 import json, re, sys
 try:
@@ -80,7 +80,7 @@ except (ValueError, TypeError) as error:
     print('layer-glass: category=' + str(error), file=sys.stderr)
     sys.exit(1)
 PY
-  ) || finish preflight-refused 'The plugin manager could not check your plugins safely. Check its details above.'
+  ) || finish preflight-refused 'VGS stopped before changing anything, because your Hyprland plugins are in a state it does not know. The lines above say more.'
   read -r managed observed inventory <<<"$parsed"
 }
 mutate() {
@@ -88,61 +88,61 @@ mutate() {
   snapshot
   # update has no repository argument (hyprpm v0.57.1 main.cpp). Never
   # rebuild, update or load another repository as part of this request.
-  [[ $1 != update || $inventory == only ]] || finish unrelated-rebuild 'Hyprglass cannot be rebuilt without changing your other plugins. No plugins were updated.'
-  [[ $1 != enable || $observed == loaded ]] || finish not-loaded 'Layer glass setup could not finish. Try On again in Appearance → Glass.'
+  [[ $1 != update || $inventory == only ]] || finish unrelated-rebuild 'VGS stopped, because this would also rebuild your other Hyprland plugins. Nothing was changed.'
+  [[ $1 != enable || $observed == loaded ]] || finish not-loaded 'The setup did not finish. Turn on Lens effect again in Appearance → Glass.'
   vgs_tui_commands "hyprpm $*"
   hyprpm "$@" || status=$?
-  [[ $status != 130 ]] || finish interrupted 'The plugin manager was interrupted. Check its state in Appearance → Glass.' 130
-  [[ $status == 0 ]] || finish manager-failed 'The plugin manager could not complete this step. Check its details above.'
+  [[ $status != 130 ]] || finish interrupted 'The setup was stopped before the end. Choose Check again in Appearance → Glass.' 130
+  [[ $status == 0 ]] || finish manager-failed 'This step failed. The lines above say why.'
   snapshot
 }
 snapshot
-vgs_tui_header 'Layer glass'
+vgs_tui_header 'Lens effect'
 if [[ $verb == disable ]]; then
-  printf '%s\n' 'Turn off all hyprglass effects, including those configured outside VGS. The plugin stays installed.'
+  printf '%s\n' 'This turns off hyprglass, the Hyprland plugin behind Lens effect. If you also use hyprglass outside VGS, that stops too. The plugin stays installed.'
 elif [[ $verb == enable ]]; then
-  [[ $managed != absent && $observed == loaded ]] || finish not-loaded 'Layer glass setup could not finish. Try On again in Appearance → Glass.'
-  printf '%s\n' 'Finish turning on layer glass. Turning it off later also turns off hyprglass effects configured outside VGS.'
+  [[ $managed != absent && $observed == loaded ]] || finish not-loaded 'The setup did not finish. Turn on Lens effect again in Appearance → Glass.'
+  printf '%s\n' 'If you turn Lens effect off later, hyprglass also stops outside VGS.'
 else
-  printf '%s\n' 'Turn on glass for VGS panels. Turning it off later also turns off hyprglass effects configured outside VGS.'
+  printf '%s\n' 'Lens effect uses hyprglass, a plugin for Hyprland. If you turn Lens effect off later, hyprglass also stops outside VGS.'
 fi
 if [[ $verb == rebuild || ( $verb == prepare && ( $managed == absent || $managed == failed ) ) ]]; then
-  [[ $inventory == only ]] || finish unrelated-rebuild 'Hyprglass cannot be rebuilt without changing your other plugins. No plugins were updated.'
-  printf '%s\n' 'Hyprglass will be built for your version of Hyprland.'
+  [[ $inventory == only ]] || finish unrelated-rebuild 'VGS stopped, because this would also rebuild your other Hyprland plugins. Nothing was changed.'
+  printf '%s\n' 'VGS downloads Lens effect and builds it for your version of Hyprland.'
 fi
 case $verb in
-  prepare) question='Turn on layer glass?' ;;
-  enable) question='Finish turning on layer glass?' ;;
-  rebuild) question='Rebuild layer glass?' ;;
-  disable) question='Turn off hyprglass?' ;;
+  prepare) question='Turn on Lens effect?' ;;
+  enable) question='Finish turning on Lens effect?' ;;
+  rebuild) question='Rebuild Lens effect?' ;;
+  disable) question='Turn off Lens effect?' ;;
 esac
 answer=0
 vgs_tui_confirm "$question" --default=false || answer=$?
 case $answer in
   0) ;;
-  1) finish canceled 'No changes were requested.' 10 ;;
-  130) finish interrupted 'Setup was interrupted. Check its state in Appearance → Glass.' 130 ;;
-  *) finish consent-unavailable 'Could not confirm this change.' ;;
+  1) finish canceled 'Nothing was changed.' 10 ;;
+  130) finish interrupted 'The setup was stopped before the end. Choose Check again in Appearance → Glass.' 130 ;;
+  *) finish consent-unavailable 'VGS could not read your answer. Nothing was changed.' ;;
 esac
 if [[ $verb == disable ]]; then
   if [[ $managed != absent ]]; then mutate disable hyprglass; fi
-  [[ $observed == unloaded ]] || finish residual-load 'The plugin is still loaded. Off could not be confirmed.'
+  [[ $observed == unloaded ]] || finish residual-load 'Lens effect is still running. Turn it off again in Appearance → Glass.'
 elif [[ $verb == enable ]]; then
   # Enabling reconciles every managed plugin. Only register a target the
   # core already loaded and configured; reconciliation then skips its load.
-  [[ $managed != absent && $observed == loaded ]] || finish not-loaded 'Layer glass setup could not finish. Try On again in Appearance → Glass.'
+  [[ $managed != absent && $observed == loaded ]] || finish not-loaded 'The setup did not finish. Turn on Lens effect again in Appearance → Glass.'
   if [[ $managed != enabled ]]; then mutate enable hyprglass; fi
-  [[ $observed == loaded && $managed == enabled ]] || finish not-enabled 'The plugin manager could not confirm your choice. Check again in Appearance → Glass.'
+  [[ $observed == loaded && $managed == enabled ]] || finish not-enabled 'VGS could not check that Lens effect is on. Choose Check again in Appearance → Glass.'
 elif [[ $verb == rebuild || $managed == absent || $managed == failed ]]; then
   # update reconciles enabled entries, including a failed build's hidden
   # enabled flag. Disable every existing target before either update path.
   if [[ $managed != absent ]]; then
     mutate disable hyprglass
   fi
-  [[ $observed == unloaded ]] || finish residual-load 'The plugin is still on. Try Off again in Appearance → Glass.'
+  [[ $observed == unloaded ]] || finish residual-load 'Lens effect is still running. Turn it off again in Appearance → Glass.'
   if [[ $verb == rebuild ]]; then mutate update --force; else mutate update; fi
   if [[ $managed == absent ]]; then mutate add https://github.com/hyprnux/hyprglass; fi
-  [[ $managed != failed && $managed != absent ]] || finish build-failed 'The plugin did not build. Check its details above before rebuilding.'
-  [[ $managed == disabled && $observed == unloaded ]] || finish unexpected-load 'Layer glass setup could not finish. Check again in Appearance → Glass.'
+  [[ $managed != failed && $managed != absent ]] || finish build-failed 'Lens effect could not be built. The lines above say why.'
+  [[ $managed == disabled && $observed == unloaded ]] || finish unexpected-load 'The setup did not finish. Choose Check again in Appearance → Glass.'
 fi
-finish manager-complete 'VGS will continue the layer-glass request.' 0
+finish manager-complete 'VGS finishes the rest by itself.' 0

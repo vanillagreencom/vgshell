@@ -593,21 +593,21 @@ function clearReloadReady(reload, revision) {
 
 function configErrorState(errors) {
     if (errors === null) return { kind: "pending", error: "", reason: "" };
-    if (!errors.ok) return { kind: "unread", error: errors.error, reason: "Configuration errors could not be read. Check again." };
+    if (!errors.ok) return { kind: "unread", error: errors.error, reason: "VGS could not check your Hyprland config for errors. Choose Check again." };
     if (errors.value.length > 0) return { kind: "config-error", error: "refused: hyprland=config-errors",
-        reason: "Hyprland reports configuration errors. Check your configuration." };
+        reason: "Your Hyprland config has an error. Correct it, then choose Check again." };
     return { kind: "clean", error: "", reason: "" };
 }
 
 function layerGlassProofReason(kind) {
     switch (kind) {
-    case "active-config": return "VGS could not confirm the active Hyprland configuration.";
-    case "wiring": return "The active Hyprland configuration needs to load the VGS layer.";
-    case "sources": return "VGS could not confirm the Hyprland configuration sources.";
-    case "layer-bytes": return "VGS could not confirm the generated layer-glass rules.";
-    case "probe": return "VGS could not read the layer-glass rules.";
-    case "reload": return "VGS could not confirm a clean reload of the layer-glass rules.";
-    case "writer": return "VGS could not apply the layer-glass rules. Check your Hyprland configuration.";
+    case "active-config": return "VGS could not find out which config Hyprland uses. Choose Check again.";
+    case "wiring": return "VGS is not connected to your Hyprland config. It asks again the next time Hyprland starts. Choose Connect then.";
+    case "sources": return "VGS could not read all files of your Hyprland config. Choose Check again.";
+    case "layer-bytes":
+    case "probe":
+    case "reload": return "VGS could not check that Lens effect works. Choose Check again.";
+    case "writer": return "VGS could not turn on Lens effect. Look for an error in your Hyprland config.";
     case "pending":
     case "ready": return "";
     default: throw new Error("layer-glass: unknown proof " + kind);
@@ -624,8 +624,8 @@ function layerGlassPermission(values, permissions) {
     var enforce = values === null ? undefined : values["ecosystem.enforce_permissions"];
     if (enforce === false) return { kind: "allowed", reason: "" };
     return enforce === true
-        ? { kind: "blocked", reason: "Layer glass cannot load with these plugin permissions. Check your Hyprland configuration." }
-        : { kind: "unread", reason: "Plugin permissions could not be checked. Check again." };
+        ? { kind: "blocked", reason: "Your Hyprland config does not let plugins load, so Lens effect cannot start. Allow plugins there, then choose Check again." }
+        : { kind: "unread", reason: "VGS could not check if Hyprland lets plugins load. Choose Check again." };
 }
 function layerGlassRead(kind, text, failure) {
     if (failure !== "") return { ok: false, error: failure };
@@ -669,27 +669,27 @@ function layerGlassSetupDisabledReason(glassEnabled) {
 
 function layerGlassObservation(facts) {
     function result(kind, reason, loaded) { return { kind: kind, reason: reason, loaded: loaded }; }
-    if (!facts.plugins || !facts.plugins.ok) return result("unread", "The running plugins could not be read. Check again.", null);
+    if (!facts.plugins || !facts.plugins.ok) return result("unread", "VGS could not see which Hyprland plugins are running. Choose Check again.", null);
     var plugins = facts.plugins.value.filter(function (row) { return row.name === "hyprglass"; });
     if (plugins.length === 0) return result("not-loaded", "Off", false);
     var plugin = plugins[0];
-    if (/^Paused \(/.test(plugin.description)) return result("paused", "The plugin is paused. Rebuild it for this Hyprland version.", true);
-    if (!facts.status || !facts.status.ok) return result("unread", "The plugin status could not be read. Check again.", true);
+    if (/^Paused \(/.test(plugin.description)) return result("paused", "Lens effect is paused until it is rebuilt for your version of Hyprland. Choose Rebuild.", true);
+    if (!facts.status || !facts.status.ok) return result("unread", "VGS could not read the state of Lens effect. Choose Check again.", true);
     var status = facts.status.value;
     if (status.schema !== 1 || status.version !== plugin.version || status.versionCheck !== "match"
             || ["ready", "pending", "failed"].indexOf(status.shaders) === -1)
-        return result("unsupported", "The plugin does not match this Hyprland version. Rebuild it.", true);
+        return result("unsupported", "Lens effect was built for another version of Hyprland. Choose Rebuild.", true);
     var errors = configErrorState(facts.errors || null);
     if (errors.kind !== "clean") return result(errors.kind, errors.reason, true);
     // Foreign hyprglass_enabled tags can make windows active even while
     // globally disabled. Those tags belong to the user; VGS never clears them.
     if (!status.active || status.shaders === "failed" || status.features.windows.enabled
             || !status.features.layers.enabled || !status.features.layers.active)
-        return result("layers-disabled", "Layer glass is not active. Turn it on again or rebuild the plugin.", true);
+        return result("layers-disabled", "Lens effect is installed but not working. Turn it on again, or choose Rebuild.", true);
     // Toasts use LayerHost's vgs:layer or vgs:layer-glass, both listed
     // by Layer.layerGlassNamespaceLines while the main switch is on.
     if (status.shaders === "pending")
-        return result("shaders-pending", "Show a notification toast, then check again. Turn on Notifications if needed.", true);
+        return result("shaders-pending", "Lens effect starts with the next notification. When you have seen one, choose Check again. Notifications must be turned on.", true);
     return result("eligible", "On", true);
 }
 function layerGlassCurrent(operation, generation, revision, intent) {

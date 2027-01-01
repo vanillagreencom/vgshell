@@ -4,7 +4,7 @@
   "name": "Glass",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Choose where glass appears and how it looks.",
+  "description": "See-through, blurred backgrounds for windows, menus and other parts of the screen.",
   "license": "MIT",
   "icon": "blend",
   "kinds": ["pane"],
@@ -12,16 +12,16 @@
   "capabilities": ["appearance", "surfaces", "hyprland", "tui"],
   "pane": { "group": "Appearance", "order": 25 },
   "requirements": [
-    { "command": "hyprpm", "optional": true, "requestOnly": true, "purpose": "Turn layer glass on or off", "packages": { "pacman": "hyprpm" } },
-    { "command": "cpio", "optional": true, "requestOnly": true, "purpose": "Install layer glass", "packages": { "pacman": "cpio" } },
-    { "command": "cmake", "optional": true, "requestOnly": true, "purpose": "Install layer glass", "packages": { "pacman": "cmake" } },
-    { "command": "pkg-config", "optional": true, "requestOnly": true, "purpose": "Install layer glass", "packages": { "pacman": "pkgconf" } },
-    { "command": "g++", "optional": true, "requestOnly": true, "purpose": "Install layer glass", "packages": { "pacman": "gcc" } },
-    { "command": "gcc", "optional": true, "requestOnly": true, "purpose": "Install layer glass", "packages": { "pacman": "gcc" } },
-    { "command": "git", "optional": true, "requestOnly": true, "purpose": "Download the layer-glass plugin", "packages": { "pacman": "git" } }
+    { "command": "hyprpm", "optional": true, "requestOnly": true, "purpose": "Turns Lens effect on or off", "packages": { "pacman": "hyprpm" } },
+    { "command": "cpio", "optional": true, "requestOnly": true, "purpose": "Builds Lens effect", "packages": { "pacman": "cpio" } },
+    { "command": "cmake", "optional": true, "requestOnly": true, "purpose": "Builds Lens effect", "packages": { "pacman": "cmake" } },
+    { "command": "pkg-config", "optional": true, "requestOnly": true, "purpose": "Builds Lens effect", "packages": { "pacman": "pkgconf" } },
+    { "command": "g++", "optional": true, "requestOnly": true, "purpose": "Builds Lens effect", "packages": { "pacman": "gcc" } },
+    { "command": "gcc", "optional": true, "requestOnly": true, "purpose": "Builds Lens effect", "packages": { "pacman": "gcc" } },
+    { "command": "git", "optional": true, "requestOnly": true, "purpose": "Downloads Lens effect", "packages": { "pacman": "git" } }
   ],
   "tui": {
-    "layer-glass": { "script": "tui/layer-glass.sh", "title": "Layer glass", "requires": ["hyprpm", "cpio", "cmake", "pkg-config", "g++", "gcc", "git"] },
-    "layer-glass-control": { "script": "tui/layer-glass.sh", "title": "Layer glass", "requires": ["hyprpm"] }
+    "layer-glass": { "script": "tui/layer-glass.sh", "title": "Lens effect", "requires": ["hyprpm", "cpio", "cmake", "pkg-config", "g++", "gcc", "git"] },
+    "layer-glass-control": { "script": "tui/layer-glass.sh", "title": "Lens effect", "requires": ["hyprpm"] }
   }
 }
