@@ -888,9 +888,10 @@ function claimAutoSlot(run, time, now) {
     replaceFile(file, JSON.stringify({ date, run, time }) + "\n", "auto-slot", 0o600);
 }
 
-function autoProbe(argv, input) {
+function autoProbe(argv, input, options = {}) {
     return childProcess.spawnSync(argv[0], argv.slice(1), { cwd: process.env.HOME, encoding: "utf8",
-        input, timeout: QUERY_TIMEOUT * 1000, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], env: { ...process.env, LC_ALL: "C" } });
+        input, timeout: QUERY_TIMEOUT * 1000, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+        env: { ...process.env, LC_ALL: "C" }, ...options });
 }
 
 function autoAccess() {
@@ -1112,6 +1113,112 @@ function autoMise(raw) {
     }
 }
 
+// Herdr v0.1.23 scripts/package:18–25 puts herdr-core at the archive
+// root. mise v2026.12.21 src/backend/http.rs:1120–1139 applies the
+// catalog's rename_exe=hc there. Never use a shim or another tool's hc.
+function installedHerdr() {
+    const { HOME, XDG_DATA_HOME, MISE_DATA_DIR } = process.env;
+    const data = MISE_DATA_DIR || path.join(XDG_DATA_HOME || path.join(HOME, ".local/share"), "mise");
+    const query = table.queryArgv("mise", "owner", data, onPath);
+    if (!query.ok) return false;
+    const list = autoProbe([commandFile(query.argv[0]), ...query.argv.slice(1)]);
+    if (list.status !== 0) return false;
+    const active = table.miseActive(list.stdout, "http:herdr-core");
+    if (!active) return active;
+    const { version, install_path: root } = active;
+    if (!/^\d+\.\d+\.\d+$/.test(version)) return false;
+    const installs = fs.realpathSync(path.join(data, "installs"));
+    const directory = fs.realpathSync(root);
+    if (!directory.startsWith(installs + path.sep)) return false;
+    const hc = path.join(directory, "hc");
+    if (fs.realpathSync(hc) !== hc) return false;
+    const binary = autoProbe([hc, "--version"]);
+    return binary.status === 0 && binary.stdout.trim() === "hc " + version ? { hc, version } : false;
+}
+
+// hc v0.1.23 cli.rs:567–576 starts a stopped core on CLI status.
+// client.rs:294–301 instead allows a read on an existing socket only.
+async function herdrRead(socket, method) {
+    const stream = require("node:net").createConnection(socket);
+    const timer = setTimeout(() => stream.destroy(new Error("timeout")), QUERY_TIMEOUT * 1000);
+    let text = "";
+    try {
+        stream.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: {} }) + "\n");
+        for await (const chunk of stream.setEncoding("utf8")) {
+            text += chunk;
+            if (text.length > LIST_BUFFER) break;
+            if (!text.includes("\n")) continue;
+            const reply = JSON.parse(text);
+            if (reply.jsonrpc === "2.0" && reply.id === 1 && reply.result && !reply.error) return reply.result;
+            break;
+        }
+        throw new Error("Herdr RPC failed");
+    } finally {
+        clearTimeout(timer);
+        stream.destroy();
+    }
+}
+
+// api.rs:216–245,276–313 and terminals.rs:14–42. The holder list
+// counts programs. Addresses and PIDs catch a replacement at equal count.
+async function herdrLive(socket) {
+    const state = await herdrRead(socket, "server.status");
+    if (typeof state.core?.id !== "string" || !state.core.id || typeof state.version !== "string" ||
+        !/^\d+\.\d+\.\d+$/.test(state.version) || !Number.isSafeInteger(state.live) ||
+        !state.holders.every(h => typeof h.instance === "string" && h.instance && Number.isSafeInteger(h.terminals) && h.terminals >= 0) ||
+        new Set(state.holders.map(h => h.instance)).size !== state.holders.length ||
+        state.holders.reduce((sum, h) => sum + h.terminals, 0) !== state.live) return null;
+    const { terminals } = await herdrRead(socket, "terminal.list");
+    const local = terminals.filter(t => !t.address.includes("/"));
+    if (local.length !== state.live || new Set(local.map(t => t.address)).size !== state.live ||
+        !local.every(t => t.state === "live" && /^t[0-9a-z]+$/.test(t.address) && Number.isSafeInteger(t.pid) && t.pid > 0)) return null;
+    return { ...state, terminals: local };
+}
+
+async function autoHerdr() {
+    let exit = null, cause = "VGS could not verify the mise installation.";
+    const result = (status, reason) => ({ status, cause: reason, exit });
+    try {
+        const tool = installedHerdr();
+        if (tool === null) return undefined;
+        if (!tool) return result("failed", cause);
+        cause = "VGS could not verify the running Herdr engine.";
+        // hc v0.1.23 paths.rs:27–35 gives HC_SOCKET precedence. Probe
+        // and restart only the default session, even with caller overrides.
+        const socket = path.join(process.env.XDG_RUNTIME_DIR, "herdr-core/default.sock");
+        if (!path.isAbsolute(socket) || Buffer.byteLength(socket) > 107) return result("failed", cause);
+        const endpoint = fs.lstatSync(socket, { throwIfNoEntry: false });
+        if (!endpoint) return result("skipped", "Herdr is stopped.");
+        if (!endpoint.isSocket() || endpoint.uid !== process.getuid()) return result("failed", cause);
+        const before = await herdrLive(socket);
+        if (!before) return result("failed", cause);
+        if (tool.version.localeCompare(before.version, "en", { numeric: true }) <= 0)
+            return result("skipped", "Herdr is current.");
+        // REVISIT(D170): hc 0.1.23 update.rs refuses a mise-owned binary.
+        // cli.rs:567–576 and client.rs:220–224 restart from this executable.
+        // hc's wait_closed allows 30 seconds. Bound only this client
+        // even if it ignores TERM, with time left to start the new core.
+        const env = { ...process.env, LC_ALL: "C", HC_SOCKET: socket, HC_SESSION: "default" };
+        const reply = autoProbe([tool.hc, "server", "restart", "--json"], undefined, { env, timeout: 45000, killSignal: "SIGKILL" });
+        exit = reply.status;
+        if (reply.error?.code === "ETIMEDOUT") return result("unknown", "The Herdr restart timed out.");
+        if (exit !== 0) {
+            const { judge } = require("./lib/pkg-review.js");
+            const last = judge.failureLines((reply.stdout || "") + "\n" + (reply.stderr || "")).at(-1);
+            return result("failed", last || "Herdr could not restart. " + (reply.error?.code || reply.signal || "Exit " + exit));
+        }
+        cause = "VGS could not confirm the new Herdr engine.";
+        const after = await herdrLive(socket);
+        if (!after || after.core.id !== before.core.id || after.version !== tool.version) return result("failed", cause);
+        if (!before.holders.every(h => !h.terminals || after.holders.some(k => k.instance === h.instance && k.terminals >= h.terminals)) ||
+            !before.terminals.every(t => after.terminals.some(u => u.address === t.address && u.pid === t.pid)))
+            return result("unknown", "VGS could not confirm that all Herdr terminals stayed live.");
+        return result("finished", "Herdr updated from " + before.version + " to " + after.version + ".");
+    } catch {
+        return result(exit === 0 ? "unknown" : "failed", cause);
+    }
+}
+
 // A run keeps one immutable log. Publish its binding by rename before
 // retiring earlier logs. A later attended run writes a different slot.
 async function publishAuto(result, raw) {
@@ -1125,6 +1232,7 @@ async function publishAuto(result, raw) {
             result.cause, ...result.inventory.map(row => row.source + " " + row.error),
             ...result.packages.map(pkg => [pkg.name, pkg.result, pkg.cause].filter(Boolean).join(" ")),
             ["mise", result.mise.status, result.mise.cause].filter(Boolean).join(" "),
+            result.herdr ? ["Herdr", result.herdr.status, result.herdr.cause].join(" ") : "",
             "Restart needed " + (result.restart ? "yes" : "no"),
             result.engine ? "Quickshell " + result.engine.state + " " + result.engine.cause : "", ""];
         fs.writeFileSync(fd, header.join("\n") + "\n");
@@ -1195,6 +1303,7 @@ async function autoUpdate() {
     const powered = externalPower && result.status !== "skipped";
     result.mise = !powered ? { status: "skipped", cause: result.cause, exit: null }
         : owner.settings.autoMise ? autoMise(raw) : { status: "skipped", cause: "Auto update is off for mise tools.", exit: null };
+    if (result.mise.exit !== null) result.herdr = await autoHerdr();
     result.endedAt = Date.now();
     if (result.status === "finished" && result.incomplete) result.status = "incomplete";
     try {
@@ -1202,7 +1311,8 @@ async function autoUpdate() {
     } finally {
         fs.rmSync(raw, { force: true });
     }
-    process.exitCode = (result.status === "finished" || result.status === "skipped") && result.mise.status !== "failed" ? 0 : 1;
+    process.exitCode = (result.status === "finished" || result.status === "skipped") && result.mise.status !== "failed" &&
+        !["failed", "unknown"].includes(result.herdr?.status) ? 0 : 1;
     if (!powered) return;
     // The outcome above stands whatever the hours of builds do.
     const { settings } = autoSettings();

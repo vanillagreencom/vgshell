@@ -90,7 +90,11 @@
       ]
     },
     "autoSystem": {"type": "boolean", "label": "System packages", "description": "A change may ask for your password", "group": "Schedule", "shownWhen": {"setting": "autoUpdate", "in": [true]}},
-    "autoMise": {"type": "boolean", "label": "Developer tools (mise)", "group": "Schedule", "shownWhen": {"setting": "autoUpdate", "in": [true]}},
+    "autoMise": {
+      "type": "boolean", "label": "Developer tools (mise)", "group": "Schedule",
+      "info": "Mise updates your tools each day.\nIf you use Herdr from mise, its engine moves to the new version too and your terminals keep running. This covers the default session. The update log shows the result.",
+      "shownWhen": {"setting": "autoUpdate", "in": [true]}
+    },
     "autoAur": {"type": "boolean", "label": "AUR packages", "description": "Builds them and waits for you to install them", "group": "Schedule", "shownWhen": {"setting": "autoUpdate", "in": [true]}},
     "autoVgs": {"type": "boolean", "label": "VGS", "description": "Builds it and waits for you to install it", "group": "Schedule", "shownWhen": {"setting": "autoUpdate", "in": [true]}},
     "hideWhenCurrent": {"type": "boolean", "label": "Hide when up to date", "description": "Hides the icon only after a recent check finds no updates", "group": "Display"},

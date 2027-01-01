@@ -920,16 +920,21 @@ function parseFlatpak(text) {
     return { ok: true, packages: packages };
 }
 
-// `mise outdated --json`: an object keyed by tool, each
-// `{ current, latest, ... }`, current null for a tool not yet installed.
-function parseMise(text) {
-    var doc;
+// Both mise queries return an object keyed by tool.
+function miseDocument(text) {
     try {
-        doc = JSON.parse(text);
+        var doc = JSON.parse(text);
+        return doc !== null && typeof doc === "object" && !Array.isArray(doc) ? doc : null;
     } catch (e) {
-        return { ok: false, error: "unparseable json" };
+        return null;
     }
-    if (doc === null || typeof doc !== "object" || Array.isArray(doc)) return { ok: false, error: "unparseable json" };
+}
+
+// `mise outdated --json`: each `{ current, latest, ... }`, current null
+// for a tool not yet installed.
+function parseMise(text) {
+    var doc = miseDocument(text);
+    if (doc === null) return { ok: false, error: "unparseable json" };
     var packages = [];
     for (var tool in doc) {
         var t = doc[tool];
@@ -1030,6 +1035,21 @@ function miseToolCommand(tool) {
     return cut < 0 ? tool : tool.slice(cut + 1);
 }
 
+// mise v2026.12.21 src/cli/ls.rs:264–316,620–643,799–831. The owner query
+// includes inactive versions. null means absent, false means unreadable.
+function miseActive(stdout, name) {
+    var doc = miseDocument(stdout);
+    if (doc === null) return false;
+    if (!Object.prototype.hasOwnProperty.call(doc, name)) return null;
+    var rows = doc[name];
+    if (!Array.isArray(rows) || !rows.every(function (row) {
+        return row && row.installed === true && typeof row.active === "boolean" &&
+            typeof row.version === "string" && typeof row.install_path === "string" && row.install_path.charAt(0) === "/";
+    })) return false;
+    var active = rows.filter(function (row) { return row.active; });
+    return active.length === 1 ? { version: active[0].version, install_path: active[0].install_path } : false;
+}
+
 // What manager ID's owner query printed for COMMAND_PATH and REAL_PATH,
 // read as a package or tool name, or null when it names no owner. REALPATHOF
 // is injected by the caller so this table stays pure. For mise,
@@ -1041,13 +1061,8 @@ function ownerAnswer(id, stdout, commandPath, realPath, binaryPath, realpathOf) 
     var spec = managerRow(id).owner;
     if (spec === null) return null;
     if (spec.roots !== true) return queryAnswer(id, "owner", stdout);
-    var doc;
-    try {
-        doc = JSON.parse(stdout);
-    } catch (e) {
-        return null;
-    }
-    if (doc === null || typeof doc !== "object" || Array.isArray(doc)) return null;
+    var doc = miseDocument(stdout);
+    if (doc === null) return null;
     if (typeof realpathOf !== "function") return null;
     var command = typeof commandPath === "string" ? commandPath.split("/").pop() : "";
     var binaryReal = realpathOf(binaryPath);

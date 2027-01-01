@@ -483,7 +483,19 @@ case "$SCENARIO" in
   *) echo auto-access=active ;;
 esac`);
 script(path.join(bin, "vgshell"), 'test "$*" = "self status --json --aur-result"; cat >"$REVIEW_WORLD/aur-row"; cat "$REVIEW_WORLD/self"');
+// Outcomes with a new hc, and which ones must leave the core alone.
+const skipped = ["current", "newer", "stopped"];
+const refused = ["ambiguous", "outside", "linkedRoot", "wrongBinary", "badStatus", "duplicateAddress"];
+const herdrCases = {
+    "only-mise": "finished", "mise-failed": "finished", "system-fail": "finished",
+    restartFailed: "failed", stale: "failed", changedCore: "failed",
+    fewer: "unknown", replaced: "unknown", changedHolder: "unknown"
+};
+for (const name of skipped) herdrCases[name] = "skipped";
+for (const name of refused) herdrCases[name] = "failed";
 const scenarios = [
+    ["only-mise", "finished", 0],
+    ...Object.keys(herdrCases).filter(name => !name.includes("-")).map(name => [name, "finished", 1]),
     ["off", "inactive", 0],
     ["missed", "inactive", 0],
     ["battery", "skipped", 0],
@@ -506,7 +518,6 @@ const scenarios = [
     ["engine", "failed", 1],
     ["engine-unread", "failed", 1],
     ["only-system", "finished", 1],
-    ["only-mise", "finished", 0],
     ["only-aur", "finished", 0],
     ["only-aur-command", "finished", 0],
     ["only-vgs", "finished", 0],
@@ -516,6 +527,7 @@ const scenarios = [
 // mise, whose steps these rows judge.
 const switchesOf = scenario => Object.fromEntries(["System", "Mise", "Aur", "Vgs"].map(name =>
     ["auto" + name, scenario.startsWith("only-") ? scenario.split("-")[1] === name.toLowerCase() : ["System", "Mise"].includes(name)]));
+async function exercise() {
 for (const [scenario, expected, system] of scenarios) {
     const root = fs.mkdtempSync(path.join(tmp, "auto-"));
     const w = world.create(root, { settings: { enabled: false, agent: "codex", command: "" } });
@@ -556,9 +568,47 @@ console.log("https://user:private@example.invalid/token");
 if (${JSON.stringify(scenario)} === "system-fail") process.exit(7);
 fs.writeFileSync(root + "/installed", "widget 2-1\\nvgshell-git 1-1\\nforeign 1-1\\n");
 `, { mode: 0o755 });
-    if (scenario !== "mise-absent") tool("mise", String.raw`
-test "$*" = upgrade
+    const target = herdrCases[scenario], install = path.join(root, "data/mise/installs/http-herdr-core/0.1.23");
+    const hc = path.join(install, "hc");
+    const socket = path.join(w.env.XDG_RUNTIME_DIR, "herdr-core/default.sock");
+    env.HC_SOCKET = path.join(path.dirname(socket), "other.sock");
+    env.HC_SESSION = "other";
+    const row = { installed: true, active: true, version: "0.1.23", install_path: install };
+    write("mise.json", JSON.stringify(target || !switches.autoMise ?
+        { "http:herdr-core": scenario === "ambiguous" ? [row, row] : [row] } : {}));
+    tool("hc", 'echo forbidden >>"$REVIEW_WORLD/calls"; exit 1');
+    if (scenario === "linkedRoot") {
+        fs.mkdirSync(path.dirname(install), { recursive: true });
+        fs.symlinkSync(path.join(root, "tools"), install);
+    } else fs.mkdirSync(install, { recursive: true });
+    if (scenario === "outside") fs.symlinkSync(path.join(root, "tools/hc"), hc);
+    else if (scenario !== "linkedRoot") script(hc, String.raw`
 test "$PWD" = "$HOME"
+if read -r line; then exit 1; fi
+case "$*" in
+  --version) echo "hc ${scenario === "wrongBinary" ? "0.1.22" : "0.1.23"}"; exit ;;
+  "server restart --json")
+    test "$HC_SOCKET" = "$XDG_RUNTIME_DIR/herdr-core/default.sock"
+    test "$HC_SESSION" = default
+    echo restart >>"$REVIEW_WORLD/calls" ;;
+  *) echo forbidden >>"$REVIEW_WORLD/calls"; exit 1 ;;
+esac
+if [ "$SCENARIO" = restartFailed ]; then
+  echo 'https://user:private@example.invalid/failed' >&2
+  exit 9
+fi
+: >"$REVIEW_WORLD/restarted"
+echo '{}'
+`);
+    if (scenario !== "mise-absent") tool("mise", String.raw`
+test "$PWD" = "$HOME"
+case "$*" in
+  "ls --installed --json")
+    test "${switches.autoMise}" = true || echo forbidden >>"$REVIEW_WORLD/calls"
+    cat "$REVIEW_WORLD/mise.json"; exit ;;
+  upgrade) ;;
+  *) echo forbidden >>"$REVIEW_WORLD/calls"; exit 1 ;;
+esac
 test "$MISE_MINIMUM_RELEASE_AGE" = 0
 test "$VGSHELL_RUNNER_PID" = 4242
 set +u
@@ -627,7 +677,31 @@ esac
 `);
     const runner = ["auto-present", "--run", "auto-1"];
     const command = scenario === "busy" ? ["flock", path.join(w.env.XDG_RUNTIME_DIR, "vgs-tui-updates.lock"), app, ...runner] : [app, ...runner];
-    const run = cp.spawnSync(command[0], command.slice(1), { env, encoding: "utf8", timeout: 30000 });
+    // Plain JSON-RPC on a private socket. A post-restart terminal may end
+    // or be replaced even when the aggregate live count stays the same.
+    const server = require("node:net").createServer(client => {
+        client.once("data", data => {
+            const { id, method } = JSON.parse(data);
+            const after = fs.existsSync(path.join(root, "restarted"));
+            const changed = name => after && scenario === name;
+            const version = scenario === "current" ? "0.1.23" : scenario === "newer" ? "0.1.30" :
+                after && !changed("stale") ? "0.1.23" : "0.1.9";
+            const live = changed("fewer") ? 0 : scenario === "duplicateAddress" ? 2 : 1;
+            const result = method === "server.status" ? {
+                version, core: { id: changed("changedCore") ? "other" : "test" }, live,
+                holders: [{ instance: changed("changedHolder") ? "other" : "first", terminals: live }]
+            } : { terminals: Array.from({ length: live }, () => ({ state: "live", address: changed("replaced") ? "t2" : "t1", pid: 123 })) };
+            assert.ok(["server.status", "terminal.list"].includes(method));
+            client.end(JSON.stringify({ jsonrpc: "2.0", id, result: scenario === "badStatus" ? {} : result }) + "\n");
+        });
+    });
+    if (target) {
+        fs.mkdirSync(path.dirname(socket));
+        await new Promise(resolve => server.listen(scenario === "stopped" ? env.HC_SOCKET : socket, resolve));
+    }
+    const run = await new Promise(resolve => cp.execFile(command[0], command.slice(1), { env, timeout: 30000 },
+        error => resolve({ status: error ? error.code : 0, signal: error?.signal || null })));
+    if (server.listening) server.close();
     const calls = fs.readFileSync(path.join(root, "calls"), "utf8").split("\n").filter(Boolean);
     const state = path.join(root, "state/vgshell/updates/auto");
     const file = path.join(state, "outcome.json");
@@ -658,7 +732,17 @@ esac
     assert.equal(result.mise.status, miseStatus, detail);
     assert.equal(result.mise.exit, miseStatus === "finished" ? 0 : miseStatus === "failed" ? 8 : null, detail);
     assert.equal(calls.filter(line => line === "mise").length, skipMise || scenario === "mise-absent" ? 0 : 1, detail);
-    if (calls.includes("mise")) assert.equal(calls.at(-1), "mise", detail);
+    const restart = target && !skipped.includes(scenario) && !refused.includes(scenario);
+    assert.deepEqual(calls.filter(line => line === "restart"), restart ? ["restart"] : [], detail);
+    if (target) {
+        assert.equal(result.herdr?.status, target, detail);
+        assert.equal(result.herdr.exit, restart ? scenario === "restartFailed" ? 9 : 0 : null, detail);
+        if (scenario === "restartFailed") assert.equal(result.herdr.cause, "https://…@example.invalid/failed", detail);
+        if (restart) assert.ok(calls.indexOf("mise") < calls.indexOf("restart"), detail);
+        assert.ok(result.herdr.cause && log.includes("Herdr " + target + " " + result.herdr.cause), detail);
+        if (target === "failed" || target === "unknown") assert.equal(run.status, 1, detail);
+        if (system && scenario !== "system-fail") assert.equal(result.packages.find(pkg => pkg.name === "widget").result, "updated", detail);
+    } else assert.equal(result.herdr, undefined, detail);
     // Only the packages of a switch that is on are prepared, once the
     // outcome is published, and a switch that is off is every row's cause.
     assert.deepEqual(calls.filter(line => line.startsWith("plan ")), { "only-aur": ["plan foreign"], "only-vgs": ["plan vgshell-git"], "only-vgs-engine": ["plan vgshell-quickshell"] }[scenario] || [], detail);
@@ -723,6 +807,8 @@ esac
         assert.ok(result.engine.cause, detail);
     }
 }
+}
+exercise().catch(error => { console.error(error); process.exit(1); });
 JS
 }
 rows=(no_terminal shell_process pacman_install apt_upgrade pacman_ignore aur_ignore ignore_unsupported upgrade_config first_failure doas run0 configured configured_absent
@@ -800,6 +886,7 @@ control auto-switch-keeps bin/vgshell-pkg 'pkgPrepare().drop(' 'void (' auto_upd
 control auto-command-unread bin/vgshell-pkg 'wanted, settings.aurCommand, installedNow' 'wanted, "", installedNow' auto_update
 control auto-engine bin/vgshell-pkg 'autoEngine(result, pending);' 'void result;' auto_update
 control auto-mise-after-failure bin/vgshell-pkg 'const powered = externalPower && result.status !== "skipped";' 'const powered = externalPower && result.status === "finished";' auto_update
+control auto-herdr-current bin/vgshell-pkg 'if (tool.version.localeCompare(before.version, "en", { numeric: true }) <= 0)' 'if (false)' auto_update
 control runs-without-terminal bin/lib/judge-files.js 'fs.closeSync(fs.openSync("/dev/tty", "r+"));' ';' no_terminal
 control elevates-in-shell bin/lib/judge-files.js 'if (process.env.VGSHELL_RUNNER_PID !== undefined)' 'if (false)' shell_process
 if [[ $chooser_status == 0 ]]; then

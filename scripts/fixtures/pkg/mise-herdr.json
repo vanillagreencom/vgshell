@@ -1,0 +1,6 @@
+{
+  "http:herdr-core": [
+    {"installed": true, "active": false, "version": "0.1.22", "install_path": "/mise/installs/http-herdr-core/0.1.22"},
+    {"installed": true, "active": true, "version": "0.1.23", "install_path": "/mise/installs/http-herdr-core/0.1.23"}
+  ]
+}

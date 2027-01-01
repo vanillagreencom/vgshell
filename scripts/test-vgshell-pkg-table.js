@@ -544,6 +544,19 @@ function verifyTable(t) {
         const got = t.ownerAnswer(manager, stdout, commandPath, realPath, binaryPath, realpathOf(map));
         if (got !== want) failures.push("ownerAnswer: " + name + ": got " + JSON.stringify(got));
     }
+    // mise v2026.12.21 src/cli/ls.rs:264–316,620–643,799–831.
+    const list = fixtureText(fixture("mise-herdr.json"));
+    const key = "http:herdr-core";
+    for (const [input, want] of [
+        [list, { version: "0.1.23", install_path: "/mise/installs/http-herdr-core/0.1.23" }],
+        ["{}", null], ["[]", false], ["bad", false],
+        [list.replace('"active": false', '"active": true'), false],
+        [list.replace('"active": true', '"active": false'), false],
+        [list.replace('"installed": true, "active": true', '"installed": false, "active": true'), false],
+        [list.replace('"/mise/installs/http-herdr-core/0.1.23"', '"relative"'), false]
+    ]) {
+        if (!same(t.miseActive(input, key), want)) failures.push("mise active install: " + input);
+    }
     for (const [name, manager, action, commands, want] of PICKER_ROWS) {
         const got = t.pickerFor(manager, action, onPathOf(commands));
         const expected = typeof want === "string" ? { ok: false, error: want } : Object.assign({ ok: true }, want);
@@ -847,6 +860,7 @@ const CONTROLS = [
     ["table", "a removable name may start with a dash", TABLE, "if (query !== \"owner\" && !validName(value))", "if (query === \"installed\" && !validName(value))"],
     ["table", "a query's answer ignores its pattern", TABLE, "return m === null ? null : m[1];", "return stdout.split(\"\\n\")[0];"],
     ["table", "mise roots never hold a command", TABLE, "if (pathHolds(root, realPath)) return names[i];", "if (false) return names[i];"],
+    ["table", "mise accepts an ambiguous active install", TABLE, "return active.length === 1 ?", "return active.length > 0 ?"],
     ["outcomes", "a failed probe discards its diagnostic", TABLE, 'var diagnostic = stderr.trim();', 'var diagnostic = "";'],
     ["outcomes", "paru drops timed-out lookups", TABLE, 'if (check.argv[0] === "paru") {', 'if (false) {'],
     ["outcomes", "an unlisted exit status is read as output", TABLE, "meaning === undefined || ", ""],
