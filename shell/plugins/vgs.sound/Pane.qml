@@ -6,7 +6,7 @@ import qs.Ui
 // from x 0, its height its implicitHeight; the holder draws its title,
 // inset and scrolling. It draws SoundControls with the input's level meter,
 // which listens to PipeWire only while the pane is open, and the
-// playing-apps line. The holder builds it when shown and destroys it on a
+// Install pactl action when needed. The holder builds it when shown and destroys it on a
 // switch or close; it takes no payload keys and opens with the keyboard on
 // the output's device.
 FocusScope {

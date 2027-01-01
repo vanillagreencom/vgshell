@@ -20,7 +20,7 @@ FocusScope {
     function open(payloadJson) {}
     function close() {}
     function answer(reply) {
-        problem = reply === "ok" ? "" : "VGS could not save this setting.";
+        problem = reply === "ok" ? "" : "Could not save. Try again.";
         if (reply !== "ok") console.warn("windows: appearance " + reply);
     }
 

@@ -59,7 +59,6 @@ Item {
             shell: root.shell
             audio: audio
             meter: root.opened
-            streamsLine: false
         }
 
         footer: [

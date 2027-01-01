@@ -347,13 +347,27 @@ Item {
             verify(named("vpn-empty") !== null);
             verify(named("vpn-updates") !== null, "Updates shows while NetworkManager answers");
             verify(named("vpn-profiles") === null);
-            for (const state of ["missing", "not-running", "no-answer"]) {
+            for (const state of ["missing", "not-running"]) {
                 publish(root.payload([], { state: state }));
                 const empty = named("vpn-empty");
                 verify(empty !== null, state);
                 compare(empty.actionText, "", state + " offers no import");
-                verify(named("vpn-updates") === null, state + " shows no Updates");
+                const poll = named("vpn-poll");
+                verify(poll !== null && poll.enabled, state + " keeps the interval editable");
+                poll.activated(2);
+                compare(root.calls[root.calls.length - 1], ["configure", "pollSeconds", 60]);
             }
+            publish(root.payload([], { state: "no-answer" }));
+            verify(named("vpn-empty") === null);
+            const poll = named("vpn-poll");
+            verify(poll !== null && poll.enabled);
+            poll.activated(0);
+            compare(root.calls[root.calls.length - 1], ["configure", "pollSeconds", 10]);
+            const retry = named("vpn-problem");
+            verify(retry instanceof Callout);
+            verify(retry.linkText !== "");
+            retry.activated();
+            compare(root.calls[root.calls.length - 1], ["ipc", "refresh", ""]);
         }
 
         // The kill switch row draws the published state: nothing before it,

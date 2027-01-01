@@ -65,6 +65,7 @@
       "group": "Network devices"
     },
     "pollSeconds": {
+      "page": "vgs.tailscale",
       "type": "number",
       "label": "Check every",
       "description": "While the Tailscale flyout and System Settings section are closed",

@@ -41,12 +41,19 @@ Column {
     property bool flush: false
     property alias cursor: row.cursor
     readonly property alias focusItem: row
+    // GroupList places its rows in an inner item. Tools arrives through
+    // a Loader in that same item.
+    readonly property bool settingsRow: {
+        const column = parent instanceof Loader ? parent.parent : parent;
+        return column !== null && column.parent instanceof GroupList && column.parent.rowStyle === "settings";
+    }
     default property alias content: body.data
     spacing: flush ? Math.max(0, Theme.groupList.dividerRoom - Math.floor(Theme.inkBelow(row)) - Math.floor(Theme.inkAbove(body))) : 0
 
     // focus-indicator: ListItem draws its FocusRing for the disclosure row
     NavigationRow {
         id: row
+        titleInkRole: root.settingsRow ? "label" : "item"
         width: root.width
         leftPadding: root.flush ? 0 : row.sidePadding
         chevronName: !root.expandable || !root.chevron ? "" : root.expanded ? "chevron-up" : "chevron-down"

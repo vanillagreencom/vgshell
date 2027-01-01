@@ -52,7 +52,7 @@ A reading VGS cannot take reads Could not check, never a pass. A connection that
 
 ## Connect automatically
 
-Connect automatically, in the VPN section of System Settings, connects one profile by itself. Choose the profile, then turn on the networks you trust under Trusted networks. The list shows the wired network this computer is on, the Wi-Fi networks it has saved, and Connected beside the ones it is on.
+In System Settings, the VPN page shows Connect automatically when it lists a profile or you have a saved choice or trusted entry. Choose a profile, then turn on the networks you trust under Trusted networks. VGS hides this list only when it finds no saved Wi-Fi networks, active wired connection or trusted entries. The list marks the networks you use now as Connected.
 
 When this computer joins a network that is not on the list, or VGS starts on one, VGS connects the profile. On a trusted network VGS does nothing. When a VPN profile is already connected, VGS leaves it.
 

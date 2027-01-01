@@ -5,11 +5,11 @@ import qs.Ui
 import "DisplaysLogic.js" as Logic
 
 // System → Displays: one row per display with its brightness or what keeps
-// it from being ready; under a display the helper could not place, or one
-// placed by the user's choice, the screen it shows on, picked from the
+// it from being ready; under a display the helper could not place,
+// the screen it shows on, picked from the
 // outputs Hyprland reads, and Identify, which shows each screen's name and
 // flashes that display; Link displays; the saved
-// choices whose display or screen is gone, each with Forget; and, while a
+// choices, each with Forget; and, while a
 // step is needed, the access entries that need one (`accessNeeded`), each
 // as one line with its action while offered, or Install for a missing
 // tool. The holder draws the title, the inset and the scrolling. It draws
@@ -29,8 +29,10 @@ FocusScope {
     readonly property var values: shell === null ? ({}) : shell.status.values
     readonly property var list: values.displays === undefined ? ({ state: "pending", items: [] }) : values.displays
     readonly property var assignments: values.assignments === undefined ? ({ entries: [], error: null }) : values.assignments
-    readonly property var stale: assignments.entries.filter(e => e.state === "stale")
-    readonly property var outputs: shell === null || shell.monitors.outputs === null ? [] : shell.monitors.outputs
+    readonly property var savedChoices: assignments.entries.filter(e => e.state === "stale" || e.state === "applied")
+    readonly property var reportedOutputs: shell === null ? null : shell.monitors.outputs
+    readonly property bool outputsFailed: shell !== null && shell.monitors.outputsFailed
+    readonly property var outputs: reportedOutputs || []
     readonly property var outputRules: shell === null ? ({}) : (shell.settings.outputs || ({}))
     property var outputDraft: ({})
     property string selectedOutput: outputs.length > 0 ? outputs[0].identifier : ""
@@ -43,19 +45,25 @@ FocusScope {
     readonly property var mirrorChoices: selected === null ? [] : Logic.mirrorChoices(outputs, outputRules, outputDraft, selectedOutput)
     // What the selected display's panel takes, null while unread. The pane
     // holds the panel reading while it is built.
-    readonly property var selectedPanel: selected === null || shell === null ? null : Logic.panelOf(shell.monitors.support, selected)
+    readonly property var support: shell === null ? null : shell.monitors.support
+    readonly property var selectedPanel: selected === null ? null : Logic.panelOf(support, selected)
     property var releaseSupport: null
-    readonly property bool vrrShown: shell !== null && Logic.hasVrrPanel(shell.monitors.support)
+    // A partial panel reading cannot rule out VRR on a newly connected output.
+    readonly property bool vrrUnknown: outputsFailed || (shell !== null && shell.monitors.supportFailed)
+        || (support !== null && outputs.some(output => !output.disabled && output.mirrorOf === null && Logic.panelOf(support, output) === null))
+    readonly property bool hasVrr: Logic.hasVrrPanel(support)
+    readonly property bool vrrShown: shell !== null && (hasVrr || vrrUnknown)
     readonly property var vrrChoices: shell === null ? [] : shell.manifest.schema.vrr.presets
     readonly property int vrr: shell === null ? 0 : shell.settings.vrr
     property string vrrProblem: ""
     readonly property string primaryOutput: shell === null ? "" : shell.settings.primaryOutput
-    readonly property var primaryChoices: values.primaryOutputs || []
+    readonly property var primaryChoices: values.primaryOutputs || [{ label: "Automatic", value: "automatic" }]
     readonly property int primaryIndex: primaryOutput === "" && primaryChoices.length > 0 ? 0 : primaryChoices.findIndex(choice => choice.value === primaryOutput)
     property string primaryProblem: ""
     readonly property var selectedColour: selectedRule === null ? null : Logic.colourOf(selected, selectedRule)
     readonly property var colourRows: selectedColour === null ? ({ mode: false, depth: false, hdr: false }) : Logic.colourRows(selectedRule, selectedPanel, selectedColour)
     readonly property var displayChoices: Logic.outputChoices(outputs)
+    readonly property bool multipleDisplays: displayChoices.length > 1
     readonly property bool outputDirty: Object.keys(Logic.dirtyRules(outputDraft, outputRules)).length > 0
     readonly property var trialState: shell === null ? ({ phase: "idle", token: "", deadline: 0, failure: "" }) : shell.monitors.trialState
     readonly property bool trialHolding: trialState.phase === "holding" || trialState.phase === "keeping"
@@ -153,18 +161,6 @@ FocusScope {
         return reply;
     }
 
-    // The Select index of the choice that names IDENTIFIER, 0 for none.
-    function choiceIndex(identifier) {
-        for (let i = 0; i < screenChoices.length; i++) if (screenChoices[i].value === identifier) return i;
-        return 0;
-    }
-
-    // The output identifier the applied choice of DEVICE names, "" for none.
-    function chosenOutput(device) {
-        const entry = assignments.entries.find(e => e.device === device && e.state === "applied");
-        return entry === undefined ? "" : entry.output;
-    }
-
     function setOutputDraft(patch) {
         outputDraft = Logic.withOutputDraft(outputs, outputRules, outputDraft, selectedOutput, patch);
     }
@@ -241,6 +237,13 @@ FocusScope {
         onRejected: root.revertTrial()
     }
 
+    component DisplaySetting: SettingField {
+        width: parent === null ? 0 : parent.width
+        spec: root.shell === null ? ({}) : root.shell.manifest.schema[key]
+        value: root.shell === null ? undefined : root.shell.settings[key]
+        onApply: value => root.answered(root.shell.configure.set(key, value))
+    }
+
     // Each optional row builds on its first show and stays in the pane.
     // A Loader is a focus scope, but the row's controls keep the Tab stops.
     // The column reads the loaded FormRow's ink through the Loader.
@@ -274,11 +277,6 @@ FocusScope {
             width: parent.width
             spacing: Theme.stack.group
 
-            SectionHeader {
-                width: parent.width
-                text: "Display"
-            }
-
             Arrangement {
                 id: arrangement
                 width: parent.width
@@ -292,23 +290,15 @@ FocusScope {
                 onIdentify: identifier => root.identifyAll()
             }
 
-            Button {
-                variant: "secondary"
-                size: "sm"
-                text: "Identify"
-                iconName: "scan-eye"
-                enabled: root.outputs.length > 0
-                onClicked: root.identifyAll()
-            }
-
             GroupList {
                 rowStyle: "settings"
                 FormRow {
                     width: parent.width
+                    visible: root.outputsFailed || root.multipleDisplays
                     label: "Primary display"
                     info: root.shell === null ? "" : root.shell.manifest.schema.primaryOutput.info
-                    warning: root.primaryProblem
-                    warningTone: "danger"
+                    warning: root.primaryProblem || (root.outputsFailed ? "Could not check displays." : "")
+                    warningTone: root.primaryProblem === "" ? "muted" : "danger"
 
                     Select {
                         model: root.primaryChoices
@@ -340,15 +330,16 @@ FocusScope {
 
                 FormRow {
                     width: parent.width
-                    visible: root.selected !== null
+                    // Hyprland keeps a lone panel lit even with a saved off rule.
+                    // Show its switch so the user can clear that rule before docking.
+                    visible: root.outputsFailed || (root.selected !== null && (root.multipleDisplays || !root.selectedOn))
                     label: "Use this display"
-                    warning: root.selected === null ? "" : SetupState.hintOf([Logic.outputSummary(root.selected),
-                        root.selectedOn ? root.offBlockText(root.offBlock) : ""])
+                    warning: root.selectedOn ? root.offBlockText(root.offBlock) : ""
                     warningTone: "muted"
 
                     Switch {
                         size: "sm"
-                        enabled: !root.trialHolding && (!root.selectedOn || root.offBlock === "")
+                        enabled: root.selected !== null && !root.trialHolding && (!root.selectedOn || root.offBlock === "")
                         checked: root.selectedOn
                         Accessible.name: "Use this display"
                         // The binding comes back after a toggle, so the draft
@@ -381,6 +372,7 @@ FocusScope {
                 }
 
                 FormRow {
+                    id: resolutionRow
                     width: parent.width
                     enabled: !root.trialHolding
                     visible: root.selected !== null && root.selectedOn
@@ -404,7 +396,7 @@ FocusScope {
                     id: refreshRow
                     width: parent.width
                     enabled: !root.trialHolding
-                    visible: root.selected !== null && root.selectedOn
+                    visible: root.selectedOn && refreshSelect.choices.length > 1
                     label: "Refresh rate"
 
                     Select {
@@ -426,7 +418,7 @@ FocusScope {
                     width: parent.width
                     visible: root.vrrShown
                     label: "Variable refresh rate"
-                    warning: root.vrrProblem === "" ? "Applies to all capable displays." : root.vrrProblem
+                    warning: root.vrrProblem || (root.hasVrr ? "Applies to all capable displays." : root.vrrUnknown ? "Could not check display support." : "")
                     warningTone: root.vrrProblem === "" ? "muted" : "warning"
 
                     Select {
@@ -470,6 +462,12 @@ FocusScope {
                             root.setOutputDraft({ transform: model[index].value });
                         }
                     }
+                }
+
+                DisplaySetting {
+                    visible: root.outputsFailed || root.values.hdrDisplay === "present"
+                    problem: root.outputsFailed ? "Could not check displays." : ""
+                    key: "automaticHdr"
                 }
 
                 DisplayOption {
@@ -562,7 +560,6 @@ FocusScope {
             SectionHeader {
                 width: parent.width
                 text: "Brightness"
-                description: "Each display keeps its own level."
             }
 
             GroupList {
@@ -579,7 +576,7 @@ FocusScope {
                         rowStyle: "settings"
                         required property var modelData
                         required property int index
-                        readonly property bool placeable: Logic.placeable(modelData)
+                        readonly property bool unplaced: modelData.outputs.length === 0
                         width: displaysColumn.width
 
                         // A display's level row and its screen choice each
@@ -595,12 +592,13 @@ FocusScope {
                         }
 
                         FirstView.Block {
-                            visible: entry.placeable
+                            visible: entry.unplaced
                         FormRow {
                             id: screenField
                             width: entry.width
-                            label: "Screen"
-                            warning: entry.modelData.outputs.length === 0 ? "Not placed" : ""
+                            label: entry.modelData.label
+                            warning: "Not placed"
+                            warningTone: "muted"
 
                             Flow {
                                 readonly property real firstLineHeight: screenSelect.height
@@ -612,14 +610,13 @@ FocusScope {
 
                                 Select {
                                     id: screenSelect
-                                    readonly property string chosen: root.chosenOutput(entry.modelData.device)
                                     model: root.screenChoices
                                     textRole: "label"
-                                    currentIndex: root.choiceIndex(chosen)
+                                    currentIndex: 0
                                     Accessible.name: "Screen for " + entry.modelData.label
                                     onActivated: index => {
                                         const output = root.screenChoices[index].value;
-                                        if (output !== screenSelect.chosen) root.assign(entry.modelData.device, output);
+                                        if (output !== "") root.assign(entry.modelData.device, output);
                                     }
                                 }
                                 Item {
@@ -647,11 +644,24 @@ FocusScope {
                 wrapMode: Text.Wrap
             }
 
-            LinkRow {
-                id: linkRow
-                width: parent.width
-                shell: root.shell
-                onReplied: reply => root.answered(reply)
+            GroupList {
+                rowStyle: "settings"
+
+                Repeater {
+                    model: ["brightnessStep", "keysTarget"]
+                    DisplaySetting {
+                        required property string modelData
+                        key: modelData
+                    }
+                }
+
+                LinkRow {
+                    id: linkRow
+                    width: parent.width
+                    shell: root.shell
+                    info: root.shell === null ? "" : root.shell.manifest.schema.linked.info
+                    onReplied: reply => root.answered(reply)
+                }
             }
 
             Label {
@@ -665,30 +675,32 @@ FocusScope {
         }
 
         FirstView.Block {
-            visible: root.stale.length > 0 || root.assignments.error !== null
+            visible: root.savedChoices.length > 0 || root.assignments.error !== null
         Column {
-            id: staleColumn
+            id: choicesColumn
             width: parent.width
             spacing: Theme.stack.group
 
             SectionHeader {
                 width: parent.width
                 text: "Saved choices"
-                description: Logic.savedChoicesText(root.assignments.error)
+                description: root.assignments.error === null ? "" : Logic.savedChoicesText(root.assignments.error)
             }
 
             GroupList {
                 rowStyle: "settings"
                 Repeater {
                     model: ScriptModel {
-                        values: root.stale
+                        values: root.savedChoices
                         objectProp: "device"
                     }
 
                     FormRow {
                         required property var modelData
-                        width: staleColumn.width
+                        width: choicesColumn.width
                         label: modelData.label
+                        warning: modelData.state === "stale" ? "Not connected" : ""
+                        warningTone: "muted"
 
                         Row {
                             width: parent.width

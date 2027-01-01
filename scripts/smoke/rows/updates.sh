@@ -111,6 +111,7 @@ updates_control="$home/.config/vgshell/plugins/acme.updates-control"
 updates_control_output=SMOKE-UPDATES-CONTROL
 updates_output_active=false
 updates_state_acquired=false
+updates_system_was=""
 updates_notice_hook="$devices_system_root/usr/share/libalpm/hooks/cachyos-reboot-required.hook"
 updates_notice_link="$devices_system_root/etc/pacman.d/hooks/cachyos-reboot-required.hook"
 updates_notice_record="$devices_system_root/var/lib/vgshell/system/reboot-notice"
@@ -143,6 +144,9 @@ updates_abandon() {
     esac
   else
     status=1
+  fi
+  if [[ ${updates_system_was:-} == False && $(plugin_enabled vgs.system) == True ]]; then
+    reply="$(ipc shell setPluginEnabled vgs.system false)" && [[ $reply == ok ]] || status=1
   fi
   updates_release_output || status=1
   device_fixture_restore "$updates_saved" "${updates_fixture_paths[@]}" || status=1
@@ -329,6 +333,11 @@ expect "status.json holds the same system rows" '[2, 2]' updates_cached pacman
 # Reads are not checks.
 for _ in 1 2 3; do updates_values >/dev/null; done
 expect_poll "three reads start no check" STEADY checks_settle_at 1
+updates_system_was="$(plugin_enabled vgs.system)" || { fail "System Settings enablement is unreadable"; return 1; }
+if [[ $updates_system_was == False ]]; then
+  expect "System Settings enables for Packages" ok ipc shell setPluginEnabled vgs.system true
+  expect_poll "System Settings is enabled for Packages" True plugin_enabled vgs.system
+fi
 expect "the Settings window opens for the updates rows" ok ipc shell summon window vgs.settings '{}'
 expect_poll "the Settings window is open for the updates rows" open settings_open
 expect "the Settings window opens the updates page" ok ipc smoke invokeInstance window vgs.settings openPlugin vgs.updates
@@ -339,10 +348,18 @@ expect "the switch has no access reading" '{"hidden": true}' updates_field acces
 expect_poll "the Settings page started no check" STEADY checks_settle_at 1
 expect "the reboot notice offers no choice while its step reads absent" '[]' updates_field rebootNotices
 
+# Keep Updates open for the offer on page visits. The editor lives in Packages.
+expect_poll "Updates draws the bar switch" '{"type":"boolean","value":false,"checked":false,"enabled":true}' ipc smoke invokeInstance window vgs.settings fieldBoolean '{"id":"vgs.updates","key":"hideWhenCurrent"}'
+expect "Updates leaves Auto update to Packages" absent ipc smoke invokeInstance window vgs.settings fieldBoolean '{"id":"vgs.updates","key":"autoUpdate"}'
+expect "System Settings opens Packages" ok ipc shell summon window vgs.system '{"pane":"vgs.packages"}'
+expect_poll "Packages mounts" '["vgs.packages"]' window_panes
+expect_poll "Packages draws Auto update" '{"type":"boolean","value":false,"checked":false,"enabled":true}' ipc smoke invokeInstance window vgs.system fieldBoolean '{"id":"vgs.updates","key":"autoUpdate"}'
+expect "Packages leaves the bar switch to Updates" absent ipc smoke invokeInstance window vgs.system fieldBoolean '{"id":"vgs.updates","key":"hideWhenCurrent"}'
+
 # The Reboot notice setting as the Settings page writes it, and as the
 # plugin's row of the user file holds it: null while the row holds none.
 updates_reboot_choose() { ipc smoke invokeInstance window vgs.settings applySetting "{\"id\":\"vgs.updates\",\"key\":\"rebootNotice\",\"value\":\"$1\"}"; }
-updates_reboot_field() { ipc smoke invokeInstance window vgs.settings fieldChoice '{"id":"vgs.updates","key":"rebootNotice"}' | py_reply 'import json,sys
+updates_reboot_field() { ipc smoke invokeInstance window vgs.system fieldChoice '{"id":"vgs.updates","key":"rebootNotice"}' | py_reply 'import json,sys
 t=sys.stdin.read(); f=json.loads(t) if t.startswith("{") else None
 print(json.dumps([f["shown"], [row["label"] for row in f["model"]]]) if f else t.strip())'; }
 updates_reboot_held() { python3 -c 'import json,sys; print(json.dumps(next((r.get("rebootNotice") for r in json.load(open(sys.argv[1])).get("plugins", []) if r["id"] == "vgs.updates"), None)))' "$home/.config/vgshell/shell.json"; }
@@ -361,7 +378,7 @@ updates_visit() {
   expect "leaving Updates answers ok" ok ipc smoke invokeInstance window vgs.settings back ''
   expect "opening Updates answers ok" ok ipc smoke invokeInstance window vgs.settings openPlugin vgs.updates
 }
-updates_reboot_selection() { ipc smoke invokeInstance window vgs.settings fieldChoice '{"id":"vgs.updates","key":"rebootNotice"}' | py_reply 'import json,sys
+updates_reboot_selection() { ipc smoke invokeInstance window vgs.system fieldChoice '{"id":"vgs.updates","key":"rebootNotice"}' | py_reply 'import json,sys
 t=sys.stdin.read(); f=json.loads(t) if t.startswith("{") else None
 i=f.get("index",-1) if f else -1; rows=f.get("model",[]) if f else []
 print(json.dumps([i, rows[i]["value"]]) if 0 <= i < len(rows) else "absent")'; }
@@ -394,7 +411,7 @@ updates_reboot_cleanup_cases() {
   expect_poll "a direct config request leaves the field on the probed choice" '[0, ""]' updates_reboot_selection
   expect "a direct config request starts no system step" absent recorded
 }
-expect "the Settings tab draws no Reboot notice field while its step reads absent" absent updates_reboot_field
+expect "Packages draws no Reboot notice field while its step reads absent" absent updates_reboot_field
 expect "an absent hook offers no panel" absent updates_offer
 mkdir -p -- "${updates_notice_hook%/*}"
 printf '[Trigger]\nOperation = Upgrade\nType = Package\nTarget = linux\n\n[Action]\nWhen = PostTransaction\nExec = /usr/bin/true\n' >"$updates_notice_hook"
@@ -423,7 +440,7 @@ expect_poll "the offer starts the unchanged reboot-notice system step" \
   "$(core_words core/system "System setup" org.vgs.tui system apply reboot-notice)" recorded
 expect_poll "accepting closes the offer" absent updates_offer
 forget_record
-expect_poll "the Settings tab's Reboot notice field reads the notice in place over both choices" \
+expect_poll "the Packages Reboot notice field reads the notice in place over both choices" \
   '["CachyOS and VGS", ["CachyOS and VGS", "VGS only (recommended)"]]' updates_reboot_field
 forget_record
 # The page has drawn its fields here, so a missing row is not a late one.
@@ -431,7 +448,7 @@ expect "the Settings page draws no access row" '[]' updates_access_rows
 expect "the Settings page writes the notice in place" ok updates_reboot_choose both
 expect_poll "the service clears a choice of the notice in place" null updates_reboot_held
 expect "a choice of the notice in place hands the terminal nothing" absent recorded
-expect "the Reboot notice field takes VGS only" chosen ipc smoke invokeInstance window vgs.settings chooseField '{"id":"vgs.updates","key":"rebootNotice","index":1}'
+expect "the Reboot notice field takes VGS only" chosen ipc smoke invokeInstance window vgs.system chooseField '{"id":"vgs.updates","key":"rebootNotice","index":1}'
 expect_poll "VGS only hands the terminal vgshell system apply with its step" \
   "$(core_words core/system "System setup" org.vgs.tui system apply reboot-notice)" recorded
 expect_poll "the service clears the VGS only choice" null updates_reboot_held
@@ -439,6 +456,12 @@ forget_record
 
 # The Settings visit is not a prerequisite for the run-time choice.
 expect_run_end "the Settings setup ends before the run-time offer" core/system
+expect "System Settings closes after the Reboot notice choices" ok ipc shell hide window vgs.system
+expect_poll "Packages unmounts" '[]' window_panes
+if [[ $updates_system_was == False ]]; then
+  expect "System Settings returns to off" ok ipc shell setPluginEnabled vgs.system false
+  expect_poll "System Settings is off after Packages" False plugin_enabled vgs.system
+fi
 expect "Updates leaves Settings before the run-time offer" ok ipc smoke invokeInstance window vgs.settings back ''
 for answer in both vgsOnly dismiss; do
   expect "the run-time offer starts unanswered for $answer" ok ipc smoke invokeInstance window vgs.settings applySetting '{"id":"vgs.updates","key":"rebootNoticeAnswered","value":false}'

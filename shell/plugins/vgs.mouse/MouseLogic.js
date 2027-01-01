@@ -37,13 +37,13 @@ function valueText(key, value) {
 function pointerSpeedText(value) {
     var n = Number(value);
     if (!isFinite(n)) n = 0;
-    return (n > 0 ? "+" : "") + n.toFixed(2) + "×";
+    return (n > 0 ? "+" : "") + String(Math.round(n * 100) / 100);
 }
 
 function factorText(value) {
     var n = Number(value);
     if (!isFinite(n)) n = 1;
-    return n.toFixed(2) + "×";
+    return Math.round(n * 100) / 100 + "×";
 }
 
 function profileIndex(value) {

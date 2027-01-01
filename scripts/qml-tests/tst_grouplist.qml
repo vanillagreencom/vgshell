@@ -426,7 +426,13 @@ Item {
             verify(renderedFrame(list));
             const rows = list.groups.filter(row => row.row !== undefined);
             compare(rows.length, 5);
+            const baselines = rows.map(row => {
+                const title = findChild(row, Label);
+                compare(title.text, row.row.text);
+                return title.mapToItem(row, 0, title.baselineOffset).y;
+            });
             for (let i = 0; i < rows.length; i++) {
+                compare(baselines[i], baselines[0], rows[i].row.text + " keeps the same baseline within its row");
                 verify(rows[i].control !== null, rows[i].row.text + " keeps its menu");
                 compare(rows[i].height, Theme.listItem.height, rows[i].row.text);
                 if (i > 0) compare(rows[i].y - rows[i - 1].y, rows[0].height + Theme.divider.thickness);
@@ -473,6 +479,21 @@ Item {
                 verify(line - before.y - before.height >= 6);
                 verify(after.y - line - Theme.divider.thickness >= 6);
             }
+        }
+
+        function test_only_settings_disclosures_use_the_label_weight() {
+            const list = createTemporaryQmlObject('import QtQuick; import qs.Ui; GroupList { width: 400; rowStyle: "settings"; '
+                + 'Disclosure { text: "Surfaces"; secondary: "Choices" } '
+                + 'Loader { width: parent.width; sourceComponent: Disclosure { text: "Tools" } } }', root);
+            verify(renderedFrame(list));
+            const labels = displayedTextItems(list);
+            const weight = text => labels.find(item => displayedText(item) === text).font.weight;
+            compare(weight("Surfaces"), Theme.text.label.weight);
+            compare(weight("Tools"), Theme.text.label.weight);
+            compare(weight("Choices"), Theme.text.itemHint.weight);
+            list.rowStyle = "entries";
+            compare(weight("Surfaces"), Theme.text.item.weight);
+            compare(weight("Tools"), Theme.text.item.weight);
         }
 
         function test_tools_disclosure_shares_the_rows_content_edge() {

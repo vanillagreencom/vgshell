@@ -6,6 +6,7 @@ import "MirroringLogic.js" as Logic
 Column {
     id: root
     property var shell: null
+    property bool pane: false
     property var release: null
     property string writeProblem: ""
     readonly property var values: shell === null ? ({}) : shell.status.values
@@ -59,7 +60,7 @@ Column {
     function toggleOptions() { options.expanded = !options.expanded; }
     function save(key, value) {
         const reply = shell.configure.set(key, value);
-        writeProblem = reply === "ok" ? "" : "VGS could not save this choice.";
+        writeProblem = reply === "ok" ? "" : "Could not save. Try again.";
     }
     onPairingChanged: {
         pin.clear();
@@ -68,11 +69,17 @@ Column {
     }
     onIdleChanged: if (!idle && !pairing) stop.forceActiveFocus(Qt.OtherFocusReason)
 
+    Label {
+        width: root.width
+        visible: root.pane && !root.idle
+        role: "hint"
+        text: "Next connection"
+    }
     SegmentedControl {
         objectName: "mirror-mode"
         // The panel's full width. The wider System page keeps the same size.
         width: Math.min(root.width, Theme.size.panel.md)
-        visible: root.idle
+        visible: root.idle || root.pane
         Accessible.name: "Mirror or extend"
         model: ["Mirror", "Extend"]
         currentIndex: root.extend ? 1 : 0
@@ -123,7 +130,7 @@ Column {
             width: parent.width
             visible: root.discoveryOff || root.tools.length > 0
             tone: "warning"
-            text: root.tools.length ? "Sharing to a TV needs one more program." : "The service that finds devices is off."
+            text: root.tools.length ? "Install the tools to find TVs." : "The service that finds devices is off."
             linkText: root.tools.length ? "Install" : "Turn on"
             onActivated: {
                 if (root.tools.length) root.shell.requirements.offer(root.tools);
@@ -163,15 +170,74 @@ Column {
             text: root.mirror.searching ? "Looking for TVs on this network"
                 : "No TV found. In a hotel, pair this computer with the code on the TV first. If a VPN is on, turn it off. An HDMI cable works without the network."
         }
+        Label {
+            width: parent.width
+            visible: castInstall.visible
+            role: "hint"
+            text: "Google Cast support is missing."
+        }
         Button {
+            id: castInstall
             visible: root.castMissing && (root.extend || root.castTvs.length === 0)
             text: "Install Google Cast support"
             variant: "secondary"
             onClicked: root.shell.requirements.offer(["cast-helper"])
         }
+    }
+    Column {
+        width: root.width
+        visible: !root.idle
+        spacing: Theme.stack.group
+        DeviceRow {
+            width: parent.width
+            iconName: "tv"
+            iconState: root.active ? "on" : "off"
+            clickable: false
+            focusPolicy: Qt.NoFocus
+            text: root.mirror.name || ""
+            secondary: root.pairing ? "Enter the code on the TV"
+                : root.active ? "For " + Math.max(0, Math.floor((Time.now.getTime() - root.mirror.since) / 60000)) + " min"
+                : root.mirror.phase === "authorizing" ? "Allow this computer on the TV"
+                : root.mirror.phase === "connecting" ? root.words.confirm : ""
+        }
+        PinEntry { id: pin; visible: root.pairing }
+        Label {
+            width: parent.width
+            visible: root.active || root.pairing
+            role: "hint"
+            wrapMode: Text.Wrap
+            text: root.pairing ? "The code lasts about a minute." : root.sharingNotice
+        }
+        Label {
+            width: parent.width
+            visible: text !== ""
+            role: "hint"
+            wrapMode: Text.Wrap
+            text: root.fillNotice
+        }
+        Label {
+            width: parent.width
+            visible: root.active && !!root.mirror.warning
+            role: "hint"
+            wrapMode: Text.Wrap
+            text: root.mirror.warning === "soundOnBoth" ? "Sound also plays on this computer." : "Sound is unavailable on the TV."
+        }
+        Button {
+            id: stop
+            text: root.active ? root.words.stop : "Cancel"
+            variant: root.active ? "danger" : "secondary"
+            enabled: root.mirror.phase !== "stopping"
+            onClicked: root.shell.ipc.call("stop", "")
+        }
+    }
+    Column {
+        width: root.width
+        visible: root.idle || root.pane
+        spacing: Theme.stack.group
         Divider { width: parent.width }
         Disclosure {
             id: options
+            objectName: "mirror-options"
             width: parent.width
             text: "Options"
             trailing: Label {
@@ -234,52 +300,6 @@ Column {
         }
         // Outside Options, since the choice of Mirror or Extend saves too.
         Callout { width: parent.width; visible: text !== ""; text: root.writeProblem; tone: "warning" }
-    }
-    Column {
-        width: root.width
-        visible: !root.idle
-        spacing: Theme.stack.group
-        DeviceRow {
-            width: parent.width
-            iconName: "tv"
-            iconState: root.active ? "on" : "off"
-            clickable: false
-            focusPolicy: Qt.NoFocus
-            text: root.mirror.name || ""
-            secondary: root.pairing ? "Enter the code on the TV"
-                : root.active ? "For " + Math.max(0, Math.floor((Time.now.getTime() - root.mirror.since) / 60000)) + " min"
-                : root.mirror.phase === "authorizing" ? "Allow this computer on the TV"
-                : root.mirror.phase === "connecting" ? root.words.confirm : ""
-        }
-        PinEntry { id: pin; visible: root.pairing }
-        Label {
-            width: parent.width
-            visible: root.active || root.pairing
-            role: "hint"
-            wrapMode: Text.Wrap
-            text: root.pairing ? "The code lasts about a minute." : root.sharingNotice
-        }
-        Label {
-            width: parent.width
-            visible: text !== ""
-            role: "hint"
-            wrapMode: Text.Wrap
-            text: root.fillNotice
-        }
-        Label {
-            width: parent.width
-            visible: root.active && !!root.mirror.warning
-            role: "hint"
-            wrapMode: Text.Wrap
-            text: root.mirror.warning === "soundOnBoth" ? "Sound also plays on this computer." : "Sound is unavailable on the TV."
-        }
-        Button {
-            id: stop
-            text: root.active ? root.words.stop : "Cancel"
-            variant: root.active ? "danger" : "secondary"
-            enabled: root.mirror.phase !== "stopping"
-            onClicked: root.shell.ipc.call("stop", "")
-        }
     }
     Divider { width: parent.width }
     Field {

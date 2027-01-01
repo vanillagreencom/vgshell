@@ -28,7 +28,8 @@ import qs.Ui
 // An action is { key, text, name, iconName, disabledReason, confirm,
 // question }: `text` its button or menu entry, `name` what it does to this
 // entry, such as "Remove Documents". `actions` stand under the entry as
-// buttons, `menu` in its menu, and `remove`, null for an entry that stays,
+// buttons, or as links under the summary of a multi-field entry.
+// `menu` stands in its menu, and `remove`, null for an entry that stays,
 // is the cross at its right end, or the last entry of its menu
 // (ContentRow). A press emits `acted` with the entry's key and the action.
 // One that sets `confirm` emits `asked` first, with the question its host
@@ -259,6 +260,19 @@ GroupList {
                     // stands before it.
                     chevron: false
                     trailingOnTitle: true
+                    secondaryActions: [
+                        Repeater {
+                            model: unit.row.actions || []
+                            RowAction {
+                                required property var modelData
+                                size: "sm"
+                                text: modelData.text
+                                Accessible.name: modelData.name
+                                disabledReason: modelData.disabledReason || ""
+                                onClicked: unit.run(modelData)
+                            }
+                        }
+                    ]
                     trailing: [
                         Icon {
                             name: opening.expanded ? "chevron-up" : "chevron-down"

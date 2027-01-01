@@ -44,7 +44,7 @@ FocusScope {
 
     function choose(row, offer) {
         const reply = sounds.choose(row.id, row.event, offer.value);
-        problem = reply === "ok" ? "" : "VGS could not save this setting.";
+        problem = reply === "ok" ? "" : "Could not save. Try again.";
         if (reply !== "ok") console.warn("sounds: choose " + reply);
         else if (offer.playable) test(offer.value);
     }
@@ -68,7 +68,7 @@ FocusScope {
             visible: root.groups.length === 0
             width: parent.width
             iconName: "volume-x"
-            text: "No enabled plugin has a sound."
+            text: "Enable a plugin with sounds in Shell & Plugins."
         }
 
         // Keyed by plugin and by event, so a choice, which replaces every

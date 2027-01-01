@@ -12,7 +12,7 @@ import "PrintersLogic.js" as Logic
 // Over everything stands one notice while printing is not installed, is
 // off, could not be read or the list stopped following CUPS, then the last
 // change's problem and the missing printer helper's. Under them stands one
-// of three views: the list, or its empty state; Add printer
+// of three views: the list or its empty state, each with Add printer; Add printer
 // (AddPrinter.qml); or one printer's page (PrinterPage.qml). A view opened
 // over the list takes the keyboard and its Back gives it back to the row or
 // the button that opened it; Escape leaves the section, as in every other.
@@ -65,7 +65,9 @@ FocusScope {
         if (cups === "read" && view.watch === "ended") return { tone: "info", title: "", text: "The list does not update by itself now.", action: "", retry: true };
         return null;
     }
-    readonly property Item initialFocus: place === "" && rows.length > 0 ? printerList : root
+    // As in VPN, the empty state's action is its first Tab stop.
+    readonly property Item addTarget: empty.visible ? empty.nextItemInFocusChain(true) : addButton
+    readonly property Item initialFocus: place === "" && cups === "read" ? (rows.length > 0 ? printerList : addTarget) : root
 
     implicitWidth: Theme.size.window.width
     implicitHeight: content.implicitHeight
@@ -141,7 +143,7 @@ FocusScope {
             const index = root.rows.findIndex(row => row.key === name);
             if (index !== -1) printerList.current = index;
             const row = name === "" ? null : printerList.rowAt(printerList.current);
-            KeyNavLogic.returnFocus(row !== null ? row : addButton.visible ? addButton : empty.nextItemInFocusChain(true));
+            KeyNavLogic.returnFocus(row !== null ? row : root.addTarget);
         });
     }
 
@@ -227,14 +229,16 @@ FocusScope {
             tone: root.op.problem === "refused" ? "info" : "danger"
             text: root.problem
         }
-        Callout {
+        FormRow {
             objectName: "printers-helper"
             width: parent.width
             visible: root.cups === "read" && root.helperMissing
-            tone: "warning"
-            text: "VGS needs the printer helper to add or change printers."
-            links: ["Install printer helper"]
-            onActionActivated: root.offerHelper()
+            label: "Printer helper"
+            info: "VGS needs the printer helper to add or change printers."
+            RowAction {
+                text: "Install"
+                onClicked: root.offerHelper()
+            }
         }
 
         Column {
@@ -243,6 +247,16 @@ FocusScope {
             visible: root.cups === "read" && root.place === ""
             spacing: Theme.stack.group
 
+            EmptyState {
+                id: empty
+                objectName: "printers-empty"
+                width: parent.width
+                visible: root.rows.length === 0
+                iconName: "printer"
+                text: "No printers added"
+                actionText: "Add printer"
+                onActivated: root.openAdd()
+            }
             DeviceList {
                 id: printerList
                 objectName: "printers-list"
@@ -255,16 +269,6 @@ FocusScope {
                 onActed: key => root.openPrinter(key)
                 onChose: (key, entry) => root.choose(key, entry)
                 onRemoved: key => root.choose(key, "remove")
-            }
-            EmptyState {
-                id: empty
-                objectName: "printers-empty"
-                width: parent.width
-                visible: root.rows.length === 0
-                iconName: "printer"
-                text: "No printers added"
-                actionText: "Add printer"
-                onActivated: root.openAdd()
             }
             Button {
                 id: addButton

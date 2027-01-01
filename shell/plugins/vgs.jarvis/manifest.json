@@ -49,7 +49,7 @@
   },
   "sounds": {
     "feedback": { "label": "Feedback sounds", "own": "Jarvis tones", "default": "own",
-      "description": "Soft tones mark conversation start and stop. Jarvis records your words without dictation tones." }
+      "description": "Tones mark the start and end of a conversation" }
   },
   "hyprland": {
     "textKeyboard": "vgs-jarvis-typing",

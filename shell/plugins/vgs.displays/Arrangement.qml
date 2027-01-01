@@ -17,9 +17,9 @@ T.Control {
     signal identify(string identifier)
 
     readonly property var items: Logic.arrangementItems(outputs, savedRules, draftRules)
-    // Every display at its place and size, scaled to fit the box with an
-    // even margin, as a { scale, x, y, height } the tiles and a drag read.
-    readonly property var fit: Logic.arrangementFit(Logic.arrangementBounds(items), width, Theme.size.panel.sm, Theme.space.xxl)
+    // Reserve the upper corner for Identify so it cannot cover a tile.
+    readonly property real headerRoom: identifyButton.height + Theme.control.gap
+    readonly property var fit: Logic.arrangementFit(Logic.arrangementBounds(items), width, Theme.size.panel.sm - headerRoom, Theme.space.xxl)
     readonly property real step: Logic.NUDGE
     readonly property real bigStep: Logic.NUDGE_BIG
 
@@ -27,7 +27,7 @@ T.Control {
         selectedChangedByUser(identifier);
     }
 
-    implicitHeight: fit.height
+    implicitHeight: fit.height + headerRoom
     focus: true
     activeFocusOnTab: true
     Accessible.name: "Display arrangement"
@@ -60,6 +60,19 @@ T.Control {
         // A tile dragged past the edge draws nothing outside the box.
         clip: true
 
+        Button {
+            id: identifyButton
+            anchors.top: parent.top
+            anchors.right: parent.right
+            anchors.margins: Theme.control.gap
+            variant: "secondary"
+            size: "sm"
+            text: "Identify"
+            iconName: "scan-eye"
+            enabled: root.outputs.length > 0
+            onClicked: root.identify(root.selected)
+        }
+
         Repeater {
             model: root.items
 
@@ -76,7 +89,7 @@ T.Control {
                 readonly property bool current: modelData.identifier === root.selected
                 opacity: modelData.off ? Theme.opacity.disabled : 1
                 x: dragging ? dragX : root.fit.x + modelData.x * root.fit.scale
-                y: dragging ? dragY : root.fit.y + modelData.y * root.fit.scale
+                y: dragging ? dragY : root.headerRoom + root.fit.y + modelData.y * root.fit.scale
                 width: modelData.width * root.fit.scale
                 height: modelData.height * root.fit.scale
 
@@ -146,7 +159,7 @@ T.Control {
                         if (!tile.dragging) return;
                         tile.dragging = false;
                         const x = (tile.dragX - root.fit.x) / root.fit.scale;
-                        const y = (tile.dragY - root.fit.y) / root.fit.scale;
+                        const y = (tile.dragY - root.headerRoom - root.fit.y) / root.fit.scale;
                         root.moved(Logic.moveGroup(root.outputs, root.savedRules, root.draftRules, tile.modelData.identifier, x, y));
                     }
                     onCanceled: tile.dragging = false

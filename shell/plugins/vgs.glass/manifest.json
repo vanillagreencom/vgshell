@@ -9,7 +9,7 @@
   "icon": "blend",
   "kinds": ["pane"],
   "entryPoints": { "pane": "Pane.qml" },
-  "capabilities": ["appearance", "hyprland", "tui"],
+  "capabilities": ["appearance", "surfaces", "hyprland", "tui"],
   "pane": { "group": "Appearance", "order": 25 },
   "requirements": [
     { "command": "hyprpm", "optional": true, "requestOnly": true, "purpose": "Turn layer glass on or off", "packages": { "pacman": "hyprpm" } },

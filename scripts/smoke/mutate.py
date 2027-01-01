@@ -239,13 +239,14 @@ DISPLAYS_LAYOUT = (
     AddBinding(
         DISPLAYS_PANE, "FocusScope", "vrrGrouped",
         "{\n"
-        "    const list = refreshRow.parent.parent;\n"
-        "    if (!(list instanceof GroupList) || list.rowStyle !== 'settings' || vrrRow.parent !== refreshRow.parent) return false;\n"
+        "    const previous = refreshRow.visible ? refreshRow : resolutionRow;\n"
+        "    const list = previous.parent.parent;\n"
+        "    if (!(list instanceof GroupList) || list.rowStyle !== 'settings' || vrrRow.parent !== previous.parent) return false;\n"
         "    const rows = Array.from(list.groups).filter(row => row.visible && row.width > 0 && row.height > 0);\n"
-        "    const index = rows.indexOf(refreshRow);\n"
+        "    const index = rows.indexOf(previous);\n"
         "    if (index < 0 || rows[index + 1] !== vrrRow) return false;\n"
         "    const line = list.hairlines[index];\n"
-        "    return refreshRow.mapToItem(list, 0, refreshRow.height).y <= line\n"
+        "    return previous.mapToItem(list, 0, previous.height).y <= line\n"
         "        && line + Theme.divider.thickness <= vrrRow.mapToItem(list, 0, 0).y;\n"
         "}",
         "trialActionCalls", "root", declaration="readonly property bool",

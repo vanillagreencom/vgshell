@@ -175,6 +175,42 @@ function bindProperty(source, owner, name) {
     Object.defineProperty(owner, name, { get: () => read(owner), configurable: true });
 }
 
+// Only the sign-in owner can warn while the list and local profile
+// operations have no usable rows. A retry in Settings keeps that warning.
+function noticeSuite(source, profiles, problem) {
+    const root = { localProblem: "local profile error", profiles, prompting: false };
+    bindProperty(source, root, "answering");
+    bindProperty(source, root, "calloutProblem");
+    const callout = /objectName: "vpn-problem"[^}]*\}/.exec(source);
+    assert.ok(callout);
+    const binding = key => {
+        const found = new RegExp(key + ": ([^\\n]+)").exec(callout[0]);
+        assert.ok(found, key);
+        return new Function("root", "retry", "text", "return " + found[1]);
+    };
+    const calls = [];
+    root.shell = { ipc: { call: (...args) => { calls.push(args); return "ok"; } } };
+    root.answered = reply => reply;
+    for (const expanded of [false, true]) {
+        root.expanded = expanded;
+        const retry = binding("retry")(root);
+        const text = binding("text")(root, retry);
+        const title = binding("title")(root, retry);
+        const shown = binding("visible")(root, retry, text);
+        const link = binding("linkText")(root, retry);
+        assert.equal(retry, expanded);
+        assert.equal(shown, expanded || problem !== "");
+        assert.equal(Boolean(link), expanded);
+        if (problem !== "" || !expanded) assert.equal(text, problem);
+        if (expanded) {
+            assert.ok(problem === "" ? text : title);
+            assert.equal(binding("tone")(root, retry), "warning");
+            binding("onActivated")(root);
+        }
+    }
+    assert.deepEqual(calls, [["refresh", ""]]);
+}
+
 function suite(logic, service = serviceSource) {
     vpnRequirementSuite(logic);
     vpnReadinessSuite(logic);
@@ -923,20 +959,11 @@ function suite(logic, service = serviceSource) {
             assert.ok(Buffer.byteLength(JSON.stringify(values.profiles)) <= logic.STATUS_DATA_BYTES);
         }
     }
-    // Only the sign-in owner can warn while the list and local profile
-    // operations have no usable rows. Read the actual Callout binding.
     const unavailable = logic.compose(logic.list(1, ""), {}, {}, {}, null, "profile error");
-    const view = { localProblem: "local profile error" };
-    bindProperty(bodySource, view, "answering");
-    bindProperty(bodySource, view, "calloutProblem");
-    const callout = /objectName: "vpn-problem"[\s\S]*?visible: ([^\n]+)[\s\S]*?text: ([^\n]+)/.exec(bodySource);
-    assert.ok(callout);
-    const displayed = new Function("root", "const text = " + callout[2] + "; return (" + callout[1] + ") ? text : '';");
     for (const portal of ["reconnect-failed", "unconfirmed", "idle"]) {
         const problem = logic.nordPortalProblem(portal);
         publish(shell, logic.connection(unavailable), unavailable, logic, logic.killSwitchState(undefined, { kind: "reading" }, null, false, ""), undefined, { portal, problem });
-        view.profiles = values.profiles;
-        assert.equal(displayed(view), problem, portal + " with an unavailable profile list");
+        noticeSuite(bodySource, values.profiles, problem);
     }
     // The kill switch's entries publish through the same callback, the
     // step only once the step's first probe answered.
@@ -3143,6 +3170,18 @@ function nordPortalSuite(logic, source = portalSource) {
 }
 
 suite(load(file, commons));
+const portalFailure = { state: "no-answer", problem: "portal warning" };
+for (const [before, after] of [
+    ['text: retry && root.calloutProblem === "" ? "NetworkManager did not answer." : root.calloutProblem', 'text: retry ? "NetworkManager did not answer." : root.calloutProblem'],
+    ['title: retry && root.calloutProblem !== "" ? "NetworkManager did not answer." : ""', 'title: ""'],
+    ['linkText: retry ? "Try again" : ""', 'linkText: ""'],
+    ['onActivated: root.answered(root.shell.ipc.call("refresh", ""), "VGS could not refresh VPN profiles.")', 'onActivated: root.answered("ok")'],
+    ['readonly property bool retry: root.expanded && root.profiles.state === "no-answer"', 'readonly property bool retry: false']
+]) {
+    assert.ok(bodySource.includes(before), before);
+    assert.throws(() => noticeSuite(bodySource.replace(before, after), portalFailure, portalFailure.problem), { code: "ERR_ASSERTION" }, before);
+}
+console.log("vpn-logic: control=portal notice and NetworkManager retry red");
 killRuleWarningSuite(load(file, commons));
 portalLifetimeSuite(load(file, commons));
 nordPortalSuite(load(file, commons));

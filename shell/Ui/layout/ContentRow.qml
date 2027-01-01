@@ -68,7 +68,10 @@ ListItem {
     signal actionTriggered(var action)
     signal menuActionTriggered(var action)
 
-    readonly property bool stacked: status !== "" || detail !== "" || actions.length > 0 || endActions.length > 0
+    // An end control alone adds no line. Keep a divided one-line entry's
+    // baseline fixed by letting ListItem centre its line box.
+    readonly property bool stacked: status !== "" || detail !== "" || actions.length > 0
+        || endActions.length > 0 && (!divided || secondary !== "")
     // What the control at the row's end offers.
     readonly property var endActions: removeAction === null ? menuActions : menuActions.concat([removeAction])
     readonly property real stackPad: Theme.listItem.paddingX
@@ -140,13 +143,9 @@ ListItem {
     readonly property real passiveBottom: 2 * stackPad - passiveTop - headInkAbove
     // undefined resets a padding to the control's own, as on a plain row:
     // https://doc.qt.io/qt-6/qml-qtquick-controls-control.html#topPadding-prop
-    // An end control alone adds no line. Centre the ink within the same
-    // total padding as a plain row, even when a name has descenders.
-    readonly property bool menuOnly: divided && stacked && !stackShown
-    topPadding: !stacked ? undefined : menuOnly ? Math.round(Theme.listItem.paddingY + (headInkBelow - headInkAbove) / 2)
-        : plated || divided ? stackPad - Math.floor(headInkAbove) : passiveTop
-    bottomPadding: !stacked ? undefined : menuOnly ? 2 * Theme.listItem.paddingY - topPadding
-        : plated || divided ? stackSpan + stackPad - Math.floor(endInkBelow) : Math.round(stackSpan + passiveBottom - endInkBelow)
+    topPadding: !stacked ? undefined : plated || divided ? stackPad - Math.floor(headInkAbove) : passiveTop
+    bottomPadding: !stacked ? undefined : plated || divided ? stackSpan + stackPad - Math.floor(endInkBelow)
+        : Math.round(stackSpan + passiveBottom - endInkBelow)
 
     onStatusToneChanged: if (["", "success", "info", "warning", "danger"].indexOf(statusTone) === -1) console.error("ContentRow: statusTone " + JSON.stringify(statusTone) + " is not one of \"\", success, info, warning, danger")
 

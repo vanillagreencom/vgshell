@@ -7,7 +7,8 @@ scene_remote-desktop_ships() { ships_plugin vgs.system vgs.remote-desktop; }
 # raised by one grim frame, and SSH off, as the fakes' systemctl answers
 # for sshd.service. Shots: the indicator, its tooltip, System Settings ›
 # Remote desktop and the plugin's Settings tab while the session runs, the
-# bar idle and the pane with nobody viewing once it ended, then Settings
+# bar idle and the pane with nobody viewing, first with SSH off then on,
+# then Settings
 # with hosting off while the core reads pending-restart. No gliff runs;
 # the session ends and the plugin is turned off after.
 rd_shot_set() {
@@ -66,7 +67,17 @@ scene_remote-desktop() { # MODE
   park_pointer
   expect "System Settings opens Remote desktop" ok ipc shell summon window vgs.system '{"pane":"vgs.remote-desktop"}'
   expect_poll "System Settings mounts Remote desktop" '["vgs.remote-desktop"]' window_panes
+  expect_poll "Hosting reports the stopped SSH service" '"needed"' ipc smoke readInstance service vgs.remote-desktop ssh
   take "remote-desktop-$1-pane"
+  if tree_has shell/plugins/vgs.remote-desktop/Pane.qml 'EntryList {'; then
+    expect_poll "The computer list has its first host" true ipc smoke readMatchingDescendant window vgs.remote-desktop NavigationRow text px13 visible
+    ipc smoke revealText window vgs.system NavigationRow px13 >/dev/null || fail "The first host did not scroll into view"
+    click_in 'window:System Settings' window vgs.remote-desktop NavigationRow px13 || fail "The first host did not open"
+    expect_poll "The computer editor opens" true ipc smoke readMatchingDescendant window vgs.remote-desktop SettingField key host visible
+    ipc smoke revealText window vgs.system Field Computer >/dev/null || fail "The computer field did not scroll into view"
+    park_pointer
+    take "remote-desktop-$1-pane-computer"
+  fi
   expect "System Settings closes after Remote desktop" ok ipc shell hide window vgs.system
   rd_shot_page "remote-desktop-$1-settings"
   kill -TERM -- "$pid" 2>/dev/null || true
@@ -77,6 +88,12 @@ scene_remote-desktop() { # MODE
   expect "System Settings opens Remote desktop with nobody viewing" ok ipc shell summon window vgs.system '{"pane":"vgs.remote-desktop"}'
   expect_poll "System Settings mounts Remote desktop with nobody viewing" '["vgs.remote-desktop"]' window_panes
   take "remote-desktop-$1-pane-idle"
+  device_reply systemctl 0 "" is-active --quiet sshd.service
+  tree_rescan "the remote desktop shot reads SSH on"
+  expect_poll "Hosting reads SSH on" '"ready"' ipc smoke readInstance service vgs.remote-desktop ssh
+  expect_poll "Hosting clears the warning" '""' ipc smoke readInstance service vgs.remote-desktop hostingProblem
+  park_pointer
+  take "remote-desktop-$1-pane-ssh-on"
   expect "System Settings closes with nobody viewing" ok ipc shell hide window vgs.system
   rd_shot_set hosting false
   expect_poll "hosting off reads pending-restart" '"pending-restart"' ipc smoke readInstance service vgs.remote-desktop permission

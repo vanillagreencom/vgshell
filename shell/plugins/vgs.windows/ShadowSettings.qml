@@ -32,7 +32,7 @@ GroupList {
     }
 
     SourceSwitch {
-        label: "Use theme default"
+        label: "Use theme shadows"
         visible: root.shell !== null
         onMode: "theme"
         offMode: "custom"

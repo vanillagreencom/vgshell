@@ -316,10 +316,25 @@ else
   rd_connect_table
 fi
 
+rd_hosting_warning() {
+  local warning
+  warning="$(ipc smoke readMatchingDescendant window vgs.remote-desktop Field label Hosting error)" || return 1
+  ipc smoke statusValues "$rd_id" | py_reply 'import json,sys
+v=json.load(sys.stdin)
+print(json.dumps(v.get("hostingProblem") is not None and v["hostingProblem"] == json.loads(sys.argv[1])))' "$warning"
+}
+
 # Set up sign-in: the pane hands the terminal the script and the host.
 forget_record
 expect "System Settings opens Remote desktop" ok ipc shell summon window vgs.system '{"pane":"vgs.remote-desktop"}'
-click_item window:"System Settings" window vgs.system RowAction "Set up sign-in" || fail "the click on Set up sign-in failed"
+expect_poll "the first computer appears" true ipc smoke readMatchingDescendant window vgs.remote-desktop NavigationRow text smoke-beta visible
+ipc smoke revealText window vgs.system NavigationRow smoke-beta >/dev/null || fail "the first computer did not scroll into view"
+expect_poll "Hosting shows its SSH warning" true rd_hosting_warning
+expect "the closed computer has no editor" absent ipc smoke readMatchingDescendant window vgs.remote-desktop SettingField key host visible
+expect "the computer offers Connect before opening" true ipc smoke readMatchingDescendant window vgs.remote-desktop RowAction text Connect visible
+expect_poll "the computer shows its sign-in action" true ipc smoke readMatchingDescendant window vgs.remote-desktop RowAction text "Set up sign-in" visible
+ipc smoke revealText window vgs.system RowAction "Set up sign-in" >/dev/null || fail "the sign-in action did not scroll into view"
+click_scoped_in 'window:System Settings' window vgs.remote-desktop NavigationRow smoke-beta RowAction "Set up sign-in" || fail "the click on Set up sign-in failed"
 expect_poll "Set up sign-in hands the terminal the sign-in script and the first computer" "$(words vgs.remote-desktop/sign-in tui/sign-in.sh smoke-beta)" recorded_tail
 expect "System Settings closes" ok ipc shell hide window vgs.system
 

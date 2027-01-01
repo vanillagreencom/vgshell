@@ -30,12 +30,12 @@
     "automaticHdr": false
   },
   "schema": {
-    "primaryOutput": {"type": "string", "label": "Primary display", "optionsFrom": "primaryOutputs", "info": "The login form uses this display.\nIf it is disconnected, off or mirroring, the form uses another display until this one is available.", "group": "Displays"},
-    "vrr": {"type": "number", "label": "Variable refresh rate", "description": "Applies to all capable displays", "min": 0, "max": 3, "step": 1, "presets": [{"value": 0, "label": "Off"}, {"value": 1, "label": "On"}, {"value": 2, "label": "Fullscreen only"}, {"value": 3, "label": "Fullscreen game or video"}], "group": "Displays"},
-    "automaticHdr": {"type": "boolean", "label": "Automatic HDR", "description": "Turns HDR on only for HDR content on a supported display", "shownWhen": "hdrDisplay", "group": "Displays"},
-    "brightnessStep": {"type": "number", "label": "Key and scroll step", "info": "Each brightness key press or bar scroll changes the level by this amount.\nChange the current level in [Displays](page:vgs.displays).", "min": 1, "max": 25, "step": 1, "unit": "%", "group": "Brightness"},
-    "keysTarget": {"type": "enum", "label": "Brightness keys change", "options": [{"value": "focused", "label": "Focused display"}, {"value": "all", "label": "All displays"}], "group": "Brightness"},
-    "linked": {"type": "boolean", "label": "Link displays", "info": "Changing brightness moves every display by the same amount.", "group": "Brightness"},
+    "primaryOutput": {"page": "vgs.displays", "type": "string", "label": "Primary display", "optionsFrom": "primaryOutputs", "info": "The login form uses this display.\nIf it is disconnected, off or mirroring, the form uses another display until this one is available.", "group": "Displays"},
+    "vrr": {"page": "vgs.displays", "type": "number", "label": "Variable refresh rate", "description": "Applies to all capable displays", "min": 0, "max": 3, "step": 1, "presets": [{"value": 0, "label": "Off"}, {"value": 1, "label": "On"}, {"value": 2, "label": "Fullscreen only"}, {"value": 3, "label": "Fullscreen game or video"}], "group": "Displays"},
+    "automaticHdr": {"page": "vgs.displays", "type": "boolean", "label": "Automatic HDR", "info": "Turns HDR on only for HDR content on a supported display.", "shownWhen": "hdrDisplay", "group": "Displays"},
+    "brightnessStep": {"page": "vgs.displays", "type": "number", "label": "Key and scroll step", "info": "Each brightness key press or bar scroll changes the level by this amount.", "min": 1, "max": 25, "step": 1, "unit": "%", "group": "Brightness"},
+    "keysTarget": {"page": "vgs.displays", "type": "enum", "label": "Brightness keys change", "options": [{"value": "focused", "label": "Focused display"}, {"value": "all", "label": "All displays"}], "group": "Brightness"},
+    "linked": {"page": "vgs.displays", "type": "boolean", "label": "Link displays", "info": "Changing brightness moves every display by the same amount.", "group": "Brightness"},
     "dimAfterSeconds": {"page": "vgs.power", "type": "number", "label": "Dim displays after", "min": 0, "max": 3600, "step": 10, "unit": "seconds", "allowCustom": true, "presets": [{"value": 0, "label": "Never"}, {"value": 60}, {"value": 120}, {"value": 300}, {"value": 600}], "group": "Dimming"},
     "dimPercent": {"page": "vgs.power", "type": "number", "label": "Dimmed brightness", "min": 1, "max": 90, "step": 1, "unit": "%", "allowCustom": true, "presets": [{"value": 10}, {"value": 20}, {"value": 30}, {"value": 40}, {"value": 50}], "group": "Dimming"}
   },

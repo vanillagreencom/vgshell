@@ -9,7 +9,7 @@
   "icon": "type",
   "kinds": ["pane"],
   "entryPoints": { "pane": "Pane.qml" },
-  "capabilities": ["appearance"],
+  "capabilities": ["appearance", "surfaces"],
   "requirements": [
     {
       "command": "fc-list",

@@ -341,20 +341,39 @@ net_row_view() {
   python3 -c 'import json,sys; r,v,fade=map(json.loads,sys.argv[1:]); box=v["box"]; print("whole" if r[1] >= box[1]+fade and r[1]+r[3] <= box[1]+box[3]-fade else "cut row=%s view=%s" % (r,box))' "$row" "$view" "$fade"
 }
 net_row_shown() { local shown; shown="$(net_row_view "$@")" || return 1; printf '%s\n' "${shown%% *}"; }
-# net_scroll_away: the open details' page scrolled up to Hotspot, its new
-# place in net_away; net_scrolled is `kept` while the page stands there. A
-# state word fails, so an unread page never counts as moved.
-net_page_at() {
-  local at
-  at="$(ipc smoke viewHolding window vgs.system 'VGS Smoke Wi-Fi' | py_reply 'import json,sys; print(float(json.load(sys.stdin)["contentY"]))')" || return 1
-  [[ $at =~ ^[0-9]+([.][0-9]+)?$ ]] || return 1
-  printf '%s\n' "$at"
-}
+# The Hotspot reveal targets a third of the view, which can leave a
+# fractional offset. Qt rounds that offset on relayout (offscreen Network
+# pane, Qt 6.12.1), so start on a whole pixel. The saved page loses the
+# addresses and can clamp the offset at its new end.
 net_scroll_away() {
-  ipc smoke revealText window vgs.system SectionHeader Hotspot >/dev/null || return 1
-  net_away="$(net_page_at)"
+  local target actual
+  target="$(ipc smoke revealText window vgs.system Field Hotspot)" || return 1
+  [[ $target =~ ^[0-9]+([.][0-9]+)?$ ]] || return 1
+  net_away="${target%%.*}"
+  [[ $net_away != 0 ]] || return 1
+  actual="$(ipc smoke setViewY window vgs.system 'VGS Smoke Wi-Fi' "$net_away")" || return 1
+  [[ $actual == "$net_away" ]] || return 1
+  net_scroll_at away || return 1
+  [[ $net_y == "$net_away" ]]
 }
-net_scrolled() { local now; now="$(net_page_at)" || return 1; if [[ $now == "$net_away" ]]; then echo kept; else echo moved; fi; }
+net_scroll_at() {
+  local view position
+  view="$(ipc smoke viewHolding window vgs.system 'VGS Smoke Wi-Fi')" || return 1
+  printf 'network: scroll %s %s\n' "$1" "$view"
+  [[ $view == \{* ]] || return 1
+  position="$(python3 -c 'import json,sys
+v=json.loads(sys.argv[1])
+y, height, page = (v[k] for k in ("contentY", "height", "contentHeight"))
+if any(type(n) not in (int, float) for n in (y, height, page)): sys.exit(1)
+if not (0 <= y <= page-height and height > 0): sys.exit(1)
+print(format(y, ".17g"), format(min(int(sys.argv[2]), page-height), ".17g"))' "$view" "$net_away")" || return 1
+  net_y="${position%% *}"
+  net_limit="${position#* }"
+}
+net_scrolled() {
+  net_scroll_at joined >&2 || return 1
+  if [[ $net_y == "$net_saved_y" ]]; then echo kept; else echo moved; fi
+}
 # net_list_height HOST: the Wi-Fi list's height. A state word fails, so two
 # absent lists never read as the same height.
 net_list_height() {
@@ -461,7 +480,7 @@ net_hotspot_exercise() {
   expect_poll "the switch reads the restarted hotspot" true net_hotspot_checked
   net_expect_fixture "NetworkManager stops the hotspot outside the shell" hotspot-drop || return 1
   expect_poll "the switch follows an external NetworkManager stop" false net_hotspot_checked
-  expect_poll "the settings button also follows NetworkManager's stop" '"Start"' net_hotspot_view window Button action text
+  expect_poll "the settings button also follows NetworkManager's stop" '"Set up"' net_hotspot_view window Button action text
   expect "the hotspot sees a single-radio card" ok net_hotspot_step ready single-radio
   expect_poll "the station drop warning is available before start" True net_hotspot_has_reason warning
   expect_poll "the Settings group shows the station drop warning" true net_hotspot_view window Label warning visible
@@ -470,7 +489,7 @@ net_hotspot_exercise() {
   expect_poll "the refusal explains the firewall restriction" True net_hotspot_has_reason disabledReason
   expect_poll "the Settings group shows the firewall restriction" true net_hotspot_view window Label warning visible
   expect_poll "the flyout shows the firewall restriction" true net_hotspot_view panel Label warning visible
-  expect_poll "the Settings Start button is disabled for the firewall refusal" false net_hotspot_view window Button action enabled
+  expect_poll "the Settings setup button is disabled for the firewall refusal" false net_hotspot_view window Button action enabled
   expect_poll "the flyout switch is disabled for the firewall refusal" false net_hotspot_view panel Switch toggle enabled
   expect "the firewall refusal keeps the hotspot stopped" '[1, true, false, 2, true]' net_fixture hotspot-reading
 }
@@ -651,21 +670,18 @@ expect_poll "Network's pane is mounted" shown net_shown window
 expect "the pane receives its payload" '{"source":"smoke"}' ipc smoke readInstance window vgs.network payload
 expect_poll "the pane owns one scan lease" '{"leases":1,"device":"wlan0","scanning":true}' ipc smoke networkScan
 
-# Auto-join still writes the mock device while the header remains closed.
-# The scope rejects the old layout, where the switch is below the row.
+# The saved network's menu writes the mock device while details stay closed.
 net_wifi_autojoin() { net_snapshot | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)["network"]["wifiAutoconnect"]))'; }
 net_wifi_autojoin_click() {
-  local rect x y
-  rect="$(ipc smoke scopedWindowGeometry window vgs.network NavigationRow wlan0 Switch 'Auto-join')" || return 1
-  [[ $rect == \[* ]] || return 1
-  read -r x y < <(at_centre 'window:System Settings' "$rect") || return 1
-  hover "$((x + 1))" "$y" || return 1
-  click "$x" "$y"
+  click_item 'scoped:System Settings' window vgs.network DeviceRow 'VGS Smoke Wi-Fi' IconButton 'More actions' || return 1
+  expect_poll "the saved network menu opens" '[null]' net_menu_selection window || return 1
+  net_click_entry 'Auto-join'
 }
 if net_autojoin="$(net_wifi_autojoin)" && [[ $net_autojoin == true || $net_autojoin == false ]]; then
   if [[ $net_autojoin == true ]]; then net_inverted=false; else net_inverted=true; fi
-  ipc smoke revealScopedText window vgs.system NavigationRow wlan0 Switch 'Auto-join' | py_reply 'import json,sys; json.load(sys.stdin)' || fail "Auto-join did not scroll into view"
-  net_wifi_autojoin_click || fail "the Wi-Fi device row has no clickable Auto-join switch"
+  ipc smoke revealText window vgs.system DeviceRow 'VGS Smoke Wi-Fi' >/dev/null || fail "The saved network did not scroll into view"
+  expect "the device has no duplicate Auto-join switch" false ipc smoke readMatchingDescendant window vgs.network Switch objectName network-autojoin visible
+  net_wifi_autojoin_click || fail "The saved network menu has no Auto-join action"
   expect_poll "Auto-join writes the Wi-Fi device" "$net_inverted" net_wifi_autojoin
   expect "Auto-join leaves the details closed" '""' ipc smoke readDescendant window vgs.network NetworkBody openDetails
   net_wifi_autojoin_click || fail "the Auto-join setting could not be restored"
@@ -934,7 +950,7 @@ net_join_result() {
   else py_reply 'import json,sys; r=json.load(sys.stdin); print("closed" if r=="absent" else r["kind"])' <<<"$reply"
   fi
 }
-net_other_reveal() { ipc smoke revealText window vgs.system Button 'Other Network…' | py_reply 'import json,sys; json.load(sys.stdin); print("scrolled")'; }
+net_other_reveal() { ipc smoke revealText window vgs.system Button 'Other network…' | py_reply 'import json,sys; json.load(sys.stdin); print("scrolled")'; }
 net_join_cancel_reveal() { ipc smoke revealText window vgs.system Button Cancel | py_reply 'import json,sys; json.load(sys.stdin); print("scrolled")'; }
 net_join_record() { python3 - "$net_join_dir/calls" "$net_join_dir/world.json" "${1:-Hidden smoke Wi-Fi}" "${2:-yes}" "${3:-psk}" "${4:-}" "${5:-}" <<'PYJOINCALLS'
 import json,pathlib,sys,uuid
@@ -961,7 +977,7 @@ else:
 PYJOINCALLS
 }
 expect "Other Network scrolls into view" scrolled net_other_reveal
-click_in 'window:System Settings' window vgs.network Button 'Other Network…' || fail "Other Network could not be opened"
+click_in 'window:System Settings' window vgs.network Button 'Other network…' || fail "Other Network could not be opened"
 expect_poll "Other Network opens its hidden form" idle net_join_result
 expect "the hidden password field is masked" 2 ipc smoke readMatchingDescendant window vgs.network TextField objectName network-join-password echoMode
 expect "the hidden form selects personal security" false ipc smoke readDescendant window vgs.network NetworkJoin enterprise
@@ -991,7 +1007,7 @@ net_join_close_test() { # RECORD OPERATION [form|device|disable|rebuild]
 rm -f -- "${net_join_dir:?}/calls" "${net_join_dir:?}/ready"
 net_join_world 802-11-wireless-security.psk hold
 expect "Other Network is revealed for its close test" scrolled net_other_reveal
-click_in 'window:System Settings' window vgs.network Button 'Other Network…' || fail "the close test form could not open"
+click_in 'window:System Settings' window vgs.network Button 'Other network…' || fail "the close test form could not open"
 expect_poll "the close test takes focus" true ipc smoke activeFocusWithin window vgs.network NetworkJoin
 type_keys 'Hidden smoke Wi-Fi'
 type_keys -k Tab
@@ -1098,7 +1114,7 @@ click_item 'window:System Settings' window vgs.network DeviceRow "$net_enterpris
 else
 net_enterprise_name='Hidden enterprise Wi-Fi'
 expect "Other Network is revealed for enterprise input" scrolled net_other_reveal
-click_in 'window:System Settings' window vgs.network Button 'Other Network…' || fail "the hidden enterprise form could not open"
+click_in 'window:System Settings' window vgs.network Button 'Other network…' || fail "the hidden enterprise form could not open"
 expect_poll "the hidden enterprise form takes focus" true ipc smoke activeFocusWithin window vgs.network NetworkJoin
 type_keys "$net_enterprise_name"
 net_join_choose 'WPA/WPA2 Personal' security -k Down || { net_enterprise_abandon; return 0; }
@@ -1472,6 +1488,9 @@ net_scroll_away || fail "the joined network's page did not scroll away from its 
 expect "the joined network leaves under its details" ok net_do disconnect
 expect_poll "a disconnect drops the connection's addresses" "{\"visible\":true,\"rows\":[$net_saved_facts]}" ipc smoke networkDetails window
 expect_poll "the disconnect releases the operation" idle net_action
+net_scroll_at saved || return 1
+expect "the saved page keeps the scroll position up to its new end" "$net_limit" printf '%s\n' "$net_y"
+net_saved_y="$net_y"
 # The new connection has its own address, so the old reading cannot pass.
 net_address_reply 192.0.2.3
 expect "the network joins again under its details" ok net_do connect
@@ -1496,9 +1515,18 @@ net_expect_fixture "normal forgetting is restored" normal || return 1
 type_keys -k Delete
 expect_poll "Delete forgets the Wi-Fi profile" False net_known
 net_expect_fixture "the joined activation disconnects after forget" drop-active || return 1
+expect_poll "the device offers Auto-join without a saved network" true ipc smoke readMatchingDescendant window vgs.network Switch objectName network-autojoin visible
 expect "radio off uses the in-process control" ok ipc vgs.network invoke action '{"kind":"radio"}'
 expect_poll "the radio is off" False net_radio
 expect_poll "radio-off has its own state" '"radio-off"' net_state
+expect_poll "the Wi-Fi device offers Auto-join with the radio off" true ipc smoke readMatchingDescendant window vgs.network Switch objectName network-autojoin visible
+net_autojoin="$(net_wifi_autojoin)" || return 1
+if [[ $net_autojoin == true ]]; then net_inverted=false; else net_inverted=true; fi
+ipc smoke revealScopedText window vgs.system NavigationRow wlan0 Switch 'Auto-join' >/dev/null || fail "the device setting did not scroll into view"
+click_scoped_in 'window:System Settings' window vgs.network NavigationRow wlan0 Switch 'Auto-join' || fail "the device switch did not take the click"
+expect_poll "the device switch writes Auto-join with Wi-Fi off" "$net_inverted" net_wifi_autojoin
+click_scoped_in 'window:System Settings' window vgs.network NavigationRow wlan0 Switch 'Auto-join' || fail "the device switch could not be restored"
+expect_poll "the device switch restores Auto-join" "$net_autojoin" net_wifi_autojoin
 expect "radio on restores the fake radio" ok ipc vgs.network invoke action '{"kind":"radio"}'
 expect_poll "the radio is on" True net_radio
 type_keys -k Escape
@@ -1508,6 +1536,17 @@ expect_poll "Escape closes System after the keyboard path" hidden net_shown wind
 hypr_lua_restore network || fail "hyprland.lua is put back after the Network keyboard path"
 expect "the nested instance reloads hyprland.lua as the row found it" ok hypr reload config-only
 
+device_reply systemctl 1 "" show --property=LoadState --property=ActiveState NetworkManager.service
+expect "the failed service probe refreshes" ok net_refresh
+expect_poll "the failed service probe reports unavailable" '"unavailable"' net_state
+expect "Network opens with the service unavailable" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
+expect_poll "the disconnected icon field stays visible" true ipc smoke readMatchingDescendant window vgs.network Field label "Show disconnected icon" visible
+ipc smoke revealText window vgs.system Field "Show disconnected icon" >/dev/null || fail "the disconnected icon setting did not scroll into view"
+click_scoped_in 'window:System Settings' window vgs.network Field "Show disconnected icon" Switch "" || fail "the disconnected icon switch did not take the click"
+expect_poll "the disconnected icon setting changes without NetworkManager" false ipc smoke readMatchingDescendant window vgs.network Switch objectName network-show-disconnected checked
+click_scoped_in 'window:System Settings' window vgs.network Field "Show disconnected icon" Switch "" || fail "the disconnected icon switch could not be restored"
+expect_poll "the disconnected icon setting is restored" true ipc smoke readMatchingDescendant window vgs.network Switch objectName network-show-disconnected checked
+expect "System closes after the failed probe" ok ipc shell hide window vgs.system
 net_unit $'LoadState=not-found\nActiveState=inactive'
 expect "the absence probe refreshes" ok net_refresh
 expect_poll "absent is distinct from stopped" '"absent"' net_state
@@ -1980,6 +2019,8 @@ net_open_height="$(net_list_height window)" || net_open_height=unread
 net_scroll_away || fail "the details controls' page did not scroll away from its details"
 net_expect_fixture "the details controls' network is left" drop-active || return 1
 expect_poll "the details controls draw the left network's facts" "{\"visible\":true,\"rows\":[$net_saved_facts]}" ipc smoke networkDetails window
+net_scroll_at saved || return 1
+net_saved_y="$net_y"
 net_address_reply 192.0.2.3
 expect "the details controls join the network again" ok net_activate
 expect_poll "control: a reading that outlives its connection draws the old address" "{\"visible\":true,\"rows\":[$net_joined_facts]}" ipc smoke networkDetails window

@@ -7,8 +7,8 @@ import qs.Ui
 // launcher and notification cards, with a preview of controls of several
 // sizes, since one value rounds a small part to a pill before a large one.
 // The slider runs between the bounds the `appearance` capability lends and
-// shows no number: the value is a corner at a 32 px reference no part may
-// draw, so the row says only whether the theme's corners are square.
+// shows the shape, since the saved corner is a reference for controls of
+// many sizes and does not give their actual radius.
 FocusScope {
     id: root
 
@@ -27,7 +27,7 @@ FocusScope {
     function close() {}
 
     function answer(reply) {
-        problem = reply === "ok" ? "" : "VGS could not save this setting.";
+        problem = reply === "ok" ? "" : "Could not save. Try again.";
         if (reply !== "ok") console.warn("ui: appearance " + reply);
     }
 
@@ -64,7 +64,7 @@ FocusScope {
                     id: radius
                     from: root.appearance === null ? 0 : root.appearance.keys.controlRadius.min
                     to: root.appearance === null ? 0 : root.appearance.keys.controlRadius.max
-                    showsReading: false
+                    formatValue: value => value === 0 ? "Square" : "Rounded"
                     accessibleName: radiusRow.label
                     shown: radiusRow.shownValue === undefined ? 0 : radiusRow.shownValue
                     onSaved: value => root.answer(root.shell.appearance.set("controlRadius", Math.round(value)))

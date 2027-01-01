@@ -50,13 +50,13 @@ function verify(logic) {
         { key: "elan-touchpad", text: "elan-touchpad", secondary: "Touchpad", icon: "touchpad" }
     ], "deviceRows: rows");
     same(logic.statusValue(DEVICES), { hasTouchpad: true, devices: logic.deviceRows(DEVICES) }, "statusValue: data entry");
-    same([logic.valueText("sensitivity", 0.25), logic.valueText("scrollFactor", 0.25)], ["+0.25×", "0.25×"], "valueText: pointer speed and a factor read as their rows do");
-    same([logic.valueText("sensitivity", -0.5), logic.valueText("scrollFactor", 1.5), logic.valueText("naturalScroll", true), logic.valueText("leftHanded", false), logic.valueText("accelProfile", "flat")], ["-0.50×", "1.50×", "on", "off", "flat"], "valueText: each value as its row shows it");
-    assert.equal(logic.pointerSpeedText(0.25), "+0.25×", "pointerSpeedText: positive");
-    assert.equal(logic.pointerSpeedText(-0.5), "-0.50×", "pointerSpeedText: negative");
-    assert.equal(logic.pointerSpeedText("x"), "0.00×", "pointerSpeedText: bad");
+    same([logic.valueText("sensitivity", 0.25), logic.valueText("scrollFactor", 0.25)], ["+0.25", "0.25×"], "valueText: pointer speed and a factor read as their rows do");
+    same([logic.valueText("sensitivity", -0.5), logic.valueText("scrollFactor", 1.5), logic.valueText("naturalScroll", true), logic.valueText("leftHanded", false), logic.valueText("accelProfile", "flat")], ["-0.5", "1.5×", "on", "off", "flat"], "valueText: each value as its row shows it");
+    assert.equal(logic.pointerSpeedText(0.25), "+0.25", "pointerSpeedText: positive");
+    assert.equal(logic.pointerSpeedText(-0.5), "-0.5", "pointerSpeedText: negative");
+    assert.equal(logic.pointerSpeedText("x"), "0", "pointerSpeedText: bad");
     assert.equal(logic.factorText(1.25), "1.25×", "factorText: value");
-    assert.equal(logic.factorText("x"), "1.00×", "factorText: bad");
+    assert.equal(logic.factorText("x"), "1×", "factorText: bad");
     assert.equal(logic.profileIndex("flat"), 1, "profileIndex: flat");
     assert.equal(logic.profileIndex("adaptive"), 0, "profileIndex: adaptive");
     assert.equal(logic.profileAt(1), "flat", "profileAt: flat");
@@ -71,7 +71,7 @@ const CONTROLS = [
     ["status carries touchpad flag", `return { hasTouchpad: hasTouchpad(devices), devices: rows };`, `return { hasTouchpad: false, devices: rows };`],
     ["a switch value reads on or off", `if (typeof value === "boolean") return value ? "on" : "off";`, `if (typeof value === "boolean") return String(value);`],
     ["pointer speed reads as its row does", `return key === "sensitivity" ? pointerSpeedText(value) : factorText(value);`, `return factorText(value);`],
-    ["pointer speed sign", `return (n > 0 ? "+" : "") + n.toFixed(2) + "×";`, `return n.toFixed(2) + "×";`],
+    ["pointer speed sign", `return (n > 0 ? "+" : "") + String(Math.round(n * 100) / 100);`, `return String(Math.round(n * 100) / 100);`],
     ["factor default", `if (!isFinite(n)) n = 1;`, `if (!isFinite(n)) n = 0;`],
     ["profile index", `return value === "flat" ? 1 : 0;`, `return 0;`],
     ["profile value", `return index === 1 ? "flat" : "adaptive";`, `return "adaptive";`]

@@ -75,6 +75,12 @@ tailscale_section_shots() { # MODE DIR
 
   if [[ -f $dir/original-helper ]]; then tailscale_second_shots window "$mode" "$dir"; fi
 
+  device_reply tailscale 1 "" status --json
+  expect "the section reads a failed request" ok ipc vgs.tailscale invoke refresh ""
+  expect_poll "the section shows the retry action" '"Try again"' tailscale_section_named Callout tailscale-problem linkText
+  tailscale_section_top >/dev/null
+  tailscale_section_take "$mode" no-answer "System Settings › Tailscale · Try again"
+
   device_reply tailscale 0 "$(<"$(tailscale_fixture logged-out.json)")" status --json
   device_reply tailscale 0 "$(<"$(tailscale_fixture accounts-signed-out.json)")" switch --list --json
   expect "the section reads signed out" ok ipc vgs.tailscale invoke refresh ""

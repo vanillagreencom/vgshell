@@ -1,6 +1,6 @@
 # Sourced by scripts/sandbox-shots.sh.
 
-scene_packages_ships() { ships_plugin vgs.system vgs.packages; }
+scene_packages_ships() { ships_plugin vgs.system vgs.packages vgs.updates; }
 
 scene_packages() { # MODE
   local mode="$1" was
@@ -22,6 +22,7 @@ scene_packages() { # MODE
   expect_poll "no requirement notice covers Packages" 0 layer_count vgs:notice
   park_pointer
   take "packages-$mode-updates"
+  # Both revisions use this label at the end of the review group.
   ipc smoke revealText window vgs.system Field 'Review command' >/dev/null || { fail "Packages could not reveal Review command"; return; }
   park_pointer
   take "packages-$mode-agent-review"

@@ -310,16 +310,42 @@ function promptReasonSuite(serviceSource, bodySource) {
     const hint = bodySource.match(/Callout \{\s*objectName: "network-problem"[\s\S]*?visible: ([^\n]*)/);
     const message = bodySource.match(/objectName: "network-prompt-reason"[\s\S]*?text: ([^\n]*)/);
     assert.ok(failed && hint && message);
-    const tone = bodySource.match(/objectName: "network-problem"[^}]*tone: ([^\n]*)/);
-    const readTone = new Function("root", "return " + tone[1]);
-    assert.equal(readTone({ network: { state: "connected" } }), "danger");
-    assert.equal(readTone({ network: { state: "unavailable" } }), "warning");
-    const notice = bodySource.match(/objectName: "network-problem"[^}]*\n            text: ([^\n]*)/);
-    const readNotice = new Function("root", "Logic", "return " + notice[1]);
-    const root = { network: { state: "unavailable", text: "service-state", problem: "action-failure" }, localProblem: "refused-action" };
-    assert.equal(readNotice(root, load(file, commons)), "service-state");
-    root.network.state = "connected";
-    assert.equal(readNotice(root, load(file, commons)), "refused-action");
+    const failure = bodySource.match(/Callout \{\s*id: unavailableNotice[^}]*\}/);
+    const action = bodySource.match(/Callout \{\s*objectName: "network-problem"[^}]*\}/);
+    const content = bodySource.match(/Column \{\s*id: content[^}]*\}/);
+    assert.ok(failure && action && content);
+    const read = (control, key) => {
+        const binding = control[0].match(new RegExp(key + ": ([^\\n]+)"));
+        assert.ok(binding, key);
+        return new Function("root", "Logic", "return " + binding[1]);
+    };
+    const logic = load(file, commons);
+    const root = { network: { state: "unavailable", text: "service-state", problem: "action-failure" },
+        localProblem: "refused-action", shareTarget: null, joinTarget: undefined };
+    const unavailable = bodySource.match(/readonly property bool unavailable: ([^\n]+)/);
+    assert.ok(unavailable);
+    const failedRead = new Function("network", "return " + unavailable[1]);
+    const calls = [];
+    root.shell = { ipc: { call: (...args) => { calls.push(args); return "ok"; } } };
+    root.answered = reply => reply;
+    for (const state of ["unavailable", "connected"]) {
+        root.network.state = state;
+        root.unavailable = failedRead(root.network);
+        assert.equal(read(failure, "visible")(root), state === "unavailable");
+        assert.equal(read(content, "visible")(root), state !== "unavailable");
+        assert.equal(read(failure, "tone")(root), "warning");
+        assert.equal(read(action, "tone")(root), "danger");
+        assert.equal(read(action, "text")(root), "refused-action");
+    }
+    root.network.state = "unavailable";
+    root.unavailable = true;
+    assert.equal(read(failure, "text")(root, logic), root.network.text);
+    assert.equal(read(failure, "title")(root), root.localProblem);
+    root.network.text = "";
+    assert.equal(read(failure, "text")(root, logic), logic.stateText("unavailable"));
+    assert.ok(read(failure, "linkText")(root));
+    read(failure, "onActivated")(root);
+    assert.deepEqual(calls, [["refresh", ""]]);
     const visible = new Function("text", "root", "return " + hint[1]);
     const reasonText = new Function("root", "return " + message[1]);
     for (const known of [true, false]) {
@@ -340,11 +366,26 @@ function promptReasonSuite(serviceSource, bodySource) {
     }
 }
 promptReasonSuite(service, body);
-const problemTone = 'tone: root.network.state === "unavailable" ? "warning" : "danger"';
-assert.equal(body.split(problemTone).length, 2, "control: one network notice tone binding");
-assert.throws(() => promptReasonSuite(service, body.replace(problemTone, problemTone.replace('"danger"', '"warning"'))));
-assert.throws(() => promptReasonSuite(service, body.replace(problemTone, problemTone.replace('"warning"', '"danger"'))));
-assert.throws(() => promptReasonSuite(service, body.replace('root.network.state === "unavailable" ? root.network.text || Logic.stateText("unavailable") : ', '')));
+for (const [control, tone, wrong] of [
+    ['id: unavailableNotice', 'warning', 'danger'],
+    ['objectName: "network-problem"', 'danger', 'warning']
+]) {
+    const binding = new RegExp("(" + control + '[^}]*tone: )"' + tone + '"');
+    const mutant = body.replace(binding, '$1"' + wrong + '"');
+    assert.notEqual(mutant, body);
+    assert.throws(() => promptReasonSuite(service, mutant), { code: "ERR_ASSERTION" });
+}
+for (const [before, after] of [
+    ['visible: root.unavailable', 'visible: false'],
+    ['text: root.network.text || Logic.stateText("unavailable")', 'text: root.localProblem'],
+    ['title: root.localProblem', 'title: ""'],
+    ['visible: !root.unavailable && root.shareTarget', 'visible: root.shareTarget'],
+    ['linkText: "Try again"', 'linkText: ""'],
+    ['onActivated: root.answered(root.shell.ipc.call("refresh", ""))', 'onActivated: root.answered("ok")']
+]) {
+    assert.equal(body.split(before).length, 2, before);
+    assert.throws(() => promptReasonSuite(service, body.replace(before, after)), { code: "ERR_ASSERTION" }, before);
+}
 assert.throws(() => promptReasonSuite(service, body.replace('visible: text !== "" && !root.prompting', 'visible: text !== ""')));
 assert.throws(() => promptReasonSuite(service, body.replace('text: root.network.problem || ""', 'text: ""')));
 const firstTimeReason = service.replace(/(problem = pending\.known \? [^\n]* : )"";/, '$1"unexpected-reason";');
@@ -371,7 +412,7 @@ function joinAdapterSuite(source) {
         [null, "wlan0", true, true, false]
     ]) {
         let clears = 0;
-        const state = { network: { writable: true, wifiInterface: "wlan0", wifiEnabled: true, hasWifi: true },
+        const state = { unavailable: false, network: { writable: true, wifiInterface: "wlan0", wifiEnabled: true, hasWifi: true },
             busy: false, shell: { requirements: { missing: [] } }, joinTarget: undefined, joinInterface: "",
             joinLoader: { item: null }, closeShare() {}, promptKey: "" };
         vm.createContext(state);
@@ -394,10 +435,10 @@ console.log("network-logic: control=adapter binding delivered before close red")
 function initialFocusSuite(source) {
     const binding = source.match(/readonly property Item initialFocus: ([^]*?)\n    readonly property string promptName:/);
     assert.ok(binding);
-    const initialFocus = new Function("prompting", "showHotspot", "expanded", "password", "hotspotName", "radio", "list", "root",
+    const initialFocus = new Function("prompting", "showHotspot", "expanded", "password", "hotspotName", "radio", "list", "root", "unavailable", "unavailableNotice",
         "return " + binding[1]);
     const password = {}, hotspotName = { visible: true, enabled: true }, radio = { visible: true, enabled: true };
-    const list = { visible: true, enabled: true }, root = {};
+    const list = { visible: true, enabled: true }, root = {}, unavailableNotice = { firstStop: {} };
     for (const [name, expanded, prompting, showHotspot, wifi, networks, expected] of [
         ["Settings starts on Wi-Fi", true, false, false, radio, list, radio],
         ["the flyout starts on its list", false, false, false, radio, list, list],
@@ -406,7 +447,8 @@ function initialFocusSuite(source) {
         ["no switch or list", true, false, false, { visible: false, enabled: false }, { visible: false, enabled: true }, root],
         ["hotspot setup", true, false, true, radio, list, hotspotName],
         ["the password prompt takes priority", true, true, true, radio, list, password]
-    ]) assert.equal(initialFocus(prompting, showHotspot, expanded, password, hotspotName, wifi, networks, root), expected, name);
+    ]) assert.equal(initialFocus(prompting, showHotspot, expanded, password, hotspotName, wifi, networks, root, false, unavailableNotice), expected, name);
+    assert.equal(initialFocus(false, false, true, password, hotspotName, radio, list, root, true, unavailableNotice), unavailableNotice.firstStop);
 }
 initialFocusSuite(body);
 assert.throws(() => initialFocusSuite(body.replace("expanded && radio.visible && radio.enabled", "false")));

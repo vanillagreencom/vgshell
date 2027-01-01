@@ -21,4 +21,4 @@ Bluetooth turns Bluetooth on and off, and pairs, connects, renames and forgets y
 
 ## Setup
 
-Hide when off hides the bar icon while Bluetooth is off.
+In Plugins > Bluetooth, turn on Hide icon when off to hide the bar icon while Bluetooth is off.

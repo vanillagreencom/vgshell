@@ -33,7 +33,7 @@
   ],
   "capabilityKinds": {
     "compositor": ["service"],
-    "configure": ["service"],
+    "configure": ["service", "pane"],
     "hyprland": ["service"],
     "ipc": ["service", "pane"],
     "notify": ["service"],
@@ -56,18 +56,19 @@
   },
   "schema": {
     "hosting": {
+      "page": "vgs.remote-desktop",
       "type": "boolean",
       "label": "Hosting",
-      "description": "When off, other computers cannot open a remote desktop to this one; SSH stays as it is",
-      "info": "Other computers connect to this desktop over SSH.\nOn the other computer, use Set up sign-in in Remote desktop to enable key sign-in to this computer.\nWindows marked no_screen_share in your Hyprland configuration stay hidden in all screen captures, including remote sessions.",
+      "description": "When off, no other computer can open a remote desktop to this one",
+      "info": "Turning off hosting leaves SSH settings unchanged. Other computers connect to this desktop over SSH.\nOn the other computer, use Set up sign-in in Remote desktop to enable key sign-in to this computer.\nWindows marked no_screen_share in your Hyprland configuration stay hidden in all screen captures, including remote sessions.",
       "problem": "hostingProblem"
     },
     "profiles": {
+      "page": "vgs.remote-desktop",
       "type": "list",
       "label": "Computers",
       "noun": "computer",
       "summary": ["host", "screen", "window"],
-      "description": "Each computer gets a Connect entry in the launcher",
       "items": {
         "host": {
           "type": "string",

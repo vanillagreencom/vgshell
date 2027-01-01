@@ -19,8 +19,8 @@ Column {
     property var held: null
     readonly property var sources: held !== null ? held : shell === null ? [] : Logic.sources(layoutSource.shownValue || "", variantSource.shownValue || "", shell.hyprland.devices)
     readonly property var variants: catalog.length === 0 ? [] : [{ code: "", name: "Default" }].concat(catalog[Math.min(layoutChoice, catalog.length - 1)].variants)
-    // The first source's menu while there is one to move or remove.
-    readonly property Item firstFocus: sourceList.firstControl !== null ? sourceList.firstControl : layoutPicker
+    // Start at the first source or at Add input source if the list is empty.
+    readonly property Item firstFocus: sourceList.firstControl !== null ? sourceList.firstControl : addRow.focusItem
     // The question a source's Remove asks, shown until it is answered.
     property var question: null
     readonly property Item footer: SaveBar {
@@ -58,11 +58,19 @@ Column {
         const result = Logic.addSource(sources, catalog[layoutChoice].code, variants[variantChoice].code);
         if (!result.ok) { problem = "Use up to four input sources."; return; }
         saveSources(result.rows);
+        if (problem === "") {
+            addRow.expanded = false;
+            addRow.focusItem.forceActiveFocus(Qt.TabFocusReason);
+        }
+    }
+
+    function useSystemLayout() {
+        if (useHyprlandValue("variants") === "ok") useHyprlandValue("layouts");
     }
 
     function setValue(key, value) {
         const reply = shell.configure.set(key, value);
-        problem = reply === "ok" ? "" : "VGS could not save this setting.";
+        problem = reply === "ok" ? "" : "Could not save. Try again.";
         if (reply !== "ok") console.warn("keyboard: configure " + reply);
         return reply;
     }
@@ -85,8 +93,9 @@ Column {
         // Variants share the source-list editor, outside this read-only row.
         if (key === "variants") firstFocus.forceActiveFocus(Qt.TabFocusReason);
         const reply = shell.configure.unset(key);
-        problem = reply === "ok" ? "" : "VGS could not save this setting.";
+        problem = reply === "ok" ? "" : "Could not save. Try again.";
         if (reply !== "ok") console.warn("keyboard: configure " + reply);
+        return reply;
     }
 
     function openHyprlandConfig() {
@@ -109,11 +118,10 @@ Column {
     Section {
         width: parent.width
         title: "Input sources"
-        description: "The list sets the order when you switch layouts."
+        info: "Switch in this order."
         KeyboardRow {
             id: layoutSource
             setting: "layouts"
-            label: "Input sources"
             labelColumn: false
             EntryList {
                 id: sourceList
@@ -122,7 +130,8 @@ Column {
                 width: layoutSource.width
                 rows: Logic.sourceRows(root.sources, root.catalog)
                 onActed: (key, action) => {
-                    if (action.key === "remove") root.saveSources(Logic.removeSource(root.sources, placeOf(key)));
+                    if (action.key === "system") root.useSystemLayout();
+                    else if (action.key === "remove") root.saveSources(Logic.removeSource(root.sources, placeOf(key)));
                     else root.moveSource(key, action.key === "up" ? -1 : 1);
                 }
                 onAsked: question => root.question = question
@@ -142,8 +151,13 @@ Column {
             text: root.catalogStatus.state === "failed" ? "The system layout list could not be read." : "Reading the system layout list…"
             wrapMode: Text.Wrap
         }
-        Section {
-            title: "Add input source"
+        Disclosure {
+            id: addRow
+            objectName: "addInputSource"
+            width: parent.width
+            flush: true
+            iconName: "plus"
+            text: "Add input source"
             GroupList {
                 rowStyle: "settings"
                 FormRow {
@@ -175,19 +189,9 @@ Column {
 
             Button {
                 objectName: "addSource"
-                text: "Add input source"
-                iconName: "plus"
+                text: "Add"
                 enabled: root.catalog.length > 0
                 onClicked: root.addSource()
-            }
-        }
-        RowAction {
-            objectName: "systemLayout"
-            text: "Use system layout"
-            onClicked: {
-                const reply = root.shell.configure.unset("variants");
-                if (reply === "ok") root.shell.configure.unset("layouts");
-                else root.problem = "VGS could not save this setting.";
             }
         }
     }
@@ -256,15 +260,22 @@ Column {
                     // The whole row, so its control ends on the group's edge.
                     width: optionsSource.valueRoom
                     key: "options"
-                    spec: root.shell === null ? ({}) : Object.assign({}, root.shell.manifest.schema.options, { label: "Modifier keys", description: "Separate XKB option names with commas." })
+                    spec: root.shell === null ? ({}) : root.shell.manifest.schema.options
                     value: optionsSource.shownValue
                     onApply: value => root.setValue("options", value)
                 }
             }
+            Label {
+                width: parent.width
+                visible: modifierEditor.customVisible
+                role: "hint"
+                text: "Separate XKB option names with commas."
+                wrapMode: Text.Wrap
+            }
             KeyboardRow {
                 id: numlockSource
                 setting: "numlockByDefault"
-                label: "Startup Num Lock"
+                label: "Num Lock at startup"
                 formatValue: value => value ? "On" : "Off"
                 Switch {
                     checked: root.shell !== null && numlockSource.shownValue === true
@@ -275,15 +286,11 @@ Column {
                     }
                 }
             }
-            FormRow {
-                width: parent.width
-                label: "Shortcuts"
-                RowAction {
-                    text: "Keyboard Shortcuts…"
-                    onClicked: {
-                        const reply = root.shell.run.detached(["vgshell", "ipc", "call", "shell", "summon", "window", "vgs.keyhints", "{}"]);
-                        if (reply !== "ok") root.problem = "VGS could not open Keyboard Shortcuts.";
-                    }
+            RowAction {
+                text: "Keyboard shortcuts…"
+                onClicked: {
+                    const reply = root.shell.run.detached(["vgshell", "ipc", "call", "shell", "summon", "window", "vgs.keyhints", "{}"]);
+                    if (reply !== "ok") root.problem = "VGS could not open Keyboard shortcuts.";
                 }
             }
         }

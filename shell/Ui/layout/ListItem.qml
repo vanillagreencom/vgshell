@@ -82,6 +82,7 @@ T.ItemDelegate {
     property bool secondaryWraps: false
     // Keep metadata subordinate whether or not the plate is on this row.
     property bool preserveMetadataInk: false
+    property string titleInkRole: preserveMetadataInk ? "bodyStrong" : "item"
     // Visual children in Item.data belong to the RowActions positioner.
     // https://doc.qt.io/qt-6/qml-qtquick-item.html#data-prop
     property alias secondaryActions: actions.data
@@ -109,14 +110,20 @@ T.ItemDelegate {
     readonly property bool drawsNoBox: cursor === null && !highlighted
     function contentInkAbove() {
         let top = contentItem.height;
-        for (const child of contentItem.children)
-            if (child.visible && child.width > 0 && child.height > 0) top = Math.min(top, child.y + Theme.inkAbove(child));
+        for (const child of contentItem.children) {
+            if (!child.visible || child.width <= 0 || child.height <= 0) continue;
+            const above = child instanceof Icon ? child.painted[1] : Theme.inkAbove(child);
+            top = Math.min(top, child.y + above);
+        }
         return contentItem.y + top;
     }
     function contentInkBelow() {
         let bottom = 0;
-        for (const child of contentItem.children)
-            if (child.visible && child.width > 0 && child.height > 0) bottom = Math.max(bottom, child.y + child.height - Theme.inkBelow(child));
+        for (const child of contentItem.children) {
+            if (!child.visible || child.width <= 0 || child.height <= 0) continue;
+            const end = child instanceof Icon ? child.painted[3] : child.height - Theme.inkBelow(child);
+            bottom = Math.max(bottom, child.y + end);
+        }
         return height - contentItem.y - bottom;
     }
     readonly property real inkAbove: drawsNoBox ? contentInkAbove() : 0
@@ -188,7 +195,7 @@ T.ItemDelegate {
                 Label {
                     id: title
                     role: "item"
-                    inkRole: root.preserveMetadataInk ? "bodyStrong" : role
+                    inkRole: root.titleInkRole
                     textFormat: Text.PlainText
                     text: root.text
                     color: root.lit ? Theme.listItem.selectedForeground : Theme.color.text

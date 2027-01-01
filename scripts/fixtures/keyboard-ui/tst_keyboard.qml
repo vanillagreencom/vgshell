@@ -99,10 +99,10 @@ Item {
             buildEditor();
             const list = root.descendant(editor, "inputSources");
             const cases = [
-                ["us", [[]]],
-                ["us,de", [["down", "remove"], ["up", "remove"]]],
-                ["us,de,it", [["down", "remove"], ["up", "down", "remove"], ["up", "remove"]]],
-                ["us,de,it,fr", [["down", "remove"], ["up", "down", "remove"], ["up", "down", "remove"], ["up", "remove"]]]
+                ["us", [["system"]]],
+                ["us,de", [["down", "system", "remove"], ["up", "system", "remove"]]],
+                ["us,de,it", [["down", "system", "remove"], ["up", "down", "system", "remove"], ["up", "system", "remove"]]],
+                ["us,de,it,fr", [["down", "system", "remove"], ["up", "down", "system", "remove"], ["up", "down", "system", "remove"], ["up", "system", "remove"]]]
             ];
             for (const [layouts, offered] of cases) {
                 setSources(layouts, "");
@@ -151,6 +151,10 @@ Item {
         }
         function test_add_keeps_selected_variant() {
             buildEditor();
+            const addRow = root.descendant(editor, "addInputSource");
+            verify(!addRow.expanded);
+            addRow.focusItem.clicked();
+            verify(addRow.expanded);
             root.descendant(editor, "layoutPicker").activated(1);
             root.descendant(editor, "variantPicker").activated(1);
             root.descendant(editor, "addSource").clicked();
@@ -159,6 +163,10 @@ Item {
         function test_fifth_source_keeps_saved_sources() {
             setSources("us,de,fr,es", ",nodeadkeys,,");
             buildEditor();
+            const addRow = root.descendant(editor, "addInputSource");
+            verify(!addRow.expanded);
+            addRow.focusItem.clicked();
+            verify(addRow.expanded);
             root.descendant(editor, "layoutPicker").activated(2);
             root.descendant(editor, "addSource").clicked();
             compare(root.changes, []);
@@ -169,7 +177,9 @@ Item {
         function test_system_layout_unsets_both_values() {
             setSources("us,de", ",nodeadkeys");
             buildEditor();
-            root.descendant(editor, "systemLayout").clicked();
+            const list = root.descendant(editor, "inputSources");
+            const row = root.descendant(list, item => item instanceof Ui.ContentRow);
+            row.menuActionTriggered(row.endActions.find(action => action.key === "system"));
             compare(root.changes, [["unset", "variants", ""], ["unset", "layouts", ""]]);
             compare(editor.sources, [{ code: "us", variant: "" }]);
         }

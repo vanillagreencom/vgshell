@@ -13,9 +13,8 @@ import "BluetoothLogic.js" as Logic
 // offered as the core's status rows offer it (`status.rows`) and run
 // through `status.act`; Discoverable, which
 // lets other devices find this computer and pair with it while this
-// section is shown and while the adapter stays discoverable; Hide when off,
-// the bar icon's setting, written through `configure` to the plugin's
-// row, which its widget reads too; the pairing's line; and My devices and Nearby
+// section is shown and while the adapter stays discoverable. The pairing
+// line follows, then My devices and Nearby
 // (DeviceSections.qml). A discovery lease looks for nearby devices while
 // Bluetooth is on, and the section's teardown ends it.
 //
@@ -33,7 +32,6 @@ FocusScope {
     readonly property bool powerOn: power.powerOn
     readonly property var adapter: Bluetooth.defaultAdapter
     readonly property bool discoverable: adapter !== null && adapter.discoverable
-    readonly property bool hideWhenOff: shell !== null && shell.settings.hideWhenOff === true
     // The `service` status entry's action while the core offers it,
     // { label }, else null.
     readonly property var serviceAction: {
@@ -46,8 +44,6 @@ FocusScope {
     readonly property string discoverLeaseState: discoverLease === null ? "" : discoverLease.state
     // The device a rename names, by address, "" for none.
     property string renameAddress: ""
-    // The refusal the last setting write was answered with, "" for none.
-    property string problem: ""
     readonly property Item initialFocus: power.toggle
 
     implicitWidth: Theme.size.window.width
@@ -67,13 +63,6 @@ FocusScope {
     function close() { opened = false; setDiscoverable(false); }
 
     Component.onDestruction: setDiscoverable(false)
-
-    function setHideWhenOff(value) {
-        const reply = shell.configure.set("hideWhenOff", value);
-        problem = reply === "ok" ? "" : "VGS could not save this setting.";
-        if (reply !== "ok") console.warn("bluetooth: configure " + reply);
-        return reply;
-    }
 
     // Run the `service` entry's action, which turns the Bluetooth service on
     // in the core's system setup; answers the core's reply.
@@ -160,9 +149,9 @@ FocusScope {
                 label: "Discoverable"
                 inline: true
                 enabled: root.powerOn
-                hint: root.discoverLeaseState === "refused"
+                info: root.discoverLeaseState === "refused"
                     ? "Another app handles Bluetooth pairing, so pairing requests go there."
-                    : "Other devices can find this computer while this page is open."
+                    : "Other devices can find and pair with this computer while this page is open and Discoverable is on."
                 Switch {
                     size: "sm"
                     Accessible.name: "Discoverable"
@@ -174,24 +163,6 @@ FocusScope {
                     }
                 }
             }
-
-            Field {
-                width: parent.width
-                label: "Hide when off"
-                inline: true
-                error: root.problem
-                Switch {
-                    size: "sm"
-                    Accessible.name: "Hide when off"
-                    checked: root.hideWhenOff
-                    onToggled: {
-                        const wanted = checked;
-                        checked = Qt.binding(() => root.hideWhenOff);
-                        root.setHideWhenOff(wanted);
-                    }
-                }
-            }
-
         }
 
         PairLine {

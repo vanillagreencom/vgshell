@@ -51,7 +51,7 @@ FocusScope {
     ]
     // Copy and order only; an entry added to Theme still gets a switch.
     readonly property var rowCopy: ({
-        windows: { label: "Windows", info: "On: Hyprland draws your windows with blur and transparency. Glass adds a shadow when Shadows is set to Use theme default. Off: Hyprland keeps the window look from " + PageReference.fileReference("your own Hyprland config", "hypr/hyprland.lua") + "." },
+        windows: { label: "Windows", info: "On: Hyprland draws your windows with blur and transparency. Glass adds a shadow when Shadows is set to Use theme shadows. Off: Hyprland keeps the window look from " + PageReference.fileReference("your own Hyprland config", "hypr/hyprland.lua") + "." },
         tooltips: { label: "Tooltips", info: "Tooltips keep a solid ground in every style, so their text reads on any background." },
         flyouts: { label: "Widget flyouts" },
         menus: { label: "Menus", info: "Menus include the list a choice opens." },
@@ -76,7 +76,7 @@ FocusScope {
     onShellChanged: if (shell !== null) shell.hyprland.refreshLayerGlass()
 
     function answer(reply) {
-        problem = reply === "ok" ? "" : "VGS could not save this setting.";
+        problem = reply === "ok" ? "" : "Could not save. Try again.";
         if (reply !== "ok") console.warn("glass: appearance " + reply);
     }
 
@@ -174,43 +174,40 @@ FocusScope {
                 visible: root.clearWaits
                 width: parent.width
                 tone: "info"
-                text: root.layerGlass !== null && root.layerGlass.requested
-                    ? "Clear surfaces draw on a solid ground until VGS can confirm layer glass."
-                    : "Clear needs layer glass. Until it is on, Clear surfaces draw on a solid ground."
+                text: "Clear needs layer glass."
             }
-        }
 
-        SectionHeader {
-            width: parent.width
-            text: "Where glass appears"
-        }
+            Disclosure {
+                width: parent.width
+                flush: true
+                text: "Where glass appears"
 
-        GroupList {
-            width: parent.width
-            rowStyle: "settings"
+                GroupList {
+                    rowStyle: "settings"
 
-            Repeater {
-                model: root.rows
+                    Repeater {
+                        model: root.rows
 
-                FormRow {
-                    id: surfaceRow
-                    required property var modelData
-                    readonly property var presentation: Object.prototype.hasOwnProperty.call(root.rowCopy, modelData.id)
-                        ? root.rowCopy[modelData.id] : null
-                    width: parent === null ? 0 : parent.width
-                    label: presentation === null ? modelData.id : presentation.label
-                    info: presentation === null ? "" : presentation.info || ""
-                    onInfoPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
-                    Switch {
-                        objectName: "glass-" + modelData.id
-                        size: "sm"
-                        Accessible.name: surfaceRow.label
-                        disabledReason: root.offReason
-                        checked: Theme.glassSurfaceChoice(modelData.id)
-                        onToggled: {
-                            const wanted = checked;
-                            checked = Qt.binding(() => Theme.glassSurfaceChoice(modelData.id));
-                            root.choose(modelData, wanted);
+                        FormRow {
+                            id: surfaceRow
+                            required property var modelData
+                            readonly property var presentation: Object.prototype.hasOwnProperty.call(root.rowCopy, modelData.id)
+                                ? root.rowCopy[modelData.id] : null
+                            width: parent === null ? 0 : parent.width
+                            label: presentation === null ? modelData.id : presentation.label
+                            info: presentation === null ? "" : presentation.info || ""
+                            onInfoPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
+                            Checkbox {
+                                objectName: "glass-" + modelData.id
+                                Accessible.name: surfaceRow.label
+                                disabledReason: root.offReason
+                                checked: Theme.glassSurfaceChoice(modelData.id)
+                                onToggled: {
+                                    const wanted = checked;
+                                    checked = Qt.binding(() => Theme.glassSurfaceChoice(modelData.id));
+                                    root.choose(modelData, wanted);
+                                }
+                            }
                         }
                     }
                 }
@@ -218,29 +215,19 @@ FocusScope {
 
             FormRow {
                 width: parent.width
+                visible: Theme.glassFor("windows").on
                 label: "Glow"
                 info: "On: Hyprland draws a soft glow inside your focused window in your theme's colours while Windows has glass. Off: Hyprland keeps the glow from " + PageReference.fileReference("your own Hyprland config", "hypr/hyprland.lua") + "."
                 onInfoPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
                 Switch {
                     size: "sm"
                     Accessible.name: "Glow"
-                    disabledReason: Theme.glassFor("windows").on ? "" : "Turn on glass for Windows first."
                     checked: root.values.windowGlow === true
                     onToggled: {
                         const wanted = checked;
                         checked = Qt.binding(() => root.values.windowGlow === true);
                         root.answer(root.write("windowGlow", wanted ? true : undefined));
                     }
-                }
-            }
-
-            FormRow {
-                width: parent.width
-                label: "Controls"
-                info: "Buttons, switches and fields take the look of the card they are on."
-                Label {
-                    width: parent.width
-                    text: "Follows its card"
                 }
             }
 
@@ -253,16 +240,6 @@ FocusScope {
                     onClicked: root.restore()
                 }
             }
-        }
-
-        SectionHeader {
-            width: parent.width
-            text: "Layer glass"
-        }
-
-        GroupList {
-            width: parent.width
-            rowStyle: "settings"
 
             FormRow {
                 width: parent.width

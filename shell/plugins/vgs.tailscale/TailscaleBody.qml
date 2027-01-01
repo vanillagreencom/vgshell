@@ -51,6 +51,7 @@ FocusScope {
     property bool leased: false
     // The line a refused request left, "" for none.
     property string localProblem: ""
+    property string saveProblem: ""
     // Whether the sign-out confirmation shows.
     property bool signingOut: false
     // The row whose address the last copy took, which reads Copied while
@@ -173,7 +174,7 @@ FocusScope {
     // Stars network device KEY, or clears its star.
     function star(key) {
         const reply = shell.configure.set("starred", Logic.starToggled(starred, key));
-        localProblem = reply === "ok" ? "" : "VGS could not save this setting.";
+        localProblem = reply === "ok" ? "" : "Could not save. Try again.";
         if (reply !== "ok") console.warn("tailscale: star " + reply);
     }
     // Opens the user's terminal on ssh to network device KEY. A refusal,
@@ -815,32 +816,31 @@ FocusScope {
         }
         Section {
             objectName: "tailscale-admin-section"
+            topPadding: Theme.stack.group
             visible: root.expanded && root.tailscale.state !== "missing"
-            title: "Admin console"
-            rowSpacing: Theme.stack.group
-            Label {
+            Field {
                 width: parent.width
-                role: "body"
-                text: "Manage users, devices and access" + (root.tailscale.tailnet === "" ? "" : " for " + root.tailscale.tailnet) + " on the Tailscale website."
-                wrapMode: Text.Wrap
-            }
-            RowAction {
-                objectName: "tailscale-admin-console"
-                text: "Open admin console"
-                onClicked: root.request("admin-console", "")
+                inline: true
+                label: "Admin console"
+                RowAction {
+                    objectName: "tailscale-admin-console"
+                    text: "Open"
+                    Accessible.name: "Open admin console"
+                    onClicked: root.request("admin-console", "")
+                }
             }
         }
         Section {
             objectName: "tailscale-updates-section"
-            visible: root.expanded && root.tailscale.state !== "missing"
+            visible: root.expanded
             title: "Updates"
             GroupList {
                 rowStyle: "settings"
                 Field {
                     width: parent.width
-                    visible: root.expanded && root.tailscale.state !== "missing"
                     label: "Check every"
-                    hint: "While the Tailscale flyout and this section are closed"
+                    error: root.saveProblem
+                    info: "This interval applies while Tailscale Settings and the Tailscale flyout are closed."
                     inline: true
 
                     Select {
@@ -849,7 +849,7 @@ FocusScope {
                         currentIndex: root.shell === null ? 1 : root.pollChoices.indexOf(root.shell.settings.pollSeconds)
                         onActivated: index => {
                             const reply = root.shell.configure.set("pollSeconds", root.pollChoices[index]);
-                            root.localProblem = reply === "ok" ? "" : "VGS could not save this setting.";
+                            root.saveProblem = reply === "ok" ? "" : "Could not save. Try again.";
                         }
                     }
                 }

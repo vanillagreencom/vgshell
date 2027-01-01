@@ -152,6 +152,16 @@ scene_vpn() { # MODE
   park_pointer
   vpn_shot_record "vpn-$1-pane-empty" "$1"
   take "vpn-$1-pane-empty"
+  device_reply nmcli 1 "" -t -f NAME,UUID,TYPE,STATE connection show
+  expect "VPN retries the list" ok ipc vgs.vpn invoke refresh ""
+  expect_poll "NetworkManager does not answer" '"no-answer"' vpn_shot_status state
+  if tree_has shell/plugins/vgs.vpn/VpnBody.qml 'readonly property bool retry:'; then
+    expect_poll "The retry action is visible" true vpn_shot_read window Callout vpn-problem visible
+  else
+    expect_poll "The empty state shows the failed read" true vpn_shot_read window EmptyState vpn-empty visible
+  fi
+  park_pointer
+  take "vpn-$1-pane-no-answer"
   expect "the VPN System window closes" ok ipc shell hide window vgs.system
   expect "VPN disables after its shot" ok ipc shell setPluginEnabled vgs.vpn false
   device_reply_clear nmcli

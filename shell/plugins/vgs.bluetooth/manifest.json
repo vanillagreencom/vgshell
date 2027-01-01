@@ -9,14 +9,14 @@
   "icon": "bluetooth",
   "kinds": ["service", "bar-widget", "panel", "pane"],
   "entryPoints": { "service": "Service.qml", "bar-widget": "Widget.qml", "panel": "Panel.qml", "pane": "Pane.qml" },
-  "capabilities": ["bluetoothAgent", "configure", "ipc", "requirements", "status", "surfaces", "system"],
+  "capabilities": ["bluetoothAgent", "ipc", "requirements", "status", "surfaces", "system"],
   "defaultSection": "right",
   "pane": { "group": "Connectivity", "order": 20 },
   "settings": {
     "hideWhenOff": false
   },
   "schema": {
-    "hideWhenOff": { "type": "boolean", "label": "Hide when off", "group": "Display" }
+    "hideWhenOff": { "type": "boolean", "label": "Hide icon when off", "group": "Display" }
   },
   "requirements": [
     { "command": "python3", "packages": {"pacman": "python", "apt": "python3", "dnf": "python3", "nix": "python3"}, "purpose": "Finds nearby Bluetooth devices" },

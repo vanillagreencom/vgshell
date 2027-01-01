@@ -1,14 +1,12 @@
 import QtQuick
 import qs.Commons
 import qs.Ui
-import "MouseLogic.js" as Logic
 
 FocusScope {
     id: root
 
     property var shell: null
     property int clicks: 0
-    readonly property var deviceRows: shell === null ? [] : Logic.deviceRows(shell.hyprland.devices)
     readonly property Item initialFocus: controls.firstFocus
 
     function open(payloadJson) {}
@@ -29,66 +27,37 @@ FocusScope {
             shell: root.shell
         }
 
-        SectionHeader {
+        FormRow {
             width: parent.width
-            text: "Devices"
-            description: "Pointer devices from Hyprland."
-        }
+            label: "Try it"
 
-        Column {
-            width: parent.width
-            spacing: Theme.stack.row
-
-            Repeater {
-                model: root.deviceRows
-                // A device row here acts on nothing.
-                DeviceRow {
-                    width: root.width
-                    clickable: false
-                    text: modelData.text
-                    secondary: modelData.secondary
-                    iconName: modelData.icon
-                }
-            }
-
-            Label {
-                visible: root.deviceRows.length === 0
-                width: root.width
-                role: "hint"
-                text: "No pointer devices are listed."
-                wrapMode: Text.Wrap
-            }
-        }
-
-        SectionHeader {
-            width: parent.width
-            text: "Try it"
-            description: "Scroll this box and click the target to feel the settings."
-        }
-
-        ScrollArea {
-            width: parent.width
-            // A Flickable sets no implicitHeight; its contentHeight follows the content.
-            height: Math.min(contentHeight, Theme.size.panel.md)
-            keyboardScroll: true
-
-            Column {
-                width: root.width - Theme.space.md
-                spacing: Theme.stack.row
-
-                Repeater {
-                    model: ["Slow scroll check", "Middle scroll check", "Fast scroll check"]
-                    Label {
-                        width: root.width - Theme.space.md
-                        role: "body"
-                        text: modelData
-                    }
-                }
+            Row {
+                width: parent.width
+                spacing: Theme.stack.inline
 
                 Button {
-                    text: "Click target " + root.clicks
-                    iconName: "mouse-pointer-click"
+                    id: target
+                    variant: "secondary"
+                    size: "sm"
+                    text: "Click " + root.clicks
                     onClicked: root.clicks += 1
+                }
+
+                ScrollArea {
+                    width: parent.width - target.width - parent.spacing
+                    height: Math.min(contentHeight, Theme.row.height)
+                    keyboardScroll: true
+
+                    Column {
+                        spacing: Theme.stack.row
+                        Repeater {
+                            model: ["Scroll", "1", "2", "3", "4", "5"]
+                            Label {
+                                role: "body"
+                                text: modelData
+                            }
+                        }
+                    }
                 }
             }
         }

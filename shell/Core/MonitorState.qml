@@ -64,6 +64,7 @@ Scope {
     // parseSupport's support, null until read while active and after a
     // failed read.
     property var support: null
+    property bool supportFailed: false
     // The `wantSupport` holds that stand.
     property int supportHolds: 0
     readonly property bool supportWanted: active && supportHolds > 0
@@ -119,6 +120,7 @@ Scope {
         outputsFailure = "";
         outputsRetry.stop();
         support = null;
+        supportFailed = false;
         guard = "unread";
         guardCheck.stop();
         if (lease !== null) releaseLease(lease.id);
@@ -132,7 +134,9 @@ Scope {
     function provider(ctx) {
         return Object.freeze({
             get outputs() { return root.outputs === null ? null : Logic.frozenJson(root.outputs); },
+            get outputsFailed() { return root.outputsFailure !== ""; },
             get support() { return root.support === null ? null : Logic.frozenJson(root.support); },
+            get supportFailed() { return root.supportFailed; },
             get trialState() { return Logic.frozenJson(root.trialState); },
             get temporaryMode() { return root.lease !== null; },
             get canFill() {
@@ -608,6 +612,7 @@ Scope {
         onReadDone: (request, text, failure) => {
             if (!root.active) return;
             const read = failure === "" ? Monitors.parseSupport(text) : { ok: false, error: failure };
+            root.supportFailed = !read.ok;
             if (!read.ok) {
                 root.support = null;
                 console.error("monitors: " + read.error);

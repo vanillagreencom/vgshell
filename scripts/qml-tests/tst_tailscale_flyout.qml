@@ -77,6 +77,7 @@ Item {
     // its `shell.tui.ssh` gives, each call as [name, host] and the last
     // call's `done`; and each requirement offer's commands.
     property bool sshMissing: false
+    property bool tailscaleMissing: false
     property string sshAnswer: "ok"
     property var sshCalls: []
     property var sshDone: null
@@ -109,7 +110,7 @@ Item {
 
     function values() {
         return {
-            tailscale: Logic.published(false, snapshot, checkingSetup ? null : setupLine, { accounts: root.accountsRead ? accounts : [], accountsRead: root.accountsRead, action: "", login: "idle", problem: "",
+            tailscale: Logic.published(root.tailscaleMissing, snapshot, checkingSetup ? null : setupLine, { accounts: root.accountsRead ? accounts : [], accountsRead: root.accountsRead, action: "", login: "idle", problem: "",
                 suggestion: root.suggested ? Logic.suggestion("se-sto-wg-001.mullvad.ts.net", snapshot) : null }),
             devices: Logic.devices(snapshot.peerRows, []),
             exitNodes: snapshot.exitNodes,
@@ -130,6 +131,7 @@ Item {
     QtObject {
         id: stub
         readonly property var settings: ({ pollSeconds: 30 })
+        readonly property var configure: ({ set: (key, value) => root.call(key, value) })
         readonly property var status: ({ values: root.values(), act: key => "ok",
             rows: root.allowOffered ? [{ key: "setup", hint: root.setupLine.hint, action: { offered: true, label: "Allow" } }] : [] })
         readonly property var ipc: ({ call: (name, arg) => root.call(name, arg) })
@@ -276,6 +278,7 @@ Item {
             root.statusAccount = true;
             root.allowOffered = false;
             root.sshMissing = false;
+            root.tailscaleMissing = false;
             root.sshAnswer = "ok";
             root.sshCalls = [];
             root.sshDone = null;
@@ -1012,6 +1015,15 @@ Item {
             body.open();
             renderedFrame(body);
             return body;
+        }
+
+        function test_the_pane_keeps_the_interval_without_tailscale() {
+            root.tailscaleMissing = true;
+            const body = openPane();
+            const poll = findIn(body, "tailscale-poll");
+            verify(poll.visible && poll.enabled);
+            poll.activated(2);
+            compare(root.calls[root.calls.length - 1], ["pollSeconds", 60]);
         }
 
         function test_the_pane_shows_its_lists_in_open_sections() {

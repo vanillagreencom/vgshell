@@ -46,6 +46,7 @@
   },
   "schema": {
     "autoConnect": {
+      "page": "vgs.vpn",
       "type": "string",
       "label": "VPN",
       "info": "VGS connects this profile when you join an untrusted network or start VGS on one.\nA wired network is trusted by its router and address range.\nWith the kill switch on, traffic is blocked before connecting.\nIf you turn the VPN off, it stays off until the computer changes networks.",
@@ -54,6 +55,7 @@
       "group": "Connect automatically"
     },
     "trustedNetworks": {
+      "page": "vgs.vpn",
       "type": "list",
       "label": "Trusted networks",
       "noun": "trusted network",
@@ -73,6 +75,7 @@
       }
     },
     "pollSeconds": {
+      "page": "vgs.vpn",
       "type": "number",
       "label": "Check every",
       "description": "While the VPN flyout and System Settings section are closed",

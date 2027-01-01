@@ -90,6 +90,19 @@ scene_network() { # MODE
   park_pointer
   take "network-$1-pane"
   network_shot_network_details "$1" pane window || return
+  if tree_has shell/plugins/vgs.network/NetworkBody.qml 'label: "Hotspot"'; then
+    ipc smoke revealText window vgs.system Field Hotspot >/dev/null || fail "Hotspot did not scroll into view"
+    click_in 'window:System Settings' window vgs.network Button 'Set up' || fail "Hotspot setup did not open"
+  else
+    ipc smoke revealText window vgs.system SectionHeader Hotspot >/dev/null || fail "Hotspot did not scroll into view"
+  fi
+  expect_poll "Hotspot shows the name field" true ipc smoke readMatchingDescendant window vgs.network TextField objectName network-hotspot-name visible
+  ipc smoke revealText window vgs.system Button Start >/dev/null || fail "Hotspot Start did not scroll into view"
+  park_pointer
+  take "network-$1-hotspot"
+  if tree_has shell/plugins/vgs.network/NetworkBody.qml 'label: "Hotspot"'; then
+    click_in 'window:System Settings' window vgs.network Button Cancel || fail "Hotspot setup did not close"
+  fi
   # An older tree names the device's section and row, and its address field,
   # in other words.
   local wifi_section='Wi-Fi device' wifi_row=wlan0 wifi_address='IPv4 address'
@@ -199,8 +212,7 @@ DNSCAPTURES
     done
   fi
   expect "Network's pane resets after DNS shots" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
-  expect "Other Network is revealed for its form shot" scrolled network_shot_other_reveal
-  click_in 'window:System Settings' window vgs.network Button 'Other Network…' || fail "Other Network did not open for its shot"
+  expect "The other network form opens" opened network_shot_other_reveal
   expect_poll "the hidden PSK form takes focus" true ipc smoke activeFocusWithin window vgs.network NetworkJoin
   type_keys 'Hidden office Wi-Fi'
   type_keys -k Tab
@@ -463,9 +475,11 @@ network_shot_wifi_take() { # MODE open|closed
   view="$(ipc smoke viewHolding window vgs.system "$wifi_section")" || { fail "shot $name: the Wi-Fi viewport was unreadable"; return 1; }
   boxes+=("$(ipc smoke shownWindowGeometry window vgs.network SectionHeader "$wifi_section")") || return 1
   boxes+=("$(ipc smoke shownWindowGeometry window vgs.network "$disclosure_row" "$wifi_row")") || return 1
-  for label in 'Forget' 'Share QR code'; do
-    boxes+=("$(ipc smoke shownWindowGeometry window vgs.network RowAction "$label")") || return 1
-  done
+  if tree_has shell/plugins/vgs.network/NetworkBody.qml 'secondaryActions: ['; then
+    for label in 'Forget' 'Share QR code'; do
+      boxes+=("$(ipc smoke shownWindowGeometry window vgs.network RowAction "$label")") || return 1
+    done
+  fi
   if [[ $2 == open ]]; then
     boxes+=("$(ipc smoke shownWindowGeometry window vgs.network Field "$wifi_address")") || return 1
   fi

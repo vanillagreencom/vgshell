@@ -26,8 +26,6 @@ Column {
     readonly property color inputGood: Theme.inputMeter.good
     readonly property color inputHigh: Theme.inputMeter.high
     readonly property var inputLevel: Logic.inputLevel(meter ? peak.peak : 0, { low: inputLow, good: inputGood, high: inputHigh })
-    // Whether the playing-apps line draws while pactl is there.
-    property bool streamsLine: true
     readonly property real step: shell === null ? 0 : Number(shell.settings.volumeStep) / 100
     readonly property var streams: shell === null || shell.status.values.streams === undefined ? null : shell.status.values.streams
     readonly property bool pactlMissing: shell !== null && shell.requirements.missing.indexOf("pactl") !== -1
@@ -116,7 +114,7 @@ Column {
                 warningTone: "muted"
                 warning: root.audio === null || !Logic.showInputAvailabilityHint(root.audio.currentInput.availability) ? ""
                     : root.audio.currentInput.availability === "pending" ? "Checking input availability…"
-                    : "VGS could not check which inputs are available. The input list still works."
+                    : root.audio.inputs.length > 0 ? "" : "Could not check which inputs are available."
                 Select {
                     objectName: "soundInputSelect"
                     readonly property int chosen: root.audio.inputs.findIndex(r => r.name === root.audio.sourceName)
@@ -213,11 +211,10 @@ Column {
     FormRow {
         width: root.width
         label: "Playing apps"
-        visible: root.streams !== null && root.audio !== null && root.audio.available && (root.streamsLine || root.pactlMissing)
+        visible: root.streams !== null && root.audio !== null && root.audio.available && root.pactlMissing
         warning: root.streams === null ? "" : root.streams.text
-        warningTone: root.pactlMissing ? "warning" : "muted"
+        warningTone: "warning"
         RowAction {
-            visible: root.pactlMissing
             text: "Install pactl"
             onClicked: root.offerPactl()
         }

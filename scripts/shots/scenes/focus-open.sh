@@ -57,8 +57,7 @@ scene_focus-open() { # MODE
   expect "the comparison opens Network in System" ok ipc shell summon window vgs.system '{"pane":"vgs.network"}'
   expect_poll "the comparison Network pane mounts" shown network_shot_shown
   expect_poll "the comparison Network pane reads the saved mock" '[["VGS Smoke Wi-Fi", "Wpa2Psk", true]]' network_shot_names
-  expect "the comparison reveals Other Network" scrolled network_shot_other_reveal
-  click_in 'window:System Settings' window vgs.network Button 'Other Network…' || fail "the comparison Other Network form did not open"
+  expect "The other network form opens" opened network_shot_other_reveal
   expect_poll "the comparison join input owns focus" true ipc smoke activeFocusWithin window vgs.network NetworkJoin
   park_pointer
   take_posed "focus-open-$1-network-join-opened"

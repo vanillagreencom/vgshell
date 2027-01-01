@@ -12,6 +12,7 @@ Column {
     readonly property var devices: shell === null ? null : shell.hyprland.devices
     readonly property var optionPaths: shell === null ? ({}) : shell.manifest.hyprland.options
     readonly property bool hasTouchpad: Logic.hasTouchpad(devices)
+    readonly property bool touchpadShown: shell !== null && (devices === null || hasTouchpad)
     readonly property Item firstFocus: pointerSpeed.slider
 
     width: parent ? parent.width : implicitWidth
@@ -19,7 +20,7 @@ Column {
 
     function setValue(key, value) {
         const reply = shell.configure.set(key, value);
-        problem = reply === "ok" ? "" : "VGS could not save this setting.";
+        problem = reply === "ok" ? "" : "Could not save. Try again.";
         if (reply !== "ok") console.warn("mouse: configure " + reply);
         return reply;
     }
@@ -27,7 +28,7 @@ Column {
     // Stop setting KEY, so the user's own Hyprland value applies again.
     function useHyprlandValue(key) {
         const reply = shell.configure.unset(key);
-        problem = reply === "ok" ? "" : "VGS could not save this setting.";
+        problem = reply === "ok" ? "" : "Could not save. Try again.";
         if (reply !== "ok") console.warn("mouse: configure " + reply);
     }
 
@@ -54,6 +55,7 @@ Column {
 
     SectionHeader {
         width: parent.width
+        visible: !root.compact
         text: "Pointer"
     }
 
@@ -65,12 +67,13 @@ Column {
             id: sensitivitySource
             setting: "sensitivity"
             label: "Pointer speed"
+            info: root.shell === null ? "" : root.shell.manifest.schema.sensitivity.info
             SavedSlider {
                 id: pointerSpeed
                 from: -1
                 to: 1
                 stepSize: 0.05
-                shown: root.shell === null ? 0 : sensitivitySource.shownValue
+                shown: sensitivitySource.shownValue ?? 0
                 formatValue: value => Logic.pointerSpeedText(value)
                 onSaved: value => root.setValue("sensitivity", value)
             }
@@ -80,6 +83,7 @@ Column {
             id: accelProfileSource
             setting: "accelProfile"
             label: "Acceleration"
+            info: root.shell === null ? "" : root.shell.manifest.schema.accelProfile.info
             Select {
                 model: ["Adaptive", "Flat"]
                 currentIndex: root.shell === null ? 0 : Logic.profileIndex(accelProfileSource.shownValue)
@@ -108,6 +112,7 @@ Column {
             visible: !root.compact
             setting: "leftHanded"
             label: "Left-handed"
+            info: root.shell === null ? "" : root.shell.manifest.schema.leftHanded.info
             Switch {
                 size: "sm"
                 Accessible.name: "Left-handed"
@@ -129,7 +134,7 @@ Column {
                 from: 0
                 to: 2
                 stepSize: 0.05
-                shown: root.shell === null ? 1 : scrollFactorSource.shownValue
+                shown: scrollFactorSource.shownValue ?? 1
                 formatValue: value => Logic.factorText(value)
                 onSaved: value => root.setValue("scrollFactor", value)
             }
@@ -137,34 +142,25 @@ Column {
     }
 
     SectionHeader {
-        visible: root.hasTouchpad && !root.compact
+        visible: root.touchpadShown && !root.compact
         width: parent.width
         text: "Touchpad"
     }
 
+    Label {
+        visible: root.touchpadShown && root.devices === null
+        width: parent.width
+        role: "hint"
+        text: "Could not check for a touchpad."
+        wrapMode: Text.Wrap
+    }
+
     GroupList {
-        visible: root.hasTouchpad
+        visible: root.touchpadShown
         width: parent.width
         rowStyle: "settings"
 
         MouseRow {
-            visible: root.compact
-            setting: "touchpadEnabled"
-            label: "Touchpad"
-            Switch {
-                size: "sm"
-                Accessible.name: "Touchpad"
-                checked: root.shell !== null && root.shell.settings.touchpadEnabled === true
-                onToggled: {
-                    const wanted = checked;
-                    checked = Qt.binding(() => root.shell !== null && root.shell.settings.touchpadEnabled === true);
-                    root.setValue("touchpadEnabled", wanted);
-                }
-            }
-        }
-
-        MouseRow {
-            visible: !root.compact
             setting: "touchpadEnabled"
             label: "Touchpad"
             Switch {
@@ -251,12 +247,12 @@ Column {
             id: touchpadScrollFactorSource
             visible: !root.compact
             setting: "touchpadScrollFactor"
-            label: "Touchpad scroll speed"
+            label: "Scroll speed"
             SavedSlider {
                 from: 0
                 to: 2
                 stepSize: 0.05
-                shown: root.shell === null ? 1 : touchpadScrollFactorSource.shownValue
+                shown: touchpadScrollFactorSource.shownValue ?? 1
                 formatValue: value => Logic.factorText(value)
                 onSaved: value => root.setValue("touchpadScrollFactor", value)
             }

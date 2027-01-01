@@ -162,6 +162,10 @@ sm_active_retake() {
   sm_extend_active "$1"
 }
 
+sm_pane_devices() {
+  ipc smoke readDescendant window "$sm_id" MirrorBody devices | py_reply 'import json,sys; print(json.dumps([x["id"] for x in json.load(sys.stdin)]))'
+}
+
 sm_baseline_shots() { # PREFIX
   if [[ $receiver == true ]]; then
     expect_poll "The receiver is available before opening the menu" true sm_receiver_ready
@@ -169,6 +173,12 @@ sm_baseline_shots() { # PREFIX
   take "$1-bar" || return
   sm_panel_shot "$1" || return
   sm_menu_close || return
+  expect "System Settings enables for the pane" ok ipc shell setPluginEnabled vgs.system true
+  expect "Screen mirroring opens in System Settings" ok ipc shell summon window vgs.system '{"pane":"vgs.screen-mirroring"}'
+  expect_poll "The pane lists the dual TV and the Roku" '["chromecast:abc", "airplay:aa:bb:cc:dd:ee:ff"]' sm_pane_devices
+  park_pointer
+  take "$1-pane"
+  expect "System Settings closes after the pane" ok ipc shell hide window vgs.system
   if [[ $receiver == true ]]; then sm_receiver_shots "$1"; fi
 }
 

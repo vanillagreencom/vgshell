@@ -37,7 +37,7 @@ FocusScope {
     function close() {}
 
     function answer(reply) {
-        problem = reply === "ok" ? "" : "VGS could not save this setting.";
+        problem = reply === "ok" ? "" : "Could not save. Try again.";
         if (reply !== "ok") console.warn("fonts: appearance " + reply);
     }
 
@@ -85,11 +85,6 @@ FocusScope {
         id: content
         width: root.width
         spacing: Theme.stack.group
-
-        SectionHeader {
-            width: parent.width
-            text: "Fonts"
-        }
 
         GroupList {
             width: parent.width
@@ -146,12 +141,12 @@ FocusScope {
 
         // The targets render at a theme apply: a shell that has applied no
         // theme has wired no terminal.
-        Label {
+        LinkText {
             visible: Theme.fileState === "absent"
             width: parent.width
             role: "hint"
-            text: "Apply a theme in Themes to use the terminal font."
-            wrapMode: Text.Wrap
+            text: "Apply a theme in [Themes](page:vgs.themes) to use the terminal font."
+            onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
         }
 
         Label {

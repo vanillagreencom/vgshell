@@ -9,6 +9,6 @@
   "icon": "wand-sparkles",
   "kinds": ["pane"],
   "entryPoints": { "pane": "Pane.qml" },
-  "capabilities": ["appearance", "hyprland", "tui"],
+  "capabilities": ["appearance", "surfaces", "hyprland", "tui"],
   "pane": { "group": "Appearance", "order": 10 }
 }

@@ -11,5 +11,5 @@ FocusScope {
     implicitWidth: Theme.size.window.width
     implicitHeight: body.implicitHeight
     focus: true
-    MirrorBody { id: body; width: root.width; shell: root.shell }
+    MirrorBody { id: body; pane: true; width: root.width; shell: root.shell }
 }

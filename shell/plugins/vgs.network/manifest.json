@@ -71,6 +71,7 @@
   },
   "schema": {
     "showDisconnected": {
+      "page": "vgs.network",
       "type": "boolean",
       "label": "Show disconnected icon",
       "group": "Display"

@@ -40,6 +40,7 @@ FocusScope {
     property bool leased: false
     property bool refreshOnReturn: false
     property string localProblem: ""
+    property string saveProblem: ""
     readonly property var profiles: shell === null || !shell.status.values.profiles
         ? Logic.compose(Logic.emptyProfiles("reading"), {}, {}, {}, null, "") : shell.status.values.profiles
     readonly property var profileRows: profiles.rows
@@ -56,7 +57,7 @@ FocusScope {
     readonly property bool listed: answering && profileRows.length > 0
     readonly property var pollChoices: [10, 30, 60]
     readonly property Item list: expanded ? paneList.item : flyoutList.item
-    readonly property Item initialFocus: list !== null && list.rowAt(0) !== null ? list.rowAt(0).focusItem : root
+    readonly property Item initialFocus: problem.retry ? problem.firstStop : list !== null && list.rowAt(0) !== null ? list.rowAt(0).focusItem : root
     // The profile the confirmation asks about, and the one whose removal
     // runs with the place it stood at.
     // One tagged target makes the password prompt and remove confirmation
@@ -362,23 +363,27 @@ FocusScope {
             }
         }
         Callout {
+            id: problem
             objectName: "vpn-problem"
             width: parent.width
             visible: text !== "" && !root.prompting
-            tone: "danger"
-            plain: true
-            text: root.calloutProblem
+            tone: retry ? "warning" : "danger"
+            readonly property bool retry: root.expanded && root.profiles.state === "no-answer"
+            plain: !retry
+            title: retry && root.calloutProblem !== "" ? "NetworkManager did not answer." : ""
+            text: retry && root.calloutProblem === "" ? "NetworkManager did not answer." : root.calloutProblem
+            linkText: retry ? "Try again" : ""
+            onActivated: root.answered(root.shell.ipc.call("refresh", ""), "VGS could not refresh VPN profiles.")
         }
         EmptyState {
             id: empty
             objectName: "vpn-empty"
             width: parent.width
-            visible: root.expanded && root.profiles.state !== "reading" && !root.listed
+            visible: root.expanded && !["reading", "no-answer"].includes(root.profiles.state) && !root.listed
             iconName: root.answering ? "shield" : "shield-off"
             text: root.profiles.state === "missing" ? "NetworkManager is not installed, so VGS cannot show VPN profiles."
                 : root.profiles.state === "not-running" ? "NetworkManager is not running, so VGS cannot show VPN profiles."
-                : root.profiles.state === "no-answer" ? "NetworkManager did not answer."
-                : "No VPN profiles yet. Import a WireGuard or OpenVPN file, or add one in the connection editor. The VPN icon shows in the bar when you have a profile."
+                : "No VPN profiles yet."
             actionText: root.answering ? "Import a VPN file" : ""
             onActivated: root.importFile()
         }
@@ -439,14 +444,15 @@ FocusScope {
             onReplied: (reply, refusal) => root.answered(reply, refusal)
         }
         FirstView.Block {
-            visible: root.expanded && root.listed
+            visible: root.expanded && (root.listed || (root.shell !== null
+                && (root.shell.settings.autoConnect !== "" || root.shell.settings.trustedNetworks.length > 0)))
             AutoConnect {
                 shell: root.shell
                 onReplied: (reply, refusal) => root.answered(reply, refusal)
             }
         }
         FirstView.Block {
-            visible: root.expanded && root.answering
+            visible: root.expanded
         Section {
             objectName: "vpn-updates"
             width: parent.width
@@ -456,13 +462,17 @@ FocusScope {
                 Field {
                     width: parent.width
                     label: "Check every"
+                    error: root.saveProblem
                     info: "This interval applies while VPN Settings and the VPN flyout are closed."
                     inline: true
                     Select {
                         objectName: "vpn-poll"
                         model: root.pollChoices.map(seconds => seconds + " s")
                         currentIndex: root.shell === null ? 1 : root.pollChoices.indexOf(root.shell.settings.pollSeconds)
-                        onActivated: index => root.answered(root.shell.configure.set("pollSeconds", root.pollChoices[index]), "VGS could not save this setting.")
+                        onActivated: index => {
+                            const reply = root.shell.configure.set("pollSeconds", root.pollChoices[index]);
+                            root.saveProblem = reply === "ok" ? "" : "Could not save. Try again.";
+                        }
                     }
                 }
             }

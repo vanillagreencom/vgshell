@@ -3,31 +3,46 @@ import qs.Commons
 import qs.Ui
 import "Remote.js" as Remote
 
-// System Settings › Remote desktop: This computer, with Hosting and who is
-// viewing it, and Computers, one row per profile with Connect, which asks
-// the service to open gliff, and Set up sign-in, the plugin's terminal
-// that makes key sign-in to that computer work. Profiles are edited on the
-// plugin's Settings tab, which Change computers opens.
 FocusScope {
     id: root
 
     property var shell: null
     property var payload: ({})
     readonly property Item initialFocus: content
+    property var question: null
+    property string saveProblem: ""
 
     readonly property var values: shell === null ? ({}) : shell.status.values
     readonly property var session: values.session === undefined ? null : values.session
     readonly property bool hosting: shell === null || shell.settings.hosting !== false
-    readonly property var profiles: shell === null ? [] : shell.settings.profiles.filter(profile => profile.host !== "")
+    readonly property var profiles: shell === null ? [] : shell.settings.profiles
+    readonly property var spec: shell === null ? ({}) : shell.manifest.schema.profiles
+    readonly property string hostingProblem: values.hostingProblem ?? ""
 
     function open(payloadJson) {
         payload = payloadJson ? JSON.parse(payloadJson) : {};
     }
-    function close() {}
+    function close() {
+        question = null;
+    }
 
-    function openSettings(key) {
-        const reply = shell.surfaces.openPage("vgs.remote-desktop", "Settings/" + key);
-        if (reply !== "ok") console.warn("remote-desktop pane: settings " + reply);
+    function save(key, value) {
+        const reply = shell.configure.set(key, value);
+        saveProblem = reply === "ok" ? "" : "Could not save. Try again.";
+    }
+    function addProfile() {
+        let id = 1;
+        while (profiles.some(profile => profile.name === String(id))) id++;
+        save("profiles", profiles.concat([Object.assign({ name: String(id) }, spec.defaults)]));
+    }
+    function editProfile(name, field, value) {
+        save("profiles", profiles.map(profile => profile.name === name
+            ? Object.assign({}, profile, { [field]: value }) : profile));
+    }
+    function answer(accepted) {
+        const asked = question;
+        question = null;
+        if (asked !== null) asked.answer(accepted);
     }
     // The service refuses in plain words through a notification.
     function connect(profile) {
@@ -48,92 +63,107 @@ FocusScope {
         spacing: Theme.stack.group
 
         Section {
-            id: here
             width: content.width
             title: "This computer"
 
             GroupList {
                 rowStyle: "settings"
-                Field {
-                    width: parent.width
-                    inline: true
-                    label: "Hosting"
-                    error: root.values.hostingProblem ?? ""
-                    onHintPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
-
-                    Row {
-                        spacing: Theme.stack.inline
-                        Label {
-                            anchors.verticalCenter: parent.verticalCenter
-                            role: "value"
-                            text: root.hosting ? "On" : "Off"
-                        }
-                        RowAction {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "Change"
-                            onClicked: root.openSettings("hosting")
-                        }
-                    }
+                SettingField {
+                    key: "hosting"
+                    spec: root.shell === null ? ({}) : root.shell.manifest.schema.hosting
+                    value: root.hosting
+                    problem: root.hostingProblem
+                    onApply: value => root.save("hosting", value)
+                    onOpenPage: (page, tab) => root.shell.surfaces.openPage(page, tab)
                 }
 
                 Field {
                     width: parent.width
+                    visible: root.session !== null && root.session.active
                     inline: true
                     label: "Viewing now"
-                    lines: root.session !== null && root.session.active ? Remote.tooltip(root.session).details : []
+                    lines: visible ? Remote.tooltip(root.session).details : []
 
                     Label {
                         role: "value"
                         textFormat: Text.PlainText
-                        text: root.session === null ? "Checking" : root.session.active ? Remote.tooltip(root.session).title : "Nobody"
+                        text: root.session !== null && root.session.active ? Remote.tooltip(root.session).title : ""
                     }
                 }
             }
         }
 
+        Callout {
+            width: parent.width
+            visible: text !== ""
+            tone: "danger"
+            text: root.saveProblem
+        }
+
         Section {
-            id: computers
             width: content.width
             title: "Computers"
-
-            Repeater {
-                model: root.profiles
-
-                ContentRow {
-                    required property var modelData
-                    width: computers.width
-                    iconName: "monitor"
-                    text: modelData.host
-                    secondary: Remote.summary(modelData, root.shell.manifest.schema.profiles.items)
-                    trailing: [
-                        RowAction {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "Set up sign-in"
-                            Accessible.name: "Set up sign-in to " + modelData.host
-                            onClicked: root.signIn(modelData)
-                        },
-                        RowAction {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "Connect"
-                            Accessible.name: "Connect to " + modelData.host
-                            onClicked: root.connect(modelData)
+            EntryList {
+                width: parent.width
+                addText: "Add computer"
+                rows: root.profiles.map(profile => ({
+                    key: profile.name,
+                    item: profile,
+                    text: profile.host || "No computer",
+                    secondary: Remote.summary(profile, root.spec.items),
+                    actions: profile.host === "" ? [] : [
+                        { key: "sign-in", text: "Set up sign-in", name: "Set up sign-in to " + profile.host },
+                        { key: "connect", text: "Connect", name: "Connect to " + profile.host }
+                    ],
+                    remove: {
+                        key: "remove", text: "Remove",
+                        name: "Remove " + (profile.host || "this computer"),
+                        confirm: Object.keys(root.spec.defaults).some(field => profile[field] !== root.spec.defaults[field])
+                    }
+                }))
+                onAdded: root.addProfile()
+                onActed: (key, action) => {
+                    const profile = root.profiles.find(item => item.name === key);
+                    if (action.key === "sign-in") root.signIn(profile);
+                    else if (action.key === "connect") root.connect(profile);
+                    else if (action.key === "remove") root.save("profiles", root.profiles.filter(item => item.name !== key));
+                }
+                onAsked: question => root.question = question
+                fields: Component {
+                    Column {
+                        id: editor
+                        readonly property var profile: entry.item
+                        spacing: Theme.stack.row
+                        function unsaved() {
+                            for (let i = 0; i < editors.count; i++)
+                                if (editors.itemAt(i).edited) return true;
+                            return false;
                         }
-                    ]
+
+                        Repeater {
+                            id: editors
+                            model: Object.keys(root.spec.items)
+                            SettingField {
+                                required property string modelData
+                                key: modelData
+                                spec: root.spec.items[modelData]
+                                value: editor.profile[modelData]
+                                choices: modelData === "host" ? root.values.hosts || [] : []
+                                onApply: value => root.editProfile(editor.profile.name, modelData, value)
+                            }
+                        }
+                    }
                 }
             }
-
-            Label {
-                visible: root.profiles.length === 0
-                width: computers.width
-                role: "hint"
-                text: "Use the launcher to connect to a computer you add here."
-                wrapMode: Text.Wrap
-            }
-
-            RowAction {
-                text: root.profiles.length === 0 ? "Add a computer" : "Change computers"
-                onClicked: root.openSettings("profiles")
-            }
         }
+    }
+
+    ModalDialog {
+        shown: root.question !== null
+        title: root.question === null ? "" : root.question.title
+        message: root.question === null ? "" : root.question.message
+        actions: root.question === null ? [] : root.question.actions
+        onAccepted: root.answer(true)
+        onRejected: root.answer(false)
     }
 }

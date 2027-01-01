@@ -456,13 +456,6 @@ function dirtyRules(draft, saved) {
     return out;
 }
 
-function outputSummary(output) {
-    if (output === null) return "";
-    if (output.disabled) return "Off";
-    if (output.mirrorOf !== null) return "Mirrors " + output.mirrorOf;
-    return modeLabel(modeOf(output)) + " at " + refreshLabel(modeOf(output)) + ", " + scaleLabel(output.scale);
-}
-
 function countdownText(seconds) {
     return "Keep these display settings? Reverting in " + Math.max(0, Math.ceil(seconds)) + " s";
 }
@@ -862,8 +855,8 @@ function resolve(listed, outputs, entries) {
     return { displays: displays, assignments: reported };
 }
 
-// Whether the pane offers DISPLAY a Screen choice and Identify: the helper
-// left it unplaced, or a user's choice placed it.
+// Whether a display can take a screen choice: the helper left it unplaced,
+// or a user's choice placed it.
 function placeable(display) {
     return display.outputs.length === 0 || display.assigned;
 }

@@ -246,8 +246,8 @@ expect "the widget hides while no display lights its screen" false disp_widget "
 expect "the two Studio Displays wait for a choice, and no choice is saved" '{"entries": [], "error": null}' disp_value assignments
 
 # The keyboard alone, in System → Displays: the pane opens on the
-# arrangement canvas, Tabs past Use this display, which the only output
-# cannot turn off, to Resolution, since one output has nothing to mirror,
+# arrangement canvas, Tabs through Identify to Resolution, since one output
+# has no Primary display, Use this display or Mirror choice,
 # past Colour depth, the one colour row a panel with no EDID shows, and on to the XDR's slider, Up raises it one step,
 # Tab reaches its Screen choice and Down picks the first output, the main
 # one.
@@ -344,7 +344,7 @@ for disp_layout in PaneLayout PaneNotModal PaneNotCentered PaneVrrOutside PaneNo
     geometry expect_poll "the display trial is modal and centered on its screen at the bottom scroll" True disp_modal_matches "$disp_layout"
     expect_poll "the display trial takes keyboard focus" True disp_modal_focus
     expect_poll "the modal has a full shared scrim and full input region" True disp_scrim_matches "$disp_layout"
-    expect_poll "the VRR row follows Refresh rate in the display group" true ipc smoke popupRead "displays-layout-$disp_layout" vrrGrouped
+    expect_poll "the VRR row follows the last visible mode choice in the display group" true ipc smoke popupRead "displays-layout-$disp_layout" vrrGrouped
     expect "the disposable body hides for real-page pointer checks" ok ipc smoke popupCall "displays-layout-$disp_layout" hideCopyBody
     hover "$((disp_bg_x+1))" "$disp_bg_y" || fail "entering the trial scrim failed"
     hover "$disp_bg_x" "$disp_bg_y" || fail "hovering behind the trial failed"
@@ -471,14 +471,21 @@ expect_poll "reopening Settings restores one dialog hold" 1 disp_read trialDialo
 expect "the reopened pane reverts the real trial" "" ipc smoke invokeInstance window vgs.displays revertTrial ''
 expect_poll "reverting clears the dialog hold" 0 disp_read trialDialogs
 resume_run_base "displays real trial"
-ipc smoke revealText window vgs.system SectionHeader Display >/dev/null || fail "restoring the System page scroll failed"
+ipc smoke setViewY window vgs.system "Link displays" 0 >/dev/null || fail "restoring the System page scroll failed"
 expect "the System window restores Displays after the modal test" ok ipc shell summon window vgs.system '{"pane":"vgs.displays"}'
 expect_poll "the arrangement regains keyboard focus after the modal test" '["Arrangement", "Display arrangement"]' disp_focus
-type_keys -k Tab -k Tab -k Tab || fail "typing Tab past the primary info button to its selection failed"
-expect_poll "Tab reaches the saved primary selection" '["Select", "Primary display"]' disp_focus
-type_keys -k Tab || fail "typing Tab from the primary selection failed"
-expect_poll "Tab passes the Use this display switch the only display cannot turn off, and no Mirror choice, to Resolution" '["Select", "Resolution"]' disp_focus
-type_keys -k Tab -k Tab -k Tab -k Tab || fail "typing Tab to the Colour depth choice failed"
+expect "one display hides Primary display" false ipc smoke readMatchingDescendant window vgs.displays FormRow label "Primary display" visible
+expect "one display hides Use this display" false ipc smoke readMatchingDescendant window vgs.displays FormRow label "Use this display" visible
+type_keys -k Tab || fail "typing Tab to Identify failed"
+expect_poll "Tab reaches Identify in the display map" '["Button", "Identify"]' disp_focus
+type_keys -k Tab || fail "typing Tab to Resolution failed"
+expect_poll "Tab reaches Resolution" '["Select", "Resolution"]' disp_focus
+# Only the available refresh rates add a choice in this fixture.
+if [[ $(ipc smoke readMatchingDescendant window vgs.displays FormRow label "Refresh rate" visible) == true ]]; then
+  type_keys -k Tab || fail "typing Tab to Refresh rate failed"
+  expect_poll "Tab reaches Refresh rate" '["Select", "Refresh rate"]' disp_focus
+fi
+type_keys -k Tab -k Tab -k Tab || fail "typing Tab to the Colour depth choice failed"
 expect_poll "Tab reaches Colour depth, the one colour row the nested panel shows" '["Select", "Colour depth"]' disp_focus
 type_keys -k Tab || fail "typing Tab to the XDR's slider failed"
 expect_poll "Tab reaches the XDR's slider" '["Slider", "Apple Pro Display XDR"]' disp_focus

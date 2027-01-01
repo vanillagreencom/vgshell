@@ -41,9 +41,9 @@
 # connect shows Connecting… with the busy spinner and then one failure
 # sentence, and a click on the row connects them again; and a keyboard path from SUPER+COMMA turns
 # Bluetooth off and on, turns Discoverable on, whose lease BlueZ's own end
-# of Discoverable releases, writes Hide when off, disconnects a device with
+# of Discoverable releases, disconnects a device with
 # Return and forgets it with Delete, which removes it from the mock, and
-# closes.
+# closes. The plugin settings write Hide icon when off to the widget.
 #
 # The controls: one copy of the plugin whose discovery tick writes no stop,
 # whose pairing never calls Pair, and whose pairing line gives back its
@@ -220,7 +220,6 @@ bt_rfkill_argvs_since() { device_calls rfkill | py_reply 'import json,sys; print
 bt_widget() { ipc smoke readInstance "$(bar_key)" vgs.bluetooth "$1"; }
 bt_widget_view() { bt_widget view | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin)[sys.argv[1]]))' "$1"; }
 bt_widget_setting() { bt_widget settings | py_reply 'import json,sys; print(json.dumps(json.load(sys.stdin).get(sys.argv[1])))' "$1"; }
-bt_pane() { ipc smoke readInstance window vgs.bluetooth "$1"; }
 bt_panel_header() { ipc smoke paneHeader panel "${bt_id:-vgs.bluetooth}" | py_reply 'import json,sys
 h=json.load(sys.stdin)
 if h=="absent":
@@ -1379,6 +1378,8 @@ bt_main() {
   expect_poll "Space turns Bluetooth on" on bt_view
   bt_transcript "" ""
   agent_before="$(bt_count bluetoothctl)" || { fail "bluetooth: the bluetoothctl stand-in's calls are unreadable"; return 0; }
+  type_keys -k Tab || fail "typing Tab to Discoverable help failed"
+  expect_poll "Tab reaches the Discoverable help" '["InfoButton","Discoverable"]' ipc smoke activeFocusItem window vgs.bluetooth
   type_keys -k Tab || fail "typing Tab to Discoverable failed"
   expect_poll "Tab reaches Discoverable" Discoverable bt_focus
   type_keys -k space || fail "typing Space on Discoverable failed"
@@ -1388,13 +1389,6 @@ bt_main() {
   expect_poll "BlueZ's end of Discoverable releases the agent's lease" "[$bt_default, $bt_off, \"EOF\"]" bt_agent_stdin "$agent_before"
   expect_poll "no lease is left with Discoverable off" '"off"' python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])["bluetoothAgent"]["state"]))' "$(ipc shell lent)"
   device_transcript -
-  type_keys -k Tab || fail "typing Tab to Hide when off failed"
-  expect_poll "Tab reaches Hide when off" "Hide when off" bt_focus
-  type_keys -k space || fail "typing Space on Hide when off failed"
-  expect_poll "Hide when off reaches the section through configure" true bt_pane hideWhenOff
-  expect_poll "and the widget's settings" true bt_widget_setting hideWhenOff
-  type_keys -k space || fail "typing Space on Hide when off again failed"
-  expect_poll "Hide when off turns off again" false bt_pane hideWhenOff
   type_keys -k Tab || fail "typing Tab to My Devices failed"
   expect_poll "Tab reaches the first of My Devices" "Smoke Headphones" bt_focus
   bt_menu_keyboard || return 0
@@ -1412,6 +1406,19 @@ bt_main() {
   expect_poll "Escape returns the keyboard to the search field" bluetooth bt_focus vgs.system
   type_keys -k Escape -k Escape || fail "typing Escape in the search field failed"
   expect_poll "Escape closes the System window" closed bt_window_closed
+
+  local hide_field='{"id":"vgs.bluetooth","key":"hideWhenOff"}'
+  expect "Bluetooth plugin settings open" ok ipc shell summon window vgs.settings '{"plugin":"vgs.bluetooth"}'
+  expect_poll "the plugin page is open" '"vgs.bluetooth"' bt_popup_page
+  expect_poll "the plugin page draws the bar switch" '{"type":"boolean","value":false,"checked":false,"enabled":true}' \
+    ipc smoke invokeInstance window vgs.settings fieldBoolean "$hide_field"
+  expect_poll "the settings window takes the keyboard" true window_keyboard vgs.settings
+  expect "the bar switch takes focus" focused ipc smoke invokeInstance window vgs.settings focusBoolean "$hide_field"
+  type_keys -k space || fail "typing Space on Hide icon when off failed"
+  expect_poll "the widget reads the new setting" true bt_widget_setting hideWhenOff
+  type_keys -k space || fail "typing Space on Hide icon when off again failed"
+  expect_poll "the widget reads the restored setting" false bt_widget_setting hideWhenOff
+  expect "Bluetooth plugin settings close" ok ipc shell hide window vgs.settings
   hypr_lua_restore bluetooth || fail "hyprland.lua is put back after the Bluetooth keyboard path"
   expect "the nested instance reloads hyprland.lua as the row found it" ok hypr reload config-only
 

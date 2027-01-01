@@ -33,6 +33,7 @@ FocusScope {
     property string currentKey: ""
     property string promptKey: ""
     property string localProblem: ""
+    property string saveProblem: ""
     property var shareTarget: null
     property var joinTarget: undefined
     property string joinInterface: ""
@@ -66,6 +67,10 @@ FocusScope {
         if (entry !== null && entry.details.activeFocus) focusNetworkDetails();
     }
     property bool showHotspot: false
+    readonly property bool unavailable: network.state === "unavailable"
+    readonly property bool menuAutoJoin: wifiNetworks.visible && rows.some(row => row.known)
+    onShowHotspotChanged: if (!showHotspot) hotspotPassword.clear()
+    onUnavailableChanged: if (unavailable) showHotspot = false
     property string hotspotDraftName: ""
     property bool hotspotNameEdited: false
     readonly property var values: shell === null ? ({}) : shell.status.values
@@ -85,7 +90,7 @@ FocusScope {
         .filter(text => text !== "").join("\n")
     readonly property string hotspotInput: expanded ? Logic.hotspotInput(hotspotName.text, hotspotPassword.text, hotspot) : ""
     readonly property bool hotspotIdle: hotspot.pending === "" && !busy
-    readonly property bool canToggleHotspot: hotspotIdle && (hotspotActive ||
+    readonly property bool canToggleHotspot: !unavailable && hotspotIdle && (hotspotActive ||
         (hotspot.state === "inactive" && (!hotspot.saved || hotspotNeedsTools || hotspot.disabledReason === "")))
     readonly property var dns: network.dns || ({ kind: "pending", provider: "", ready: "", hint: "", disabledReason: "The DNS provider is being read. Wait for the network services to answer." })
     readonly property var dnsChoices: [
@@ -108,6 +113,7 @@ FocusScope {
     // ScrollArea.revealFocus brings the initial control into view. In
     // Settings the Wi-Fi switch sits just below the connection notice.
     readonly property Item initialFocus: prompting ? password
+        : unavailable ? unavailableNotice.firstStop
         : showHotspot && hotspotName.visible && hotspotName.enabled ? hotspotName
         : expanded && radio.visible && radio.enabled ? radio
         : list.visible && list.enabled ? list : root
@@ -134,7 +140,7 @@ FocusScope {
     readonly property real shownBottom: promptPane !== null ? promptPane.height : promptView === null ? height : Math.max(shownTop, Math.min(height, promptView.contentY - promptOrigin + promptView.height))
     // The body keeps the prompt's height, so the Pane that hosts it is
     // never shorter than the dialog either.
-    implicitHeight: joinTarget !== undefined ? (joinLoader.item === null ? 0 : joinLoader.item.implicitHeight) : shareTarget === null ? Math.max(content.implicitHeight, prompting ? prompt.implicitHeight + 2 * Theme.dialog.margin : 0) : shareLoader.item === null ? 0 : shareLoader.item.implicitHeight
+    implicitHeight: joinTarget !== undefined ? (joinLoader.item === null ? 0 : joinLoader.item.implicitHeight) : shareTarget === null ? Math.max(page.implicitHeight, prompting ? prompt.implicitHeight + 2 * Theme.dialog.margin : 0) : shareLoader.item === null ? 0 : shareLoader.item.implicitHeight
 
     function open() {
         if (leaseId === "") leaseId = String(root);
@@ -148,6 +154,7 @@ FocusScope {
         closeShare();
         openNetwork = "";
         Logic.closeHotspot(leaseId);
+        showHotspot = false;
         hotspotPassword.clear();
         if (promptKey !== "") cancelPassword(false);
         password.clear();
@@ -166,10 +173,14 @@ FocusScope {
         if (promptKey !== "" && !rows.some(row => row.key === promptKey)) cancelPassword();
         if (shareTarget !== null && !rows.some(row => row.key === shareTarget.key && row.known)) closeShare();
     }
-    onHotspotChanged: if (hotspot.state === "active" && hotspot.name === hotspotDraftName) hotspotNameEdited = false
+    onHotspotChanged: {
+        if (hotspot.state !== "active") return;
+        showHotspot = false;
+        if (hotspot.name === hotspotDraftName) hotspotNameEdited = false;
+    }
     onNetworkChanged: {
-        if (!network.wifiEnabled || !network.hasWifi || (joinTarget !== undefined && joinInterface !== network.wifiInterface)) closeJoin();
-        if (!network.wifiEnabled) closeShare();
+        if (unavailable || !network.wifiEnabled || !network.hasWifi || (joinTarget !== undefined && joinInterface !== network.wifiInterface)) closeJoin();
+        if (unavailable || !network.wifiEnabled) closeShare();
         const next = network.prompt ? network.prompt.key : "";
         if (next === promptKey) return;
         const held = prompt.activeFocus;
@@ -399,7 +410,6 @@ FocusScope {
         property string label: ""
         property string stateLine: ""
         property string glyph: "network"
-        property bool wifi: false
         readonly property var reading: root.readingFor(device)
         readonly property bool shouldOpen: device !== "" && root.openDetails === device
 
@@ -419,27 +429,11 @@ FocusScope {
                 objectName: "network-autojoin"
                 anchors.verticalCenter: parent.verticalCenter
                 size: "sm"
-                visible: details.wifi
+                visible: details === wifiDetails && !root.menuAutoJoin
                 text: "Auto-join"
                 checked: !!root.network.wifiAutoconnect
-                enabled: !!root.network.writable
+                enabled: !!root.network.writable && !root.busy
                 onClicked: root.action("autoconnect", { interface: details.device })
-            }
-        ]
-        secondaryActions: [
-            RowAction {
-                text: "Forget"
-                size: "sm"
-                visible: details.wifi
-                enabled: root.selected !== null && root.selected.known && !root.busy
-                onClicked: root.action("forget", root.selected)
-            },
-            RowAction {
-                text: "Share QR code"
-                size: "sm"
-                visible: details.wifi
-                enabled: Logic.shareable(root.selected)
-                onClicked: root.share(root.selected)
             }
         ]
         onExpandedChanged: {
@@ -552,303 +546,342 @@ FocusScope {
     // System search, 2026-10-13), so a focus from outside the body reaches
     // the dialog and never the list behind the scrim.
     Column {
-        id: content
+        id: page
         width: root.width
-        visible: root.shareTarget === null && root.joinTarget === undefined
-        enabled: !root.prompting
         spacing: Theme.stack.group
-        Label {
-            width: parent.width
-            role: "body"
-            visible: root.network.state !== "unavailable"
-            text: root.network.text || Logic.stateText("unavailable")
-            wrapMode: Text.Wrap
-        }
-        RowActions {
-            visible: !!root.network.portalAvailable
-            RowAction {
-                objectName: "network-sign-in"
-                text: "Sign in"
-                onClicked: root.action("sign-in", null)
-            }
-            RowAction {
-                objectName: "network-check-connectivity"
-                text: "Check connection"
-                onClicked: root.action("check-connectivity", null)
-            }
-        }
+
         Callout {
-            objectName: "network-router"
+            id: unavailableNotice
             width: parent.width
-            visible: !!root.network.routerAvailable
+            visible: root.unavailable
+            enabled: !root.prompting
             tone: "warning"
-            text: visible ? "You can’t get online because this network’s router was ignored." : ""
-            linkText: visible ? "Use router" : ""
-            enabled: !!root.network.routerReady
-            onActivated: root.action("use-router", null)
+            text: root.network.text || Logic.stateText("unavailable")
+            title: root.localProblem
+            linkText: "Try again"
+            onActivated: root.answered(root.shell.ipc.call("refresh", ""))
         }
-        Callout {
-            objectName: "network-problem"
-            width: parent.width
-            visible: text !== "" && !root.prompting
-            tone: root.network.state === "unavailable" ? "warning" : "danger"
-            text: root.network.state === "unavailable" ? root.network.text || Logic.stateText("unavailable") : root.localProblem || root.network.problem || ""
-            onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
-        }
-        Label {
-            objectName: "network-permission-notice"
-            width: parent.width
-            role: "hint"
-            visible: text !== ""
-            text: root.permissionNotice
-            wrapMode: Text.Wrap
-        }
-        Field {
-            width: parent.width
-            visible: root.expanded && !!root.network.hasWifi
-            label: "Wi-Fi"
-            inline: true
-            hint: root.network.wifiHardwareEnabled === false ? "The hardware switch blocks Wi-Fi." : ""
-            control: Switch {
-                id: radio
-                objectName: "network-radio"
-                size: "sm"
-                checked: !!root.network.wifiEnabled
-                enabled: !!root.network.writable && root.network.wifiHardwareEnabled !== false
-                onClicked: root.action("radio", null)
-            }
-        }
-        Label {
-            width: parent.width
-            visible: !root.expanded && !!root.network.hasWifi && root.network.wifiHardwareEnabled === false
-            role: "hint"
-            text: "The hardware switch blocks Wi-Fi."
-            wrapMode: Text.Wrap
-        }
-        Label {
-            objectName: root.expanded ? "" : "network-hotspot-warning"
-            width: parent.width
-            visible: !root.expanded && text !== ""
-            role: "hint"
-            text: root.hotspotNotice
-            wrapMode: Text.Wrap
-        }
-        Section {
-            objectName: "network-hotspot"
-            width: parent.width
-            visible: root.expanded && !!root.network.hasWifi
-            title: "Hotspot"
-            rowSpacing: Theme.stack.group
+        Column {
+            id: content
+            width: root.width
+            visible: !root.unavailable && root.shareTarget === null && root.joinTarget === undefined
+            enabled: !root.prompting
+            spacing: Theme.stack.group
             Label {
-                objectName: "network-hotspot-warning"
+                width: parent.width
+                role: "body"
+                text: root.network.text
+                wrapMode: Text.Wrap
+            }
+            RowActions {
+                visible: !!root.network.portalAvailable
+                RowAction {
+                    objectName: "network-sign-in"
+                    text: "Sign in"
+                    onClicked: root.action("sign-in", null)
+                }
+                RowAction {
+                    objectName: "network-check-connectivity"
+                    text: "Check connection"
+                    onClicked: root.action("check-connectivity", null)
+                }
+            }
+            Callout {
+                objectName: "network-router"
+                width: parent.width
+                visible: !!root.network.routerAvailable
+                tone: "warning"
+                text: visible ? "You can’t get online because this network’s router was ignored." : ""
+                linkText: visible ? "Use router" : ""
+                enabled: !!root.network.routerReady
+                onActivated: root.action("use-router", null)
+            }
+            Callout {
+                objectName: "network-problem"
+                width: parent.width
+                visible: text !== "" && !root.prompting
+                tone: "danger"
+                text: root.localProblem || root.network.problem || ""
+                onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
+            }
+            Label {
+                objectName: "network-permission-notice"
                 width: parent.width
                 role: "hint"
-                text: root.hotspotNotice
                 visible: text !== ""
+                text: root.permissionNotice
                 wrapMode: Text.Wrap
             }
             Field {
                 width: parent.width
-                label: "Name"
-                info: "Devices see this name in their Wi-Fi lists. The name can use up to 32 bytes."
-                TextField {
-                    id: hotspotName
-                    objectName: "network-hotspot-name"
-                    text: root.hotspotNameEdited ? root.hotspotDraftName : root.hotspot.name
-                    enabled: root.hotspotIdle && !root.hotspotActive
-                    error: text !== "" && !Logic.hotspotNameValid(text)
-                    onTextEdited: {
-                        root.hotspotDraftName = text;
-                        root.hotspotNameEdited = true;
+                visible: root.expanded && !!root.network.hasWifi
+                label: "Wi-Fi"
+                inline: true
+                hint: root.network.wifiHardwareEnabled === false ? "The hardware switch blocks Wi-Fi." : ""
+                control: Switch {
+                    id: radio
+                    objectName: "network-radio"
+                    size: "sm"
+                    checked: !!root.network.wifiEnabled
+                    enabled: !!root.network.writable && root.network.wifiHardwareEnabled !== false
+                    onClicked: root.action("radio", null)
+                }
+            }
+            Label {
+                width: parent.width
+                visible: !root.expanded && !!root.network.hasWifi && root.network.wifiHardwareEnabled === false
+                role: "hint"
+                text: "The hardware switch blocks Wi-Fi."
+                wrapMode: Text.Wrap
+            }
+            Label {
+                objectName: root.expanded ? "" : "network-hotspot-warning"
+                width: parent.width
+                visible: !root.expanded && text !== ""
+                role: "hint"
+                text: root.hotspotNotice
+                wrapMode: Text.Wrap
+            }
+            Section {
+                id: wifiNetworks
+                rowSpacing: Theme.stack.group
+                title: "Wi-Fi networks"
+                visible: !!root.network.hasWifi && !!root.network.wifiEnabled && !root.network.hotspotOwnsRadio
+                width: parent.width
+                description: root.rows.length ? "" : "No networks found."
+                // focus-indicator: the one ListCursor marks the selected network
+                FocusScope {
+                    id: list
+                    width: parent.width
+                    implicitHeight: wifiList.implicitHeight
+                    activeFocusOnTab: visible && root.rows.length > 0
+                    focus: true
+                    // A key on Back is Back's: Delete there must not forget a network.
+                    Keys.onPressed: event => {
+                        const entry = root.entryOf(root.openNetwork);
+                        event.accepted = (entry === null || !entry.details.activeFocus) && navigation.handle(event);
                     }
-                }
-            }
-            Field {
-                width: parent.width
-                label: "Password"
-                info: "For WPA2, use 8 to 63 characters. Use letters, numbers, spaces or punctuation from a standard English keyboard."
-                PasswordField {
-                    id: hotspotPassword
-                    objectName: "network-hotspot-password"
-                    enabled: root.hotspotIdle && !root.hotspotActive
-                    placeholderText: root.hotspot.saved && hotspotName.text === root.hotspot.name ? "Saved password" : ""
-                    onAccepted: root.submitHotspot()
-                }
-            }
-            Button {
-                objectName: "network-hotspot-action"
-                text: root.hotspot.pending === "setup" ? "Setting up…" : root.hotspot.pending === "stop" ? "Stopping…"
-                    : root.hotspot.pending === "reconcile" ? "Checking…"
-                    : root.hotspot.pending !== "" ? "Starting…" : root.hotspotActive ? "Stop" : root.hotspotNeedsTools ? "Install Wi-Fi tools" : "Start"
-                enabled: root.hotspotIdle && (root.hotspotActive || root.hotspotNeedsTools ||
-                    (root.hotspot.state === "inactive" && root.hotspot.disabledReason === "" && root.hotspotInput !== ""))
-                onClicked: root.submitHotspot()
-            }
-        }
-        Section {
-            title: "Wi-Fi networks"
-            visible: !!root.network.hasWifi && !!root.network.wifiEnabled && !root.network.hotspotOwnsRadio
-            width: parent.width
-            description: root.rows.length ? "" : "No networks found."
-            // focus-indicator: the one ListCursor marks the selected network
-            FocusScope {
-                id: list
-                width: parent.width
-                implicitHeight: wifiList.implicitHeight
-                activeFocusOnTab: visible && root.rows.length > 0
-                focus: true
-                // A key on Back is Back's: Delete there must not forget a network.
-                Keys.onPressed: event => {
-                    const entry = root.entryOf(root.openNetwork);
-                    event.accepted = (entry === null || !entry.details.activeFocus) && navigation.handle(event);
-                }
-                ListCursor { id: networkCursor; shown: root.rows.length > 0 }
-                KeyNav {
-                    id: navigation
-                    count: root.rows.length
-                    currentIndex: root.rows.findIndex(row => row.key === root.currentKey)
-                    cursor: networkCursor
-                    flickable: root.scrollArea
-                    itemAt: index => wifiRepeater.itemAt(index)?.row
-                    labelAt: index => root.rows[index].name
-                    onMoved: index => root.currentKey = root.rows[index].key
-                    onActivated: index => root.activate(root.rows[index])
-                    onRemoved: index => { if (root.rows[index].known) root.action("forget", root.rows[index]); }
-                    onMenuRequested: index => wifiRepeater.itemAt(index).row.openMenu("key")
-                }
-                Column {
-                    id: wifiList
-                    width: list.width
-                    Repeater {
-                        id: wifiRepeater
-                        model: ScriptModel { values: root.rows; objectProp: "key" }
-                        Column {
-                            id: wifiEntry
-                            required property var modelData
-                            readonly property alias row: wifiRow
-                            readonly property alias details: wifiDetailsLoader
-                            width: wifiList.width
-                            onHeightChanged: if (details.active) Qt.callLater(root.followNetworkDetails)
-                            DeviceRow {
-                                id: wifiRow
-                                readonly property var modelData: wifiEntry.modelData
-                                width: wifiEntry.width
-                                text: modelData.name === "" ? "Hidden network" : modelData.name
-                                iconName: Logic.wifiIcon(modelData.strength)
-                                secondary: [Logic.wifiStatus(modelData), modelData.changing ? "" : Logic.securityLabel(modelData.security)].filter(Boolean).join(" · ")
-                                badge: modelData.strength + "%"
-                                cursor: networkCursor
-                                highlighted: root.currentKey === modelData.key
-                                focusPolicy: Qt.NoFocus
-                                enabled: !!root.network.writable && !root.busy
-                                onClicked: { root.currentKey = modelData.key; root.activate(modelData); }
-                                menuEntries: [
-                                    MenuItem { text: "Forget"; iconName: "trash"; enabled: wifiRow.modelData.known; onTriggered: root.action("forget", wifiRow.modelData) },
-                                    MenuItem { text: "Details"; iconName: "info"; onTriggered: root.showNetworkDetails(wifiRow.modelData) },
-                                    MenuItem { text: "Share QR code"; iconName: "qr-code"; enabled: Logic.shareable(wifiRow.modelData); onTriggered: root.share(wifiRow.modelData) }
-                                ]
-                            }
-                            Loader {
-                                id: wifiDetailsLoader
-                                x: wifiRow.textStart
-                                width: Math.max(0, wifiEntry.width - x - wifiRow.rightPadding)
-                                active: root.openNetwork === wifiEntry.modelData.key
-                                // An inactive Loader keeps its last height; the
-                                // Column places no hidden child.
-                                visible: active
-                                sourceComponent: ConnectionDetails {}
+                    ListCursor { id: networkCursor; shown: root.rows.length > 0 }
+                    KeyNav {
+                        id: navigation
+                        count: root.rows.length
+                        currentIndex: root.rows.findIndex(row => row.key === root.currentKey)
+                        cursor: networkCursor
+                        flickable: root.scrollArea
+                        itemAt: index => wifiRepeater.itemAt(index)?.row
+                        labelAt: index => root.rows[index].name
+                        onMoved: index => root.currentKey = root.rows[index].key
+                        onActivated: index => root.activate(root.rows[index])
+                        onRemoved: index => { if (root.rows[index].known) root.action("forget", root.rows[index]); }
+                        onMenuRequested: index => wifiRepeater.itemAt(index).row.openMenu("key")
+                    }
+                    Column {
+                        id: wifiList
+                        width: list.width
+                        Repeater {
+                            id: wifiRepeater
+                            model: ScriptModel { values: root.rows; objectProp: "key" }
+                            Column {
+                                id: wifiEntry
+                                required property var modelData
+                                readonly property alias row: wifiRow
+                                readonly property alias details: wifiDetailsLoader
+                                width: wifiList.width
+                                onHeightChanged: if (details.active) Qt.callLater(root.followNetworkDetails)
+                                DeviceRow {
+                                    id: wifiRow
+                                    readonly property var modelData: wifiEntry.modelData
+                                    width: wifiEntry.width
+                                    text: modelData.name === "" ? "Hidden network" : modelData.name
+                                    iconName: Logic.wifiIcon(modelData.strength)
+                                    secondary: [Logic.wifiStatus(modelData), modelData.changing ? "" : Logic.securityLabel(modelData.security)].filter(Boolean).join(" · ")
+                                    stateText: "Signal strength " + modelData.strength + "%"
+                                    cursor: networkCursor
+                                    highlighted: root.currentKey === modelData.key
+                                    focusPolicy: Qt.NoFocus
+                                    enabled: !!root.network.writable && !root.busy
+                                    onClicked: { root.currentKey = modelData.key; root.activate(modelData); }
+                                    menuEntries: [
+                                        MenuItem {
+                                            text: "Auto-join"
+                                            visible: root.expanded && wifiRow.modelData.known
+                                            checked: !!root.network.wifiAutoconnect
+                                            onTriggered: root.action("autoconnect", wifiRow.modelData)
+                                        },
+                                        MenuItem { text: "Forget"; iconName: "trash"; enabled: wifiRow.modelData.known; onTriggered: root.action("forget", wifiRow.modelData) },
+                                        MenuItem { text: "Details"; iconName: "info"; onTriggered: root.showNetworkDetails(wifiRow.modelData) },
+                                        MenuItem { text: "Share QR code"; iconName: "qr-code"; enabled: Logic.shareable(wifiRow.modelData); onTriggered: root.share(wifiRow.modelData) }
+                                    ]
+                                }
+                                Loader {
+                                    id: wifiDetailsLoader
+                                    x: wifiRow.textStart
+                                    width: Math.max(0, wifiEntry.width - x - wifiRow.rightPadding)
+                                    active: root.openNetwork === wifiEntry.modelData.key
+                                    // An inactive Loader keeps its last height; the
+                                    // Column places no hidden child.
+                                    visible: active
+                                    sourceComponent: ConnectionDetails {}
+                                }
                             }
                         }
                     }
                 }
-            }
-        }
-        Button {
-            objectName: "network-other"
-            text: "Other Network…"
-            variant: "secondary"
-            visible: !!root.network.hasWifi && !!root.network.wifiEnabled
-            enabled: !!root.network.writable && !root.busy
-            onClicked: root.join(null)
-        }
-        Section {
-            width: parent.width
-            visible: !!root.network.hasWifi && root.expanded
-            title: "Wi-Fi device"
-            // The row and its cursor, beside the section's column: a
-            // positioner would lay the plate out as a row.
-            Item {
-                width: parent.width
-                height: wifiDetails.height
-                visible: root.network.wifiInterface !== ""
-                ListCursor { id: wifiDetailsCursor }
-                DeviceDetails {
-                    id: wifiDetails
-                    cursor: wifiDetailsCursor
-                    device: root.network.wifiInterface
-                    label: root.network.wifiInterface
-                    stateLine: Logic.stateText(root.rows.some(row => row.connected) ? "connected" : "offline")
-                    glyph: "wifi"
-                    wifi: true
+                Button {
+                    objectName: "network-other"
+                    text: "Other network…"
+                    variant: "secondary"
+                    enabled: !!root.network.writable && !root.busy
+                    onClicked: root.join(null)
                 }
             }
-        }
-        Section {
-            width: parent.width
-            title: "Ethernet"
-            description: (root.network.ethernet || []).length ? "" : "No Ethernet device detected."
-            // The rows and their cursor, beside the rows' column.
-            Item {
+            Column {
+                objectName: "network-hotspot"
                 width: parent.width
-                height: ethernetRows.height
-                visible: (root.network.ethernet || []).length > 0
-                ListCursor { id: ethernetCursor }
-                Column {
-                    id: ethernetRows
+                visible: root.expanded && (!!root.network.hasWifi || root.hotspotActive)
+                spacing: Theme.stack.group
+                Field {
                     width: parent.width
-                    spacing: Theme.stack.row
-                    Repeater {
-                        model: ScriptModel { values: root.network.ethernet || []; objectProp: "name" }
-                        DeviceDetails {
-                            required property var modelData
-                            cursor: ethernetCursor
-                            device: modelData.name
-                            label: modelData.name
-                            stateLine: Logic.ethernetText(modelData.state)
-                            glyph: "ethernet-port"
+                    label: "Hotspot"
+                    inline: true
+                    Button {
+                        objectName: "network-hotspot-action"
+                        variant: "secondary"
+                        text: root.hotspot.pending === "setup" ? "Setting up…" : root.hotspot.pending === "stop" ? "Stopping…"
+                            : root.hotspot.pending === "reconcile" ? "Checking…"
+                            : root.hotspot.pending !== "" ? "Starting…" : root.hotspotActive ? "Stop"
+                            : root.hotspotNeedsTools ? "Install Wi-Fi tools" : root.showHotspot ? "Cancel" : "Set up"
+                        enabled: root.hotspotIdle && (!root.hotspot.refused || root.showHotspot)
+                        onClicked: {
+                            if (root.hotspotActive || root.hotspotNeedsTools) root.submitHotspot();
+                            else {
+                                root.showHotspot = !root.showHotspot;
+                                if (root.showHotspot) hotspotName.forceActiveFocus(Qt.OtherFocusReason);
+                            }
+                        }
+                    }
+                }
+                Label {
+                    objectName: "network-hotspot-warning"
+                    width: parent.width
+                    role: "hint"
+                    text: root.hotspotNotice
+                    visible: text !== ""
+                    wrapMode: Text.Wrap
+                }
+                Field {
+                    visible: root.showHotspot && !root.hotspotActive && !root.hotspotNeedsTools
+                    width: parent.width
+                    label: "Name"
+                    info: "Devices see this name in their Wi-Fi lists. The name can use up to 32 bytes."
+                    TextField {
+                        id: hotspotName
+                        objectName: "network-hotspot-name"
+                        text: root.hotspotNameEdited ? root.hotspotDraftName : root.hotspot.name
+                        enabled: root.hotspotIdle && !root.hotspotActive
+                        error: text !== "" && !Logic.hotspotNameValid(text)
+                        onTextEdited: {
+                            root.hotspotDraftName = text;
+                            root.hotspotNameEdited = true;
+                        }
+                    }
+                }
+                Field {
+                    visible: root.showHotspot && !root.hotspotActive && !root.hotspotNeedsTools
+                    width: parent.width
+                    label: "Password"
+                    info: "For WPA2, use 8 to 63 characters. Use letters, numbers, spaces or punctuation from a standard English keyboard."
+                    PasswordField {
+                        id: hotspotPassword
+                        objectName: "network-hotspot-password"
+                        enabled: root.hotspotIdle && !root.hotspotActive
+                        placeholderText: root.hotspot.saved && hotspotName.text === root.hotspot.name ? "Saved password" : ""
+                        onAccepted: root.submitHotspot()
+                    }
+                }
+                Button {
+                    visible: root.showHotspot && !root.hotspotActive && !root.hotspotNeedsTools
+                    text: "Start"
+                    enabled: root.hotspotIdle && root.hotspot.state === "inactive" && root.hotspot.disabledReason === "" && root.hotspotInput !== ""
+                    onClicked: root.submitHotspot()
+                }
+            }
+            Section {
+                width: parent.width
+                visible: root.expanded && !!root.network.wifiInterface
+                title: "Wi-Fi device"
+                // The row and its cursor, beside the section's column: a
+                // positioner would lay the plate out as a row.
+                Item {
+                    width: parent.width
+                    height: wifiDetails.height
+                    ListCursor { id: wifiDetailsCursor }
+                    DeviceDetails {
+                        id: wifiDetails
+                        cursor: wifiDetailsCursor
+                        device: root.network.wifiInterface
+                        label: root.network.wifiInterface
+                        stateLine: Logic.stateText(root.rows.some(row => row.connected) ? "connected" : "offline")
+                        glyph: "wifi"
+                    }
+                }
+            }
+            Section {
+                width: parent.width
+                title: "Ethernet"
+                visible: (root.network.ethernet || []).length > 0
+                // The rows and their cursor, beside the rows' column.
+                Item {
+                    width: parent.width
+                    height: ethernetRows.height
+                    ListCursor { id: ethernetCursor }
+                    Column {
+                        id: ethernetRows
+                        width: parent.width
+                        spacing: Theme.stack.row
+                        Repeater {
+                            model: ScriptModel { values: root.network.ethernet || []; objectProp: "name" }
+                            DeviceDetails {
+                                required property var modelData
+                                cursor: ethernetCursor
+                                device: modelData.name
+                                label: modelData.name
+                                stateLine: Logic.ethernetText(modelData.state)
+                                glyph: "ethernet-port"
+                            }
                         }
                     }
                 }
             }
             RowAction {
-                visible: root.expanded && root.shell !== null && !root.detailsReady
+                visible: root.expanded && root.shell !== null && !root.detailsReady && (root.network.hasWifi || (root.network.ethernet || []).length > 0)
                 text: "Install details tool"
                 onClicked: root.installDetailsTool()
             }
-        }
-        Section {
-            width: parent.width
-            visible: root.expanded
-            title: "DNS"
-            GroupList {
-                rowStyle: "settings"
-                Field {
-                    width: parent.width
-                    label: "Provider"
-                    inline: true
-                    hint: root.dns.disabledReason || root.dns.hint
-                    info: "The DNS provider looks up internet addresses for saved Wi-Fi and wired networks.\nA terminal lets you review changes or enter your own DNS servers.\nNetwork default restores the servers VGS replaced."
-                    Select {
-                        objectName: "network-dns-provider"
-                        model: root.dnsChoices
-                        textRole: "label"
-                        currentIndex: root.dnsChoices.findIndex(choice => choice.value === root.dns.provider)
-                        placeholderText: root.dns.kind === "pending" ? "Being read" : root.dns.kind === "unavailable" ? "Not available" : root.dns.kind === "partial" ? "Partly applied" : "Set outside VGS"
-                        disabledReason: root.dns.disabledReason
-                        onActivated: index => {
-                            // Select also emits on closed-list arrow navigation. Only
-                            // a confirmed menu choice may start a system change.
-                            if (listOpen) root.chooseDns(root.dnsChoices[index].value);
+            Section {
+                width: parent.width
+                visible: root.expanded
+                title: "DNS"
+                GroupList {
+                    rowStyle: "settings"
+                    Field {
+                        width: parent.width
+                        label: "Provider"
+                        inline: true
+                        hint: root.dns.disabledReason || root.dns.hint
+                        info: "The DNS provider looks up internet addresses for saved Wi-Fi and wired networks.\nA terminal lets you review changes or enter your own DNS servers.\nNetwork default restores the servers VGS replaced."
+                        Select {
+                            objectName: "network-dns-provider"
+                            model: root.dnsChoices
+                            textRole: "label"
+                            currentIndex: root.dnsChoices.findIndex(choice => choice.value === root.dns.provider)
+                            placeholderText: root.dns.kind === "pending" ? "Being read" : root.dns.kind === "unavailable" ? "Not available" : root.dns.kind === "partial" ? "Partly applied" : "Set outside VGS"
+                            disabledReason: root.dns.disabledReason
+                            onActivated: index => {
+                                // Select also emits on closed-list arrow navigation. Only
+                                // a confirmed menu choice may start a system change.
+                                if (listOpen) root.chooseDns(root.dnsChoices[index].value);
+                            }
                         }
                     }
                 }
@@ -856,18 +889,24 @@ FocusScope {
         }
         Section {
             width: parent.width
-            visible: root.expanded
+            visible: root.expanded && (content.visible || unavailableNotice.visible)
+            enabled: !root.prompting
             title: "Bar"
             GroupList {
                 rowStyle: "settings"
                 Field {
                     width: parent.width
                     label: "Show disconnected icon"
+                    error: root.saveProblem
                     inline: true
                     control: Switch {
                         size: "sm"
+                        objectName: "network-show-disconnected"
                         checked: root.shell === null || root.shell.settings.showDisconnected
-                        onClicked: root.answered(root.shell.configure.set("showDisconnected", checked))
+                        onClicked: {
+                            const reply = root.shell.configure.set("showDisconnected", checked);
+                            root.saveProblem = reply === "ok" ? "" : "Could not save. Try again.";
+                        }
                     }
                 }
             }

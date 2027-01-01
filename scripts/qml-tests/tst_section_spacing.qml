@@ -6,6 +6,7 @@ import qs.Core
 import qs.Ui
 import qs.Unit
 import "../../shell/plugins/vgs.settings"
+import "../../shell/plugins/vgs.network" as Network
 
 // The space above a Settings section heading, read off the drawn page: from
 // the lowest row of ink above the heading to its capitals' top row is
@@ -291,6 +292,28 @@ Item {
         }
     }
 
+    Component {
+        id: networkPane
+        Network.Pane {
+            width: root.width
+            height: implicitHeight
+            shell: ({
+                settings: { showDisconnected: true },
+                requirements: { missing: [] },
+                ipc: { call: () => "ok" },
+                status: { values: { network: {
+                    state: "connected", text: "Connected", writable: true, action: { kind: "idle" },
+                    hasWifi: true, wifiEnabled: true, wifiInterface: "wlan0",
+                    wifi: [{ key: "saved", name: "Office", security: "Wpa2Psk", strength: 82, known: true }],
+                    ethernet: [{ name: "eth0", state: "connected" }],
+                    hotspot: { state: "inactive", pending: "", name: "", saved: false, tools: [],
+                        warning: "Starting the hotspot will disconnect Wi-Fi.", problem: "", disabledReason: "" },
+                    dns: { kind: "default", provider: "default", hint: "", disabledReason: "" }
+                } } }
+            })
+        }
+    }
+
     UnitCase {
         name: "sectionSpacing"
         when: windowShown
@@ -406,6 +429,40 @@ Item {
             verify(descendants(list).includes(position), "one list holds both");
             const head = headings(page)[0];
             verify(list.mapToItem(page, 0, list.height).y <= head.mapToItem(page, 0, 0).y, "the list stands above the first section");
+        }
+
+        function test_network_groups_and_headings() {
+            compare(UnitTheme.override({ motion: { scale: 0 } }), "ok");
+            const page = createTemporaryObject(networkPane, root);
+            verify(page !== null);
+            page.open('{"hotspot":true}');
+            verify(renderedFrame(page));
+            const img = grabImage(root);
+            const titles = headings(page);
+            compare(titles.length, 5);
+            for (const title of titles) {
+                const gap = gapAbove(img, title);
+                // A cursor reserves the row's box even when its plate is away.
+                const above = title.parent.placement.above;
+                const device = above instanceof Section ? descendants(above).find(item => item instanceof Disclosure) : null;
+                const expected = Theme.stack.heading + (device ? Math.floor(device.focusItem.contentInkBelow()) : 0);
+                verify(Math.abs(gap - expected) <= root.tolerance, title.text + " gap " + gap + " expected " + expected);
+            }
+
+            const row = descendants(page).find(item => item instanceof DeviceRow && item.text === "Office");
+            const other = findChild(page, "network-other");
+            compare(other.mapToItem(page, 0, 0).y - row.mapToItem(page, 0, row.height).y, Theme.stack.group);
+            compare(row.badge, "");
+            verify(row.stateText.includes("82%"));
+
+            const hotspot = findChild(page, "network-hotspot");
+            const fields = hotspot.children.filter(item => item.visible);
+            compare(fields.length, 5);
+            for (let i = 2; i < fields.length; ++i) {
+                const previous = fields[i - 1];
+                compare(fields[i].y - previous.y - previous.height, Theme.stack.group);
+            }
+            page.close();
         }
 
         function test_heading_space_on_plugin_pages_data() {

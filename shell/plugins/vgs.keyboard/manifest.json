@@ -42,6 +42,7 @@
   },
   "schema": {
     "layouts": {
+      "page": "vgs.keyboard",
       "type": "string",
       "label": "Input sources",
       "presets": [
@@ -54,6 +55,7 @@
       "group": "Input sources"
     },
     "variants": {
+      "page": "vgs.keyboard",
       "type": "string",
       "label": "Variants",
       "presets": [
@@ -66,8 +68,9 @@
       "group": "Input sources"
     },
     "options": {
+      "page": "vgs.keyboard",
       "type": "string",
-      "label": "Modifier options",
+      "label": "Modifier keys",
       "presets": [
         {
           "label": "Default",
@@ -94,6 +97,7 @@
       "group": "Modifier options"
     },
     "repeatRate": {
+      "page": "vgs.keyboard",
       "type": "number",
       "label": "Repeat rate",
       "min": 0,
@@ -103,6 +107,7 @@
       "group": "Key repeat"
     },
     "repeatDelay": {
+      "page": "vgs.keyboard",
       "type": "number",
       "label": "Repeat delay",
       "min": 0,
@@ -112,8 +117,9 @@
       "group": "Key repeat"
     },
     "numlockByDefault": {
+      "page": "vgs.keyboard",
       "type": "boolean",
-      "label": "Num Lock on at startup",
+      "label": "Num Lock at startup",
       "group": "Modifier options"
     }
   },

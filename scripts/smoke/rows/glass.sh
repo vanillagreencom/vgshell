@@ -1,6 +1,6 @@
 # The Glass section of System Settings: the real pane writes a surface's
 # choice to shell.json `appearance.glassSurfaces` through capability
-# `appearance`, its Switch reads the saved choice back, and the one deciding
+# `appearance`, its Checkbox reads the saved choice back, and the one deciding
 # place hands the choice to the surface's glass. The real Style Select
 # saves Clear and removes the override on Auto. The disposable copy omits
 # each write. No pixel, timing or compositor glass is measured; reads use
@@ -41,7 +41,7 @@ GLASSDEFAULTS
 expect "the Glass defaults fixture reloads" ok ipc shell reloadConfig
 
 glass_saved() { python3 -c 'import json,sys; print(json.dumps((json.load(open(sys.argv[1])).get("appearance") or {}).get("glassSurfaces")))' "$glass_file"; }
-glass_switch() { ipc smoke readMatchingDescendant window vgs.system Switch objectName "glass-$1" checked; }
+glass_check() { ipc smoke readMatchingDescendant window vgs.system Checkbox objectName "glass-$1" checked; }
 glass_style() { ipc smoke readMatchingDescendant window vgs.system Select objectName glassStyle "${1:-currentText}"; }
 glass_style_saved() {
   python3 -c 'import json,sys; a=json.load(open(sys.argv[1])).get("appearance") or {}; print(json.dumps(a["glassStyle"]) if "glassStyle" in a else "absent")' "$glass_file"
@@ -66,10 +66,13 @@ glass_open() {
   expect "System Settings opens Glass" ok ipc shell summon window vgs.system '{"pane":"vgs.glass"}'
   expect_poll "Glass mounts in System Settings" '["vgs.glass"]' window_panes
   expect_poll "System Settings receives keyboard input" true window_keyboard vgs.system
+  expect_poll "the surface list starts closed" false ipc smoke readMatchingDescendant window vgs.glass Disclosure text "Where glass appears" expanded
+  click_in "window:System Settings" window vgs.glass NavigationRow "Where glass appears" || fail "the surface list did not open"
+  expect_poll "the surface list opens" true ipc smoke readMatchingDescendant window vgs.glass Disclosure text "Where glass appears" expanded
 }
 glass_click_launcher() {
-  ipc smoke revealScopedText window vgs.system FormRow 'Launcher' Switch '' >/dev/null || fail "the Launcher row is not reachable"
-  click_item 'scoped:System Settings' window vgs.glass FormRow 'Launcher' Switch '' || fail "the Launcher switch does not take the click"
+  ipc smoke revealScopedText window vgs.system FormRow 'Launcher' Checkbox '' >/dev/null || fail "the Launcher row is not reachable"
+  click_item 'scoped:System Settings' window vgs.glass FormRow 'Launcher' Checkbox '' || fail "the Launcher checkbox does not take the click"
 }
 
 expect "System Settings enables" ok ipc shell setPluginEnabled vgs.system true
@@ -87,11 +90,11 @@ expect_poll "the Style Select shows the saved Clear choice" '"Clear"' glass_styl
 glass_pick_style Home || fail "the Style Select could not choose Auto"
 expect_poll "choosing Auto removes the override and restores the theme mode" "absent|$glass_auto" glass_style_readback
 expect_poll "the Style Select shows Auto again" '"Auto"' glass_style
-expect_poll "the Launcher row reads glass on by default" true glass_switch launcher
+expect_poll "the Launcher row reads glass on by default" true glass_check launcher
 expect "nothing is saved before a choice" null glass_saved
 glass_click_launcher
 expect_poll "the Launcher row writes its choice" '{"launcher": "off"}' glass_saved
-expect_poll "the Launcher row reads the saved choice back" false glass_switch launcher
+expect_poll "the Launcher row reads the saved choice back" false glass_check launcher
 glass_click_launcher
 expect_poll "turning the Launcher row on again removes the default from the file" null glass_saved
 expect "System Settings closes after the Glass rows" ok ipc shell hide window vgs.system

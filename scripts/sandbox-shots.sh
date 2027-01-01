@@ -2534,7 +2534,15 @@ network_shot_shown() {
   ipc_visibility shown hidden smoke instanceGeometry window vgs.network
 }
 
-network_shot_other_reveal() { ipc smoke revealText window vgs.system Button 'Other Network…' | py_reply 'import json,sys; json.load(sys.stdin); print("scrolled")'; }
+network_shot_other_reveal() {
+  local label
+  label="$(ipc smoke readMatchingDescendant window vgs.network Button objectName network-other text |
+    py_reply 'import json,sys; value=json.load(sys.stdin); assert isinstance(value,str) and value; print(value)')" || return 1
+  ipc smoke revealText window vgs.system Button "$label" |
+    py_reply 'import json,sys; assert type(json.load(sys.stdin)) in (int,float)' || return 1
+  click_in 'window:System Settings' window vgs.network Button "$label" || return 1
+  echo opened
+}
 
 network_shot_panel() {
   ipc_visibility shown hidden smoke instanceGeometry panel vgs.network

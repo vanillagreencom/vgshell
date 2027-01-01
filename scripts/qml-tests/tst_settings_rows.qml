@@ -230,7 +230,10 @@ Item {
             // the higher of the name's and the icon's painted shape.
             const headTop = Math.min(inkTop(line, labelOf(line, "crashy")), icon.mapToItem(line, 0, 0).y + icon.painted[1]);
             fuzzyCompare(Theme.inkAbove(line), headTop, 0.01, "the row reads its first ink as its drawn ink");
-            fuzzyCompare(line.inkAbove, line.inkBelow, 1, "the row holds the same room above and below its ink");
+            const name = labelOf(line, "crashy");
+            const lastInk = Math.max(inkBottom(line, name), icon.mapToItem(line, 0, 0).y + icon.painted[3]);
+            fuzzyCompare(Theme.inkBelow(line), line.height - lastInk, 0.01, "the row reads its last ink as its drawn ink");
+            fuzzyCompare(name.mapToItem(line, 0, name.height / 2).y, line.height / 2, 1, "the name's line is centered in the row");
             const plate = descendants(listOf(window)).find(item => item instanceof ListCursor);
             mouseMove(line, line.textStart + 1, 4);
             tryCompare(line, "hovered", true);

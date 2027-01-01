@@ -284,6 +284,9 @@ done
 expect_poll "the repeat slider holds keyboard focus" '["Slider",null]' ipc smoke activeFocusItem window vgs.keyboard
 keyboard_editor_keys -k End || { keyboard_restore; return 0; }
 expect_poll "repeat rate reaches Hyprland" 200 keyboard_option input:repeat_rate int
+keyboard_focus NavigationRow "Add input source" text || { keyboard_restore; return 0; }
+keyboard_editor_keys -k space || { keyboard_restore; return 0; }
+expect_poll "Add input source opens the layout picker" true ipc smoke readMatchingDescendant window vgs.keyboard Select objectName layoutPicker visible
 keyboard_pick layoutPicker code de || { keyboard_restore; return 0; }
 keyboard_pick variantPicker code nodeadkeys || { keyboard_restore; return 0; }
 keyboard_focus Button addSource || { keyboard_restore; return 0; }
@@ -292,8 +295,16 @@ expect_poll "Add saves the selected layout in the plugins row" '["us,de"]' keybo
 expect_poll "Add saves the selected variant in the plugins row" '[",nodeadkeys"]' keyboard_saved_value variants
 expect_poll "Add applies the selected layout" '"us,de"' keyboard_option input:kb_layout str
 expect_poll "Add applies the selected variant" '",nodeadkeys"' keyboard_option input:kb_variant str
-keyboard_focus RowAction systemLayout || { keyboard_restore; return 0; }
-keyboard_editor_keys -k space || { keyboard_restore; return 0; }
+keyboard_focus IconButton "More actions for English (US)" label || { keyboard_restore; return 0; }
+keyboard_editor_keys -k Return || { keyboard_restore; return 0; }
+keyboard_source_menu() { ipc smoke menus window vgs.keyboard | py_reply 'import json,sys; print(next((m.get("current") for m in json.load(sys.stdin) if m["opened"]), "closed"))'; }
+keyboard_source_menu_open() { ipc smoke menus window vgs.keyboard | py_reply 'import json,sys; print(any(m["opened"] for m in json.load(sys.stdin)))'; }
+expect_poll "the source menu opens" True keyboard_source_menu_open
+type_keys -k Home || { keyboard_restore; return 0; }
+expect_poll "the first source can move down" "Move down" keyboard_source_menu
+type_keys -k Down || { keyboard_restore; return 0; }
+expect_poll "the menu offers Use system layout" "Use system layout" keyboard_source_menu
+type_keys -k Return || { keyboard_restore; return 0; }
 expect_poll "reset removes the saved layout value" '["absent"]' keyboard_saved_value layouts
 expect_poll "reset removes the saved variant value" '["absent"]' keyboard_saved_value variants
 expect_poll "reset restores the compositor's system layout" "$keyboard_system_layout" keyboard_option input:kb_layout str
@@ -395,9 +406,8 @@ expect_poll "the configured repeat rate applies after the action" 31 keyboard_op
 expect_poll "the mapped slider shows Hyprland's repeat rate" 31 ipc smoke readMatchingDescendant window vgs.keyboard Slider objectName repeatRate value
 expect_poll "the action returns focus to the repeat slider" true ipc smoke readMatchingDescendant window vgs.keyboard Slider objectName repeatRate activeFocus
 expect_poll "the mapped row hides its Hyprland action after the edit" false keyboard_source_row offersHyprlandValue
-# One source has nothing to move or remove, so the editor's first control is
-# the layout to add.
-keyboard_variant_focus() { ipc smoke readMatchingDescendant window vgs.keyboard Select objectName layoutPicker activeFocus; }
+# Even a single source has a menu for Use system layout.
+keyboard_variant_focus() { ipc smoke readMatchingDescendant window vgs.keyboard IconButton label "More actions for English (US)" activeFocus; }
 keyboard_variant_check() { expect "the variants action returns focus to the source editor" true keyboard_variant_focus; }
 keyboard_set_sources us intl
 expect "the variant focus fixture reloads" ok ipc shell reloadConfig

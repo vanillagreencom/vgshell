@@ -143,6 +143,26 @@ Item {
             panel = null;
         }
 
+        function test_the_pane_saves_the_next_connection_during_sharing() {
+            root.settings = { mode: "mirror", bestFor: "film", extendBestFor: "desktop", fill: false, sound: "tv" };
+            root.show("mirroring");
+            const pane = createTemporaryObject(paneComponent, root);
+            pane.open("{}");
+            const mode = findChild(pane, "mirror-mode");
+            const best = findChild(pane, "mirror-bestFor");
+            const sound = findChild(pane, "mirror-sound");
+            verify(mode.visible && mode.enabled);
+            findChild(pane, "mirror-options").expanded = true;
+            tryVerify(() => best.visible && best.enabled && sound.visible && sound.enabled);
+            best.choose(1);
+            mode.choose(1);
+            best.choose(0);
+            sound.choose(1);
+            compare([root.settings.bestFor, root.settings.extendBestFor, root.settings.sound], ["desktop", "film", "local"]);
+            compare(root.status.mirror.phase, "mirroring");
+            pane.close();
+        }
+
         function test_choices_fit() {
             panel.toggleOptions();
             verify(renderedFrame(panel));

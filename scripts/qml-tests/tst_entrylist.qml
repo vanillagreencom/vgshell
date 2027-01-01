@@ -82,6 +82,7 @@ Item {
                         }
                     }
                     onAsked: question => root.asked = root.asked.concat([question])
+                    onActed: (key, action) => root.acts = root.acts.concat([[key, action.key]])
                     onAdded: several.rows = several.rows.concat([{ key: "new", text: "No provider", remove: root.removal("this backup model", false) }])
                 }
                 EntryList {
@@ -237,6 +238,35 @@ Item {
             cross.forceActiveFocus(Qt.TabFocusReason);
             tryVerify(() => Qt.colorEqual(glyph.color, Theme.button.variant.ghost.foreground), 1000, "the keyboard gives it full ink");
             compare(cross.activeFocusOnTab, true, "it is a Tab stop");
+        }
+
+        function test_actions_on_a_multifield_entry() {
+            const page = paged(700);
+            const actions = [{ key: "connect", text: "Connect", name: "Connect to Studio" },
+                { key: "check", text: "Check", name: "Check Studio", confirm: true }];
+            page.several.rows = [{ key: "studio", text: "Studio", secondary: "One screen", actions,
+                remove: root.removal("Studio", true) }];
+            page.contentY = page.several.mapToItem(page.contentItem, 0, 0).y;
+            verify(renderedFrame(page));
+            const unit = units(page.several)[0];
+            const links = () => descendants(unit).filter(item => item instanceof RowAction && shown(item));
+            compare(links().map(item => item.Accessible.name), actions.map(action => action.name));
+            compare(fieldsOf(unit).length, 0);
+            mouseClick(links()[0]);
+            compare(root.acts, [["studio", "connect"]]);
+            compare(fieldsOf(unit).length, 0);
+            links()[1].forceActiveFocus(Qt.TabFocusReason);
+            keyClick(Qt.Key_Return);
+            compare(root.asked.length, 1);
+            root.asked[0].answer(true);
+            compare(root.acts, [["studio", "connect"], ["studio", "check"]]);
+            unit.start();
+            verify(renderedFrame(page));
+            compare(fieldsOf(unit).length, 3);
+            compare(links().length, 2);
+            mouseClick(crossOf(unit));
+            compare(root.asked[1].title, "Remove Studio?");
+            compare(root.acts.length, 2);
         }
 
         function test_more_actions_share_one_menu_with_remove_last() {

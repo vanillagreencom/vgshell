@@ -98,7 +98,7 @@ function sourceRows(rows, catalog) {
             menu: [{ key: "up", text: "Move up", name: "Move " + name + " up", iconName: "arrow-up" },
                 { key: "down", text: "Move down", name: "Move " + name + " down", iconName: "arrow-down" }].filter(function (action) {
                 return action.key === "up" ? index > 0 : index < rows.length - 1;
-            }),
+            }).concat([{ key: "system", text: "Use system layout", name: "Use system layout", iconName: "keyboard" }]),
             remove: rows.length < 2 ? null : { key: "remove", text: "Remove", name: "Remove " + name, iconName: "trash", confirm: true } };
     });
 }

@@ -14,11 +14,8 @@ import "VpnLogic.js" as Logic
 // router and save it (trust-wired), and reads on while the service's
 // `wired` value, the active wired network's entry, is saved; the row's
 // line says why when the service could not trust it. Both sections write
-// the plugin's own settings, `autoConnect` and `trustedNetworks`, which
-// the Settings page draws from the manifest too; the labels, hints and
-// info are the manifest's, so both pages read alike. The line under the
-// profile is the service's `autoConnectProblem`, the field's error on both
-// pages.
+// the plugin's own settings, `autoConnect` and `trustedNetworks`. The
+// service supplies the profile's error and the labels for saved wired links.
 Column {
     id: root
 
@@ -35,11 +32,33 @@ Column {
     readonly property var trusted: Logic.trustedRead(shell === null ? [] : shell.settings.trustedNetworks)
     readonly property var wired: values.wired !== undefined && values.wired !== null ? values.wired : ({ value: "", problem: "" })
 
+    // Saved entries can outlive the connection that supplied them.
+    readonly property var saved: shell === null ? [] : shell.settings.trustedNetworks
+    readonly property var otherTrusted: saved.filter(item => (item.network === "" || item.network !== wired.value)
+        && !networks.rows.some(row => row.uuid === item.network.toLowerCase()))
+    readonly property var offers: values.networkChoices || []
+    property var question: null
+
+    function answer(accepted) {
+        const asked = question;
+        question = null;
+        if (asked !== null) asked.answer(accepted);
+    }
+
     width: parent === null ? implicitWidth : parent.width
     spacing: Theme.stack.group
 
     function save(key, value) {
-        replied(shell.configure.set(key, value), "VGS could not save this setting.");
+        replied(shell.configure.set(key, value), "Could not save. Try again.");
+    }
+
+    ModalDialog {
+        shown: root.question !== null
+        title: root.question === null ? "" : root.question.title
+        message: root.question === null ? "" : root.question.message
+        actions: root.question === null ? [] : root.question.actions
+        onAccepted: root.answer(true)
+        onRejected: root.answer(false)
     }
 
     Section {
@@ -73,6 +92,8 @@ Column {
     Section {
         objectName: "vpn-trusted-networks"
         width: root.width
+        visible: root.networks.state !== "available" || root.networks.rows.length > 0
+            || root.networks.activeWired.length > 0 || root.otherTrusted.length > 0
         title: root.schema.trustedNetworks === undefined ? "" : root.schema.trustedNetworks.label
         info: root.schema.trustedNetworks === undefined ? "" : root.schema.trustedNetworks.info
 
@@ -82,8 +103,22 @@ Column {
             visible: text !== ""
             role: "hint"
             text: root.networks.state === "unreadable" ? "VGS could not read your saved networks"
-                : root.networks.state === "available" && root.networks.rows.length === 0 && root.networks.activeWired.length === 0 ? "No saved Wi-Fi networks yet" : ""
+                : ""
             wrapMode: Text.Wrap
+        }
+        EntryList {
+            width: root.width
+            visible: rows.length > 0
+            rows: root.otherTrusted.map(item => {
+                const label = root.offers.find(choice => choice.value === item.network)?.label
+                    ?? (item.network === "" ? "No network" : "Saved network unavailable");
+                return {
+                    key: item.name, text: label,
+                    remove: { key: "remove", text: "Remove", name: "Remove " + label, confirm: item.network !== "" }
+                };
+            })
+            onAsked: question => root.question = question
+            onActed: key => root.save("trustedNetworks", root.saved.filter(item => item.name !== key))
         }
         ContentRow {
             objectName: "vpn-trusted-row-wired"

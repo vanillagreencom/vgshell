@@ -5,8 +5,8 @@ import qs.Commons
 import qs.Ui
 
 // The shared package choices live with Config; Updates keeps its own
-// update settings. Both views draw that same manifest through SettingField
-// and write through the manager, including choice handlers such as restart
+// update settings. Packages draws the fields assigned here by the manifest
+// and writes through the manager, including choice handlers such as restart
 // notices. Mounting this pane starts no check, review or package operation;
 // it reads only the account folders the package owner offers and how the
 // review reads the saved one.
@@ -44,8 +44,10 @@ FocusScope {
         return choices;
     }
     readonly property var updateFields: updateRow === null ? [] : updateRow.fieldRows.filter(field => !field.list
+        && updateRow.schema[field.key].page === "vgs.packages"
         && updateRow.withheldFields.indexOf(field.key) === -1
         && !(updateRow.schema[field.key].hideEmpty === true && (updateRow.settingChoices[field.key] || []).length === 0))
+    readonly property bool usesYay: /^(?:[^\s]*\/)?yay(?:\s|$)/.test((updateRow?.settings.aurCommand || "").trim())
     readonly property var editors: [commandField].concat(updates.parent === null ? []
         : updates.parent.children.filter(child => child instanceof SettingField))
     readonly property bool dirty: editors.some(field => field.edited)
@@ -72,6 +74,14 @@ FocusScope {
         if (reply !== "ok") console.warn("packages: save " + reply);
         return reply;
     }
+
+    function updateSpec(key) {
+        const spec = updateRow.schema[key];
+        if (!spec.description || (key !== "snapshot" && key !== "trustPluginUpdates")) return spec;
+        const help = spec.description + "." + (spec.info ? "\n" + spec.info : "");
+        return Object.assign({}, spec, { description: "", info: help });
+    }
+
     function changeUpdate(key, value) { return answered(shell.manager.setSetting("vgs.updates", key, value)); }
     function changeReview(key, value) { return answered(shell.manager.setPackageReview(key, value)); }
 
@@ -211,7 +221,7 @@ FocusScope {
                         width: parent === null ? 0 : parent.width
                         pluginId: "vgs.updates"
                         key: modelData.key
-                        spec: root.updateRow.schema[key]
+                        spec: root.updateSpec(key)
                         value: root.updateRow.settings[key]
                         choices: root.updateRow.settingChoices[key] || []
                         problem: spec.problem === undefined ? "" : root.updateRow.fieldProblems[key]
@@ -228,7 +238,7 @@ FocusScope {
         Section {
             width: parent.width
             title: "Agent review"
-            description: "The review runs only with paru. Yay keeps its own review menus."
+            description: root.usesYay ? "Yay uses its own review menus." : ""
             rowSpacing: Theme.stack.row
 
             GroupList {
@@ -237,12 +247,12 @@ FocusScope {
                     width: parent.width
                     inline: true
                     label: "Before installing"
-                    hint: beforeInstalling.currentIndex === 2 ? "VGS asks each time. If no AI agent is available, it leaves review off by default."
-                        : "Asks first with a custom AUR command"
+                    info: beforeInstalling.currentIndex === 2 ? "VGS asks each time. Without an agent, review is off by default." : ""
+                    hint: "VGS asks first with a custom AUR command"
                     Select {
                         id: beforeInstalling
                         objectName: "packageReviewChoice"
-                        model: ["Review with an agent", "Install without review", "Automatic (review when an agent is available)"]
+                        model: ["Review", "Skip review", "Automatic"]
                         currentIndex: root.review.enabled === true ? 0 : root.review.enabled === false ? 1 : 2
                         onActivated: index => root.changeReview("enabled", index === 2 ? null : index === 0)
                     }
@@ -252,7 +262,6 @@ FocusScope {
                     width: parent.width
                     inline: true
                     label: "AI agent"
-                    hint: "Automatic uses the first supported agent available on this computer"
                     Select {
                         id: agent
                         model: root.agentChoices
@@ -266,7 +275,6 @@ FocusScope {
                     width: parent.width
                     inline: true
                     label: "Account"
-                    hint: "Automatic uses the agent's own account"
                     Select {
                         id: account
                         objectName: "packageReviewAccount"
@@ -281,7 +289,12 @@ FocusScope {
                     id: commandField
                     width: parent.width
                     key: "command"
-                    spec: ({ type: "string", label: "Review command", description: "Custom… runs your own review command", info: "The command starts in its own review folder, or one fixed folder when it starts with claude.\nNeither folder holds updates or other reviews, so an agent with its own sandbox cannot change them.\nA claude or codex command uses the account above.\nWithout -p, claude asks before it reads review files or saves a verdict, unless your options decide.\nVGS does not restrict commands that have no sandbox.", presets: [{ value: "", label: "Use the AI agent above" }], allowCustom: true })
+                    spec: ({
+                        type: "string", label: "Review command",
+                        info: customChosen || Boolean(root.review.command) ? "The command starts in its own review folder, or one fixed folder when it starts with claude.\nNeither folder holds updates or other reviews, so an agent with its own sandbox cannot change them.\nA claude or codex command uses the account above.\nWithout -p, claude asks before it reads review files or saves a verdict, unless your options decide.\nVGS does not restrict commands that have no sandbox." : "",
+                        presets: [{ value: "", label: "Use the AI agent above" }],
+                        allowCustom: true
+                    })
                     value: root.review.command || ""
                     onApply: value => root.changeReview("command", value)
                 }

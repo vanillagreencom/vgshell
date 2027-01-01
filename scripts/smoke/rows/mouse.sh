@@ -11,7 +11,7 @@
 # pointer-speed label at the user's value and the keys on the row's slider,
 # waits
 # for Hyprland devices before checking the no-touchpad view and published
-# status, reads the Try it area drawn with its Click target inside it,
+# status, reads the Click target and the scroll strip in Try it,
 # clicks the bar widget to open the flyout through surfaces, changes
 # the same slider from the keyboard, and installs a disposable vgs.mouse copy
 # whose pane writes sensitivity with hyprctl instead of configure.set and
@@ -50,7 +50,10 @@ hypr_lua_save mouse
 mouse_system_was="$(plugin_enabled vgs.system)" || fail "vgs.system's enabled state is unreadable"
 mouse_was="$(plugin_enabled vgs.mouse)" || fail "vgs.mouse's enabled state is unreadable"
 
-mouse_option() { hypr -j getoption "$1" | py_reply 'import json,sys; v=json.load(sys.stdin); print(json.dumps([v.get(sys.argv[1]), v["set"]]))' "$2"; }
+mouse_option() { hypr -j getoption "$1" | py_reply 'import json,sys
+v=json.load(sys.stdin)
+value=v.get(sys.argv[1])
+print(json.dumps([round(value, 6) if type(value) is float else value, v["set"]]))' "$2"; }
 mouse_placed() { bar_widget_ids | py_reply 'import json,sys; print(any("vgs.mouse" in ids for ids in json.load(sys.stdin)))'; }
 mouse_text_count() { ipc smoke itemTextCount window vgs.mouse "$1" "$2"; }
 # Each visible, non-empty FormRow message is a hint directly under the
@@ -106,16 +109,34 @@ mouse_saved_sensitivity() {
   python3 -c 'import json,sys
 config = json.load(open(sys.argv[1]))
 rows = [r for r in config.get("plugins", []) if r.get("id") == "vgs.mouse"] or [{}]
-print(json.dumps([r.get("sensitivity", "absent") for r in rows]))' "$mouse_file"
+# The slider adds 0.05 steps in binary floating point. Ignore only the
+# rounding residue, retaining the actual setting and any missing value.
+values = [r.get("sensitivity", "absent") for r in rows]
+print(json.dumps([round(v, 6) if type(v) is float else v for v in values]))' "$mouse_file"
 }
 mouse_layer_mentions() { if grep -qF -- "$1" "$mouse_layer"; then echo yes; else echo no; fi; }
 mouse_status_published() { ipc smoke statusValues vgs.mouse | py_reply 'import json,sys; d=json.load(sys.stdin).get("devices"); print("ok" if isinstance(d, dict) and d.get("hasTouchpad") is False and isinstance(d.get("devices"), list) else "bad")'; }
 mouse_slider_point() {
-  local rect
-  rect="$(ipc smoke descendantGeometry window vgs.mouse | py_reply 'import json,sys; r=[i["box"] for i in json.load(sys.stdin) if i["type"] == "Slider" and i["visible"]]; print(json.dumps(r[0]) if r else "absent")')" || return 1
-  [[ $rect == \[* ]] || { echo "mouse_slider_point: no slider: $rect" >&2; return 1; }
-  read -r x y < <(at_centre "window:System Settings" "$rect") || return 1
-  python3 -c 'import json,sys; r=json.loads(sys.argv[1]); print(int(int(sys.argv[2]) - r[2] / 2 + r[2] * float(sys.argv[4])), sys.argv[3])' "$rect" "$x" "$y" "$1"
+  local window rail
+  if ! window="$(surface_box "window:System Settings")" || [[ $window != \[* ]]; then
+    printf 'mouse_slider_point: System Settings window: %s\n' "$window" >&2
+    return 1
+  fi
+  if ! rail="$(ipc smoke itemValues window vgs.mouse Slider visible,leftPadding,availableWidth,handle.width)" || [[ $rail != \[* ]]; then
+    printf 'mouse_slider_point: slider readings: %s\n' "$rail" >&2
+    return 1
+  fi
+  # Slider.qml moves the handle centre over the available width less the handle.
+  ipc smoke descendantGeometry window vgs.mouse | py_reply '
+import json, sys
+window, rails = map(json.loads, sys.argv[1:3])
+rail = next(i for i in rails if i["visible"])
+x, y, _, height = next(i["box"] for i in json.load(sys.stdin) if i["type"] == "Slider" and i["visible"])
+handle = rail["handle.width"]
+travel = rail["availableWidth"] - handle
+assert travel > 0 and height > 0
+centre = x + rail["leftPadding"] + handle / 2 + travel * float(sys.argv[3])
+print(round(window[0] + centre), round(window[1] + y + height / 2))' "$window" "$rail" "$1"
 }
 mouse_widget_point() { local rect; rect="$(ipc smoke instanceGeometry "$(bar_key)" vgs.mouse)" && at_centre vgs:bar "$rect"; }
 mouse_focus() { ipc smoke activeFocusItem window vgs.mouse; }
@@ -126,19 +147,23 @@ mouse_contract() {
   [[ $got == "$want" && $layer == yes ]] && echo ok || printf 'option=%s layer=%s\n' "$got" "$layer"
 }
 mouse_panel_built() { ipc shell built | py_reply 'import json,sys; print(sum(1 for r in json.load(sys.stdin).get("panel", []) if r["id"] == "vgs.mouse"))'; }
-# The Try it area around the Click target: [its height above zero, the
-# target shown and inside the area's box], `absent` without either.
+# The Click target and its scroll strip must share a row. The bad copy
+# sets the strip height from the Flickable's empty implicit height.
 mouse_try_it() { ipc smoke descendantGeometry window vgs.mouse | py_reply '
 import json, sys
 items = json.load(sys.stdin)
-target = next((n for n, i in enumerate(items) if i["type"] == "Button" and str(i.get("text") or "").startswith("Click target")), -1)
-area = target
-while area >= 0 and items[area]["type"] != "ScrollArea":
-    area = items[area]["parent"]
-if target < 0 or area < 0:
+target = next((i for i in items if i["type"] == "Button" and str(i.get("text") or "").startswith("Click ")), None)
+if not target:
     print("absent"); sys.exit(0)
-a, t = items[area]["box"], items[target]["box"]
-print(json.dumps([a[3] > 0, items[target]["visible"] and t[3] > 0 and t[1] >= a[1] and t[1] + t[3] <= a[1] + a[3]]))'; }
+strip = next((i for i in items if i["type"] == "ScrollArea" and i["parent"] == target["parent"]), None)
+if not strip:
+    print("absent"); sys.exit(0)
+a, t = strip["box"], target["box"]
+# A zero-height child has no position in the Row. Check the surviving
+# target independently, and require alignment when the strip has height.
+drawn = target["visible"] and t[2] > 0 and t[3] > 0
+beside = t[0] + t[2] <= a[0] and t[1] == a[1]
+print(json.dumps([a[3] > 0, drawn and (a[3] == 0 or beside)]))'; }
 
 expect "enabling the System window is allowed" ok ipc shell setPluginEnabled vgs.system true
 expect "enabling Mouse is allowed" ok ipc shell setPluginEnabled vgs.mouse true
@@ -149,7 +174,7 @@ expect_poll "Acceleration draws its Select" 0 ipc smoke readMatchingDescendant w
 expect_poll "Hyprland devices are read before Mouse checks touchpads" true ipc smoke readInstance service vgs.mouse devicesRead
 expect_poll "the sandbox has no touchpad section" 0 mouse_text_count SectionHeader Touchpad
 expect_poll "the Mouse service publishes its status value" ok mouse_status_published
-expect_poll "the Try it area draws with its Click target inside it" '[true, true]' mouse_try_it
+expect_poll "Try it draws the Click target beside its scroll strip" '[true, true]' mouse_try_it
 
 # System Settings supplies the real parent-width bindings. The same reader
 # must reject a visible slider whose width the probe sets past its token.
@@ -216,8 +241,10 @@ fi
 expect_poll "the window width token returns to its row start" "$mouse_theme_was" ipc smoke themeValue size.window.width
 expect "the Mouse pane reopens after the width control" ok ipc shell summon window vgs.system '{"pane":"vgs.mouse"}'
 expect_poll "the Mouse pane is mounted after the width control" '["vgs.mouse"]' window_panes
+expect_poll "one System Settings window is mapped after the width control" 1 window_count "System Settings"
 
-mouse_click_option='[0.55, true]'
+# Three quarters of the pointer-speed range [-1, 1] is +0.5.
+mouse_click_option='[0.5, true]'
 read -r sx sy < <(mouse_slider_point 0.75) || fail "the Mouse pointer-speed slider has no box"
 hover "$sx" "$sy" || fail "hovering the Mouse pointer-speed slider failed"
 click "$sx" "$sy" || fail "clicking the Mouse pointer-speed slider failed"
@@ -226,14 +253,14 @@ expect "an untouched natural-scroll option keeps Hyprland's default" '[false, fa
 expect "the layer writes no untouched natural-scroll option" no mouse_layer_mentions natural_scroll
 expect_poll "the Mouse layer records the sensitivity option" ok mouse_contract "$mouse_click_option"
 
-expect "the user file holds the pane's sensitivity in the plugins row" '[0.55]' mouse_saved_sensitivity
+expect "the user file holds the pane's sensitivity in the plugins row" '[0.5]' mouse_saved_sensitivity
 expect "no row offers the user's Hyprland value while the user's config sets none" 0 mouse_action_count
 mouse_width="$(mouse_slider_width)" || fail "the Mouse pointer-speed slider's width is unreadable"
 expect "no row shows a message before the user table" '[]' mouse_messages
 expect "the pane holds no user value before the user table" undefined mouse_user_values
 printf '%s\n' 'hl.config({ input = { accel_profile = "flat", sensitivity = -0.5 } })' >>"$mouse_hypr"
 expect "the nested instance reloads with the user Mouse table" ok hypr reload config-only
-expect_poll "the pane's sensitivity holds over the user Mouse table" '[0.55, true]' mouse_option input:sensitivity float
+expect_poll "the pane's sensitivity holds over the user Mouse table" "$mouse_click_option" mouse_option input:sensitivity float
 expect_poll "the user's other key of that table keeps the user's value" '["flat", true]' mouse_option input:accel_profile str
 expect_poll "the pane holds the user's value of the pointer speed" -0.5 mouse_user_values
 expect_poll "the pointer speed row alone shows a message under it" '[["Slider"]]' mouse_messages
@@ -255,7 +282,7 @@ mouse_click_action || fail "clicking the Mouse action's link failed"
 expect_poll "the action removes the setting from the plugins row" '["absent"]' mouse_saved_sensitivity
 expect_poll "the action leaves the keys on the row's slider" '["Slider",null]' mouse_focus
 expect_poll "with the setting gone getoption reads the user's value again" '[-0.5, true]' mouse_option input:sensitivity float
-expect_poll "with the setting gone the pointer speed row reads the user's value" '-0.50×' mouse_speed_label
+expect_poll "with the setting gone the pointer speed row reads the user's value" '-0.5' mouse_speed_label
 expect_poll "the layer writes no Mouse option once the setting is gone" no mouse_layer_mentions 'vgs.mouse 0.1.0: input options its settings set'
 expect_poll "no row offers the user's Hyprland value once VGS sets none" 0 mouse_action_count
 expect_poll "no row shows a message once VGS sets none" '[]' mouse_messages
@@ -307,7 +334,8 @@ expect "enabling the bad Mouse control copy is allowed" ok ipc shell setPluginEn
 expect_poll "the bad Mouse control copy is enabled" True plugin_enabled vgs.mouse
 expect "the bad Mouse pane opens for the control" ok ipc shell summon window vgs.system '{"pane":"vgs.mouse"}'
 expect_poll "the bad Mouse pane is mounted for the control" '["vgs.mouse"]' window_panes
-expect_poll "control: the bad copy's Try it area draws at zero height around a hidden target" '[false, false]' mouse_try_it
+expect_poll "one System Settings window is mapped for the Mouse control" 1 window_count "System Settings"
+expect_poll "control: the bad copy keeps the target but its scroll strip has zero height" '[false, true]' mouse_try_it
 read -r cx cy < <(mouse_slider_point 0.75) || fail "the bad Mouse pointer-speed slider has no box"
 hover "$cx" "$cy" || fail "hovering the bad Mouse pointer-speed slider failed"
 click "$cx" "$cy" || fail "clicking the bad Mouse pointer-speed slider failed"
