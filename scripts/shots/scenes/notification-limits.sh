@@ -72,7 +72,9 @@ nl_notice() { # INDEX DIR
     13) nl_plugin "Web Apps" vgs.webapps 1 warning "" '[]' "" "Web app did not open" \
          "No browser here opens a site in its own window. Install Chromium, Google Chrome, Brave, Vivaldi or Microsoft Edge." ;;
     14) nl_plugin Clipboard vgs.clipboard 1 warning clipboard-list '[]' '"transient": <true>' "Copy failed" "Try again." ;;
-    15) nl_plugin "Agent Debug" vgs.agent-debug 1 warning bug '["default", "Diagnose"]' "" "Could not install tools" \
+    15) local ask="Find out why"
+        ! tree_has shell/plugins/vgs.agent-debug/manifest.json '"title": "Diagnose"' || ask=Diagnose
+        nl_plugin "Agent Debug" vgs.agent-debug 1 warning bug "[\"default\", \"$ask\"]" "" "Could not install tools" \
          "python-pyqt6, qt6-webengine and wl-clipboard." ;;
     16) nl_plugin "Passwordless Sudo" vgs.sudo 1 warning circle-question-mark '[]' "" "Passwordless sudo may be on or off" \
          "VGS could not read it after this change." ;;

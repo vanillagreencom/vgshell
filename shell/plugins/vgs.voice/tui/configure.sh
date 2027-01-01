@@ -4,7 +4,7 @@ set -euo pipefail
 source "$VGS_TUI_LIB"
 
 config_file="${XDG_CONFIG_HOME:-$HOME/.config}/voxtype/config.toml"
-vgs_tui_header "Configure Voice" "Opens the dictation tool's settings."
+vgs_tui_header "Dictation settings" "These are the settings of voxtype, the dictation program."
 # shellcheck source=/dev/null
 source "${VGS_TUI_LIB%/*}/voxtype.sh"
 vgs_voxtype_require
@@ -18,5 +18,5 @@ if [[ -L $config_file ]]; then
     *) exit "$status" ;;
   esac
 fi
-vgs_tui_step "Opening Voice configuration"
+vgs_tui_step "Opening the settings"
 voxtype configure

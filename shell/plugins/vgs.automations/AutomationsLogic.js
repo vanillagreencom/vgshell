@@ -1340,8 +1340,8 @@ function failureText(reason) {
 var SKIP_TEXT = {
     "network-offline-late": "No internet connection",
     "network-offline": "No internet connection",
-    "network-dns": "Network not ready yet",
-    "cancelled-before-start": "Cancelled before start"
+    "network-dns": "The network was not ready",
+    "cancelled-before-start": "Cancelled before it started"
 };
 
 function skipText(reason) {
@@ -1661,7 +1661,7 @@ function formatWhen(ms) {
 // { scheduler, linger, automations }: which scheduler runs the timers,
 // whether they run while logged out, how many are scheduled, the next run
 // and the automations whose last run failed. Lingering off offers the
-// manifest's Enable while logged out action, the `linger` TUI, in the info
+// manifest's Allow action, the `linger` TUI, in the info
 // tone of an optional step.
 function statusValues(listed) {
     var rows = listed.automations;
@@ -1674,13 +1674,13 @@ function statusValues(listed) {
     var scheduler;
     switch (listed.scheduler) {
     case "systemd": scheduler = { tone: "ok", text: "Ready" }; break;
-    case "cron": scheduler = { tone: "warning", text: "Using the backup scheduler" }; break;
+    case "cron": scheduler = { tone: "warning", text: "Works, with the older scheduler cron" }; break;
     case "none": scheduler = { tone: "danger", text: "No scheduler is available" }; break;
     default: throw new Error("automations: scheduler " + JSON.stringify(listed.scheduler) + " is not one of " + SCHEDULERS.join(", "));
     }
     var linger;
     switch (listed.linger) {
-    case "yes": linger = { tone: "ok", text: "Automations run while you are logged out" }; break;
+    case "yes": linger = { tone: "ok", text: "Automations also run while you are logged out" }; break;
     case "no": linger = { tone: "info", text: "Automations run only while you are logged in", action: true }; break;
     // An unanswered check offers no action, so its step reads as
     // unavailable, its hint saying what changes that.
@@ -1691,7 +1691,7 @@ function statusValues(listed) {
         scheduler: scheduler,
         linger: linger,
         active: rows.filter(function (r) { return r.enabled && (r.state === "scheduled" || r.state === "waiting" || r.state === "running"); }).length,
-        nextRun: next === null ? "None scheduled" : formatWhen(next),
+        nextRun: next === null ? "Nothing planned" : formatWhen(next),
         lastRuns: failing.length === 0 ? { tone: "ok", text: rows.length === 0 ? "No automations" : "No failures" }
             : { tone: "danger", text: ("Failing: " + failing.join(", ")).slice(0, 200) }
     };

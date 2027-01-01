@@ -2,7 +2,7 @@
 
 scene_appearance_ships() { ships_plugin vgs.system vgs.motion vgs.windows vgs.ui; }
 
-# The Appearance group of the System window: Motion, Windows, UI and,
+# The Appearance group of the System window: Motion, Windows, Corners and,
 # where the tree ships them, Glass and Fonts,
 # appearance-<mode>-<section>, each enabled for its shot and Set by theme,
 # then Windows with a user corner radius of 12 in shell.json,

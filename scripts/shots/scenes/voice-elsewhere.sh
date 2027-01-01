@@ -63,7 +63,7 @@ scene_voice-elsewhere() { # MODE
   expect_poll "vgs.voice is built beside the other voxtype" True record_exists vgs.voice
   expect_poll "the core reads the other voxtype's daemon elsewhere" "elsewhere idle" voice_daemon
   voice_setup_page "Voice's page beside another voxtype" "voice-elsewhere-$1-page" elsewhere
-  [[ $stops == false ]] || expect_poll "Voice offers Stop the other voxtype" stop voice_setup_wanted
+  [[ $stops == false ]] || expect_poll "Voice offers $voice_stop_label" stop voice_setup_wanted
 
   voice_elsewhere_end
   expect_poll "the other voxtype daemon has ended" stopped voice_elsewhere_state
@@ -72,9 +72,9 @@ scene_voice-elsewhere() { # MODE
     terminal_stand_in
     capture_terminal_ready
     before="$(voice_setup_run)" || before=unread
-    voice_setup_press "the Stop the other voxtype run" "Stop the other voxtype"
-    expect_poll "the Stop the other voxtype run ends with code 0" 0 voice_setup_code "$before"
-    expect_poll "the core's daemon is ready after the Stop the other voxtype run" "ready idle" voice_daemon
+    voice_setup_press "the $voice_stop_label run" "$voice_stop_label"
+    expect_poll "the $voice_stop_label run ends with code 0" 0 voice_setup_code "$before"
+    expect_poll "the core's daemon is ready after the $voice_stop_label run" "ready idle" voice_daemon
     voice_setup_page "Voice's page after the other voxtype stopped" "voice-elsewhere-$1-page-after" ready
   else
     # A tree from before the step: a short bounded wait, 2 s, for a probe

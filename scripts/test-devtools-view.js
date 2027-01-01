@@ -248,7 +248,7 @@ function verify(logic) {
     ], apps: [row({ id: "code", name: "Code", section: "apps", kind: "gui", command: "code", launch: ["code"], installed: true, version: "2", origin: "mise", actions: ["update", "remove"] })],
         terminals: [row({ id: "alacritty", name: "Alacritty", section: "terminals", kind: "gui", command: "alacritty", launch: ["alacritty"], installed: true, version: "2", origin: "mise", actions: [] })] });
     const statusBytes = worstCaseStatusBytes(logic);
-    assert.equal(statusBytes, 47135, "the real catalog worst-case status payload size is pinned to this test's model");
+    assert.equal(statusBytes, 46859, "the real catalog worst-case status payload size is pinned to this test's model");
     assert.ok(PluginLogic.STATUS_MAX_BYTES - statusBytes >= 7000, "the Dev Tools status payload keeps at least 7000 bytes below the status ceiling");
     same(logic.launcherRows(null, true), [], "no list publishes no launcher rows");
     same(logic.launcherRows(launcherList, false), [], "showInLauncher hides launcher rows");
@@ -271,6 +271,8 @@ function verify(logic) {
     assert.equal(logic.writeReportLine(values.catalog), "1 command added; skipped codex foreign");
     const filtered = logic.filteredSections(logic.sections(values.catalog, "", false), "codex", "All").find(section => section.key === "agents");
     same(filtered.rows.map(r => r.id), ["codex"], "search matches command and row id");
+    const installedOnly = logic.filteredSections(logic.sections({ tools: ok(launcherList), requirements: null, vgs: null, updates: null, latest: null }, "", false), "node", "Installed").find(section => section.key === "agents");
+    same(installedOnly.rows.map(r => r.id), ["node"], "the Installed filter keeps a tool that stays at its version");
 
     // TUI ends.
     same(logic.endedSince(null, { install: { running: false, code: 0, endedAt: 5 } }), [], "the first reading reports no end");
@@ -301,24 +303,24 @@ function verify(logic) {
         return [v.name, v.icon, v.tile, v.secondary, v.chips, v.channels, v.actions.map(a => a.label), v.lines];
     };
     same(drawn(row({ installed: true, origin: "mise", version: "2.1", actions: ["update", "remove"] })),
-        ["Claude Code", "bot", "brand", "2.1", [{ text: "Installed", tone: "success" }], [], ["Update", "Remove", "Version", "Pin"], []]);
+        ["Claude Code", "bot", "brand", "2.1", [{ text: "Installed", tone: "success" }], [], ["Update", "Remove", "Version", "Keep version"], []]);
     same(drawn(row({ installed: true, origin: "foreign", path: "/h/.local/bin/claude", actions: [] })),
-        ["Claude Code", "bot", "brand", "Installed · Managed outside VGS", [{ text: "Managed outside VGS", tone: "warning" }], [], [], []]);
+        ["Claude Code", "bot", "brand", "Installed · outside VGS", [{ text: "Installed outside VGS", tone: "warning" }], [], [], []]);
     same(drawn(row({ section: "tools", id: "gh", name: "GitHub CLI", icon: null, brand: null, installed: true, origin: "package", manager: "pacman", package: "github-cli", version: "2.1", actions: [] })),
         ["GitHub CLI", "terminal", "neutral", "2.1", [{ text: "Installed", tone: "success" }], [], [], []]);
     same(drawn(row({ section: "envs", id: "rust", installed: true, origin: "managedBy", manager: "pacman", package: "rustup", actions: [] })),
-        ["Claude Code", "bot", "brand", "Installed · Managed by the rustup package", [{ text: "Managed outside VGS", tone: "warning" }], [], [], []]);
+        ["Claude Code", "bot", "brand", "Installed · From the package rustup", [{ text: "Installed outside VGS", tone: "warning" }], [], [], []]);
     same(drawn(row({ section: "databases", installed: true, origin: "container", runtime: "podman", actions: ["remove"] })),
         ["Claude Code", "bot", "brand", "Installed", [{ text: "Installed", tone: "success" }], [], ["Remove"], []]);
     same(drawn(row({ installed: null, error: "pkg=failed verb=owner exit=3", actions: [] })),
-        ["Claude Code", "bot", "brand", "State unknown", [{ text: "Could not check", tone: "warning" }], [], [], ["The tool check failed. Close Dev Tools and open it again to retry."]]);
+        ["Claude Code", "bot", "brand", "Not known", [{ text: "Could not check", tone: "warning" }], [], [], ["The tool check failed. Close Dev Tools and open it again to retry."]]);
     same(drawn(row({ section: "apps", channels: ["stable", "preview"] })),
         ["Claude Code", "bot", "brand", "Not installed", [{ text: "Not installed", tone: "warning" }], ["stable", "preview"], ["Install"], []]);
     same(drawn(row({ section: "apps", channels: ["stable", "preview"], installed: true, origin: "mise", version: "1", actions: ["update"] }))[5], [], "an installed row offers no channel");
-    same(drawn(row({ section: "databases", actions: [] }))[3], "Not installed · Not offered on this system");
+    same(drawn(row({ section: "databases", actions: [] }))[3], "Not installed · Not for this system");
     same(drawn({ section: "other", id: "github:o/x", installed: true, version: "1", actions: ["update", "remove"] }),
         ["github:o/x", "package", "neutral", "1", [{ text: "Installed", tone: "success" }], [], ["Update", "Remove"], []]);
-    same(logic.toolRow("agents", row({ launcher: "foreign" }), true).lines, ["Another tool manages this launcher."]);
+    same(logic.toolRow("agents", row({ launcher: "foreign" }), true).lines, ["Another program owns this command."]);
     same(logic.toolRow("agents", row({ launcher: "foreign" }), false).lines, [], "a foreign launcher is named only while VGS writes launchers");
     same(logic.toolRow("agents", row({}), false).actions, [{ kind: "verb", verb: "install", label: "Install", tone: "accent" }]);
     same(logic.toolRow("other", { section: "other", id: "github:o/x", installed: true, version: "1", actions: ["update", "remove"] }, false).actions.map(a => [a.verb, a.tone]),
@@ -337,11 +339,11 @@ function verify(logic) {
     same(vgs(null, ""), ["Checking", [], [], []]);
     same(vgs({ value: null, error: "exit=1" }, "x"), ["", [{ text: "Version unavailable", tone: "danger" }], [], ["The check failed. Open Dev Tools again after 10 minutes to retry."]]);
     same(vgs(ok(self({ behind: true })), "acme.updates/update"),
-        ["0.1.0.r3.gabc1234 · Git checkout", [{ text: "Update to 0.1.1", tone: "warning" }], [{ kind: "entry", verb: "acme.updates/update", label: "Update", tone: "accent" }], []]);
-    same(vgs(ok(self({ behind: true })), "")[3], ["Enable Updates in [Plugins](page:vgs.updates) to update VGS here."]);
-    same(vgs(ok(self({ method: "package", package: "vgshell-git" })), ""), ["0.1.0.r3.gabc1234 · Package vgshell-git", [{ text: "Up to date", tone: "success" }], [], []]);
+        ["0.1.0.r3.gabc1234 · From Git", [{ text: "Update to 0.1.1", tone: "warning" }], [{ kind: "entry", verb: "acme.updates/update", label: "Update", tone: "accent" }], []]);
+    same(vgs(ok(self({ behind: true })), "")[3], ["Turn on Updates in [Plugins](page:vgs.updates) to update VGS here."]);
+    same(vgs(ok(self({ method: "package", package: "vgshell-git" })), ""), ["0.1.0.r3.gabc1234 · From the package vgshell-git", [{ text: "Up to date", tone: "success" }], [], []]);
     same(vgs(ok(self({ method: null, current: null, latest: null, behind: null, error: "method=unknown path=/t" })), ""),
-        ["0.1.0 · Unknown install", [{ text: "Update unavailable", tone: "neutral" }], [], ["The check failed. Open Dev Tools again after 10 minutes to retry."]]);
+        ["0.1.0 · Installed in an unknown way", [{ text: "Update unavailable", tone: "neutral" }], [], ["The check failed. Open Dev Tools again after 10 minutes to retry."]]);
 
     // A requirement row.
     const req = r => { const v = logic.requirementRow(r, 0); return [v.name, v.secondary, v.chips, v.actions, v.lines]; };
@@ -364,7 +366,7 @@ function verify(logic) {
     same(logic.sections({ tools: { value: null, error: "mise=absent" }, requirements: null, vgs: null, updates: null, latest: null, launchers: null }, "", false).map(s => [s.title, s.lines]),
         [["VGS", []]].concat(logic.TOOL_SECTIONS.map(s => [s.title, ["A required tool is missing. Use Install to add it."]])), "a failed list names its error in every section");
     assert.equal(logic.summary(catalog), "mise 2026.9.9 · 2 installed · 3 updates");
-    assert.equal(logic.summary(null), "Listing tools");
+    assert.equal(logic.summary(null), "Loading the tools");
     assert.equal(logic.summary({ tools: { value: null, error: "x" }, updates: null, latest: null, launchers: null }), "The tool list failed");
     assert.equal(logic.summary(Object.assign({}, catalog, { updates: { value: null, error: "timeout=120" } })), "mise 2026.9.9 · 2 installed · Update check failed");
 

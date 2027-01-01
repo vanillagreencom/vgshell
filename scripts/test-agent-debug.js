@@ -123,13 +123,13 @@ function verify(d) {
     // The words and the core notify options.
     const crash = d.crashNotice("firefox");
     same(crash, { title: "firefox crashed", body: "", urgency: "critical", tone: "danger", mute: true });
-    same(d.options(crash), { title: "firefox crashed", message: "", urgency: "critical", tone: "danger", icon: "bug", actions: [{ id: "diagnose", label: "Diagnose" }, { id: "mute", label: "Mute" }] });
+    same(d.options(crash), { title: "firefox crashed", message: "", urgency: "critical", tone: "danger", icon: "bug", actions: [{ id: "diagnose", label: "Find out why" }, { id: "mute", label: "Mute" }] });
     for (const [label, packages, action, body] of TASK_BODIES)
         same(d.taskNotice({ action: action, packages: packages }).body, body, label);
     const task = d.taskNotice({ action: "install", packages: ["gum"] });
     same(task, { title: "Could not install tools", body: "gum.", urgency: "normal", tone: "warning", mute: false });
     same(d.taskNotice({ action: "update", packages: ["gum"] }).title, "Could not update tools");
-    same(d.options(task), { title: "Could not install tools", message: "gum.", urgency: "normal", tone: "warning", icon: "bug", actions: [{ id: "diagnose", label: "Diagnose" }] });
+    same(d.options(task), { title: "Could not install tools", message: "gum.", urgency: "normal", tone: "warning", icon: "bug", actions: [{ id: "diagnose", label: "Find out why" }] });
 
     // The facts, each one terminal argument, the time in local time with
     // its offset.

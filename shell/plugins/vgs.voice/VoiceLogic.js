@@ -42,7 +42,7 @@ var DAEMON_LINES = {
     absent: "Dictation is stopped. Press Set up.",
     starting: "",
     ready: "",
-    elsewhere: "Another voxtype is already running. Stop the other voxtype so VGS can start its own.",
+    elsewhere: "Another dictation program is already running. Stop the other dictation program so VGS can start its own.",
     failed: "Dictation is stopped. Press Set up."
 };
 
@@ -77,8 +77,8 @@ function setupState(reads, daemon) {
         return { tone: "warning", text: "To do", engine: engine, model: model,
             hint: "voxtype 2 cannot use your old speech model",
             action: reads.migration ? "migrate" : "model",
-            lines: reads.migration ? ["The update can download about 740 MB. Your old model stays on disk.",
-                "VGS changes the model setting and adds one so that each dictation goes into Clipboard History."] : [] };
+            lines: reads.migration ? ["The download can be about 740 MB. Your old model stays on the disk.",
+                "After this, everything you dictate is also in Clipboard History."] : [] };
     }
     var lines = [];
     if (!reads.compiled) lines.push("The installed dictation tool cannot use this speech engine." + (daemon === "elsewhere" ? "" : " Press Set up."));
@@ -95,11 +95,11 @@ function setupState(reads, daemon) {
 // step waits for Install on the missing tool's row in Needs attention.
 // While another voxtype holds the daemon's place the step reads Not
 // available (`available: false`). Its hint names the Other dictation
-// service step. Stop the other voxtype is the one action for that cause.
+// program step. Stop it is the one action for that cause.
 // Only the required tool row offers Update. A completed step leaves Needs
 // attention, so the same version problem never draws a second row.
 function setupPublished(state, outdated) {
-    if (state.hidden) return { tone: "warning", text: "Not installed", hint: "Install the dictation tool to use Voice", action: "tools" };
+    if (state.hidden) return { tone: "warning", text: "Not installed", hint: "To dictate, install voxtype", action: "tools" };
     if (outdated) return { tone: "ok", text: "Update voxtype" };
     if (state.action === "update") return { tone: "info", text: "Checking", pending: true };
     var value = { tone: state.tone, text: state.text };
@@ -108,7 +108,7 @@ function setupPublished(state, outdated) {
     if (state.action !== "" && state.action !== "stop") value.action = state.action;
     if (state.action === "stop") {
         value.available = false;
-        value.hint = "Stop the other voxtype on the Other dictation service step first";
+        value.hint = "First stop the other dictation program";
     }
     return value;
 }
@@ -148,7 +148,7 @@ function modelData(state, setup) {
 
 // The screens whose end with code 0 has the core start its daemon again:
 // Configure and Choose model change voxtype's config, which a daemon reads
-// when it starts, and Stop the other voxtype frees the place the core's
+// when it starts, and Stop it frees the place the core's
 // daemon takes, which the core reads only when it starts one.
 var RESTART_TUIS = ["configure", "model", "stop-other"];
 
@@ -178,7 +178,7 @@ var FEEDBACK_STAGES = ["read", "kind", "write", "restart", "verify"];
 // whose page reference the Sounds pane opens; the key is the log's.
 var FEEDBACK_PROBLEMS = {
     "": "",
-    "missing": "Voice records speech with voxtype. Install it on the [Voice page](page:vgs.voice/Settings/Attention).",
+    "missing": "To dictate, install voxtype on the [Voice page](page:vgs.voice/Settings/Attention).",
     "unread": "VGS could not read the voxtype settings.",
     "no-config": "Voice is not set up. Use Set up on the [Voice page](page:vgs.voice/Settings/setup).",
     "link": "Your voxtype config is a link to another file, so VGS did not change it. Use Configure on the [Voice page](page:vgs.voice/Settings).",

@@ -28,7 +28,7 @@ gum_bin="$(readlink -f -- "$gum_bin")"
 # and a systemctl that
 # records every call, answers `show` with the file `show` a case writes,
 # and exits with the status in `exit-<verb>`, 0 when a case wrote none.
-# Only Stop the other voxtype may call systemctl: the core runs voxtype,
+# Only Stop it, the other dictation program's step, may call systemctl: the core runs voxtype,
 # and no user unit does.
 tools="$TMP_ROOT/tools"
 mkdir -p -- "$tools"
@@ -233,7 +233,7 @@ printf 'outside.gguf\n' >"$TMP_ROOT/forged"
 model_run forged "$model_screen" base.en
 if [[ $status == 1 && $calls == "$model_read" ]]; then ok "an unlisted picker result cannot activate a model"; else fail "unlisted model: status=$status calls=[$calls]"; fi
 
-# Stop the other voxtype. Each case writes what `systemctl --user show`
+# Stop it, the other dictation program's step. Each case writes what `systemctl --user show`
 # answers, plants the unit file it names, sets what the stand-ins answer,
 # and runs the screen, which confirms unattended. Each control is a copy of
 # the screen with one rule taken out, and must turn its case red.

@@ -276,14 +276,14 @@ function wardenRow(detail) {
     case "calm":
     case "info":
         return { tone: "ok", text: "Running" };
-    case "warn": return { tone: "warning", text: "Warnings need attention" };
-    case "danger": return { tone: "danger", text: "Problems need attention" };
+    case "warn": return { tone: "warning", text: "There are warnings" };
+    case "danger": return { tone: "danger", text: "There are problems" };
     case "not-checking":
         switch (detail.reason) {
         case "stale": return { tone: "warning", text: "Stopped checking" };
         case "unreadable": return { tone: "danger", text: "Could not read status" };
-        case "schema": return { tone: "warning", text: "Update VGS to read this status" };
-        case "old-vsys": return { tone: "warning", text: "Needs a newer vsys" };
+        case "schema": return { tone: "warning", text: "Update VGS first" };
+        case "old-vsys": return { tone: "warning", text: "Update vsys first" };
         }
         throw new Error("agent-warden: reason=" + JSON.stringify(detail.reason) + " unknown");
     case "not-set-up": return { tone: "info", text: "Not set up" };
@@ -302,7 +302,7 @@ function setupRow(detail, vsysMissing) {
         var step = setupStep(detail, vsysMissing);
         if (step === "setup") row.action = true;
         if (step === "get-vsys") {
-            row.hint = "Install vsys first. Agent Warden needs it.";
+            row.hint = "Install vsys first";
             row.action = "tools";
         }
         return row;

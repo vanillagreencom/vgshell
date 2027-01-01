@@ -4,7 +4,7 @@
   "name": "Agent Debug",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Diagnose opens an agent with details of a program crash or failed VGS setup.",
+  "description": "When a program crashes, ask an AI agent why.",
   "license": "MIT",
   "icon": "bug",
   "kinds": ["service", "window"],
@@ -13,14 +13,14 @@
   "handoffs": {"diagnose": {"label": "Agent Debug", "kind": "action"}},
   "capabilityKinds": {"configure": ["service"], "doctor": ["service"], "handoff": ["service"], "notify": ["service"], "status": ["service"], "tui": ["service"]},
   "requirements": [
-    {"command": "id", "packages": {"pacman": "coreutils", "apt": "coreutils", "dnf": "coreutils", "nix": "coreutils"}, "optional": false, "purpose": "Finds the crashes of your own programs"},
+    {"command": "id", "packages": {"pacman": "coreutils", "apt": "coreutils", "dnf": "coreutils", "nix": "coreutils"}, "optional": false, "purpose": "Finds crashes of your programs"},
     {"command": "gum", "packages": {"pacman": "gum", "apt": "gum", "dnf": "gum", "nix": "gum"}, "optional": false, "purpose": "Asks whether to unmute a program"},
-    {"command": "claude", "packages": {"aur": "claude-code", "mise": "claude", "nix": "claude-code"}, "optional": true, "requestOnly": true, "purpose": "Diagnoses a failure with Claude Code"},
-    {"command": "codex", "packages": {"pacman": "openai-codex", "mise": "codex", "nix": "codex"}, "optional": true, "requestOnly": true, "purpose": "Diagnoses a failure with Codex"},
-    {"command": "copilot", "packages": {}, "optional": true, "requestOnly": true, "purpose": "Diagnoses a failure with Copilot"},
-    {"command": "pi", "packages": {"mise": "pi"}, "optional": true, "requestOnly": true, "purpose": "Diagnoses a failure with Pi"},
-    {"command": "opencode", "packages": {}, "optional": true, "requestOnly": true, "purpose": "Diagnoses a failure with OpenCode"},
-    {"command": "journalctl", "packages": {"pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd"}, "optional": true, "purpose": "Notices program crashes"}
+    {"command": "claude", "packages": {"aur": "claude-code", "mise": "claude", "nix": "claude-code"}, "optional": true, "requestOnly": true, "purpose": "Finds out why with Claude Code"},
+    {"command": "codex", "packages": {"pacman": "openai-codex", "mise": "codex", "nix": "codex"}, "optional": true, "requestOnly": true, "purpose": "Finds out why with Codex"},
+    {"command": "copilot", "packages": {}, "optional": true, "requestOnly": true, "purpose": "Finds out why with Copilot"},
+    {"command": "pi", "packages": {"mise": "pi"}, "optional": true, "requestOnly": true, "purpose": "Finds out why with Pi"},
+    {"command": "opencode", "packages": {}, "optional": true, "requestOnly": true, "purpose": "Finds out why with OpenCode"},
+    {"command": "journalctl", "packages": {"pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd"}, "optional": true, "purpose": "Notices crashes"}
   ],
   "settings": { "agent": "", "muted": [] },
   "schema": {
@@ -29,17 +29,17 @@
       "label": "Agent",
       "optionsFrom": "agents",
       "placeholder": "No agent",
-      "description": "You get failure notifications once an agent is set",
-      "info": "Diagnose opens your agent with what failed, when it failed and where to find the error record.\nThe agent checks this computer for more details and asks before it runs a command.\nVGS sends at most one notification per minute for each program so repeated crashes do not fill your screen.\nIf your agent is not in the list, install it in [Dev Tools](page:vgs.devtools)."
+      "description": "You get messages about crashes after you choose one",
+      "info": "The agent looks at what failed on this computer, and asks before it runs a command. Install agents in [Dev Tools](page:vgs.devtools)."
     }
   },
   "tui": {
-    "diagnose": { "script": "tui/diagnose.sh", "title": "Diagnose", "size": "wide", "presentation": "plain", "requires": [] },
+    "diagnose": { "script": "tui/diagnose.sh", "title": "Find out why", "size": "wide", "presentation": "plain", "requires": [] },
     "unmute": { "script": "tui/unmute.sh", "title": "Unmute a program", "requires": ["gum"] }
   },
   "status": {
     "agents": {"type": "choices", "label": "Agents", "hidden": true},
-    "muted": {"type": "rows", "label": "Muted programs", "settings": true, "icon": "bell-off", "hint": "You get no crash notifications for these programs", "rowActions": {"unmute": {"label": "Unmute", "tui": "unmute", "tone": "danger"}}},
-    "watch": {"type": "state", "label": "Crash watch"}
+    "muted": {"type": "rows", "label": "Muted programs", "settings": true, "icon": "bell-off", "rowActions": {"unmute": {"label": "Unmute", "tui": "unmute", "tone": "danger"}}},
+    "watch": {"type": "state", "label": "Watching for crashes"}
   }
 }

@@ -23,14 +23,14 @@ Item {
             Field {
                 id: field
                 width: parent.width
-                label: "Network"
+                label: "Needs the internet"
                 inline: true
                 Switch { size: "sm" }
             }
             Field {
                 id: below
                 width: parent.width
-                label: "Notify"
+                label: "Notify me"
                 inline: true
                 Switch { size: "sm" }
             }

@@ -135,7 +135,7 @@ FocusScope {
             width: parent.width
             label: "Automation"
             inline: true
-            info: "History and saved output expire after up to 30 days to limit disk use.\nChange the time in [Plugins](page:vgs.automations/Settings/historyDays)."
+            info: "VGS deletes results after up to 30 days. Change this in [Plugins](page:vgs.automations/Settings/historyDays)."
             onInfoPageActivated: (target, tab) => page.panel.shell.surfaces.openPage(target, tab)
             Select {
                 model: page.filterOptions
@@ -148,7 +148,7 @@ FocusScope {
         Spinner {
             objectName: "automation-history-loading"
             visible: page.readState === "pending"
-            Accessible.name: "Reading history"
+            Accessible.name: "Loading history"
         }
         Item {
             id: runs

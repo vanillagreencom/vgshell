@@ -4,7 +4,7 @@ set -euo pipefail
 source "$VGS_TUI_LIB"
 
 config_file="${XDG_CONFIG_HOME:-$HOME/.config}/voxtype/config.toml"
-vgs_tui_header "Dictation model" "Choose a local model to download and use for dictation."
+vgs_tui_header "Speech model" "The model you choose is downloaded and then runs on this computer."
 # shellcheck source=/dev/null
 source "${VGS_TUI_LIB%/*}/voxtype.sh"
 vgs_voxtype_require

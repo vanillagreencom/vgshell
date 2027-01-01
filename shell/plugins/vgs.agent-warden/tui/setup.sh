@@ -9,6 +9,6 @@ set -euo pipefail
 # shellcheck source=/dev/null
 source "$VGS_TUI_LIB"
 
-vgs_tui_header "Set up Agent Warden" "Limit your AI agents' memory and process use."
+vgs_tui_header "Set up Agent Warden" "AI agents can then not take all the memory of this computer."
 vgs_tui_step "Setting up Agent Warden"
 vsys warden install

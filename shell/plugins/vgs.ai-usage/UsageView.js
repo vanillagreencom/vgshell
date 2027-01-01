@@ -69,11 +69,11 @@ var GATEWAY_ACCOUNT = "ai-gateway";
 // What the AI Gateway key's own line asks for. The key list's manifest
 // hint is the one sentence its field reads while the switch is off and the
 // list holds no key, so it cannot ask for the key too.
-var GATEWAY_KEY_HINT = "Add the key to show your AI Gateway credit figures";
+var GATEWAY_KEY_HINT = "Add the key to see your AI Gateway credits";
 var LABEL_MAX = 60;
 // What the bar's number is under each Bar number setting, for its tooltip.
-var BAR_MEANING = { average: "Average of each account's highest limit", "most-left": "Account with the most left",
-    "most-used": "Highest plan limit" };
+var BAR_MEANING = { average: "Average of your accounts", "most-left": "Account with the most left",
+    "most-used": "Highest limit in use" };
 
 function copyWindows(windows) {
     return windows.map(function (row) { return { name: row.name, usedPercent: row.usedPercent, resetsAt: row.resetsAt }; });
@@ -227,7 +227,7 @@ function barNumber(peaks, mode) {
  * no window is left out, never counted as 0. percent is what the bar
  * draws: used, or what is left of it under Bar shows "left"; null while no
  * window holds a share. tone is "warning" from WARNING_PERCENT of used
- * while Colour by usage is on, else "normal". A limited account's kept
+ * while Warn with colour is on, else "normal". A limited account's kept
  * figures count; the tooltip says they may be old once a window has reset
  * since NOW, in epoch ms, as it does for a failed check.
  */
@@ -249,7 +249,7 @@ function widget(usage, settings, now) {
     var used = barNumber(peaks, mode);
     var percent = used === null ? null : left ? Math.max(0, 100 - used) : used;
     var text = percent === null ? "" : Math.round(percent) + "%";
-    var tooltip = percent === null ? "No usage figures yet" : BAR_MEANING[mode] + ": " + text + (left ? " left" : " used");
+    var tooltip = percent === null ? "No numbers yet" : BAR_MEANING[mode] + ": " + text + (left ? " left" : " used");
     if (expired !== "") tooltip += ". " + expired;
     else if (stale) tooltip += ". " + STALE_TIP;
     return { shown: accounts.length > 0, used: used, percent: percent,
@@ -267,9 +267,9 @@ function signIn(usage, provider) {
     if (plans.some(function (row) { return row.state === "ok" || row.state === "stale" || row.state === "limited"; }))
         return { tone: "ok", text: plans.length === 1 ? "Signed in" : "Signed in to " + plans.length + " accounts" };
     if (plans.some(function (row) { return row.state === "expired"; }))
-        return { tone: "warning", text: EXPIRED[provider], available: false, hint: "VGS reads the sign-in again once the tool refreshes it" };
+        return { tone: "warning", text: EXPIRED[provider], available: false, hint: "VGS checks again after you use the tool" };
     if (plans.length > 0) return { tone: "danger", text: "Usage could not be read", available: false, hint: "VGS tries again at the next check" };
-    if (rows.length > 0) return { tone: "info", text: NO_PLAN, available: false, hint: "Only an account with a plan has limits to show" };
+    if (rows.length > 0) return { tone: "info", text: NO_PLAN, available: false, hint: "This account has no plan, so it has no limits" };
     return { tone: "info", text: "Not signed in", action: true };
 }
 
@@ -391,7 +391,7 @@ function detailRows(row) {
         var extra = d.claudeExtra;
         rows.push({ label: "Extra usage", value: money(extra.used, extra.currency) + " of " + money(extra.limit, extra.currency) });
     }
-    if (d.copilotMonthUsed !== undefined) rows.push({ label: "Month credits used", value: compact(d.copilotMonthUsed) });
+    if (d.copilotMonthUsed !== undefined) rows.push({ label: "Credits used this month", value: compact(d.copilotMonthUsed) });
     if (d.copilotRenewsAt !== undefined) rows.push({ label: "Renews", value: dateText(d.copilotRenewsAt) });
     if (d.gateway !== undefined) {
         rows.push({ label: "Total used", value: money(d.gateway.totalUsed, "USD") });

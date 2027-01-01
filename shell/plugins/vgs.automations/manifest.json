@@ -4,7 +4,7 @@
   "name": "Automations",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Run your commands on a schedule.",
+  "description": "Run commands and copy folders at set times.",
   "license": "MIT",
   "icon": "calendar-clock",
   "kinds": ["window", "service"],
@@ -16,30 +16,30 @@
     "historyDays": 30
   },
   "schema": {
-    "historyDays": {"type": "number", "label": "Keep history", "description": "Applies to the output of each run too", "min": 1, "max": 30, "step": 1, "unit": "days", "group": "History"}
+    "historyDays": {"type": "number", "label": "Keep history", "min": 1, "max": 30, "step": 1, "unit": "days", "group": "History"}
   },
   "requirements": [
-    {"command": "notify-send", "packages": {"pacman": "libnotify", "apt": "libnotify-bin", "dnf": "libnotify", "nix": "libnotify"}, "optional": false, "purpose": "Sends run alerts"},
-    {"command": "busctl", "packages": {"pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd"}, "optional": true, "purpose": "Checks internet access and updates run alerts"},
-    {"dbus": {"bus": "system", "name": "org.freedesktop.NetworkManager", "label": "NetworkManager"}, "packages": {"pacman": "networkmanager", "apt": "network-manager", "dnf": "NetworkManager", "nix": "networkmanager"}, "optional": true, "purpose": "Checks internet access for automations that need it"},
-    {"command": "systemctl", "packages": {"pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd"}, "optional": false, "purpose": "Manages automation schedules"},
-    {"command": "systemd-run", "packages": {"pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd"}, "optional": false, "purpose": "Starts a run that continues if VGS closes"},
-    {"command": "systemd-analyze", "packages": {"pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd"}, "optional": false, "purpose": "Checks automation schedules"},
+    {"command": "notify-send", "packages": {"pacman": "libnotify", "apt": "libnotify-bin", "dnf": "libnotify", "nix": "libnotify"}, "optional": false, "purpose": "Tells you when a run ends"},
+    {"command": "busctl", "packages": {"pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd"}, "optional": true, "purpose": "Checks the internet connection"},
+    {"dbus": {"bus": "system", "name": "org.freedesktop.NetworkManager", "label": "NetworkManager"}, "packages": {"pacman": "networkmanager", "apt": "network-manager", "dnf": "NetworkManager", "nix": "networkmanager"}, "optional": true, "purpose": "Checks the internet connection"},
+    {"command": "systemctl", "packages": {"pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd"}, "optional": false, "purpose": "Starts automations at their time"},
+    {"command": "systemd-run", "packages": {"pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd"}, "optional": false, "purpose": "Keeps a run going when VGS closes"},
+    {"command": "systemd-analyze", "packages": {"pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd"}, "optional": false, "purpose": "Checks the times you enter"},
     {"command": "loginctl", "packages": {"pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd"}, "optional": true, "purpose": "Lets automations run while you are logged out"},
-    {"command": "crontab", "packages": {"pacman": "cronie", "apt": "cron", "dnf": "cronie"}, "optional": true, "purpose": "Schedules automations when the system scheduler is unavailable"}
+    {"command": "crontab", "packages": {"pacman": "cronie", "apt": "cron", "dnf": "cronie"}, "optional": true, "purpose": "Starts automations on a computer without systemd"}
   ],
   "status": {
     "scheduler": {"type": "state", "label": "Scheduler"},
-    "linger": {"type": "state", "label": "Scheduled runs", "setup": "optional", "action": {"label": "Enable while logged out", "tui": "linger"}},
-    "active": {"type": "count", "label": "Scheduled automations"},
+    "linger": {"type": "state", "label": "While you are logged out", "setup": "optional", "action": {"label": "Allow", "tui": "linger"}},
+    "active": {"type": "count", "label": "Automations that are on"},
     "nextRun": {"type": "text", "label": "Next run"},
-    "lastRuns": {"type": "state", "label": "Last runs", "hint": "Open a failure alert to see its output"},
+    "lastRuns": {"type": "state", "label": "Last runs"},
     "problem": {"type": "state", "label": "Errors"}
   },
   "tui": {
     "transcript": {
       "script": "tui/transcript.sh",
-      "title": "Automation transcript",
+      "title": "Output of the run",
       "size": "wide",
       "requires": []
     },

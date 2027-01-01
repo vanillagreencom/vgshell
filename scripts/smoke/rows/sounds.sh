@@ -337,7 +337,7 @@ expect_poll "the page's plays leave no player" '[]' sfx_playing
 # link opens Voice's Needs attention group over the System window.
 expected_errors+=("${dictation_absent_errors[@]}")
 sfx_voice_was="$(plugin_enabled vgs.voice)" || fail "vgs.voice's enabled state is unreadable"
-sfx_voice_line='Voice records speech with voxtype. Install it on the [Voice page](page:vgs.voice/Settings/Attention).'
+sfx_voice_line='To dictate, install voxtype on the [Voice page](page:vgs.voice/Settings/Attention).'
 sfx_voice_link() { ipc smoke readMatchingDescendant window vgs.sounds LinkText words "Voice page" "$1"; }
 # The still box of the Dictation sounds line in the System window, or 1.
 # The window's scroll area holds the pane, so the window reveals the line.

@@ -118,7 +118,7 @@ Item {
                 status: { values: { usage: { readAt: now, gatewayKey: null, accounts: [
                     { id: "claude-a", provider: "claude", state: "ok", email: "a@example.com", readAt: now, credits: null, details: {},
                         windows: [{ name: "seven_day", usedPercent: 40, resetsAt: now + 2 * 86400000 }] }] } } } };
-            find(window.panel, n => n.label === "Reset calendar").checked = true;
+            find(window.panel, n => n.label === "When limits start again").checked = true;
             // The one card's mark and the calendar's, the panel's images,
             // told apart by their sizes.
             const marks = images(window.panel);

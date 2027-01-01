@@ -27,8 +27,8 @@ var FREQUENCY_UNITS = { secondly: "seconds", minutely: "minutes", hourly: "hours
 var TEMPLATES = [
     {
         key: "heartbeat-weekly",
-        label: "Weekly test run",
-        name: "Weekly test run",
+        label: "Weekly test",
+        name: "Weekly test",
         command: "printf 'VGS automation heartbeat\\n'",
         preset: "weekly",
         time: "09:00",
@@ -115,7 +115,7 @@ function clone(value) { return JSON.parse(JSON.stringify(value)); }
 // sync job copies local folders, so it needs no internet.
 function syncDraft(available, nowMs, logic) {
     var draft = blankDraft(nowMs, logic);
-    draft.name = "New sync job";
+    draft.name = "Copy a folder";
     draft.requiresNetwork = false;
     var engines = logic.SYNC_JOB_ENGINES.filter(function (engine) { return (available || []).indexOf(engine) !== -1; });
     draft.sync = { engine: engines.length > 0 ? engines[0] : logic.SYNC_JOB_ENGINES[0], from: "", to: "", available: engines };
@@ -325,24 +325,24 @@ function definitionFromDraft(draft, logic) {
 
 function validation(draft, logic, nowMs) {
     var errors = {};
-    if (String(draft.name || "").trim() === "") errors.name = "Name the automation.";
+    if (String(draft.name || "").trim() === "") errors.name = "Enter a name.";
     if (draft.sync !== undefined) {
         if (String(draft.sync.from || "").charAt(0) !== "/") errors.from = "Use the full path of the folder to copy from.";
         if (String(draft.sync.to || "").charAt(0) !== "/") errors.to = "Use the full path of the folder to copy to.";
         if ((draft.sync.available || []).indexOf(draft.sync.engine) === -1) errors.engine = "Install " + logic.syncEngineLabel(draft.sync.engine) + " to use this job.";
-    } else if (String(draft.command || "").trim() === "") errors.command = "Add the command this automation runs.";
-    if (logic.parseDate(draft.start) === null) errors.start = "Use a real start date.";
+    } else if (String(draft.command || "").trim() === "") errors.command = "Enter a command.";
+    if (logic.parseDate(draft.start) === null) errors.start = "Enter a start date that exists.";
     if (!isStepDraft(draft, logic) && (!Array.isArray(draft.times) || draft.times.length === 0)) errors.times = "Add at least one time.";
     if (draft.endType === "date") {
-        if (logic.parseDate(draft.endDate) === null) errors.end = "Use a real end date.";
-        else if (draft.endDate < todayText(nowMs, logic)) errors.end = "Use today or a future date.";
+        if (logic.parseDate(draft.endDate) === null) errors.end = "Enter an end date that exists.";
+        else if (draft.endDate < todayText(nowMs, logic)) errors.end = "Choose today or a later date.";
     }
-    if (draft.frequency === "weekly" && draft.preset === "custom" && draft.weekdays.length === 0) errors.weekdays = "At least one weekday is required.";
-    if (String(draft.workingDirectory || "") !== "" && String(draft.workingDirectory).charAt(0) !== "/") errors.workingDirectory = "Use an absolute working directory.";
-    if (draft.workingDirectoryMissing === true) errors.workingDirectory = "The working directory must exist.";
-    if (Number(draft.timeoutSeconds) < logic.TIMEOUT_MIN || Number(draft.timeoutSeconds) > logic.TIMEOUT_MAX) errors.timeout = "Timeout must be from 1 second to 24 hours.";
+    if (draft.frequency === "weekly" && draft.preset === "custom" && draft.weekdays.length === 0) errors.weekdays = "Choose at least one weekday.";
+    if (String(draft.workingDirectory || "") !== "" && String(draft.workingDirectory).charAt(0) !== "/") errors.workingDirectory = "Enter the full path of the folder, starting with /.";
+    if (draft.workingDirectoryMissing === true) errors.workingDirectory = "This folder does not exist.";
+    if (Number(draft.timeoutSeconds) < logic.TIMEOUT_MIN || Number(draft.timeoutSeconds) > logic.TIMEOUT_MAX) errors.timeout = "Enter a time from 1 second to 24 hours.";
     // The Rest field takes five digits, more than the judge's limit.
-    if (isStepDraft(draft, logic) && Number(draft.rest) > logic.REST_MAX) errors.rest = "Rest must be from 0 to " + logic.REST_MAX + " seconds (" + logic.secondsText(logic.REST_MAX) + ").";
+    if (isStepDraft(draft, logic) && Number(draft.rest) > logic.REST_MAX) errors.rest = "Enter a pause from 0 to " + logic.REST_MAX + " seconds (" + logic.secondsText(logic.REST_MAX) + ").";
     var schedule = null;
     try {
         schedule = scheduleFromDraft(draft, logic);
@@ -351,7 +351,7 @@ function validation(draft, logic, nowMs) {
         // A rule with no run ahead saves an automation that never runs,
         // since adding it marks every earlier occurrence handled.
         else if (defect === "" && logic.nextOccurrences(schedule, nowMs === undefined ? Date.now() : nowMs, 1).length === 0)
-            errors.schedule = draft.preset === "once" ? "The date and time must be in the future." : "No run of this rule is still ahead.";
+            errors.schedule = draft.preset === "once" ? "Choose a date and time that are still to come." : "With these settings it never runs again.";
     } catch (e) {
         console.warn("automations: schedule " + e.message);
         errors.schedule = friendlyScheduleError(e.message);
@@ -368,7 +368,7 @@ function friendlyScheduleError(defect) {
 
 function summary(draft, logic) {
     var checked = validation(draft, logic, Date.now());
-    if (checked.schedule === null || logic.scheduleError(checked.schedule) !== "") return "Complete the schedule to see the summary.";
+    if (checked.schedule === null || logic.scheduleError(checked.schedule) !== "") return "Complete the schedule first.";
     return logic.summaryText(checked.schedule);
 }
 

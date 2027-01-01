@@ -31,8 +31,8 @@ vsys warden install
 
 | Setting | What it changes |
 | --- | --- |
-| Show count | Shows the number of running agents, or of warnings and problems while there are any, on the corner of the shield. |
-| Hide when idle | Hides the shield when no agents run and nothing needs attention. |
+| Show a number | Shows the number of running agents, or of warnings and problems while there are any, on the corner of the shield. |
+| Hide when idle | Hides the shield when no agent runs and nothing needs you. |
 | Notifications | Alerts for problems, all events or none. |
 
 [developer.md](developer.md) states each state, notification and IPC function.

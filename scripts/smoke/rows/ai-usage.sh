@@ -237,7 +237,7 @@ usage_settings_page() { ipc smoke readInstance window vgs.settings page; }
 # card shows, on the local day of its reset, which the stand-ins answer
 # 3 d 6 h after the read, with each day's heading drawn, else what it reads.
 usage_calendar_open() { ipc smoke readInstance panel vgs.ai-usage calendarOpen; }
-usage_calendar_click() { local box; box="$(ipc smoke labelledGeometry panel vgs.ai-usage IconButton "Reset calendar")" || return 1; usage_click calendar "$box"; }
+usage_calendar_click() { local box; box="$(ipc smoke labelledGeometry panel vgs.ai-usage IconButton "When limits start again")" || return 1; usage_click calendar "$box"; }
 usage_calendar() {
   local labels read_at
   labels="$(ipc smoke descendantGeometry panel vgs.ai-usage)" && read_at="$(usage_read_at)" || return

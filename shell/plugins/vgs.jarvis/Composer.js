@@ -16,7 +16,7 @@ function refusalText(key) {
 
 function draft(current, text, state) {
     // Whitespace is the user's text too; trim only tests the incoming message.
-    if (current !== "") return { ok: false, reason: "The Jarvis console already holds your draft. Send it or clear it before retrying Diagnose." };
+    if (current !== "") return { ok: false, reason: "The Jarvis console already holds your draft. Send it or clear it before retrying Find out why." };
     const refusal = Session.sayRefusal(state);
     if (refusal !== null) return { ok: false, reason: refusalText(refusal) };
     if (typeof text !== "string" || text.trim() === "" || text.length > Session.TRANSCRIPT_CHARS

@@ -167,11 +167,11 @@ const HAND = [
     ["unreadable", hand({ state: "not-checking", reason: "unreadable", checkedAt: null, agents: null, causes: MEMORY }),
         { icon: "shield-off", tone: "neutral", count: "", countLevel: "neutral", tooltip: "Agent Warden's status can't be read" }, "Agent Warden's status can't be read.", "Agent Warden's status can't be read."],
     ["schema", hand({ state: "not-checking", reason: "schema", checkedAt: null, agents: null }),
-        { icon: "shield-off", tone: "neutral", count: "", countLevel: "neutral", tooltip: "Agent Warden's status needs a newer VGS" },
-        "Update VGS to read Agent Warden status.", "Update VGS to read Agent Warden status."],
+        { icon: "shield-off", tone: "neutral", count: "", countLevel: "neutral", tooltip: "Your VGS is too old for this Agent Warden" },
+        "Your VGS is too old for this Agent Warden. Update VGS.", "Your VGS is too old for this Agent Warden. Update VGS."],
     ["a vsys from before items", hand({ state: "not-checking", reason: "old-vsys", checkedAt: null, agents: null }),
         { icon: "shield-off", tone: "neutral", count: "", countLevel: "neutral", tooltip: "Agent Warden needs a newer vsys" },
-        "Agent Warden needs a newer vsys.", "Agent Warden needs a newer vsys."],
+        "Agent Warden needs a newer vsys. Update vsys.", "Agent Warden needs a newer vsys. Update vsys."],
     ["not set up", hand({ state: "not-set-up", checkedAt: null, agents: null }), { icon: "shield-question-mark", tone: "neutral", count: "", countLevel: "neutral", tooltip: "Agent Warden isn't set up" },
         "Agent Warden isn't set up.", "Install vsys to set up Agent Warden."]
 ];

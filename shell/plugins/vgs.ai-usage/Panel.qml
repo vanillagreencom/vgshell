@@ -12,7 +12,7 @@ import "UsageView.js" as View
 // Full view adds a meter under each limit
 // and each credit with a used share, and the provider detail fields the
 // helper received. The calendar button left of the Settings gear shows the
-// reset calendar above the cards until the panel closes. The footer shows
+// calendar of when limits start again above the cards until the panel closes. The footer shows
 // when the shared check last completed.
 // The pane is at most half its output's height. Opening the panel reads
 // nothing: Check now asks the service for a new check, and the panel draws
@@ -154,7 +154,7 @@ Item {
                 anchors.right: parent.right
                 size: "sm"
                 iconName: "calendar-clock"
-                label: "Reset calendar"
+                label: "When limits start again"
                 checkable: true
             }
         ]
@@ -165,13 +165,13 @@ Item {
             visible: root.calendarOpen
             active: visible
             sourceComponent: Card {
-                Label { role: "subheader"; text: "Reset calendar" }
+                Label { role: "subheader"; text: "When limits start again" }
                 Label {
                     width: parent.width
                     visible: root.calendar.length === 0
                     role: "hint"
                     wrapMode: Text.Wrap
-                    text: "No plan limit resets in the next seven days."
+                    text: "No limit starts again in the next seven days."
                 }
                 // Each day is one group: its heading over its accounts.
                 GroupList {
@@ -245,7 +245,7 @@ Item {
             visible: root.rows.length === 0
             role: "body"
             wrapMode: Text.Wrap
-            text: root.usage === null ? "Checking your sign-ins." : "Sign in to an account or unhide one in AI Usage settings."
+            text: root.usage === null ? "Checking your accounts." : "Sign in to an account or unhide one in AI Usage settings."
         }
 
         // Keyed by account: Time.now's minute tick, a new check and any

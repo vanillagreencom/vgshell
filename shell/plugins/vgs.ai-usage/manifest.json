@@ -4,7 +4,7 @@
   "name": "AI Usage",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Show your Claude Code, Codex and Copilot plan use.",
+  "description": "See how much is left of your Claude Code, Codex and Copilot plans.",
   "license": "MIT",
   "icon": "gauge",
   "kinds": ["service", "bar-widget", "panel"],
@@ -12,26 +12,26 @@
   "capabilities": ["ipc", "status", "surfaces", "tui", "secrets", "configure"],
   "defaultSection": "right",
   "requirements": [
-    {"command": "node", "packages": {"pacman": "nodejs", "apt": "nodejs", "dnf": "nodejs", "nix": "nodejs"}, "optional": false, "purpose": "Reads the plan limits of each signed-in account"},
-    {"command": "setpriv", "packages": {"pacman": "util-linux", "apt": "util-linux", "dnf": "util-linux", "nix": "util-linux"}, "optional": false, "purpose": "Stops the Codex program when a usage check ends"},
-    {"command": "gum", "packages": {"pacman": "gum", "apt": "gum", "dnf": "gum", "nix": "gum"}, "optional": false, "purpose": "Draws the header of the sign-in terminal"},
+    {"command": "node", "packages": {"pacman": "nodejs", "apt": "nodejs", "dnf": "nodejs", "nix": "nodejs"}, "optional": false, "purpose": "Reads the limits of your accounts"},
+    {"command": "setpriv", "packages": {"pacman": "util-linux", "apt": "util-linux", "dnf": "util-linux", "nix": "util-linux"}, "optional": false, "purpose": "Ends Codex after each check"},
+    {"command": "gum", "packages": {"pacman": "gum", "apt": "gum", "dnf": "gum", "nix": "gum"}, "optional": false, "purpose": "Shows the sign-in steps"},
     {"command": "claude", "packages": {}, "optional": true, "requestOnly": true, "purpose": "Signs in to Claude Code"},
-    {"command": "codex", "packages": {}, "optional": true, "requestOnly": true, "purpose": "Signs in to Codex and reports its plan limits"},
-    {"command": "secret-tool", "packages": {"pacman": "libsecret", "apt": "libsecret-tools", "dnf": "libsecret", "nix": "libsecret"}, "optional": true, "setting": "showCopilot", "purpose": "Reads the Copilot sign-in from the keyring"},
-    {"command": "xdg-open", "packages": {"pacman": "xdg-utils", "apt": "xdg-utils", "dnf": "xdg-utils", "nix": "xdg-utils"}, "optional": true, "setting": "aiGateway", "purpose": "Opens Vercel to create an AI Gateway key"}
+    {"command": "codex", "packages": {}, "optional": true, "requestOnly": true, "purpose": "Signs in to Codex and reads its limits"},
+    {"command": "secret-tool", "packages": {"pacman": "libsecret", "apt": "libsecret-tools", "dnf": "libsecret", "nix": "libsecret"}, "optional": true, "setting": "showCopilot", "purpose": "Reads your Copilot sign-in"},
+    {"command": "xdg-open", "packages": {"pacman": "xdg-utils", "apt": "xdg-utils", "dnf": "xdg-utils", "nix": "xdg-utils"}, "optional": true, "setting": "aiGateway", "purpose": "Opens the Vercel website"}
   ],
   "settings": { "refreshMinutes": 15, "view": "full", "sort": "provider", "barNumber": "most-used", "barShows": "used", "colourByUsage": true, "showClaude": true, "showCodex": true, "showCopilot": true, "hidden": [], "aiGateway": false },
   "schema": {
-    "refreshMinutes": {"type": "number", "label": "Check interval", "min": 5, "max": 120, "step": 5, "unit": "minutes"},
+    "refreshMinutes": {"type": "number", "label": "Usage check", "min": 5, "max": 120, "step": 5, "unit": "minutes"},
     "view": {"type": "enum", "label": "View", "options": [{"value": "compact", "label": "Compact"}, {"value": "full", "label": "Full"}]},
     "sort": {"type": "string", "label": "Sort accounts", "presets": [{"value": "provider", "label": "Provider"}, {"value": "email", "label": "Email"}, {"value": "most-left", "label": "Most room first"}]},
-    "barNumber": {"type": "string", "label": "Bar number", "group": "Bar", "description": "Uses the highest limit of each account", "presets": [{"value": "average", "label": "Average"}, {"value": "most-left", "label": "Most left"}, {"value": "most-used", "label": "Most used"}]},
+    "barNumber": {"type": "string", "label": "Bar number", "group": "Bar", "presets": [{"value": "average", "label": "Average"}, {"value": "most-left", "label": "Most left"}, {"value": "most-used", "label": "Most used"}]},
     "barShows": {"type": "string", "label": "Bar shows", "group": "Bar", "presets": [{"value": "used", "label": "Used"}, {"value": "left", "label": "Left"}]},
-    "colourByUsage": {"type": "boolean", "label": "Colour by usage", "group": "Bar", "description": "Uses the warning colour from 80 % used"},
+    "colourByUsage": {"type": "boolean", "label": "Warn with colour", "group": "Bar", "description": "From 80 % used"},
     "showClaude": {"type": "boolean", "label": "Claude Code", "group": "Providers"},
     "showCodex": {"type": "boolean", "label": "Codex", "group": "Providers"},
     "showCopilot": {"type": "boolean", "label": "Copilot", "group": "Providers"},
-    "aiGateway": {"type": "boolean", "label": "AI Gateway credits", "group": "Providers", "description": "Needs a key from the Vercel dashboard", "link": {"text": "Vercel dashboard", "url": "https://vercel.com/dashboard"}, "info": "In the Vercel dashboard, open AI Gateway, then API keys, and press Create key.\nTurn on AI Gateway credits in AI Usage settings.\nUnder AI Gateway key, press Add key and paste the key into the masked field."},
+    "aiGateway": {"type": "boolean", "label": "AI Gateway credits", "group": "Providers", "description": "Needs a key from the Vercel dashboard", "link": {"text": "Vercel dashboard", "url": "https://vercel.com/dashboard"}, "info": "In Vercel, open AI Gateway, then API keys, and create a key. Paste it here under AI Gateway key."},
     "hidden": {"type": "list", "label": "Hidden accounts", "noun": "hidden account", "items": {"account": {"type": "string", "label": "Account", "optionsFrom": "accounts", "placeholder": "No account"}}, "defaults": {"account": ""}}
   },
   "tui": {
@@ -42,9 +42,9 @@
   "status": {
     "usage": {"type": "data", "label": "Usage"},
     "accounts": {"type": "choices", "label": "Accounts", "hidden": true},
-    "claude": {"type": "state", "label": "Claude Code sign-in", "setup": "optional", "setting": "showClaude", "hint": "Sign in to show your plan limits", "action": {"label": "Sign in", "tui": "sign-in-claude"}},
-    "codex": {"type": "state", "label": "Codex sign-in", "setup": "optional", "setting": "showCodex", "hint": "Sign in to show your plan limits", "action": {"label": "Sign in", "tui": "sign-in-codex"}},
-    "gatewayKey": {"type": "presenceList", "label": "AI Gateway key", "hint": "Turn on AI Gateway credits to add a key", "info": "In Vercel, open AI Gateway, then API keys to create a key.\nVGS stores it in your keyring.", "setting": "aiGateway"}
+    "claude": {"type": "state", "label": "Claude Code sign-in", "setup": "optional", "setting": "showClaude", "action": {"label": "Sign in", "tui": "sign-in-claude"}},
+    "codex": {"type": "state", "label": "Codex sign-in", "setup": "optional", "setting": "showCodex", "action": {"label": "Sign in", "tui": "sign-in-codex"}},
+    "gatewayKey": {"type": "presenceList", "label": "AI Gateway key", "hint": "Turn on AI Gateway credits first", "setting": "aiGateway"}
   },
   "secrets": { "service": "vgs-ai-usage", "label": "VGS AI Usage AI Gateway key" }
 }

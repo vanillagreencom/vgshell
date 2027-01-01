@@ -226,11 +226,13 @@ ADNEEDS
     fail "the follower's tail is unreadable: ${follower:-none}"
   fi
   plugin_page_shots "$mode" vgs.agent-debug "agent-debug-$mode-details-stopped" details
-  if settings_press --type SemanticLabel "Crash watch" Field "Crash watch"; then
-    expect_poll "the Crash watch info opens" shown agent_debug_dialog "Crash watch"
+  local watch_label="Watching for crashes"
+  ! tree_has shell/plugins/vgs.agent-debug/manifest.json '"label": "Crash watch"' || watch_label="Crash watch"
+  if settings_press --type SemanticLabel "$watch_label" Field "$watch_label"; then
+    expect_poll "the Crash watch info opens" shown agent_debug_dialog "$watch_label"
     take "agent-debug-$mode-details-stopped-info"
-    info_close_click "Crash watch" || fail "the click on the Crash watch info's Close failed"
-    expect_poll "the Crash watch info closes" absent agent_debug_dialog "Crash watch"
+    info_close_click "$watch_label" || fail "the click on the Crash watch info's Close failed"
+    expect_poll "the Crash watch info closes" absent agent_debug_dialog "$watch_label"
   else
     fail "the Crash watch label could not be pressed"
   fi
@@ -261,10 +263,12 @@ ADNEEDS
   expect "the Agent Debug history clears" ok notes clear-history
   record="$(agent_debug_record)" || record=absent
   [[ -n $record && $record != absent ]] || fail "the failed install's ended record is not lent"
-  terminal_shot "$world" "agent-debug-$mode-diagnose" org.vgs.tui.wide "VGS · Diagnose" \
+  local ask="Find out why"
+  ! tree_has shell/plugins/vgs.agent-debug/manifest.json '"title": "Diagnose"' || ask=Diagnose
+  terminal_shot "$world" "agent-debug-$mode-diagnose" org.vgs.tui.wide "VGS · $ask" \
     "$repo/bin/vgshell-tui" present --presentation plain --plugin vgs.agent-debug --dir "$repo/shell/plugins/vgs.agent-debug" -- \
     tui/diagnose.sh claude crash code 48213 SIGSEGV "$(date -d @1793742000 +%Y-%m-%dT%H:%M:%S%:z)" /usr/lib/code/code
-  terminal_shot "$world" "agent-debug-$mode-diagnose-task" org.vgs.tui.wide "VGS · Diagnose" \
+  terminal_shot "$world" "agent-debug-$mode-diagnose-task" org.vgs.tui.wide "VGS · $ask" \
     "$repo/bin/vgshell-tui" present --presentation plain --plugin vgs.agent-debug --dir "$repo/shell/plugins/vgs.agent-debug" -- \
     tui/diagnose.sh claude task acme.needs install pacman "cups, cups-pk-helper, system-config-printer" "$(date +%Y-%m-%dT%H:%M:%S%:z)" "$record"
   terminal_shot "$world" "agent-debug-$mode-unmute" org.vgs.tui "VGS · Unmute a program" \

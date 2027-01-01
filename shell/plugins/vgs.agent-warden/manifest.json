@@ -4,7 +4,7 @@
   "name": "Agent Warden",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Keep your AI agents within their memory and process limits.",
+  "description": "Stops AI agents from taking all the memory of this computer.",
   "license": "MIT",
   "icon": "shield-check",
   "kinds": [
@@ -36,14 +36,14 @@
   "schema": {
     "showCount": {
       "type": "boolean",
-      "label": "Show count",
-      "info": "The shield shows the number of running agents.\nWhile warnings or problems need attention, it shows their count instead.",
+      "label": "Show a number",
+      "info": "The number of agents, or of warnings if there are any.",
       "group": "Display"
     },
     "hideWhenIdle": {
       "type": "boolean",
       "label": "Hide when idle",
-      "description": "When no agents run and nothing needs attention",
+      "description": "Idle means: no agent runs, and nothing needs you",
       "group": "Display"
     },
     "notify": {
@@ -55,14 +55,14 @@
   },
   "requirements": [
     { "command": "vsys", "packages": { "aur": "vsys" }, "optional": false, "purpose": "Shows your agents and provides Agent Warden" },
-    { "command": "systemctl", "optional": false, "purpose": "Restarts Agent Warden checks", "packages": { "pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd" } }
+    { "command": "systemctl", "optional": false, "purpose": "Starts the checks again", "packages": { "pacman": "systemd", "apt": "systemd", "dnf": "systemd", "nix": "systemd" } }
   ],
   "status": {
-    "warden": {"type": "state", "label": "Warden"},
-    "setup": {"type": "state", "label": "Warden setup", "hint": "Keep your AI agents within their memory and process limits", "action": {"label": "Set up", "tui": "setup"}, "setup": true},
+    "warden": {"type": "state", "label": "State"},
+    "setup": {"type": "state", "label": "Setup", "action": {"label": "Set up", "tui": "setup"}, "setup": true},
     "agents": {"type": "count", "label": "Agents running"},
-    "lastCheck": {"type": "time", "label": "Last check", "info": "If this time stops changing, open Agent Warden and press Start checks."},
-    "detail": {"type": "data", "label": "Detail"}
+    "lastCheck": {"type": "time", "label": "Last check"},
+    "detail": {"type": "data", "label": "Details"}
   },
   "hyprland": {
     "binds": [

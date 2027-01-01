@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "id": "vgs.ui",
-  "name": "UI",
+  "name": "Corners",
   "version": "0.1.0",
   "author": "VanillaGreen",
-  "description": "Set the corners of controls, cards and panels, and the shape of the launcher and notifications.",
+  "description": "Round or square corners for buttons, panels, the launcher and notifications.",
   "license": "MIT",
   "icon": "sliders-horizontal",
   "kinds": ["pane"],

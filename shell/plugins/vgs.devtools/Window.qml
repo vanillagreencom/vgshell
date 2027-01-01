@@ -106,7 +106,7 @@ Item {
         TabPages {
             id: tabs
             width: pane.contentWidth
-            model: ["Catalog", "Settings", "Info"]
+            model: ["Tools", "Settings", "About"]
 
             Column {
                 id: catalogPage
@@ -186,7 +186,7 @@ Item {
                 spacing: root.look.window.sectionGap
                 Field {
                     width: parent.width
-                    label: "Show full catalog in launcher"
+                    label: "Show all tools in the launcher"
                     inline: true
                     Switch {
                         size: "sm"
@@ -203,7 +203,7 @@ Item {
                 Field {
                     width: parent.width
                     label: "Add tool commands to the terminal"
-                    hint: "Write commands into " + PageReference.fileReference("~/.local/bin", Paths.home + "/.local/bin/") + " and install a tool the first time you run one"
+                    hint: "Makes a command for every tool in " + PageReference.fileReference("~/.local/bin", Paths.home + "/.local/bin/") + ". The first time you use one, it is installed."
                     onHintPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
                     inline: true
                     Switch {
@@ -231,7 +231,6 @@ Item {
                         required property var modelData
                         width: tabs.width
                         title: infoSection.modelData.title
-                        description: infoSection.modelData.description
                         rowSpacing: root.look.row.spacing
                         Repeater {
                             model: ScriptModel { values: infoSection.modelData.rows; objectProp: "key" }

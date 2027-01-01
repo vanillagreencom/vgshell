@@ -148,8 +148,8 @@ Item {
         reconcile();
     }
 
-    // The follower ended while it was wanted: the Crash watch reads
-    // Stopped, and the log names why.
+    // The follower ended while it was wanted: Watching for crashes
+    // reads Stopped, and the log names why.
     function followerEnded() {
         if (wanted) {
             console.warn("agent-debug: watch=stopped " + ending(exitCompletion, followerErr.text));
@@ -275,7 +275,7 @@ Item {
         }
         if (Debug.isHandoff(agent)) {
             const target = targets.find(row => row.key === agent);
-            const result = target === undefined ? { ok: false, reason: "Your saved message target is no longer installed." }
+            const result = target === undefined ? { ok: false, reason: "Your saved receiver is no longer installed." }
                 : !target.available ? { ok: false, reason: target.reason } : target.open(Diagnose.prompt(args.slice(1), ""));
             if (result.ok) return "ok";
             recoveryArgs = args.slice(1);

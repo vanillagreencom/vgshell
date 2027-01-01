@@ -78,7 +78,7 @@ FocusScope {
         { label: "Error", value: facts.title },
         { label: "Cause", value: facts.cause }
     ].filter(row => row.value !== "") : [
-        { label: "System job", value: facts.unit },
+        { label: "Job", value: facts.unit },
         { label: "Name", value: facts.name },
         { label: "Engine", value: facts.engine },
         { label: "From", value: facts.from },
@@ -90,10 +90,10 @@ FocusScope {
         id: layout
         anchors.fill: parent
         container: "window"
-        title: root.facts !== null && root.facts.kind === "jarvis" ? "Diagnose a Jarvis error" : "Diagnose a failed sync job"
+        title: root.facts !== null && root.facts.kind === "jarvis" ? "Find out why Jarvis failed" : "Find out why the sync failed"
         header: Label {
             width: layout.contentWidth
-            text: (root.choosing ? "" : "Run opens " + root.agent + " with these facts. ") + "The agent asks you before it runs a command."
+            text: (root.choosing ? "" : "Run gives these facts to " + root.agent + ". ") + "The agent asks you before it runs a command."
             color: Theme.color.textMuted
             wrapMode: Text.Wrap
         }
@@ -128,7 +128,7 @@ FocusScope {
                     model: root.choices
                     textRole: "label"
                     placeholderText: root.setting === null ? "" : root.setting.placeholder
-                    emptyText: "None found yet"
+                    emptyText: "None yet"
                     currentIndex: saved
                     Accessible.name: root.setting === null ? "" : root.setting.label
                     onActivated: index => root.choose(root.choices[index].value)
@@ -141,7 +141,7 @@ FocusScope {
                 id: run
                 text: "Run"
                 iconName: "play"
-                disabledReason: root.agent === "" ? "Set an agent first." : ""
+                disabledReason: root.agent === "" ? "Choose an agent first." : ""
                 onClicked: root.runDraft()
             }
             Button { text: "Cancel"; variant: "secondary"; onClicked: root.shell.surfaces.hide("window") }

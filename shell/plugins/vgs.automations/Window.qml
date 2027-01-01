@@ -274,7 +274,7 @@ FocusScope {
         place = "automations";
         editorOpen = true;
         loadDraft(View.duplicateDraft(row, automations.map(item => item.name), Engine));
-        setNotice("info", "Duplicated " + row.name + ".", "The copy starts paused until you save it.");
+        setNotice("info", "Duplicated " + row.name + ".", "The copy stays paused until you save it.");
         return "ok";
     }
 
@@ -284,18 +284,18 @@ FocusScope {
         place = "automations";
         editorOpen = true;
         loadDraft(View.templateDraft(template, Date.now(), Engine));
-        setNotice("info", "Template loaded.", template.label);
+        setNotice("neutral", "", "");
         return "ok";
     }
 
     function saveDraft() {
         const checked = validationResult;
         if (!checked.ok) {
-            setNotice("danger", "Fix the highlighted fields before saving.", Object.keys(checked.errors).map(key => checked.errors[key]).join(" "));
+            setNotice("danger", "Correct the marked fields first.", Object.keys(checked.errors).map(key => checked.errors[key]).join(" "));
             return "refused: draft=invalid";
         }
         if (saving) {
-            setNotice("info", "Saving…", "Save again once this save ends.");
+            setNotice("info", "Saving…", "Wait until it is saved.");
             return "refused: saving";
         }
         const requestDraft = View.clone(draft);
@@ -335,7 +335,7 @@ FocusScope {
     function runNow(id) {
         const target = id || draft.id;
         if (target === "") {
-            setNotice("danger", "Save before Test run.", "The engine runs stored automations by id.");
+            setNotice("danger", "Save first.", "");
             return "refused: unsaved";
         }
         testStartedAt = Date.now();
@@ -344,7 +344,7 @@ FocusScope {
         testTranscriptPath = "";
         run(["run-now", target], ok => {
             if (!ok) return;
-            setNotice("info", "Run requested.", "");
+            setNotice("info", "Starting.", "");
             refreshAll();
             historyFollow.restart();
         });
@@ -354,7 +354,7 @@ FocusScope {
     function cancelPending(id) {
         run(["cancel", id], (ok, out) => {
             if (!ok) return;
-            setNotice("info", String(out).trim().split("\n").pop() === "cancelled=none" ? "This run is no longer waiting." : "Waiting run cancelled.", "");
+            setNotice("info", String(out).trim().split("\n").pop() === "cancelled=none" ? "This run is not waiting any more." : "Waiting run cancelled.", "");
             refreshAll();
         });
     }
@@ -379,7 +379,7 @@ FocusScope {
             transcriptReader.reload();
         }
         if (row.outcome === "running") historyFollow.restart();
-        else setNotice(row.tone === "danger" ? "danger" : row.tone === "success" ? "success" : "info", "Test run: " + View.outcomeLabel(row.outcome) + ".", row.exitCode === null ? "" : "Exit " + row.exitCode);
+        else setNotice(row.tone === "danger" ? "danger" : row.tone === "success" ? "success" : "info", "Test run: " + View.outcomeLabel(row.outcome) + ".", row.exitCode === null ? "" : "Exit code " + row.exitCode);
     }
 
     function toggleEnabled(id, enabled) {
@@ -629,7 +629,7 @@ FocusScope {
     ConfirmFlow {
         action: root.confirmAction
         subject: root.confirmAction === "remove" ? "Remove " + root.confirmName + "?" : "Clear history for " + root.confirmName + "?"
-        message: root.confirmAction === "remove" ? "This removes the automation and its finished transcripts." : "This removes finished runs and transcripts. Running jobs stay."
+        message: root.confirmAction === "remove" ? "Its saved output is deleted too." : "All finished runs and their output are deleted. A run that is going on stays."
         onRejected: root.confirmAction = ""
         onAccepted: root.acceptConfirm()
     }

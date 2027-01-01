@@ -15,7 +15,6 @@ if [[ $path != /* || ! -f $path ]]; then
   exit 1
 fi
 
-vgs_tui_step "Opening run output"
 if [[ -n ${VISUAL:-${EDITOR:-}} ]]; then
   vgs_tui_edit "$path"
 else

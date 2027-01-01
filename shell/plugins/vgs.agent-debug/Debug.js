@@ -54,10 +54,10 @@ var OWN_PIDS_MAX = 16;
 // the longest the design sheets show whole on the card at rest and on
 // hover, in both modes (VGS-2260 sheets A9 and A10).
 var BODY_PACKAGES_MAX = 47;
-// The words of the Crash watch reading, one per state of the follower.
+// The words of the Watching for crashes reading, one per state of the follower.
 var WATCH = {
     "no-agent": { tone: "info", text: "Off", hint: "Starts when you [choose an agent](page:vgs.agent-debug/Settings/agent)" },
-    "no-journal": { tone: "info", text: "Off", hint: "Starts when you [install the system journal tool](page:vgs.agent-debug/Settings/tool:journalctl)" },
+    "no-journal": { tone: "info", text: "Off", hint: "Starts when you [install journalctl](page:vgs.agent-debug/Settings/tool:journalctl)" },
     "starting": { tone: "info", text: "Starting" },
     "watching": { tone: "ok", text: "Watching" },
     "stopped": { tone: "warning", text: "Stopped", info: "Agent Debug cannot read the system journal, so it stopped checking for crashes.\nTurn Agent Debug off and on to try again." }
@@ -84,7 +84,7 @@ function choices(missing, targets, saved) {
         rows.push({ value: target.key, label: target.label + (target.available ? "" : " (unavailable)") });
     });
     if (isHandoff(saved) && !rows.some(function (row) { return row.value === saved; }))
-        rows.push({ value: saved, label: "Saved message target (unavailable)" });
+        rows.push({ value: saved, label: "Saved receiver (unavailable)" });
     return rows;
 }
 
@@ -99,7 +99,7 @@ function chosen(agent, missing) {
 function label(agent, targets) {
     if (isHandoff(agent)) {
         var target = (targets || []).find(function (row) { return row.key === agent; });
-        return target === undefined ? "your saved message target" : target.label;
+        return target === undefined ? "the receiver you saved" : target.label;
     }
     for (var i = 0; i < AGENTS.length; i++)
         if (AGENTS[i].value === agent) return AGENTS[i].label;
@@ -242,7 +242,7 @@ function taskNotice(failure) {
 }
 
 function options(notice) {
-    var actions = [{ id: "diagnose", label: "Diagnose" }];
+    var actions = [{ id: "diagnose", label: "Find out why" }];
     if (notice.mute) actions.push({ id: "mute", label: "Mute" });
     return { title: notice.title, message: notice.body, urgency: notice.urgency, icon: "bug", tone: notice.tone, actions: actions };
 }

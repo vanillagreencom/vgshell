@@ -88,10 +88,10 @@ VGS starts with Hyprland and draws the bar, panels and windows on each screen. E
 
 | Plugin | What it does |
 |---|---|
-| [Agent Debug](shell/plugins/vgs.agent-debug/README.md) | Diagnose opens an agent with details of a program crash or failed VGS setup. |
-| [Agent Warden](shell/plugins/vgs.agent-warden/README.md) | Keep your AI agents within their memory and process limits. |
-| [AI Usage](shell/plugins/vgs.ai-usage/README.md) | Show your Claude Code, Codex and Copilot plan use. |
-| [Automations](shell/plugins/vgs.automations/README.md) | Run your commands on a schedule. |
+| [Agent Debug](shell/plugins/vgs.agent-debug/README.md) | When a program crashes, ask an AI agent why. |
+| [Agent Warden](shell/plugins/vgs.agent-warden/README.md) | Stops AI agents from taking all the memory of this computer. |
+| [AI Usage](shell/plugins/vgs.ai-usage/README.md) | See how much is left of your Claude Code, Codex and Copilot plans. |
+| [Automations](shell/plugins/vgs.automations/README.md) | Run commands and copy folders at set times. |
 | [Bar](shell/plugins/vgs.bar/README.md) | The bar at the top of each display, with your widgets. |
 | [Bluetooth](shell/plugins/vgs.bluetooth/README.md) | Pair and connect your Bluetooth devices. |
 | [Capture](shell/plugins/vgs.capture/README.md) | Take screenshots, record the screen and copy text from the screen. |
@@ -133,9 +133,9 @@ VGS starts with Hyprland and draws the bar, panels and windows on each screen. E
 | [Themes](shell/plugins/vgs.themes/README.md) | Change the colours and the wallpaper of VGS and your apps. |
 | [Network Traffic](shell/plugins/vgs.traffic/README.md) | See network speed and traffic per app. |
 | [Tray](shell/plugins/vgs.tray/README.md) | The small icons of your apps, in the bar. |
-| [UI](shell/plugins/vgs.ui/README.md) | Set the corners of controls, cards and panels, and the shape of the launcher and notifications. |
+| [Corners](shell/plugins/vgs.ui/README.md) | Round or square corners for buttons, panels, the launcher and notifications. |
 | [Updates](shell/plugins/vgs.updates/README.md) | Update your system, VGS, plugins, themes and tools. |
-| [Voice](shell/plugins/vgs.voice/README.md) | Dictate into the focused field. |
+| [Voice](shell/plugins/vgs.voice/README.md) | Speak, and VGS types your words. |
 | [VPN](shell/plugins/vgs.vpn/README.md) | Connect to your VPNs, by hand or by itself. |
 | [Web Apps](shell/plugins/vgs.webapps/README.md) | Turn a website into an app with its own window. |
 | [Windows](shell/plugins/vgs.windows/README.md) | Change window corners, borders and shadows. |

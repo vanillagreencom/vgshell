@@ -234,7 +234,7 @@ else:
 # The setup steps of D061 on the open Settings window: Globex's Add key with
 # its masked field typed into, then opened and cancelled by the pointer, the
 # status fixture's Set up token and Install
-# the tool, Automations' Enable while logged out, Agent Warden's Set up, and
+# the tool, Automations' Allow, Agent Warden's Set up, and
 # Themes' browser setup once the chromium target ships. A tool a
 # plugin requires installs from Needs attention.
 # step_offered ID KEY: whether plugin ID's Settings page offers the step of
@@ -302,8 +302,10 @@ scene_setup_steps() { # MODE
   take "setup-$1-actions"
   # The harness's loginctl sentinel answers lingering off on every host, so
   # the step is always offered and step_shot never skips it.
-  expect_poll "Automations offers Enable while logged out" true step_offered vgs.automations linger
-  step_shot "$1" vgs.automations linger "Enable while logged out" automations
+  local linger_step=Allow
+  ! tree_has shell/plugins/vgs.automations/manifest.json '"Enable while logged out"' || linger_step="Enable while logged out"
+  expect_poll "Automations offers $linger_step" true step_offered vgs.automations linger
+  step_shot "$1" vgs.automations linger "$linger_step" automations
   # Set up is offered while vsys is present: a stand-in that runs nothing
   # stands for it, and goes again after the shot, so the next mode starts
   # from the same PATH.

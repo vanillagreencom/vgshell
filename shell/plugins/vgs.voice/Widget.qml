@@ -15,7 +15,7 @@ BarWidget {
 
     implicitWidth: item.implicitWidth
     implicitHeight: barSize
-    frameActions: [{ label: "Voxtype Settings", icon: "sliders-horizontal", action: root.configure }]
+    frameActions: [{ label: "Dictation settings", icon: "sliders-horizontal", action: root.configure }]
 
     // The service owns dictation: the click asks it for the toggle its keys
     // run, and never starts a recording itself. The service logs a start
@@ -45,7 +45,7 @@ BarWidget {
         active: root.recording || root.transcribing
         spinning: root.transcribing
         tone: root.itemTone
-        tooltip: root.recording ? "Recording" : root.transcribing ? "Transcribing" : "Voice"
+        tooltip: root.recording ? "Recording" : root.transcribing ? "Writing" : "Voice"
         onClicked: root.toggle()
     }
 }

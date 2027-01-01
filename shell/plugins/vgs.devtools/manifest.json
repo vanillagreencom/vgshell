@@ -33,12 +33,12 @@
   "schema": {
     "showInLauncher": {
       "type": "boolean",
-      "label": "Show full catalog in launcher"
+      "label": "Show all tools in the launcher"
     },
     "writeLaunchers": {
       "type": "boolean",
       "label": "Add tool commands to the terminal",
-      "description": "Also installs a tool the first time you run it"
+      "description": "The first time you use one, it is installed"
     }
   },
   "requirements": [
@@ -47,33 +47,32 @@
   "status": {
     "mise": {
       "type": "state",
-      "label": "Tool manager"
+      "label": "Installs tools with"
     },
     "checks": {
       "type": "state",
       "label": "Checks",
-      "info": "Update checks wait 10 minutes before they run again to limit requests to version services.\nLocal checks run again when you reopen Dev Tools."
+      "info": "Updates are checked only every 10 minutes."
     },
     "installed": {
       "type": "count",
-      "label": "Tools installed"
+      "label": "Installed tools"
     },
     "outdated": {
       "type": "count",
-      "label": "Tool updates"
+      "label": "Updates"
     },
     "missingRequirements": {
       "type": "count",
-      "label": "Missing tools",
-      "hint": "Install them in the VGS section of Dev Tools"
+      "label": "Missing tools"
     },
     "catalog": {
       "type": "data",
-      "label": "Catalog"
+      "label": "List of tools"
     },
     "launcherRows": {
       "type": "launcherRows",
-      "label": "Launcher rows"
+      "label": "In the launcher"
     }
   },
   "tui": {
@@ -93,9 +92,9 @@
       "entry": { "label": "Remove a developer tool", "icon": "package-minus", "group": "Dev Tools" }
     },
     "version": { "script": "tui/devtools.sh", "title": "Choose a tool version", "size": "default", "presentation": "plain" },
-    "pin": { "script": "tui/devtools.sh", "title": "Pin a developer tool", "size": "default", "presentation": "plain" },
-    "unpin": { "script": "tui/devtools.sh", "title": "Unpin a developer tool", "size": "default", "presentation": "plain" },
-    "rollback": { "script": "tui/devtools.sh", "title": "Roll back a developer tool", "size": "default", "presentation": "plain" },
+    "pin": { "script": "tui/devtools.sh", "title": "Keep version", "size": "default", "presentation": "plain" },
+    "unpin": { "script": "tui/devtools.sh", "title": "Allow updates", "size": "default", "presentation": "plain" },
+    "rollback": { "script": "tui/devtools.sh", "title": "Roll back to an earlier version", "size": "default", "presentation": "plain" },
     "update-all": { "script": "tui/devtools.sh", "title": "Update developer tools", "size": "default", "presentation": "plain" },
     "install-launch": { "script": "tui/devtools.sh", "title": "Install and launch a developer tool", "size": "default", "presentation": "plain" }
   },

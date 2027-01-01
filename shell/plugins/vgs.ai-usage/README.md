@@ -7,14 +7,14 @@ AI Usage shows how much of your Claude Code, Codex and Copilot plan limits you h
 ## Features
 
 - One number in the bar for your accounts, with optional warning colour from 80 % used.
-- A card for every Claude Code, Codex and Copilot account on this computer, named by its email or login, with each limit and the time left until it resets.
+- A card for every Claude Code, Codex and Copilot account on this computer, named by its email or login, with each limit and the time left until it starts again.
 - Credits the providers report: Claude Code extra usage, the Codex credit balance and Copilot AI credits.
 - A compact view with one line per limit, and a full view with meters and provider details.
-- A reset calendar of the next seven days.
+- A calendar of when limits start again in the next seven days.
 - Sorting, provider filters and hidden accounts.
 - Refresh on a card's More actions menu checks every account again, as Check now does.
-- Hide on a card's More actions menu removes that account from the cards and the reset calendar at once. The panel stays open.
-- When a check fails, the panel keeps the last figures and says they may be old.
+- Hide on a card's More actions menu removes that account from the cards and the calendar at once. The panel stays open.
+- When a check fails, the panel keeps the last numbers and says they may be old.
 - Optional AI Gateway credits from Vercel.
 
 ## Setup
@@ -32,19 +32,19 @@ codex login
 
 | Setting | What it changes |
 | --- | --- |
-| Check interval | Time between usage checks. Check now in the panel checks at once. |
+| Usage check | Time between usage checks. Check now in the panel checks at once. |
 | View | Compact or Full. |
-| Bar number | How the bar figures one number from your accounts: Average, Most left or Most used. |
+| Bar number | How the bar makes one number from your accounts: Average, Most left or Most used. |
 | Bar shows | The share used or the share left. |
-| Colour by usage | Uses the warning colour from 80 % used. |
+| Warn with colour | Uses the warning colour from 80 % used. |
 | Providers | Show or hide Claude Code, Codex and Copilot. |
-| Hidden accounts | Accounts left out of the panel, the reset calendar and the bar number. Hide on a card adds the account here. Remove the account from this list to show it again. |
+| Hidden accounts | Accounts left out of the panel, the calendar and the bar number. Hide on a card adds the account here. Remove the account from this list to show it again. |
 
 ### AI Gateway credits
 
 Turn on AI Gateway credits in Settings. Select Get AI Gateway key on the Details tab to open Vercel. In the dashboard, open AI Gateway, then API keys, then Create key.
 
-On the Settings tab, under AI Gateway credits, select Add key on the AI Gateway row and paste the key into the masked field. VGS stores it in your keyring. Replace and Remove beside a stored key change it. With the switch off, VGS reads no AI Gateway key and calls no AI Gateway API.
+On the Settings tab, under AI Gateway credits, select Add key on the AI Gateway row and paste the key there. VGS keeps it in your keyring. Replace and Remove beside a stored key change it. With the switch off, VGS reads no AI Gateway key and calls no AI Gateway API.
 
 ## Licence
 

@@ -56,7 +56,7 @@ Section {
 
     Field {
         width: parent.width
-        label: "Preset"
+        label: "Repeat"
         inline: true
         Select {
             model: root.presets
@@ -164,11 +164,11 @@ Section {
         // after a run ends; the timer keeps every slot, and the list and
         // the preview show the slots the guard runs.
         Field {
-            label: "Rest"
+            label: "Pause between runs"
             inline: true
             width: parent.width
             visible: root.stepped
-            info: "From 0 to " + Engine.REST_MAX + " seconds (" + Engine.secondsText(Engine.REST_MAX) + ").\nScheduled runs skip any time that falls within this wait after a run ends.\nSet it to 0 to remove the wait. Run now starts without waiting for this interval."
+            info: "A run that comes too early is skipped. Run now does not wait. From 0 to " + Engine.REST_MAX + " seconds."
             error: root.validation.errors.rest || ""
             Column {
                 width: parent.width

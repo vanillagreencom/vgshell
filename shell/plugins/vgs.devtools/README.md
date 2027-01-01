@@ -1,13 +1,13 @@
 # Dev Tools
 
-Dev Tools installs, updates, pins and removes developer tools: coding agents, apps, command-line tools, languages, editors, databases and terminals. Its Catalog page also shows the VGS version and the tools VGS is missing.
+Dev Tools installs, updates, pins and removes developer tools: coding agents, apps, command-line tools, languages, editors, databases and terminals. Its Tools page also shows the VGS version and the tools VGS is missing.
 
 ![The Dev Tools window listing coding agents](../../../docs/images/plugins/vgs.devtools-window.webp)
 
 ## Features
 
-- A catalog with search and Installed, Updates and Not installed filters.
-- Install, update, remove, pin and roll back a tool. Each change runs in a floating terminal.
+- A list of tools with search and Installed, Updates and Not installed filters.
+- Install, update or remove a tool. Keep version holds a tool at its version until you choose Allow updates, and Roll back puts its earlier version back. Each change runs in a floating terminal.
 - Update all updates every tool you have not pinned.
 - A Dev Tools category in the launcher that installs a missing tool before it starts it.
 
@@ -25,7 +25,7 @@ vgshell pkg run install mise
 
 | Setting | What it changes |
 | --- | --- |
-| Show full catalog in launcher | Shows the catalog's tools in launcher search. |
-| Add tool commands to the terminal | Lets a terminal start a catalog tool by name, and installs the tool the first time you run it. |
+| Show all tools in the launcher | Shows every tool of the list in launcher search. |
+| Add tool commands to the terminal | Lets a terminal start a tool by name, and installs the tool the first time you use it. |
 
 [developer.md](developer.md) states the catalog, the engine, the window and the launchers.

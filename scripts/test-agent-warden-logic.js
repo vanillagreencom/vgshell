@@ -129,12 +129,12 @@ const NO_NEXT = [
 const ROWS = [
     ["a calm warden", { state: "calm" }, { tone: "ok", text: "Running" }],
     ["information needs no step", { state: "info" }, { tone: "ok", text: "Running" }],
-    ["a warning is not a healthy check", { state: "warn" }, { tone: "warning", text: "Warnings need attention" }],
-    ["a problem", { state: "danger" }, { tone: "danger", text: "Problems need attention" }],
+    ["a warning is not a healthy check", { state: "warn" }, { tone: "warning", text: "There are warnings" }],
+    ["a problem", { state: "danger" }, { tone: "danger", text: "There are problems" }],
     ["a stale status", { state: "not-checking", reason: "stale" }, { tone: "warning", text: "Stopped checking" }],
     ["an unreadable status", { state: "not-checking", reason: "unreadable" }, { tone: "danger", text: "Could not read status" }],
-    ["a major not read", { state: "not-checking", reason: "schema" }, { tone: "warning", text: "Update VGS to read this status" }],
-    ["a vsys from before items", { state: "not-checking", reason: "old-vsys" }, { tone: "warning", text: "Needs a newer vsys" }],
+    ["a major not read", { state: "not-checking", reason: "schema" }, { tone: "warning", text: "Update VGS first" }],
+    ["a vsys from before items", { state: "not-checking", reason: "old-vsys" }, { tone: "warning", text: "Update vsys first" }],
     ["no warden", { state: "not-set-up" }, { tone: "info", text: "Not set up" }]
 ];
 
@@ -293,7 +293,7 @@ const CONTROLS = [
     ["the setup step without vsys offers no Review", "row.action = \"tools\";", ""],
     ["Set up offered without vsys", "return vsysMissing ? \"get-vsys\" : \"setup\";", "return \"setup\";"],
     ["a healthy warden reads as a warning", "return { tone: \"ok\", text: \"Running\" };", "return { tone: \"warning\", text: \"Running\" };"],
-    ["a warning reads as healthy", "case \"warn\": return { tone: \"warning\", text: \"Warnings need attention\" };", "case \"warn\": return { tone: \"ok\", text: \"Running\" };"],
+    ["a warning reads as healthy", "case \"warn\": return { tone: \"warning\", text: \"There are warnings\" };", "case \"warn\": return { tone: \"ok\", text: \"Running\" };"],
     ["a healthy setup step offers Set up", "return { tone: \"ok\", text: \"Done\" };", "return { tone: \"ok\", text: \"Done\", action: true };"],
     ["the warden row carries Set up again", "var out = { warden: wardenRow(detail), setup: setup, detail: detail };", "var out = { warden: Object.assign(wardenRow(detail), { action: true }), setup: setup, detail: detail };"],
     ["vsys is published as a status value", "var out = { warden: wardenRow(detail), setup: setup, detail: detail };", "var out = { warden: wardenRow(detail), setup: setup, vsys: \"present\", detail: detail };"]

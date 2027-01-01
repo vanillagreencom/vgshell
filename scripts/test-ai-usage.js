@@ -1054,7 +1054,7 @@ usage.read(process.argv[2], process.env, { origin: process.argv[3], copilotOrigi
             r.windows.map(w => [w.label, w.text, w.percent, w.started]), r.details.map(d => [d.label, d.value])])), [
             ["claude-enterprise", "Claude Code", "", "", "This plan reports no usage limits.", [], []],
             ["codex-c", "Codex", "c@example.invalid", "", "", [["5-hour limit", "3%", 3, true]], []],
-            ["copilot-a", "Copilot", "octo-user", "", "", [["AI credits", "45.2k of 1M", 4.5225, true]], [["Month credits used", "362k"], ["Renews", "2026-11-01"]]],
+            ["copilot-a", "Copilot", "octo-user", "", "", [["AI credits", "45.2k of 1M", 4.5225, true]], [["Credits used this month", "362k"], ["Renews", "2026-11-01"]]],
             ["copilot-b", "Copilot", "zero-user", "No premium request pool", "", [], []],
             ["gateway-a", "AI Gateway", "", "", "", [["AI Gateway credits", "33%", 33.3333333333, true]], [["Total used", "$5.25"]]]]);
         // The owner's key/value balance is shown in both panel modes, only

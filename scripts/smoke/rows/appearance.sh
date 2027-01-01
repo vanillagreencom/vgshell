@@ -1,7 +1,7 @@
 # The user's Appearance values over the theme (D104): capability
 # `appearance`, the one writer of shell.json `appearance`, Theme's one
 # resolution of it, the Hyprland layer that writes it, and the Motion,
-# Windows, UI and Fonts sections of the System window that set it.
+# Windows, Corners and Fonts sections of the System window that set it.
 #
 # Through the acme.appearance fixture the row writes a corner radius of 12
 # and reads it in the file, in the capability, in the window radius token,
@@ -29,7 +29,7 @@
 # section Space turns Motion off and every duration goes still, Use theme
 # value moves them again, and Window animations writes Hyprland's
 # animations until switched back to the user's config.
-# In the UI section End sets the control radius to 16, which
+# In the Corners section End sets the control radius to 16, which
 # rounds buttons, text fields and segmented controls 16, a 16 px checkbox
 # to a circle, 8, and a card 16 * 3^0.25 = 21.1. In the Fonts section the
 # keys start on the interface font's select, Down chooses the next family
@@ -412,9 +412,9 @@ expect_poll "the layer no longer writes the windows animation" no app_layer_has 
 expect_poll "Hyprland's own animation setting returns" "$app_animations_was" hypr_bool animations:enabled
 expect_poll "the Window animations row reads Hyprland again" '"hyprland"' app_row vgs.motion "Window animations" source
 
-# The UI section.
-expect "the UI section summons" ok ipc shell summon window vgs.system '{"pane":"vgs.ui"}'
-expect_poll "the UI section is mounted" '["vgs.ui"]' window_panes
+# The Corners section.
+expect "the Corners section summons" ok ipc shell summon window vgs.system '{"pane":"vgs.ui"}'
+expect_poll "the Corners section is mounted" '["vgs.ui"]' window_panes
 expect_poll "the keyboard starts on the control radius slider" '["Slider",null]' app_focus vgs.ui
 type_keys -k End || fail "End on the control radius slider failed"
 expect_poll "End writes a control radius of 16" '{"controlRadius": 16}' app_saved

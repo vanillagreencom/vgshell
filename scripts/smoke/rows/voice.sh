@@ -55,7 +55,7 @@
 # Its control: the core's daemon ended by the row brings
 # the step back with Set up, and Set up's run takes it away again. With a
 # stand-in daemon the row starts, as a voxtype user unit runs one, Voice
-# reads the daemon elsewhere and the group offers Stop the other voxtype,
+# reads the daemon elsewhere and the group offers Stop it,
 # `vgs.voice/stop-other`; the row ends that daemon while the run is held,
 # and the run's end with code 0 has the core start its own daemon in the
 # same shell. Its control: a disposable VoiceLogic.js whose RESTART_TUIS
@@ -117,10 +117,10 @@
 # display presented after the typed toggle key, then the same three after
 # a pointer click on the widget, which opens no Configure; a second click
 # stops the dictation. A right click opens the widget menu, which reads
-# Hide, Voxtype Settings, Readme, Settings, and Voxtype Settings hands the terminal
+# Hide, Dictation settings, Readme, Settings, and Dictation settings hands the terminal
 # Configure.
 # A refused start opens the existing correction on Settings: dictation's own
-# step for an absent or failed daemon, Other dictation service for a
+# step for an absent or failed daemon, Other dictation program for a
 # foreign one.
 # A failed-state start reports pending while it retries. The open page
 # follows the actual result, including a continuing child failure.
@@ -754,11 +754,11 @@ expect "enabling vgs.sounds for the Sounds section is allowed" ok ipc shell setP
 expect "the Sounds section summons for Voice" ok ipc shell summon window vgs.system '{"pane":"vgs.sounds"}'
 expect_poll "the Sounds section is mounted for Voice" '["vgs.sounds"]' window_panes
 expect_poll "the Dictation sounds row shows voxtype's value, its own tones" 1 voice_sound_row chosen
-voice_picker_box="$(ipc smoke scopedWindowGeometry window vgs.sounds FormRow "Dictation sounds" Select "Dictation tones")" || voice_picker_box=""
+voice_picker_box="$(ipc smoke scopedWindowGeometry window vgs.sounds FormRow "Dictation sounds" Select "Own tones")" || voice_picker_box=""
 if read -r voice_px voice_py < <(at_centre "window:System Settings" "$voice_picker_box"); then
   hover "$voice_px" "$voice_py" || fail "hovering the Dictation sounds picker failed"
   click "$voice_px" "$voice_py" || fail "clicking the Dictation sounds picker failed"
-  expect_poll "the click opens the Dictation sounds picker" true ipc smoke readMatchingDescendant window vgs.sounds Select currentText "Dictation tones" listOpen
+  expect_poll "the click opens the Dictation sounds picker" true ipc smoke readMatchingDescendant window vgs.sounds Select currentText "Own tones" listOpen
   type_keys -k Up -k Return || fail "choosing Off in the Dictation sounds picker failed"
 else
   fail "the Dictation sounds picker has no box: $voice_picker_box"
@@ -1035,7 +1035,7 @@ expect_poll "a second click on the Voice widget stops the dictation" "start stop
 expect_poll "the second click's stop reaches the bar widget as idle" '"idle"' voice_dictation
 expect_poll "the second click's stop unmaps the display" unmapped voice_osd
 expect_poll "the daemon reads idle after the widget's dictation" "ready idle -" voice_state
-# The widget menu: Voxtype Settings sits between the bar's own Hide and
+# The widget menu: Dictation settings sits between the bar's own Hide and
 # Readme, and opens Configure. The stand-in terminal records the run and
 # runs none of voxtype's own screen; the run's end with code 0 has the
 # core start its daemon again, which is all the daemon notes.
@@ -1043,19 +1043,19 @@ voice_menu() { ipc smoke readInstance "$(bar_key)" vgs.voice "$1"; }
 voice_forget
 hover "$((voice_widget_x - 1))" "$voice_widget_y" && right_click "$voice_widget_x" "$voice_widget_y" || fail "the right click on the Voice widget failed"
 expect_poll "a right click on the Voice widget opens its menu" true voice_menu frameMenuOpen
-expect "the menu holds Hide, Voxtype Settings, Readme and Settings" '["Hide","Voxtype Settings","Readme","Settings"]' voice_menu frameMenuEntries
+expect "the menu holds Hide, Dictation settings, Readme and Settings" '["Hide","Dictation settings","Readme","Settings"]' voice_menu frameMenuEntries
 expect "a right click on the Voice widget opens no Configure" absent recorded
-voice_menu_index="$(voice_menu frameMenuEntries | py_reply 'import json,sys; rows=json.load(sys.stdin); print(rows.index("Voxtype Settings") if "Voxtype Settings" in rows else "absent")')" || voice_menu_index=unreadable
+voice_menu_index="$(voice_menu frameMenuEntries | py_reply 'import json,sys; rows=json.load(sys.stdin); print(rows.index("Dictation settings") if "Dictation settings" in rows else "absent")')" || voice_menu_index=unreadable
 if [[ $voice_menu_index =~ ^[0-9]+$ ]]; then
   type_keys -k Home || fail "Home on the Voice widget's menu failed"
   for ((voice_menu_step = 0; voice_menu_step < voice_menu_index; voice_menu_step++)); do type_keys -k Down || fail "Down on the Voice widget's menu failed"; done
   type_keys -k Return || fail "Return on the Voice widget's menu failed"
-  expect_poll "Voxtype Settings hands the terminal Configure" "$(words vgs.voice/configure tui/configure.sh)" recorded_tail
-  expect_poll "Voxtype Settings closes the menu" false voice_menu frameMenuOpen
+  expect_poll "Dictation settings hands the terminal Configure" "$(words vgs.voice/configure tui/configure.sh)" recorded_tail
+  expect_poll "Dictation settings closes the menu" false voice_menu frameMenuOpen
   expect_run_end "the Configure run from the menu ends" vgs.voice/configure
   expect_poll "Configure's end with code 0 starts the daemon again, and the menu started no recording" "stopped started" voice_noted
 else
-  fail "the Voice widget's menu has no Voxtype Settings: $voice_menu_index"
+  fail "the Voice widget's menu has no Dictation settings: $voice_menu_index"
   type_keys -k Escape || fail "Escape on the Voice widget's menu failed"
   expect_poll "Escape closes the Voice widget's menu" false voice_menu frameMenuOpen
 fi
@@ -1482,7 +1482,7 @@ expect_poll "the wtype stand-in typed the test dictation" "-d 10 -- the stand-in
 expect_poll "the daemon reads idle after the test dictation" "ready idle -" voice_state
 settings_page_close vgs.voice
 
-# Stop the other voxtype: a stand-in daemon the row starts, as a voxtype
+# Stop it: a stand-in daemon the row starts, as a voxtype
 # user unit runs one, holds the place the core's daemon takes. Voice reads
 # it elsewhere and Settings offers its stop action; the row ends that daemon
 # while the step's run is held, as the step's systemctl would, and the
@@ -1553,28 +1553,28 @@ voice_stop_other() { # LABEL
   expect "$1: a start beside the other daemon is refused" "refused: dictation=daemon-elsewhere" voice_toggle
   expect_poll "$1: the foreign daemon refusal opens the correction window" 1 window_count Plugins
   expect_poll "$1: the foreign daemon refusal opens Voice's page" '"vgs.voice/Settings"' ipc smoke readInstance window vgs.settings shownPage
-  expect_poll "$1: the Other dictation service row offers Stop" '["todo", [["Stop the other voxtype", true]]]' voice_other_service
+  expect_poll "$1: the Other dictation program row offers Stop" '["todo", [["Stop it", true]]]' voice_other_service
   voice_stop_other_before="$(voice_stop_other_end)" || voice_stop_other_before=unread
   forget_record
   hold_runs
-  expect "$1: Stop the other voxtype is answered" ok settings_act vgs.voice otherService
-  expect_poll "$1: Stop the other voxtype hands the terminal its screen" "$(words vgs.voice/stop-other tui/stop-other.sh)" recorded_tail
+  expect "$1: Stop it is answered" ok settings_act vgs.voice otherService
+  expect_poll "$1: Stop it hands the terminal its screen" "$(words vgs.voice/stop-other tui/stop-other.sh)" recorded_tail
   voice_own_end
   expect_poll "$1: the row's own daemon is gone while the run is held" "daemon=0 follower=0 other=0" dictation_processes all
   voice_forget
   release_runs
-  expect_run_end "$1: the Stop the other voxtype run ends" vgs.voice/stop-other
+  expect_run_end "$1: the Stop it run ends" vgs.voice/stop-other
   voice_stop_other_at="$(now_ms)"
   expect_poll "$1: Voice reads the run's end with code 0" "ended code=0" voice_stop_other_ended "$voice_stop_other_before"
   forget_record
   settings_page_close vgs.voice
 }
 if [[ $(shell_resolves systemctl) == none ]]; then
-  fail "the shell resolves no systemctl, which Stop the other voxtype requires, so its press would raise a notice"
+  fail "the shell resolves no systemctl, which Stop it requires, so its press would raise a notice"
 fi
 voice_shell_started="$(voice_shell_start)"
 expected_errors+=('WARN qml: voice: start refused: dictation=daemon-elsewhere')
-voice_stop_other "Stop the other voxtype"
+voice_stop_other "Stop it"
 expect_poll "the run's end with code 0 has the core start its own daemon" started voice_noted
 voice_restart_ms="$(( $(now_ms) - voice_stop_other_at ))"
 expect_poll "Voice reads the core's own daemon ready" "ready idle -" voice_state

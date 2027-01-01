@@ -12,7 +12,7 @@ source "$VGS_TUI_LIB"
 [[ $# == 1 ]] ||
   { vgs_tui_error "Use Unmute beside a program in Agent Debug settings."; exit 2; }
 program="$1"
-vgs_tui_header "Unmute a program" "Crash notifications resume for this program."
+vgs_tui_header "Unmute a program" "VGS then tells you again when it crashes."
 vgs_tui_step "$program"
 # gum confirm answers 1 for No, which ends the script as a success. 130 is a
 # Ctrl-C, which present closes on without a prompt, and any other status is
@@ -38,4 +38,4 @@ case "$answer" in
       "Agent Debug could not unmute $program. Try again from the Agent Debug page in Settings." || exit
     ;;
 esac
-vgs_tui_success "Agent Debug notifies you again when $program crashes."
+vgs_tui_success "VGS tells you again when $program crashes."

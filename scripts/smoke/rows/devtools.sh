@@ -184,9 +184,9 @@ select_devtools_tab() {
   local wanted="$1" n
   devtools open >/dev/null || return 1
   case "$wanted" in
-    Catalog) n=0 ;;
+    Tools) n=0 ;;
     Settings) n=1 ;;
-    Info) n=2 ;;
+    About) n=2 ;;
     *) return 1 ;;
   esac
   while ((n > 0)); do
@@ -253,7 +253,7 @@ expect "IPC open summons the window" ok devtools open
 app_window_rows "Dev Tools" vgs.devtools
 expect "IPC open summons the window again" ok devtools open
 expect_poll "the window is shown" shown window_shown
-expect_poll "the window opens on Catalog search without a focus ring" '["TextField","Search tools",false,false,true]' ipc smoke focused window vgs.devtools
+expect_poll "the window opens on Tools search without a focus ring" '["TextField","Search tools",false,false,true]' ipc smoke focused window vgs.devtools
 devtools_first_install_kind() { ipc smoke readMatchingDescendant window vgs.devtools RowAction text Install modelData | py_reply 'import json,sys; a=json.load(sys.stdin); print(a.get("kind") if isinstance(a,dict) else "no-action")'; }
 expect_poll "the full catalog offers a competing doctor Install before the agent" doctor devtools_first_install_kind
 forget_record
@@ -328,14 +328,14 @@ expect "Escape closes the Dev Tools window after the keyboard path" hidden windo
 expect_poll "the Dev Tools window is gone after Escape-equivalent hide" hidden window_shown
 expect "IPC open summons the window again after the keyboard path" ok devtools open
 expect_poll "the window is shown again after the keyboard path" shown window_shown
-expect_poll "the Catalog tab is first and draws every catalog section in order" \
+expect_poll "the Tools tab is first and draws every catalog section in order" \
   '["VGS", "Agents", "Apps", "Command-line tools", "Languages", "Editors", "Databases", "Terminals", "Other tools"]' section_titles
 devtools_update_caption() {
   ipc smoke itemTexts window vgs.devtools Label | py_reply 'import json,re,sys
 print(sum(1 for row in json.load(sys.stdin) for text in row if re.fullmatch(r"Update [0-9]+ tools?", text)))'
 }
 expect "only the update button gives the tool count" 1 devtools_update_caption
-expect "the window switches to Info for the VGS section" '[' select_devtools_tab Info
+expect "the window switches to About for the VGS section" '[' select_devtools_tab About
 # The error fits at the window's width, so no Details button is drawn.
 expect "the VGS heading uses the capitals role" '"eyebrow"' ipc smoke readShownDescendant window vgs.devtools SectionHeader titleRole
 expect_poll "the wide VGS row offers no Details for its unclipped error" 0 devtools_vgs_button_count Details
@@ -359,7 +359,7 @@ PY
 devtools_insets_planted() { devtools_insets narrow | py_reply 'import json,sys; print(any(e.startswith("left=") for e in json.load(sys.stdin)))'; }
 geometry expect_poll "the content sits the same distance in from both window sides" '[]' devtools_insets
 expect "control: a row narrowed on one side is refused" True devtools_insets_planted
-expect "the window returns to Catalog for tool rows" '[' select_devtools_tab Catalog
+expect "the window returns to Tools for tool rows" '[' select_devtools_tab Tools
 expect_poll "the absent agent draws Not installed and Install" "$(texts "$agent_name" "Not installed" "Not installed" Install)" row_texts "$agent_name"
 expect_poll "the other mise tool draws its version and its actions" "$(texts github:acme/extra 1.0.0 Installed Update Remove)" row_texts github:acme/extra
 expect "enabling Launcher for Dev Tools launcher rows is allowed" ok ipc shell setPluginEnabled vgs.launcher true
@@ -380,7 +380,7 @@ expect_poll "the root search finds the absent agent by command" True launcher_ha
 expect "the searched launcher closes" ok ipc shell hide overlay vgs.launcher
 expect_poll "the searched launcher closed" 0 layer_count vgs:overlay
 expect "the window switches to Settings for showInLauncher off" '[' select_devtools_tab Settings
-click_field_switch "Show full catalog in launcher" || fail "the click on the show-in-launcher switch failed"
+click_field_switch "Show all tools in the launcher" || fail "the click on the show-in-launcher switch failed"
 expect "the launcher opens after showInLauncher off" ok launcher summon '{}'
 launcher_focused
 type_keys -M ctrl -k b -m ctrl || fail "showing launcher categories with Dev Tools hidden failed"
@@ -390,14 +390,14 @@ expect_poll "showInLauncher off removes search rows" 0 launcher_row_count plugin
 expect "the launcher closes after the showInLauncher off read" ok ipc shell hide overlay vgs.launcher
 expect_poll "the launcher after showInLauncher off closed" 0 layer_count vgs:overlay
 expect "the window switches to Settings for showInLauncher on" '[' select_devtools_tab Settings
-click_field_switch "Show full catalog in launcher" || fail "the second click on the show-in-launcher switch failed"
+click_field_switch "Show all tools in the launcher" || fail "the second click on the show-in-launcher switch failed"
 expect "the launcher opens after showInLauncher on" ok launcher summon '{}'
 launcher_focused
 type_keys -M ctrl -k b -m ctrl || fail "showing launcher categories with Dev Tools restored failed"
 expect_poll "showInLauncher on restores the Dev Tools category" True launcher_has_row menu "Dev Tools"
 expect "the launcher closes after the showInLauncher on read" ok ipc shell hide overlay vgs.launcher
 expect_poll "the launcher after showInLauncher on closed" 0 layer_count vgs:overlay
-expect "the window returns to Catalog" '[' select_devtools_tab Catalog
+expect "the window returns to Tools" '[' select_devtools_tab Tools
 forget_record
 expect "the launcher opens to install-launch the absent agent" ok ipc shell summon overlay vgs.launcher "{\"query\":\"$agent_command\"}"
 launcher_focused
@@ -434,7 +434,7 @@ language_focus() {
   target="$(ipc smoke readInstance window vgs.devtools targetRow | py_reply 'import json,sys; t=sys.stdin.read().strip(); print(json.loads(t) if t.startswith("\"") else t)')" || return
   printf '%s %s\n' "$focused" "$target"
 }
-expect_poll "the language row payload focuses its Catalog row" "ToolRow envs/$language_id" language_focus
+expect_poll "the language row payload focuses its Tools row" "ToolRow envs/$language_id" language_focus
 # A second summon for the row the window already targets leaves targetRow
 # as it was, and still focuses the row after Tab moved the keyboard off it.
 language_payload="{\"row\":\"envs/$language_id\"}"
@@ -449,7 +449,7 @@ expect "the language window hides after launcher read" ok ipc shell hide window 
 expect_poll "the language window is gone" hidden window_shown
 expect "IPC open summons the window again after launcher reads" ok devtools open
 expect_poll "the window is shown again after launcher reads" shown window_shown
-expect "the window returns to Catalog after launcher reads" '[' select_devtools_tab Catalog
+expect "the window returns to Tools after launcher reads" '[' select_devtools_tab Tools
 
 # A row's actions stand beside its text while they take at most half the
 # text's room, and move under it past that, so a narrow window never
@@ -478,7 +478,7 @@ mon_w=360 mon_h=720
 expect_poll "the monitor is 360 logical pixels wide" 360 first_width
 # Other tool rows with a clipped error draw their own Details. The row
 # plants them: a docker whose container list fails leaves every database
-# row docker serves at State unknown, and that error line is longer than
+# row docker serves at Not known, and that error line is longer than
 # the retry guidance. The open below
 # lists again over it.
 cp -- "$shim/docker" "$dev_state/docker.saved"
@@ -496,7 +496,7 @@ planted_details() {
 expect "IPC open summons the window on the narrow monitor" ok devtools open
 expect_poll "the window is shown on the narrow monitor" shown window_shown
 expect_poll "the other mise tool's actions move under its name on a narrow monitor" under actions_place github:acme/extra Update
-expect "the narrow window switches to Info for the VGS retry" '[' select_devtools_tab Info
+expect "the narrow window switches to About for the VGS retry" '[' select_devtools_tab About
 expect_poll "the VGS row shows the full retry instruction" 1 devtools_vgs_button_count "The check failed. Open Dev Tools again after 10 minutes to retry."
 expect "the retry instruction wraps without Details" 0 devtools_vgs_button_count Details
 vgs_retry_lines() {
@@ -505,7 +505,7 @@ lines = [r for r in json.load(sys.stdin) if r["text"] == "The check failed. Open
 print(any(r["lineCount"] > 1 and not r["truncated"] for r in lines))'
 }
 expect_poll "the retry instruction wraps without clipping" True vgs_retry_lines
-expect "the narrow window switches to Catalog for planted database rows" '[' select_devtools_tab Catalog
+expect "the narrow window switches to Tools for planted database rows" '[' select_devtools_tab Tools
 # The narrow header can put Details below the body viewport. Reveal that
 # exact row's button, then press in the application window's coordinates.
 # Other narrow tool rows can also draw Details. Only the chosen database owns this click.
@@ -535,12 +535,12 @@ mon_w="$narrow_saved_w" mon_h="$narrow_saved_h"
 expect_poll "the monitor has its width back" "$mon_w" first_width
 expect "IPC open summons the window again at its width" ok devtools open
 expect_poll "the window is shown again" shown window_shown
-expect "the window returns to Catalog after the narrow monitor" '[' select_devtools_tab Catalog
+expect "the window returns to Tools after the narrow monitor" '[' select_devtools_tab Tools
 expect_poll "the database rows list again once docker answers" "$(texts MySQL "Not installed" "Not installed" Install)" row_texts MySQL
 
 # A click on Install opens the install TUI with the row's id; the list is
 # read again when the run ends, so the key mise now holds shows.
-# IPC open lists again and puts the keyboard on the Catalog search, which
+# IPC open lists again and puts the keyboard on the Tools search, which
 # narrows the list to the agent. The run is held live from the click; the
 # key mise then holds is planted while it is, once every list the open
 # started has ended, so only the run's end can show it.
@@ -556,7 +556,7 @@ expect_poll "the open's list ended before the install path" moved catalog_moved
 # the lists have settled once the last end holds still for a second.
 catalog_settled() { local first; first="$(catalog_ended)" || return; sleep 1; [[ $(catalog_ended) == "$first" ]] && echo settled || echo moving; }
 expect_poll "the open's lists have settled before the install path" settled catalog_settled
-type_keys "$agent_command" || fail "typing the agent's command into the Catalog search failed"
+type_keys "$agent_command" || fail "typing the agent's command into the Tools search failed"
 expect "the agent lists absent before the click" "$(texts "$agent_name" "Not installed" "Not installed" Install)" row_texts "$agent_name"
 install_before="$(ended_record vgs.devtools/install)"
 forget_record
@@ -594,11 +594,11 @@ esac
 EOF
 chmod 755 "$shim/mise"
 expect "refresh after adding an older installed version answers ok" ok devtools refresh
-for action in Pin Version "Roll back"; do
+for action in "Keep version" Version "Roll back"; do
   forget_record
   expect "the agent row scrolls into view for $action" revealed reveal_row "$agent_name"
   click_scoped_in "window:Dev Tools" window vgs.devtools ToolRow "$agent_name" RowAction "$action" || fail "the click on $action failed"
-  verb="$(python3 -c 'import sys; print({"Pin":"pin","Version":"version","Roll back":"rollback"}[sys.argv[1]])' "$action")"
+  verb="$(python3 -c 'import sys; print({"Keep version":"pin","Version":"version","Roll back":"rollback"}[sys.argv[1]])' "$action")"
   verb_before="$(ended_record "vgs.devtools/$verb")"
   expect_poll "$action hands the Dev Tools TUI its argv" "$(words vgs.devtools/$verb tui/devtools.sh "$verb" "$agent_id")" recorded_tail
   expect_poll "$action run ends" moved ended_record_moved "vgs.devtools/$verb" "$verb_before"
@@ -620,7 +620,7 @@ expect_poll "turning launchers off removes it" absent launcher_state "$agent_com
 # Escape closes; enabling the optional fixture raised no notice itself.
 expect "a refresh answers ok" ok devtools refresh
 expect_poll "the doctor capability reports the fixture's missing command and the core's list" '[["vgs-smoke-devtool"], true]' has_fixture_missing
-expect "the window switches to Info for the fixture requirement" '[' select_devtools_tab Info
+expect "the window switches to About for the fixture requirement" '[' select_devtools_tab About
 expect_poll "the VGS section lists the fixture's missing requirement with Install" \
   "$(texts vgs-smoke-devtool "acme.requires · A command no sandbox has, which a package names" Missing Optional Install)" row_texts vgs-smoke-devtool
 expect_poll "the requirement's row scrolls into view" revealed reveal_row vgs-smoke-devtool
@@ -668,17 +668,17 @@ settings_details
 checks_text="Checks failed"
 if dev_installed="$(installed_count)" && dev_missing="$(missing_count)"; then
   expect_poll "the manager row carries the published status" \
-    "$(python3 -c 'import json,sys; print(json.dumps([["Tool manager", "reported", {"tone": "ok", "text": "2026.9.9"}, "success"], ["Checks", "reported", {"tone": "warning", "text": sys.argv[3], "hint": "Open Dev Tools again after 10 minutes to retry."}, "warning"], ["Tools installed", "reported", int(sys.argv[1]), ""], ["Tool updates", "reported", 0, ""], ["Missing tools", "reported", int(sys.argv[2]), ""]]))' "$dev_installed" "$dev_missing" "$checks_text")" status_of vgs.devtools
+    "$(python3 -c 'import json,sys; print(json.dumps([["Installs tools with", "reported", {"tone": "ok", "text": "2026.9.9"}, "success"], ["Checks", "reported", {"tone": "warning", "text": sys.argv[3], "hint": "Open Dev Tools again after 10 minutes to retry."}, "warning"], ["Installed tools", "reported", int(sys.argv[1]), ""], ["Updates", "reported", 0, ""], ["Missing tools", "reported", int(sys.argv[2]), ""]]))' "$dev_installed" "$dev_missing" "$checks_text")" status_of vgs.devtools
   expect_poll "Details draws each status row, the tool manager's too since it declares no action, the catalog data not" \
-    "$(python3 -c 'import json,sys; print(json.dumps([["Tool manager", "2026.9.9"], ["Checks", sys.argv[3], "Open Dev Tools again after 10 minutes to retry."], ["Tools installed", sys.argv[1]], ["Tool updates", "0"], ["Missing tools", sys.argv[2], "Install them in the VGS section of Dev Tools"]]))' "$dev_installed" "$dev_missing" "$checks_text")" drawn_status
+    "$(python3 -c 'import json,sys; print(json.dumps([["Installs tools with", "2026.9.9"], ["Checks", sys.argv[3], "Open Dev Tools again after 10 minutes to retry."], ["Installed tools", sys.argv[1]], ["Updates", "0"], ["Missing tools", sys.argv[2]]]))' "$dev_installed" "$dev_missing" "$checks_text")" drawn_status
   expect "no Dev Tools status row takes an edit" '[[],[],[],[],[]]' ipc smoke statusRowInputs window vgs.settings
-  # The Tool manager entry declares no step: a missing mise is installed by
+  # The Installs tools with entry declares no step: a missing mise is installed by
   # the Requirements section's Install all missing, which rows/settings.sh
   # presses on the status fixture. The page draws no status button and the
   # manager refuses the act as undeclared.
   expect_poll "the Dev Tools page offers no status step" '[]' offered_actions vgs.devtools
   expected_errors+=('settings: vgs\.devtools/mise refused: action=mise reason=undeclared')
-  expect "the manager refuses an act on the Tool manager entry" "refused: action=mise reason=undeclared" settings_act vgs.devtools mise
+  expect "the manager refuses an act on the Installs tools with entry" "refused: action=mise reason=undeclared" settings_act vgs.devtools mise
   expect "the refused act raised no notice" null notice_shown
 else
   fail "the list or the doctor report is unreadable for the status counts"
@@ -695,7 +695,7 @@ rescan "rescan after adding the launcher visibility control copy answers ok"
 expect_poll "the launcher visibility control service publishes" '["catalog", "checks", "installed", "launcherRows", "mise", "missingRequirements", "outdated"]' dev_lent
 expect "the control window opens" ok devtools open
 expect "the control window switches to Settings" '[' select_devtools_tab Settings
-click_field_switch "Show full catalog in launcher" || fail "the control click on showInLauncher failed"
+click_field_switch "Show all tools in the launcher" || fail "the control click on showInLauncher failed"
 expect "the launcher opens under the launcher visibility control" ok launcher summon '{}'
 launcher_focused
 type_keys -M ctrl -k b -m ctrl || fail "showing launcher categories under the control failed"

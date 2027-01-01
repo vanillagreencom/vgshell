@@ -14,7 +14,6 @@ Section {
 
     width: parent ? parent.width : implicitWidth
     title: "Next runs"
-    description: "Preview the next scheduled runs."
     headerInset: 0
     rowSpacing: Theme.stack.row
 
@@ -59,7 +58,7 @@ Section {
             Label {
                 width: parent.width
                 role: "hint"
-                text: "This schedule has no future runs."
+                text: "It never runs again with this schedule."
                 visible: root.occurrences.length === 0
                 wrapMode: Text.Wrap
             }

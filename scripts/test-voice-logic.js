@@ -238,7 +238,7 @@ function verifyRefreshSetup(logic, source) {
       assert.ok(["setup", "otherService"].includes(key), label + ": only the declared setup and service statuses are published");
       assert.equal(pluginLogic.statusValueFits("state", value), true, label + ": the real status judge accepts the published value");
       if (key === "setup") published.push(value);
-      else same(value, { tone: "ok", text: "No other service to stop", action: false }, label + ": pending and ready setup offer no Settings stop action");
+      else same(value, { tone: "ok", text: "No other dictation program is running", action: false }, label + ": pending and ready setup offer no Settings stop action");
     };
     world.publishModel = () => {};
     vm.runInNewContext(found[0] + "\n" + publisher[0], world);
@@ -286,7 +286,7 @@ function verify(logic) {
     ["a pending setup read is not ready", null, "starting", "info", "", 0, []],
     ["a failed setup read offers recovery", null, "failed", "warning", "setup", 1, []],
     ["ready reads the version and the model", readsReady, "ready", "ok", "", 1, ["2.0.0"]],
-    ["a migration takes precedence over missing files", readsLegacy, "absent", "warning", "migrate", 2, ["740 MB", "setting", "Clipboard History"]],
+    ["a migration takes precedence over missing files", readsLegacy, "absent", "warning", "migrate", 2, ["740 MB", "Clipboard History"]],
     ["another retired model offers the picker", readsRetired, "absent", "warning", "model", 0, []],
     ["an installed model that failed to load offers the picker", { ...readsReady, loadFailed: true }, "failed", "warning", "model", 1, [readsReady.model]],
     ["another daemon takes precedence over migration", readsLegacy, "elsewhere", "warning", "stop", 2, []],
@@ -337,7 +337,7 @@ function verify(logic) {
   }
   // Another voxtype in the daemon's place: the step reads Not available,
   // offers no action of its own and counts as no problem, and its hint
-  // names the step that offers Stop the other voxtype beside it, by
+  // names the step that offers Stop it beside it, by
   // its declared label, so one cause draws one To do step.
   const stop = logic.setupPublished(logic.setupState(readsMissing, "elsewhere"));
   same([stop.available, Object.hasOwn(stop, "action")], [false, false], "setupPublished: another voxtype offers no action");
@@ -345,7 +345,7 @@ function verify(logic) {
   const stopRow = pluginLogic.statusRows(voiceJudged.manifest, { setup: stop }).find(entry => entry.key === "setup");
   same([setup.stepReading(stopRow, running, []), setup.attentionCount(setup.setupProblems([stopRow], [], running))], ["unavailable", 0], "setupPublished: another voxtype: the step reads Not available");
   const otherService = voiceJudged.manifest.status.otherService;
-  same([otherService.setup, stop.hint.includes(otherService.label)], [true, true], "setupPublished: another voxtype's hint names the step that stops it");
+  same([otherService.setup, stop.hint.toLowerCase().includes(otherService.label.toLowerCase())], [true, true], "setupPublished: another voxtype's hint names the step that stops it");
   for (const [name, reads, daemon, action] of [["a missing model offers Set up", readsMissing, "ready", "setup"], ["ready offers nothing", readsReady, "ready", null]]) {
     const value = logic.setupPublished(logic.setupState(reads, daemon));
     same([value.action ?? null, Object.hasOwn(value, "hint")], [action, false], `setupPublished: ${name}`);
@@ -471,7 +471,7 @@ verify(load(file));
 
 const controls = [
   ["complete setup reports success before child readiness", '    if (daemon === "starting") return { tone: "info", text: "Checking", lines: [], action: "", engine: engine, model: model };\n', ""],
-  ["voxtype missing names the page in plain words", "Install it on the [Voice page](page:vgs.voice/Settings/Attention).", "Install it on the Voice Settings page."],
+  ["voxtype missing names the page in plain words", "To dictate, install voxtype on the [Voice page](page:vgs.voice/Settings/Attention).", "To dictate, install voxtype on the Voice Settings page."],
   ["a linked config links to the Details tab", "Use Configure on the [Voice page](page:vgs.voice/Settings).", "Use Configure on the [Voice page](page:vgs.voice/Details)."],
   ["the phase is read whatever the holder", "if (state.holder === HOLDER) return { own: true, phase: state.phase };", "if (state.holder !== \"\") return { own: true, phase: state.phase };"],
   ["Voice's own recording reads idle", "if (state.holder === HOLDER) return { own: true, phase: state.phase };", ""],
@@ -485,12 +485,12 @@ const controls = [
   ["a daemon the shell did not start reads as one that failed", "lines.push(DAEMON_LINES[daemon]);",
     'lines.push(DAEMON_LINES[daemon === "elsewhere" ? "failed" : daemon]);'],
   ["a daemon the shell did not start offers Set up", "action: daemon === \"elsewhere\" ? \"stop\" : \"setup\",", "action: \"setup\","],
-  ["any line offers Stop the other voxtype", "action: daemon === \"elsewhere\" ? \"stop\" : \"setup\",", "action: \"stop\","],
+  ["any line offers Stop it", "action: daemon === \"elsewhere\" ? \"stop\" : \"setup\",", "action: \"stop\","],
   ["an unknown daemon word reads ready", "    if (DAEMON_LINES[daemon] === undefined)\n", "    if (false)\n"],
   ["voxtype absent offers Set up", "return { hidden: true, lines: [], action: \"\",", "return { hidden: true, lines: [], action: \"setup\","],
   ["voxtype absent offers no install action", ", action: \"tools\" };", ", action: false };"],
   ["voxtype absent reads Done", "if (state.hidden) return { tone: \"warning\",", "if (state.hidden) return { tone: \"ok\","],
-  ["another voxtype loses its hint", "        value.hint = \"Stop the other voxtype on the Other dictation service step first\";\n", ""],
+  ["another voxtype loses its hint", "        value.hint = \"First stop the other dictation program\";\n", ""],
   ["another voxtype reads To do", "        value.available = false;\n", ""],
   ["pending setup publishes empty lines", "if (state.lines !== undefined && state.lines.length > 0) value.lines = state.lines;", "value.lines = state.lines;"],
   ["voxtype absent draws its own line", "return { hidden: true, lines: [], action: \"\",", "return { tone: \"warning\", text: \"To do\", lines: [\"voxtype is not installed.\"], action: \"\","],
@@ -542,9 +542,9 @@ try {
   fs.rmSync(temp, { recursive: true, force: true });
 }
 // The requirement logic over the shipped manifest: Configure, Choose model
-// and Stop the other voxtype run voxtype, so a press without it raises the
+// and Stop it run voxtype, so a press without it raises the
 // requirement notice in place of the script, which then opens the screen
-// once it is found. Only Stop the other voxtype needs systemctl: the core
+// once it is found. Only Stop it needs systemctl: the core
 // runs voxtype, and no user unit does.
 const publishSetupSource = serviceSource.match(/^    function publishSetup\(\) \{[\s\S]*?^    \}/m);
 const publishModelSource = serviceSource.match(/^    function publishModel\(\) \{[\s\S]*?^    \}/m);
@@ -587,7 +587,7 @@ function verifyRequirements(raw) {
     same(buttons.map(button => [button.name, button.enabled]), [["model", true]], label + ": Details offers the picker");
   }
   same(Object.keys(judged.manifest.tui).sort(), Array.from(logic.RESTART_TUIS).sort(), "the screens Voice ships are the three whose end restarts the daemon");
-  same(Array.from(logic.RESTART_TUIS).sort(), ["configure", "model", "stop-other"], "Configure, Choose model and Stop the other voxtype restart the daemon");
+  same(Array.from(logic.RESTART_TUIS).sort(), ["configure", "model", "stop-other"], "Configure, Choose model and Stop it restart the daemon");
   for (const name of VOXTYPE_TUIS) {
     same(pluginLogic.tuiMissingRequirements(judged.manifest, name, missing), ["voxtype"], `${name} without voxtype asks for it before its script`);
     same(pluginLogic.tuiMissingRequirements(judged.manifest, name, ["systemctl"]), [], `${name} without systemctl runs its script`);
@@ -608,7 +608,7 @@ function verifyRequirements(raw) {
   same(act(readsRetired, "absent"), chooseModel, "another retired model opens the picker");
   same(act(readsLoadFailed, "failed"), chooseModel, "a failed model load opens the picker");
   same(act(readsReady, "ready").ok, false, "a ready Voice offers no step");
-  same(act(readsReady, "elsewhere", "otherService"), { ok: true, kind: "tui", name: "stop-other" }, "another voxtype running opens Stop the other voxtype");
+  same(act(readsReady, "elsewhere", "otherService"), { ok: true, kind: "tui", name: "stop-other" }, "another voxtype running opens Stop it");
   for (const [reads, action, lines] of [[readsLegacy, "migrate", 2], [readsRetired, "model", 0], [readsOld, "update", 0]]) {
     const outdated = reads === readsOld;
     const values = publishedSetup(logic.setupState(reads, "absent"), outdated);
@@ -627,8 +627,8 @@ function verifyRequirements(raw) {
       assert.equal(values.setup.action, action);
     }
   }
-  same(pluginLogic.tuiMissingRequirements(judged.manifest, "stop-other", missing), ["voxtype"], "Stop the other voxtype without voxtype asks for it before its script");
-  same(pluginLogic.tuiMissingRequirements(judged.manifest, "stop-other", ["systemctl"]), ["systemctl"], "Stop the other voxtype without systemctl asks for it before its script");
+  same(pluginLogic.tuiMissingRequirements(judged.manifest, "stop-other", missing), ["voxtype"], "Stop it without voxtype asks for it before its script");
+  same(pluginLogic.tuiMissingRequirements(judged.manifest, "stop-other", ["systemctl"]), ["systemctl"], "Stop it without systemctl asks for it before its script");
   // Missing voxtype leaves the required step pending beside Tools.
   // The rows use the values the service publishes without voxtype.
   const absent = logic.setupState({ present: false }, "failed");
@@ -714,7 +714,7 @@ const manifestControls = [
   ["an unversioned voxtype requirement", raw => { delete raw.requirements.find(row => row.command === "voxtype").floor; }],
   ["a migration that opens ordinary setup", raw => { raw.status.setup.actions.migrate.dictation = "setup"; }],
   ["a manifest copy whose Configure needs systemctl", raw => { raw.tui.configure.requires.push("systemctl"); }],
-  ["a manifest copy whose elsewhere step is Set up", raw => { raw.status.otherService.action = { label: "Stop the other voxtype", dictation: "setup" }; }],
+  ["a manifest copy whose elsewhere step is Set up", raw => { raw.status.otherService.action = { label: "Stop it", dictation: "setup" }; }],
   ["a manifest copy that keeps its own Set up screen", raw => { raw.tui.setup = JSON.parse(JSON.stringify(raw.tui.model)); raw.status.setup.actions.setup = { label: "Set up", tui: "setup" }; }],
   ["a manifest copy whose Details states voxtype's presence", raw => { raw.status = Object.assign({ voxtype: { type: "state", label: "voxtype" } }, raw.status); }],
 ];

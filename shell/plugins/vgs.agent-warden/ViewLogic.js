@@ -143,8 +143,8 @@ function sentence(detail, vsysMissing) {
         switch (detail.reason) {
         case "stale": return "Agent Warden has stopped checking.";
         case "unreadable": return "Agent Warden's status can't be read.";
-        case "schema": return "Update VGS to read Agent Warden status.";
-        case "old-vsys": return "Agent Warden needs a newer vsys.";
+        case "schema": return "Your VGS is too old for this Agent Warden. Update VGS.";
+        case "old-vsys": return "Agent Warden needs a newer vsys. Update vsys.";
         }
         throw new Error("agent-warden: reason=" + JSON.stringify(detail.reason) + " unknown");
     case "not-set-up":
@@ -169,7 +169,7 @@ function tooltip(detail, now) {
         switch (detail.reason) {
         case "stale": return "Agent Warden hasn't checked in " + Commons.Duration.format(Math.max(0, Math.floor((now - detail.checkedAt) / 1000)), 1);
         case "unreadable": return "Agent Warden's status can't be read";
-        case "schema": return "Agent Warden's status needs a newer VGS";
+        case "schema": return "Your VGS is too old for this Agent Warden";
         case "old-vsys": return "Agent Warden needs a newer vsys";
         }
         throw new Error("agent-warden: reason=" + JSON.stringify(detail.reason) + " unknown");

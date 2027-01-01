@@ -39,8 +39,7 @@ status=0
 state="$(loginctl show-user "$user" --property=Linger --value)" || status=$?
 [[ $status == 0 ]] || refuse 1 "linger=unreadable exit=$status" "Could not check whether automations can run while you are logged out."
 
-vgs_tui_header "Automations while logged out" \
-  "Allow scheduled automations to run after you log out."
+vgs_tui_header "Automations while logged out"
 if [[ $state == yes ]]; then
   vgs_tui_step "Automations can run while you are logged out."
   exit 0

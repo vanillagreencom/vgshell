@@ -720,9 +720,9 @@ function verify(logic) {
     const skipped = { outcome: "skipped", reason: "network-dns", transcript: "/r/s.log" };
     const priorStreak = { failures: 3, since: 1, notice: null, alertedAt: null };
     same(logic.notificationFor("end", automation({}), skipped, priorStreak), null, "a skip sends no alert");
-    same(logic.notificationFor("end", automation({ notifyEveryRun: true }), skipped, priorStreak), { summary: "Back up skipped", body: "Network not ready yet", urgency: "low", icon: "circle-minus", tone: "info", click: "open", open: "/r/s.log" }, "under notifyEveryRun a skip ends its start notice");
+    same(logic.notificationFor("end", automation({ notifyEveryRun: true }), skipped, priorStreak), { summary: "Back up skipped", body: "The network was not ready", urgency: "low", icon: "circle-minus", tone: "info", click: "open", open: "/r/s.log" }, "under notifyEveryRun a skip ends its start notice");
     same(logic.streakAfter(skipped, priorStreak, null), priorStreak);
-    same(["network-offline-late", "network-offline", "network-dns", "cancelled-before-start", "unknown"].map(logic.skipText), ["No internet connection", "No internet connection", "Network not ready yet", "Cancelled before start", ""]);
+    same(["network-offline-late", "network-offline", "network-dns", "cancelled-before-start", "unknown"].map(logic.skipText), ["No internet connection", "No internet connection", "The network was not ready", "Cancelled before it started", ""]);
 
     // List rows, status and the refresh.
     const listed = logic.listRows({ version: 2, automations: [automation({}), automation({ id: "off", name: "Off", enabled: false }), automation({ id: "done", name: "Done", schedule: UNTIL })] },
@@ -733,7 +733,7 @@ function verify(logic) {
     same(listed.map(r => [r.id, r.state, r.nextRun === null ? null : iso(r.nextRun), r.lastRun === null ? null : r.lastRun.run]), [["backup", "scheduled", "2026-02-02T09:00:00Z", "r2"], ["off", "paused", null, null], ["done", "ended", null, "r3"]]);
     const values = logic.statusValues({ scheduler: "cron", linger: "no", automations: listed });
     same(values, {
-        scheduler: { tone: "warning", text: "Using the backup scheduler" },
+        scheduler: { tone: "warning", text: "Works, with the older scheduler cron" },
         // The Setup tone rule (design-system.md, Steps.js stepOpen): the
         // optional While logged out step reads info while it is open.
         linger: { tone: "info", text: "Automations run only while you are logged in", action: true },
@@ -743,7 +743,7 @@ function verify(logic) {
     });
     assert.throws(() => logic.statusValues({ scheduler: "at", linger: "no", automations: [] }), /is not one of systemd, cron, none/);
     same(logic.statusValues({ scheduler: "systemd", linger: "yes", automations: [] }).lastRuns, { tone: "ok", text: "No automations" });
-    same(logic.statusValues({ scheduler: "systemd", linger: "yes", automations: [] }).linger, { tone: "ok", text: "Automations run while you are logged out" }, "lingering on offers no action");
+    same(logic.statusValues({ scheduler: "systemd", linger: "yes", automations: [] }).linger, { tone: "ok", text: "Automations also run while you are logged out" }, "lingering on offers no action");
     const lingerUnknown = logic.statusValues({ scheduler: "systemd", linger: "unknown", automations: [] }).linger;
     same([lingerUnknown.tone, Object.hasOwn(lingerUnknown, "action"), lingerUnknown.available, typeof lingerUnknown.hint === "string" && lingerUnknown.hint !== ""], ["info", false, false, true],
         "an unanswered loginctl offers no action and reads Not available with a hint");

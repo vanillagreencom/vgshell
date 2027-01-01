@@ -2,7 +2,7 @@ import QtQuick
 import qs.Commons
 import qs.Ui
 
-// UI pane: the corner of every rounded control, card and panel over the
+// Corners pane: the corner of every rounded control, card and panel over the
 // theme, Set by theme until the user moves it, and the shape of the
 // launcher and notification cards, with a preview of controls of several
 // sizes, since one value rounds a small part to a pill before a large one.

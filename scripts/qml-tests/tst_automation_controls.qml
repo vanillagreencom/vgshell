@@ -95,7 +95,7 @@ Item {
         function test_path_text_and_placeholder_end_before_browse(data) {
             if (data.light) compare(UnitTheme.override({ scheme: { mode: "light" } }), "ok");
             pathField.width = data.width;
-            pathField.placeholderText = "Working directory, blank for home";
+            pathField.placeholderText = "Empty means your home folder";
             const editor = pathEditor();
             const mark = editor.background.children.find(child => child.role === "item");
             const browse = editor.actions[0];

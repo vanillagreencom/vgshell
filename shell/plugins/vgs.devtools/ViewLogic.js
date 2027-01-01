@@ -13,17 +13,17 @@
 // `icon` is the Lucide icon of a row that names none, on a neutral tile:
 // the catalog gives the CLI tools and the other mise tools no icon.
 var TOOL_SECTIONS = [
-    { key: "agents", title: "Agents", description: "Coding agents on the command line", icon: "bot" },
-    { key: "apps", title: "Apps", description: "Developer applications", icon: "app-window" },
-    { key: "tools", title: "Command-line tools", description: "Tools for work in a terminal", icon: "terminal" },
-    { key: "envs", title: "Languages", description: "Language and framework environments", icon: "code" },
-    { key: "editors", title: "Editors", description: "Code editors", icon: "file-code" },
-    { key: "databases", title: "Databases", description: "Databases available only on this computer", icon: "database" },
-    { key: "terminals", title: "Terminals", description: "Terminal emulators", icon: "square-terminal" },
-    { key: "other", title: "Other tools", description: "Other tools managed by mise", icon: "package" }
+    { key: "agents", title: "Agents", description: "", icon: "bot" },
+    { key: "apps", title: "Apps", description: "", icon: "app-window" },
+    { key: "tools", title: "Command-line tools", description: "", icon: "terminal" },
+    { key: "envs", title: "Languages", description: "", icon: "code" },
+    { key: "editors", title: "Editors", description: "", icon: "file-code" },
+    { key: "databases", title: "Databases", description: "They run only on this computer, not for others", icon: "database" },
+    { key: "terminals", title: "Terminals", description: "", icon: "square-terminal" },
+    { key: "other", title: "Other tools", description: "", icon: "package" }
 ];
 
-var VGS_SECTION = { key: "vgs", title: "VGS", description: "VGS version and missing tools" };
+var VGS_SECTION = { key: "vgs", title: "VGS" };
 
 // The commands the service runs, each read-only: `catalog` the engine's
 // list, `requirements` the core's doctor report, `vgs` the core's
@@ -78,8 +78,8 @@ var STATUS_TEXT_MAX = 200;
 // The queries whose answers the `checks` status reports.
 var CHECK_QUERIES = ["catalog", "requirements", "vgs", "updates", "latest"];
 
-var METHOD_LABELS = { checkout: "Git checkout", package: "Package", curl: "Install script", nix: "Nix" };
-var ORIGIN_CHIPS = { mise: "mise", installer: "Installer", foreign: "Foreign" };
+var METHOD_LABELS = { checkout: "From Git", package: "From a package", curl: "From the install script", nix: "Nix" };
+var ORIGIN_CHIPS = { mise: "mise", installer: "Its own installer", foreign: "Other" };
 
 function hasOwn(object, key) { return Object.prototype.hasOwnProperty.call(object, key); }
 function isObject(value) { return value !== null && typeof value === "object" && !Array.isArray(value); }
@@ -398,7 +398,7 @@ function updateEntry(entries) {
     return "";
 }
 
-var ACTION_LABELS = { install: "Install", update: "Update", remove: "Remove", version: "Version", pin: "Pin", unpin: "Unpin", rollback: "Roll back" };
+var ACTION_LABELS = { install: "Install", update: "Update", remove: "Remove", version: "Version", pin: "Keep version", unpin: "Allow updates", rollback: "Roll back" };
 // Remove draws in the danger tone, every other action in the accent.
 var ACTION_TONES = { install: "accent", update: "accent", remove: "danger" };
 
@@ -412,24 +412,24 @@ function latestFor(row, catalog) {
 function stateText(row, catalog) {
     if (row.failed !== null && row.failed !== undefined) return "Failed";
     if (row.installed === null) return "Could not check";
-    if (row.origin === "foreign" || row.origin === "managedBy") return "Managed outside VGS";
+    if (row.origin === "foreign" || row.origin === "managedBy") return "Installed outside VGS";
     if (row.installed) {
         var latest = latestFor(row, catalog);
-        if (row.pinned === true) return latest !== null && latest !== row.version ? "Pinned at " + row.version + ", " + latest + " available" : "Pinned at " + row.version;
+        if (row.pinned === true) return latest !== null && latest !== row.version ? "Stays at " + row.version + ", " + latest + " is out" : "Stays at " + row.version;
         if (latest !== null && latest !== row.version) return "Update available";
         if (row.version !== null) return "Installed " + row.version;
         return "Installed";
     }
-    if (row.origin === "foreign" || row.origin === "managedBy") return "Managed outside VGS";
+    if (row.origin === "foreign" || row.origin === "managedBy") return "Installed outside VGS";
     return row.actions.length === 0 ? "Not installed" : "Not installed";
 }
 
 function stateChip(row, catalog) {
     if (row.failed !== null && row.failed !== undefined) return { text: "Failed", tone: "danger" };
     if (row.installed === null) return { text: "Could not check", tone: "warning" };
-    if (row.origin === "foreign" || row.origin === "managedBy") return { text: "Managed outside VGS", tone: "warning" };
+    if (row.origin === "foreign" || row.origin === "managedBy") return { text: "Installed outside VGS", tone: "warning" };
     if (row.installed) {
-        if (row.pinned === true) return { text: "Pinned", tone: "warning" };
+        if (row.pinned === true) return { text: "Stays", tone: "warning" };
         if (latestFor(row, catalog) !== null && latestFor(row, catalog) !== row.version) return { text: "Update available", tone: "warning" };
         return { text: "Installed", tone: "success" };
     }
@@ -463,29 +463,29 @@ function toolRow(section, row, write, catalog) {
         out.chips.push(stateChip(row, catalog));
         out.lines.push(row.failed.line);
     } else if (row.installed === null) {
-        out.secondary = "State unknown";
+        out.secondary = "Not known";
         out.chips.push(stateChip(row, catalog));
         out.lines.push(errorText(row.error));
     } else if (row.installed) {
         var latest = latestFor(row, catalog);
         out.secondary = row.version === null ? "Installed" : row.version;
-        if (row.pinned === true && latest !== null && latest !== row.version) out.secondary = "Pinned at " + row.version + ", " + latest + " available";
+        if (row.pinned === true && latest !== null && latest !== row.version) out.secondary = "Stays at " + row.version + ", " + latest + " is out";
         else if (latest !== null && latest !== row.version) out.secondary += " · " + latest + " available";
-        if (row.origin === "foreign") out.secondary += " · Managed outside VGS";
-        if (row.origin === "managedBy") out.secondary += " · Managed by the " + row.package + " package";
+        if (row.origin === "foreign") out.secondary += " · outside VGS";
+        if (row.origin === "managedBy") out.secondary += " · From the package " + row.package;
         out.chips.push(stateChip(row, catalog));
     } else {
-        out.secondary = row.actions.length === 0 ? "Not installed · Not offered on this system" : "Not installed";
+        out.secondary = row.actions.length === 0 ? "Not installed · Not for this system" : "Not installed";
         out.chips.push(stateChip(row, catalog));
     }
-    if (write && row.launcher === "foreign") out.lines.push("Another tool manages this launcher.");
+    if (write && row.launcher === "foreign") out.lines.push("Another program owns this command.");
     if (section !== "other" && Array.isArray(row.channels) && row.channels.length > 1 && row.actions.indexOf("install") !== -1) out.channels = row.channels;
     ["install", "update", "remove"].forEach(function (verb) {
         if (row.actions.indexOf(verb) !== -1) out.actions.push({ kind: "verb", verb: verb, label: ACTION_LABELS[verb], tone: ACTION_TONES[verb] });
     });
     if (row.installed === true && row.origin === "mise") {
         out.actions.push({ kind: "verb", verb: "version", label: "Version", tone: "accent" });
-        out.actions.push({ kind: "verb", verb: row.pinned === true ? "unpin" : "pin", label: row.pinned === true ? "Unpin" : "Pin", tone: "accent" });
+        out.actions.push({ kind: "verb", verb: row.pinned === true ? "unpin" : "pin", label: row.pinned === true ? "Allow updates" : "Keep version", tone: "accent" });
         if (row.rollbackVersion !== null && row.rollbackVersion !== undefined) out.actions.push({ kind: "verb", verb: "rollback", label: "Roll back", tone: "accent" });
     }
     if (row.failed !== null && row.failed !== undefined && row.actions.indexOf("install") !== -1)
@@ -508,13 +508,13 @@ function vgsRow(answer, entry) {
         return out;
     }
     var s = answer.value;
-    var method = s.method === null ? "Unknown install" : hasOwn(METHOD_LABELS, s.method) ? METHOD_LABELS[s.method] : s.method;
-    if (s.method === "package" && s.package !== null) method += " " + s.package;
+    var method = s.method === null ? "Installed in an unknown way" : hasOwn(METHOD_LABELS, s.method) ? METHOD_LABELS[s.method] : s.method;
+    if (s.method === "package" && s.package !== null) method = "From the package " + s.package;
     out.secondary = (s.current !== null ? s.current : s.version) + " · " + method;
     if (s.behind === true) {
         out.chips.push({ text: s.latest === null ? "Update available" : "Update to " + s.latest, tone: "warning" });
         if (entry !== "") out.actions.push({ kind: "entry", verb: entry, label: "Update", tone: "accent" });
-        else out.lines.push("Enable Updates in [Plugins](page:vgs.updates) to update VGS here.");
+        else out.lines.push("Turn on Updates in [Plugins](page:vgs.updates) to update VGS here.");
     } else if (s.behind === false) {
         out.chips.push({ text: "Up to date", tone: "success" });
     } else {
@@ -556,7 +556,7 @@ function requirementRow(requirement, index) {
 // error under the section it feeds.
 function sections(catalog, entry, write) {
     if (catalog === null || catalog === undefined) return [];
-    var vgs = { key: VGS_SECTION.key, title: VGS_SECTION.title, description: VGS_SECTION.description, rows: [vgsRow(catalog.vgs, entry)], lines: [] };
+    var vgs = { key: VGS_SECTION.key, title: VGS_SECTION.title, description: "", rows: [vgsRow(catalog.vgs, entry)], lines: [] };
     var req = catalog.requirements;
     if (req !== null && req.value === null) vgs.lines.push(errorText(req.error));
     else if (req !== null && req.value.length === 0) vgs.lines.push("All required tools are installed");
@@ -565,7 +565,7 @@ function sections(catalog, entry, write) {
     var tools = catalog.tools;
     TOOL_SECTIONS.forEach(function (section) {
         var drawn = { key: section.key, title: section.title, description: section.description, rows: [], lines: [] };
-        if (tools === null) drawn.lines.push("Listing");
+        if (tools === null) drawn.lines.push("Loading");
         else if (tools.value === null) drawn.lines.push(errorText(tools.error));
         else drawn.rows = (section.key === "other" ? tools.value.other : tools.value.sections[section.key]).map(function (row) { return toolRow(section.key, row, write, catalog); });
         if (drawn.rows.length > 0 || drawn.lines.length > 0) out.push(drawn);
@@ -576,7 +576,7 @@ function sections(catalog, entry, write) {
 // The window's summary line from CATALOG: what mise reports, how many tools
 // are installed and how many mise can update.
 function summary(catalog) {
-    if (catalog === null || catalog === undefined || catalog.tools === null) return "Listing tools";
+    if (catalog === null || catalog === undefined || catalog.tools === null) return "Loading the tools";
     var parts = [];
     var tools = catalog.tools.value;
     if (tools === null) return "The tool list failed";
@@ -681,7 +681,7 @@ function filteredSections(sections, query, filter) {
         var next = Object.assign({}, section);
         next.rows = section.rows.filter(function (row) {
             var state = row.chips.length > 0 ? row.chips[0].text : "";
-            var matchesFilter = filter === "All" || (filter === "Installed" && (state === "Installed" || state === "Pinned" || state === "Managed outside VGS"))
+            var matchesFilter = filter === "All" || (filter === "Installed" && (state === "Installed" || state === "Stays" || state === "Installed outside VGS"))
                 || (filter === "Updates" && state === "Update available")
                 || (filter === "Not installed" && state === "Not installed");
             if (!matchesFilter) return false;

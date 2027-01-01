@@ -122,7 +122,7 @@ Item {
         refreshSetup();
     }
     // Configure and Choose model can each change voxtype's config, and
-    // Stop the other voxtype frees the place the core's daemon takes.
+    // Stop it frees the place the core's daemon takes.
     onTuiStateChanged: {
         noteRestartEnds();
         refreshSetup();
@@ -195,12 +195,12 @@ Item {
     }
 
     // Both required steps are published at all times: dictation's own, and the
-    // other service's, whose Stop the stop case of the first names.
+    // other program's, whose Stop the stop case of the first names.
     function publishSetup() {
         publish("setup", VoiceLogic.setupPublished(setupValue, voxtypeOutdated));
         publish("otherService", setupValue.action === "stop"
-            ? { tone: "warning", text: "Another voxtype runs", action: true }
-            : { tone: "ok", text: "No other service to stop", action: false });
+            ? { tone: "warning", text: "Another dictation program is running", action: true }
+            : { tone: "ok", text: "No other dictation program is running", action: false });
         publishModel();
     }
 
@@ -213,7 +213,7 @@ Item {
         else if (feedbackRun === null) startFeedback(VoiceLogic.feedbackRun(null));
     }
 
-    // The Sounds page's choice. Only its Off and its Dictation tones start
+    // The Sounds page's choice. Only its Off and its Own tones start
     // a run, and only while voxtype is found; a choice made while a run is
     // in flight waits for it, the latest one alone. The row shows the
     // choice while the run applies it, then what the run read back.

@@ -198,14 +198,14 @@ Item {
             compare(window.validationResult.ok, true);
         }
 
-        // The Rest field shows for a stepped rule alone, and its edit
+        // The Pause between runs field shows for a stepped rule alone, and its edit
         // reaches the definition the engine saves as a number. Typed keys
         // pass its validator, which takes the digits alone, so English and
         // German grouped input, which Number() read as NaN and as 1, saves
         // the number its digits spell.
         function test_rest_edit_reaches_the_draft_and_engine_definition() {
             const window = opened();
-            const restField = descendants(window).find(item => item instanceof Field && semanticLabelItems(item, true).some(label => displayedText(label) === "Rest"));
+            const restField = descendants(window).find(item => item instanceof Field && semanticLabelItems(item, true).some(label => displayedText(label) === "Pause between runs"));
             verify(restField !== undefined);
             compare(restField.visible, false, "a weekly rule has no rest");
             const draft = View.clone(window.draft);
@@ -213,7 +213,7 @@ Item {
             draft.interval = 10;
             window.loadDraft(draft);
             renderedFrame(window);
-            const shown = descendants(window).find(item => item instanceof Field && semanticLabelItems(item).some(label => displayedText(label) === "Rest"));
+            const shown = descendants(window).find(item => item instanceof Field && semanticLabelItems(item).some(label => displayedText(label) === "Pause between runs"));
             tryVerify(() => shown.visible, 5000, "a seconds rule shows its rest");
             const input = descendants(shown).find(item => item instanceof TextField);
             verify(input !== undefined);
@@ -225,7 +225,7 @@ Item {
             compare(window.validationResult.ok, true);
             compare(View.definitionFromDraft(window.draft, Engine).schedule.rest, 30);
             input.forceActiveFocus();
-            tryVerify(() => input.activeFocus, 5000, "the Rest field takes the keys");
+            tryVerify(() => input.activeFocus, 5000, "the Pause between runs field takes the keys");
             for (const typed of ["1,000", "1.000"]) {
                 input.selectAll();
                 for (const key of typed) keyClick(key);
@@ -242,9 +242,9 @@ Item {
             compare(window.draft.command, "printf hello");
             compare(typeof window.draft.command, "string");
             for (const [label, key, startsOn, nextValue] of [
-                ["Network", "requiresNetwork", true, false],
-                ["Notify", "notifyEveryRun", false, true],
-                ["Catch up", "catchUp", false, true],
+                ["Needs the internet", "requiresNetwork", true, false],
+                ["Notify me", "notifyEveryRun", false, true],
+                ["Catch up missed runs", "catchUp", false, true],
                 ["Paused", "enabled", false, false]
             ]) {
                 const field = descendants(editor).find(item => item instanceof Field && item.label === label);

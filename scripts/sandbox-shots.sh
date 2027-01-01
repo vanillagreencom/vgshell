@@ -631,6 +631,10 @@ vpn_shot_poll="Delay"; vpn_shot_heading="Your VPNs"; vpn_shot_remove="Remove VPN
 tailscale_poll_label="Delay"; locked_unlock="Let me control Tailscale"
 ! tree_has shell/plugins/vgs.tailscale/TailscaleBody.qml 'label: "Check every"' || tailscale_poll_label="Check every"
 ! tree_has shell/plugins/vgs.tailscale/manifest.json '"Let my login control Tailscale"' || locked_unlock="Let my login control Tailscale"
+# Labels of AI Usage and Voice that an older tree words otherwise.
+usage_calendar_label="When limits start again"; voice_stop_label="Stop it"
+! tree_has shell/plugins/vgs.ai-usage/Panel.qml 'label: "Reset calendar"' || usage_calendar_label="Reset calendar"
+! tree_has shell/plugins/vgs.voice/manifest.json '{"label": "Stop the other voxtype"' || voice_stop_label="Stop the other voxtype"
 # A tree whose plugin page has two pages draws Status and Requirements on
 # Details; page_details moves the open page there, and an older tree's one
 # page needs no move.
@@ -1642,7 +1646,7 @@ usage_shot_calendar() { ipc smoke readInstance panel vgs.ai-usage calendar | py_
 
 usage_shot_calendar_click() {
   local at x y
-  at="$(centre_of "$(ipc smoke labelledGeometry panel vgs.ai-usage IconButton "Reset calendar")")" && [[ $at != none ]] || return 1
+  at="$(centre_of "$(ipc smoke labelledGeometry panel vgs.ai-usage IconButton "$usage_calendar_label")")" && [[ $at != none ]] || return 1
   read -r x y <<<"$at"
   hover "$((x + 1))" "$y" && click "$x" "$y"
 }
@@ -2034,7 +2038,7 @@ voice_setup_press() { # LABEL [BUTTON]
   local key=setup state=needed
   case "${2:-}" in
     Install) state=missing ;;
-    "Stop the other voxtype") state=elsewhere; key=otherService ;;
+    "$voice_stop_label") state=elsewhere; key=otherService ;;
   esac
   expect "$1: the Settings window opens" ok ipc shell summon "$settings_kind" vgs.settings '{}'
   expect_poll "$1: the Settings window maps" 1 settings_count
@@ -2112,7 +2116,7 @@ old=sys.argv[1]=="true"
 missing=any(row["key"]=="setup" and "Not installed" in row["lines"] for row in rows) if old else all(offers("tool:"+name, "Install") for name in ("voxtype","voxtype-audio-bridge"))
 if missing:
     print("missing")
-elif offers("otherService", "Stop the other voxtype"):
+elif offers("otherService", sys.argv[2]):
     print("elsewhere")
 elif offers("setup", "Set up"):
     print("needed")
@@ -2121,7 +2125,7 @@ elif old and any(row["key"]=="setup" and any(c[0]=="Done" for c in row["chips"])
 elif not old and not any(row["kind"] for row in rows):
     print("ready")
 else:
-    print("pending")' "$has_setup_tab"
+    print("pending")' "$has_setup_tab" "$voice_stop_label"
 }
 
 # Whether Voice's own setup state offers Set up, as its service holds it.

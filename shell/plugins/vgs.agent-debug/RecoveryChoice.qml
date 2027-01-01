@@ -21,7 +21,7 @@ FocusScope {
         const reply = shell.ipc.call("recovery", "");
         const current = reply.indexOf("{") === 0 ? JSON.parse(reply) : { waiting: false };
         waiting = current.waiting === true;
-        reason = waiting ? current.reason : "No diagnosis is waiting. Press Diagnose on a failure notification.";
+        reason = waiting ? current.reason : "Nothing waits here. Choose Find out why on a notification about a failure.";
     }
     // The window closed on this choice, or turned to another: the diagnosis
     // goes.
@@ -31,12 +31,12 @@ FocusScope {
     function choose(agent) {
         const reply = shell.ipc.call("recover", agent);
         if (reply === "ok") shell.surfaces.hide("window");
-        else problem = "This agent could not open. Check its installation, then retry Diagnose.";
+        else problem = "This agent could not open. Check its installation, then retry Find out why.";
     }
     function missing(agent) {
-        if (!waiting) return "Press Diagnose on a failure notification first.";
+        if (!waiting) return "Choose Find out why on a notification about a failure first.";
         return shell === null || shell.requirements.missing.indexOf(agent) !== -1
-            ? "Install this agent, then retry Diagnose." : "";
+            ? "Install this agent, then try again." : "";
     }
 
     Pane {

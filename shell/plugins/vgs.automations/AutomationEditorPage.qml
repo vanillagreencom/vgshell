@@ -55,7 +55,7 @@ FocusScope {
         titleContent: [
             PageHeader {
                 width: layout.contentWidth
-                text: page.draft.saved ? "Edit automation" : page.draft.sync !== undefined ? "New sync job" : "New automation"
+                text: page.draft.saved ? "Edit automation" : page.draft.sync !== undefined ? "Copy a folder" : "New automation"
                 leading: [
                     IconButton { iconName: "chevron-left"; label: "Back to automations"; size: "sm"; anchors.verticalCenter: parent.verticalCenter; onClicked: page.backRequested() }
                 ]
@@ -80,8 +80,8 @@ FocusScope {
                 // A sync job: the folders and the engine, and the command
                 // they make, which the job runs.
                 Section {
-                    title: "Sync job"
-                    description: "Creates an Automations job. Its schedule, history and failure notices stay in Automations."
+                    title: "Copy folders"
+                    description: "VGS makes an automation that copies the folder."
                     headerInset: 0
                     width: parent.width
                     visible: page.draft.sync !== undefined
@@ -123,7 +123,7 @@ FocusScope {
                             }
                         }
                         Field {
-                            label: "Engine"
+                            label: "Copy with"
                             width: parent.width
                             error: page.validation.errors.engine || ""
                             // One engine at a time; an engine this computer
@@ -137,7 +137,7 @@ FocusScope {
                                         text: Engine.syncEngineLabel(modelData)
                                         checked: page.draft.sync !== undefined && page.draft.sync.engine === modelData
                                         disabledReason: page.draft.sync === undefined || page.draft.sync.available.indexOf(modelData) !== -1 ? ""
-                                            : modelData === "unison" ? "Install Unison to use two-way sync." : "Install rsync to copy folders."
+                                            : modelData === "unison" ? "To keep both folders the same, install Unison." : "To copy folders, install rsync."
                                         onClicked: {
                                             checked = Qt.binding(() => page.draft.sync !== undefined && page.draft.sync.engine === modelData);
                                             page.changeSync("engine", modelData);
@@ -157,7 +157,7 @@ FocusScope {
                 }
 
                 Section {
-                    title: "Basics"
+                    title: "General"
                     headerInset: 0
                     width: parent.width
                     visible: page.draft.sync === undefined
@@ -175,7 +175,7 @@ FocusScope {
 
                     Field {
                         label: "Command"
-                        hint: page.draft.saved ? "" : "Save before running a test"
+                        hint: page.draft.saved ? "" : "Save first"
                         error: page.validation.errors.command || ""
                         width: parent.width
                         TextArea {
@@ -196,7 +196,7 @@ FocusScope {
                             size: "sm"
                             variant: "secondary"
                             visible: page.draft.saved
-                            disabledReason: page.pending !== null ? "Cancel the waiting run before starting another." : ""
+                            disabledReason: page.pending !== null ? "Cancel the waiting run first." : ""
                             onClicked: page.testRequested()
                         }
                         Button { text: "Copy command"; iconName: "copy"; size: "sm"; variant: "tertiary"; visible: page.draft.command !== ""; onClicked: page.copyRequested() }
@@ -205,7 +205,7 @@ FocusScope {
                     Label {
                         width: parent.width
                         role: "body"
-                        text: page.pending === null ? "" : "Waiting for network · Due " + View.formatWhen(page.pending.dueAt)
+                        text: page.pending === null ? "" : "Waiting for the internet · Due " + View.formatWhen(page.pending.dueAt)
                         visible: page.pending !== null
                         wrapMode: Text.Wrap
                     }
@@ -247,9 +247,9 @@ FocusScope {
                         Field {
                             id: networkField
                             width: parent.width
-                            label: "Network"
+                            label: "Needs the internet"
                             inline: true
-                            hint: page.pending === null ? "On, a run waits for internet access before it starts; off, it starts at once, even offline" : [View.networkExplanation(page.pending), "Saving changes cancels the waiting run."].filter(text => text !== "").join(". ")
+                            hint: page.pending === null ? "When on, a run waits until the computer is online." : [View.networkExplanation(page.pending), "Saving cancels the run that is waiting now."].filter(text => text !== "").join(". ")
                             Switch {
                                 size: "sm"
                                 Accessible.name: networkField.label
@@ -263,7 +263,7 @@ FocusScope {
                         Field {
                             id: notifyField
                             width: parent.width
-                            label: "Notify"
+                            label: "Notify me"
                             inline: true
                             hint: "Send notifications for every run."
                             Switch {
@@ -279,9 +279,9 @@ FocusScope {
                         Field {
                             id: catchUpField
                             width: parent.width
-                            label: "Catch up"
+                            label: "Catch up missed runs"
                             inline: true
-                            hint: "Run a missed occurrence after the computer starts again."
+                            hint: "Runs once afterwards, if the computer was off or asleep at the set time."
                             Switch {
                                 size: "sm"
                                 Accessible.name: catchUpField.label
@@ -309,8 +309,8 @@ FocusScope {
                         }
                         Field {
                             width: parent.width
-                            label: "Timeout"
-                            info: "From 1 second to 24 hours.\nThe limit stops commands that would otherwise keep running."
+                            label: "Stop after"
+                            info: "From 1 second to 24 hours."
                             inline: true
                             error: page.validation.errors.timeout || ""
                             Column {
@@ -337,10 +337,10 @@ FocusScope {
                         }
                         Field {
                             width: parent.width
-                            label: "Working directory"
+                            label: "Start in folder"
                             error: page.validation.errors.workingDirectory || ""
                             PathField {
-                                placeholderText: "Working directory, blank for home"
+                                placeholderText: "Empty means your home folder"
                                 path: page.draft.workingDirectory
                                 error: page.validation.errors.workingDirectory !== undefined
                                 onEdited: (path, valid) => { page.change("workingDirectory", path); page.change("workingDirectoryMissing", !valid && path !== "" && path.charAt(0) === "/"); }

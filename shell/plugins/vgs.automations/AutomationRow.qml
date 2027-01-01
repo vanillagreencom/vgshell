@@ -32,7 +32,7 @@ ContentRow {
     secondary: row.summary
     secondaryWraps: true
     // A skipped run's "neutral" tone draws no mark.
-    status: waiting ? View.networkExplanation(row.pending) || "Waiting for network" : View.lastRunText(row.lastRun, Engine)
+    status: waiting ? View.networkExplanation(row.pending) || "Waiting for the internet" : View.lastRunText(row.lastRun, Engine)
     statusTone: waiting ? "warning" : row.lastRun === null || row.lastRun.tone === "neutral" ? "" : row.lastRun.tone
     detail: waiting ? "Due " + View.formatWhen(row.pending.dueAt)
         : row.nextRun === null ? "No next run" : "Next " + View.formatWhen(row.nextRun)

@@ -84,7 +84,7 @@ FocusScope {
                             onClicked: page.newRequested()
                             Menu {
                                 id: templateMenu
-                                MenuItem { text: "Blank automation"; iconName: "plus"; onTriggered: page.newRequested() }
+                                MenuItem { text: "Empty automation"; iconName: "plus"; onTriggered: page.newRequested() }
                                 Repeater {
                                     model: panel.templates
                                     MenuItem {
@@ -105,7 +105,7 @@ FocusScope {
         Spinner {
             objectName: "automations-loading"
             visible: page.readState === "pending"
-            Accessible.name: "Reading automations"
+            Accessible.name: "Loading automations"
         }
         Item {
             visible: page.readState === "ready"

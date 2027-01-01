@@ -22,7 +22,7 @@ vgs_voxtype_require
 #   vgs-voice: failed: disable=<unit>, remove=<path> or reload
 unit="voxtype.service"
 user_units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-vgs_tui_header "Stop the other voxtype" "VGS starts its own voxtype once the other one is stopped."
+vgs_tui_header "Stop the other dictation program" "VGS can then start its own."
 
 shown=""
 if ! shown="$(systemctl --user show "$unit" --property=LoadState,ActiveState,FragmentPath)"; then
@@ -52,11 +52,11 @@ fi
 if [[ $service_runs != true ]]; then
   daemon="$(voxtype info variants --json 2>/dev/null | vgs_voxtype_judge "${VGS_TUI_LIB%/bin/lib/tui.sh}" ownership 2>/dev/null)" || daemon=unread
   if [[ $daemon == absent ]]; then
-    vgs_tui_success "The other voxtype is no longer running. VGS starts its own now."
+    vgs_tui_success "The other program is stopped. VGS starts its own now."
     exit 0
   fi
   printf 'vgs-voice: refused: unit=not-running load=%s active=%s daemon=%s\n' "${load:-none}" "${active:-none}" "$daemon" >&2
-  vgs_tui_error "The other voxtype was not started by its service, so VGS cannot stop it. Close it, then press Stop the other voxtype again."
+  vgs_tui_error "The other dictation program was not started by its service, so VGS cannot stop it. Close it, then press Stop it again."
   exit 1
 fi
 
@@ -65,15 +65,15 @@ fi
 own=false
 [[ ${fragment%/*} == "$user_units" ]] && own=true
 if [[ $own == true ]]; then
-  vgs_tui_step "Found your voxtype service at $fragment"
+  vgs_tui_step "Found in $fragment"
   printf '%s\n' "It is your own, so VGS turns it off and removes its file."
 else
-  vgs_tui_step "Found a voxtype service at $fragment"
-  printf '%s\n' "It came with a package, so VGS turns it off and keeps its file."
+  vgs_tui_step "Found in $fragment"
+  printf '%s\n' "It came with a package. VGS turns it off and keeps the file."
 fi
 
 status=0
-vgs_tui_confirm "Stop the other voxtype?" || status=$?
+vgs_tui_confirm "Stop the other dictation program?" || status=$?
 case "$status" in
   0) ;;
   1) exit 0 ;;
@@ -82,19 +82,19 @@ esac
 
 if ! systemctl --user disable --now "$unit"; then
   printf 'vgs-voice: failed: disable=%s\n' "$unit" >&2
-  vgs_tui_error "VGS could not stop the other voxtype."
+  vgs_tui_error "VGS could not stop the other dictation program."
   exit 1
 fi
 if [[ $own == true ]]; then
   if ! rm -f -- "$fragment"; then
     printf 'vgs-voice: failed: remove=%s\n' "$fragment" >&2
-    vgs_tui_error "VGS stopped the other voxtype but could not remove its service file."
+    vgs_tui_error "VGS stopped the other dictation program but could not remove its service file."
     exit 1
   fi
   if ! systemctl --user daemon-reload; then
     printf 'vgs-voice: failed: reload\n' >&2
-    vgs_tui_error "VGS stopped the other voxtype but could not reload your services."
+    vgs_tui_error "VGS stopped the other dictation program but could not reload your services."
     exit 1
   fi
 fi
-vgs_tui_success "The other voxtype is stopped. VGS starts its own now."
+vgs_tui_success "The other program is stopped. VGS starts its own now."

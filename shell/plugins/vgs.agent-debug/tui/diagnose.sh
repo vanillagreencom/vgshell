@@ -28,7 +28,7 @@ source "$VGS_TUI_LIB"
 # before the agent starts holds the window on the library's own.
 trap 'status=$?; [[ $status == 0 ]] || vgs_tui_close_prompt "$status"' EXIT
 
-refuse() { vgs_tui_error "Agent Debug cannot start this diagnosis. Press Diagnose on the notification again."; exit 2; }
+refuse() { vgs_tui_error "Agent Debug cannot start this diagnosis. Press Find out why on the notification again."; exit 2; }
 (( $# >= 2 )) || refuse
 agent="$1" kind="$2"
 # Each agent's personal skills folder, from its own documentation: Claude

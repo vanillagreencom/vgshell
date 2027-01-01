@@ -50,7 +50,7 @@ Item {
                     windows: [{ name: "credits", usedPercent: 82.8, resetsAt: now + 86400000 }],
                     credits: { unit: "credits", used: 828000, granted: 1000000 },
                     details: { copilotMonthUsed: 900000, copilotRenewsAt: Date.UTC(2026, 11, 1) },
-                    expected: [["Month credits used", "900k", true], ["Renews", "2026-12-01", true]] },
+                    expected: [["Credits used this month", "900k", true], ["Renews", "2026-12-01", true]] },
                 { tag: "Claude", provider: "claude", limit: "Weekly limit",
                     windows: [{ name: "seven_day", usedPercent: 60, resetsAt: now + 86400000 },
                         { name: "five_hour", usedPercent: 40, resetsAt: now + 3600000 }],
@@ -158,7 +158,7 @@ Item {
             const source = Object.assign({}, copilot, { details: { copilotMonthUsed: data.month, copilotRenewsAt: Date.UTC(2026, 11, 1) } });
             const card = openCard({ source: source, theme: "vgs", view: "full", absent: false });
             tryVerify(() => label(card, "Renews") !== null, 5000, "the details block is drawn");
-            compare(label(card, "Month credits used") !== null, data.shown, "a details row says only what no limit row says");
+            compare(label(card, "Credits used this month") !== null, data.shown, "a details row says only what no limit row says");
         }
 
         function test_meter_rhythm_data() {

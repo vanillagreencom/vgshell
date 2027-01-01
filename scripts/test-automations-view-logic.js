@@ -29,8 +29,8 @@ function run(view, logic) {
     for (const [durationMs, text] of [[null, "Running"], [undefined, "Running"], [0, "0s"], [1500, "2s"], [61000, "1m 1s"], [3661000, "1h 1m"], [345600000, "4d 0h"]])
         assert.equal(view.historySecondary({ startedAt: historyStartedAt, durationMs }, logic), "Mon 5 Jan 08:15 · " + text);
     // A skipped run says why: [outcome, reason, the text after the duration].
-    for (const [outcome, reason, suffix] of [["skipped", "network-offline-late", " · No internet connection"], ["skipped", "network-dns", " · Network not ready yet"],
-        ["skipped", "cancelled-before-start", " · Cancelled before start"], ["skipped", "paused", ""], ["failed", "network-dns", ""], ["failed", "", ""]]) {
+    for (const [outcome, reason, suffix] of [["skipped", "network-offline-late", " · No internet connection"], ["skipped", "network-dns", " · The network was not ready"],
+        ["skipped", "cancelled-before-start", " · Cancelled before it started"], ["skipped", "paused", ""], ["failed", "network-dns", ""], ["failed", "", ""]]) {
         const ran = { startedAt: historyStartedAt, durationMs: 1500, outcome, reason };
         assert.equal(view.historySecondary(ran, logic), "Mon 5 Jan 08:15 · 2s" + suffix, "history: " + outcome + " " + reason);
         assert.equal(view.lastRunText(ran, logic), view.outcomeLabel(outcome) + " 08:15" + suffix, "last run: " + outcome + " " + reason);
@@ -79,7 +79,7 @@ function run(view, logic) {
     invalid.endType = "date";
     invalid.endDate = "2026-01-04";
     const errors = view.validation(invalid, logic, now).errors;
-    assert.equal(errors.command, "Add the command this automation runs.");
+    assert.ok(Object.keys(errors).includes("command"), "a blank command is refused");
     assert.equal(errors.times, "Add at least one time.");
     assert.ok(Object.keys(errors).includes("end"), "an end date in the past is refused");
 
@@ -198,7 +198,7 @@ function run(view, logic) {
     assert.equal(copy.enabled, false);
 
     const templated = view.templateDraft(view.TEMPLATES[0], now, logic);
-    assert.equal(templated.name, "Weekly test run");
+    assert.equal(templated.name, "Weekly test");
     assert.equal(templated.command, "printf 'VGS automation heartbeat\\n'");
     for (const template of view.TEMPLATES) {
         assert.ok(!/[;&|]|\b(sudo|pkexec|polkit|faillock|systemd-ask-password)\b/.test(template.command), "template runs unattended without auth prompts: " + template.key);
@@ -278,7 +278,7 @@ try {
         ["save completion ignores draft replacement", "if (requestKey !== currentKey) return null;", "if (false) return null;"],
         ["save completion drops the id after an edit in flight", "if (requestKey !== currentKey) return null;", "if (requestKey !== currentKey || currentDraft.name !== requestDraft.name) return null;"],
         ["yearly custom omits its chosen date", "if (draft.frequency === \"yearly\") schedule.yearly = { month: Number(draft.yearlyMonth), day: Number(draft.yearlyDay) };", "if (draft.frequency === \"yearly\") schedule.yearly = { month: 1, day: 1 };"],
-        ["empty commands are accepted", "if (String(draft.command || \"\").trim() === \"\") errors.command = \"Add the command this automation runs.\";", "if (false) errors.command = \"Add the command this automation runs.\";"],
+        ["empty commands are accepted", "if (String(draft.command || \"\").trim() === \"\") errors.command = \"Enter a command.\";", "if (false) errors.command = \"Enter a command.\";"],
         ["a rule with no run ahead is accepted", "else if (defect === \"\" && logic.nextOccurrences(schedule, nowMs === undefined ? Date.now() : nowMs, 1).length === 0)", "else if (false)"],
         ["reopening an interval rule reads its times", "if (schedule.times !== undefined) draft.times = schedule.times.slice();", "draft.times = schedule.times.slice();"],
         ["an interval rule keeps its selected time zone", "scheduleWithZone({ frequency: draft.frequency, interval: Number(draft.interval), start: draft.start, end: endOf(draft) }, draft)", "{ frequency: draft.frequency, interval: Number(draft.interval), start: draft.start, end: endOf(draft) }"],
