@@ -2747,6 +2747,7 @@ world(async () => {
                 await conn.sync();
                 assert.equal(conn.count(P.SPEAK), 0, "the answer has not reached the voice");
                 assert.equal(last().approval.kind, "none", "an early action shows no approval before the floor");
+                assert.deepEqual([transcript("user"), transcript("assistant")], [[], []], "both captions wait for the pause");
             }
             if (split) {
                 at(firstEnd + floor);
@@ -2821,6 +2822,7 @@ world(async () => {
             const joined = !fast && !split && !scenario.bounded;
             const expected = joined ? first + " " + second : second;
             assert.ok(prompts().at(-1).includes(expected));
+            if (joined) assert.ok(prompts().at(-1).includes("My previous unfinished request is replaced by the following request."));
             assert.equal(transcript("user").filter(message => message.stage === "final").length, joined ? 0 : 1);
             if (!scenario.playbacks) releaseFirst();
             if (scenario.action) {

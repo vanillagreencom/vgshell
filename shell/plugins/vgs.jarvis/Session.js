@@ -82,7 +82,7 @@ function phaseOf(s) {
     // chained reply does from its play, before the voice's first audio, and
     // as one held behind a spoken line does.
     if (playbackReply(s) || s.speech.kind === "open" && s.speech.reply.kind === "due") return "speaking";
-    // A cloud brain starts on the words while they can still grow. Until
+    // The brain starts on the words while they can still grow. Until
     // they are sent the user is heard, not answered.
     if (s.sending.kind === "soon") return "sending";
     if (s.sending.kind === "held") return "listening";
@@ -355,7 +355,7 @@ function captureWanted(s) {
         && ((s.playback.kind === "idle" || overlapping(s) && s.playback.kind === "playing")
             || s.playback.kind === "flushing" && overlapping(s))
         && s.cue.kind === "none" && s.turn.kind !== "cancelling"
-        && (s.engine.kind === "duplex" || s.turn.kind !== "thinking" || s.approval.kind === "held" || correctable(s))
+        && (s.engine.kind === "duplex" || s.turn.kind !== "thinking" || wordsWait(s) || s.approval.kind === "held" || correctable(s))
         && ["held", "conversation", "check"].indexOf(s.input.kind) !== -1
         && (s.sent.kind === "none" || s.input.kind !== "conversation")
         && (s.conversation.kind !== "ended" && !previewConversation(s) || checking);
@@ -487,7 +487,8 @@ function commitUserText(s, effects, request, at, rev) {
     if (s.input.kind === "held" || s.input.kind === "finishing-input") s.input = releasedInput(s);
     closeCapture(s, effects);
     var caption = userTranscript(s, effects, request.text, rev, null, "conversation");
-    think(s, effects, request, at);
+    if (request.agreed) s.turn.origin = s.turn.op;
+    else think(s, effects, request, at);
     if (caption !== null) caption.origin = s.turn.op;
 }
 
@@ -644,6 +645,12 @@ function deviceLost(reason) {
 function live(s, e, region, kinds) {
     var owner = s[region];
     return kinds.indexOf(owner.kind) !== -1 && e.gen === owner.gen && e.op === owner.op;
+}
+
+// A draft borrows its collector's identity until dictation settles.
+function collecting(s, e) {
+    return live(s, e, "turn", ["collecting"]) || s.turn.kind === "thinking"
+        && s.turn.origin !== s.turn.op && s.turn.origin === e.op && s.turn.gen === e.gen;
 }
 
 // A native voice checks before it replaces the reply and queued words for
@@ -984,7 +991,8 @@ function reduce(state, e, restartFor) {
         if (e.reason !== "turn-limit" || typeof e.text !== "string" || e.text.trim() === "")
             throw new Error("jarvis: session=conversation-reset");
         resetHistory(s, e.reason);
-        userTranscript(s, effects, e.text, 1, s.turn.origin, "context-reset");
+        // The pending voice publishes its settled words under the new epoch.
+        if (!e.pending) userTranscript(s, effects, e.text, 1, s.turn.origin, "context-reset");
         activity(s, e.at);
         break;
     // Voice mute changes no other region: Audio's paced write reads it and
@@ -1118,9 +1126,11 @@ function reduce(state, e, restartFor) {
             if (e.continuing === true && s.capture.kind === "open" && s.capture.mode === "conversation" && s.sending.kind === "none")
                 s.sending = { kind: "held" };
         } else {
-            if (!live(s, e, "turn", ["collecting"])) { stale(s); break; }
+            if (!collecting(s, e)) { stale(s); break; }
+            var draft = s.turn.kind === "thinking";
+            if (draft && !e.agreed && !newConversationWords(e.text)) cancelTurn(s, effects, e.at);
             if (String(e.text).trim() === "") {
-                s.turn = { kind: "none" };
+                if (!draft) s.turn = { kind: "none" };
                 if (s.input.kind === "finishing-input") emptyInput(s, effects, e.at);
                 wordsSent(s);
                 break;
@@ -1129,7 +1139,9 @@ function reduce(state, e, restartFor) {
                 newConversation(s, effects, e.at);
                 break;
             }
-            commitUserText(s, effects, { text: e.text, spoken: true }, e.at, e.op);
+            var request = { text: e.text, spoken: true };
+            if (draft && e.agreed) request.agreed = true;
+            commitUserText(s, effects, request, e.at, e.op);
         }
         activity(s, e.at);
         break;
@@ -1175,7 +1187,7 @@ function reduce(state, e, restartFor) {
         break;
     // A transcription that fails after its capture closed still owns the turn.
     case "collect-failed":
-        if (!live(s, e, "turn", ["collecting"])) { stale(s); break; }
+        if (!collecting(s, e)) { stale(s); break; }
         s.turn = { kind: "none" };
         e = Object.assign({}, e, { restart: restartFor(e.reason) });
         failConversation(s, effects, e, { kind: "error", reason: e.reason });
@@ -1507,6 +1519,15 @@ function reduce(state, e, restartFor) {
         if (!live(s, e, "capture", ["open"]) || s.capture.mode !== "conversation") { stale(s); break; }
         // Words beside a screen task hold back neither its Stop nor its limit.
         if (correctable(s)) break;
+        if (s.engine.kind === "dictation" && s.turn.kind === "collecting" && e.on && e.draft) {
+            var collection = s.turn.op;
+            think(s, effects, { text: e.draft, spoken: true, draft: true }, e.at);
+            s.turn.origin = collection;
+        } else if (!e.on && s.turn.kind === "thinking" && typeof s.turn.origin === "number" && s.turn.origin !== s.turn.op) {
+            var resumed = s.turn.origin;
+            cancelTurn(s, effects, e.at);
+            s.turn = { kind: "collecting", gen: s.gen, op: resumed, partial: "", heard: true, deadline: null };
+        }
         if (e.sent === true) wordsSent(s);
         else s.sending = { kind: e.on ? "soon" : s.engine.kind === "duplex" ? "held" : "none" };
         break;

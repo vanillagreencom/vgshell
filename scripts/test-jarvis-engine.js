@@ -245,6 +245,7 @@ function rig(kit, server, options = {}) {
     engine = kit.Engine.create({ session: Session, state: () => runner.state, audit, router, accounts,
         policy: () => ({ profile: "standard", cloudVision: "ask" }), fault: reason => faults.push(reason),
         captionLimit: options.captionLimit ?? Protocol.TRANSCRIPT_CHARS, dispatch: e => runner.dispatch(e), clock: runnerClock,
+        display: options.display,
         directories: options.directories, configured, tasks: tasks?.port ?? null, allow,
         request: (kind, ...args) => kind === "dictation.state" ? options.dictationState(...args) : dictation.send(kind, ...args),
         ...(options.harnessEnv === undefined ? {} : { harness: { bridge: daemon.bridge, gate: daemon.gate,
@@ -2746,7 +2747,7 @@ async function cases(kit, server, only = null, mutation = false) {
             await until(() => w.s().capture.kind === "open", "the initial press opens the microphone");
             w.runner.dispatch({ type: "talk-up" });
             w.advanceRunner(w.Session.TOGGLE_DEBOUNCE_MS);
-            if (words !== "") await until(() => w.partials.at(-1) === words, "the local voice heard the words");
+            if (words !== "") await until(() => control.frames > 0, "the local voice heard the words");
             w.runner.dispatch({ type: "talk-down" });
             w.runner.dispatch({ type: "talk-up" });
             assert.equal(w.s().conversation.kind, "ended", "the press closes the call");
@@ -5123,7 +5124,8 @@ async function groupPlants(root, server, mine, last) {
         ["fixed-line-repeated", "            if (turn.fixed.has(key)) return;\n", "", "screen-signed-out"],
         ["silent-completion", "if (!turn.speaking && !turn.replyStarted && turn.completion !== undefined)", "if (false)", "completion-silent"],
         ["fleet-line-early", "            if (!fromCall && key === HANDOFF_KEY) return;\n", "", "fleet-request-before-and-after"],
-        ["fast-match", "whole ? Tools.match(e.text) : null;", "null;", "fast-path"],
+        ["fast-match", "const call = !whole ? null : e.spoken === true ? spokenCommand(e.text) : Tools.match(e.text);",
+            "const call = null;", "fast-path"],
         ["fast-account", "c.results.push(fastAccount(turn.fast.e.text, call, outcome, item));", "", "fast-path"],
         ["input-uncertain", 'line === "input-sent"', "true", "fast-path-input-line"],
         ["fast-fallthrough", "if (!Object.hasOwn(FAST_LINES, outcome)) {", "if (false) {", "fast-path-refused"],
@@ -5140,8 +5142,8 @@ async function groupPlants(root, server, mine, last) {
         ["net-not-closed", "        c.retired.clear();\n        c.net.close();",
             "        c.retired.clear();", "conversation-end"],
         ["observe-teardown", "if (conversation !== null && (s.gen !== conversation.gen || s.conversation.kind === \"ended\")) end();", "void s;", "settings-change"],
-        ["tap-empty-invented-speech", 'if (!answerHeld(answer, text)) utterance.collection?.done("final", text);',
-            'if (!answerHeld(answer, text)) utterance.collection?.done("final", text || "invented speech");', "held-tap-empty"],
+        ["tap-empty-invented-speech", 'if (draft === null) utterance.collection?.done("final", text);',
+            'if (draft === null) utterance.collection?.done("final", text || "invented speech");', "held-tap-empty"],
         ["after-tool-rule", "...(after === null ? {} : { instructions: after }),", "", "tool-round"],
         ["image-answer", "turn.answers.set(id, image === undefined ? { item } : { item, image });", "turn.answers.set(id, { item });", "screen-image"],
         ["images-ready", 'return current.kind === "ready" && current.brain.provider.images;', "return true;", "screen-image"],
@@ -5493,9 +5495,90 @@ const REFUSED_VOICES = [
     { setting: "realtime", account: "openai", base: "wss://api.openai.com/v1/realtime", path: "/v1/realtime", status: 401 },
     { setting: "gemini", account: "gemini", base: "wss://generativelanguage.googleapis.com/ws/", path: "/ws/", status: 403 }
 ];
+const SHORT_HISTORY = [["const HISTORY_TURNS = 40;", "const HISTORY_TURNS = 1;"]];
+async function dictationPause(root, server) {
+    const eleven = elevenStandIn();
+    await eleven.ready;
+    try {
+        for (const external of [false, true]) for (const [draft, final, resumed, rollover] of [
+            ["Javis volume up", "Jarvis volume up", false],
+            ["Javis what day is it?", "Jarvis what day is it?", false, true],
+            ["First words", "Final words", false, true],
+            ["Javis what time is it?", "Jarvis what time is it?", false],
+            ["What time is it?", "What day is it?", false],
+            ["Tell me about the", "Tell me about the moon.", true]
+        ]) {
+            Fixture.reset({ dictation: true });
+            eleven.reset();
+            const edits = rollover ? SHORT_HISTORY : [];
+            const w = rig(external ? elevenKit(root, edits) : Fixture.copy(root, edits), server, { holdToTalk: false,
+                ...(external ? { settings: ELEVEN_SETTINGS, accounts: elevenAccounts, later: true } : {}) });
+            try {
+                await until(() => w.s().gate.kind === "up", "voice ready");
+                let sink;
+                const ports = w.runner.ports;
+                ports.capture = { ...ports.capture,
+                    open(e, done) { queueMicrotask(() => { sink = w.engine.captureSink(e); done(); }); },
+                    close(e, done) { sink.end(); done({ speech: true }); } };
+                if (rollover) {
+                    control.utterances.push(utterance("First turn.", [], null, { afterFrames: 1 }));
+                    w.dictation.text = "First turn.";
+                    server.replies.push(text(""));
+                }
+                const events = [{ kind: "heard" }, { kind: "partial", text: draft, rev: 1 }, { kind: "sending", on: true }];
+                if (resumed) events.push({ kind: "sending", on: false }, { kind: "partial", text: final, rev: 2 });
+                control.utterances.push(utterance(final, [], [...events, { kind: "ended", speech: true }], { afterFrames: events.length + 1 }));
+                w.runner.dispatch({ type: "talk-down" });
+                await until(() => w.s().capture.kind === "open", "open recorder");
+                if (rollover) {
+                    sink.write(Buffer.alloc(960));
+                    await until(() => control.finals === 1 && w.s().turn.kind === "collecting", "the history is full");
+                    w.captions.length = 0;
+                }
+                w.dictation.text = final;
+                const first = server.requests.length;
+                const command = final === "Jarvis volume up";
+                if (command) w.router.register("media", { commands: ["wpctl"], timeoutMs: 1000, cancellable: false,
+                    start(call, done) { w.executions.push(call); done({ outcome: "completed", content: "fixture volume" }); } });
+                const same = draft.startsWith("Javis");
+                server.replies.push(same ? text("Kept.") : calls({ id: "old", name: "clipboard_read", arguments: {} }));
+                for (let i = 0; i < 3; i++) sink.write(Buffer.alloc(960));
+                await until(() => w.s().sending.kind === "soon", "the pause begins");
+                assert.deepEqual([w.s().capture.kind, w.s().turn.kind], ["open", "thinking"]);
+                assert.deepEqual(user(await requested(w, first + 1, "thinking before dictation ends")), [draft]);
+                await turn();
+                assert.deepEqual([w.captions, control.spoken, eleven.posts(), w.executions, w.partials], [[], [], [], [], []]);
+                if (resumed) {
+                    sink.write(Buffer.alloc(960));
+                    await until(() => w.s().turn.kind === "collecting", "resumed speech cancels thinking");
+                }
+                if (!same) server.replies.push(text("Kept."));
+                for (let i = resumed ? 4 : 3; i <= events.length; i++) sink.write(Buffer.alloc(960));
+                await until(() => w.s().turn.kind === "none" && w.captions.length > 0, "the final answer");
+                if (command) {
+                    assert.deepEqual(w.executions.map(call => call.id), ["media.volumeStep"]);
+                    assert.equal(server.requests.length, first + 1);
+                    continue;
+                }
+                assert.equal(server.requests.length, first + (same ? 1 : 2));
+                if (!same) assert.deepEqual(user(server.requests.at(-1).body), rollover ? [final] : [draft, REPLACED + final]);
+                assert.deepEqual(w.captions.filter(row => row[1] === "user").map(row => row[4]), [final]);
+                assert.deepEqual(w.executions, []);
+                await until(() => external ? eleven.posts().length > 0 : control.spoken.length > 0, "the voice answers");
+                assert.deepEqual(external ? eleven.posts().map(row => row.text) : control.spoken, ["Kept."]);
+            } finally {
+                await w.close();
+                await dropConnections(server);
+            }
+        }
+    } finally { await eleven.close(); }
+}
+
+const REPLACED = "My previous unfinished request is replaced by the following request.\n";
 // Both providers report the first words on the open capture before they
 // deliver the recognized segment. Keep the brain and the turn gate real.
 async function groupToggleSpeech(root, server) {
+    await dictationPause(root, server);
     const kit = Fixture.copy(root);
     const TurnEnd = require(path.join(kit.folder, "backend/TurnEnd.js"));
     for (const [words, wait] of [["Turn the lights on.", 1200], ["What is this for?", 1200], ["", 1200], ["Open the browser and", 3000], ["So I need, um...", 3000]])
@@ -5504,20 +5587,33 @@ async function groupToggleSpeech(root, server) {
         realtime: require(path.join(kit.folder, "backend/Realtime.js")),
         gemini: require(path.join(kit.folder, "backend/GeminiLive.js"))
     };
+    const replacements = [];
     for (const { setting, account: provider, base } of REFUSED_VOICES) {
         const accounts = { ...elevenAccounts, resolve: id => ({ id, provider, source: { kind: "keyring",
             reference: { provider, account: id, origin: new URL(base.replace("wss:", "https:")).origin } } }) };
-        for (const scenario of ["press", "finished", "unfinished", "joined", "long", "send-in-noise", "noise-after-the-send",
+        const apps = { claude: "ClaudeCode", codex: "CodexHarness", copilot: "CopilotHarness", pi: "PiHarness" };
+        for (const scenario of ["rollover", "slow-first", "blank-first", "replacement", ...Object.keys(apps), "press", "finished", "unfinished", "joined", "long", "send-in-noise", "noise-after-the-send",
             "reset", "prefix", "stop-reset-held", "stop-reset-soon"]) {
             let events, sink;
             const answers = [];
-            adapters[setting].create = () => ({
+            const active = scenario === "rollover" ? Fixture.copy(root, SHORT_HISTORY) : kit;
+            const adapter = active === kit ? adapters[setting]
+                : require(path.join(active.folder, "backend", setting === "realtime" ? "Realtime.js" : "GeminiLive.js"));
+            adapter.create = () => ({
                 port: { open(e, callbacks) { events = callbacks; }, close() {}, release() {}, flush() {} },
                 captureSink: () => ({}), select() {}, heard: () => null,
                 commentary(id, item) { answers.push(item.content); return true; }
             });
             Fixture.reset();
-            const w = rig(kit, server, { accounts, holdToTalk: false,
+            const app = apps[scenario];
+            const remote = scenario === "replacement" || app !== undefined;
+            const requests = [];
+            const original = global.fetch;
+            const brain = remote ? { ...accounts, choose: id => ({ kind: "accepted",
+                account: app ? { id, provider: scenario, model: "fixture-model", source: { kind: "cli", directory: root } }
+                    : { ...accounts.resolve(id), model: "fixture-model" } }) } : accounts;
+            const displays = [];
+            const w = rig(active, remote ? { requests } : server, { accounts: brain, holdToTalk: false, display: (...args) => displays.push(args),
                 settings: { voiceProvider: setting, voiceAccount: "voice" } });
             try {
                 const ports = w.runner.ports;
@@ -5547,6 +5643,78 @@ async function groupToggleSpeech(root, server) {
                 const where = setting + " " + scenario;
                 w.runner.dispatch({ type: "talk-down" });
                 w.advanceRunner(1000);
+                if (scenario === "rollover") {
+                    server.replies.push(text(""));
+                    say("first", "First turn.");
+                    w.advanceRunner(1240);
+                    await until(() => w.s().turn.kind === "none", where);
+                    const epoch = w.s().history.epoch;
+                    const first = server.requests.length;
+                    w.captions.length = 0;
+                    say("second", "What time is it?");
+                    assert.deepEqual(user(await requested(w, first + 1, where)), ["What time is it?"]);
+                    assert.equal(w.s().history.epoch, epoch + 1);
+                    assert.deepEqual(w.captions, []);
+                    w.runner.dispatch({ type: "stop" });
+                    w.advanceRunner(2000);
+                    assert.deepEqual(w.captions, []);
+                    continue;
+                }
+                if (scenario.endsWith("-first")) {
+                    const first = server.requests.length;
+                    const slow = scenario === "slow-first";
+                    say("first", slow ? "What time is it?" : "");
+                    if (slow) await requested(w, first + 1, where);
+                    w.advanceRunner(1500);
+                    say("second", "In London?");
+                    await requested(w, first + (slow ? 2 : 1), where);
+                    server.replies.push(text("Done."));
+                    w.advanceRunner(1240);
+                    await until(() => w.s().turn.kind === "none", where);
+                    assert.deepEqual(w.captions.filter(row => row[1] === "user").map(row => row[4]),
+                        [slow ? "What time is it? In London?" : "In London?"], where);
+                    continue;
+                }
+                if (remote) {
+                    w.runner.dispatch({ type: "voice-mute" });
+                    // Capture the labelled prompt at each app's driver boundary.
+                    if (app) {
+                        const driver = require(path.join(kit.folder, "backend", app + ".js"));
+                        driver.create = () => ({
+                            start() {}, close() {}, cancel: async () => {},
+                            send({ items }) {
+                                requests.push({ body: { messages: [{ role: "user", content: items.map(item => item.content).join("\n") }] } });
+                                return { release: { labels: ["speech"], needed: [], withheld: [] },
+                                    events: (async function* () {
+                                        yield { kind: "text", text: requests.length === 1 ? "Discard me." : "Keep me." };
+                                        yield { kind: "done", reason: "stop" };
+                                    })() };
+                            }
+                        });
+                    } else global.fetch = async (url, request) => {
+                        assert.equal(new URL(url).origin, brain.resolve("fixture-account").source.reference.origin);
+                        requests.push({ body: JSON.parse(request.body) });
+                        const answer = requests.length === 1 ? "<step>Reading the old request</step>Discard me." : "Keep me.";
+                        return new Response(text(answer).map(frame => Frames.encode(frame, provider)).join(""),
+                            { headers: { "content-type": "text/event-stream" } });
+                    };
+                    say("first", "Tell me about the");
+                    await requested(w, 1, where);
+                    await turn();
+                    w.advanceRunner(3000);
+                    const before = [w.captions.slice(), displays.slice(), answers.slice()];
+                    say("second", "history of the moon.");
+                    const body = await requested(w, 2, where);
+                    replacements.push({ provider: app ?? provider, words: user(body).slice(-1), before, captions: w.captions.slice(),
+                        answers: answers.slice(), actions: w.executions.slice() });
+                    w.advanceRunner(1240);
+                    await until(() => w.s().turn.kind === "none", where);
+                    assert.deepEqual(answers, ["Keep me."], where);
+                    assert.deepEqual(displays.map(args => args[2].text), ["Keep me."], where);
+                    say("third", "And Mars?");
+                    assert.equal(user(await requested(w, 3, where)).at(-1), "And Mars?");
+                    continue;
+                }
                 if (scenario.startsWith("stop-reset-")) {
                     const prior = server.requests.length;
                     server.replies.push(text("Monday is free."));
@@ -5606,7 +5774,7 @@ async function groupToggleSpeech(root, server) {
                     w.advanceRunner(2800);
                     say("second", "history of the moon.");
                     const body = await requested(w, first + 2, "the joined request");
-                    assert.equal(user(body).at(-1), "Tell me about the history of the moon.", where);
+                    assert.equal(user(body).at(-1), REPLACED + "Tell me about the history of the moon.", where);
                 }
                 // A request longer than any one join, still inside its wait.
                 if (scenario === "long") {
@@ -5617,7 +5785,7 @@ async function groupToggleSpeech(root, server) {
                     w.advanceRunner(2500);
                     say("third", "moon.");
                     const body = await requested(w, first + 3, "the whole request");
-                    assert.equal(user(body).at(-1), "Tell me about the history of the moon.", where);
+                    assert.equal(user(body).at(-1), REPLACED + "Tell me about the history of the moon.", where);
                 }
                 // A television: sound with short gaps, no pause that sends.
                 if (scenario === "send-in-noise") {
@@ -5637,7 +5805,7 @@ async function groupToggleSpeech(root, server) {
                     w.advanceRunner(500);
                     events.recognized(segment, "second", "history of the moon.");
                     const body = await requested(w, first + 2, "the rest of the words");
-                    assert.equal(user(body).at(-1), "Tell me about the history of the moon.", where);
+                    assert.equal(user(body).at(-1), REPLACED + "Tell me about the history of the moon.", where);
                     assert.deepEqual([w.s().turn.kind, w.s().capture.kind, sink === noisy], ["thinking", "closed", true],
                         where + ": the noise cannot reach the sent request");
                 }
@@ -5662,11 +5830,17 @@ async function groupToggleSpeech(root, server) {
                 assert.equal(w.s().capture.kind, "open", where + ": the call listens again");
                 assert.deepEqual(w.faults, []);
             } finally {
+                global.fetch = original;
                 await w.close();
                 await dropConnections(server);
             }
         }
     }
+    assert.deepEqual(replacements.map(({ provider, words }) => [provider, words]),
+        ["openai", "ClaudeCode", "CodexHarness", "CopilotHarness", "PiHarness", "gemini", "ClaudeCode", "CodexHarness", "CopilotHarness", "PiHarness"]
+            .map(provider => [provider, [REPLACED + "Tell me about the history of the moon."]]));
+    for (const { provider, before, captions, answers, actions } of replacements)
+        assert.deepEqual([before, captions, answers, actions], [[[], [], []], [], [], []], provider);
     return 0;
 }
 

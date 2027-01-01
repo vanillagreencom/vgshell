@@ -726,6 +726,22 @@ const table = [
             assert.equal(logic.phaseOf(on), "listening", engine + ": more speech turns the orb back");
             assert.equal(step(logic, near, event("talk-down", 1000)).state.conversation.kind, "ended");
         }
+        const local = listening(logic, false, "dictation");
+        const draft = step(logic, local, callback("input-sending", local.capture, 500, { on: true, draft: "What time is it?" }));
+        assert.deepEqual([draft.state.turn.kind, draft.state.capture.kind, draft.state.turn.deadline],
+            ["thinking", "open", null]);
+        assert.equal(has(draft, "brain-send"), true);
+        assert.equal(has(draft, "transcript"), false);
+        const resumed = step(logic, draft.state, callback("input-sending", local.capture, 900, { on: false }));
+        assert.equal(has(resumed, "brain-cancel"), true);
+        assert.deepEqual([resumed.state.turn.op, resumed.state.capture.op], [local.turn.op, local.capture.op]);
+        const accepted = step(logic, draft.state, callback("final", local.turn, 1250, { text: "What time is it?", agreed: true }));
+        assert.equal(has(accepted, "brain-send"), false);
+        assert.equal(has(accepted, "transcript"), true);
+        assert.equal(accepted.state.capture.kind, "closing");
+        const late = step(logic, accepted.state, callback("final", local.turn, 1251, { text: "Late words" }));
+        assert.deepEqual(late.effects, []);
+        assert.equal(late.state.turn.op, accepted.state.turn.op);
         // A cloud brain already works on the words during the pause.
         const s = duplexListening(logic, false);
         const request = { id: "first", text: "What time is it?", continuing: true };

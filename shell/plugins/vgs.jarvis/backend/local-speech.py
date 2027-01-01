@@ -182,7 +182,8 @@ class Cloned:
 class Utterance:
     """One capture: cached CPU captions and a semantic end after VAD silence.
 
-    Nemotron's partial result can change any word and is only a caption; the
+    Nemotron's partial result can change any word. The daemon can start
+    thinking at the sending signal. It holds the answer until the
     utterance's words are the core's dictation recording's, except when the
     recording's stop answers dictation=idle (the core ended it at voxtype's
     length limit): ChainedEngine's transcription then takes the latest
