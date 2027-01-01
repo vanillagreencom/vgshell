@@ -4,7 +4,7 @@
 
 **Date**: 2026-11-20
 
-**Status**: Active
+**Status**: Superseded by [D165](D165-jarvis-voice-earlier-words.md)
 
 **Research**: [VGS-2666](https://linear.app/vanillagreen/issue/VGS-2666)
 

@@ -115,6 +115,8 @@ function rig(kit, server, options = {}) {
         return owner;
     };
     const ports = { ...unavailable(), voiceMute: { store() {} } };
+    const notices = [];
+    ports.callNotice = reason => notices.push([runner.state.gen, runner.state.conversation.kind, reason]);
     ports.capture = { ...ports.capture, ...audio.capturePort };
     ports.transcript = e => captions.push([e.gen, e.role, e.stage, e.rev, e.text]);
     let engine = null;
@@ -233,8 +235,8 @@ function rig(kit, server, options = {}) {
             done({ outcome: "completed", content: "fixture result" });
         } });
     // Accounts.choose has its own suite; this stand-in names a loopback row.
-    const accounts = () => options.accounts ?? ({ secrets: null, choose: id => ({ kind: "accepted", account: { id, provider: "ollama", label: "local",
-        source: { kind: "local", origin: "http://127.0.0.1:" + PORT }, model: "fixture-model" } }) });
+    const accounts = () => options.accounts ?? ({ secrets: null, choose: (id, model) => ({ kind: "accepted", account: { id, provider: "ollama", label: "local",
+        source: { kind: "local", origin: "http://127.0.0.1:" + PORT }, model: model || "fixture-model" } }) });
     const configured = answer => runner.dispatch({ type: "snapshot", locked: false, engine: engine.engine(),
         configured: answer.kind === "ready" || answer.kind === "loading", settings: runner.state.settings });
     const dictation = Fixture.dictation(backend("ShellRequests.js"), Protocol, runnerClock);
@@ -289,7 +291,7 @@ function rig(kit, server, options = {}) {
         return fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line)) : [];
     };
     return { Session, runnerNow: runnerClock.now, runner, router, audio, audioClock, engine, audit, faults, failed, auditLines, executions, held, partials, captions, rows, configure,
-        state, workspace, server, advanceRunner, writes, task, timers, tasks, dictation, bridge: daemon?.bridge, harnessGate: daemon?.gate, saved,
+        state, workspace, server, advanceRunner, writes, task, timers, tasks, dictation, bridge: daemon?.bridge, harnessGate: daemon?.gate, saved, notices,
         s: () => runner.state, observed,
         async close() {
             daemon?.bridge.close();
@@ -499,6 +501,14 @@ async function playOut(w, over = () => false) {
     assert.ok(idle, "playback completes");
 }
 const user = body => body.messages.filter(message => message.role === "user").map(message => message.content);
+async function afterClose(w) {
+    await until(() => w.s().turn.kind === "none", "the answer completes");
+    await playOut(w);
+    w.runner.dispatch({ type: "close" });
+    const next = await say(w, utterance("And next?"));
+    w.server.replies.push(text(""));
+    return user(await requested(w, next + 1, "the turn after close")).at(-1);
+}
 const assistantCaptions = w => w.captions.filter(row => row[1] === "assistant");
 
 // Delay consumption at the adapter boundary, inside the unchanged observation
@@ -1196,6 +1206,13 @@ async function cases(kit, server, only = null, mutation = false) {
             const line = control.spoken.find(sentence => sentence.includes("Please say"));
             assert.equal(line, "llama-server primary-model is not answering, so I am continuing on Ollama backup-model. It has not heard what we said before. Please say your request again.");
             assert.equal(server.requests.length, first, "request is not resent after a tool ran");
+            const next = await say(w, utterance("Different question."));
+            server.replies.push(text("Backup answer."));
+            assert.deepEqual(user(await requested(w, next + 1, "the backup's first turn")), ["Different question."]);
+            await until(() => w.s().turn.kind === "none", "the backup answers");
+            await playOut(w);
+            w.configure({ ...w.s().settings, brain: "backup", fallbacks: [] });
+            assert.match(await afterClose(w), /Different question\..*Backup answer\..*And next\?/s);
         } finally { await primary.close(); }
     }, { accounts: failoverAccounts(), fallbacks: [{ name: "backup", brain: "backup", model: "backup-model" }] });
 
@@ -1260,8 +1277,9 @@ async function cases(kit, server, only = null, mutation = false) {
         assert.ok(disposed(), "the fault disposes of its native brain before the next Talk");
         const next = await say(w, utterance("Hello again."));
         server.replies.push(text(""));
-        assert.deepEqual(user(await requested(w, next + 1, "the next conversation's request")), ["Hello again."],
-            "the next conversation's brain starts fresh");
+        const again = user(await requested(w, next + 1, "the next conversation's request")).at(-1);
+        assert.match(again, /Remember the blue door\..*Hello again\./s);
+        assert.doesNotMatch(again, /Which door/);
         await until(() => w.s().turn.kind === "none", "the fresh brain answers");
         assert.deepEqual(w.failed.length, 1);
         assert.deepEqual(w.rows().filter(row => row.kind === "fault").map(({ time, ...row }) => row),
@@ -1375,21 +1393,6 @@ async function cases(kit, server, only = null, mutation = false) {
             assert.notEqual(routed.kind, "refuse", "the tool route is accepted");
             await until(() => w.executions.length === 1, "the call runs");
         }), "brain=stream-truncated", "none", "reply-cut"],
-        // After quiet expiry, retained clipboard text needs consent again.
-        // The turn that sends it on the confirm routes no call.
-        ["restart-none-after-release", async w => {
-            const first = await say(w, utterance("Read my clipboard."));
-            server.replies.push(calls({ id: "retained_clipboard", name: "clipboard_read", arguments: {} }), text(""));
-            await confirmRelease(w);
-            await requested(w, first + 2, "the confirmed result reaches the brain");
-            await until(() => w.s().turn.kind === "none", "the first turn completes");
-            await playOut(w);
-            w.advanceRunner(w.s().quiet.deadline - w.runnerNow());
-            await until(() => w.s().brain.kind === "closed", "quiet expiry settles");
-            const executions = w.executions.length;
-            await cutReply(w, "What did the clipboard say?", confirmRelease);
-            assert.equal(w.executions.length, executions, "the failed turn routes no call");
-        }, "brain=stream-truncated", "none", "reply-cut", remoteVoice],
         // The brain's second turn ends as a harness program's exit does.
         ["restart-after-answered-exit", async w => {
             const Wire = require(path.join(kit.folder, "backend/OpenAIChat.js"));
@@ -1782,7 +1785,7 @@ async function cases(kit, server, only = null, mutation = false) {
 
     await run("history-resume-release", async w => {
         const first = await say(w, utterance("Read my clipboard."));
-        server.replies.push(calls({ id: "retained_clipboard", name: "clipboard_read", arguments: {} }), text(""));
+        server.replies.push(calls({ id: "retained_clipboard", name: "clipboard_read", arguments: {} }), text("Clipboard words."));
         async function grant() {
             await w.observed(() => w.s().approval.kind === "held", "retained content waits for consent");
             const held = w.s().approval;
@@ -1798,14 +1801,16 @@ async function cases(kit, server, only = null, mutation = false) {
         w.advanceRunner(w.s().quiet.deadline - w.runnerNow());
         await until(() => w.s().brain.kind === "closed", "quiet expiry settles");
         const before = await say(w, utterance("What did the clipboard say?"));
-        await w.observed(() => w.s().approval.kind === "held", "resume asks again for retained clipboard content");
-        assert.equal(server.requests.length, before, "old consent sends no resumed inference");
-        assert.equal(w.s().history.epoch, epoch, "quiet expiry keeps the history epoch");
-        server.replies.push(text(""));
+        server.replies.push(calls({ id: "new_clipboard", name: "clipboard_read", arguments: {} }), text(""));
+        const body = await requested(w, before + 1, "the new question reaches the fresh brain",
+            () => w.s().approval.kind === "held");
+        assert.equal(w.s().history.epoch, epoch + 1);
+        assert.match(user(body).at(-1), /Read my clipboard/);
+        assert.doesNotMatch(JSON.stringify(body), /clipboard words|retained_clipboard/i);
+        await w.observed(() => w.s().approval.kind === "held", "a new read needs its own consent");
+        assert.equal(server.requests.length, before + 1);
         await grant();
-        const body = await requested(w, before + 1, "resumed inference after fresh consent");
-        assert.equal(body.messages.find(message => message.role === "tool").content, "clipboard words",
-            "exact tool history survives the close");
+        await requested(w, before + 2, "newly granted content reaches the brain");
     }, { fixture: { recipients: [{ kind: "network", provider: "scripted-voice", account: "fixture", origin: "http://192.0.2.1:9" }] } });
 
     // Talk while a reply waits behind a line: the line is cut and the reply
@@ -1908,7 +1913,7 @@ async function cases(kit, server, only = null, mutation = false) {
             "a new call reads the updated instructions");
         assert.equal(reopened.includes("Technical on, Style fun."), true, "a new call follows the home's reply choices");
         w.runner.dispatch({ type: "new-conversation" });
-        const next = await exchange("New conversation.");
+        const next = await exchange("Start over.");
         assert.deepEqual([next.includes("HOME-MARKER-ONE"), next.includes("HOME-MARKER-TWO")], [false, true], "the last edit is the one a brain gets");
         fs.writeFileSync(path.join(homeFolder, "AGENTS.md"), "x".repeat(8193));
         fs.writeFileSync(path.join(homeFolder, "memory/MEMORY.md"), "m".repeat(4097));
@@ -2012,7 +2017,11 @@ async function cases(kit, server, only = null, mutation = false) {
         release(w);
         server.replies.push(text("Stopped."));
         const body = await requested(w, first + 2, "the request after barge-in");
-        assert.deepEqual(body.messages.slice(1).map(message => [message.role, message.content]), closed ? [["user", "Stop there."]] : [
+        if (closed) {
+            assert.equal(user(body).length, 1);
+            assert.match(user(body)[0], /What time is it\?.*answer.*Stop there\./s);
+            assert.doesNotMatch(user(body)[0], /Hello|noon|interrupted/);
+        } else assert.deepEqual(body.messages.slice(1).map(message => [message.role, message.content]), [
             ["user", "What time is it?"], ["assistant", "Hello there. The time is noon."],
             ["user", heardOnly("Hello") + "\n\nStop there."]], "the brain is told exactly the heard prefix");
         assert.deepEqual(control.spoken.slice(0, 2), ["Hello there.", "The time is noon."]);
@@ -2292,18 +2301,24 @@ async function cases(kit, server, only = null, mutation = false) {
         const fleetTools = body => body.tools.map(tool => tool.function.name).filter(name => name.startsWith("fleet_"));
         const first = await say(w, utterance("What time is it?"));
         assert.deepEqual(fleetTools(await requested(w, first + 1, "the first turn")), ["fleet_request"], "the main offers its session's mailbox");
+        if (!closed) server.replies.push(calls({ id: "route_read", name: "clipboard_read", arguments: {} }));
         server.replies.push(text("Noon."));
         await until(() => w.s().turn.kind === "none", "the first turn completes");
         await playOut(w);
         if (closed) {
             w.advanceRunner(w.s().quiet.deadline - w.runnerNow());
-            await until(() => w.s().conversation.kind === "ended", "close suspends the old fleet offer");
+            await until(() => w.s().conversation.kind === "ended", "close retires the old fleet offer");
         }
         route.main = false;
         const second = await say(w, utterance("Ask my fleet."));
         assert.deepEqual(fleetTools(await requested(w, second + 1, "the second turn")), ["fleet_forward"], "a satellite offers the forward");
-        server.replies.push(text(""));
+        server.replies.push(text("New route answer."));
         await until(() => w.s().turn.kind === "none", "the second turn completes");
+        if (!closed) {
+            const followup = await afterClose(w);
+            assert.match(followup, /Ask my fleet\..*New route answer\..*And next\?/s);
+            assert.doesNotMatch(followup, /clipboard words|Noon/);
+        }
         assert.deepEqual(w.faults, []);
     }, { route });
     }
@@ -2648,14 +2663,18 @@ async function cases(kit, server, only = null, mutation = false) {
         await settled(() => w.s().turn.kind === "none" && w.s().playback.kind !== "idle", faulted, "the second reply speaks");
         await playOut(w);
         const third = await say(w, utterance("Thanks."));
-        server.replies.push(text(""));
+        server.replies.push(text("I saw focused late."));
         assert.equal(user(await requested(w, third + 1, "the third request")).at(-1),
             "[late result] Your interrupted call windows.focus ended completed: focused late\n\nThanks.",
             "the real outcome reaches the next user turn");
         await settled(() => w.s().turn.kind === "none", faulted, "the third reply completes its turn");
+        await playOut(w);
         const fourth = await say(w, utterance("Bye."));
         server.replies.push(text(""));
         assert.equal(user(await requested(w, fourth + 1, "the fourth request")).at(-1), "Bye.", "once");
+        const followup = await afterClose(w);
+        assert.match(followup, /Wait\..*Waiting\..*Thanks\..*answer.*And next\?/s);
+        assert.doesNotMatch(followup, /focused late/);
         assert.deepEqual(w.faults, []);
     }, { holdTools: true, route: replacedRoute });
 
@@ -2802,7 +2821,7 @@ async function cases(kit, server, only = null, mutation = false) {
         await playOut(w);
         if (closed) {
             w.advanceRunner(w.s().quiet.deadline - w.runnerNow());
-            await until(() => w.s().capture.kind === "closed" && w.s().brain.kind === "closed", "quiet expiry suspends the brain");
+            await until(() => w.s().capture.kind === "closed" && w.s().brain.kind === "closed", "quiet expiry retires the brain");
         }
         const epoch = w.s().history.epoch;
         w.runner.dispatch({ type: "new-conversation" });
@@ -2827,7 +2846,8 @@ async function cases(kit, server, only = null, mutation = false) {
         const second = await say(w, utterance("What did I say?"));
         server.replies.push(text(""));
         const body = await requested(w, second + 1, "the request after the change");
-        assert.deepEqual(user(body), ["What did I say?"], "old context does not cross the change");
+        assert.match(user(body).at(-1), /Remember blue/);
+        assert.ok(user(body).at(-1).endsWith("What did I say?"));
         assert.equal(control.opened[1].recipients.brain.account, "other-account");
     });
 
@@ -2945,7 +2965,8 @@ async function cases(kit, server, only = null, mutation = false) {
         server.replies.push(calls({id: "call_3", name: "clipboard_read", arguments: {}}), text(""));
         await w.observed(() => w.s().approval.kind === "held", "new conversation asks again");
         assert.equal(server.requests.length, third + 1, "the fresh question can leave before its clipboard result is granted");
-        assert.deepEqual(user(server.requests[third].body), ["Read it in a new conversation."]);
+        assert.match(user(server.requests[third].body).at(-1), /Read my clipboard/);
+        assert.doesNotMatch(JSON.stringify(server.requests[third].body), /clipboard words/i);
         w.runner.dispatch({type: "confirm", gen: h.gen, id: h.id, digest: h.digest, source: "key"});
         assert.equal(w.s().approval.kind, "held", "stale grant answer is refused");
     }, {fixture: {recipients: [{kind: "network", provider: "scripted-voice", account: "fixture", origin: "http://192.0.2.1:9"}]}});
@@ -3138,16 +3159,20 @@ async function cases(kit, server, only = null, mutation = false) {
     // The fortieth turn retains all context. The next starts fresh and
     // preserves the attempted message under the new transcript epoch.
     await run("context-bound", async w => {
+        w.router.register("memory", { commands: [], timeoutMs: 1000, cancellable: false,
+            start(call, done) { done({ outcome: "completed", content: "Monday at nine" }); } });
         for (let index = 1; index <= 40; index++) {
-            const before = await say(w, utterance("turn " + index));
+            const before = await say(w, utterance(index === 1 ? "What is on my calendar?" : "turn " + index));
+            if (index === 1) server.replies.push(calls({ id: "calendar", name: "memory_search", arguments: { query: "Calendar" } }));
             server.replies.push(text(""));
-            const body = await requested(w, before + 1, "turn " + index);
+            const body = await requested(w, before + (index === 1 ? 2 : 1), "turn " + index);
             assert.equal(user(body).length, index, "context survives through the allowed turn");
+            assert.ok(body.messages.some(message => message.role === "tool" && message.content === "Monday at nine"));
             await until(() => w.s().turn.kind === "none", "turn " + index + " completes");
         }
         const epoch = w.s().history.epoch;
         const before = await say(w, utterance("one more"));
-        server.replies.push(text(""));
+        server.replies.push(text("Independent answer."));
         const body = await requested(w, before + 1, "attempted turn after automatic reset");
         assert.deepEqual(user(body), ["one more"], "only the attempted next turn reaches the fresh brain");
         assert.equal(w.s().conversation.kind, "active");
@@ -3155,6 +3180,9 @@ async function cases(kit, server, only = null, mutation = false) {
         assert.deepEqual({ ...w.s().history }, { kind: "reset", epoch: epoch + 1, reason: "turn-limit" });
         assert.equal(w.captions.filter(row => row[1] === "user" && row[2] === "final" && row[4] === "one more").length, 2,
             "the reset republishes the attempted user turn");
+        const followup = await afterClose(w);
+        assert.match(followup, /one more.*Independent answer\..*And next\?/s);
+        assert.doesNotMatch(followup, /Monday at nine/);
     });
 
     // Playback backpressure pauses the brain stream; no sentence is dropped.
@@ -3636,13 +3664,13 @@ async function cases(kit, server, only = null, mutation = false) {
             await playOut(w);
             const epoch = w.s().history.epoch;
             w.advanceRunner(w.s().quiet.deadline - w.runnerNow());
-            await until(() => w.s().brain.kind === "closed", "quiet expiry preserves the history");
+            await until(() => w.s().brain.kind === "closed", "quiet expiry closes the brain");
             await say(w, utterance("Now ask about the build."));
-            assert.equal(w.s().history.epoch, epoch);
+            assert.equal(w.s().history.epoch, epoch + 1);
         }
         server.replies.push(calls({ id: "forward", name: "fleet_forward", arguments: { text: "Check the build." } }), text("Sent."));
         const body = await requested(w, first + 2 + (tool ? 1 : 0) + (resume ? 1 : 0), "the request reaches Jarvis without a sending card");
-        if (resume) assert.ok(body.messages.some(message => message.role === "tool" && message.content === content));
+        if (resume) assert.equal(JSON.stringify(body).includes(content), false);
         await until(() => w.s().turn.kind === "none", "the request finishes");
         await playOut(w);
         assert.ok(sent.request.ref);
@@ -3652,7 +3680,7 @@ async function cases(kit, server, only = null, mutation = false) {
         const from = control.spoken.length;
         w.tasks.voice.answer(answer, { gen: w.s().gen, current: () => true, spoken() {}, open() {} });
         await w.observed(() => w.s().approval.kind === "held" || control.spoken.length > from, "the answer reaches the release judge");
-        if (tool) {
+        if (tool && !resume) {
             assert.equal(w.s().approval.purpose, "release");
             assert.equal(w.s().approval.text, "Jarvis has answered. May scripted-voice read it to you?");
             await playOut(w);
@@ -5070,8 +5098,8 @@ async function groupPlants(root, server, mine, last) {
         ["replies-dropped", "try { return c.plan.brain.guidance.withHome(folder, replies()); }", "try { return c.plan.brain.guidance.withHome(folder); }", "home-text"],
         ["router-offers", "c.brainOwner.value.start({ instructions: c.guidance.instructions, tools });", "c.brainOwner.value.start({ instructions: c.guidance.instructions, tools: [] });", "turn-loop"],
         ["heard-omitted", "if (c.heard !== null) items.push(heardItem(c.heard));", "", "barge-in"],
-        ["heard-once", "                    c.heard = null;\n                    items.push(...c.results);",
-            "                    items.push(...c.results);", "barge-in"],
+        ["heard-once", "                    c.heard = null;\n                    if (c.results.length !== 0) c.toolHistory = true;",
+            "                    if (c.results.length !== 0) c.toolHistory = true;", "barge-in"],
         ["full-reply-heard", 'heard(c, turn, report === null || flushedLine ? "" : report.heardText);',
             'heard(c, turn, "Hello there. The time is noon.");', "barge-in"],
         ["cancel-heard", '            if (c.live === null && turn.relay === null) heard(c, turn, "");\n', "", "cancel-thinking"],
@@ -5091,7 +5119,7 @@ async function groupPlants(root, server, mine, last) {
         ["fleet-line-absent", "CALL_LINES[tool]?.", "CALL_LINES[tool === 'fleet.request' ? '' : tool]?.", "fleet-request-completed-silent"],
         ["remember-line-absent", "result.line ?? value.outcome", "value.outcome", "fleet-forward-remember-delivered"],
         ["fleet-route-kept", "fleetRoute(router.offer()) !== c.fleet", "false", "fleet-route"],
-        ["fleet-resume-route-kept", "fleetRoute(router.offer()) !== c.fleet", "c.owner === e.owner && fleetRoute(router.offer()) !== c.fleet", "fleet-route-resume"],
+        ["fleet-route-retains-tool-history", "        c.toolHistory = false;", "        void c.toolHistory;", "fleet-route"],
         ["fixed-line-repeated", "            if (turn.fixed.has(key)) return;\n", "", "screen-signed-out"],
         ["silent-completion", "if (!turn.speaking && !turn.replyStarted && turn.completion !== undefined)", "if (false)", "completion-silent"],
         ["fleet-line-early", "            if (!fromCall && key === HANDOFF_KEY) return;\n", "", "fleet-request-before-and-after"],
@@ -5109,9 +5137,9 @@ async function groupPlants(root, server, mine, last) {
             'transcribe(frames, { detect: false })', "toggle-turns"],
         ["speech-gates-brain", '                        clearProgress(turn);\n                        turn.phase = "done";\n                        c.turn = null;\n                        turn.speech?.end();\n                        concluded(c, turn);',
             '                        clearProgress(turn);\n                        turn.phase = "done";\n                        c.turn = null;\n                        turn.speech?.end();\n                        await new Promise(resolve => turn.speech.readable.once("close", resolve));\n                        concluded(c, turn);', "long-speech"],
-        ["net-not-closed", "        c.retired.clear();\n        c.net.close();\n        retired = { gen: c.gen, closed: quiet, context: c };",
-            "        c.retired.clear();\n        retired = { gen: c.gen, closed: quiet, context: c };", "conversation-end"],
-        ["observe-teardown", "if (conversation !== null && (s.gen !== conversation.gen || s.conversation.kind === \"ended\")) end(!changedHistory);", "void s;", "settings-change"],
+        ["net-not-closed", "        c.retired.clear();\n        c.net.close();",
+            "        c.retired.clear();", "conversation-end"],
+        ["observe-teardown", "if (conversation !== null && (s.gen !== conversation.gen || s.conversation.kind === \"ended\")) end();", "void s;", "settings-change"],
         ["tap-empty-invented-speech", 'if (!answerHeld(answer, text)) utterance.collection?.done("final", text);',
             'if (!answerHeld(answer, text)) utterance.collection?.done("final", text || "invented speech");', "held-tap-empty"],
         ["after-tool-rule", "...(after === null ? {} : { instructions: after }),", "", "tool-round"],
@@ -5119,9 +5147,6 @@ async function groupPlants(root, server, mine, last) {
         ["images-ready", 'return current.kind === "ready" && current.brain.provider.images;', "return true;", "screen-image"],
         ["context-rollover-disabled", "c.turns >= HISTORY_TURNS", "false", "context-bound"],
         ["context-rollover-early", "const HISTORY_TURNS = 40;", "const HISTORY_TURNS = 39;", "context-bound"],
-        ["history-retention-disabled", "end(!changedHistory);", "end(false);", "history-resume-release"],
-        ["history-reset-retained", "function forgetBrain() {\n", "function forgetBrain() {\n        return;\n", "history-reset-closed"],
-        ["history-consent-skipped", "if (c.historyLabels.size !== 0) {", "if (false) {", "history-resume-release"],
         ["readable-backpressure", "if (!readable.push(step.value)) await wanted.wait();", "readable.push(step.value);", "backpressure"],
         ["collection-loses-keyed-cause", 'if (bound) collection.failed(reason);', 'if (bound) collection.failed("provider-disconnected");', "partial-revision"],
         ["partial-revision", "event.rev <= rev", "false", "partial-revision"],
@@ -5132,8 +5157,8 @@ async function groupPlants(root, server, mine, last) {
         ["audit-skipped", 'const result = audit.before(event, start);\n        if (result.kind !== "started") fail("audit-write");\n        return result.value;',
             "const result = audit.before(event, () => {});\n        void result;\n        return start();", "audit-refusal-line"],
         ["caption-dropped", "        caption(c, turn, sentence);\n", "", "turn-loop"],
-        ["caption-final", '                        clearProgress(turn);\n                        turn.phase = "done";\n                        c.turn = null;\n                        turn.speech?.end();\n                        concluded(c, turn);\n                        turn.done("brain-done");',
-            '                        clearProgress(turn);\n                        turn.phase = "done";\n                        c.turn = null;\n                        turn.speech?.end();\n                        turn.done("brain-done");', "turn-loop"],
+        ["caption-final", "                        concluded(c, turn);\n                        remember(c, turn, turn.resendText);",
+            "                        remember(c, turn, turn.resendText);", "turn-loop"],
         ["caption-separator", "        if (turn.caption.length + 1 >= captionLimit) concluded(c, turn);\n", "", "caption-segments"],
         ["caption-bound", "const room = captionLimit - turn.caption.length;", "const room = Infinity;", "caption-segments"],
         ["caption-failure-final", "        concluded(c, turn);\n        const reason = keyed(error);", "        const reason = keyed(error);", "caption-segments"],
@@ -5164,14 +5189,13 @@ async function groupPlants(root, server, mine, last) {
         ["dictation-refusal-unheard", "            failedInput(result.cause);", "            void result;", "dictation-held-failure-failed"],
         ["dictation-held-completion-lost", '            else if (answer !== null) {', '            else if (answer !== null && !sink.destroyed) {', "dictation-held-failure-terminal"],
         ...["failed-turn-fresh-brain", "failover-exhausted-starts-primary"].map(scenario => ["failed-turn-keeps-brain-" + scenario,
-            '        freshBrain(c);\n        done("brain-failed", { reason, restart });', '        done("brain-failed", { reason, restart });', scenario]),
+            '        freshBrain(c);\n        done("brain-failed", { reason, restart });',
+            '        c.brainOwner.value = null;\n        clearBrainHistory(c);\n        done("brain-failed", { reason, restart });', scenario]),
         ["failover-resend-uncounted", "                        c.turns++;\n                        void respond(", "                        void respond(", "failover-resend-history-bound"],
         ["first-turn-create-escapes", "                let opened;\n                try { opened = openBrain(c, e.owner, done); }\n                catch (error) {\n"
             + "                    const reason = keyed(error);\n                    faulted(c, done, reason, unrestarted(reason));\n                    return;\n                }\n"
             + "                if (!opened) return;", "                if (!openBrain(c, e.owner, done)) return;", "first-turn-create-refused"],
         ["restart-after-routed-call", "|| turn.routed === true ", "", "restart-none-after-tool"],
-        ["restart-after-confirmed-release", "c.turn.op === pending.identity.op) c.turn.released = true;", "c.turn.op === pending.identity.op) void c.turn;",
-            "restart-none-after-release"],
         ["restart-unanswered-brain", "                    answered.add(answering);\n", "", "restart-after-answered-exit"],
         ["restart-loopback-remote", 'remote: recipient.kind === "network" && !Net.endpoint(recipient.origin).loopback',
             'remote: recipient.kind === "network" && Net.endpoint(recipient.origin).loopback', "restart-none-loopback-request"],
@@ -5483,7 +5507,8 @@ async function groupToggleSpeech(root, server) {
     for (const { setting, account: provider, base } of REFUSED_VOICES) {
         const accounts = { ...elevenAccounts, resolve: id => ({ id, provider, source: { kind: "keyring",
             reference: { provider, account: id, origin: new URL(base.replace("wss:", "https:")).origin } } }) };
-        for (const scenario of ["press", "finished", "unfinished", "joined", "long", "send-in-noise", "noise-after-the-send"]) {
+        for (const scenario of ["press", "finished", "unfinished", "joined", "long", "send-in-noise", "noise-after-the-send",
+            "reset", "prefix", "stop-reset-held", "stop-reset-soon"]) {
             let events, sink;
             const answers = [];
             adapters[setting].create = () => ({
@@ -5522,7 +5547,49 @@ async function groupToggleSpeech(root, server) {
                 const where = setting + " " + scenario;
                 w.runner.dispatch({ type: "talk-down" });
                 w.advanceRunner(1000);
+                if (scenario.startsWith("stop-reset-")) {
+                    const prior = server.requests.length;
+                    server.replies.push(text("Monday is free."));
+                    say("prior", "What about Monday?");
+                    await requested(w, prior + 1, "the earlier question reaches the brain");
+                    w.advanceRunner(1500);
+                    await until(() => w.s().turn.kind === "none", "the earlier answer completes");
+                    w.runner.dispatch({ type: "close" });
+                    w.runner.dispatch({ type: "talk-down" });
+                }
                 const first = server.requests.length;
+                if (scenario === "reset" || scenario === "prefix" || scenario.startsWith("stop-reset-")) {
+                    say("first", "New conversation.");
+                    events.inputEnded({ capture: w.s().capture.op, empty: false });
+                    const epoch = w.s().history.epoch;
+                    w.advanceRunner(scenario === "stop-reset-held" ? 100 : 1000);
+                    assert.equal(w.s().history.epoch, epoch, where + ": waits for the pause");
+                    if (scenario.startsWith("stop-reset-")) {
+                        assert.equal(w.s().sending.kind, scenario === "stop-reset-held" ? "held" : "soon");
+                        w.runner.dispatch({ type: "stop" });
+                        w.advanceRunner(1500);
+                        w.advanceRunner(0);
+                        assert.equal(w.s().history.epoch, epoch, where + ": Stop cancels the reset");
+                        assert.equal(w.s().conversation.kind, "active");
+                        assert.equal(w.s().sending.kind, "none");
+                        assert.equal(server.requests.length, first);
+                        say("followup", "And Tuesday?");
+                        const request = user(await requested(w, first + 1, "the follow-up after Stop")).at(-1);
+                        assert.match(request, /What about Monday\?.*And Tuesday\?/s);
+                        assert.doesNotMatch(request, /New conversation/);
+                    } else if (scenario === "prefix") {
+                        say("second", "Is that a command?");
+                        const body = await requested(w, first + 1, "the joined words");
+                        assert.deepEqual(user(body), ["New conversation. Is that a command?"]);
+                        assert.equal(w.s().history.epoch, epoch);
+                    } else {
+                        w.advanceRunner(500);
+                        assert.equal(w.s().history.epoch, epoch + 1);
+                        assert.equal(w.s().conversation.kind, "active");
+                        assert.equal(server.requests.length, first);
+                    }
+                    continue;
+                }
                 const words = ["press", "finished", "noise-after-the-send"].includes(scenario) ? "What time is it?" : "Tell me about the";
                 say("first", words);
                 events.inputEnded({ capture: w.s().capture.op, empty: false });
@@ -6513,7 +6580,219 @@ async function groupQuestions(root, server) {
 const parts = (name, run, count) => Object.fromEntries(Array.from({ length: count }, (_, part) => [name + "-" + (part + 1),
     (root, server) => run(root, server, rows => rows.filter((_, row) => row % count === part), part === count - 1)]));
 
-const GROUPS = Object.freeze({ selection: groupSelection, cases: groupCases, ...parts("daemon-speech", groupDaemonSpeech, 2),
+// Read the next request at the provider, including items the driver joins
+// into one user message. The call notice follows Session's published state.
+async function groupContinuation(root, server) {
+    const kit = Fixture.copy(root);
+    const hour = 60 * 60 * 1000;
+    const turn = async (w, words, reply = "Okay.") => {
+        const before = server.requests.length;
+        server.replies.push(text(reply));
+        w.runner.dispatch({ type: "say", text: words });
+        const body = await requested(w, before + 1, words, () => w.s().turn.kind === "none");
+        await until(() => w.s().turn.kind === "none", "answer completes");
+        await playOut(w);
+        assert.deepEqual(w.failed, []);
+        return user(body).at(-1);
+    };
+    const close = w => w.runner.dispatch({ type: "close" });
+    const check = async (test, options = {}, copied = kit) => {
+        Fixture.reset();
+        const w = rig(copied, server, options);
+        try { await test(w); }
+        finally { await w.close(); await dropConnections(server); }
+    };
+    const locked = async w => {
+        await turn(w, "Which day is free?", "Monday.");
+        close(w);
+        const snapshot = { type: "snapshot", engine: w.s().engine.kind, settings: w.s().settings, configured: true };
+        w.runner.dispatch({ ...snapshot, locked: true });
+        w.advanceRunner(hour);
+        const count = server.requests.length;
+        w.runner.dispatch({ type: "say", text: "While locked." });
+        assert.deepEqual([server.requests.length, w.notices, w.s().conversation.kind], [count, [], "ended"]);
+        w.runner.dispatch({ ...snapshot, locked: false });
+        const request = await turn(w, "And what about Tuesday?");
+        assert.match(request, /Which day is free\?.*Monday\..*And what about Tuesday\?/s);
+        assert.deepEqual(w.notices, [[w.s().gen, "active", "continued"]]);
+        await turn(w, "And Friday?");
+        assert.equal(w.notices.length, 1);
+    };
+    await check(locked);
+    // Audio can flush a completed answer without calling the natural
+    // completion port. The next conversation still needs the question.
+    for (const ending of ["stop", "interrupt", "close", "tool"]) await check(async w => {
+        const first = server.requests.length;
+        const question = "What is on my calendar Monday?";
+        let late;
+        const start = w.audio.playbackPort.start;
+        w.audio.playbackPort.start = (e, done, failed) => {
+            if (e.kind === "playback-start" && w.s().playback.kind === "playing") late = done;
+            return start(e, done, failed);
+        };
+        if (ending === "tool") server.replies.push(calls({ id: "old_read", name: "clipboard_read", arguments: {} }));
+        server.replies.push(text("Hello there. ", "The clipboard says blue."));
+        w.runner.dispatch({ type: "say", text: question });
+        await requested(w, first + (ending === "tool" ? 2 : 1), "the answer starts");
+        await until(() => w.s().turn.kind === "none", "the model finishes before the cut");
+        await replyPlays(w, "the answer owns playback");
+        await feeding(w, 2 * Fixture.WORD_FRAMES);
+        await advance(w, 6);
+        assert.equal(w.s().playback.kind, "playing");
+        w.runner.dispatch({ type: ending === "tool" ? "close" : ending });
+        await until(() => w.s().playback.kind === "idle", "Audio acknowledges the flush");
+        assert.equal(w.audio.lastPlayback.heardText, "Hello");
+        if (ending === "stop") assert.equal(w.s().conversation.kind, "active");
+        if (ending !== "close" && ending !== "tool") close(w);
+        const request = await turn(w, "And what about Tuesday?");
+        assert.match(request, /What is on my calendar Monday\?.*answer.*And what about Tuesday\?/s, ending);
+        assert.doesNotMatch(request, /Hello|clipboard|blue|old_read|interrupted/i, ending);
+        assert.deepEqual(w.notices, [[w.s().gen, "active", "continued"]]);
+        // A retired player's completion cannot promote the omitted answer.
+        late();
+        close(w);
+        const later = await turn(w, "And Wednesday?");
+        assert.doesNotMatch(later, /Hello|clipboard|blue|old_read|interrupted/i, ending);
+        assert.equal(later.match(/calendar Monday/g).length, 1);
+    });
+    await check(async w => {
+        for (let i = 1; i <= 9; i++) {
+            await turn(w, "Question " + i, "Reply " + i);
+            if (i === 5) close(w);
+            w.advanceRunner(hour / 6);
+        }
+        close(w);
+        const request = await turn(w, "Which one?");
+        assert.deepEqual(request.match(/(?:Question|Reply) \d+/g),
+            Array.from({ length: 8 }, (_, index) => ["Question " + (index + 2), "Reply " + (index + 2)]).flat());
+        close(w);
+        w.advanceRunner(10 * hour + 40 * 60 * 1000);
+        const later = await turn(w, "Which next?");
+        assert.doesNotMatch(later, /Question 2|Reply 2/);
+        assert.match(later, /Question 3.*Reply 3.*Which one\?/s);
+        close(w);
+        w.advanceRunner(12 * hour);
+        assert.equal(await turn(w, "Start here."), "Start here.");
+        assert.equal(w.notices.length, 3);
+    });
+    await check(async w => {
+        await turn(w, "Remember purple.");
+        close(w);
+        const before = server.requests.length;
+        const epoch = w.s().history.epoch;
+        await say(w, utterance("New conversation."));
+        await until(() => quietTurn(w), "spoken reset completes");
+        assert.equal(server.requests.length, before);
+        assert.equal(w.s().history.epoch, epoch + 1);
+        assert.equal(await turn(w, "Which color?"), "Which color?");
+        assert.deepEqual(w.notices, []);
+    });
+    for (const [tool, args, content] of [
+        ["memory_search", { query: "Calendar" }, "Monday at nine"],
+        ["vision_screen", {}, "screen text"],
+        ["browser", { command: "read", args: {} }, "web page words"],
+        ["files_read", { path: path.join(process.env.HOME, "calendar") }, "fixture deleted"]
+    ]) await check(async w => {
+        if (tool === "memory_search" || tool === "browser")
+            w.router.register(tool === "memory_search" ? "memory" : "browser", { commands: tool === "browser" ? ["agent-browser"] : [], timeoutMs: 1000, cancellable: false,
+                start(call, done) { done({ outcome: "completed", content }); } });
+        const before = server.requests.length;
+        server.replies.push(calls({ id: "old_call", name: tool, arguments: args }), text("Result " + content + "."));
+        w.runner.dispatch({ type: "say", text: "What is on my calendar Monday?" });
+        const result = await requested(w, before + 2, tool, () => w.s().turn.kind === "none");
+        assert.ok(JSON.stringify(result).includes(content), tool);
+        await until(() => w.s().turn.kind === "none", "tool reply completes");
+        await playOut(w);
+        await turn(w, "What did you say?", "Again " + content + ".");
+        close(w);
+        const request = await turn(w, "And what about Tuesday?");
+        assert.match(request, /What is on my calendar Monday\?.*answer.*What did you say\?.*answer.*And what about Tuesday\?/s);
+        assert.equal(request.includes(content), false);
+        assert.doesNotMatch(request, /old_call|Again |Result |89504e47|iVBOR/);
+    }, { filesExecutor: true, actionApproval: true });
+    await check(async w => {
+        await turn(w, "What was the code?", "sk-abcdefghijklmnop.");
+        close(w);
+        control.recipients = [{ kind: "network", provider: "scripted-voice", account: "remote", origin: "http://192.0.2.1:9" }];
+        w.configure({ ...w.s().settings, model: "other-model", voice: "other" });
+        const request = await turn(w, "How about tomorrow?");
+        assert.match(request, /What was the code\?.*answer.*How about tomorrow\?/s);
+        assert.doesNotMatch(request, /abcdefghijklmnop/);
+        assert.equal(server.requests.at(-1).body.model, "other-model");
+        assert.equal(control.opened.at(-1).recipients.offline, false);
+        assert.deepEqual(w.notices, [[w.s().gen, "active", "continued"]]);
+        close(w);
+        w.configure({ ...w.s().settings, home: "/another" });
+        assert.equal(await turn(w, "New home."), "New home.");
+    });
+    // A real OpenAI driver with a stand-in fetch reads the request after
+    // both model and voice change. Its tool body must stay on the old route.
+    const { ownReference } = require(path.join(kit.folder, "backend/Secrets.js"));
+    const reference = ownReference("openai", "fixture", "https://api.openai.com");
+    const accounts = {
+        secrets: { revision: () => "fixture", lookup: () => Buffer.from("synthetic") },
+        choose(id) {
+            return { kind: "accepted", account: id === "cloud"
+                ? { id, provider: "openai", model: "cloud-model", source: { kind: "keyring", reference } }
+                : { id, provider: "ollama", model: "local-model", source: { kind: "local", origin: "http://127.0.0.1:" + PORT } } };
+        }
+    };
+    await check(async w => {
+        const before = server.requests.length;
+        server.replies.push(calls({ id: "private_clip", name: "clipboard_read", arguments: {} }), text("The clipboard says blue."));
+        w.runner.dispatch({ type: "say", text: "What is on my clipboard?" });
+        const result = await requested(w, before + 2, "local clipboard response");
+        assert.equal(result.messages.find(m => m.role === "tool").content, "clipboard words");
+        await until(() => w.s().turn.kind === "none", "local answer completes");
+        await playOut(w);
+        close(w);
+        const original = global.fetch;
+        const sent = [];
+        const Policy = require(path.join(kit.folder, "backend/Policy.js"));
+        const judge = Policy.release;
+        const releases = [];
+        Policy.release = (item, recipients, grants) => {
+            if (typeof item.content === "string" && item.content.includes("Has it changed?"))
+                releases.push({ item, recipients });
+            return judge(item, recipients, grants);
+        };
+        global.fetch = async (url, request) => {
+            assert.equal(url, "https://api.openai.com/v1/chat/completions");
+            sent.push(JSON.parse(request.body));
+            return new Response(text("Please check again.").map(frame => Frames.encode(frame, "openai")).join(""),
+                { headers: { "content-type": "text/event-stream" } });
+        };
+        try {
+            control.recipients = [{ kind: "network", provider: "scripted-voice", account: "new-voice", origin: "http://192.0.2.1:9" }];
+            w.configure({ ...w.s().settings, brain: "cloud", model: "cloud-model", voice: "other" });
+            w.runner.dispatch({ type: "say", text: "Has it changed?" });
+            await until(() => w.s().turn.kind === "none", "cloud answer completes");
+            assert.deepEqual(w.failed, []);
+            assert.equal(sent.length, 1);
+            assert.equal(sent[0].model, "cloud-model");
+            assert.match(user(sent[0]).at(-1), /What is on my clipboard\?.*answer.*Has it changed\?/s);
+            assert.doesNotMatch(JSON.stringify(sent[0]), /private_clip|clipboard words|clipboard says blue/);
+            const release = releases.find(entry => entry.item.content === JSON.stringify(sent[0]));
+            assert.deepEqual(release.item.labels, ["speech", "desktop"]);
+            assert.equal(release.recipients.brain.provider, "openai");
+            assert.equal(release.recipients.speech[0].provider, "scripted-voice");
+            assert.ok(releases.some(entry => entry.item.content.includes("What is on my clipboard?")
+                && entry.recipients === release.recipients));
+        } finally { global.fetch = original; Policy.release = judge; }
+    }, { accounts });
+    const state = fs.mkdtempSync(path.join(root, "restart-"));
+    await check(async w => { await turn(w, "Before restart."); close(w); }, { state });
+    await check(async w => {
+        assert.equal(await turn(w, "After restart."), "After restart.");
+        assert.deepEqual(w.notices, []);
+    }, { state });
+    const missing = Fixture.copy(root, [["const items = previousWords(c);", "const items = [];"]]);
+    await assert.rejects(() => check(locked, {}, missing), assert.AssertionError);
+    console.log("control=earlier-words-omitted detected");
+    return 1;
+}
+
+const GROUPS = Object.freeze({ selection: groupSelection, cases: groupCases, continuation: groupContinuation, ...parts("daemon-speech", groupDaemonSpeech, 2),
     "daemon-loading": groupDaemonLoading, ...parts("plants", groupPlants, 5), tasks: groupTasks,
     ...parts("elevenlabs", groupElevenLabs, 2), "toggle-speech": groupToggleSpeech, corrections: groupCorrections, questions: groupQuestions });
 

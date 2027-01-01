@@ -645,6 +645,74 @@ voiceFaultControls();
     assert.notEqual(notices[0].message, notices[1].message, "automatic reset explains its different cause");
 }
 
+// A continuation belongs to the call that used the earlier words. Its
+// button must never reset a replacement call or an already reset history.
+{
+    const service = fs.readFileSync(path.join(dir, "Service.qml"), "utf8");
+    const notices = [];
+    const intents = [];
+    const ctx = vm.createContext({
+        View: load(path.join(dir, "WidgetView.js")),
+        shell: { notify: { send: (options, done) => {
+            notices.push({ options: copy(options), done });
+            return "ok";
+        } } },
+        childSerial: 1, child: { running: true }, lifetime: { kind: "ready" }, cause: "",
+        locked: false, lockObservation: () => ctx.locked,
+        sessionState: { gen: 4, conversation: { kind: "active", purpose: "conversation" }, history: { epoch: 2 } },
+        sendIntent: name => intents.push(name)
+    });
+    for (const name of ["notice", "newConversation", "callNotice"]) {
+        const method = service.match(new RegExp("^    function " + name + "\\(.*\\) \\{\\n[\\s\\S]*?^    \\}", "m"));
+        assert.ok(method, name + " is a service method");
+        vm.runInContext(method[0], ctx);
+    }
+    const continued = { reason: "continued", gen: 4 };
+    ctx.callNotice({ reason: "unbroken", gen: 5 });
+    assert.deepEqual(notices.pop().options, copy(ctx.View.callClosedNotice()), "the sound limit still explains the close");
+    ctx.callNotice({ ...continued, gen: 3 });
+    ctx.sessionState.conversation.kind = "ended";
+    ctx.callNotice(continued);
+    ctx.sessionState.conversation.kind = "active";
+    ctx.locked = true;
+    ctx.callNotice(continued);
+    ctx.locked = false;
+    assert.equal(notices.length, 0, "a retired call or locked session shows no continuation");
+
+    ctx.callNotice(continued);
+    assert.equal(notices.length, 1);
+    const { options, done } = notices.pop();
+    assert.equal(options.transient, true);
+    assert.equal(options.tone, "info");
+    assert.ok(Object.hasOwn(Lucide.ICONS, options.icon));
+    assert.equal(options.actions.length, 1);
+    const [action] = options.actions;
+    assert.equal(action.label, "New conversation");
+    done("", "delivered");
+    done("other", "delivered");
+    done(action.id, "failed");
+    ctx.locked = true;
+    done(action.id, "delivered");
+    ctx.locked = false;
+    ctx.childSerial++;
+    done(action.id, "delivered");
+    ctx.childSerial--;
+    ctx.sessionState.gen++;
+    done(action.id, "delivered");
+    ctx.sessionState.gen--;
+    ctx.sessionState.conversation.kind = "ended";
+    done(action.id, "delivered");
+    ctx.sessionState.conversation.kind = "active";
+    ctx.sessionState.history.epoch++;
+    done(action.id, "delivered");
+    assert.deepEqual(intents, [], "only the current unlocked call can act on its notice");
+    ctx.callNotice(continued);
+    const press = notices.pop().done;
+    press(action.id, "delivered");
+    press(action.id, "delivered");
+    assert.deepEqual(intents, ["new-conversation"], "one press uses the existing reset intent");
+}
+
 // Restart presentation keeps the typed category/action, linked recovery and
 // transient notification lifetime. Wording belongs to copy review.
 const KEYED = /(?:brain|net)=|[a-z-]+=[a-z0-9-]/;
@@ -891,7 +959,7 @@ verifyTailscaleRecheck(serviceSource, load(path.join(dir, "WidgetView.js")));
             ["restart line ignores listening", "WidgetView.js", 'action: listening ? "VGS restarted Jarvis. Say your request again." :', 'action: false ? "" :'],
             ["notice ignores listening", "WidgetView.js", '(listening ? "This is a new conversation, so say your request again." : "Your next request starts a new conversation.")', '"Your next request starts a new conversation."'],
             ["notice offers no action", "WidgetView.js", 'actions: [{ id: PROBLEMS_ACTION, label: "Show problems" }]', 'actions: []'],
-            ["notice holds its run after the card", "WidgetView.js", 'icon: "vgs-letter-j", transient: true,', 'icon: "vgs-letter-j",'],
+            ["notice holds its run after the card", "WidgetView.js", 'tone: "warning", icon: "vgs-letter-j", transient: true,', 'tone: "warning", icon: "vgs-letter-j",'],
             ["problems ignore fault rows", "History.js", 'if (row.kind === "fault") return faultProblem(row);', ''],
             ["fault rows say restarted always", "History.js", 'body: row.action === "restarted" ? ', 'body: true ? ']
         ]) {

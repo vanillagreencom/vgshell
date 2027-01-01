@@ -1,7 +1,7 @@
 // One conversation owner: chained speech or duplex delegation to a cloud voice.
 // Session owns identity and deadlines, Audio owns pacing and heard accounting,
 // WireBrain owns history and ToolRouter owns actions. This owner connects them
-// per live generation. D146 retires the brain when the user ends the call.
+// per live generation. D165 retires the brain at every close.
 // Contract: docs/decisions/D089-jarvis-chained-engine-and-heard-prefix.md.
 "use strict";
 const { Readable, Writable } = require("node:stream");
@@ -101,6 +101,8 @@ const PROGRESS_AFTER_MS = 4000;
 // The one sentence a voice preview speaks.
 const PREVIEW_LINE = "This is how I sound when I answer you.";
 const HISTORY_TURNS = 40;
+const EARLIER_EXCHANGES = 8;
+const EARLIER_MS = 12 * 60 * 60 * 1000;
 // Leave the frame at the end of the wait available for a continuation.
 const FRAME_MS = 20;
 // The pause before a recording beside a screen task is tried again after a
@@ -553,42 +555,73 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     // The duplex voices, of any conversation, whose connections still wait
     // for the usage they owe (Realtime.js retire).
     const draining = new Set();
-    let historyEpoch = null;
-    let savedBrain = null;
-    function closeBrainOwner(owner) {
-        owner.value?.close();
-        owner.value = null;
-        owner.pending?.release();
-        owner.pending = null;
+    // REVISIT(D165): Only completed exchanges cross generations. No adapter,
+    // grant, tool result, pending work or heard prefix belongs to this list.
+    const earlier = [];
+    let expiry = null;
+    let selectedHome;
+    let configuredHome;
+    const now = () => clock.wallNow?.() ?? clock.now();
+
+    function expireWords() {
+        if (expiry !== null) clock.clear(expiry);
+        expiry = null;
+        const at = now();
+        while (earlier.length && earlier[0].expires <= at) earlier.shift();
+        if (earlier.length) expiry = clock.set(expireWords, earlier[0].expires - at);
     }
-    function forgetBrain() {
-        if (savedBrain !== null) closeBrainOwner(savedBrain.owner);
-        savedBrain = null;
+    function clearWords() {
+        earlier.length = 0;
+        if (expiry !== null) clock.clear(expiry);
+        expiry = null;
     }
+    function checkHome() {
+        const folder = homePath();
+        if (selectedHome !== folder) clearWords();
+        selectedHome = folder;
+    }
+    function remember(c, turn, words) {
+        if (conversation !== c || turn.stopped || Redact.secret(words)) return;
+        const question = Policy.item(words, ["speech"]);
+        const reply = c.toolHistory || !turn.reply || Redact.secret(turn.reply)
+            ? null : Policy.item(turn.reply, [...turn.labels]);
+        // The brain finished. A flush can now retire the player without a
+        // completion callback, so keep the question and the omission mark
+        // now. Only the matching player's completion can add the reply.
+        const pending = (turn.speaking && state().playback.kind !== "idle") || (c.live !== null && turn.replyStarted);
+        const exchange = { gen: c.gen, expires: now() + EARLIER_MS, question, reply: pending ? null : reply };
+        if (pending && reply !== null) turn.earlier = { exchange, reply };
+        earlier.push(exchange);
+        if (earlier.length > EARLIER_EXCHANGES) earlier.shift();
+        expireWords();
+    }
+    function previousWords(c) {
+        if (c.continued || c.turns !== 0 || earlier.length === 0) return [];
+        checkHome();
+        expireWords();
+        return earlier.filter(exchange => exchange.gen !== c.gen)
+            .map(({ question, reply }) => Policy.earlierWords(question, reply, c.recipients))
+            .filter(item => item !== null);
+    }
+
+    function clearBrainHistory(c) {
+        c.owner = null;
+        c.historyLabels.clear();
+        c.foreign = false;
+        c.toolHistory = false;
+        c.turns = 0;
+        c.heard = null;
+        c.results = [];
+    }
+
     // The conversation's brain closes, and its next turn opens a new one
     // whose history starts again.
     function freshBrain(c) {
-        closeBrainOwner(c.brainOwner);
-        c.owner = null;
-        c.resume = null;
-        c.historyLabels.clear();
-        c.foreign = false;
-        c.turns = 0;
-        c.heard = null;
-        c.prior = null;
-        c.results = [];
+        c.brainOwner.value?.close();
+        c.brainOwner.value = null;
+        clearBrainHistory(c);
     }
-    // The brains that finished a reply, for restartOf's facts.answered. A
-    // retained brain keeps its place across automatic quiet closure.
     const answered = new WeakSet();
-    function historySelection() {
-        return JSON.stringify([homePath(), policy(), plan.entries.map(entry =>
-            [entry.provider, entry.model, entry.effort, entry.account,
-                entry.key === null ? null : keyIdentity(entry.key)]),
-        plan.speech.id, plan.speech.recipients,
-        plan.speech.key === undefined ? null : keyIdentity(plan.speech.key),
-        plan.speech.spoken === undefined ? null : keyIdentity(plan.speech.spoken.key)]);
-    }
     // Conversation cues outlive only their playback operation. A stop cue
     // must never reopen the brain, network transport or microphone.
     let cue = null;
@@ -806,16 +839,15 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
     function open(gen) {
         if (closed) fail("closed");
         if (plan.kind !== "ready") fail("unconfigured");
-        const selection = historySelection();
-        if (savedBrain !== null && savedBrain.selection !== selection) forgetBrain();
+        checkHome();
         const facts = policy();
         // Session keeps its spent restarts for this user conversation, even
         // when the fault closed the brain and discarded its history.
-        const previous = state().failures?.length > 0 ? retired?.context : null;
-        const failedAccounts = savedBrain?.failedAccounts ?? previous?.failedAccounts ?? new Set();
+        const previous = state().failures?.length > 0 ? retired : null;
+        const failedAccounts = previous?.failedAccounts ?? new Set();
         const entry = eligibleEntry(failedAccounts);
         if (entry === -1) fail("no-account");
-        const activePlan = { ...plan, brain: savedBrain?.entry ?? plan.entries[entry] };
+        const activePlan = { ...plan, brain: plan.entries[entry] };
         const recipients = Policy.recipients({ conversation: "jarvis-" + gen, profile: facts.profile,
             cloudVision: facts.cloudVision, brain: activePlan.brain.recipient, speech: activePlan.speech.recipients });
         const net = Net.create(recipients);
@@ -825,24 +857,8 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         const c = { gen, plan: activePlan, entry, recipients, net, retired: new Set(), speech: null, spoken: null, liveOpen: null, brainOwner: { value: null }, guidance: null, owner: null, fleet: "", grants: [], heard: null, relay: null, retried: null, unmatched: null,
             decisions: new Set(), releasePending: null, late: new Map(), results: [], turn: null, last: null,
             collection: null, answerUtterance: null, rev: 0, quiet: Promise.resolve(), live: null, stream: null,
-            turns: 0, historyLabels: new Set(), foreign: false, failedAccounts, resume: null, selection, prior: null, closingPlayback: null,
+            turns: 0, historyLabels: new Set(), foreign: false, failedAccounts, continued: false, toolHistory: false, closingPlayback: null,
             voiceTurn: null, voiceCaption: null, captionFlush: null, change: null, telling: null, explained: null };
-        if (savedBrain !== null) {
-            const saved = savedBrain;
-            savedBrain = null;
-            c.brainOwner = saved.owner;
-            c.plan = { ...activePlan, brain: saved.entry };
-            c.entry = saved.index;
-            c.guidance = saved.guidance;
-            c.fleet = saved.fleet;
-            c.prior = saved.context;
-            c.results = saved.results;
-            c.turns = saved.turns;
-            c.historyLabels = saved.labels;
-            c.foreign = saved.foreign;
-            c.quiet = saved.quiet;
-            c.resume = saved.brain;
-        }
         try {
             const duplex = duplexOf(plan.speech.id);
             if (duplex !== null) {
@@ -882,15 +898,12 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             conversation.speech = daemonOwner(conversation.plan.speech);
         return conversation;
     }
-    // Release generation-owned resources before another can start. A retained
-    // brain stays suspended until its cancellation acknowledges completion.
-    // REVISIT(D121): Revisit retention when exact native context export/import
-    // becomes available without new persistence or retained generation authority.
-    function end(keepHistory = false) {
+    // A close always revokes the program and its bridge. Only cancellation
+    // and playback cleanup can still owe the retired generation a receipt.
+    function end() {
         const c = conversation;
         if (c === null) return;
         log("jarvis: info conversation=closed gen=" + c.gen);
-        const cancelling = c.turn !== null || state().turn.kind === "cancelling" && state().turn.gen === c.gen;
         // observe runs before SessionRunner consumes playback-flush. Keep the
         // old voice's account before release, and wait for Audio's close ack.
         if (state().playback.kind === "flushing" && state().playback.gen === c.gen) {
@@ -898,9 +911,6 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             const quiet = new Promise(resolve => { release = resolve; });
             c.closingPlayback = { turn: c.last, account: cut(c, c.last), release, quiet };
         }
-        // Cancellation owns tool-result closure before the brain is lent to
-        // another live generation. The suspended MCP bridge admits no calls.
-        if (keepHistory && c.turn !== null) brain.cancel({ gen: c.gen, target: c.turn.op }, () => {});
         conversation = null;
         discardVoice(c);
         if (c.change?.timer) clock.clear(c.change.timer);
@@ -917,33 +927,17 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         for (const utterance of [c.collection?.utterance, c.answerUtterance])
             if (utterance) utterance.abort();
         const ownedBrain = c.brainOwner.value;
-        let quiet = ownedBrain === null ? c.quiet : keepHistory
-            ? Promise.all([c.quiet, ownedBrain.suspend()]).then(() => undefined) : ownedBrain.cancel();
-        if (keepHistory && cancelling && ownedBrain !== null && !c.brainOwner.pending && c.owner !== null) {
-            let release;
-            const closed = new Promise(resolve => { release = resolve; });
-            const pending = { gen: c.gen, owner: c.owner, release };
-            c.brainOwner.pending = pending;
-            quiet = Promise.race([quiet, closed]).then(() => {
-                if (c.brainOwner.pending === pending) c.brainOwner.pending = null;
-            });
-        }
+        let quiet = ownedBrain === null ? c.quiet : ownedBrain.cancel();
+        c.brainOwner.value = null;
+        ownedBrain?.close();
         if (c.closingPlayback !== null) quiet = Promise.all([quiet, c.closingPlayback.quiet]).then(() => undefined);
-        if (keepHistory && ownedBrain !== null) {
-            forgetBrain();
-            savedBrain = { brain: ownedBrain, quiet, owner: c.brainOwner, entry: c.plan.brain, index: c.entry, guidance: c.guidance, fleet: c.fleet,
-                context: c.prior ?? c, results: c.results, turns: c.turns, labels: c.historyLabels, foreign: c.foreign,
-                selection: c.selection, failedAccounts: c.failedAccounts };
-        } else {
-            c.brainOwner.value = null;
-            ownedBrain?.close();
-        }
         if (c.plan.speech.lifetime !== "daemon") c.speech.close();
         c.spoken?.close();
         for (const door of c.retired) door.close();
         c.retired.clear();
         c.net.close();
-        retired = { gen: c.gen, closed: quiet, context: c };
+        retired = { gen: c.gen, closed: quiet, failedAccounts: c.failedAccounts,
+            playback: c.closingPlayback === null ? null : c };
         // After the teardown this observation runs, not inside it.
         queueMicrotask(reargue);
     }
@@ -1548,11 +1542,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         c.plan.brain = c.plan.entries[c.entry];
         cancelRelease(c);
         c.late.clear();
-        c.results = [];
-        c.heard = null;
-        c.historyLabels.clear();
-        c.foreign = false;
-        c.turns = 0;
+        clearBrainHistory(c);
         if (c.brainOwner.value !== null) {
             const brain = c.brainOwner.value;
             c.brainOwner.value = null;
@@ -1572,7 +1562,6 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             cloudVision: facts.cloudVision, brain: c.plan.brain.recipient, speech: c.plan.speech.recipients });
         c.net = Net.create(c.recipients);
         c.guidance = null;
-        c.owner = null;
         // The recipient set changes, but the pending reply still belongs to
         // this delegation. Carry its identity, not the old voice's words.
         if (c.live !== null && c.liveOpen !== null)
@@ -1846,6 +1835,10 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         if (voice.pause !== null) clock.clear(voice.pause);
         voice.pause = null;
         voice.soon = voice.waits = false;
+        if (voice.reset && conversation?.voiceTurn === voice && state().gen === voice.capture.gen) {
+            dispatch({ type: "new-conversation" });
+            return;
+        }
         dispatch({ type: "input-sending", ...voice.capture, on: false, sent: true });
     }
     // The user speaks, or speaks on, or this input is over.
@@ -2004,7 +1997,10 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             voice.waits = !voice.started;
             c.live.select(voice.delegation);
             voiceUserCaption(c, voice, "partial");
-            c.liveOpen.events.delegation({ id: voice.delegation, text: voice.text, continuing: true });
+            // A recognized segment can still grow. Hold the reset phrase
+            // locally until the same pause that commits a normal request.
+            voice.reset = session.newConversationWords(voice.text);
+            if (!voice.reset) c.liveOpen.events.delegation({ id: voice.delegation, text: voice.text, continuing: true });
         }
         if (!voice.started) pauseVoice(voice);
         wakeVoice(c, voice);
@@ -2075,7 +2071,11 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
 
     router?.answerContext?.({
         foreign(turn) {
-            if (conversation?.gen === turn.gen) conversation.foreign = true;
+            if (conversation?.gen !== turn.gen) return;
+            conversation.foreign = true;
+            // A late result affects the new brain only when its next
+            // request actually includes that result.
+            if (conversation.turn?.op === turn.op) conversation.toolHistory = true;
         },
         issue(turn) {
             const c = conversation;
@@ -2129,7 +2129,12 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             // it establishes neither child readiness nor provider acceptance.
             const begin = () => {
                 log("jarvis: info brain=turn-requested gen=" + turn.gen + " op=" + turn.op);
-                return events.next();
+                const pending = events.next();
+                if (turn.continuation && !c.continued) {
+                    c.continued = true;
+                    dispatch({ type: "continued", gen: turn.gen, op: turn.op });
+                }
+                return pending;
             };
             // A request with no released content refuses before it is sent.
             let step = await (reply.release.labels.length === 0 ? begin()
@@ -2141,6 +2146,9 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 case "text":
                     if (turn.showAnswer) break;
                     brainText?.write(turn, event.text);
+                    if (turn.reply !== null)
+                        turn.reply = turn.reply.length + event.text.length <= VOICE_TURN_CHARS
+                            ? turn.reply + event.text : null;
                     const sentences = text.push(event.text);
                     if (sentences.length !== 0 && turn.voiceTurn !== undefined && !turn.voiceTurn.started
                             && !await new Promise(resolve => voiceOutput(c, turn, resolve))) return;
@@ -2154,6 +2162,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                     // History holds the calls once done is read: an interrupt
                     // from here on must answer them.
                     if (event.reason === "tool-calls") {
+                        c.toolHistory = true;
                         turn.calls = calls;
                         turn.phase = "routing";
                     }
@@ -2177,6 +2186,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                         c.turn = null;
                         turn.speech?.end();
                         concluded(c, turn);
+                        remember(c, turn, turn.resendText);
                         turn.done("brain-done");
                     }
                     return;
@@ -2209,6 +2219,8 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                         continue;
                     }
                     // The backup did not receive the failed brain's history.
+                    turn.continuation = false;
+                    turn.reply = "";
                     turn.labels.clear();
                     turn.labels.add("desktop");
                     const refusal = cause.refused ? session.accountRefusal(ended.label, ended.position, "AI model") : null;
@@ -2252,6 +2264,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 // Keep the call answered in history without asking the model
                 // to narrate the location a second time.
                 c.brainOwner.value.record(results);
+                remember(c, turn, turn.resendText);
                 turn.phase = "done";
                 c.turn = null;
                 turn.speech?.end();
@@ -2297,6 +2310,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         [Policy.item(text, ["speech"]), item]);
     }
     function fastDone(c, turn, outcome, item, line) {
+        c.toolHistory = true;
         const call = turn.routing;
         turn.routing = null;
         c.results.push(fastAccount(turn.fast.e.text, call, outcome, item));
@@ -2372,6 +2386,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             c.turn = null;
             turn.speech?.end();
             concluded(c, turn);
+            if (turn.fast !== undefined) remember(c, turn, turn.fast.e.text);
             turn.done("brain-done");
         } catch (error) { failed(c, turn, error); }
     }
@@ -2577,19 +2592,9 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             // REVISIT(D121): Revisit this bound only when the owner changes
             // history semantics, preserving the attempted next turn.
             if (c.turns >= HISTORY_TURNS && e.text.trim() !== "") {
-                c.brainOwner.value?.close();
-                c.brainOwner.value = null;
-                c.owner = null;
-                c.turns = 0;
-                c.historyLabels.clear();
-                c.foreign = false;
-                c.heard = null;
-                c.results = [];
+                freshBrain(c);
                 dispatch({ type: "conversation-reset", gen: e.gen, op: e.op, reason: "turn-limit", text: e.text });
             }
-            // A retained brain belongs to this new Session owner only after
-            // its old cancellation settles; c.quiet holds that barrier.
-            if (c.brainOwner.value !== null && c.owner === null) c.owner = e.owner;
             if (c.brainOwner.value === null) {
                 // The home text is read at each conversation's first turn, so
                 // the user's last edit is the one a brain gets. A text that
@@ -2610,7 +2615,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             const turn = { gen: e.gen, op: e.op, done, labels: new Set(), speech: null, stopped: false, speaking: false, delegation: e.delegation,
                 relay: null, captured: e.spoken === true,
                 phase: "queued", calls: [], answers: new Map(), routing: null, caption: "", resendText: e.text, owner: e.owner,
-                routed: false, released: false, replyStarted: false, progressTimer: null, progressDue: false, step: null, lines: new Set(),
+                routed: false, released: false, replyStarted: false, reply: "", continuation: false, progressTimer: null, progressDue: false, step: null, lines: new Set(),
                 lineStream: null, pendingLine: null, waitingLine: null, fixed: new Set() };
             if (voice !== null) turn.voiceTurn = voice;
             if (e.text.trim() === "") {
@@ -2629,12 +2634,6 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             void c.quiet.then(async () => {
                 if (!turn.stopped && conversation === c) {
                     if (c.brainOwner.value === null) {
-                        c.owner = null;
-                        c.resume = null;
-                        c.historyLabels.clear();
-                        c.foreign = false;
-                        c.turns = 0;
-                        c.prior = null;
                         if (!openBrain(c, e.owner, done)) return;
                     }
                     if (c.historyLabels.size !== 0) {
@@ -2644,22 +2643,11 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                         if (turn.stopped || conversation !== c) return;
                         if (Policy.release(prior, c.recipients, c.grants).kind !== "send") fail("history-release");
                     }
-                    // Native adapters retain opaque history rather than
-                    // re-rendering it in reply.release. Restore its authority
-                    // labels before the suspended bridge can admit tools.
-                    if (c.resume !== null) {
-                        router.observe(turn, [...c.historyLabels]);
-                        if (c.brainOwner.value === c.resume) c.resume.resume({ gen: c.gen, recipients: c.recipients, net: c.net });
-                        c.resume = null;
-                    }
-                    if (c.prior !== null) {
-                        c.heard = c.prior.heard;
-                        c.prior.heard = null;
-                        c.prior = null;
-                    }
-                    const items = [];
+                    const items = previousWords(c);
+                    turn.continuation = items.length !== 0;
                     if (c.heard !== null) items.push(heardItem(c.heard));
                     c.heard = null;
+                    if (c.results.length !== 0) c.toolHistory = true;
                     items.push(...c.results);
                     c.results = [];
                     if (localTime !== null) items.push(Policy.item(clockLine(localTime()), ["desktop"]));
@@ -2710,23 +2698,18 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         routed(e) {
             const c = conversation;
             const turn = c?.turn;
-            if (turn !== null && turn !== undefined && turn.gen === e.gen && turn.op === e.op) turn.routed = true;
+            if (turn !== null && turn !== undefined && turn.gen === e.gen && turn.op === e.op) {
+                turn.routed = true;
+                c.toolHistory = true;
+            }
         },
         close(e) {
             const c = conversation;
-            const owner = c?.brainOwner ?? savedBrain?.owner;
-            const pending = owner?.pending;
-            if (pending && pending.gen === e.gen && pending.owner === e.target) {
-                closeBrainOwner(owner);
-                if (savedBrain?.owner === owner) savedBrain = null;
-                return;
-            }
-            if (c === null || c.gen !== e.gen || c.owner !== e.target || c.brainOwner.value === null) return;
-            closeBrainOwner(c.brainOwner);
-            c.owner = null;
+            if (c === null || c.gen !== e.gen || c.owner !== e.target) return;
+            freshBrain(c);
         },
         reset() {
-            forgetBrain();
+            clearWords();
         },
         outcome(value) {
             const c = conversation;
@@ -2757,11 +2740,13 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             const c = conversation;
             const turn = c?.turn;
             if (c === null || c.gen !== value.gen || turn === null || turn.op !== value.op || turn.phase !== "streaming") return;
+            c.toolHistory = true;
             callLine(c, turn, tool, value);
         },
         retained(value, labels) {
             const c = conversation;
             if (c === null || c.gen !== value.gen || c.turn?.op !== value.op) return;
+            c.toolHistory = true;
             for (const label of labels) {
                 c.historyLabels.add(label);
                 c.turn.labels.add(label);
@@ -2795,14 +2780,20 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                             turn.relay.done = true;
                         }
                     }
+                    if (conversation === c && turn?.earlier && c.last === turn && session.live(state(), e, "playback", ["playing"])
+                            && (c.live === null ? e.source === turn.op : c.live.heard(turn.delegation)?.pending === false)) {
+                        turn.earlier.exchange.reply = turn.earlier.reply;
+                        turn.earlier = null;
+                    }
                     done(...result);
                 }, failed);
             },
             flush(e, done) {
                 // The report belongs to the turn being flushed. Cue-only
                 // teardown must not mark its later reply as interrupted.
-                const c = conversation?.gen === e.gen ? conversation : retired?.gen === e.gen ? retired.context : null;
+                const c = conversation?.gen === e.gen ? conversation : retired?.gen === e.gen ? retired.playback : null;
                 const turn = c?.closingPlayback?.turn ?? c?.last;
+                if (turn) turn.earlier = null;
                 // While a line's stream exists Session's playback is that
                 // line's, handed to Audio or not yet: the flush ends it. Its
                 // report is the line's, so a reply held behind it was heard
@@ -2833,6 +2824,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                     if (own && turn.relay === null) heard(c, turn, report === null || flushedLine ? "" : report.heardText);
                     else if (own) unheard(c, turn);
                     c?.closingPlayback?.release();
+                    if (retired?.playback === c) retired.playback = null;
                     done(report);
                 });
             }
@@ -2846,7 +2838,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         // its restart allowance. A catalog refresh alone keeps the refusals.
         const current = state?.();
         if (plan.kind === "ready" && current?.failures?.length && retired !== null
-                && !session.changedSettings(current.settings, settings) && eligibleEntry(retired.context.failedAccounts) < 0) {
+                && !session.changedSettings(current.settings, settings) && eligibleEntry(retired.failedAccounts) < 0) {
             const cause = plan.modelLists.some(list => list.catalog) ? "brain=key-models-reading"
                 : modelsHeld() ? "brain=key-models-unavailable" : "brain=account-unavailable";
             plan = { ...plan, ...unconfigured(cause), causes: [cause] };
@@ -3001,9 +2993,10 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             if (active?.voiceTurn !== undefined && s.action.kind === "running"
                     && s.action.gen === active.gen && s.action.brain === active.op)
                 closeVoice(conversation, active.voiceTurn);
-            const changedHistory = historyEpoch !== null && historyEpoch !== s.history.epoch;
-            historyEpoch = s.history.epoch;
-            if (changedHistory) forgetBrain();
+            if (s.settings?.home !== configuredHome) {
+                configuredHome = s.settings?.home;
+                clearWords();
+            }
             const last = conversation?.last;
             if (last?.display && s.voiceMute.kind === "on" && s.gen === last.gen && !last.stopped
                     && s.conversation.kind === "active" && s.fault.kind === "none"
@@ -3014,7 +3007,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
             }
             if (last && s.voiceMute.kind === "off") last.displayed = false;
             if (s.voiceMute.kind === "on" && conversation?.last?.relay?.answer) unheard(conversation, conversation.last);
-            if (conversation !== null && (s.gen !== conversation.gen || s.conversation.kind === "ended")) end(!changedHistory);
+            if (conversation !== null && (s.gen !== conversation.gen || s.conversation.kind === "ended")) end();
             if (conversation?.collection !== null && conversation?.collection !== undefined
                     && !collecting(conversation, conversation.collection)) {
                 conversation.collection.utterance?.abort();
@@ -3269,6 +3262,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
                 const c = conversation;
                 if (c === null || c.live === null) return;
                 if (!e.preserveInput) discardVoice(c);
+                if (c.last) c.last.earlier = null;
                 // With no reply at the speaker no playback flush read the
                 // account: the words this interruption drops went unheard.
                 const account = c.heard?.turn === c.last ? null : cut(c, c.last);
@@ -3289,7 +3283,7 @@ function create({ session, state, audit, router, accounts, policy, fault, captio
         close() {
             end();
             abandon();
-            forgetBrain();
+            clearWords();
             cue?.readable.destroy();
             cue = null;
             closed = true;

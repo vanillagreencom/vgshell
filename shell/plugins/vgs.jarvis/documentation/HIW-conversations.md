@@ -1,14 +1,13 @@
 # How long does Jarvis Voice remember a conversation?
 
-When you choose Close Jarvis, your next call starts fresh. Stop interrupts a reply or task and keeps the conversation open. Earlier messages remain available in the Console's History.
+Jarvis Voice can pick up where you left off. It keeps your last eight completed exchanges in memory for up to twelve hours each. Say “New conversation” to start fresh.
 
 ```mermaid
 flowchart LR
-    Open[Talk opens] --> Conversation[Conversation]
-    Conversation -->|30 quiet minutes| Kept[Context kept in memory]
-    Kept -->|Talk opens again| Conversation
-    Conversation -->|Close Jarvis or New conversation| Fresh[Fresh context]
-    Fresh -->|next request| Conversation
+    Call[Open call] -->|Close or quiet| Words[Earlier words]
+    Words -->|Ask a follow-up| Next[New call]
+    Call -->|New conversation| Fresh[Start fresh]
+    Words -->|New conversation| Fresh
 ```
 
 ## Closing Talk
@@ -17,7 +16,13 @@ Press Talk again to close the call, whatever Jarvis is doing. Words it has not a
 
 When the sound never pauses long enough, Jarvis Voice closes the call after about two minutes and sends nothing. A notice says so.
 
-After 30 quiet minutes, Jarvis Voice closes the microphone and voice connection automatically. In that case, the next call can continue the context the AI model kept in memory.
+After 30 quiet minutes, Jarvis Voice closes the call automatically. Stop interrupts a reply or task and keeps the call open.
+
+## Picking up where you left off
+
+Ask “and what about Tuesday?” after a call about Monday. Jarvis shows a notice when it uses earlier words. It keeps your question and can keep its reply. If the answer came from a tool, such as a calendar, Jarvis leaves the answer out and checks again when needed. Each call needs its own permissions.
+
+A screen lock pauses access to the words. Changing the AI model or voice ends the call. Jarvis checks what it can share with the new model and voice before it uses earlier words.
 
 ## Starting fresh
 
@@ -25,11 +30,11 @@ New conversation, in the J’s menu and the Console, clears the AI model's conte
 
 A conversation holds at most 40 of your turns. Your next message after that starts a fresh context, and Jarvis Voice still answers it. A notice says the conversation reached its memory limit.
 
-A change on Settings to the Provider and key, the Model, the Backup models, the voice Provider or the Home folder ends the conversation, and the next one starts fresh. A restart of VGS or of Jarvis Voice keeps no context, since Jarvis Voice stores none on disk.
+Changing the Home folder or restarting VGS or Jarvis Voice clears the earlier words.
 
 ## What stays
 
-The Console's History keeps the messages of earlier conversations. Your Jarvis home keeps your instructions, skills and memory notes, and each fresh context reads them again at its first turn. A fresh context never starts from a summary of the earlier conversation.
+The Console's History keeps the messages of earlier conversations. Your Jarvis home keeps your instructions, skills and memory notes, and each fresh context reads them again at its first turn.
 
 Jarvis, the long-running session, keeps its own conversation apart from Jarvis Voice. [How does work continue after a restart or handover?](https://github.com/vanillagreencom/kendex/blob/main/skills/jarvis/documentation/HIW-sessions.md) explains how it continues.
 

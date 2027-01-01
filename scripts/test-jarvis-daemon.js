@@ -2598,7 +2598,7 @@ async function inside() {
         const child = cp.spawn("node", [file, "--tree", tree], { env: {
             PATH: process.env.PATH, HOME: process.env.HOME, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR
         }, stdio: ["pipe", "pipe", "pipe"] });
-        const states = [], captions = [], statuses = [], statusStates = [];
+        const states = [], captions = [], statuses = [], statusStates = [], notices = [];
         let tail = "", err = "";
         child.stdout.on("data", data => {
             const lines = (tail + data).split("\n");
@@ -2607,6 +2607,7 @@ async function inside() {
                 if (message.type === "status") { statuses.push(message); statusStates.push(states.length); }
                 if (message.type === "state") states.push(message);
                 if (message.type === "transcript") captions.push(message);
+                if (message.type === "call-notice") notices.push([message, states.at(-1).state]);
             }
         });
         child.stderr.on("data", data => { err += data; });
@@ -2683,6 +2684,20 @@ async function inside() {
                     [said, "Follow up."]);
                 assert.ok(history.some(message => message.role === "assistant" && message.content?.includes("It is noon.")));
                 await wait(m => m.phase === "idle" && m.state.turn.kind === "none", "the follow-up completes");
+                send(intent("close"));
+                await wait(m => m.state.conversation.kind === "ended", "the first call ends");
+                loopback.replies.push(Engine.text("Tuesday is free."));
+                send({ ...intent("say"), text: "And Tuesday?" });
+                await wait(m => loopback.requests.length === before + 3 && m.phase === "idle" && m.state.turn.kind === "none",
+                    "the next call answers");
+                const current = loopback.requests.at(-1).body.messages.filter(message => message.role === "user");
+                assert.equal(current.length, 1);
+                assert.match(current[0].content, /What time is it\?.*It is noon\..*Follow up\..*And Tuesday\?/s);
+                assert.equal(notices.length, 1);
+                const [[notice, published]] = notices;
+                assert.equal(Protocol.accept(JSON.stringify(notice), "daemon").reason, "continued");
+                assert.deepEqual([notice.gen, published.gen, published.conversation.kind, published.turn.kind],
+                    [states.at(-1).state.gen, states.at(-1).state.gen, "active", "thinking"]);
             }
             child.stdin.end();
             const [code] = await closed;

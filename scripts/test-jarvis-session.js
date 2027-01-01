@@ -556,11 +556,28 @@ const table = [
             assert.ok(next.gen > s.gen);
             assert.equal(next.conversation.kind, "active");
             const quiet = listening(logic, false, engine);
-            assert.deepEqual(step(logic, quiet, callback("deadline", quiet.quiet, quiet.quiet.deadline)).state.history, quiet.history);
+            assert.equal(step(logic, quiet, callback("deadline", quiet.quiet, quiet.quiet.deadline)).state.history.epoch,
+                quiet.history.epoch + 1, "quiet expiry retires the brain context");
             for (const boundary of [event("lease-ended", 710), snapshot({ at: 710, engine, settings: { ...next.settings, model: "changed" } })]) {
                 const reset = step(logic, next, boundary).state;
                 assert.deepEqual(reset.history, { kind: "current", epoch: next.history.epoch + 1 });
             }
+        }
+    }],
+    ["spoken-new-conversation", logic => {
+        for (const engine of ["chained", "dictation", "duplex"]) {
+            const s = listening(logic, true, engine);
+            const input = engine === "duplex" ? callback("delegation", s.speech, 30, { id: "spoken" })
+                : callback("final", s.turn, 30);
+            const reset = step(logic, s, { ...input, text: " New conversation. " });
+            assert.deepEqual(reset.state.history, { kind: "reset", epoch: s.history.epoch + 1, reason: "requested" });
+            assert.equal(has(reset, "brain-send"), false);
+            assert.ok(has(reset, "brain-reset"));
+            const longer = step(logic, s, { ...input, text: "Tell me about a new conversation." });
+            assert.ok(has(longer, "brain-send"));
+            const current = step(logic, longer.state, callback("continued", longer.state.turn, 31));
+            assert.deepEqual(record(current, "call-notice").map(e => e.reason), ["continued"]);
+            assert.equal(has(step(logic, reset.state, callback("continued", longer.state.turn, 31)), "call-notice"), false);
         }
     }],
     ["new-conversation", logic => {
@@ -2748,7 +2765,7 @@ try {
         ["preview-native-idle", 'if (previewConversation(s)) {\n            end(s, effects, e.at, "preview", false);', 'if (false) {\n            end(s, effects, e.at, "preview", false);', "preview-native-completion"],
         ["preview-stop-lifetime", 'if (previewConversation(s)) {\n            end(s, effects, e.at, "preview", true);', 'if (false) {\n            end(s, effects, e.at, "preview", true);', "preview-stop"],
         ["preview-no-close-cue", ' && !previewConversation(s) && s.settings.sounds === true', ' && s.settings.sounds === true', "preview-stop"],
-        ["quiet-close", 'else end(s, effects, at, "idle", false);', 'else void at;', "quiet-close"],
+        ["quiet-close", 'else closeCall(s, effects, at, "idle");', 'else void at;', "quiet-close"],
         ["quiet-partial", 'if (String(e.text).trim() !== "") activity(s, e.at);', 'if (false) activity(s, e.at);', "quiet-activity", 2],
         ["observation-fault", 's.sound = e.type === "input-silent" ? { kind: "silent", device: e.device } : { kind: "none" };',
             's.sound = e.type === "input-silent" ? { kind: "silent", device: e.device } : { kind: "none" }; s.fault = { kind: "error", reason: "silent", category: "other" };', "digital-silence"],

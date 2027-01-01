@@ -581,7 +581,7 @@ world(async () => {
                 accounts: () => ({ secrets: null, choose: id => ({ kind: "accepted", account: {
                     id, provider: "copilot", label: "default", source: { kind: "cli", directory: account }, model: "" } }) }),
                 policy: () => ({ profile: "standard", cloudVision: "ask" }), fault: reason => assert.fail(reason),
-                captionLimit: 4096, dispatch: e => w.runner.dispatch(e),
+                captionLimit: 4096, dispatch: e => w.runner.dispatch(e), clock: clock(),
                 harness: { bridge: w.bridge, gate: w.gate, env, runtime: () => w.runtime } });
             owners.unshift(() => engine.close());
             assert.doesNotThrow(() => assert.deepEqual(engine.configure({ brain: "copilot-fixture", model: "", effort: "" }), { kind: "ready", cautions: [] }));

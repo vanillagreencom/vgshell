@@ -1058,7 +1058,7 @@ function accept(line, direction) {
     case "call-notice":
         if (direction !== "daemon") fail("direction-call-notice");
         keys(message, ["v", "type", "gen", "revision", "reason"], "call-notice");
-        if (message.reason !== "unbroken") fail("call-notice");
+        if (message.reason !== "unbroken" && message.reason !== "continued") fail("call-notice");
         break;
     case "status":
         if (direction !== "daemon") fail("direction-status");

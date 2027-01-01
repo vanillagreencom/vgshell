@@ -180,6 +180,8 @@ for (const reach of [{ kind: "main" }, mainReach.reach, { kind: "satellite", hos
     assert.equal(JSON.stringify(Protocol.accept(changed(mainReach, { reach }), "daemon").reach), JSON.stringify(reach));
 const callNotice = { v: 1, type: "call-notice", gen: 0, revision: hello.revision, reason: "unbroken" };
 assert.equal(JSON.stringify(Protocol.accept(JSON.stringify(callNotice), "daemon")), JSON.stringify(callNotice));
+const continued = { ...callNotice, reason: "continued" };
+assert.equal(JSON.stringify(Protocol.accept(JSON.stringify(continued), "daemon")), JSON.stringify(continued));
 const cases = [
     ["call-notice-direction", JSON.stringify(callNotice), "shell", "direction-call-notice"],
     ["call-notice-reason", changed(callNotice, { reason: "other" }), "daemon", "call-notice"],

@@ -53,7 +53,7 @@ With Hold to talk off, press Talk once and speak. Jarvis sends your words when y
 
 If the sound never pauses long enough, as beside a television, Send appears beside the orb after 15 seconds. If you leave it, the call closes a minute and a half later and nothing is sent.
 
-With Hold to talk on, hold the key while speaking and release to send. While a confirmation card is showing, Talk records your answer. Stop interrupts work and keeps the call open. Close Jarvis ends the call, and the next call starts fresh.
+With Hold to talk on, hold the key while speaking and release to send. While a confirmation card is showing, Talk records your answer. Stop interrupts work and keeps the call open. Close Jarvis ends the call. Say “New conversation” to start fresh.
 
 While a call is open, music and video in other programs play quietly. They return to their own volume when the call ends. If you change a program's volume during the call, your change stays. A call in another program keeps its volume only if that program marks its sound as a call.
 

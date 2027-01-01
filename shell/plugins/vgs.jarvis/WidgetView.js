@@ -167,6 +167,7 @@ var FAULT_WORDS = {
 };
 // The restart notice's one action, which opens the console's Problems list.
 var PROBLEMS_ACTION = "problems";
+var NEW_CONVERSATION_ACTION = "new-conversation";
 var AUDIO_TEXT = { title: "Jarvis cannot read the microphones and speakers", action: "Check [Audio in Settings > Jarvis](page:vgs.jarvis/Settings)." };
 var DAEMON_TEXT = { title: "Jarvis stopped after a problem", action: "See [Jarvis settings](page:vgs.jarvis/Settings)." };
 // The tones Service.qml publishes for `daemon` and for `audio`.
@@ -514,6 +515,12 @@ function restartNotice(category, listening) {
 function callClosedNotice() {
     return { title: "Jarvis closed the call", tone: "info", icon: "vgs-letter-j",
         message: "The sound never paused long enough, so your request was not sent." };
+}
+
+function continuedNotice() {
+    return { title: "Jarvis used what you said in an earlier call", tone: "info", icon: "vgs-letter-j", transient: true,
+        message: "Say “New conversation” to start fresh.",
+        actions: [{ id: NEW_CONVERSATION_ACTION, label: "New conversation" }] };
 }
 
 function conversationResetNotice(reason) {

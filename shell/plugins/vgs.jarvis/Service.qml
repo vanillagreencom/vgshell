@@ -1665,6 +1665,26 @@ Item {
         if (!posted) done("", "failed");
     }
 
+    function callNotice(message) {
+        if (message.reason === "unbroken") {
+            notice(View.callClosedNotice());
+            return;
+        }
+        if (message.reason !== "continued" || sessionState === null) return;
+        const serial = childSerial;
+        const epoch = sessionState.history.epoch;
+        const current = () => !lockObservation() && serial === childSerial && sessionState !== null
+            && message.gen === sessionState.gen && epoch === sessionState.history.epoch
+            && sessionState.conversation.kind !== "ended";
+        if (!current()) return;
+        let acted = false;
+        notice(View.continuedNotice(), (action, delivery) => {
+            if (acted || delivery !== "delivered" || action !== View.NEW_CONVERSATION_ACTION || !current()) return;
+            acted = true;
+            newConversation();
+        });
+    }
+
     function voiceRenewal(message) {
         if (sessionState === null || message.gen !== sessionState.gen || sessionState.conversation.kind === "ended") return;
         notice({ title: "Jarvis needs you to repeat that",
@@ -1976,7 +1996,7 @@ Item {
                     continue;
                 }
                 if (message.type === "call-notice") {
-                    notice(View.callClosedNotice());
+                    callNotice(message);
                     continue;
                 }
                 if (message.type === "allow") {

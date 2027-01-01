@@ -38,7 +38,7 @@ var EVENTS = [
     "final", "say", "collect-heard", "collect-failed", "brain-done", "brain-failed", "cancelled", "play", "played",
     "flushed", "tool", "tool-done", "approval", "question-ready", "shown", "always", "confirm", "approval-cancel", "approval-input-failed", "deadline", "lease-ended",
     "speak", "speech-due", "transcript", "speech-idle", "speech-failed", "feedback", "delegation", "relay", "voice-check", "voice-checked", "voice-check-failed", "input-silent", "input-sound", "input-unbroken", "input-sending", "send",
-    "preview", "speech-input-ended", "speech-input-discarded", "new-conversation", "conversation-reset", "forward-wait", "task-change"
+    "preview", "speech-input-ended", "speech-input-discarded", "new-conversation", "conversation-reset", "continued", "forward-wait", "task-change"
 ];
 
 // The engine speaks this notice and the widget links its setting. Only a
@@ -109,7 +109,7 @@ function canStop(s) {
     return s.forwardWait.kind === "waiting" || previewConversation(s) || s.turn.kind === "thinking" || s.approval.kind === "held"
         || s.action.kind === "running" && ["available", "changed"].indexOf(s.action.cancellation.kind) !== -1
         || playbackReply(s) || s.speech.kind === "open" && s.speech.reply.kind !== "none"
-        || s.input.kind === "finishing-input" || s.sent.kind !== "none"
+        || wordsWait(s) || s.input.kind === "finishing-input" || s.sent.kind !== "none"
         || ["waiting", "recording", "finishing"].indexOf(s.check.kind) !== -1;
 }
 
@@ -193,7 +193,7 @@ function closeBrain(s, effects) {
     s.brain = { kind: "closed" };
 }
 
-// The history epoch retires retained brain context independently of live callbacks.
+// The epoch identifies the console entry independently of earlier exchanges.
 function resetHistory(s, reason) {
     s.history = reason === null ? { kind: "current", epoch: s.history.epoch + 1 }
         : { kind: "reset", epoch: s.history.epoch + 1, reason: reason };
@@ -261,7 +261,7 @@ function end(s, effects, at, reason, stopTool) {
     if (stopTool) requestToolCancel(s, effects);
 }
 
-// D146: a call the user ends retires its context even while cancellation drains.
+// REVISIT(D165): Every close retires the exact brain, even during cancellation.
 function closeCall(s, effects, at, reason) {
     if (!canClose(s)) return;
     end(s, effects, at, reason, true);
@@ -739,11 +739,38 @@ function talkDown(s, effects, at) {
     return { outcome: "started" };
 }
 
+// Only a whole spoken request can reset the conversation. A cloud voice
+// can still extend a recognized segment until its pause commits the words.
+function newConversationWords(text) {
+    return /^\s*new\s+conversation[.!?]*\s*$/i.test(text);
+}
+
+function newConversation(s, effects, at) {
+    var open = s.conversation.kind !== "ended" && !previewConversation(s);
+    var heldInput = s.input.kind === "held" && s.approval.purpose !== "question";
+    var priorGen = s.gen;
+    end(s, effects, at, "new-conversation", true);
+    if (s.gen === priorGen) s.gen++;
+    closeBrain(s, effects);
+    resetHistory(s, "requested");
+    effect(s, effects, "brain-reset", {});
+    s.cue = { kind: "none" };
+    s.fault = { kind: "none" };
+    s.restart = { kind: "none" };
+    s.failures = [];
+    s.input = { kind: "released" };
+    if (open) {
+        s.conversation = { kind: "active", purpose: "conversation" };
+        s.input = heldInput ? { kind: "held", since: at, heard: false } : releasedInput(s);
+        activity(s, at);
+    }
+}
+
 function expire(s, effects, at, restartFor) {
     if (s.quiet.kind === "waiting" && at >= s.quiet.deadline) {
         if (s.turn.kind === "thinking" || s.turn.kind === "cancelling" || s.action.kind === "running"
                 || s.approval.kind === "held" || s.playback.kind !== "idle") activity(s, at);
-        else end(s, effects, at, "idle", false);
+        else closeCall(s, effects, at, "idle");
     }
     if (s.sound.kind === "unbroken" && at >= s.sound.deadline) {
         if (["listening", "sending"].indexOf(phaseOf(s)) === -1) s.sound = { kind: "none" };
@@ -944,27 +971,14 @@ function reduce(state, e, restartFor) {
     case "close":
         closeCall(s, effects, e.at, "close");
         break;
-    case "new-conversation": {
-        var open = s.conversation.kind !== "ended" && !previewConversation(s);
-        var heldInput = s.input.kind === "held" && !question;
-        var priorGen = s.gen;
-        end(s, effects, e.at, "new-conversation", true);
-        if (s.gen === priorGen) s.gen++;
-        closeBrain(s, effects);
-        resetHistory(s, "requested");
-        effect(s, effects, "brain-reset", {});
-        s.cue = { kind: "none" };
-        s.fault = { kind: "none" };
-        s.restart = { kind: "none" };
-        s.failures = [];
-        s.input = { kind: "released" };
-        if (open) {
-            s.conversation = { kind: "active", purpose: "conversation" };
-            s.input = heldInput ? { kind: "held", since: e.at, heard: false } : releasedInput(s);
-            activity(s, e.at);
-        }
+    case "continued":
+        if (live(s, e, "turn", ["thinking"]) && s.conversation.kind === "active" && canEngage(s))
+            effect(s, effects, "call-notice", { reason: "continued" });
+        else stale(s);
         break;
-    }
+    case "new-conversation":
+        newConversation(s, effects, e.at);
+        break;
     case "conversation-reset":
         if (!live(s, e, "turn", ["thinking"])) { stale(s); break; }
         if (e.reason !== "turn-limit" || typeof e.text !== "string" || e.text.trim() === "")
@@ -1090,6 +1104,10 @@ function reduce(state, e, restartFor) {
     case "final":
         if (e.type === "delegation") {
             if (!canDelegate(s, e)) { stale(s); break; }
+            if (e.continuing !== true && newConversationWords(e.text)) {
+                newConversation(s, effects, e.at);
+                break;
+            }
             cancelTurn(s, effects, e.at);
             if (e.continuing !== true) requestToolCancel(s, effects);
             // A new request drops the words the voice held for the old one.
@@ -1105,6 +1123,10 @@ function reduce(state, e, restartFor) {
                 s.turn = { kind: "none" };
                 if (s.input.kind === "finishing-input") emptyInput(s, effects, e.at);
                 wordsSent(s);
+                break;
+            }
+            if (newConversationWords(e.text)) {
+                newConversation(s, effects, e.at);
                 break;
             }
             commitUserText(s, effects, { text: e.text, spoken: true }, e.at, e.op);

@@ -89,7 +89,7 @@ world(async () => {
         const audit = Audit.create({ state: path.join(root, "state"), now: () => Date.UTC(2026, 9, 2) });
         const rows = () => { const file = path.join(root, "state/audit/2026-10-02.jsonl");
             return fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line)) : []; };
-        const ports = { ...unavailable(), transcript() {},
+        const ports = { ...unavailable(), transcript() {}, callNotice() {},
             capture: { open: (e, done) => done(), close: (e, done) => done(), collect: (e, done) => { transcript = done; } },
             // No audio in this world. A dispatched engine acknowledgement
             // must complete its playback effect, not hit unavailable().
@@ -609,7 +609,7 @@ world(async () => {
                 for (const owner of owners.splice(0)) owner();
             }
         },
-        async retainedTimeout(folder) {
+        async retiredTimeout(folder) {
             for (const adopted of [false, true]) {
                 const barrier = path.join(process.env.JARVIS_TEST_ROOT, "retained-interrupt-" + serial);
                 const trace = barrier + "-text";
@@ -634,10 +634,8 @@ world(async () => {
                 const environment = { type: "snapshot", configured: true, engine: w.runner.state.engine.kind,
                     settings: w.runner.state.settings };
                 w.runner.dispatch({ ...environment, locked: true });
-                await until(() => read("codex-log").some(row => row.direction === "barrier"), "native cancellation remains unacknowledged");
                 if (adopted) {
-                    // A generation's speech/capture owner can adopt history
-                    // before its next brain request crosses the quiet barrier.
+                    // A successor may already have opened its recorder.
                     w.runner.dispatch({ ...environment, locked: false });
                     w.runner.dispatch({ type: "talk-down" });
                     Fixture.control.utterances.push(Fixture.utterance(""));
@@ -647,22 +645,22 @@ world(async () => {
                 w.runner.dispatch({ type: "deadline", gen, op });
                 await until(() => !fs.existsSync(path.join(w.runtime, "tools.sock"))
                     && fs.readdirSync(w.runtime).every(name => !name.startsWith("codex-")),
-                "the existing cancellation timeout reaps the exact retained native owner");
+                "the interrupted program and bridge leave at retirement");
                 assert.equal(received("turn/start").length, 1, "retirement starts no replacement inference");
                 await engine.close();
                 for (const close of owners.splice(0)) close();
             }
         },
-        async retainedAuthority(folder) {
+        async freshAuthority(folder) {
             scenario({ turns: [
-                [{ mcp: { tool: "files_read", arguments: { path: existing } } }, { complete: "completed" }],
+                [{ mcp: { tool: "files_read", arguments: { path: existing } } }, delta("untrusted fixture content"), { complete: "completed" }],
                 [{ mcp: { tool: "files_write", arguments: { path: path.join(fixtures.project, "new"), text: "fixture" } } },
                     { mcp: { tool: "memory_propose", arguments: { id: "facts/resumed.md", text: "# Fixture\nRetained file fact.\n" } } },
                     { complete: "completed" }]
             ] });
             Fixture.reset();
             const { folder: copied, Engine } = Fixture.copy(process.env.JARVIS_TEST_ROOT, [], folder);
-            const w = make(copied);
+            const w = make(copied, { profile: "cautious" });
             const home = path.join(w.root, "home");
             jarvisHome(home, tree);
             const memory = require(path.join(copied, "backend/Memory.js")).install({
@@ -702,27 +700,29 @@ world(async () => {
             await until(() => w.runner.state.conversation.kind === "ended"
                 && w.runner.state.capture.kind === "closed"
                 && w.runner.state.brain.kind === "closed", "quiet expiry releases the first generation");
+            const first = program();
+            await until(() => !fs.existsSync(first.cwd), "quiet close reaps the original program");
+            const next = JSON.parse(fs.readFileSync(path.join(state, "codex-scenario.json"), "utf8"));
+            next.turns.shift();
+            fs.writeFileSync(path.join(state, "codex-scenario.json"), JSON.stringify(next));
             w.time(expiredAt + 500);
             w.runner.dispatch({ type: "talk-down" });
-            await until(() => w.runner.state.approval.kind === "held", "retained file context needs new release consent");
-            assert.equal(w.runner.state.approval.purpose, "release");
-            assert.equal(received("turn/start").length, 1, "retained content is rejudged before native resume sends a turn");
-            assert.deepEqual(writes, [], "old release or action grants do not cross generations");
-            const release = w.runner.state.approval;
-            w.show(); w.time(expiredAt + 1500); w.confirm();
-            assert.equal(w.runner.state.approval.kind, "none", "the matching retained release ends before native resume");
-            await until(() => received("turn/start").length === 2, "renewed release admits the second actual native turn");
+            await until(() => received("turn/start").length === 2, "a fresh native thread receives the continuation");
+            assert.notEqual(program().cwd, first.cwd);
+            assert.equal(received("thread/start").length, 2);
+            const input = received("turn/start").at(-1).params.input[0].text;
+            assert.match(input, /read file.*answer.*continue/s);
+            assert.doesNotMatch(input, /untrusted fixture content/);
             await until(() => w.runner.state.approval.kind === "held"
                 && w.runner.state.approval.purpose === "action", "a resumed new-target write needs action confirmation");
             assert.equal(w.runner.state.approval.purpose, "action");
-            assert.equal(w.runner.state.approval.gen, release.gen, "the action belongs to the released generation");
+            assert.equal(w.runner.state.approval.gen, w.runner.state.gen, "the action belongs to the new generation");
             assert.deepEqual(writes, []);
             w.show(); w.time(expiredAt + 2500); w.confirm();
             await until(() => w.runner.state.turn.kind === "none", "resumed native turn completes");
             assert.equal(writes.length, 1);
-            assert.deepEqual(memory.pending().map(row => [row.target, [...row.labels].sort()]),
-                [["facts/resumed.md", ["file", "home", "speech"]]], "retained file origin quarantines memory");
-            assert.equal(fs.existsSync(path.join(home, "memory/facts/resumed.md")), false);
+            assert.deepEqual(memory.pending(), []);
+            assert.equal(fs.existsSync(path.join(home, "memory/facts/resumed.md")), true);
         },
         // close ends the program, the bridge session and the private directory.
         async close(folder) {
@@ -961,11 +961,8 @@ world(async () => {
             ["handshake-cause", "backend/CodexHarness.js",
                 [["started.program?.abort(timeout);", "started.program?.close();"]], "handshakeHang"],
             ["provider-status", "backend/CodexAppServer.js", [["httpStatus: httpStatus(error)", "httpStatus: null"]], "providerFault"],
-            ["retained-cancel-owner", "backend/ChainedEngine.js",
-                [["if (pending && pending.gen === e.gen && pending.owner === e.target)", "if (false)"]], "retainedTimeout"],
-            ["retained-authority", "backend/ChainedEngine.js",
-                [["router.observe(turn, [...c.historyLabels]);", ""],
-                    ["const labels = Policy.labels([...c.historyLabels, ...reply.release.labels]);", "const labels = reply.release.labels;"]], "retainedAuthority"],
+            ["native-words-omitted", "backend/ChainedEngine.js",
+                [["const items = previousWords(c);", "const items = [];"]], "freshAuthority"],
             ["message-prefix", "backend/CodexHarness.js", [['if (!e.item.text.startsWith(prior.value)) {', 'if (false && !e.item.text.startsWith(prior.value)) {']], "completionConflict"],
             ["empty-delta", "backend/CodexHarness.js", [['!prior.completed && e.delta !== ""', '!prior.completed']], "completedText"],
             ["completed-message", "backend/CodexHarness.js", [['if (e.item.kind === "message") {', 'if (false && e.item.kind === "message") {']], "completedText"],
