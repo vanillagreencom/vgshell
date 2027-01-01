@@ -57,7 +57,7 @@ Singleton {
     // `point` is the drag's last pointer point and `edge` the end of its
     // section's shown widgets that point stands past (barDragEdge).
     property var barDrag: null
-    // The focus grab that holds a bar widget drag's press, or null. It ends
+    // The focus grab that holds a bar widget's press, or null. It ends
     // with the press, or with the remove question that release opened, not
     // with the drag, and dies with the widget.
     property QtObject barPressGrab: null
@@ -383,9 +383,12 @@ Singleton {
                 const url = root.frameFacts(id, item).readme;
                 return url === "" ? "refused: readme=none" : Capabilities.runDetached(DesktopLaunch.open(url));
             },
-            dragStart: point => root.dragStart(hostKey, id, locator, item, point),
-            dragMove: point => root.dragMove(hostKey, point),
-            dragEnd: point => root.dragEnd(hostKey, point),
+            holdPress: token => root.holdBarPress(hostKey, item, token),
+            dragStart: (point, token) => root.dragStart(hostKey, id, locator, item, point, token),
+            dragMove: (point, token) => {
+                if (root.ownsDrag(item, token)) root.dragMove(hostKey, point);
+            },
+            dragEnd: (point, token, cancel) => root.dragEnd(hostKey, item, point, token, cancel),
             dragCancel: () => root.cancelRemoveAsk(item)
         };
     }
@@ -404,12 +407,14 @@ Singleton {
     // window, which a reparent of the widget does not empty, and outlives
     // an Escape that cancels the drag, since a grab that ends while the
     // button is held on an empty workspace makes Hyprland release it. A
-    // first motion that leaves the bar before the drag starts still loses
-    // the press.
+    // BarItem takes the hold on motion that crosses the old drag distance
+    // inside the widget. Its preview waits until the pointer leaves the
+    // widget. A popup's existing grab already holds such a press. A single
+    // jump across the edge before the hold can still lose the press.
     // The grab hands the bar the keyboard, and with no window to return it
     // to Hyprland leaves it there after the grab ends (trace: no
     // wl_keyboard.leave). So the bar's interactivity is OnDemand from the
-    // drag's start, which keeps the press (trace), until the object goes,
+    // hold, which keeps the press (trace), until the grab ends,
     // and then None: a focused layer that drops from OnDemand to None loses
     // the keyboard (LayerSurface.cpp onCommit; trace: wl_keyboard.leave
     // right after). OnDemand alone also hands a layer under the pointer the
@@ -434,19 +439,41 @@ Singleton {
     Component {
         id: pressGrabComponent
         HyprlandFocusGrab {
+            id: grab
             property QtObject layer: null
             property QtObject owner: null
+            property var token: null
             property bool asking: false
-            Component.onDestruction: {
-                if (layer !== null) layer.keyboardFocus = WlrKeyboardFocus.None;
+            property bool lost: false
+            onCleared: {
+                // A lock or another grab can end the press without sending
+                // a release. The remove question owns its own handoff.
+                if (root.barPressGrab !== grab || asking || token === null) return;
+                lost = true;
+                if (owner !== null) owner.cancelButtonPress(token);
+                else root.endPressGrab();
             }
+            function releaseLayer() {
+                if (layer === null) return;
+                const bar = layer;
+                layer = null;
+                bar.keyboardFocus = WlrKeyboardFocus.None;
+                // Quickshell 0.3.1 WlrLayershell::onStateChanged schedules
+                // polish. Request a frame for the surface commit even if
+                // the bar has no other change to draw.
+                const window = bar.contentItem.Window.window;
+                if (window !== null) window.update();
+            }
+            Component.onDestruction: releaseLayer()
         }
     }
 
     function endPressGrab() {
         if (barPressGrab === null) return;
+        const held = barPressGrab;
+        barPressGrab = null;
         const notice = Logic.hasOwn(hosts, "notice") ? hosts.notice.dialog : null;
-        if (notice !== null) {
+        if (notice !== null && !held.lost) {
             // The grab focuses the bar even with keyboardFocus None.
             // Hyprland 0.57.1 setGrab(nullptr) does not restore an Exclusive
             // layer, so hand this grab to the notice before releasing it.
@@ -454,15 +481,50 @@ Singleton {
             // Quickshell 0.3.1 commits windows synchronously before active=false
             // destroys the grab (focus_grab/qml.cpp setWindows, grab.cpp sync):
             // https://quickshell.org/docs/v0.3.1/types/Quickshell.Hyprland/HyprlandFocusGrab/
-            barPressGrab.windows = [notice.QsWindow.window];
-            barPressGrab.active = true;
+            held.windows = [notice.QsWindow.window];
+            held.active = true;
         }
-        barPressGrab.active = false;
-        barPressGrab.destroy();
-        barPressGrab = null;
+        held.active = false;
+        // A returning press can open a popup in the same release. Qt
+        // defers destroy(), so give up the bar's keyboard mode here.
+        // Hyprland 0.57.2 LayerSurface::onCommit counts child popups
+        // as focused when it applies the drop to None.
+        held.releaseLayer();
+        held.destroy();
     }
 
-    function dragStart(hostKey, id, locator, item, point) {
+    function ownsPress(item, token) {
+        return barPressGrab !== null && barPressGrab.owner === item && barPressGrab.token === token;
+    }
+
+    function ownsDrag(item, token) {
+        return barDrag !== null && barDrag.item === item && barDrag.token === token;
+    }
+
+    // A visible notice owns Exclusive keyboard focus. Keep the pointer
+    // grab, but make no bar keyboard-mode commit, including at teardown:
+    // Hyprland 0.57.1 LayerSurface.cpp clears focus on a drop to None,
+    // then refocusLastWindow refuses while an Exclusive layer exists.
+    // https://github.com/hyprwm/Hyprland/blob/v0.57.1/src/desktop/view/LayerSurface.cpp
+    function createPressGrab(window, item, token) {
+        const layer = Logic.hasOwn(hosts, "notice") && hosts.notice.dialog !== null ? null : window.WlrLayershell;
+        const grab = pressGrabComponent.createObject(item, { windows: [window], layer: layer, owner: item });
+        // Qt 6.12.1 copies a JS object in createObject's initial property
+        // map. A direct var assignment preserves this press's identity.
+        grab.token = token;
+        return grab;
+    }
+
+    function holdBarPress(hostKey, item, token) {
+        if (barPressGrab !== null || !Logic.hasOwn(mounts, hostKey)) return;
+        barPressGrab = createPressGrab(mounts[hostKey].row.instance.QsWindow.window, item, token);
+        const layer = barPressGrab.layer;
+        if (layer !== null) layer.keyboardFocus = WlrKeyboardFocus.OnDemand;
+        barPressGrab.active = true;
+    }
+
+    function dragStart(hostKey, id, locator, item, point, token) {
+        if (ownsDrag(item, token)) return;
         cancelBarDrag();
         const row = rowFor(hostKey, item);
         const mount = mounts[hostKey];
@@ -471,18 +533,14 @@ Singleton {
         const bar = mount.row.instance;
         const origin = item.mapToItem(bar, 0, 0);
         const gap = gapComponent.createObject(bar, { width: item.width, height: item.height });
-        endPressGrab();
-        const window = bar.QsWindow.window;
-        // A visible notice owns Exclusive keyboard focus. Keep the pointer
-        // grab, but make no bar keyboard-mode commit, including at teardown:
-        // Hyprland 0.57.1 LayerSurface.cpp clears focus on a drop to None,
-        // then refocusLastWindow refuses while an Exclusive layer exists.
-        // https://github.com/hyprwm/Hyprland/blob/v0.57.1/src/desktop/view/LayerSurface.cpp
-        const layer = Logic.hasOwn(hosts, "notice") && hosts.notice.dialog !== null ? null : window.WlrLayershell;
-        barPressGrab = pressGrabComponent.createObject(item, { windows: [window], layer: layer, owner: item });
+        if (!ownsPress(item, token)) {
+            endPressGrab();
+            barPressGrab = createPressGrab(bar.QsWindow.window, item, token);
+        }
+        const layer = barPressGrab.layer;
         if (layer !== null) layer.keyboardFocus = WlrKeyboardFocus.OnDemand;
         barPressGrab.active = true;
-        barDrag = { hostKey: hostKey, id: id, item: item, gap: gap,
+        barDrag = { hostKey: hostKey, id: id, item: item, gap: gap, token: token,
             from: Object.assign({ id: id }, locator), section: locator.section, before: null, index: 0,
             point: point, edge: 0 };
         // Visual parenting keeps the QObject and its pointer grab alive;
@@ -598,13 +656,15 @@ Singleton {
     // asks whether to remove it, and "none" answers a release with no drag
     // on this bar. A release more than one bar height (Theme.bar.height)
     // outside the bar asks; a nearer one drops.
-    function dragEnd(hostKey, point) {
-        const drag = barDrag;
-        if (drag !== null && drag !== undefined) Capabilities.keyCapture.end(drag.item, "commit");
-        if (drag === null || drag.hostKey !== hostKey || !Logic.hasOwn(mounts, hostKey)) {
+    function dragEnd(hostKey, item, point, token, cancel) {
+        if (!ownsPress(item, token)) return "none";
+        if (cancel || !ownsDrag(item, token) || !Logic.hasOwn(mounts, hostKey)) {
+            if (ownsDrag(item, token)) cancelBarDrag();
             endPressGrab();
             return "none";
         }
+        const drag = barDrag;
+        Capabilities.keyCapture.end(drag.item, "commit");
         const bar = mounts[hostKey].row.instance;
         const outside = Math.max(0, -point.x, point.x - bar.width, -point.y, point.y - bar.height);
         // The press grab stays until the question closes (cancelRemoveAsk).
@@ -675,6 +735,10 @@ Singleton {
         // take a deferred step in that gap and register on the drained
         // lifetime. A hidden ancestor reads every descendant hidden, and a
         // FirstView steps only while shown.
+        if (barPressGrab !== null && barPressGrab.owner === instance) {
+            if (barDrag !== null && barDrag.item === instance) cancelBarDrag();
+            endPressGrab();
+        }
         if (instance instanceof Item) instance.visible = false;
         row.lifetime.drain();
         forget(hostKey, instance);

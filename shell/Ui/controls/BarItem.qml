@@ -205,6 +205,49 @@ T.AbstractButton {
         }
     }
     PointerCursor { margin: root.hitBand }
+
+    // A handler on the button sees the press before the button takes the
+    // exclusive grab. A parent handler would miss it (Qt 6.12.1,
+    // deliverMatchingPointsToItem and QQuickSinglePointHandler::
+    // wantsPointerEvent). Track the preview passively and finish it on
+    // released, before handleRelease emits clicked. PointerCursor owns
+    // the existing recovery of a held or double click.
+    PointHandler {
+        id: press
+        acceptedButtons: Qt.LeftButton
+        property Item widget: null
+        function abandon() {
+            if (widget !== null) widget.finishButton(root, "taken");
+            widget = null;
+        }
+        onActiveChanged: {
+            if (!active) return;
+            let ancestor = root.parent;
+            while (ancestor !== null && !(ancestor instanceof BarWidget)) ancestor = ancestor.parent;
+            widget = ancestor;
+            if (widget !== null) widget.pressButton(root, point.scenePosition);
+        }
+        onPointChanged: if (active && widget !== null) widget.moveButton(root, point.scenePosition)
+        onGrabChanged: transition => {
+            if (transition !== PointerDevice.UngrabPassive && transition !== PointerDevice.CancelGrabPassive) return;
+            abandon();
+        }
+    }
+    Connections {
+        target: root
+        function onReleased() {
+            if (press.widget !== null) press.widget.finishButton(root, "");
+        }
+        function onCanceled() {
+            const widget = press.widget;
+            if (widget !== null) widget.finishButton(root, press.active || !root.enabled || !root.visible
+                ? "taken" : widget.buttonDragging ? "drag" : "left");
+        }
+    }
+    onEnabledChanged: if (!enabled) press.abandon()
+    onVisibleChanged: if (!visible) press.abandon()
+    Component.onDestruction: press.abandon()
+
     opacity: enabled ? 1 : Theme.opacity.disabled
     Accessible.name: label
     // The tooltip takes a key first, so a key on its current link opens the

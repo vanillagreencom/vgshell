@@ -137,10 +137,14 @@ placement_drag_widget() {
   read -r x y < <(placement_point "$1") || return 1
   hover "$((x + 1))" "$y" && drag "$x" "$y" "$2" "$3"
 }
-placement_drag_escape() {
+placement_drag_escape() { # ID X Y EXPECTED_SUBMAP [PILL_POINT]
   local id="$1" x2="$2" y2="$3" expected="$4" x y line done_line out_fd in_fd pid status=0
   nested_input_check "$sandbox/click" || return 1
-  read -r x y < <(placement_point "$id") || return 1
+  if [[ -n ${5:-} ]]; then
+    read -r x y <<<"$5" || return 1
+  else
+    read -r x y < <(placement_point "$id") || return 1
+  fi
   hover "$((x + 1))" "$y" || return 1
   coproc placement_hold { "${shell_env[@]}" "$sandbox/click" "$x" "$y" "$mon_w" "$mon_h" drag "$x2" "$y2" hold; }
   out_fd="${placement_hold[0]}"
@@ -163,7 +167,15 @@ placement_drag_escape() {
   fi
   if [[ $status -eq 0 ]]; then
     expect_poll "Escape during a drag leaves the pass-through submap" default key_submap
-    expect "the press is still held after Escape" true ipc smoke readInstance "$(bar_key)" "$id" frameDragging
+    if [[ -n ${5:-} ]]; then
+      # The button loses its Qt grab when the core restores the widget.
+      # Keep the physical button down for the motion back to that pill.
+      expect_poll "Escape cancels the workspace drag" false ipc smoke readInstance "$(bar_key)" "$id" frameDragging
+      expect_poll "Escape removes the workspace preview" absent ipc smoke barDragGeometry "$(bar_key)"
+      hover "$x" "$y" || status=1
+    else
+      expect "the press is still held after Escape" true ipc smoke readInstance "$(bar_key)" "$id" frameDragging
+    fi
   fi
   printf '\n' >&"$in_fd" || status=1
   exec {in_fd}>&-
@@ -173,7 +185,8 @@ placement_drag_escape() {
   fi
   wait "$pid" || status=$?
   exec {out_fd}<&-
-  pointer_at="$x2 $y2"
+  # The held pointer reports its last scripted point, before the hover.
+  if [[ -z ${5:-} ]]; then pointer_at="$x2 $y2"; fi
   if [[ $done_line != "dragged $x $y $x2 $y2" ]]; then
     fail "the held drag ended as $done_line"
     status=1
@@ -649,18 +662,23 @@ placement_held_workspaces paced '["center", 1]' "the workspaces preview selects 
 expect "workspaces returns to left after its pointer move" ok ipc shell movePluginWidget vgs.workspaces left 0
 cp -- "$placement_file" "$sandbox/shell-before-workspaces-escape.json"
 read -r tick_x tick_y < <(placement_point acme.tick) || fail "the workspaces Escape target is unreadable"
-placement_drag_escape vgs.workspaces "$tick_x" "$tick_y" vgs:passthrough || fail "the workspaces Escape press completes"
-expect "workspaces Escape leaves its layout unchanged" unchanged placement_same_as "$sandbox/shell-before-workspaces-escape.json"
-expect_poll "workspaces Escape leaves no keyboard capture" default key_submap
-workspace_before="$(hypr -j activeworkspace | py_reply 'import json,sys; print(json.load(sys.stdin)["id"])')" || fail "the focused workspace is unreadable"
+placement_focused_workspace() { hypr -j activeworkspace | py_reply 'import json,sys; print(json.load(sys.stdin)["id"])'; }
+workspace_before="$(placement_focused_workspace)" || fail "the focused workspace is unreadable"
 workspace_target=1
 [[ $workspace_before == 1 ]] && workspace_target=2
 workspace_box="$(ipc smoke itemGeometry "$(bar_key)" vgs.workspaces BarItem "$workspace_target")" || fail "the workspace pill is unreadable"
 workspace_point="$(py_reply 'import json,sys; x,y,w,h=json.load(sys.stdin); print("%d %d" % (x+w/2,y+h/2))' <<<"$workspace_box")" || fail "the workspace pill point is unreadable"
 read -r workspace_x workspace_y <<<"$workspace_point"
+read_count workspace_capture "the capture count before the workspace drag" placement_capture_generation
+placement_drag_escape vgs.workspaces "$tick_x" "$tick_y" vgs:passthrough "$workspace_point" || fail "the workspaces Escape press completes"
+expect "workspaces Escape leaves its layout unchanged" unchanged placement_same_as "$sandbox/shell-before-workspaces-escape.json"
+expect_poll "workspaces Escape leaves no keyboard capture" default key_submap
+expect "the return starts no second drag" "$((workspace_capture + 1))" placement_capture_generation
+expect "releasing on the canceled pill leaves the workspace alone" "$workspace_before" placement_focused_workspace
+read_count workspace_presses "workspace presses before the fresh click" log_lines 'bar: press plugin=vgs\.workspaces$'
 hover "$((workspace_x + 1))" "$workspace_y" && click "$workspace_x" "$workspace_y" || fail "the still workspace click completes"
-placement_focused_workspace() { hypr -j activeworkspace | py_reply 'import json,sys; print(json.load(sys.stdin)["id"])'; }
 expect_poll "a still click on a workspace pill keeps its workspace action" "$workspace_target" placement_focused_workspace
+expect "the fresh click adds exactly one workspace press" "$((workspace_presses + 1))" log_lines 'bar: press plugin=vgs\.workspaces$'
 expect "the original workspace returns after the pill click" ok probe dispatch "focusWorkspace $workspace_before"
 expect_poll "the original workspace is focused again" "$workspace_before" placement_focused_workspace
 

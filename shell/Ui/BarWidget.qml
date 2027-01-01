@@ -15,7 +15,7 @@ import qs.Ui
 // `page`, `openPage(page, tab)` opens what a BarItem's
 // `tooltipPageActivated` names, Plugins on a page and tab or a cited file
 // in the core edit route (PageReference), `dragStart`, `dragMove` and
-// `dragEnd` take the drag's points,
+// `dragEnd` take the drag's points and the press that owns them,
 // and `dragCancel()` ends a remove
 // question.
 // `unplaced` marks an unplacedSection mount. Its frame is null, so it
@@ -33,11 +33,9 @@ import qs.Ui
 // which says how to bring the widget back, says whether shortcuts keep
 // working, and says when hiding also turns the plugin off. Cancel holds the
 // focus, so Enter and Escape change nothing; a press outside closes it too.
-// A left press is a click while it stays on the widget and moves little:
-// it becomes a drag once the pointer leaves the widget's box, moves
-// across the bar more than twice the platform's start-drag distance, or
-// moves down or up the bar more than that distance, so a drag off the
-// bar starts before the pointer leaves it.
+// A BarItem keeps the press as a click anywhere on its own box. Its
+// reorder preview starts when the pointer leaves the widget. Returning
+// to that button before release clicks it and keeps its place.
 // A drag shows one copy of the widget under the pointer, on the bar and
 // off it, while the widget's place in the bar is the preview gap. A drag
 // released far outside the bar puts the widget back where the drag found
@@ -68,7 +66,10 @@ Item {
     property rect cover: Qt.rect(0, 0, 0, 0)
     // A saved widget can become unplaced without being destroyed. Close
     // its frame UI before any menu action can use the withdrawn locator.
-    onFrameChanged: if (frame === null) frameUi.active = false
+    onFrameChanged: if (frame === null) {
+        frameUi.active = false;
+        abandonButton();
+    }
     // The widget's own menu entries after Hide, each { label, icon, action }.
     property var frameActions: []
     // The first entry's text and icon. It runs Hide; a builtin the user
@@ -79,7 +80,7 @@ Item {
     readonly property int barSize: bar ? bar.barSize : Theme.bar.height
     readonly property bool frameMenuOpen: frameUi.item !== null && frameUi.item.menuOpened
     readonly property bool frameDialogOpen: frameUi.item !== null && frameUi.item.dialogOpened
-    readonly property bool frameDragging: dragHandler.active
+    readonly property bool frameDragging: dragHandler.active || buttonDragging
     // The texts of the open menu's entries, in order; [] while it is closed.
     readonly property var frameMenuEntries: frameUi.item !== null ? frameUi.item.menuEntries : []
 
@@ -98,7 +99,10 @@ Item {
         if (held) OverlayState.opened(); else OverlayState.closed();
     }
     onFrameDraggingChanged: shareDrag(frameDragging)
-    Component.onDestruction: shareDrag(false)
+    Component.onDestruction: {
+        abandonButton();
+        shareDrag(false);
+    }
 
     // Behavior animates changes to this x property alone:
     // https://doc.qt.io/qt-6/qml-qtquick-behavior.html
@@ -127,9 +131,88 @@ Item {
         }
     }
 
+    // A BarItem's PointHandler sees the press before the button takes its
+    // exclusive grab. The real item stays where it stood during a preview
+    // (Plugins.dragStart). Keep that grab so Qt's handleMove can restore
+    // pressed on return and handleRelease can send the one native click.
+    property Item button: null
+    property var buttonToken: null
+    property var buttonFrame: null
+    property bool buttonDragging: false
+    property point buttonOrigin
+    property point buttonPosition
+    readonly property point pointerPosition: buttonDragging ? buttonPosition : dragHandler.centroid.scenePosition
+
     function dragPoint() {
-        const centroid = dragHandler.centroid;
-        return { x: centroid.scenePosition.x, y: centroid.scenePosition.y };
+        return { x: pointerPosition.x, y: pointerPosition.y };
+    }
+
+    function pressButton(item, point) {
+        if (frame === null || button !== null || dragHandler.active) return;
+        button = item;
+        buttonToken = {};
+        buttonFrame = frame;
+        buttonOrigin = mapToItem(null, 0, 0);
+        dragPickup = Qt.point(point.x - buttonOrigin.x, point.y - buttonOrigin.y);
+    }
+
+    function moveButton(item, point) {
+        if (button !== item) return;
+        buttonPosition = point;
+        if (buttonDragging) {
+            buttonFrame.dragMove(dragPoint(), buttonToken);
+            return;
+        }
+        const x = point.x - buttonOrigin.x;
+        const y = point.y - buttonOrigin.y;
+        // A widget can be only the height of its button's face. Its
+        // BarItem also takes the band above and below that face, including
+        // the initial point reported by PointHandler.onPointChanged.
+        const band = Math.max(0, (barSize - height) / 2);
+        if (x >= 0 && x < width && y >= -band && y < height + band) {
+            // Take only the compositor hold at the old drag distances.
+            // The button keeps its Qt grab. An open popup already holds
+            // the bar and replacing that grab can end the press.
+            const distance = Application.styleHints.startDragDistance;
+            const dx = Math.round(Math.abs(x - dragPickup.x));
+            const dy = Math.round(Math.abs(y - dragPickup.y));
+            if (bar !== null && PopupGrab.grab === null && (dy > distance || dx > 2 * distance))
+                buttonFrame.holdPress(buttonToken);
+            return;
+        }
+        buttonDragging = true;
+        buttonFrame.dragStart(dragPoint(), buttonToken);
+    }
+
+    function finishButton(item, reason) {
+        if (buttonToken === null || button !== item) return;
+        if (reason !== "") console.info("bar: missed plugin=" + moduleName + " reason=" + reason);
+        const point = dragPoint();
+        const token = buttonToken;
+        const owner = buttonFrame;
+        button = null;
+        buttonToken = null;
+        buttonFrame = null;
+        buttonDragging = false;
+        // Returning to the button cancels the preview. Its old midpoint
+        // can now lie over a different slot after a neighbour has moved.
+        finishDrag(owner, point, token, reason !== "drag");
+    }
+
+    function cancelButtonPress(token) {
+        if (buttonToken === token) abandonButton();
+    }
+
+    function abandonButton() {
+        if (buttonToken !== null) finishButton(button, "taken");
+    }
+
+    function finishDrag(owner, point, token, cancel) {
+        if (owner !== null && owner.dragEnd(point, token, cancel) === "ask") {
+            frameUi.active = true;
+            frameUi.item.asking = true;
+            Qt.callLater(frameUi.item.ask, "remove");
+        }
     }
 
     // Where the press holds the widget, from its top-left corner, read
@@ -138,11 +221,8 @@ Item {
     // HandlerPoint reference).
     property point dragPickup: Qt.point(0, 0)
 
-    // Qt Quick still hands a press a child button accepted to this parent
-    // handler, which takes the grab from the button once the drag starts,
-    // so the button emits no click (QQuickPointerHandler::
-    // approveGrabTransition; QQuickAbstractButton sets no keepMouseGrab,
-    // qtdeclarative 6.11).
+    // Custom controls such as a widget's MouseArea still need an exclusive
+    // drag to cancel their press. Their handler keeps its distance rule.
     // Until the drag starts, each pointer event compares the motion since
     // the press, in scene pixels on each axis, with the one dragThreshold
     // (QQuickDragHandler::handlePointerEventImpl and
@@ -164,7 +244,7 @@ Item {
         id: dragHandler
         target: null
         acceptedButtons: Qt.LeftButton
-        enabled: root.frame !== null
+        enabled: root.frame !== null && root.button === null
         dragThreshold: {
             const point = centroid.scenePosition;
             const at = root.mapFromItem(null, point.x, point.y);
@@ -177,17 +257,13 @@ Item {
                 const at = root.mapToItem(null, 0, 0);
                 const press = dragHandler.centroid.scenePressPosition;
                 root.dragPickup = Qt.point(press.x - at.x, press.y - at.y);
-                root.frame.dragStart(root.dragPoint());
+                root.frame.dragStart(root.dragPoint(), null);
             }
             // Release commits the last preview; displaced neighbours
             // must not select a new slot without pointer motion.
-            else if (root.frame !== null && root.frame.dragEnd(root.dragPoint()) === "ask") {
-                frameUi.active = true;
-                frameUi.item.asking = true;
-                Qt.callLater(frameUi.item.ask, "remove");
-            }
+            else root.finishDrag(root.frame, root.dragPoint(), null, false);
         }
-        onActiveTranslationChanged: if (active) root.frame.dragMove(root.dragPoint())
+        onActiveTranslationChanged: if (active) root.frame.dragMove(root.dragPoint(), null)
     }
 
     // The drag image: one copy of the widget, as it drew when the drag
@@ -212,8 +288,8 @@ Item {
 
             objectName: "frame-drag-image"
             anchor.window: root.QsWindow.window
-            anchor.rect.x: Math.round(dragHandler.centroid.scenePosition.x - root.dragPickup.x)
-            anchor.rect.y: Math.round(dragHandler.centroid.scenePosition.y - root.dragPickup.y)
+            anchor.rect.x: Math.round(root.pointerPosition.x - root.dragPickup.x)
+            anchor.rect.y: Math.round(root.pointerPosition.y - root.dragPickup.y)
             anchor.edges: Edges.Top | Edges.Left
             anchor.gravity: Edges.Bottom | Edges.Right
             anchor.adjustment: PopupAdjustment.None

@@ -836,17 +836,20 @@ PY
   # the sandbox's grim.log.
   offbar_step() { printf 'offbar: %s id=%s\n' "$1" "$2" >&2; }
   offbar_drag() {
-    local label="$1" id="$2" x y w h line out_fd in_fd pid status
+    local label="$1" id="$2" x y w h line out_fd in_fd pid status leg="$3"
     nested_input_check "$sandbox/click" || { offbar_step input=refused "$id"; return 1; }
     offbar_start="$(offbar_box "$id")" || { offbar_step box=unread "$id"; return 1; }
     read -r x y offbar_pick_x offbar_pick_y w h < <(py_reply 'import json,sys; b=json.load(sys.stdin); x,y=int(b[0]+b[2]/2),int(b[1]+b[3]/2); print(x, y, x-round(b[0]), y-round(b[1]), round(b[2]), round(b[3]))' <<<"$offbar_start") || { offbar_step "box=unparsed value=[$offbar_start]" "$id"; return 1; }
     [[ $x =~ ^[0-9]+$ && $y =~ ^[0-9]+$ ]] || { offbar_step "box=unusable value=[$offbar_start]" "$id"; return 1; }
+    # Leave the box before moving off the bar, even for a wide reading.
+    if ((leg < 0 && -leg <= w / 2)); then leg=$((-w / 2 - 2)); fi
+    if ((leg > 0 && leg <= w / 2)); then leg=$((w / 2 + 2)); fi
     # The widget at rest with the pointer away, so the capture holds no
     # pointer and no hover.
     rest_pointer || { offbar_step pointer=rest-failed "$id"; return 1; }
     offbar_grab "$((x - offbar_pick_x))" "$((y - offbar_pick_y))" "$w" "$h" "$sandbox/offbar-rest.ppm" || { offbar_step "capture=rest-failed log=$sandbox/grim.log" "$id"; return 1; }
     hover "$((x + 1))" "$y" || { offbar_step hover=failed "$id"; return 1; }
-    coproc offbar_held { "${shell_env[@]}" "$sandbox/click" "$x" "$y" "$mon_w" "$mon_h" drag "$((x + $3))" "$y" "$4" "$5" hold; }
+    coproc offbar_held { "${shell_env[@]}" "$sandbox/click" "$x" "$y" "$mon_w" "$mon_h" drag "$((x + leg))" "$y" "$4" "$5" hold; }
     out_fd="${offbar_held[0]}" in_fd="${offbar_held[1]}" pid="$offbar_held_PID"
     read -r -t 10 line <&"$out_fd" || { offbar_step hold=no-reply "$id"; return 1; }
     [[ $line == "holding $4 $5" ]] || { offbar_step "hold=unexpected value=[$line]" "$id"; return 1; }
@@ -963,7 +966,7 @@ print(max(whole)[1] if whole else "absent")')" || return
   # `N:question-open` when Escape
   # leaves drag N's question open, so the next reading is its own.
   offbar_repeat() {
-    local id="$1" leg="$2" offbar_attempts="${3:-20}" owner="${4:-notice}" n box x y reading focused misses=()
+    local id="$1" leg="$2" offbar_attempts="${3:-20}" owner="${4:-notice}" n box x y w reading focused misses=()
     for n in $(seq 1 "$offbar_attempts"); do
       if [[ $owner == client ]]; then
         click "$offbar_release_x" "$offbar_far" || { misses+=("$n:client-click-failed"); continue; }
@@ -980,7 +983,9 @@ print(max(whole)[1] if whole else "absent")')" || return
       done
       [[ $focused == true ]] || { misses+=("$n:not-focused"); continue; }
       box="$(ipc smoke instanceGeometry "$offbar_key" "$id")" || { misses+=("$n:box-unread"); continue; }
-      read -r x y < <(py_reply 'import json,sys; b=json.load(sys.stdin); print(int(b[0]+b[2]/2), int(b[1]+b[3]/2))' <<<"$box") || { misses+=("$n:box-unparsed"); continue; }
+      read -r x y w < <(py_reply 'import json,sys; b=json.load(sys.stdin); print(int(b[0]+b[2]/2), int(b[1]+b[3]/2), round(b[2]))' <<<"$box") || { misses+=("$n:box-unparsed"); continue; }
+      if ((leg < 0 && -leg <= w / 2)); then leg=$((-w / 2 - 2)); fi
+      if ((leg > 0 && leg <= w / 2)); then leg=$((w / 2 + 2)); fi
       hover "$((x + 1))" "$y" || { misses+=("$n:hover-failed"); continue; }
       nested_input_check "$sandbox/click" || { misses+=("$n:input-refused"); continue; }
       "${shell_env[@]}" "$sandbox/click" "$x" "$y" "$mon_w" "$mon_h" drag "$((x + leg))" "$y" "$offbar_release_x" "$offbar_far" >/dev/null || { misses+=("$n:drag-failed"); continue; }
@@ -1030,15 +1035,18 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
     ipc smoke instanceGeometry "${2:-bar:$bc_first}" "$1" | py_reply 'import json,sys; x,y,w,h=json.load(sys.stdin); print(int(x+w/2),int(y+h/2))'
   }
   # The window host can log a stacking read before its decision. Require
-  # one decision of the right kind and its effect for each stationary press.
-  bc_owner_click() { # ID HOST summon|hide TRIAL X Y
-    local id="$1" host="$2" action="$3" before pattern label="trial $4 $1 $3" start="$failures"
+  # one decision of the right kind and its effect for each press.
+  bc_owner_click() { # ID HOST summon|hide TRIAL X Y MOTION DX DY
+    local id="$1" host="$2" action="$3" before presses decisions pattern label="trial $4 $1 $3" start="$failures"
+    local motion="$7" dx="$8" dy="$9"
+    local end_x=$(($5 + dx)) end_y=$(($6 + dy))
     pattern="summon host: toggle ${id/./\\.} (summon|hide|raise|refused|ignored) "
     read_count before "the $id decision count before the press" log_lines "$pattern" || return 1
-    expect "$label: the cursor is still over the button" "$5 $6" bc_owner_cursor
-    [[ $start == "$failures" ]] || return 1
-    pointer_dispatch "$5" "$6" still || return 1
-    expect_poll "$label: one press reaches the bar" "$((before + 1))" log_lines "bar: press plugin=${id/./\\.}$"
+    read_count presses "the $id press count before the press" log_lines "bar: press plugin=${id/./\\.}$" || return 1
+    read_count decisions "the $id $action count before the press" log_lines "summon host: toggle ${id/./\\.} $action " || return 1
+    label="$label $motion $dx,$dy"
+    bc_hand_motion "$id" "$motion" "$5" "$6" "$end_x" "$end_y" || return 1
+    expect_poll "$label: one press reaches the bar" "$((presses + 1))" log_lines "bar: press plugin=${id/./\\.}$"
     expect_poll "$label: the press reaches exactly one toggle decision" "$((before + 1))" log_lines "$pattern"
     [[ $start == "$failures" ]] || return 1
     if [[ $action == summon ]]; then
@@ -1049,10 +1057,10 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
     else
       expect_poll "$label: the surface closes" closed bc_state "$id"
     fi
-    expect "$label: the pointer stayed put" "$5 $6" bc_owner_cursor
+    expect "$label: the pointer reached the end" "$end_x $end_y" bc_owner_cursor
     expect_poll "$label: no other surface remains" none bc_others "$id"
     expect "$label: the single decision stands" "$((before + 1))" log_lines "$pattern"
-    expect "$label: the decision was $action" "$4" log_lines "summon host: toggle ${id/./\\.} $action "
+    expect "$label: the decision was $action" "$((decisions + 1))" log_lines "summon host: toggle ${id/./\\.} $action "
     [[ $start == "$failures" ]]
   }
   bc_owner_grabs() { ipc smoke windowActivationState | py_reply 'import json,sys; d=json.load(sys.stdin); print(d["grabs"]==0 and not d["activationWaiting"])'; }
@@ -1061,7 +1069,7 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
     expect_poll "the two tiled clients lie under the bars" "1452,660:2984x1640 12,40:1416x2508" bc_owner_clients
     address="$(other_address)" || return 1
     [[ $address == 0x* && $start == "$failures" ]] || return 1
-    # Ten clicks per icon. Jarvis toggles twice at the same point. Each
+    # Ten clicks per icon. Jarvis toggles twice with a small movement. Each
     # panel closes on the other output, so every trial opens from nothing;
     # bc_owner_panels clicks from one panel to the next.
     for id in vgs.jarvis vgs.clock vgs.notifications; do
@@ -1079,9 +1087,9 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
         expect_poll "trial $n $id: the other window has focus" '["smoke.other", "Other window"]' active_window
         expect_poll "trial $n $id: the other client has the keyboard" enter awk '/^keyboard / {last=$2} END {print last}' "$other_log"
         [[ $start == "$failures" ]] || return 1
-        bc_owner_click "$id" "$host" summon "$n" "$x" "$y" || return 1
+        bc_owner_click "$id" "$host" summon "$n" "$x" "$y" move 1 0 || return 1
         if [[ $host == window ]]; then
-          bc_owner_click "$id" "$host" hide "$n" "$x" "$y" || return 1
+          bc_owner_click "$id" "$host" hide "$n" "$((x + 1))" "$y" move -1 0 || return 1
           if [[ $n == 5 ]]; then break; fi
         else
           click 720 1200 || return 1
@@ -1096,8 +1104,8 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
     expect "the owner's thirty clicks give thirty press lines" 30 log_lines 'bar: press '
     [[ $start == "$failures" ]]
   }
-  # Count the left press even when the button never clicks. Hold at the
-  # starting point after a drag out and back, or through widget withdrawal.
+  # Hold at the starting point after a drag out and back, or through
+  # widget withdrawal. Only the returning press should click.
   bc_owner_hold() { # drag|withdraw X Y
     local key="bar:$bc_first" pid input start="$failures"
     local -a path=()
@@ -1106,7 +1114,8 @@ print(" ".join("%d,%d:%dx%d" % (*c["at"], *c["size"]) for pid in sys.argv[1:] if
     pid="${bc_held_PID:-}" input="${bc_held[1]:-}"
     [[ -n $pid && -n $input ]] || return 1
     if [[ $1 == drag ]]; then
-      expect_poll "the Jarvis drag takes the press" true ipc smoke readInstance "$key" vgs.jarvis frameDragging
+      expect_poll "the Jarvis drag starts" true ipc smoke readInstance "$key" vgs.jarvis frameDragging
+      expect_poll "the button resumes its press on return" true ipc smoke readDescendant "$key" vgs.jarvis BarItem pressed
     else
       expect_poll "the Jarvis button received the press" true ipc smoke readDescendant "$key" vgs.jarvis BarItem pressed
       expect "the held press starts no drag" false ipc smoke readInstance "$key" vgs.jarvis frameDragging
@@ -1160,12 +1169,118 @@ else:
     bc_owner_hold drag "$x" "$y" || return 1
     expect_poll "the Jarvis drag ends" false ipc smoke readInstance "$key" vgs.jarvis frameDragging
     expect "the drag adds one Jarvis press" 11 log_lines 'bar: press plugin=vgs\.jarvis$'
+    expect_poll "the returning drag opens Jarvis" drawn ipc smoke windowDrawn window vgs.jarvis
+    expect "the returning drag toggles once" 11 log_lines 'summon host: toggle vgs\.jarvis (summon|hide|raise|refused|ignored) '
+    expect "the returning drag leaves no missed click" 0 log_lines 'bar: missed plugin=vgs\.jarvis '
+    bc_close vgs.jarvis || return 1
+    expect_poll "Jarvis closes before withdrawal" closed bc_state vgs.jarvis
     [[ $start == "$failures" ]] || return 1
     bc_owner_hold withdraw "$x" "$y" || return 1
     expect "withdrawal adds one Jarvis press" 12 log_lines 'bar: press plugin=vgs\.jarvis$'
     expect "the gap, drag and withdrawal add three lines" 33 log_lines 'bar: press '
-    expect "neither interrupted press toggles Jarvis" 10 log_lines 'summon host: toggle vgs\.jarvis (summon|hide|raise|refused|ignored) '
+    expect_poll "withdrawal logs the taken press" 1 log_lines 'bar: missed plugin=vgs\.jarvis reason=taken$'
+    expect "withdrawal logs only one missed click" 1 log_lines 'bar: missed plugin=vgs\.jarvis '
+    expect "withdrawal never toggles Jarvis" 11 log_lines 'summon host: toggle vgs\.jarvis (summon|hide|raise|refused|ignored) '
+    [[ $start == "$failures" ]] && bc_owner_free "after withdrawal"
+  }
+  # The first leg of an approach comes just before the press. The held
+  # case leaves the pointer two pixels inside the bar, where we can read
+  # the grab before release. Other paths use the ten-step drag helper.
+  bc_hand_motion() { # ID MOTION X Y END_X END_Y
+    local key="bar:$bc_first" pid input snapshot
+    case "$2" in
+      short) click "$3" "$4"; return ;;
+      approach) hover "$(($3 - 4))" "$4" && drag "$3" "$4" "$5" "$6"; return ;;
+      return)
+        pointer_dispatch "$3" "$4" drag "$(($3 + 2))" "$(($4 - 3))" "$5" "$6" || return 1
+        pointer_at="$5 $6"
+        return ;;
+      move) drag "$3" "$4" "$5" "$6"; return ;;
+      hold) ;;
+      *) return 1 ;;
+    esac
+    snapshot="$(ipc smoke rememberBarWidgets "$key")" || return 1
+    expect "$1 is in the snapshot before the held press" True py_reply 'import json,sys; print(sys.argv[1] in json.load(sys.stdin))' "$1" <<<"$snapshot"
+    coproc bc_held { pointer_dispatch "$3" "$4" drag "$5" "$6" hold; }
+    pid="${bc_held_PID:-}" input="${bc_held[1]:-}"
+    [[ -n $pid && -n $input ]] || return 1
+    expect_poll "the hand ends on $1" "$5 $6" bc_owner_cursor
+    expect "$1 still holds the press" true ipc smoke readDescendant "$key" "$1" BarItem pressed
+    expect "$1 started no drag" false ipc smoke readInstance "$key" "$1" frameDragging
+    expect "$1 keeps its widget through the held motion" '[]' ipc smoke barWidgetIdentities
+    exec {input}>&-
+    wait "$pid" || return 1
+    pointer_at="$5 $6"
+    expect "$1 keeps its widget through release" '[]' ipc smoke barWidgetIdentities
+    expect "release the $1 identity snapshot" ok ipc smoke forgetBarWidgets
+  }
+  # Fifteen paths in each direction of the toggle. A close alone could
+  # be a drag dismissing the panel, so count its decision too.
+  bc_owner_hand() {
+    local id host x y n path motion dx dy start="$failures" t cpu host_cpu elapsed misses
+    local -a paths=(
+      'hold 0 12' 'move 0 -12' 'move 0 11' 'move 0 -11'
+      'move 6 0' 'move -6 0' 'move 4 5' 'move -4 5' 'move 4 -5' 'move -4 -5'
+      'approach 3 0' 'approach 4 2' 'move 0 1' 'return 0 0' 'short 0 0'
+    )
+    expect "the hand paths cover thirty clicks per icon" 30 printf '%s\n' "$((2 * ${#paths[@]}))"
+    for id in vgs.jarvis vgs.tailscale vgs.clock; do
+      host=panel
+      if [[ $id == vgs.jarvis ]]; then host=window; fi
+      expect_poll "$id starts closed" closed bc_state "$id"
+      expect_poll "$id is visible" shown bc_shown "$id" "bar:$bc_first"
+      read_count misses "$id misses before the hand trials" log_lines "bar: missed plugin=${id/./\\.} " || return 1
+      [[ $start == "$failures" ]] || return 1
+      n=0
+      t="$(now_ms)" cpu="$(cpu_some_us)" host_cpu="$(host_cpu_some_us)"
+      for path in "${paths[@]}"; do
+        read -r motion dx dy <<<"$path" || return 1
+        read -r x y < <(bc_owner_point "$id") || return 1
+        [[ $x =~ ^[0-9]+$ && $y =~ ^[0-9]+$ ]] || return 1
+        if [[ $id == vgs.jarvis && $motion == hold ]]; then
+          hover "$x" "$y" || return 1
+          expect_poll "the Jarvis tooltip is open before the moving press" true ipc smoke readDescendant "bar:$bc_first" "$id" Tooltip opened
+        fi
+        n=$((n + 1))
+        bc_owner_click "$id" "$host" summon "$n" "$x" "$y" "$motion" "$dx" "$dy" || return 1
+        bc_owner_click "$id" "$host" hide "$n" "$x" "$y" "$motion" "$dx" "$dy" || return 1
+        expect_poll "$id releases its grab after each pair" True bc_owner_grabs
+        [[ $start == "$failures" ]] || return 1
+      done
+      expect "$id logs no missed click in the hand trials" "$misses" log_lines "bar: missed plugin=${id/./\\.} "
+      elapsed=$(( $(now_ms) - t ))
+      printf '  info  hand clicks id=%s count=%d cpu_some_pct=%s %s\n' "$id" "$((2 * n))" \
+        "$(cpu_some_pct "$cpu" "$(cpu_some_us)" "$elapsed")" "$(host_notes "$host_cpu" "$elapsed")"
+    done
     [[ $start == "$failures" ]]
+  }
+  # A release on another button in the same widget leaves its first
+  # button. A release beyond the widget starts a drag instead. Neither
+  # press should open a surface or add a second missed-click line.
+  bc_owner_miss() { # ID REASON X Y END_X
+    local id="$1" reason="$2" presses misses reasons toggles start="$failures"
+    local press="bar: press plugin=${id/./\\.}$" miss="bar: missed plugin=${id/./\\.} " toggle="summon host: toggle ${id/./\\.} (summon|hide|raise|refused|ignored) "
+    read_count presses "$id presses before $reason" log_lines "$press" || return 1
+    read_count misses "$id misses before $reason" log_lines "$miss" || return 1
+    read_count reasons "$id $reason misses before the press" log_lines "${miss}reason=$reason$" || return 1
+    read_count toggles "$id decisions before $reason" log_lines "$toggle" || return 1
+    drag "$3" "$4" "$5" "$4" || return 1
+    expect_poll "$id logs the $reason press" "$((reasons + 1))" log_lines "${miss}reason=$reason$"
+    expect "$id logs one press" "$((presses + 1))" log_lines "$press"
+    expect "$id logs one missed click" "$((misses + 1))" log_lines "$miss"
+    expect "$id stays closed" closed bc_state "$id"
+    expect "$id receives no toggle" "$toggles" log_lines "$toggle"
+    [[ $start == "$failures" ]]
+  }
+  bc_owner_misses() {
+    local key="bar:$bc_first" x y end
+    read -r x y < <(centre_of_labelled "$key" vgs.sysmon BarItem CPU) || return 1
+    read -r end _ < <(centre_of_labelled "$key" vgs.sysmon BarItem Memory) || return 1
+    [[ $x =~ ^[0-9]+$ && $y =~ ^[0-9]+$ && $end =~ ^[0-9]+$ ]] || return 1
+    bc_owner_miss vgs.sysmon left "$x" "$y" "$end" || return 1
+    read -r x y end < <(ipc smoke instanceGeometry "$key" vgs.jarvis | py_reply 'import json,sys; x,y,w,h=json.load(sys.stdin); print(int(x+w/2),int(y+h/2),int(x+w)+2)') || return 1
+    [[ $x =~ ^[0-9]+$ && $y =~ ^[0-9]+$ && $end =~ ^[0-9]+$ ]] || return 1
+    bc_owner_miss vgs.jarvis drag "$x" "$y" "$end" && bc_owner_free "after a release outside the icon"
   }
   # The rest of VGS-2941: what a press does while a panel, a menu or a list
   # of the bar is open. Hyprland admits no layer to an xdg_popup's grab, so
@@ -1242,6 +1357,30 @@ else:
   }
   centre_of_labelled() { # HOST ID TYPE LABEL
     ipc smoke labelledGeometry "$@" | py_reply 'import json,sys; x,y,w,h=json.load(sys.stdin); print(int(x+w/2), int(y+h/2))'
+  }
+  # The tray arrow toggles the drawer without opening a window. The
+  # other client must keep the keyboard even during the click itself.
+  bc_owner_keyboard() {
+    local key="bar:$bc_first" x y leaves held label start="$failures"
+    bc_owner_rest || return 1
+    read -r x y < <(centre_of_labelled "$key" vgs.tray BarItem "Tray icons") || return 1
+    [[ $x =~ ^[0-9]+$ && $y =~ ^[0-9]+$ ]] || return 1
+    hover "$x" "$y" || return 1
+    expect_poll "the drawer opens under the pointer" 1 ipc smoke readInstance "$key" vgs.tray revealProgress
+    read_count leaves "keyboard leaves before the tray clicks" log_lines '^keyboard leave$' "$other_log" || return 1
+    # Opening the drawer shifts the arrow. Aim at its current centre
+    # for each click, as bc_gesture does for a moving press.
+    for held in true false; do
+      read -r x y < <(centre_of_labelled "$key" vgs.tray BarItem "Tray icons") || return 1
+      [[ $x =~ ^[0-9]+$ && $y =~ ^[0-9]+$ ]] || return 1
+      click "$x" "$y" || return 1
+      label="the first click holds the tray open"
+      if [[ $held == false ]]; then label="the second click releases the drawer"; fi
+      expect_poll "$label" "$held" ipc smoke readInstance "$key" vgs.tray held
+    done
+    expect "the other client never lost the keyboard" "$leaves" log_lines '^keyboard leave$' "$other_log"
+    expect "the other client still has focus" '["smoke.other", "Other window"]' active_window
+    [[ $start == "$failures" ]]
   }
   bc_owner_pairs() {
     local n a b label
@@ -1389,6 +1528,78 @@ else:
     expect_poll "Jarvis shows in the first bar" shown bc_shown vgs.jarvis "bar:$bc_first"
     bc_owner_to vgs.jarvis "from Tailscale to a window" "bar:$bc_first" window
   }
+  # Clock is wider than Sudo. With the preview after Sudo, its old centre
+  # still lies past Sudo's shifted midpoint. Returning must cancel the
+  # preview, even when that midpoint would select the new slot again.
+  bc_owner_clock_return() {
+    local key="bar:$bc_first" x y beyond _ toggles starts start="$failures"
+    bc_owner_rest || return 1
+    read -r x y < <(bc_owner_point vgs.clock) || return 1
+    read -r beyond _ < <(ipc smoke instanceGeometry "$key" vgs.sudo | py_reply 'import json,sys; x,y,w,h=json.load(sys.stdin); print(int(x+w)+2,int(y+h/2))') || return 1
+    [[ $x =~ ^[0-9]+$ && $y =~ ^[0-9]+$ && $beyond =~ ^[0-9]+$ && $beyond -gt $x ]] || return 1
+    cp -- "$home/.config/vgshell/shell.json" "$offbar_saved" || return 1
+    read_count toggles "Clock toggles before the return" log_lines 'summon host: toggle vgs\.clock (summon|hide|raise|ignored|refused) ' || return 1
+    read_count starts "Clock drag captures before the return" log_lines 'capture: end=cancel$' || return 1
+    pointer_dispatch "$x" "$y" drag "$beyond" "$y" "$x" "$y" || return 1
+    pointer_at="$x $y"
+    expect_poll "Clock opens after crossing Sudo and returning" drawn ipc smoke windowDrawn panel vgs.clock
+    expect "the return toggles Clock exactly once" "$((toggles + 1))" log_lines 'summon host: toggle vgs\.clock (summon|hide|raise|ignored|refused) '
+    expect "the return cancels the preview" "$((starts + 1))" log_lines 'capture: end=cancel$'
+    expect "the return leaves the saved order alone" unchanged offbar_unchanged
+    expect "the return leaves no preview" absent ipc smoke barDragGeometry "$key"
+    bc_owner_escapes vgs.clock "after the return" && bc_owner_free "after the return" || return 1
+    [[ $start == "$failures" ]]
+  }
+  # On an empty workspace Hyprland can release the press at the bar's
+  # edge unless the bar already holds it. Move straight down, with no
+  # first leg across the bar, past the line that asks about removal.
+  bc_owner_workspace() { hypr -j activeworkspace | py_reply 'import json,sys; print(json.load(sys.stdin)["id"])'; }
+  # Hold through the platform's 800 ms press-and-hold interval before
+  # moving. This pause is part of the gesture. The held pointer can then
+  # be moved with hover, as in placement_held_workspaces.
+  bc_owner_long_drag() {
+    local key="bar:$bc_first" x="$1" y="$2" pid input start="$failures"
+    coproc bc_held { pointer_dispatch "$x" "$y" drag "$x" "$y" hold; }
+    pid="${bc_held_PID:-}" input="${bc_held[1]:-}"
+    [[ -n $pid && -n $input ]] || return 1
+    expect_poll "Clock holds the stationary press" true ipc smoke readDescendant "$key" vgs.clock BarItem pressed
+    sleep 1
+    expect "the stationary hold leaves the bar unfocused" false ipc smoke windowFocused "$key" vgs.clock
+    hover "$x" "$((y + 12))" || fail "the held pointer moves down inside Clock"
+    expect_poll "the bar holds the pointer before it leaves the edge" true ipc smoke windowFocused "$key" vgs.clock
+    expect "Clock keeps the press 12 px down" true ipc smoke readDescendant "$key" vgs.clock BarItem pressed
+    expect "the 12 px motion started no preview" false ipc smoke readInstance "$key" vgs.clock frameDragging
+    hover "$x" "$((y + 60))" || fail "the held pointer moves below the bar"
+    expect_poll "the long hold becomes a drag outside Clock" true ipc smoke readInstance "$key" vgs.clock frameDragging
+    exec {input}>&-
+    wait "$pid" || return 1
+    [[ $start == "$failures" ]]
+  }
+  bc_owner_vertical() {
+    local key="bar:$bc_first" x y toggles gesture start="$failures"
+    bc_owner_rest || return 1
+    expect "focus the output for the vertical drag" ok hypr dispatch "hl.dsp.focus({ monitor = \"$bc_first\" })"
+    expect "switch to an empty workspace" ok hypr dispatch 'hl.dsp.focus({ workspace = "6" })'
+    expect_poll "no window holds focus for the vertical drag" '[]' active_window
+    expect_poll "the first output shows the empty workspace" 6 bc_owner_workspace
+    read -r x y < <(bc_owner_point vgs.clock) || return 1
+    [[ $x =~ ^[0-9]+$ && $y =~ ^[0-9]+$ && $start == "$failures" ]] || return 1
+    read_count toggles "Clock toggles before the vertical drag" log_lines 'summon host: toggle vgs\.clock (summon|hide|raise|ignored|refused) ' || return 1
+    for gesture in direct held; do
+      if [[ $gesture == direct ]]; then
+        drag "$x" "$y" "$x" "$((y + 60))" || return 1
+      else
+        bc_owner_long_drag "$x" "$y" || return 1
+      fi
+      expect_poll "the $gesture vertical drag asks to remove Clock" true ipc smoke readInstance "$key" vgs.clock frameDialogOpen
+      expect "the $gesture vertical drag never toggles Clock" "$toggles" log_lines 'summon host: toggle vgs\.clock (summon|hide|raise|ignored|refused) '
+      type_keys -k Escape || return 1
+      expect_poll "Escape closes the $gesture vertical drag question" false ipc smoke readInstance "$key" vgs.clock frameDialogOpen
+      expect_poll "the empty workspace's bar gives back the keyboard" false ipc smoke windowFocused "$key" vgs.clock
+    done
+    bc_owner_focus "$bc_under" "after the vertical drag" && bc_owner_free "after the vertical drag" || return 1
+    [[ $start == "$failures" ]]
+  }
   # A drag's own grab ends the one the bars share with an open panel, and
   # under this layout's follow_mouse 2 Hyprland then releases the held
   # button (v0.57.2 SeatManager.cpp setGrab, InputManager.cpp
@@ -1398,13 +1609,15 @@ else:
   # end is read, and it goes left, where the first widget of the centre
   # section keeps its place.
   bc_owner_drag() {
-    local x y presses ends pid input key="bar:$bc_first" start="$failures"
-    bc_owner_rest && bc_owner_to vgs.tailscale "for a drag of Clock" && read -r x y < <(bc_owner_point vgs.clock) || return 1
+    local x y leg presses ends pid input key="bar:$bc_first" start="$failures"
+    bc_owner_rest && bc_owner_to vgs.tailscale "for a drag of Clock" || return 1
+    read -r x y leg < <(ipc smoke instanceGeometry "$key" vgs.clock | py_reply 'import json,sys; x,y,w,h=json.load(sys.stdin); print(int(x+w/2),int(y+h/2),int(w/2)+2)') || return 1
+    [[ $x =~ ^[0-9]+$ && $y =~ ^[0-9]+$ && $leg =~ ^[0-9]+$ ]] || return 1
     offbar_saved="$sandbox/bar-owner-saved.json"
     cp -- "$home/.config/vgshell/shell.json" "$offbar_saved" || return 1
     read_count presses "Clock presses before the drags" log_lines 'bar: press plugin=vgs\.clock$' || return 1
     read_count ends "the bars' ended grabs before the drags" log_lines 'popup grab: cleared ' || return 1
-    coproc bc_held { pointer_dispatch "$x" "$y" drag "$((x - 24))" "$y" hold; }
+    coproc bc_held { pointer_dispatch "$x" "$y" drag "$((x - leg))" "$y" hold; }
     pid="${bc_held_PID:-}" input="${bc_held[1]:-}"
     [[ -n $pid && -n $input ]] || return 1
     expect_poll "the drag over an open panel presses Clock" "$((presses + 1))" log_lines 'bar: press plugin=vgs\.clock$'
@@ -1413,12 +1626,12 @@ else:
     expect_poll "the drag over an open panel is over with the button held" false ipc smoke readInstance "$key" vgs.clock frameDragging
     exec {input}>&-
     wait "$pid" || return 1
-    pointer_at="$((x - 24)) $y"
+    pointer_at="$((x - leg)) $y"
     expect "the drag over an open panel opens no surface" none bc_others ""
     expect "the drag over an open panel asks nothing" false ipc smoke readInstance "$key" vgs.clock frameDialogOpen
     expect "the drag over an open panel leaves the bar's order" unchanged offbar_unchanged
     bc_owner_free "after the drag over an open panel" || return 1
-    pointer_dispatch "$x" "$y" drag "$((x + 24))" "$y" "$x" 1500 || return 1
+    pointer_dispatch "$x" "$y" drag "$((x + leg))" "$y" "$x" 1500 || return 1
     pointer_at="$x 1500"
     expect_poll "the next drag presses Clock" "$((presses + 2))" log_lines 'bar: press plugin=vgs\.clock$'
     expect_poll "the next drag off the bar asks to remove Clock" true ipc smoke readInstance "$key" vgs.clock frameDialogOpen
@@ -1436,38 +1649,60 @@ else:
   # press-and-hold interval: 800 ms (qtbase v6.12.1 QPlatformTheme::
   # defaultThemeHint). So the lock client waits on a pipe before the press,
   # and its cue follows the line that says the bars are alone.
-  bc_owner_lock() {
-    local presses alone ends pid input cue locker log="$sandbox/bar-owner-lock.log" gate="$sandbox/bar-owner-lock.cue"
-    build_helper lock-client lock-client "$repo/scripts/smoke/lock/lock-client.c" "$repo/scripts/smoke/lock/ext-session-lock-v1.xml"
-    bc_owner_rest && bc_owner_to vgs.tailscale "for the lock" || return 1
+  bc_owner_lock() { # empty|drag
+    local presses alone ends pid input cue locker log="$sandbox/bar-owner-lock-$1.log" gate="$sandbox/bar-owner-lock-$1.cue"
+    local x=2200 y=634 end=2200 key="bar:$bc_first" start="$failures"
+    bc_owner_rest || return 1
+    if [[ $1 == empty ]]; then
+      bc_owner_to vgs.tailscale "for the lock" || return 1
+      read_count presses "presses on the empty bar before the lock" log_lines 'bar: press plugin=none$' || return 1
+      read_count alone "the grabs of the bars alone before the lock" log_lines 'popup grab: popups=0 ' || return 1
+      read_count ends "the ended grabs of the bars alone before the lock" log_lines 'popup grab: cleared popups=0$' || return 1
+    else
+      read -r x y end < <(ipc smoke instanceGeometry "$key" vgs.clock | py_reply 'import json,sys; x,y,w,h=json.load(sys.stdin); print(int(x+w/2),int(y+h/2),int(x+w)+2)') || return 1
+      [[ $x =~ ^[0-9]+$ && $y =~ ^[0-9]+$ && $end =~ ^[0-9]+$ ]] || return 1
+      read_count ends "taken Clock presses before the lock" log_lines 'bar: missed plugin=vgs\.clock reason=taken$' || return 1
+      cp -- "$home/.config/vgshell/shell.json" "$offbar_saved" || return 1
+    fi
     # Open for both ends, so neither side waits for the other to open it.
     mkfifo -- "$gate" && exec {cue}<>"$gate" || return 1
     spawn_display "$log" "${shell_env[@]}" -- "$BASH" -c 'echo waiting; read -r _ <"$1" && exec "$2"' _ "$gate" "$sandbox/lock-client" || return 1
     locker="$spawn_pid"
     expect_poll "another client waits to lock the session" 1 log_lines '^waiting$' "$log"
-    read_count presses "presses on the empty bar before the lock" log_lines 'bar: press plugin=none$' || return 1
-    read_count alone "the grabs of the bars alone before the lock" log_lines 'popup grab: popups=0 ' || return 1
-    read_count ends "the ended grabs of the bars alone before the lock" log_lines 'popup grab: cleared popups=0$' || return 1
-    coproc bc_held { pointer_dispatch 2200 634 drag 2200 634 hold; }
+    coproc bc_held { pointer_dispatch "$x" "$y" drag "$end" "$y" hold; }
     pid="${bc_held_PID:-}" input="${bc_held[1]:-}"
     [[ -n $pid && -n $input ]] || return 1
-    expect_poll "the held press closes Tailscale and leaves the bars in the grab" "$((alone + 1))" log_lines 'popup grab: popups=0 '
+    if [[ $1 == empty ]]; then
+      expect_poll "the held press closes Tailscale and leaves the bars in the grab" "$((alone + 1))" log_lines 'popup grab: popups=0 '
+    else
+      expect_poll "Clock has a preview before the lock" true ipc smoke readInstance "$key" vgs.clock frameDragging
+    fi
     printf '\n' >&"$cue" || return 1
-    expect_poll "the lock ends the grab under the held press" "$((ends + 1))" log_lines 'popup grab: cleared popups=0$'
     exec {cue}>&-
-    expect "the held press is on the empty bar" "$((presses + 1))" log_lines 'bar: press plugin=none$'
     expect_poll "another client locks the session" 1 log_lines '^locked$' "$log"
+    if [[ $1 == empty ]]; then
+      expect_poll "the lock ends the grab under the held press" "$((ends + 1))" log_lines 'popup grab: cleared popups=0$'
+      expect "the held press is on the empty bar" "$((presses + 1))" log_lines 'bar: press plugin=none$'
+    else
+      expect_poll "the lock takes the Clock drag" "$((ends + 1))" log_lines 'bar: missed plugin=vgs\.clock reason=taken$'
+      expect_poll "the lock cancels the Clock preview" absent ipc smoke barDragGeometry "$key"
+      expect "the lock ends the held drag" false ipc smoke readInstance "$key" vgs.clock frameDragging
+    fi
     exec {input}>&-
     wait "$pid" || return 1
-    pointer_at="2200 634"
+    pointer_at="$end $y"
     kill -TERM "$locker" || return 1
     expect_poll "that client unlocks the session" 1 log_lines '^unlocked$' "$log"
     wait "$locker" || return 1
+    if [[ $1 == drag ]]; then
+      expect "the stolen press leaves the saved order alone" unchanged offbar_unchanged
+      expect "the stolen press asks nothing" false ipc smoke readInstance "$key" vgs.clock frameDialogOpen
+    fi
     expect_poll "neither the lock nor the release opened anything" none bc_others ""
     bc_owner_free "after the lock" && bc_owner_to vgs.clock "after the lock" || return 1
     bc_owner_key vgs.clock -k Escape || return 1
     expect_poll "Escape closes the panel opened after the lock" closed bc_state vgs.clock
-    bc_owner_free "after the panel that followed the lock"
+    bc_owner_free "after the panel that followed the lock" && [[ $start == "$failures" ]]
   }
   bc_owner_panels() {
     local status=0
@@ -1478,7 +1713,12 @@ else:
     bc_owner_leaves || status=1
     bc_owner_surfaces || status=1
     bc_owner_drag || status=1
-    bc_owner_lock || status=1
+    bc_owner_clock_return || status=1
+    bc_owner_vertical || status=1
+    bc_owner_keyboard || status=1
+    build_helper lock-client lock-client "$repo/scripts/smoke/lock/lock-client.c" "$repo/scripts/smoke/lock/ext-session-lock-v1.xml"
+    bc_owner_lock empty || status=1
+    bc_owner_lock drag || status=1
     bc_owner_rest || status=1
     return "$status"
   }
@@ -1577,7 +1817,9 @@ PY
     smoke_row_abandon=(bc_owner_restore)
     if ! bc_owner_setup || ! bc_owner_trials; then fail "the owner's ten clicks per icon did not complete"
     elif ! bc_owner_press_checks; then fail "the owner's extra press checks did not complete"
-    elif ! bc_owner_panels; then fail "the owner's clicks from panel to panel did not complete"; fi
+    elif ! bc_owner_panels; then fail "the owner's clicks from panel to panel did not complete"
+    elif ! bc_owner_hand; then fail "the owner's moving clicks did not complete"
+    elif ! bc_owner_misses; then fail "the owner's missed click checks did not complete"; fi
     bc_owner_restore || fail "the owner's two-output fixture did not restore"
   else
     fail "the client-focused drag phase could not prepare its copy"
@@ -1820,13 +2062,15 @@ print(eval(sys.argv[4]))' "$bar" "$zones" "$buttons" "$1" <<<"$part"
   }
   # Focus that moves onto a hidden widget scrolls it into view. The bar
   # holds the keyboard only while a press holds a widget, so a held press
-  # on the last widget, moved down and back to its own slot, gives the
+  # on the last widget, moved past its left edge, gives the
   # bar the keyboard, and the first widget, hidden at rest, takes focus.
   zone_focus() { # LABEL WANT
-    local first last depth=1
+    local first last leg depth=1
     [[ $2 == True ]] || depth=0
     first="$(zone_pick "d['right']['ids'][0]")" && last="$(zone_pick "d['right']['ids'][-1]")" || { fail "$1: the right zone is unreadable"; return; }
-    zone_hold_press "$last" 0 12 || { fail "$1: the held press on $last"; return; }
+    leg="$(zone_pick "int(d['right']['spans'][-1][1]/2)+2")" || return 1
+    [[ $leg =~ ^[0-9]+$ ]] || return 1
+    zone_hold_press "$last" "$((-leg))" 0 || { fail "$1: the held press on $last"; return; }
     # The drag shows its preview gap once it starts, which the focus must
     # follow.
     [[ $(zone_ever_true 1 ipc smoke readInstance "$(bar_key)" "$last" frameDragging) == True ]] && zone_pick True >/dev/null
