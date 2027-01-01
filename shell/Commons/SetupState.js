@@ -218,7 +218,8 @@ function listProblems(status) {
                 { buttons: [fix === undefined ? show(entry) : lineButton("row", entry.key + " " + row.id + " " + fix.name, fix.label, { name: fix.name, row: row.id })] }));
         });
         if (entry.placement === "settings") entry.value.filter(item => item.tone === "danger").forEach(item => {
-            rows.push(problem(entry.key, entry.key + "/" + item.label, "failed", item.label, UNSAFE_KEY, { buttons: [show(entry)] }));
+            rows.push(problem(entry.key, entry.key + "/" + item.label, "failed", item.label, UNSAFE_KEY,
+                { account: item.secret, buttons: [show(entry)] }));
         });
         return rows;
     }, []);
@@ -228,6 +229,56 @@ function listProblems(status) {
 // their count draws in.
 function attentionCount(problems) { return problems.filter(row => row.kind !== "waiting").length; }
 function attentionTone(problems) { return problems.some(row => row.kind === "failed") ? "danger" : "warning"; }
+
+// The account id can outlive a renamed label. A presence list with no
+// account ids can identify only the list itself in the state file.
+function failureId(row) {
+    return row.account === undefined ? row.slot : row.key + "/" + row.account;
+}
+
+// A failure belongs to one plugin and one problem slot. A list can publish
+// only some of its rows, so only a reading of the same row can clear it.
+// A missing tool waiting for a retry still lacks a successful reading.
+function finishedSlots(status, requirements, lifecycle) {
+    const slots = toolGroup(requirements, false).filter(row => row.state === "present").map(row => toolKey(row.name));
+    if (lifecycle.startState !== "running") return slots;
+    for (const entry of status) {
+        if (entry.report !== "reported") continue;
+        if (isStep(entry) && stepReading(entry, lifecycle, requirements) === "done") slots.push(entry.key);
+        if (entry.placement === "rows" && entry.settings)
+            for (const row of entry.value) if (row.tone === "success") slots.push(entry.key + "/" + row.id);
+        if (entry.placement === "settings")
+            for (const item of entry.value) if (item.tone === "success") slots.push(entry.key + "/" + item.secret);
+    }
+    return slots;
+}
+
+// Null is the first reading on a new installation. A restart supplies the
+// saved slots, including those whose service has yet to publish again.
+function failureUpdate(id, previous, status, requirements, lifecycle, installFailure, initial, plain) {
+    if (!lifecycle.enabled) return { slots: [], notice: null, recorded: [] };
+    const finished = finishedSlots(status, requirements, lifecycle);
+    const failures = setupProblems(lifecycle.startState === "running" ? status : [], requirements, lifecycle, installFailure)
+        .filter(row => row.kind === "failed" && !row.checking);
+    const slots = (previous || []).filter(slot => !finished.includes(slot));
+    for (const row of failures) if (!slots.includes(failureId(row))) slots.push(failureId(row));
+    const fresh = previous === null ? [] : failures.filter(row => !previous.includes(failureId(row)) && !initial.includes(row.key));
+    const notice = fresh.length === 0 ? null : failureNotice(id, fresh, plain);
+    // A busy sender has yet to accept these slots. Keep the earlier failures
+    // and the silent baseline, so the next check can retry from live rows.
+    const recorded = fresh.length === 0 ? slots : slots.filter(slot => !fresh.some(row => failureId(row) === slot));
+    return { slots: slots.sort(), notice: notice, recorded: recorded };
+}
+
+function failureNotice(id, rows, plain) {
+    const key = rows.length === 1 ? rows[0].key : ATTENTION_KEY;
+    const link = "[Open Settings](page:" + id + "/Settings/" + key + ")";
+    const reasons = rows.map(row => plain(row.label + ": " + row.text)).join("\n");
+    // PluginLogic.NOTIFY_MESSAGE_MAX. Keep the link whole even for a long
+    // list of failures. The first reference always belongs to this notice.
+    const limit = 600 - link.length - 1;
+    return { tone: "danger", message: link + "\n" + (reasons.length <= limit ? reasons : reasons.slice(0, limit - 1) + "…") };
+}
 
 // What blocks a setting whose `blockedBySetup` names KEYS, or null. Each
 // blocker the user can act on links its row on Settings, a missing

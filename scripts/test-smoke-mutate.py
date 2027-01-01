@@ -1802,6 +1802,20 @@ function release() { if (last) { END leave(); } }"""
         name = "startup-migrations-original"
         target = self.sandbox / f"tree-{name}/shell/Core/Registry.qml"
         target.parent.mkdir(parents=True)
+        notices = target.with_name("Notices.qml")
+        connection = """    Connections {
+        target: Plugins
+        function onBuiltServicesChanged() { root.scheduleAllSetup(); }
+    }
+"""
+        notice_source = """Singleton {
+    id: root
+    Connections {
+        target: Registry
+        function onChanged() { root.scheduleAllSetup(); }
+    }
+""" + connection + "}\n"
+        notices.write_text(notice_source, encoding="utf-8")
         statement = "Plugins /* receiver */ .\n            startMigrations(  );"
         source = """Singleton {
     id: root
@@ -1824,11 +1838,13 @@ function release() { if (last) { END leave(); } }"""
                 target.write_text(source.replace("STATEMENT", broken), encoding="utf-8")
                 self.assertIn(evidence, self.refused(name=name))
                 self.assertEqual(target.read_text(encoding="utf-8"), source.replace("STATEMENT", broken))
+                self.assertEqual(notices.read_text(encoding="utf-8"), notice_source)
 
         target.write_text(source.replace("STATEMENT", statement), encoding="utf-8")
         reply = self.invoke(name=name)
         self.assertEqual(reply.returncode, 0, reply.stderr)
         self.assertEqual(target.read_text(encoding="utf-8"), source.replace("STATEMENT", ""))
+        self.assertEqual(notices.read_text(encoding="utf-8"), notice_source.replace(connection, ""))
 
     def test_inserts_once_before_direct_call_statement(self):
         name = "turned-off-on-destroy"

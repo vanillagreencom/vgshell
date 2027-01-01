@@ -32,6 +32,7 @@ set -euo pipefail
 local notice_control_version_dir="" notice_control_terminal_owned=false
 notice_control_restore() {
   local status=0 target="${shim:?}/vgs-smoke-old"
+  if [[ -n $notes_fresh ]]; then notes_off "control failed install" || status=1; fi
   if [[ -n $notice_control_version_dir ]]; then
     local staged="${notice_control_version_dir:?}/vgs-smoke-old"
     if [[ ! -L $target && $target -ef $staged ]] && ! rm -f -- "${target:?}"; then
@@ -98,6 +99,7 @@ smoke_row_abandon=(notice_control_restore)
 notice_control_terminal_owned=true
 terminal_stand_in notice-install-failure
 copy_failure="[\"install\", [\"vgs-smoke-needs-pkg\"], $failed_lines, \"core/requirements-install\", true]"
+notes_on "control failed install"
 : >"$install_fails"
 expect "an offer in the copy raises the notice for its failing install" ok needs offer vgs-smoke-needs
 expect_poll "the copy's notice holds the keyboard for Install" true ipc smoke noticeFocused
@@ -113,6 +115,8 @@ expect_poll "control: the copy maps the notice's surface again" 1 layer_count vg
 expect "the copy keeps the failure for the Setup step" "$copy_failure" notice_install_failure acme.needs
 type_keys -k Escape || fail "sending Escape to the copy's returned notice failed"
 expect_poll "Escape closes the copy's returned notice" null notice_shown
+notice_setup_card acme.needs vgs-smoke-needs
+notes_off "control failed install"
 # The next run of the key, any plugin's, removes this run's running record
 # as it starts and its ended record as it ends (bin/vgshell-tui), so the
 # restarted copy reads no record of the run and reaps none: the failure
@@ -176,6 +180,7 @@ expect_poll "the refusal control finds acme.floor" True plugin_known acme.floor
 expect "the refusal control enables its floor fixture" ok ipc shell setPluginEnabled acme.floor true
 expect_poll "the refusal control reads the outdated command" '["outdated"]' floor_state
 expect_poll "the refusal control builds the floor service" True record_exists acme.floor
+notes_on "control failed floor update"
 expect "the refusal control raises its typed-result notice" ok floor_plugin offer vgs-smoke-old
 expect_poll "the refusal control's notice holds the keyboard" true ipc smoke noticeFocused
 type_keys -k Return || fail "sending Return for the refusal control's classified attempt failed"
@@ -183,6 +188,8 @@ expect_run_end "the refusal control's classified attempt ends" core/requirements
 rescan "the refusal control's second scan settles its classified result"
 expect_poll "the refusal control retains an available retry" '["aur", "vgs-smoke-old-aur", "available"]' notice_package_state
 expect_poll "the refusal control's classified attempt settles" settled install_settled
+notice_setup_card acme.floor vgs-smoke-old
+notes_off "control failed floor update"
 expect "the refusal control clears superseded generic failure" null notice_failure
 notice_retry_refusal "$mutant" false 'control retained retry refusal'
 expect_poll "the refusal control keeps the keyboard after refusal" true ipc smoke noticeFocused

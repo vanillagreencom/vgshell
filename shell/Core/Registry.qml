@@ -585,6 +585,15 @@ Singleton {
         return Logic.requirementRows(Logic.requirementOwner(scan.manifests[id], scan.requirementDrivers[id]), Logic.hasOwn(missingCommands, id) ? missingCommands[id] : [], commandVersions, Notices.requirementManagers);
     }
 
+    // Notices needs neither the manager's catalog nor the other plugins'
+    // status. A rebuild can briefly expose the previous revision's record.
+    function setupStatusOf(id) {
+        const manifest = manifests[id];
+        const record = PluginStatus.recordOf(id);
+        const values = record !== null && record.revision === manifest.__revision ? record.values : {};
+        return Logic.statusRows(manifest, values).filter(row => row.setup !== "" || row.placement === "settings" || row.settings);
+    }
+
     function setupLifecycleOf(id, refusal = buildRefusal(id)) {
         const manifest = manifests[id];
         const enabled = isEnabled(id);

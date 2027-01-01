@@ -120,7 +120,7 @@ FocusScope {
         case "snooze": return taskReply.firstControl;
         case "conversation": return layout.scrollArea.focusProxy;
         }
-        return composerFocus;
+        return blocked ? setupControl() : composerFocus;
     }
 
     // The section on show, which the service reads and the daemon with it.
@@ -146,6 +146,49 @@ FocusScope {
         shell.ipc.handle("compose-draft", text => JSON.stringify(acceptDraft(text)));
     }
     readonly property var refusal: Session.sayRefusal(state)
+    // A missing tool on its own cannot stop chat. Follow the daemon's gate
+    // and the home route, which can finish before the setup probe.
+    readonly property var setupProblem: {
+        if (shell === null || refusal !== "down") return null;
+        const reach = values.mainReach;
+        const home = reach?.kind === "unavailable" && ["no-home", "not-set-up"].includes(reach.cause);
+        const reason = state?.gate.reason;
+        if (!home && reason !== "unconfigured" && reason !== "node") return null;
+        const status = shell.status;
+        const problems = SetupState.setupProblems(status.rows, status.requirements, status.setupLifecycle);
+        if (reason === "node") return problems.find(row => row.key === SetupState.toolKey("node")) || null;
+        const problem = Gate.consoleStep(values, problems);
+        if (problem !== null || !home) return problem;
+        // The route can still refuse a folder the last probe marked done.
+        // Set up needs a chosen folder, so take the user to that field first.
+        const choose = reach.cause === "no-home" || shell.settings.home === "";
+        const step = choose ? Gate.homeDone([], { kind: "empty" }) : Gate.homeStep("home=not-set-up");
+        const button = choose ? SetupState.lineButton("show", "home", "Set home folder", { tab: "Settings/home" })
+            : SetupState.lineButton("tui", "setup-home", "Set up", { name: "setup-home" });
+        return SetupState.problem("setupHome", "setupHome", "todo", "Home folder", step.hint, { buttons: [button] });
+    }
+    readonly property bool blocked: setupProblem !== null
+    property string setupReply: ""
+    function setupControl() {
+        const row = attention.rowOf(setupProblem.key);
+        return row?.firstAction || KeyNavLogic.focusables(attention)[0] || settingsButton;
+    }
+    onBlockedChanged: {
+        setupReply = "";
+        Qt.callLater(() => {
+            const focused = root.Window.activeFocusItem;
+            if (root.activeFocus && root.page === "chat" && focused !== null && !focused.visible)
+                KeyNavLogic.focusInitial(root.firstControl(), root.Window.window);
+        });
+    }
+    function runSetup(row, button) {
+        let reply;
+        if (button.kind === "show") reply = shell.surfaces.openPage("vgs.jarvis", button.tab);
+        else if (button.kind === "tui") reply = shell.tui.run(button.name);
+        else if (button.kind === "install") reply = shell.requirements.offer(button.commands);
+        else reply = shell.status.act(row.key);
+        setupReply = reply === "ok" ? "" : Reply.line(reply);
+    }
     readonly property var conversation: Array.isArray(values.conversation) ? values.conversation : []
     readonly property var memoryInbox: Array.isArray(values.memoryInbox) ? values.memoryInbox : []
     readonly property string livePartial: state !== null && state.turn.kind === "collecting" ? state.turn.partial : ""
@@ -219,6 +262,7 @@ FocusScope {
     // Chat's first control: the first visible notice link, else the message
     // box. Qt's item order walks on from a notice to the message box.
     function tabStart() {
+        if (blocked) return setupControl();
         const notice = [signInNotice, reachNotice, speechNotice].find(item => item.visible && item.firstStop !== null);
         return notice !== undefined ? notice.firstStop : root.composerFocus;
     }
@@ -290,7 +334,7 @@ FocusScope {
         }
         problem = "";
         ownerTasks.refresh();
-        Qt.callLater(() => root.composerFocus.forceActiveFocus());
+        Qt.callLater(() => root.firstControl().forceActiveFocus());
         // An open from Jarvis's reply card names its answer.
         placeAt(payload.answer === undefined ? null : payload.answer);
         Qt.callLater(() => root.keepPlace("open"));
@@ -745,7 +789,7 @@ FocusScope {
             }
             Callout {
                 id: signInNotice
-                visible: root.page === "chat" && text !== ""
+                visible: root.page === "chat" && !root.blocked && text !== ""
                 tone: "warning"
                 text: root.statusLook.statusTitle === undefined ? ""
                     : "Sign in to the AI app you want to use.\n[Choose AI model](page:vgs.jarvis/Settings/brain)"
@@ -758,7 +802,7 @@ FocusScope {
             // reading's page link (design-system.md).
             LinkText {
                 objectName: "mainReachLine"
-                visible: root.page === "chat" && text !== "" && !reachNotice.warns
+                visible: root.page === "chat" && !root.blocked && text !== "" && !reachNotice.warns
                 width: parent.width
                 role: "hint"
                 text: root.waitingForMain ? WidgetView.FORWARD_WAIT_TEXT : root.reachText(root.values.mainReach)
@@ -773,7 +817,7 @@ FocusScope {
                     ? WidgetView.tailscaleConnectTarget(root.shell) : null
                 readonly property bool warns: reach !== undefined && reach !== null
                     && (reach.kind === "unavailable" || reach.kind === "satellite" && reach.cause !== "")
-                visible: warns && root.page === "chat"
+                visible: warns && root.page === "chat" && !root.blocked
                 tone: "warning"
                 title: connectTarget !== null && root.waitingForMain ? WidgetView.FORWARD_WAIT_TEXT : ""
                 plain: connectTarget !== null
@@ -846,9 +890,18 @@ FocusScope {
             width: root.columnWidth
             spacing: layout.bodySpacing
 
+        NeedsAttention {
+            id: attention
+            width: root.columnWidth
+            problems: root.page === "chat" && root.blocked ? [root.setupProblem] : []
+            replyOf: () => root.setupReply
+            onPressed: (row, button) => root.runSetup(row, button)
+            onPageActivated: (page, tab) => root.shell.surfaces.openPage(page, tab)
+        }
+
         Column {
             id: chatPage
-            visible: root.page === "chat"
+            visible: root.page === "chat" && !root.blocked
             width: root.columnWidth
             spacing: Theme.stack.row
 
@@ -1057,7 +1110,7 @@ FocusScope {
         footer: [
             Column {
                 id: composer
-                visible: root.page === "chat"
+                visible: root.page === "chat" && !root.blocked
                 x: (layout.contentWidth - width) / 2
                 width: root.columnWidth
                 spacing: Theme.stack.group

@@ -524,6 +524,25 @@ function voiceCheck(value, check, talk) {
     return { tone: "info", text: "Not checked", hint: "Press Check microphone, then say Hey Jarvis", action: "check" };
 }
 
+// The console follows the engine's required steps. A microphone check
+// overlays a completed voice step, even when the check itself fails.
+function consoleStep(values, problems) {
+    for (var key of ["setupHome", "setupVoice", "setupModel"]) {
+        var row = problems.find(function (item) { return item.key === key; });
+        if (row === undefined || row.checking) continue;
+        var value = values[key];
+        if (key === "setupHome" && value && value.available === false) continue;
+        // A running microphone check publishes info without an action.
+        // The daemon also publishes info while loading a required voice.
+        if (key === "setupVoice" && value && (value.action === "check" || value.tone === "info"
+                && value.text !== LOADING.text && value.text !== SETTING_UP.text)) continue;
+        if (value && value.action === "tools")
+            return problems.find(function (item) { return item.key.startsWith("tool:"); }) || row;
+        return row;
+    }
+    return null;
+}
+
 // The sentence that says how to talk to Jarvis now, for HOLD_TO_TALK and
 // TALK, its key as people read it, or null while no key is set:
 // the one sentence the Voice step, the bar and the console say it with.

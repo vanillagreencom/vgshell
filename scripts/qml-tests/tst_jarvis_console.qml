@@ -35,7 +35,7 @@ Item {
     function shellWith(values) {
         return {
             screens: { current: null },
-            status: { values: values },
+            status: { values: values, rows: [], requirements: [], setupLifecycle: { enabled: true, startState: "running" } },
             session: { locked: false },
             settings: { holdToTalk: true, voiceProvider: "gemini", home: "" },
             shortcut: { keys: { talk: "SUPER+code:44", "voice-mute": "SUPER+CTRL+M", deny: null, stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y", console: "SUPER+ALT+C" } },
@@ -1769,20 +1769,58 @@ Item {
             verify(view.contentY > 0, "the tasks overflow the view, so the walk scrolled it");
         }
 
-        function test_sign_in_notice_opens_the_ai_model_field() {
+        function test_blocked_chat_runs_the_step_data() {
+            return [
+                { tag: "model", key: "setupModel", route: "status" },
+                { tag: "model without a home", key: "setupModel", route: "status", cause: "no-home" },
+                { tag: "model during microphone check", key: "setupModel", route: "status", check: "info" },
+                { tag: "model after failed microphone check", key: "setupModel", route: "status", check: "danger" },
+                { tag: "voice with a forwarding problem", key: "setupVoice", route: "status", cause: "not-set-up" },
+                { tag: "home", key: "setupHome", route: "status", cause: "not-set-up" },
+                { tag: "unavailable route", key: "setupHome", route: "tui", cause: "not-set-up" },
+                { tag: "no folder", key: "setupHome", route: "page", cause: "no-home" }
+            ];
+        }
+        function test_blocked_chat_runs_the_step(data) {
             const values = root.values({ gate: { kind: "down", reason: "unconfigured" } });
-            values.setupModel = { tone: "warning", text: "To do", action: "signIn",
-                hint: "Sign in first, then [choose it under AI model](page:vgs.jarvis/Settings)" };
+            if (data.cause) values.mainReach = { kind: "unavailable", host: "", cause: data.cause };
             const shell = root.shellWith(values);
-            const opened = [];
-            shell.surfaces.openPage = (page, tab) => opened.push([page, tab]);
+            if (data.cause === "not-set-up") shell.settings.home = "~/fixture";
+            const calls = [];
+            shell.surfaces.openPage = (page, tab) => { calls.push(["page", page, tab]); return "ok"; };
+            shell.tui = { run: name => { calls.push(["tui", name]); return "ok"; } };
+            shell.status.act = key => { calls.push(["status", key]); return "ok"; };
+            const value = data.route === "status" ? { tone: "warning", text: "To do", action: "setup" }
+                : { tone: "ok", text: "Done" };
+            values[data.key] = value;
+            shell.status.rows = [{ key: data.key, label: "Step", type: "state", setup: "required", report: "reported",
+                value: value, tone: value.tone === "ok" ? "success" : "warning", hint: "", aside: null, link: null,
+                action: { offered: true, label: "Set up", tui: "setup-home", icon: "", tone: "" } }];
+            if (data.check) {
+                values.setupVoice = { tone: data.check, text: "Check", action: "check" };
+                shell.status.rows.unshift({ key: "setupVoice", label: "Voice", type: "state", setup: "required",
+                    report: "reported", value: values.setupVoice, tone: data.check, hint: "", aside: null, link: null,
+                    action: { offered: true, label: "Check microphone", tui: "check-microphone", icon: "", tone: "" } });
+            }
+            if (data.cause === "no-home" && data.key !== "setupHome") {
+                values.setupHome = { tone: "info", text: "No folder chosen", available: false };
+                shell.status.rows.unshift({ key: "setupHome", label: "Home folder", type: "state", setup: "required",
+                    report: "reported", value: values.setupHome, tone: "info", hint: "Choose a folder", aside: null, link: null, action: null });
+            }
             jarvisConsole.shell = shell;
-            const notice = collect(jarvisConsole, n => n instanceof Callout && n.visible, [])[0];
-            verify(notice !== undefined);
-            verify(notice.firstStop instanceof RowAction, "the sign-in notice has a separate action");
-            notice.firstStop.forceActiveFocus(Qt.TabFocusReason);
+            const attention = collect(jarvisConsole, n => n instanceof NeedsAttention, [])[0];
+            tryVerify(() => attention.rowOf(data.key) !== null);
+            verify(attention.visible && !composerControls().entry.visible);
+            hostFocuses();
+            verify(focusWithin(attention));
             keyClick(Qt.Key_Return);
-            compare(opened, [["vgs.jarvis", "Settings/brain"]]);
+            const expected = data.route === "status" ? ["status", data.key] : data.route === "tui" ? ["tui", "setup-home"]
+                : ["page", "vgs.jarvis", "Settings/home"];
+            compare(calls, [expected]);
+            const ready = root.shellWith(root.values({}));
+            ready.status.requirements = [{ name: "playerctl", optional: false, state: "missing" }];
+            jarvisConsole.shell = ready;
+            tryVerify(() => composerControls().entry.visible && !attention.visible);
         }
 
         // The main Jarvis's reading, from the Jarvis package's own setting,

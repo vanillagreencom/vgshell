@@ -91,6 +91,156 @@ Singleton {
     // shell restart keeps it, during the run too. Replaced whole.
     property var installFailures: ({})
     readonly property string failuresPath: Quickshell.env("XDG_RUNTIME_DIR") + "/vgshell/install-failures.json"
+    // Only plugin ids and failed slot ids survive a restart. Wait for both
+    // files before judging a tool, and for a successful scan before pruning.
+    readonly property string setupPath: Paths.stateDir + "/setup-failures.json"
+    property var setupFailures: null
+    property bool installRead: false
+    property bool firstSetup: false
+    property var initialKeys: Object.create(null)
+    property var setupChecks: Object.create(null)
+    // A send waits for the server's answer. Only that answer records its
+    // slots. Failed sends sleep until a fresh reading or a new subscriber.
+    property var setupPending: Object.create(null)
+    property var setupDeferred: Object.create(null)
+    readonly property var setupHub: Capabilities.tuis.notificationHub
+    readonly property bool setupDrawer: setupHub.active && setupHub.server !== null && setupHub.subscribers.length > 0
+    onSetupDrawerChanged: if (setupDrawer) setupDrawerReady()
+    readonly property bool setupReady: setupFailures !== null && installRead && Config.ready
+        && Registry.scanned && Registry.scanError === ""
+    onSetupReadyChanged: if (setupReady) scheduleAllSetup()
+
+    // A service publishes its steps one at a time. Judge its whole reading
+    // after this turn, once, including writes made during service creation.
+    function scheduleSetup(id) {
+        delete setupDeferred[id];
+        if (setupPending[id]) setupPending[id].refresh = true;
+        setupChecks[id] = true;
+        Qt.callLater(root.checkSetup);
+    }
+
+    function setupDrawerReady() {
+        for (const id of Object.keys(setupDeferred)) scheduleSetup(id);
+        for (const id of Object.keys(setupPending)) setupPending[id].refresh = true;
+    }
+
+    function scheduleAllSetup() {
+        for (const id of Registry.enabledIds) setupChecks[id] = true;
+        for (const id of Object.keys(setupFailures || {})) setupChecks[id] = true;
+        for (const id of Object.keys(setupDeferred)) setupChecks[id] = true;
+        for (const id of Object.keys(setupPending)) setupChecks[id] = true;
+        Qt.callLater(root.checkSetup);
+    }
+
+    function sendSetup(id, update) {
+        const pending = setupPending[id];
+        if (pending) {
+            pending.slots = pending.slots.filter(slot => update.slots.includes(slot));
+            return;
+        }
+        if (update.notice === null) {
+            delete setupDeferred[id];
+            return;
+        }
+        if (setupDeferred[id]) return;
+        // An external server can answer while VGS has never held the name.
+        // With our own server, wait for the service to subscribe after load.
+        if ((setupHub.active || setupHub.holdsName) && !setupDrawer) {
+            setupDeferred[id] = true;
+            return;
+        }
+        const job = { slots: update.slots.filter(slot => !update.recorded.includes(slot)), refresh: false, delivery: null };
+        setupPending[id] = job;
+        const sent = Notifier.setupFailure(id, update.notice, setupHub, (action, delivery) => {
+            job.delivery = delivery;
+            Qt.callLater(root.finishSetup);
+        });
+        if (!sent) {
+            delete setupPending[id];
+            setupChecks[id] = true;
+        }
+    }
+
+    function finishSetup() {
+        const next = Object.assign(Object.create(null), setupFailures);
+        for (const id of Object.keys(setupPending)) {
+            const job = setupPending[id];
+            if (job.delivery === null) continue;
+            delete setupPending[id];
+            if (!Registry.isEnabled(id)) continue;
+            if (job.delivery === "delivered" && job.slots.length > 0)
+                next[id] = (next[id] || []).concat(job.slots).sort();
+            else if (job.delivery === "failed" && job.slots.length > 0) setupDeferred[id] = true;
+            if (job.refresh) scheduleSetup(id);
+        }
+        saveSetup(next);
+    }
+
+    function saveSetup(next) {
+        if (firstSetup || JSON.stringify(next) !== JSON.stringify(setupFailures)) {
+            setupFailures = next;
+            setupFile.setText(JSON.stringify(next) + "\n");
+        }
+        firstSetup = false;
+    }
+
+    function checkSetup() {
+        if (!setupReady) return;
+        const ids = Object.keys(setupChecks);
+        setupChecks = Object.create(null);
+        const next = Object.assign(Object.create(null), setupFailures);
+        for (const id of ids) {
+            if (!Registry.isEnabled(id)) {
+                delete next[id];
+                delete initialKeys[id];
+                delete setupDeferred[id];
+                delete setupPending[id];
+                continue;
+            }
+            const lifecycle = Registry.setupLifecycleOf(id);
+            const status = Registry.setupStatusOf(id);
+            const tools = Registry.requirementsOf(id);
+            const install = Logic.hasOwn(installFailures, id) ? Logic.installFailureView(installFailures[id]) : null;
+            // On the first start, each service may finish its first check
+            // after the files and the scan arrive. A checking step waits
+            // for its own first finished report, even across other writes.
+            const initial = firstSetup ? status.map(row => row.key) : initialKeys[id] || [];
+            const previous = firstSetup ? null : next[id] || [];
+            const update = SetupState.failureUpdate(id, previous, status, tools, lifecycle, install, initial, PageReference.plain);
+            const waiting = initial.filter(key => {
+                const row = status.find(item => item.key === key);
+                return row !== undefined && (lifecycle.startState !== "running" || row.report !== "reported"
+                    || SetupState.isStep(row) && SetupState.stepReading(row, lifecycle, tools) === "checking");
+            });
+            if (waiting.length > 0) initialKeys[id] = waiting;
+            else delete initialKeys[id];
+            sendSetup(id, update);
+            if (update.recorded.length === 0) delete next[id];
+            else next[id] = update.recorded;
+        }
+        saveSetup(next);
+    }
+
+    Connections {
+        target: Notifier
+        function onRunsChanged() {
+            if (Notifier.runs.length < Logic.NOTIFY_RUNS_MAX && Object.keys(root.setupChecks).length > 0)
+                Qt.callLater(root.checkSetup);
+        }
+    }
+    Connections {
+        target: PluginStatus
+        function onSetupChanged(id) { root.scheduleSetup(id); }
+    }
+    Connections {
+        target: Plugins
+        function onBuiltServicesChanged() { root.scheduleAllSetup(); }
+    }
+    Connections {
+        target: Registry
+        function onEnabledIdsChanged() { root.scheduleAllSetup(); }
+        function onVersionsRevisionChanged() { root.scheduleAllSetup(); }
+    }
     // Plugin id -> what its page draws of its failed install,
     // PluginLogic.installFailureView, with `path` the run's ended record
     // while the records still list it, else null: the `manager`
@@ -590,6 +740,8 @@ Singleton {
     }
 
     function writeFailures(next) {
+        for (const id of Object.keys(installFailures)) if (installFailures[id] !== next[id]) scheduleSetup(id);
+        for (const id of Object.keys(next)) if (installFailures[id] !== next[id]) scheduleSetup(id);
         installFailures = next;
         failuresFile.setText(JSON.stringify(next) + "\n");
     }
@@ -817,6 +969,7 @@ Singleton {
         printErrors: false
         watchChanges: false
         onLoaded: {
+            root.installRead = true;
             const read = Logic.installFailuresRead(text());
             if (!read.ok) {
                 console.error("notices: install-failures=unreadable path=" + root.failuresPath + " " + read.error);
@@ -826,9 +979,38 @@ Singleton {
             root.settleFailures();
         }
         onLoadFailed: error => {
+            root.installRead = true;
             if (error !== FileViewError.FileNotFound) console.error("notices: install-failures=unreadable path=" + root.failuresPath + " error=" + error);
         }
         onSaveFailed: error => console.error("notices: install-failures=unwritten path=" + root.failuresPath + " error=" + error)
+    }
+
+    // The same background preload and atomic writes as failuresFile.
+    // blockWrites finishes a change before the shell can restart.
+    // https://quickshell.org/docs/v0.3.1/types/Quickshell.Io/FileView/
+    FileView {
+        id: setupFile
+        path: root.setupPath
+        printErrors: false
+        blockWrites: true
+        onLoaded: {
+            try {
+                const saved = JSON.parse(text());
+                if (!Logic.isPlainObject(saved) || !Object.values(saved).every(slots =>
+                    Array.isArray(slots) && slots.every(slot => typeof slot === "string")))
+                    throw new Error("expected plugin ids and slot ids");
+                root.setupFailures = saved;
+            } catch (error) {
+                console.error("notices: setup-failures=unreadable path=" + root.setupPath);
+            }
+        }
+        onLoadFailed: error => {
+            if (error === FileViewError.FileNotFound) {
+                root.firstSetup = true;
+                root.setupFailures = {};
+            } else console.error("notices: setup-failures=unreadable path=" + root.setupPath + " error=" + error);
+        }
+        onSaveFailed: error => console.error("notices: setup-failures=unwritten path=" + root.setupPath + " error=" + error)
     }
 
     // A failed start has no exited signal. Read the completion and the

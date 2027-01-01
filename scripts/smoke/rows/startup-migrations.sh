@@ -9,7 +9,7 @@
 # loads: scripts/smoke/rows/start-order.sh -- state another row leaves
 # loads: bin/vgshell-scan bin/lib/dbus_wire.py -- a load past a process the row runs, or a copy
 # loads: scripts/qml_controls.py scripts/qml_source.py -- loads past the mutation process the row runs
-# loads: shell/Core/Plugins.qml shell/Core/Registry.qml shell/Core/PluginLogic.js shell/Core/Config.qml shell/Core/ConfigLogic.js shell/Hosts/ServiceHost.qml -- a startup file the row observes
+# loads: shell/Core/Plugins.qml shell/Core/Notices.qml shell/Core/Registry.qml shell/Core/PluginLogic.js shell/Core/Config.qml shell/Core/ConfigLogic.js shell/Hosts/ServiceHost.qml -- a startup file the row observes
 set -euo pipefail
 
 migrations_config="$home/.config/vgshell/shell.json"
@@ -70,8 +70,9 @@ PY
 if stop_shell && copy_tree startup-migrations-original; then
   # copy_tree's sandbox is outside the checkout. Read the exact original
   # migration owner, rather than a copied model or a deletion of the new
-  # hook, against the current core. The current Registry's one call into
-  # the new owner, which the original Plugins lacks, is the only edit.
+  # hook, against the current core. The original Plugins lacks both the
+  # migration entry point Registry calls and the service signal Notices
+  # listens for. Remove those two references from this copy alone.
   case "$sandbox/tree-startup-migrations-original/" in
     "$source_repo/"*) fail "startup migration control must live outside the worktree" ;;
     *)

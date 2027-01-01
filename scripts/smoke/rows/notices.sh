@@ -120,6 +120,7 @@ notice_floor_restore() {
 }
 notice_abandon() {
   local status=0
+  if [[ -n $notes_fresh ]]; then notes_off "failed install" || status=1; fi
   notice_terminal_restore || status=1
   notice_needs_restore || status=1
   notice_floor_restore || status=1
@@ -411,6 +412,10 @@ expect "the notice still offers Install" '["Install", "Not now"]' drawn actions
 # clears the failure.
 notice_install_failure() { ipc shell lent | py_reply 'import json,sys; f=json.load(sys.stdin)["notices"]["failures"].get(sys.argv[1]); print(json.dumps(None if f is None else [f["action"], f["packages"], f["lines"], f["key"], f["path"] is not None and f["path"].endswith("@" + f["run"] + ".ended.json")]))' "$1"; }
 notice_failure_path() { ipc shell lent | py_reply 'import json,sys; f=json.load(sys.stdin)["notices"]["failures"].get(sys.argv[1]); print("absent" if f is None else f["path"])' "$1"; }
+notice_setup_card() { # ID COMMAND
+  expect_poll "$1: one core card names the failed tool" 1 plugin_card_count VGS "Acme Sync" "$2"
+  expect_poll "$1: delivery records the tool ID" true python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1])).get(sys.argv[2]) == ["tool:" + sys.argv[3]]).lower())' "$home/.local/state/vgshell/setup-failures.json" "$1" "$2"
+}
 failed_lines='[":: Retrieving packages...", " vgs-smoke-needs-pkg-1.0-1-any failed", "error: failed retrieving file '"'"'vgs-smoke-needs-pkg-1.0-1-any.pkg.tar.zst'"'"' from https://\u2026@mirror.invalid/core : The requested URL returned error: 404", "error: failed to commit transaction (failed to retrieve some files)", "Errors occurred, no packages were upgraded."]'
 # The rows of Needs attention, each as its label, its kind, its tags, its
 # actions and its lines.
@@ -424,6 +429,7 @@ print("true" if ok else json.dumps(rows))' "$failed_lines"; }
 # Whether the lending record holds WORD anywhere.
 lent_holds() { ipc shell lent | py_reply 'import sys; print(str(sys.argv[1] in sys.stdin.read()).lower())' "$1"; }
 expect "no failure is kept before the failing install" null notice_install_failure acme.needs
+notes_on "failed install"
 expect_poll "the notice holds the keyboard for the failing Install" true ipc smoke noticeFocused
 : >"$install_fails"
 hold_runs
@@ -439,6 +445,8 @@ expect "the failing run's end started one scan" 1 install_scans "$install_scan_b
 rm -f -- "${install_fails:?}"
 expect "a failed install closes its notice" null notice_shown
 expect "no notice surface comes back after a failed install" 0 layer_count vgs:notice
+notice_setup_card acme.needs vgs-smoke-needs
+notes_off "failed install"
 expect "the failure is kept for the tool's row with the record's last lines, the password masked" "[\"install\", [\"vgs-smoke-needs-pkg\"], $failed_lines, \"core/requirements-install\", true]" notice_install_failure acme.needs
 failure_record="$(notice_failure_path acme.needs)" || failure_record=absent
 expect "the failure names the run's ended record, which holds the failed outcome" true python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(str(r["code"] == 1 and r["package"]["kind"] == "package-failed").lower())' "$failure_record"
@@ -818,11 +826,14 @@ notice_retry_refusal() { # TREE DRAWN LABEL
   expect_poll "$label: the restored private launcher probes present" '"present"' lent tui.launcher
 }
 printf '%s\n' available >"$notice_check_mode"
+notes_on "failed floor update"
 forget_record
 type_keys -k Return || fail "sending Return for the package-check fixture failed"
 expect_poll "the package-check attempt uses the ordinary mixed update argv" "$(update_words --manager aur vgs-smoke-old-aur --install vgs-smoke-extra-git)" recorded
 expect_run_end "the package-check attempt returns" core/requirements-update
 expect_poll "the check-only result settles on its still-owed notice" '["aur", "vgs-smoke-old-aur", "available"]' notice_package_state
+notice_setup_card acme.floor vgs-smoke-old
+notes_off "failed floor update"
 expect_poll "the returned check-only notice holds the keyboard" true ipc smoke noticeFocused
 expect "the available retry is the notice's single primary action" '["Retry without tests", "Not now"]' drawn actions
 expect "classified settlement clears the superseded generic failure" null notice_failure

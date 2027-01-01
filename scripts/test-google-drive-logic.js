@@ -450,9 +450,7 @@ function verifyTwoWay(L) {
         }
     }
     const signIn = tw({ attention: { reasons: ["authorization-required"], key: NOTE.key, notified: false } });
-    const signInNotice = L.notification(signIn);
-    assert.notEqual(signInNotice, null);
-    same(PageReference.references(signInNotice.message).links.map(link => link.page), ["vgs.google-drive"], "trusted page reference stays clickable");
+    assert.equal(L.notification(signIn), null, "the connection step owns the sign-in notice");
     for (const kind of ["taken-out", "refused", "view-only", "waiting"]) {
         const one = noteRow(noted(kind, ["Shared/Plan $&.pdf"]));
         const all = noteRow(noted(kind, many));
@@ -695,6 +693,22 @@ function verify(L) {
     same(values.pairs.map(r => r.secondary), ["Drive/Docs ⇄ ~/gdrive", "Drive/Inbox ⇄ ~/outbox"]);
     same(values.pairs.map(r => r.state.tone), ["warning", "danger"], "a file that needs the user, and a sign-in");
     const rowState = rec => L.statusValues(rec, null, "", "", NOW, HOME).pairs[0].state;
+    const error = { kind: "source-missing", pair: "docs" };
+    const broken = well({ state: "error", lastError: error, pairs: [Object.assign({}, DOCS, { state: "error", lastError: error })],
+        attention: { reasons: ["error"], key: "k", notified: false } });
+    const setup = load(path.join(__dirname, "..", "shell", "Commons", "SetupState.js"));
+    const drive = Core.validateManifest(JSON.parse(fs.readFileSync(MANIFEST, "utf8")), path.dirname(MANIFEST)).manifest;
+    const status = Core.statusRows(drive, L.statusValues(broken, null, "", "", NOW, HOME));
+    const update = setup.failureUpdate(drive.id, [], status, [], { enabled: true, startState: "running" }, null, [], PageReference.plain);
+    same([L.notification(broken).tone, L.headline(L.cloudValue(broken, ""), NOW).tone, update.notice],
+        ["danger", "danger", null], "the failed sync has one notice and a danger headline");
+    for (const state of ["error", "running"]) {
+        for (const lastError of [error, INBOX.lastError]) {
+            const mixed = record({ pairs: [INBOX, Object.assign({}, broken.pairs[0], { state })], lastError,
+                attention: { reasons: ["authorization-required", "error"], key: "k", notified: false } });
+            same(L.notification(mixed), L.notification(broken), "the failed pair supplies the sync notice even beside a refusal");
+        }
+    }
     for (const [label, rec, tone] of [
         ["nothing to review", well(), "ok"],
         ["notes alone", well({ conflicts: CONFLICTS.slice(1, 2) }), "ok"],
@@ -766,6 +780,10 @@ function verify(L) {
         ["one key", withUser(undefined, { "client-secret": { presence: "absent" }, "token": { presence: "absent" } }), null, ["warning", null, false], ["info", null, true], ["info", null, false]],
         ["no sign-in", withUser(undefined, { "token": { presence: "absent" } }), null, ["ok", null, false], ["warning", "signIn", false], ["info", null, false]],
         ["sign-in refused", withUser(ADDRESS), good.record, ["ok", null, false], ["danger", "again", false], ["danger", null, false]],
+        ["paused after a refusal", withUser(ADDRESS), well({ state: "paused", paused: true, pairs: [Object.assign({}, INBOX, { state: "paused" })] }),
+            ["ok", null, false], ["danger", "again", false], ["danger", null, false]],
+        ["retrying the refused sign-in", withUser(ADDRESS), well({ state: "running", pairs: [Object.assign({}, INBOX, { state: "running" })] }),
+            ["ok", null, false], ["danger", "again", false], ["danger", null, false]],
         ["signed in", withUser(ADDRESS), well(), ["ok", null, false], ["ok", "signOut", false], ["ok", null, false]]
     ];
     for (const [label, p, rec, keys, signIn, account] of SIGN_INS) {
@@ -773,6 +791,20 @@ function verify(L) {
         same(step(v.cloudKeys), keys, label + ": the keys step");
         same(step(v.connection), signIn, label + ": the sign-in step");
         same(step(v.account), account, label + ": the account");
+    }
+    const refused = Core.statusRows(drive, L.statusValues(good.record, withUser(ADDRESS), "", "", NOW, HOME));
+    const problems = setup.setupProblems(refused, [], { enabled: true, startState: "running" });
+    const connection = problems.find(row => row.key === "connection");
+    same([connection.kind, connection.buttons[0].name, L.notification(good.record)],
+        ["failed", "connect", null], "the core owns the refused connection and its repair");
+    let slots = null;
+    for (const state of ["authorization-required", "paused", "authorization-required"]) {
+        const rec = record({ state, pairs: [Object.assign({}, INBOX, { state })] });
+        const rows = Core.statusRows(drive, L.statusValues(rec, withUser(ADDRESS), "", "", NOW, HOME));
+        const next = setup.failureUpdate(drive.id, slots, rows, [], { enabled: true, startState: "running" }, null, [], PageReference.plain);
+        assert.equal(next.notice, null, "pause and resume do not repeat a standing refusal");
+        assert.ok(next.slots.includes("connection"));
+        slots = next.slots;
     }
     // The account names the address its token carries, as its value; one
     // too long for a value names none.
@@ -1099,7 +1131,7 @@ function verify(L) {
     assert.ok(heavyCloud.conflicts.length < L.CONFLICTS_MAX, "the byte ceiling cuts the list");
     assert.equal(heavyCloud.conflicts[0].needs, "you", "the byte ceiling keeps the row that needs the user");
     // The notification: one per reason in order of need.
-    same(L.notification(good.record), { title: "Google Drive needs a sign-in", message: L.errorText({ kind: "authorization-refused" }), tone: "danger" });
+    assert.equal(L.notification(good.record), null, "a refused sign-in has no second notice");
     // The conflicts reason counts the rows that need the user: four rows,
     // one of which needs the user, notify as that one row alone does, and
     // two that need the user do not.
@@ -1112,7 +1144,7 @@ function verify(L) {
     assert.equal(stale.tone, "warning");
     assert.ok(stale.message.includes("](page:vgs.google-drive/Settings/schedule)"), "out-of-date units link the hourly sync's row, which holds Set up again");
     assert.equal(L.notification(record({ attention: null })), null);
-    same(L.notification(record({ lastError: Object.assign({ pair: "docs" }, signedOut) })).message, L.errorText(signedOut), "a missing token is a sign-in");
+    assert.equal(L.notification(record({ lastError: Object.assign({ pair: "docs" }, signedOut) })), null, "a missing token has no second notice");
     // Each sentence that asks for a key or a sign-in links the sign-in step,
     // whose group holds the keys, the Details sync value's included.
     for (const error of [signedOut, { kind: "credential-absent", account: "client-id" }, { kind: "authorization-refused" }])
@@ -1268,7 +1300,7 @@ const controls = [
     ["a copy-only removal says nothing left Google Drive", "The file is here and on Google Drive. Nothing was removed from Google Drive.", "Review unwanted restored files with Jarvis before initialization."],
     ["a rename names its new name", ".replace(\"{to}\", function () { return conflict.to; })", ""],
     ["the notification counts the rows that need the user", "needsLine(record.needsYou)", "needsLine(record.conflicts.length)"],
-    ["a connection notifies first", "if (reasons.indexOf(\"authorization-required\") !== -1)\n", "if (false)\n"],
+    ["the core alone notifies a refused connection", "if (reasons.indexOf(\"authorization-required\") !== -1) return null;", "if (false) return null;"],
     ["a file name carries no reference", 'return text.replace(/\\]\\(/g, "]\\u2060(");', "return text;"],
     ["no file that needs the user draws no count", "cloud.needsYou > 0 ? String(cloud.needsYou) : \"\"", "String(cloud.needsYou)"],
     ["the bar counts only the files that need the user", "cloud.needsYou > 0 ? String(cloud.needsYou) : \"\"", "cloud.conflictCount > 0 ? String(cloud.conflictCount) : \"\""],

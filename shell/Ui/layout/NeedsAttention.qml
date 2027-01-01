@@ -58,6 +58,7 @@ Section {
             Field {
                 id: row
                 required property var modelData
+                readonly property Item firstAction: buttons.count > 0 ? buttons.itemAt(0) : null
                 width: parent === null ? 0 : parent.width
                 label: modelData.label
                 tag: modelData.kind === "failed" ? "Failed" : ""
@@ -93,6 +94,7 @@ Section {
                         text: row.modelData.disabled
                     }
                     Repeater {
+                        id: buttons
                         model: ScriptModel {
                             values: row.modelData.buttons
                             objectProp: "key"

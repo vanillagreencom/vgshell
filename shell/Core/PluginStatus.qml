@@ -31,6 +31,9 @@ Singleton {
     property int serial: 0
 
     readonly property var empty: Object.freeze({})
+    // Notices checks only the writer's setup readings. Transcript, meter
+    // and other unrelated writes never ask it to check a plugin.
+    signal setupChanged(string id)
 
     // The plugin whose Settings page is shown and the tab that page shows,
     // as { id, tab }, "" for both while none is shown: the Settings window
@@ -245,6 +248,8 @@ Singleton {
         // Keep their serial and bindings unchanged.
         if (current !== null && !result.changed) return "ok";
         store(ctx.id, revision, result);
+        const entry = ctx.manifest.status[key];
+        if (entry.setup || entry.settings || entry.setting !== undefined) setupChanged(ctx.id);
         return "ok";
     }
 

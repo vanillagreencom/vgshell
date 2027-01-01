@@ -726,7 +726,9 @@ function pairState(pair, now) {
     if (pair.state === "initialization-required") return { tone: "warning", text: STATE_VIEW["initialization-required"].text };
     if (pair.needsYou > 0) return { tone: "warning", text: needsLine(pair.needsYou) };
     var view = stateView(pair.state, pair.staleAfter, now);
-    return { tone: view.tone, text: view.text };
+    // A sync error has its own notification and danger headline. Its row
+    // warns in the list, leaving setup failures to Needs attention.
+    return { tone: pair.state === "error" ? "warning" : view.tone, text: view.text };
 }
 
 // The row the Settings list holds while the runner cannot read the pair
@@ -815,7 +817,7 @@ function cloudKeysValue(presence) {
 // Whether Google refused the stored sign-in of a pair of RECORD.
 function signInRefused(record) {
     return record !== null && record.pairs.some(function (p) {
-        return p.state === "authorization-required" && p.lastError !== null && p.lastError.kind === "authorization-refused";
+        return p.lastError !== null && p.lastError.kind === "authorization-refused";
     });
 }
 
@@ -1294,10 +1296,22 @@ function notification(record) {
         var note = record.conflicts.find(function (c) { return c.key === record.attention.key; });
         return note === undefined ? null : noteNotice(note);
     }
-    if (reasons.indexOf("authorization-required") !== -1)
-        return { title: "Google Drive needs a sign-in", message: errorText(record.lastError === null ? { kind: "authorization-refused" } : record.lastError, true), tone: "danger" };
-    if (reasons.indexOf("error") !== -1)
-        return { title: "Google Drive sync failed", message: errorText(record.lastError, true, true), tone: "danger" };
+    if (reasons.indexOf("error") !== -1) {
+        // The runner combines standing reasons. Its newest error can be
+        // another pair's sign-in refusal, even while this pair still fails.
+        var error = record.lastError;
+        if (reasons.indexOf("authorization-required") !== -1) {
+            var failed = record.pairs.find(function (p) {
+                return p.lastError !== null && (p.state === "error" || p.state === "running"
+                    && SIGN_IN_KINDS.indexOf(p.lastError.kind) === -1
+                    && p.lastError.kind !== "offline" && p.lastError.kind !== "initialization-required");
+            });
+            if (failed !== undefined) error = failed.lastError;
+        }
+        return { title: "Google Drive sync failed", message: errorText(error, true, true), tone: "danger" };
+    }
+    // The connection step publishes the refusal to the core.
+    if (reasons.indexOf("authorization-required") !== -1) return null;
     if (reasons.indexOf("initialization-required") !== -1) {
         var required = setupPairs(record);
         var message = setupMessage(required);

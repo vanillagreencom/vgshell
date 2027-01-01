@@ -668,8 +668,10 @@ MUTATIONS = {
         'root.migration !== null && root.migration.id === "acme.migrate-c-timeout" ? 1 : (1220 + 30) * 1000',
         "migrationDeadline",
     ),
-    "startup-migrations-original": CallStatement(
-        "shell/Core/Registry.qml", "Singleton", "applyScan", "Plugins.startMigrations", object_id="root",
+    "startup-migrations-original": (
+        CallStatement("shell/Core/Registry.qml", "Singleton", "applyScan", "Plugins.startMigrations", object_id="root"),
+        RemoveChild("shell/Core/Notices.qml", "Connections", method="onBuiltServicesChanged",
+                    binding_reference=("target", "Plugins")),
     ),
     "vpn-ui-controls": (
         IfCondition("shell/plugins/vgs.vpn/Service.qml", "Item", "importFile", "profiles.state", "false", "root"),

@@ -46,7 +46,7 @@ Item {
         return {
             screens: { current: null },
             session: { locked: false },
-            status: { values: values },
+            status: { values: values, rows: [], requirements: [], setupLifecycle: { enabled: true, startState: "running" } },
             settings: { holdToTalk: false, voiceProvider: "local", home: "" },
             shortcut: { keys: { talk: "SUPER+code:44", "voice-mute": "SUPER+CTRL+M", deny: null, stop: "SUPER+CTRL+X", confirm: "SUPER+CTRL+Y", console: "SUPER+ALT+C" } },
             ipc: {

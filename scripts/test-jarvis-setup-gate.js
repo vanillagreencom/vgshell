@@ -139,6 +139,25 @@ function verifyEditAction(script, root) {
 const file = path.join(__dirname, "..", "shell", "plugins", "vgs.jarvis", "SetupGate.js");
 const manifest = judge.validateManifest(JSON.parse(fs.readFileSync(path.join(path.dirname(file), "manifest.json"), "utf8")), path.dirname(file)).manifest;
 
+// Voice setup can be complete while its microphone check is still open.
+// Only the daemon's missing model blocks chat in those readings.
+{
+    const gate = load(file);
+    for (const [causes, check, expected] of [
+        [["brain=unselected"], { kind: "ready" }, "setupModel"],
+        [["brain=unselected"], { kind: "failed" }, "setupModel"],
+        [["brain=unselected"], { kind: "recording" }, "setupModel"],
+        [["speech=local-loading"], { kind: "ready" }, "setupVoice"],
+        [["speech=local-not-set-up", "brain=unselected"], { kind: "ready" }, "setupVoice"]
+    ]) {
+        const values = gate.readiness({ kind: "answered", causes }, { kind: "empty" });
+        values.setupVoice = gate.voiceCheck(values.setupVoice, check);
+        const problems = setupState.setupProblems(judge.statusRows(manifest, values), [], jarvisOn);
+        assert.equal(gate.consoleStep(values, problems).key, expected);
+    }
+    console.log("test-jarvis-setup-gate: console steps passed");
+}
+
 // The real Edit declaration must raise the installation notice when its
 // picker is unavailable. Other Jarvis tools do not hold this file editor.
 {

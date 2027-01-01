@@ -7,6 +7,7 @@
 // controls at the end edit a copy of the judge, one rule at a time, and the
 // suite must fail on every copy. Exit 1 when any row or control fails.
 // loads: shell/plugins/vgs.jarvis/* -- the cases read the plugin files they list
+// loads: shell/plugins/vgs.google-drive/manifest.json -- statusWorld takes the plugin directory as an argument
 "use strict";
 const fs = require("fs");
 const os = require("node:os");
@@ -24,10 +25,14 @@ const JARVIS = path.join(__dirname, "..", "shell", "plugins", "vgs.jarvis");
 const NOTIFICATIONS = path.join(__dirname, "..", "shell", "plugins", "vgs.notifications");
 const SOUND = path.join(__dirname, "..", "shell", "plugins", "vgs.sound");
 const STATUS_SOURCE = fs.readFileSync(path.join(__dirname, "..", "shell", "Core", "PluginStatus.qml"), "utf8");
+const NOTICES_SOURCE = fs.readFileSync(path.join(path.dirname(LOGIC), "Notices.qml"), "utf8");
+const NOTIFIER_SOURCE = fs.readFileSync(path.join(path.dirname(LOGIC), "Notifier.qml"), "utf8");
+const REGISTRY_SOURCE = fs.readFileSync(path.join(path.dirname(LOGIC), "Registry.qml"), "utf8");
 const CAPABILITIES_SOURCE = fs.readFileSync(path.join(__dirname, "..", "shell", "Core", "Capabilities.qml"), "utf8");
 const BROWSER_SOURCE = fs.readFileSync(path.join(JARVIS, "BrowserRuntime.qml"), "utf8");
 const LOCAL_SOURCE = fs.readFileSync(path.join(JARVIS, "LocalRuntime.qml"), "utf8");
 const PAGE_REFERENCE = load(path.join(path.dirname(SETTING_VALUES), "PageReference.js"));
+const SETUP = load(path.join(path.dirname(SETTING_VALUES), "SetupState.js"));
 const GATE = load(path.join(JARVIS, "SetupGate.js"), { "qs.Commons 1.0": { PageReference: PAGE_REFERENCE } });
 const PLUGINS_SOURCE = fs.readFileSync(path.join(path.dirname(LOGIC), "Plugins.qml"), "utf8");
 const CONFIG_SOURCE = fs.readFileSync(path.join(path.dirname(LOGIC), "Config.qml"), "utf8");
@@ -50,6 +55,218 @@ function report(name, got, want) {
     if (g === w) { console.log("  ok    " + name); return; }
     failures += 1;
     console.log("  FAIL  " + name + "\n        got  " + g + "\n        want " + w);
+}
+
+function setupFailureChecks(logic, check) {
+    const plugin = statusWorld(logic, true).shell.manifest;
+    const running = { enabled: true, startState: "running" };
+    const failed = { tone: "danger", text: "Access refused" };
+    const home = { setupHome: failed };
+    const voice = { setupVoice: failed };
+    const read = (slots, values, lifecycle = running, tools = [], install = null) =>
+        SETUP.failureUpdate(plugin.id, slots, logic.statusRows(plugin, values), tools, lifecycle, install, [], PAGE_REFERENCE.plain);
+    const first = read(null, home);
+    check("silent first reading records the failure", first, { slots: ["setupHome"], notice: null, recorded: ["setupHome"] });
+    const saved = JSON.parse(JSON.stringify(first.slots));
+    for (const [name, values, lifecycle] of [
+        ["repeat", home, running], ["restart", home, running], ["absent", {}, running],
+        ["checking", { setupHome: { tone: "info", text: "Checking", pending: true } }, running],
+        ["rebuilding", { setupHome: { tone: "ok", text: "Ready" } }, { enabled: true, startState: "starting" }]
+    ]) check(name + " keeps the last failure", read(saved, values, lifecycle), first);
+    for (const [name, values, lifecycle] of [
+        ["repaired", { setupHome: { tone: "ok", text: "Ready" } }, running],
+        ["disabled", home, { enabled: false }], ["removed", {}, { enabled: false }]
+    ]) {
+        const cleared = read(saved, values, lifecycle);
+        check(name + " clears the failure", cleared, { slots: [], notice: null, recorded: [] });
+        const next = read(cleared.slots, home);
+        check(name + " allows recurrence", next.slots, first.slots);
+        const judged = logic.notifyOptions(Object.assign({ title: plugin.name }, next.notice));
+        const target = PAGE_REFERENCE.parse(judged.value.message);
+        check(name + " links the failed row", [target.page, target.tab, target.text.includes(failed.text)],
+            [plugin.id, "Settings/setupHome", true]);
+    }
+    check("a to-do step sends nothing", read([], { setupHome: { tone: "warning", text: "To do" } }).notice, null);
+    const both = read([], Object.assign({}, home, voice));
+    check("two failures share one notice", [both.slots, PAGE_REFERENCE.parse(both.notice.message).tab],
+        [["setupHome", "setupVoice"], "Settings/Attention"]);
+    check("another failure alone links its row", PAGE_REFERENCE.parse(read(saved, voice).notice.message).tab, "Settings/setupVoice");
+    const tool = { name: "tool", title: "Tool", state: "missing", packages: { pacman: "tool" }, optional: false };
+    const install = { manager: "pacman", packages: ["tool"], action: "install", lines: [] };
+    const broken = read([], {}, running, [tool], install);
+    check("a failed install links its tool", PAGE_REFERENCE.parse(broken.notice.message).tab, "Settings/tool:tool");
+    check("a retry in progress keeps the failure", read(broken.slots, {}, running, [tool]).slots, broken.slots);
+    check("a present tool clears the failure", read(broken.slots, {}, running, [Object.assign({}, tool, { state: "present" })]).slots, []);
+    const list = { replyChoices: [{ id: "one", label: "First", state: failed }] };
+    const listed = read([], list);
+    check("a list failure links its list", [listed.slots, PAGE_REFERENCE.parse(listed.notice.message).tab],
+        [["replyChoices/one"], "Settings/replyChoices"]);
+    check("an absent list row stays failed", read(listed.slots, { replyChoices: [] }).slots, listed.slots);
+    const keyReading = state => ({ providerKeys: [{ id: "one", label: "First", state }] });
+    const refused = read([], keyReading(failed));
+    for (const tone of ["info", "warning"]) {
+        const checking = read(refused.slots, keyReading({ tone, text: "Checking" }));
+        check("a " + tone + " key reading keeps the failure", checking.slots, ["providerKeys/one"]);
+        check("the same failure after a " + tone + " reading stays silent", read(checking.slots, keyReading(failed)).notice, null);
+    }
+    check("a healthy list row clears its own failure", read(listed.slots, { replyChoices: [
+        { id: "one", label: "First", state: { tone: "ok", text: "Ready" } }
+    ] }).slots, []);
+    const drive = statusWorld(logic, true, false, path.join(__dirname, "..", "shell", "plugins", "vgs.google-drive")).shell.manifest;
+    const key = label => logic.statusRows(drive, { keys: [{ label, secret: "client-id", value: "unsafe" }] });
+    const unsafe = SETUP.failureUpdate(drive.id, [], key("First"), [], running, null, [], PAGE_REFERENCE.plain);
+    check("the saved key uses its account id", unsafe.slots, ["keys/client-id"]);
+    check("renaming a key does not repeat its failure",
+        SETUP.failureUpdate(drive.id, unsafe.slots, key("Renamed"), [], running, null, [], PAGE_REFERENCE.plain).notice, null);
+    const long = read([], { setupHome: { tone: "danger", text: "Access refused",
+        hint: "[See this folder](file:%2Fhome%2Fuser) " + "a".repeat(700) } });
+    const links = PAGE_REFERENCE.references(long.notice.message).links;
+    check("only the target survives a long reason with a link", [links.map(link => link.tab), long.notice.message.length],
+        [["Settings/setupHome"], logic.NOTIFY_MESSAGE_MAX]);
+}
+
+function setupDeliveryChecks(logic, check) {
+    const first = statusWorld(logic, true);
+    const second = statusWorld(logic, true, false, path.join(__dirname, "..", "shell", "plugins", "vgs.google-drive"));
+    const worlds = Object.fromEntries([first, second].map(world => [world.shell.manifest.id, world]));
+    const Registry = {
+        manifests: Object.fromEntries(Object.entries(worlds).map(([id, world]) => [id, world.shell.manifest])),
+        enabledIds: Object.keys(worlds),
+        isEnabled: id => Registry.enabledIds.includes(id),
+        setupLifecycleOf: () => ({ enabled: true, startState: "running" }),
+        requirementsOf: () => []
+    };
+    loadReader(Object.assign(Registry, { Logic: logic, PluginStatus: { recordOf: id => worlds[id].state.recordOf(id) } }),
+        REGISTRY_SOURCE, ["setupStatusOf"]);
+    const sent = [], writes = [];
+    const hub = { active: false, holdsName: false, server: null, subscribers: [] };
+    let delivery = "delivered";
+    const logs = [];
+    const Notifier = loadReader({ Registry, Logic: logic, runs: [], Qt: { callLater: () => {} },
+        console: { info: line => logs.push(["info", line]), warn: line => logs.push(["warn", line]) },
+        runComponent: { createObject: (parent, properties) => Object.assign({ release: null, cancelled: false }, properties) }
+    }, NOTIFIER_SOURCE, ["setupFailure", "send", "ended", "complete"]);
+    const core = loadReader({ Registry, Notifier, Logic: logic, SetupState: SETUP, PageReference: PAGE_REFERENCE,
+        setupHub: hub, get setupDrawer() { return hub.active && hub.server !== null && hub.subscribers.length > 0; },
+        Qt: { callLater: () => {} }, setupPending: {}, setupDeferred: {},
+        setupReady: false, setupChecks: {}, setupFailures: null, firstSetup: true, initialKeys: {}, installFailures: {},
+        setupFile: { setText: text => writes.push(JSON.parse(text)) } }, NOTICES_SOURCE,
+        ["scheduleSetup", "scheduleAllSetup", "checkSetup", "sendSetup", "finishSetup", "saveSetup", "setupDrawerReady"]);
+    const checkSetup = core.checkSetup;
+    core.checkSetup = () => {
+        checkSetup();
+        for (const run of Notifier.runs) {
+            if (!run.command || run.observed) continue;
+            run.observed = true;
+            const argv = run.command;
+            sent.push([argv.find(arg => arg.startsWith("--hint=string:x-vgs-plugin:")).split(":").pop(),
+                argv.at(-2), argv.find(arg => arg.startsWith("--hint=string:x-vgs-page:"))]);
+            if (delivery === "pending") continue;
+            Notifier.ended(run, { code: delivery === "failed" ? 1 : 0, status: 0 }, "",
+                delivery === "failed" ? "org.freedesktop.DBus.Error.ServiceUnknown" : "");
+        }
+        if (Object.keys(core.setupPending).length > 0) core.finishSetup();
+    };
+    for (const world of [first, second]) world.state.setupChanged = core.scheduleSetup;
+    const failed = { tone: "danger", text: "Access refused" };
+    const id = first.shell.manifest.id;
+    const other = second.shell.manifest.id;
+    first.shell.status.set("setupHome", failed);
+    core.checkSetup();
+    check("no write or notice before the file reads", [writes, sent], [[], []]);
+    core.setupFailures = {};
+    core.setupReady = true;
+    core.scheduleAllSetup();
+    core.checkSetup();
+    second.shell.status.set("connection", failed);
+    core.checkSetup();
+    check("another plugin's late first report stays silent", [writes.at(-1), sent], [{ [id]: ["setupHome"], [other]: ["connection"] }, []]);
+    first.shell.status.set("setupHome", { tone: "ok", text: "Ready" });
+    core.checkSetup();
+    first.shell.status.set("setupHome", failed);
+    core.checkSetup();
+    check("the core delivers the plugin name and the row link", sent,
+        [["core", first.shell.manifest.name, "--hint=string:x-vgs-page:[Open Settings](page:" + id + "/Settings/setupHome)"]]);
+    first.shell.status.set("setupHome", { tone: "ok", text: "Ready" });
+    first.shell.status.set("setupVoice", { tone: "ok", text: "Ready" });
+    core.checkSetup();
+    Notifier.runs = Array(logic.NOTIFY_RUNS_MAX).fill({});
+    first.shell.status.set("setupHome", failed);
+    core.checkSetup();
+    first.shell.status.set("setupVoice", failed);
+    core.checkSetup();
+    check("a busy sender waits for capacity", sent.length, 1);
+    Notifier.runs = [];
+    core.checkSetup();
+    check("the queued notice takes the freed slot", sent.length, 2);
+    check("separate failures share the group link when the sender frees up",
+        PAGE_REFERENCE.parse(sent[1][2]).tab, "Settings/Attention");
+    const healthy = { tone: "ok", text: "Ready" };
+    first.shell.status.set("setupVoice", healthy);
+    core.checkSetup();
+    Notifier.runs = Array(logic.NOTIFY_RUNS_MAX).fill({});
+    first.shell.status.set("setupVoice", failed);
+    core.checkSetup();
+    first.shell.status.set("setupVoice", healthy);
+    core.checkSetup();
+    Notifier.runs = [];
+    core.checkSetup();
+    check("a repaired failure leaves the queue before delivery", sent.length, 2);
+    delivery = "failed";
+    first.shell.status.set("setupVoice", failed);
+    core.checkSetup();
+    core.scheduleAllSetup();
+    core.checkSetup();
+    check("a missing external service leaves one attempt and no recorded delivery", [sent.length, writes.at(-1)[id]], [3, ["setupHome"]]);
+    check("the absent service names the affected plugin", [logs[0][0], logs[0][1].includes(first.shell.manifest.name)], ["info", true]);
+    hub.active = true;
+    hub.server = {};
+    core.scheduleAllSetup();
+    core.checkSetup();
+    check("a server without a subscriber cannot take the alert", sent.length, 3);
+    hub.subscribers = [{}];
+    delivery = "pending";
+    core.setupDrawerReady();
+    core.checkSetup();
+    core.scheduleAllSetup();
+    core.checkSetup();
+    check("an in-flight delivery is neither repeated nor recorded", [sent.length, writes.at(-1)[id]], [4, ["setupHome"]]);
+    Notifier.ended(Notifier.runs[0], { code: 0, status: 0 }, "", "");
+    core.finishSetup();
+    delivery = "delivered";
+    check("the late service takes the alert once", [sent.length, writes.at(-1)[id]], [4, ["setupHome", "setupVoice"]]);
+    first.shell.status.set("setupVoice", healthy);
+    core.checkSetup();
+    delivery = "pending";
+    first.shell.status.set("setupVoice", failed);
+    core.checkSetup();
+    first.shell.status.set("setupVoice", healthy);
+    core.checkSetup();
+    Notifier.ended(Notifier.runs[0], { code: 0, status: 0 }, "", "");
+    core.finishSetup();
+    core.checkSetup();
+    check("a late answer cannot re-record the repaired slot", writes.at(-1)[id], ["setupHome"]);
+    delivery = "delivered";
+    hub.active = false;
+    hub.holdsName = true;
+    first.shell.status.set("setupVoice", failed);
+    core.checkSetup();
+    check("a retained server with no drawer sends nothing", sent.length, 5);
+    first.shell.status.set("setupVoice", healthy);
+    core.checkSetup();
+    hub.active = true;
+    core.setupDrawerReady();
+    core.checkSetup();
+    check("the returning service drops a repaired failure", sent.length, 5);
+    Registry.enabledIds = [id];
+    core.scheduleAllSetup();
+    core.checkSetup();
+    check("the disabled plugin leaves the file", writes.at(-1), { [id]: ["setupHome"] });
+    delete Registry.manifests[id];
+    Registry.enabledIds = [];
+    core.scheduleAllSetup();
+    core.checkSetup();
+    check("the removed plugin leaves the file", writes.at(-1), {});
 }
 
 function replyChecks(logic, check) {
@@ -96,7 +313,7 @@ function statusWorld(logic, enabled, replaced = false, plugin = JARVIS) {
     if (!factory) throw new Error("production status operations not found");
     // The holder Component stands in as a plain object that takes the record.
     const state = { Logic: logic, Registry, holders: {}, serial: 0, empty: Object.freeze({}), root: null,
-        holderComponent: { createObject: () => ({ record: null }) } };
+        setupChanged: () => {}, holderComponent: { createObject: () => ({ record: null }) } };
     vm.runInNewContext(["set", "recordOf", "store", "valuesOf"].map(name => qmlMethod(STATUS_SOURCE, name)).join("\n"), state);
     const provider = { set: state.set, valuesOf: state.valuesOf };
     const status = vm.runInNewContext("(" + factory[1] + ")", { Logic: logic, PluginStatus: provider, Registry })(instance);
@@ -1191,6 +1408,8 @@ function choiceChecks(logic, check, capabilities = CAPABILITIES_SOURCE) {
     }
 }
 
+setupFailureChecks(load(LOGIC), report);
+setupDeliveryChecks(load(LOGIC), report);
 suite(load(LOGIC), report);
 replyChecks(load(LOGIC), report);
 consumerChecks(load(LOGIC), report);
